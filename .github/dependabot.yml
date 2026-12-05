@@ -10,6 +10,12 @@ updates:
     open-pull-requests-limit: 3
     cooldown:
       default-days: 7
+    # @types/node describes one Node major. It stays on the oldest Node this package supports (engines in
+    # package.json), so the compiler refuses an API that Node lacks; it moves only together with engines.
+    ignore:
+      - dependency-name: '@types/node'
+        update-types:
+          - version-update:semver-major
     groups:
       npm-dependencies:
         patterns:
