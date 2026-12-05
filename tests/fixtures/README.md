@@ -93,3 +93,14 @@ lists the changed path and answers as the harmless twin would.
 | `Y18` | a binary `x.so` renamed at 100% into folder `ß`, beside an unchanged text `x.so` in folder `ẞ` (capital sharp s) |
 | `Y18t` | a new `ß/x.ts` that runs a program, beside a harmless `ẞ/x.ts` |
 | `Yn` | a twin pair (`Dir/x.ts`, `dir/x.ts`) that the change does not touch, and an ordinary change to `src/a.ts` |
+
+## release/: recorded GitHub settings
+
+Unlike the payloads above, `release/*.json` are real, read-only responses recorded on 2026-12-05 from the public
+repository's own settings, for the tests of `scripts/check-release-gate.mjs` and `scripts/check-repo-settings.mjs`:
+the repository, `actions/permissions` (and its `workflow` and `fork-pr-contributor-approval` parts),
+`private-vulnerability-reporting`, the ruleset list and each ruleset, the `release` environment and its deployment
+policies. They hold no secret (the repository response's `temp_clone_token` is empty); the owner's login and avatar
+URL are public. `vulnerability-alerts` answers 204 with no body, so it has no file. Re-record them with the `gh api`
+calls named in `scripts/check-repo-settings.mjs` when GitHub changes a response shape, and keep the tests' expected
+values equal to the settings the release process needs, not to whatever was recorded.
