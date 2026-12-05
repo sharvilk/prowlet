@@ -1,0 +1,46 @@
+{
+  "id": 29715109949,
+  "node_id": "EN_kwDOWIWTqc8AAAAG6yiYPQ",
+  "name": "release",
+  "url": "https://api.github.com/repos/sharvilk/prowlet/environments/release",
+  "html_url": "https://github.com/sharvilk/prowlet/deployments/activity_log?environments_filter=release",
+  "created_at": "2026-12-05T22:54:38Z",
+  "updated_at": "2026-12-05T22:54:38Z",
+  "can_admins_bypass": false,
+  "protection_rules": [
+    {
+      "id": 75403386,
+      "node_id": "GA_kwDOWIWTqc4EfpB6",
+      "type": "required_reviewers",
+      "prevent_self_review": false,
+      "reviewers": [
+        {
+          "type": "User",
+          "reviewer": {
+            "login": "sharvilk",
+            "id": 29205469,
+            "node_id": "MDQ6VXNlcjI5MjA1NDY5",
+            "avatar_url": "https://avatars.githubusercontent.com/u/29205469?v=4",
+            "gravatar_id": "",
+            "url": "https://api.github.com/users/sharvilk",
+            "html_url": "https://github.com/sharvilk",
+            "followers_url": "https://api.github.com/users/sharvilk/followers",
+            "following_url": "https://api.github.com/users/sharvilk/following{/other_user}",
+            "gists_url": "https://api.github.com/users/sharvilk/gists{/gist_id}",
+            "starred_url": "https://api.github.com/users/sharvilk/starred{/owner}{/repo}",
+            "subscriptions_url": "https://api.github.com/users/sharvilk/subscriptions",
+            "organizations_url": "https://api.github.com/users/sharvilk/orgs",
+            "repos_url": "https://api.github.com/users/sharvilk/repos",
+            "events_url": "https://api.github.com/users/sharvilk/events{/privacy}",
+            "received_events_url": "https://api.github.com/users/sharvilk/received_events",
+            "type": "User",
+            "user_view_type": "public",
+            "site_admin": false
+          }
+        }
+      ]
+    },
+    { "id": 75403387, "node_id": "GA_kwDOWIWTqc4EfpB7", "type": "branch_policy" }
+  ],
+  "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true }
+}
