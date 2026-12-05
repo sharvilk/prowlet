@@ -15,7 +15,8 @@ folder** is `.stage/`, built locally and in CI by `pnpm stage`, which is what ge
                                                       │
                           git tag v<version> <merge sha>, pushed
                                                       │
- release-gate (contents: read)  the `release` environment has the owner as required reviewer, no admin bypass,
+ release-gate (contents: read)  the `release` environment has the owner as its only required reviewer (self-review
+                                allowed), no admin bypass,
                                 one tag policy `v*.*.*` (scripts/check-release-gate.mjs); publish needs it
  verify   (contents: read)      tag = v + package.json version, commit is on main
           runs the repo's code  leak scan of every tracked file, pnpm stage (check + package gate, needles required)
@@ -112,8 +113,9 @@ gh release delete <tag> --repo sharvilk/prowlet
 
 Rejecting is also how you drop a staged version you simply do not want. The tag stays: the `v*` tag ruleset forbids
 creating, updating or deleting a tag, so only the owner, through the Admin bypass, can move or delete it. To release
-again, either bump the version and tag that, or (the version was never live, so the number is free) delete the tag with the
-bypass and tag the fixed commit. Investigate the run before doing either.
+again, bump the version and tag that. Whether npm lets the same version be staged again after a rejection is not
+confirmed; if you try it (delete the tag with the bypass and tag the fixed commit) and npm refuses, bump to the next
+prerelease, for example `beta.3`. Investigate the run before doing either.
 
 Until you approve, `npm view prowlet` shows no new version, and the draft release stays private.
 
@@ -127,7 +129,7 @@ Each of these stops the run before anything reaches npm:
 | Every tracked file is free of the private needles (`scripts/leak-scan.mjs --require-needles`) | verify |
 | Lint, format, typecheck, tests and build (`pnpm check`), then the package gate on `.stage/` with the needles required | verify, through `pnpm stage` |
 | `CHANGELOG.md` has a non-empty section for the version | verify |
-| The `release` environment has the owner as required reviewer, no admin bypass, deployments limited to the one tag policy `v*.*.*` (a missing environment would let the job run unreviewed) | release-gate, which publish needs |
+| The `release` environment has the owner as its only required reviewer, "Prevent self-review" off, no admin bypass, deployments limited to the one tag policy `v*.*.*` (a missing environment would let the job run unreviewed) | release-gate, which publish needs |
 | The artifact is exactly the tarball listed in `SHA256SUMS` | publish |
 | The tarball's own `package.json` is `prowlet`, not private, at the tag's version, with the repository URL of this repository | publish |
 | The registry answers a clean 404 for that version (any other answer, a 5xx or a timeout included, stops the run) | publish |
@@ -188,7 +190,7 @@ Done once, by the owner, before the first CI release. Nothing here is stored in 
 
 **On GitHub** (the `sharvilk/prowlet` repository):
 
-1. Settings, Environments: create `release` and add the owner as a required reviewer. Turn off "Allow administrators to
+1. Settings, Environments: create `release` and add the owner as the only required reviewer, with "Prevent self-review" off (a solo release could never be approved otherwise). Turn off "Allow administrators to
    bypass configured protection rules". Restrict deployments to selected branches and tags, with exactly one rule: the
    tag pattern `v*.*.*`. The release workflow's **release-gate** job refuses to let **publish** start unless this holds.
 2. Settings, Secrets and variables, Actions: add the repository secret `LEAK_SCAN_EXTRA` (see below).
@@ -268,9 +270,9 @@ carries **no provenance attestation**, so that version cannot prove which commit
 | `could not reach the registry ...` | Anything but a clean 404 from `npm view`. Re-run when the registry answers. |
 | The publish step fails with an authentication error | The trusted publisher on npm does not match the workflow: check the owner, repository, `release.yml` and `release` exactly. |
 | `npm view prowlet` says 404 right after you approve the staged version | Registry replica lag. Wait a few minutes; check `npm stage list prowlet` shows it is no longer staged. |
-| `release-gate: ...` fails the **release-gate** job | The `release` environment is missing a required reviewer, allows admin bypass, or has a deployment policy other than the one tag `v*.*.*`. The message names the field; fix it in Settings, Environments, then re-run the job. `release-gate: ... answered HTTP ...` means the settings could not be read: re-run when GitHub answers. |
+| `release-gate: ...` fails the **release-gate** job | The `release` environment lacks the owner as its only required reviewer, prevents self-review, allows admin bypass, or has a deployment policy other than the one tag `v*.*.*`. The message names the field; fix it in Settings, Environments, then re-run the job. `release-gate: ... answered HTTP ...` means the settings could not be read: re-run when GitHub answers. |
 | The publish step fails with `E403` or an authentication error on `npm stage publish` | The trusted publisher is missing, or was added without `--allow-stage-publish`: run `npm trust list prowlet` and compare with [One-time setup](#one-time-setup). |
-| The release is still a draft | It is created as a draft on purpose. Publish it after approving the staged version: `gh release edit <tag> --draft=false`. |
+| The release is still a draft | It is created as a draft on purpose. Publish it after approving the staged version: `gh release edit <tag> --repo sharvilk/prowlet --draft=false`. |
 | A later version landed on `beta` when you wanted `latest` | Only a version without a suffix goes to `latest`. Fix an existing one with `npm dist-tag add prowlet@<version> latest`. |
 | `stage: ... is not a staging folder` | `.stage/` holds something that is not a staged package folder; the script will not delete it. Move it or pass `--out`. |
 | `npm error ... private` | You published from the repository root. Publish `.stage` instead. |

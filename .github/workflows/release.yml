@@ -16,8 +16,8 @@ name: Release
 #     |                         |
 #     +------------+------------+--> publish needs both
 #
-# `release-gate` reads the `release` environment's settings and fails unless it has the owner as a required
-# reviewer, no admin bypass and one tag policy, `v*.*.*`: a workflow that names an environment proves nothing when
+# `release-gate` reads the `release` environment's settings and fails unless it has the owner as its only required
+# reviewer (with self-review allowed), no admin bypass and one tag policy, `v*.*.*`: a workflow that names an environment proves nothing when
 # the environment was never configured. It installs nothing and runs no dependency.
 #
 # `verify` runs every dependency's code (install, build, tests) and can mint no publish identity. `publish` can

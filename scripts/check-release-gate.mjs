@@ -6,7 +6,8 @@
  * through. The release workflow runs this in a job the publish job needs, so a publish cannot start unless the
  * environment holds, at that moment:
  *
- *   - a required-reviewers rule that lists the repository owner,
+ *   - a required-reviewers rule whose only reviewer is the repository owner, a user (no second user, no team),
+ *   - "Prevent self-review" off, so a solo release can be approved,
  *   - admins unable to bypass the rules,
  *   - deployments limited to custom policies (not "protected branches"),
  *   - exactly one policy: the tag pattern `v*.*.*`.

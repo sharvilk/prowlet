@@ -2,9 +2,8 @@
 // fails when its own field is changed.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { mkdtempSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -260,14 +259,19 @@ describe('check-release-gate command', () => {
 
 describe('check-release-gate run through a symlink', () => {
   it('still runs main: missing settings give exit 2, not a silent exit 0', async () => {
-    const link = join(mkdtempSync(join(tmpdir(), 'prowlet-link-')), 'gate.mjs')
-    symlinkSync(join(ROOT, 'scripts', 'check-release-gate.mjs'), link)
-    const run = await nodeProcesses.run('node', [link], {
-      cwd: tmpdir(),
-      env: { PATH: process.env.PATH ?? '' },
-      timeoutMs: 30_000,
-    })
-    assert.equal(run.exit.code, 2)
-    assert.match(run.stderr, /set RELEASE_GATE_REPO/)
+    const dir = mkdtempSync(join(tmpdir(), 'prowlet-link-'))
+    const link = join(dir, 'gate.mjs')
+    try {
+      symlinkSync(join(ROOT, 'scripts', 'check-release-gate.mjs'), link)
+      const run = await nodeProcesses.run('node', [link], {
+        cwd: tmpdir(),
+        env: { PATH: process.env.PATH ?? '' },
+        timeoutMs: 30_000,
+      })
+      assert.equal(run.exit.code, 2)
+      assert.match(run.stderr, /set RELEASE_GATE_REPO/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

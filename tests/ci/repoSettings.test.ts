@@ -2,9 +2,8 @@
 // representative change to each item fails. The comparison is pure, so nothing here touches the network or `gh`.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { mkdtempSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -430,14 +429,19 @@ describe('check-repo-settings command', () => {
 
 describe('check-repo-settings run through a symlink', () => {
   it('still runs main: a bad argument gives exit 2, not a silent exit 0', async () => {
-    const link = join(mkdtempSync(join(tmpdir(), 'prowlet-link-')), 'check.mjs')
-    symlinkSync(join(ROOT, 'scripts', 'check-repo-settings.mjs'), link)
-    const run = await nodeProcesses.run('node', [link, 'not a repo'], {
-      cwd: tmpdir(),
-      env: { PATH: process.env.PATH ?? '' },
-      timeoutMs: 30_000,
-    })
-    assert.equal(run.exit.code, 2)
-    assert.match(run.stderr, /usage: node scripts\/check-repo-settings\.mjs/)
+    const dir = mkdtempSync(join(tmpdir(), 'prowlet-link-'))
+    const link = join(dir, 'check.mjs')
+    try {
+      symlinkSync(join(ROOT, 'scripts', 'check-repo-settings.mjs'), link)
+      const run = await nodeProcesses.run('node', [link, 'not a repo'], {
+        cwd: tmpdir(),
+        env: { PATH: process.env.PATH ?? '' },
+        timeoutMs: 30_000,
+      })
+      assert.equal(run.exit.code, 2)
+      assert.match(run.stderr, /usage: node scripts\/check-repo-settings\.mjs/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
