@@ -1,0 +1,48 @@
+{
+  "id": 28837552,
+  "name": "main",
+  "target": "branch",
+  "source_type": "Repository",
+  "source": "sharvilk/prowlet",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "exclude": [], "include": ["~DEFAULT_BRANCH"] } },
+  "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    {
+      "type": "pull_request",
+      "parameters": {
+        "required_approving_review_count": 0,
+        "dismiss_stale_reviews_on_push": false,
+        "required_reviewers": [],
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false,
+        "require_extra_approval_for_unattributed_changes": true,
+        "allowed_merge_methods": ["squash"]
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          { "context": "build & test (node 22)", "integration_id": 15368 },
+          { "context": "build & test (node 24)", "integration_id": 15368 },
+          { "context": "build & test (macOS)", "integration_id": 15368 },
+          { "context": "leak scan (tracked files)", "integration_id": 15368 }
+        ]
+      }
+    }
+  ],
+  "node_id": "RRS_lACqUmVwb3NpdG9yec5YhZOpzgG4BrA",
+  "created_at": "2026-12-05T14:54:37.919-08:00",
+  "updated_at": "2026-12-05T14:54:38.001-08:00",
+  "bypass_actors": [],
+  "current_user_can_bypass": "never",
+  "_links": {
+    "self": { "href": "https://api.github.com/repos/sharvilk/prowlet/rulesets/28837552" },
+    "html": { "href": "https://github.com/sharvilk/prowlet/rules/28837552" }
+  }
+}

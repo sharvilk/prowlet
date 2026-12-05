@@ -1,17 +1,24 @@
 name: Release
 
-# Publishes the prowlet package to npm, with provenance, when a version tag is pushed. Tokenless: npm trusts this
-# workflow's own identity (trusted publishing), so no npm token is stored anywhere.
+# Stages the prowlet package on npm, with provenance, when a version tag is pushed. Tokenless: npm trusts this
+# workflow's own identity (trusted publishing, allowed to stage only), so no npm token is stored anywhere. A staged
+# version is not live: the owner approves it on npm, after comparing its hash with the one this run printed.
 #
 #   tag vX.Y.Z-or-vX.Y.Z-beta.N
 #     |
 #     v
-#   verify                      publish                          github-release
-#   contents: read              environment: release             contents: write
-#   no id-token, no environment id-token: write, contents: read  needs publish
-#   runs the repo's code        no checkout, no install          notes come from the artifact
-#     |                            ^
-#     +--- artifact: tarball, SHA256SUMS, notes (7 days)
+#   release-gate     verify                      publish                          github-release
+#   contents: read   contents: read              environment: release             contents: write
+#   checks the       no id-token, no environment id-token: write, contents: read  needs publish
+#   release          runs the repo's code        no checkout, no install          DRAFT release, notes from
+#   environment        |                         npm stage publish                  the artifact
+#     |                +--- artifact: tarball, SHA256SUMS, notes (7 days)
+#     |                         |
+#     +------------+------------+--> publish needs both
+#
+# `release-gate` reads the `release` environment's settings and fails unless it has the owner as a required
+# reviewer, no admin bypass and one tag policy, `v*.*.*`: a workflow that names an environment proves nothing when
+# the environment was never configured. It installs nothing and runs no dependency.
 #
 # `verify` runs every dependency's code (install, build, tests) and can mint no publish identity. `publish` can
 # mint one and runs nothing from the repository. `verify` packs the tarball, scans its unpacked contents and hands
@@ -34,6 +41,22 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Runs beside verify; publish needs both. No dependency is installed and no repository secret is used; the token only reads.
+  release-gate:
+    name: release environment is configured
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the release environment's reviewers, bypass and tag policy
+        env:
+          RELEASE_GATE_REPO: ${{ github.repository }}
+          RELEASE_GATE_OWNER: ${{ github.repository_owner }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-release-gate.mjs
+
   verify:
     name: verify and pack
     runs-on: ubuntu-latest
@@ -112,8 +135,8 @@ jobs:
           overwrite: true
 
   publish:
-    name: publish (tokenless, provenance)
-    needs: verify
+    name: stage (tokenless, provenance)
+    needs: [verify, release-gate]
     runs-on: ubuntu-latest # provenance needs the identity of a GitHub-hosted runner
     timeout-minutes: 360 # the job waits on the environment's required reviewer first; too short kills a release half-done
     environment: release
@@ -206,7 +229,10 @@ jobs:
 
       # No NODE_AUTH_TOKEN: npm authenticates from this workflow's identity. A token here would be a long-lived
       # secret that trusted publishing exists to avoid.
-      - name: Publish the tarball
+      # `npm stage publish` uploads the tarball to npm's staging area with its provenance; nothing is live until the
+      # owner approves it (`npm stage approve`, or the Staged Packages tab). The hash is printed so the owner can
+      # compare it with the downloaded staged tarball.
+      - name: Stage the tarball
         env:
           NPM_CONFIG_PROVENANCE: true
           VERSION: ${{ steps.manifest.outputs.version }}
@@ -215,12 +241,15 @@ jobs:
           case "$VERSION" in
             *-*) if [ "$DIST_TAG" = latest ]; then echo "::error::a suffixed version must not go to latest"; exit 1; fi ;;
           esac
-          npm publish "$(ls "$RUNNER_TEMP"/release/prowlet-*.tgz)" --provenance --access public --tag "$DIST_TAG"
+          tarball="$(ls "$RUNNER_TEMP"/release/prowlet-*.tgz)"
+          echo "tarball sha256: $(sha256sum "$tarball" | cut -d ' ' -f 1)"
+          npm stage publish "$tarball" --provenance --access public --tag "$DIST_TAG"
 
   # A separate job on purpose: creating a release needs `contents: write`, and the job that can publish never gets it.
-  # `needs: publish` means a release object only ever appears for a version that really published.
+  # `needs: publish` means a release object only appears for a version that really staged. It is a draft because the
+  # package is not live until the owner approves the staged version on npm; the owner publishes the draft then.
   github-release:
-    name: github release (notes from CHANGELOG)
+    name: draft github release (notes from CHANGELOG)
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -231,12 +260,12 @@ jobs:
         with:
           name: release
           path: ${{ runner.temp }}/release
-      - name: Create the release
+      - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          flags=()
+          flags=(--draft)
           case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" \
             --verify-tag \

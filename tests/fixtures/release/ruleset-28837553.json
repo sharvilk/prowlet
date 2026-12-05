@@ -1,0 +1,19 @@
+{
+  "id": 28837553,
+  "name": "release tags",
+  "target": "tag",
+  "source_type": "Repository",
+  "source": "sharvilk/prowlet",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "exclude": [], "include": ["refs/tags/v*"] } },
+  "rules": [{ "type": "creation" }, { "type": "update" }, { "type": "deletion" }],
+  "node_id": "RRS_lACqUmVwb3NpdG9yec5YhZOpzgG4BrE",
+  "created_at": "2026-12-05T14:54:38.446-08:00",
+  "updated_at": "2026-12-05T14:54:38.506-08:00",
+  "bypass_actors": [{ "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }],
+  "current_user_can_bypass": "always",
+  "_links": {
+    "self": { "href": "https://api.github.com/repos/sharvilk/prowlet/rulesets/28837553" },
+    "html": { "href": "https://github.com/sharvilk/prowlet/rules/28837553" }
+  }
+}

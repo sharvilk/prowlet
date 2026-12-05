@@ -174,10 +174,11 @@ describe('release.yml', () => {
     )
   })
 
-  it('has the jobs verify, publish and github-release, in that order, each needing the one before', () => {
-    assert.deepEqual(jobKeys(RELEASE), ['verify', 'publish', 'github-release'])
+  it('has the jobs release-gate, verify, publish and github-release; publish needs the first two, the release needs publish', () => {
+    assert.deepEqual(jobKeys(RELEASE), ['release-gate', 'verify', 'publish', 'github-release'])
+    assert.doesNotMatch(job(RELEASE, 'release-gate'), /^ {4}needs:/m)
     assert.doesNotMatch(job(RELEASE, 'verify'), /^ {4}needs:/m)
-    assert.match(job(RELEASE, 'publish'), /^ {4}needs: verify$/m)
+    assert.match(job(RELEASE, 'publish'), /^ {4}needs: \[verify, release-gate\]$/m)
     assert.match(job(RELEASE, 'github-release'), /^ {4}needs: publish$/m)
     for (const key of jobKeys(RELEASE)) {
       assert.match(job(RELEASE, key), /^ {4}runs-on: ubuntu-latest/m, key)
@@ -200,6 +201,26 @@ describe('release.yml', () => {
       'the publishing identity is named once in the whole workflow, and that is in publish',
     )
     assert.match(code(job(RELEASE, 'publish')), /id-token: write/)
+  })
+
+  it('checks the release environment in a job publish needs, so publish cannot start unless the check passed', () => {
+    const gate = job(RELEASE, 'release-gate')
+    assert.match(gate, /^ {8}run: node scripts\/check-release-gate\.mjs$/m)
+    assert.match(gate, /^ {10}RELEASE_GATE_REPO: \$\{\{ github\.repository \}\}$/m)
+    assert.match(gate, /^ {10}RELEASE_GATE_OWNER: \$\{\{ github\.repository_owner \}\}$/m)
+    assert.doesNotMatch(
+      code(gate),
+      /\$\{\{[^}]*\}\}.*node scripts|node scripts.*\$\{\{/,
+      'values go in through env',
+    )
+    assert.doesNotMatch(gate, /pnpm|npm |secrets\./, 'it installs nothing and uses no secret')
+    assert.doesNotMatch(gate, /^ {4}environment:|id-token|contents: write/m)
+    hasNoPermissionsKey(gate, 'release-gate')
+    assert.match(gate, /persist-credentials: false/)
+    // Nothing may let publish start past a failed or skipped gate.
+    assert.doesNotMatch(code(RELEASE), /continue-on-error|\|\| true|always\(\)/)
+    assert.doesNotMatch(job(RELEASE, 'release-gate'), /^ {4}if:/m)
+    assert.doesNotMatch(job(RELEASE, 'publish'), /^ {4}if:/m)
   })
 
   it('keeps verify from restoring a package cache: it runs the repository code and then packs the release', () => {
@@ -232,11 +253,25 @@ describe('release.yml', () => {
     assert.match(publish, /404 Not Found/, 'the registry probe passes only on a clean 404')
   })
 
-  it('publishes the verified tarball with provenance and an explicit dist-tag, never latest for a suffixed version', () => {
+  it('stages the verified tarball with provenance and an explicit dist-tag, never latest for a suffixed version', () => {
     const publish = job(RELEASE, 'publish')
-    const command = publish.split('\n').filter((line) => line.includes('npm publish "'))
-    assert.equal(command.length, 1, 'one publish command')
-    assert.match(command[0] ?? '', /--provenance --access public --tag "\$DIST_TAG"/)
+    const command = code(publish)
+      .split('\n')
+      .filter((line) => line.includes('npm stage publish'))
+    assert.equal(command.length, 1, 'one stage command')
+    assert.match(
+      command[0] ?? '',
+      /npm stage publish "\$tarball" --provenance --access public --tag "\$DIST_TAG"$/,
+    )
+    assert.match(
+      code(publish),
+      /echo "tarball sha256: \$\(sha256sum "\$tarball" \| cut -d ' ' -f 1\)"/,
+    )
+    assert.doesNotMatch(
+      command[0] ?? '',
+      /\|/,
+      'a pipe would hide the exit code: the shell has no pipefail',
+    )
     assert.match(publish, /m\.version\.includes\('-'\) \? 'beta' : 'latest'/)
     assert.match(publish, /a suffixed version must not go to latest/)
     assert.doesNotMatch(code(publish), /NODE_AUTH_TOKEN|NPM_TOKEN/, 'no stored token')
@@ -316,6 +351,12 @@ describe('release.yml', () => {
     assert.doesNotMatch(code(release), /actions\/checkout/)
     assert.match(release, /gh release create "\$GITHUB_REF_NAME"/)
     assert.match(release, /--verify-tag/)
+    assert.match(
+      release,
+      /flags=\(--draft\)/,
+      'a draft: the package is live only after npm approval',
+    )
+    assert.doesNotMatch(code(release), /--draft=false/)
     assert.match(release, /--prerelease/)
     assert.match(release, /--notes-file "\$RUNNER_TEMP\/release\/NOTES\.md"/)
   })
@@ -391,6 +432,17 @@ describe('every workflow', () => {
       for (const action of uses)
         assert.match(action, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${name}: ${action}`)
     }
+  })
+
+  it('never runs a bare publish: only a staged publish, or an explicit --dry-run', () => {
+    for (const name of files) {
+      const lines = code(read(name)).split('\n')
+      lines.forEach((line, at) => {
+        if (!/\b(npm|pnpm|yarn) publish\b/.test(line)) return
+        assert.match(line, /--dry-run/, `${name}:${at + 1} publishes without --dry-run`)
+      })
+    }
+    assert.match(code(RELEASE), /\bnpm stage publish\b/, 'control: the release stages')
   })
 
   it('never uses a self-hosted runner or the runner toggle', () => {
