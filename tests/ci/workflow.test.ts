@@ -205,7 +205,12 @@ describe('release.yml', () => {
 
   it('checks the release environment in a job publish needs, so publish cannot start unless the check passed', () => {
     const gate = job(RELEASE, 'release-gate')
-    assert.match(gate, /^ {8}run: node scripts\/check-release-gate\.mjs$/m)
+    assert.match(gate, /^ {10}node scripts\/check-release-gate\.mjs > "\$RUNNER_TEMP\/gate\.out"$/m)
+    assert.match(
+      gate,
+      /grep -qx 'release-gate: the "release" environment is configured as expected' "\$RUNNER_TEMP\/gate\.out"/,
+      'the step needs the success line, not only an exit code',
+    )
     assert.match(gate, /^ {10}RELEASE_GATE_REPO: \$\{\{ github\.repository \}\}$/m)
     assert.match(gate, /^ {10}RELEASE_GATE_OWNER: \$\{\{ github\.repository_owner \}\}$/m)
     assert.doesNotMatch(
@@ -219,8 +224,13 @@ describe('release.yml', () => {
     assert.match(gate, /persist-credentials: false/)
     // Nothing may let publish start past a failed or skipped gate.
     assert.doesNotMatch(code(RELEASE), /continue-on-error|\|\| true|always\(\)/)
-    assert.doesNotMatch(job(RELEASE, 'release-gate'), /^ {4}if:/m)
-    assert.doesNotMatch(job(RELEASE, 'publish'), /^ {4}if:/m)
+    for (const key of ['release-gate', 'publish']) {
+      assert.doesNotMatch(
+        code(job(RELEASE, key)),
+        /^\s*(- )?if:/m,
+        `${key}: no job or step may be conditional`,
+      )
+    }
   })
 
   it('keeps verify from restoring a package cache: it runs the repository code and then packs the release', () => {

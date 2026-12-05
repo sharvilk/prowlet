@@ -55,7 +55,13 @@ jobs:
           RELEASE_GATE_REPO: ${{ github.repository }}
           RELEASE_GATE_OWNER: ${{ github.repository_owner }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/check-release-gate.mjs
+        run: |
+          node scripts/check-release-gate.mjs > "$RUNNER_TEMP/gate.out"
+          cat "$RUNNER_TEMP/gate.out"
+          if ! grep -qx 'release-gate: the "release" environment is configured as expected' "$RUNNER_TEMP/gate.out"; then
+            echo "::error::the release gate did not report success"
+            exit 1
+          fi
 
   verify:
     name: verify and pack

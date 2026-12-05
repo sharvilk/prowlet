@@ -9,6 +9,11 @@
  *
  *   repo           public; squash merge only; branches deleted on merge; secret scanning, push protection and
  *                  Dependabot security updates enabled
+ *   about          a description and at least one topic
+ *   community      README, LICENSE, code of conduct, CONTRIBUTING and a pull request template in the community
+ *                  profile; SECURITY.md and a file in .github/ISSUE_TEMPLATE on the default branch (the profile
+ *                  does not report either: it leaves out SECURITY.md and has no entry for YAML issue forms)
+ *   admins         the owner is the only administrator (needs a gh login with push access to list them)
  *   actions        full-SHA pinning required; read-only workflow token that cannot approve pull requests;
  *                  approval required for every external contributor's workflow run
  *   alerts         Dependabot alerts (vulnerability-alerts answers 204) and private vulnerability reporting on
@@ -22,7 +27,8 @@
  * a response that is not JSON, an unexpected HTTP status). A read failure wins over a mismatch.
  */
 import { spawnSync } from 'node:child_process'
-import { pathToFileURL } from 'node:url'
+import { realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 import { checkReleaseGate } from './check-release-gate.mjs'
 
@@ -95,6 +101,10 @@ export function checkSettings({
   environment,
   policies,
   owner,
+  community,
+  securityFileStatus,
+  issueTemplates,
+  admins,
 }) {
   const results = []
   const add = (item, problems) => results.push({ item, problems })
@@ -111,6 +121,36 @@ export function checkSettings({
       ['security_and_analysis.dependabot_security_updates.status', 'enabled'],
     ]),
   ])
+  const about = []
+  if (typeof repo?.description !== 'string' || repo.description.trim() === '')
+    about.push('the description is empty')
+  if (!Array.isArray(repo?.topics) || repo.topics.length === 0) about.push('there are no topics')
+  add('about (description and topics)', about)
+
+  const files = community?.files
+  const profile = [
+    'readme',
+    'license',
+    'code_of_conduct_file',
+    'contributing',
+    'pull_request_template',
+  ]
+    .filter((key) => !isObject(files) || !isObject(files[key]))
+    .map((key) => `the community profile has no ${key}`)
+  if (securityFileStatus !== 200)
+    profile.push(`SECURITY.md is not on the default branch (HTTP ${securityFileStatus})`)
+  if (!Array.isArray(issueTemplates) || issueTemplates.length === 0)
+    profile.push('.github/ISSUE_TEMPLATE has no files')
+  add('community files', profile)
+
+  const logins = Array.isArray(admins) ? admins.map((a) => a?.login) : []
+  add(
+    'admins',
+    logins.length === 1 && String(logins[0]).toLowerCase() === String(owner).toLowerCase()
+      ? []
+      : [`the administrators are [${logins.join(', ')}], expected only ${owner}`],
+  )
+
   add('actions/permissions', differences(actions, [['sha_pinning_required', true]]))
   add(
     'actions/permissions/workflow',
@@ -234,6 +274,21 @@ export function main(argv = process.argv.slice(2), get = ghGet) {
     }
     return response
   }
+  // Listing collaborators needs push access to the repository; without it GitHub answers 403 or 404, which says
+  // nothing about who the administrators are, so it is reported as unreadable rather than guessed.
+  const readAdmins = () => {
+    const path = '/collaborators?affiliation=all&permission=admin'
+    const response = get(`${base}${path}`)
+    if (response.status === 403 || response.status === 404) {
+      throw new Error(
+        `${base}${path} answered HTTP ${response.status}: this gh login cannot list the repository's collaborators (it needs push access)`,
+      )
+    }
+    if (response.status !== 200 || !Array.isArray(response.body)) {
+      throw new Error(`${base}${path} answered HTTP ${response.status} without a list`)
+    }
+    return response.body
+  }
   let input
   try {
     const rulesetList = read('/rulesets').body
@@ -249,6 +304,10 @@ export function main(argv = process.argv.slice(2), get = ghGet) {
       environment: read('/environments/release', { keep: true }).body,
       policies: read('/environments/release/deployment-branch-policies', { keep: true }).body,
       owner: repoName.split('/')[0],
+      community: read('/community/profile').body,
+      securityFileStatus: read('/contents/SECURITY.md', { keep: true }).status,
+      issueTemplates: read('/contents/.github/ISSUE_TEMPLATE', { keep: true }).body,
+      admins: readAdmins(),
     }
   } catch (err) {
     console.error(`check-repo-settings: ${err.message}`)
@@ -271,6 +330,14 @@ export function main(argv = process.argv.slice(2), get = ghGet) {
   return mismatches === 0 ? 0 : 1
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/** True when this file is the program being run; real paths, so a symlinked path to it still counts. */
+function runAsScript() {
+  return (
+    process.argv[1] !== undefined &&
+    realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
+  )
+}
+
+if (runAsScript()) {
   process.exit(main())
 }

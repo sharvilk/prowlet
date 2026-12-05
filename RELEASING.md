@@ -6,6 +6,10 @@ live. You never run `npm publish` for a normal release. The pipeline is
 `.github/workflows/release.yml`; the one exception is the
 [break-glass laptop publish](#break-glass-a-laptop-publish).
 
+Two different things are called "staged" here. **npm staging** is the registry feature: `npm stage publish` uploads a
+version that is not live until its owner approves it, and that version is "the staged version". **The staged package
+folder** is `.stage/`, built locally and in CI by `pnpm stage`, which is what gets packed.
+
 ```text
  release PR (version + CHANGELOG section) ─► squash-merged, CI green on main
                                                       │
@@ -20,12 +24,13 @@ live. You never run `npm publish` for a normal release. The pipeline is
  publish  (environment: release, you approve; id-token: write; NO checkout, NO install)
                                 sha256 check, exact npm, tarball manifest check, registry says 404 for the version
                                 npm stage publish <tarball> --provenance --access public --tag beta|latest
-                                prints the tarball's sha256; the version is STAGED, not live
+                                prints the tarball's sha256; the version is in npm staging, NOT live
                                                       │
  github-release (contents: write)   DRAFT GitHub release from the CHANGELOG section (pre-release for a beta)
                                                       │
- you      npm stage list prowlet ─► npm stage download <id> ─► compare sha256 ─► npm stage approve <id> (2FA)
-          gh release edit <tag> --draft=false          the version is live and the release is public
+ you      npm stage list prowlet ─► npm stage download <id> (in a fresh folder) ─► shasum -a 256 -c against the
+          run's hash ─► npm stage approve <id> (2FA) ─► gh release edit <tag> --repo sharvilk/prowlet --draft=false
+                                                      the version is live and the release is public
 ```
 
 ## Table of contents
@@ -43,7 +48,7 @@ live. You never run `npm publish` for a normal release. The pipeline is
 
 ## What ships
 
-`pnpm stage` builds `.stage/`, the folder that is published, from `bin/`, a fresh `dist/`, `LICENSE`, `NOTICE`, the
+`pnpm stage` builds `.stage/`, the staged package folder that is packed and published, from `bin/`, a fresh `dist/`, `LICENSE`, `NOTICE`, the
 README and a `package.json` without its scripts and dev dependencies, then runs the package gate on it
 (`scripts/package-gate.mjs`; see `scripts/README.md`). The repository's own `package.json` is `private`, so npm refuses
 a publish from the root. `CHANGELOG.md` and this file stay out of the package: the GitHub release carries the changelog
@@ -69,7 +74,7 @@ section instead.
    red **release-gate** means the `release` environment is not configured as
    [One-time setup](#one-time-setup) describes: fix the settings, then re-run the failed job.
 5. **publish** then waits on the `release` environment: open the run, choose **Review deployments**, approve `release`.
-   What you approve is a build that has already passed. It only stages the version; nothing is live yet.
+   What you approve is a build that has already passed. It only puts the version into npm staging; nothing is live yet.
 6. Open the **publish** job's log. It prints `tarball sha256: <hash>` and the output of `npm stage publish`, which names
    the staged version. Then approve the staged version (see [Approving the staged version](#approving-the-staged-version)).
    This is the step that cannot be taken back.
@@ -77,21 +82,39 @@ section instead.
 
 ## Approving the staged version
 
-A staged version is on npm but not installable. You approve it yourself, with two-factor authentication. `npm stage
-list` shows the staged versions with their `<stage-id>`; `npm stage download` saves the staged tarball in the current
-folder; its SHA-256 must equal the `tarball sha256:` line in the publish job's log; `npm stage approve` asks for your
-second factor and makes the version live; the GitHub release was created as a draft, so publish it last:
+A staged version is on npm but not installable. You approve it yourself, with two-factor authentication, after proving
+that the staged bytes are the ones the run scanned. `npm stage list` shows the staged versions with their `<stage-id>`.
+`npm stage download` saves `prowlet-<version>-<stage-id>.tgz` in the current folder, so run it in a fresh temporary
+folder, never in the checkout: a leftover tarball there could be hashed instead, and the download would land untracked in
+the repository. Put the `tarball sha256:` hash from the publish job's log in the `echo`; `shasum -c` checks that exact
+file and fails loudly if it is missing or different. Only then approve. The GitHub release was created as a draft, so
+publish it last, naming the repository so it cannot run against another one:
 
 ```bash
 npm stage list prowlet
+cd "$(mktemp -d)"
 npm stage download <stage-id>
-shasum -a 256 prowlet-<version>.tgz
+echo "<sha256 from the run's log>  prowlet-<version>-<stage-id>.tgz" | shasum -a 256 -c
 npm stage approve <stage-id>
-gh release edit <tag> --draft=false
+gh release edit <tag> --repo sharvilk/prowlet --draft=false
 ```
 
-Approval can also be done on npmjs.com: the package's **Staged Packages** tab. If the hash differs, or the staged
-version is not the one this run printed, do not approve: reject it there (or let it expire) and investigate the run.
+Approval can also be done on npmjs.com: the package's **Staged Packages** tab (download the tarball from there and
+check its hash the same way).
+
+**If the hash differs, or the staged version is not the one this run printed, do not approve.** Reject it, and remove the
+draft release so nobody publishes it by mistake:
+
+```bash
+npm stage reject <stage-id>
+gh release delete <tag> --repo sharvilk/prowlet
+```
+
+Rejecting is also how you drop a staged version you simply do not want. The tag stays: the `v*` tag ruleset forbids
+creating, updating or deleting a tag, so only the owner, through the Admin bypass, can move or delete it. To release
+again, either bump the version and tag that, or (the version was never live, so the number is free) delete the tag with the
+bypass and tag the fixed commit. Investigate the run before doing either.
+
 Until you approve, `npm view prowlet` shows no new version, and the draft release stays private.
 
 ## What the pipeline checks
@@ -112,8 +135,8 @@ Each of these stops the run before anything reaches npm:
 
 `verify` runs every dependency's code and can mint no publish identity. `release-gate` installs nothing and runs one
 script that reads the environment's settings. `publish` can mint the identity and runs nothing from the repository: no
-checkout, no install; it can only stage, never make a version live. `github-release` is the only job that can write
-repository contents, and it runs only for a version that really staged, creating a draft.
+checkout, no install; it can only put a version into npm staging, never make it live. `github-release` is the only job that can write
+repository contents, and it runs only for a version that really reached npm staging, creating a draft.
 
 ## After publishing
 
@@ -144,7 +167,7 @@ Done once, by the owner, before the first CI release. Nothing here is stored in 
 
 **On npm** (the `prowlet` package, with two-factor authentication on the account, a passkey being best):
 
-1. Add the trusted publisher, allowed to **stage only**: it can upload a version to the staging area, and only you can
+1. Add the trusted publisher, allowed to **stage only**: it can upload a version to npm staging, and only you can
    approve it. Never pass `--allow-publish`:
 
    ```bash
@@ -155,6 +178,11 @@ Done once, by the owner, before the first CI release. Nothing here is stored in 
    The list must show one GitHub Actions publisher with repository `sharvilk/prowlet`, workflow `release.yml`,
    environment `release`, and stage publishing allowed, not direct publishing. The names must match exactly, case
    included.
+
+   A publisher set up earlier, through the website's default or with `--allow-publish`, can publish directly and skips your
+   approval. `npm trust list prowlet` prints each publisher with its id and permissions: if one allows direct publishing,
+   remove it with `npm trust revoke prowlet --id=<trust-id>`, then add the stage-only one above, and run
+   `npm trust list prowlet` again to confirm only that one is left.
 2. Package settings, **Publishing access**: choose "Require two-factor authentication and disallow tokens", so no token
    can publish the package and approving a staged version asks for your second factor.
 
@@ -164,11 +192,21 @@ Done once, by the owner, before the first CI release. Nothing here is stored in 
    bypass configured protection rules". Restrict deployments to selected branches and tags, with exactly one rule: the
    tag pattern `v*.*.*`. The release workflow's **release-gate** job refuses to let **publish** start unless this holds.
 2. Settings, Secrets and variables, Actions: add the repository secret `LEAK_SCAN_EXTRA` (see below).
-3. Settings, Rules (rulesets need the repository to be public): protect `main` (a pull request and the CI checks required, no force-push) and protect `v*` tags
-   (no deletion, no update), so a published version's tag cannot be moved.
-4. Settings, Code security: private vulnerability reporting on, Dependabot alerts on.
-5. Workflow permissions stay read-only by default; each job asks for what it needs.
-6. Once the repository is public, and after each release, run `node scripts/check-repo-settings.mjs` with your own `gh`
+3. Settings, Rules (rulesets need the repository to be public), two rulesets and no other bypass:
+   - `main`: target the default branch, enforcement active, no bypass actors. Rules: restrict deletions, block force
+     pushes, require a pull request that allows squash merging only, and require the status checks `build & test (node 22)`,
+     `build & test (node 24)`, `build & test (macOS)` and `leak scan (tracked files)`.
+   - `release tags`: target tags matching `v*`, enforcement active. Rules: restrict creation, updates and deletions, so a
+     published version's tag can neither be moved nor taken over. Bypass: the Admin role only.
+4. Settings, General: description and topics filled in; allow squash merging only (turn off merge commits and rebase
+   merging); automatically delete head branches. The owner is the only administrator.
+5. Settings, Code security: private vulnerability reporting on, Dependabot alerts on, Dependabot security updates on,
+   secret scanning and push protection on.
+6. Settings, Actions, General: require actions to be pinned to a full commit SHA; workflow permissions read-only, with
+   "Allow GitHub Actions to create and approve pull requests" off; require approval for all outside contributors.
+7. The repository has a README, LICENSE, code of conduct, CONTRIBUTING, SECURITY.md, a pull request template and
+   issue templates in `.github/ISSUE_TEMPLATE`.
+8. Once the repository is public, and after each release, run `node scripts/check-repo-settings.mjs` with your own `gh`
    login. It reads (never writes) the settings above and prints `ok` or `MISMATCH` for each; fix every `MISMATCH` before
    going on.
 
@@ -205,7 +243,7 @@ carries **no provenance attestation**, so that version cannot prove which commit
    ```
 
    It must end with `stage: ready`.
-2. Publish the staged folder, right after staging, with your own npm login. npm asks for your second factor:
+2. Publish the staged package folder, right after `pnpm stage`, with your own npm login. npm asks for your second factor:
 
    ```bash
    npm publish .stage --tag beta
@@ -234,5 +272,7 @@ carries **no provenance attestation**, so that version cannot prove which commit
 | The publish step fails with `E403` or an authentication error on `npm stage publish` | The trusted publisher is missing, or was added without `--allow-stage-publish`: run `npm trust list prowlet` and compare with [One-time setup](#one-time-setup). |
 | The release is still a draft | It is created as a draft on purpose. Publish it after approving the staged version: `gh release edit <tag> --draft=false`. |
 | A later version landed on `beta` when you wanted `latest` | Only a version without a suffix goes to `latest`. Fix an existing one with `npm dist-tag add prowlet@<version> latest`. |
-| `stage: ... is not a staging folder` | `.stage/` holds something that is not a staging folder; the script will not delete it. Move it or pass `--out`. |
+| `stage: ... is not a staging folder` | `.stage/` holds something that is not a staged package folder; the script will not delete it. Move it or pass `--out`. |
 | `npm error ... private` | You published from the repository root. Publish `.stage` instead. |
+| `shasum: ... No such file` or a hash mismatch when checking a downloaded staged version | The file name is `prowlet-<version>-<stage-id>.tgz`, and it must come from a fresh folder. A mismatch means do not approve: see [Approving the staged version](#approving-the-staged-version). |
+| `npm stage approve` is refused or asks for a code | Approval needs your second factor; use a fresh code, or approve on npmjs.com. |

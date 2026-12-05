@@ -4,8 +4,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { mkdtempSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
+
+import { nodeProcesses } from '../../src/ports/process.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 
@@ -21,6 +25,10 @@ type Input = {
   environment: Json
   policies: Json
   owner: string
+  community: Json
+  securityFileStatus: number
+  issueTemplates: Json[]
+  admins: Json[]
 }
 type Result = { item: string; problems: string[] }
 type Settings = {
@@ -34,6 +42,8 @@ const settings = (await import(
 
 const dir = join(ROOT, 'tests', 'fixtures', 'release')
 const load = (name: string): Json => JSON.parse(readFileSync(join(dir, name), 'utf8')) as Json
+const loadList = (name: string): Json[] =>
+  JSON.parse(readFileSync(join(dir, name), 'utf8')) as Json[]
 const real = (): Input => ({
   repo: load('repo.json'),
   actions: load('actions-permissions.json'),
@@ -45,6 +55,10 @@ const real = (): Input => ({
   environment: load('environment.json'),
   policies: load('deployment-branch-policies.json'),
   owner: 'sharvilk',
+  community: load('community-profile.json'),
+  securityFileStatus: 200,
+  issueTemplates: loadList('contents-issue-template.json'),
+  admins: loadList('collaborators-admin.json'),
 })
 
 const failing = (input: Input): string[] =>
@@ -95,6 +109,9 @@ describe('checkSettings', () => {
       results.map((r) => r.item),
       [
         'repo',
+        'about (description and topics)',
+        'community files',
+        'admins',
         'actions/permissions',
         'actions/permissions/workflow',
         'fork-pr-contributor-approval',
@@ -121,6 +138,38 @@ describe('checkSettings', () => {
       ['repo.security_and_analysis', undefined],
     ]
     for (const [path, value] of changes) assert.deepEqual(withValue(path, value), ['repo'], path)
+  })
+
+  it('fails the about item without a description or topics', () => {
+    const item = ['about (description and topics)']
+    assert.deepEqual(withValue('repo.description', ''), item)
+    assert.deepEqual(withValue('repo.description', null), item)
+    assert.deepEqual(withValue('repo.topics', []), item)
+  })
+
+  it('fails the community item for each missing file', () => {
+    const item = ['community files']
+    for (const key of [
+      'readme',
+      'license',
+      'code_of_conduct_file',
+      'contributing',
+      'pull_request_template',
+    ]) {
+      assert.deepEqual(withValue(`community.files.${key}`, null), item, key)
+    }
+    assert.deepEqual(withValue('securityFileStatus', 404), item, 'no SECURITY.md')
+    assert.deepEqual(withValue('issueTemplates', []), item, 'no issue templates')
+  })
+
+  it('fails the admins item unless the owner is the only administrator', () => {
+    const item = ['admins']
+    assert.deepEqual(withValue('admins', []), item)
+    assert.deepEqual(withValue('admins.0.login', 'someone-else'), item)
+    assert.deepEqual(
+      mutated((i) => void i.admins.push({ login: 'second' })),
+      item,
+    )
   })
 
   it('fails the Actions items', () => {
@@ -223,7 +272,11 @@ describe('checkSettings', () => {
     const item = ['environment "release"']
     assert.deepEqual(withValue('environment.can_admins_bypass', true), item)
     assert.deepEqual(withValue('policies.branch_policies', []), item)
-    assert.deepEqual(withValue('owner', 'someone-else'), item)
+    assert.deepEqual(
+      withValue('owner', 'someone-else'),
+      ['admins', ...item],
+      'owner not admin or reviewer',
+    )
     assert.deepEqual(
       mutated((i) => (i.environment = { message: 'Not Found' })),
       item,
@@ -261,8 +314,12 @@ describe('check-repo-settings command', () => {
     '/actions/permissions/fork-pr-contributor-approval': 'fork-pr-approval.json',
     '/private-vulnerability-reporting': 'private-vulnerability-reporting.json',
     '/rulesets': 'rulesets-list.json',
+    '/contents/.github/ISSUE_TEMPLATE': 'contents-issue-template.json',
     '/rulesets/28837552': 'ruleset-28837552.json',
     '/rulesets/28837553': 'ruleset-28837553.json',
+    '/community/profile': 'community-profile.json',
+    '/contents/SECURITY.md': 'contents-security.json',
+    '/collaborators?affiliation=all&permission=admin': 'collaborators-admin.json',
     '/environments/release': 'environment.json',
     '/environments/release/deployment-branch-policies': 'deployment-branch-policies.json',
   }
@@ -295,7 +352,7 @@ describe('check-repo-settings command', () => {
   it('exits 0 and prints ok for every item on the real set', () => {
     const { value, out } = quietly(() => settings.main([], serve()))
     assert.equal(value, 0)
-    assert.equal(out.match(/^ok /gm)?.length, 9)
+    assert.equal(out.match(/^ok /gm)?.length, 12)
     assert.doesNotMatch(out, /MISMATCH/)
   })
 
@@ -337,8 +394,50 @@ describe('check-repo-settings command', () => {
     assert.equal(quietly(() => settings.main([], broken)).value, 2)
   })
 
+  it('reports the collaborators list as unreadable, with a clear message, when gh lacks push access', () => {
+    const denied = {
+      status: 403,
+      body: { message: 'Must have push access to view repository collaborators.' },
+    }
+    const { value, out } = quietly(() =>
+      settings.main([], serve({ '/collaborators?affiliation=all&permission=admin': denied })),
+    )
+    assert.equal(value, 2)
+    assert.match(out, /cannot list the repository's collaborators \(it needs push access\)/)
+  })
+
+  it('treats a missing SECURITY.md or issue template folder as a mismatch', () => {
+    const gone = { status: 404, body: { message: 'Not Found' } }
+    const { value, out } = quietly(() =>
+      settings.main(
+        [],
+        serve({ '/contents/SECURITY.md': gone, '/contents/.github/ISSUE_TEMPLATE': gone }),
+      ),
+    )
+    assert.equal(value, 1)
+    assert.match(
+      out,
+      /MISMATCH {2}community files: SECURITY\.md is not on the default branch \(HTTP 404\)/,
+    )
+    assert.match(out, /MISMATCH {2}community files: \.github\/ISSUE_TEMPLATE has no files/)
+  })
+
   it('exits 2 for a bad argument', () => {
     assert.equal(quietly(() => settings.main(['not a repo'], serve())).value, 2)
     assert.equal(quietly(() => settings.main(['a/b', 'c'], serve())).value, 2)
+  })
+})
+
+describe('check-repo-settings run through a symlink', () => {
+  it('still runs main: a bad argument gives exit 2, not a silent exit 0', async () => {
+    const link = join(mkdtempSync(join(tmpdir(), 'prowlet-link-')), 'check.mjs')
+    symlinkSync(join(ROOT, 'scripts', 'check-repo-settings.mjs'), link)
+    const run = await nodeProcesses.run('node', [link, 'not a repo'], {
+      cwd: tmpdir(),
+      env: { PATH: process.env.PATH ?? '' },
+      timeoutMs: 30_000,
+    })
+    assert.equal(run.exit.code, 2)
+    assert.match(run.stderr, /usage: node scripts\/check-repo-settings\.mjs/)
   })
 })

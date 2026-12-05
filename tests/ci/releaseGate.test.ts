@@ -4,8 +4,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { mkdtempSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
+
+import { nodeProcesses } from '../../src/ports/process.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const OWNER = 'sharvilk'
@@ -59,6 +63,34 @@ describe('checkReleaseGate', () => {
     const team = clone(environment) as { protection_rules: { reviewers: { type: string }[] }[] }
     for (const rule of team.protection_rules) for (const r of rule.reviewers ?? []) r.type = 'Team'
     assert.match(check(team, policies).join('\n'), /do not list the owner/)
+  })
+
+  it('fails with an extra reviewer, a team, or a team alone', () => {
+    type Rules = { protection_rules: { reviewers?: unknown[] }[] }
+    const reviewers = (e: Json): unknown[] =>
+      (e as Rules).protection_rules.find((r) => r.reviewers)?.reviewers ?? []
+    const owner = reviewers(environment)[0]
+
+    const extraUser = clone(environment)
+    reviewers(extraUser).push({ type: 'User', reviewer: { login: 'second-person' } })
+    assert.match(check(extraUser, policies).join('\n'), /alone, found 2 reviewers/)
+
+    const extraTeam = clone(environment)
+    reviewers(extraTeam).push({ type: 'Team', reviewer: { slug: 'staff' } })
+    assert.match(check(extraTeam, policies).join('\n'), /alone, found 2 reviewers/)
+
+    const teamOnly = clone(environment)
+    reviewers(teamOnly).splice(0, 1, { type: 'Team', reviewer: { slug: 'staff' } })
+    assert.match(check(teamOnly, policies).join('\n'), /do not list the owner/)
+    assert.ok(owner, 'control: the recorded environment has the owner')
+  })
+
+  it('fails when the reviewers rule prevents self review, which would hang a solo release', () => {
+    const strict = clone(environment) as { protection_rules: { prevent_self_review?: boolean }[] }
+    for (const rule of strict.protection_rules) rule.prevent_self_review = true
+    assert.match(check(strict, policies).join('\n'), /prevents self review/)
+    for (const rule of strict.protection_rules) delete rule.prevent_self_review
+    assert.match(check(strict, policies).join('\n'), /prevents self review/)
   })
 
   it('accepts the owner login in any letter case', () => {
@@ -223,5 +255,19 @@ describe('check-release-gate command', () => {
       ),
       2,
     )
+  })
+})
+
+describe('check-release-gate run through a symlink', () => {
+  it('still runs main: missing settings give exit 2, not a silent exit 0', async () => {
+    const link = join(mkdtempSync(join(tmpdir(), 'prowlet-link-')), 'gate.mjs')
+    symlinkSync(join(ROOT, 'scripts', 'check-release-gate.mjs'), link)
+    const run = await nodeProcesses.run('node', [link], {
+      cwd: tmpdir(),
+      env: { PATH: process.env.PATH ?? '' },
+      timeoutMs: 30_000,
+    })
+    assert.equal(run.exit.code, 2)
+    assert.match(run.stderr, /set RELEASE_GATE_REPO/)
   })
 })

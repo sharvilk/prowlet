@@ -21,7 +21,8 @@
  * Exit codes: 0 the gate holds, 1 at least one problem (one line each), 2 a response could not be read, was not
  * HTTP 200 or was not JSON.
  */
-import { pathToFileURL } from 'node:url'
+import { realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 export const ENVIRONMENT = 'release'
 export const TAG_PATTERN = 'v*.*.*'
@@ -45,19 +46,27 @@ export function checkReleaseGate({ environment, policies, owner }) {
     if (reviewerRules.length === 0) {
       problems.push(`the environment "${ENVIRONMENT}" has no required reviewers rule`)
     } else {
-      const listed = reviewerRules.some(
-        (rule) =>
-          Array.isArray(rule.reviewers) &&
-          rule.reviewers.some(
-            (entry) =>
-              isObject(entry) &&
-              entry.type === 'User' &&
-              isObject(entry.reviewer) &&
-              typeof entry.reviewer.login === 'string' &&
-              entry.reviewer.login.toLowerCase() === owner.toLowerCase(),
-          ),
+      const entries = reviewerRules.flatMap((rule) =>
+        Array.isArray(rule.reviewers) ? rule.reviewers : [],
       )
-      if (!listed) problems.push(`the required reviewers do not list the owner ${owner}`)
+      const isOwner = (entry) =>
+        isObject(entry) &&
+        entry.type === 'User' &&
+        isObject(entry.reviewer) &&
+        typeof entry.reviewer.login === 'string' &&
+        entry.reviewer.login.toLowerCase() === owner.toLowerCase()
+      if (!entries.some(isOwner)) {
+        problems.push(`the required reviewers do not list the owner ${owner}`)
+      } else if (entries.length !== 1) {
+        problems.push(
+          `the required reviewers must be the owner ${owner} alone, found ${entries.length} reviewers`,
+        )
+      }
+      if (reviewerRules.some((rule) => rule.prevent_self_review !== false)) {
+        problems.push(
+          'the required reviewers rule prevents self review (prevent_self_review must be false for a solo release)',
+        )
+      }
     }
 
     if (environment.can_admins_bypass !== false) {
@@ -156,6 +165,14 @@ export async function main(env = process.env, fetchImpl = globalThis.fetch) {
   return problems.length === 0 ? 0 : 1
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/** True when this file is the program being run; real paths, so a symlinked path to it still counts. */
+function runAsScript() {
+  return (
+    process.argv[1] !== undefined &&
+    realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])
+  )
+}
+
+if (runAsScript()) {
   process.exit(await main())
 }
