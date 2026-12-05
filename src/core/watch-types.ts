@@ -1,0 +1,329 @@
+// The records the watcher passes around. Everything that comes from GitHub is parsed into these
+// before anything else looks at it (github-parse.ts); nothing downstream sees raw JSON.
+
+import type { BreakerState } from './breaker.js'
+import { INITIAL_BREAKER } from './breaker.js'
+import type { FailureTail } from './limitSignals.js'
+import type { UsagePause } from './usageLimit.js'
+
+export type RepoRef = {
+  owner: string
+  name: string
+}
+
+/** A repository's key everywhere in PRowlet: `owner/name` in lower case (GitHub ignores case). */
+export type RepoKey = string
+
+/** How the owner was asked: personally, through one of their teams, or both. */
+export type RequestedVia = 'user' | 'team' | 'both'
+
+export type PullFacts = {
+  repo: RepoKey
+  number: number
+  title: string
+  state: 'open' | 'closed'
+  merged: boolean
+  draft: boolean
+  author: { login: string; isBot: boolean }
+  labels: readonly string[]
+  requestedUsers: readonly string[]
+  requestedTeamIds: readonly number[]
+  /** When the pull request was opened (ISO). */
+  createdAt: string
+  headSha: string
+  baseSha: string
+  baseRef: string
+  /** GitHub's numeric id of the base repository, as text; null when the answer had none or not a positive integer. */
+  repositoryId: string | null
+}
+
+export type Viewer = {
+  login: string
+  /** Null when the teams could not be listed (the token lacks the scope): team requests cannot be told apart. */
+  teamIds: readonly number[] | null
+}
+
+export type SkipReason =
+  | 'repo_not_allowed'
+  | 'not_open'
+  | 'own_pull_request'
+  | 'bot_author'
+  | 'author_skipped'
+  | 'draft'
+  | 'skip_label'
+  | 'not_requested'
+  | 'teams_off'
+  | 'teams_unreadable'
+  | 'not_found'
+  | 'unreadable'
+  | 'forbidden'
+
+/** Skips that only say the pull request could not be read: they are no verdict on whether it should be reviewed. */
+export const UNDECIDED_SKIPS: ReadonlySet<SkipReason> = new Set<SkipReason>([
+  'unreadable',
+  'forbidden',
+])
+
+/** The only gate refusals a re-review job gets past, at claim and when the watcher records a skip: GitHub drops the owner from the requested reviewers once he has reviewed. */
+export const REREVIEW_PASSES: ReadonlySet<SkipReason> = new Set<SkipReason>([
+  'not_requested',
+  'teams_unreadable',
+])
+
+export type GateVerdict = { ok: true; via: RequestedVia } | { ok: false; reason: SkipReason }
+
+/**
+ * `superseded`: the pull request has a newer head. `dropped`: the pull request is no longer to be
+ * reviewed (a later read refused it); the reason is in `QueuedJob.failure`.
+ */
+export type QueueState =
+  'queued' | 'backlog' | 'reviewing' | 'done' | 'failed' | 'superseded' | 'dropped'
+
+/** Where a candidate came from. */
+export type Source = 'notification' | 'search'
+
+/** One review to do: one pull request at one head commit. */
+export type QueuedJob = {
+  id: number
+  repo: RepoKey
+  number: number
+  headSha: string
+  baseSha: string
+  baseRef: string
+  title: string
+  author: string
+  via: RequestedVia
+  state: QueueState
+  source: Source
+  /** How many times claiming it failed for a reason specific to this job (not the network, the token or a rate limit). */
+  attempts: number
+  /** Why it was given up on (state `failed`) or dropped (state `dropped`); null otherwise. */
+  failure: string | null
+  /** How many findings the review that finished it kept (state `done`); null otherwise. */
+  findings: number | null
+  /** The review that finished it (state `done`) was a dry run: it is never published as it is, and a live start or `prowlet review` queues it again. */
+  dry: boolean
+  /** Queued by the head-move pass: the claim-time gate lets it past "not requested" and its team twin, and nothing else. */
+  rereview: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+/**
+ * What was last decided about one pull request, so a search hit that has not changed costs no
+ * request. `pending` means found (by a notification or the search) and not yet read and decided.
+ */
+export type StoredCheck = {
+  repo: RepoKey
+  number: number
+  /** The `updated_at` of the search hit this was decided on; null when it came from a notification. */
+  seenUpdatedAt: string | null
+  verdict: 'accepted' | 'skipped' | 'pending'
+  reason: SkipReason | null
+  /** True when the pull request was already open and requested at the first start: never reviewed on its own. */
+  baseline: boolean
+  checkedAt: number
+  /** What the decision depended on (see `decisionFingerprint`); a change re-opens a skip. */
+  fingerprint: string | null
+  /** GitHub's own words for a refusal that was recorded as a skip. */
+  detail: string | null
+}
+
+/** A pull request waiting to be read and decided: kept in the database until it is. */
+export type PendingCheck = {
+  repo: RepoKey
+  number: number
+  source: Source
+  /** Listed by the first-start search. */
+  listed: boolean
+  /** When GitHub's own data says the owner was asked (ISO); null when it does not say. */
+  requestAt: string | null
+  seenUpdatedAt: string | null
+}
+
+/** What the watcher records when it finds a pull request that may need a review. */
+export type PendingInput = {
+  repo: RepoKey
+  number: number
+  source: Source
+  listed: boolean
+  requestAt: string | null
+  /** The notification thread's `updated_at`, so an overlap fetch does not re-open a decided pull request. */
+  eventAt: string | null
+  seenUpdatedAt: string | null
+}
+
+export type FailureKind =
+  | 'token_unavailable'
+  | 'auth'
+  | 'forbidden'
+  | 'rate_limited'
+  | 'network'
+  | 'server'
+  | 'bad_response'
+  | 'bad_request'
+
+/** Why a pass could not finish, in words the command line can show as they are. */
+export type WatchFailure = {
+  kind: FailureKind
+  message: string
+  /** When GitHub said how long to wait. */
+  retryAfterMs?: number
+}
+
+export type DiscoveryMode = 'notifications' | 'search_only'
+
+/** The watcher's small scalars, kept between passes and between runs. */
+export type WatchState = {
+  firstStartAt: number | null
+  /** False until the first search has finished and listed what was open at the first start. */
+  baselineDone: boolean
+  /** When the first search finished (ms); null until then. Later than `firstStartAt` when the first passes failed before it. */
+  baselineAt: number | null
+  /** True when that first search saw every open request (GitHub did not cut it off). */
+  baselineComplete: boolean
+  /** The allow-list entries ('*' for everything) the complete first search covered. */
+  baselineScopes: readonly string[]
+  notificationsEtag: string | null
+  /** ISO time: threads updated after this are fetched when the ETag changes. */
+  notificationsSince: string | null
+  /** Set while a long notification window is being read page by page across passes. */
+  notificationsResume: { before: string; nextSince: string; etag: string | null } | null
+  lastSearchAt: number | null
+  mode: DiscoveryMode
+  modeReason: string | null
+  /** When search-only mode last tried the notifications API again. */
+  notificationsProbeAt: number | null
+  login: string | null
+  teamIds: readonly number[] | null
+  identityCheckedAt: number | null
+  lastFailure: (WatchFailure & { at: number }) | null
+  lastPassAt: number | null
+  /** The queue-wide pause a usage limit started (kept after it ends, for the back-off); null before any limit and after a review worked. */
+  usageLimit: UsagePause | null
+  /** Rate-limit signals without a usage limit in a row (a throttle), and until when reviews are held for the latest; null when none. Cleared by a review that works. */
+  throttle: { streak: number; until: number } | null
+  /** Set once a run showed an administrator's switch-off: the one notification of the episode has been raised. Cleared by a review that works. */
+  adminPause: { at: number } | null
+  /** The newest failure whose output was not recognised as a usage limit, kept to learn real wordings; null before any. Overwritten, never grows. */
+  lastUnrecognisedFailure: UnrecognisedFailure | null
+  /** The raw text of the newest recognised usage limit, kept the same way; null before any. Overwritten, never grows. */
+  lastLimitTail: UnrecognisedFailure | null
+  /** The owner paused reviewing (`prowlet pause`): the watcher still queues, nothing is reviewed until `resume`. */
+  paused: boolean
+  /** When it was paused (ms); null while not paused. */
+  pausedAt: number | null
+  /** `usage-limit` when PRowlet paused itself because the limit kept coming back; null for a pause the owner asked for. */
+  pausedFor: 'usage-limit' | null
+  /** The circuit breaker over reviews that fail for ordinary engine reasons (see breaker.ts). */
+  breaker: BreakerState
+  /** The last review that finished, and whether it was a dry run (nothing posted); null before any. */
+  lastReview: { at: number; dry: boolean } | null
+  /**
+   * The last claim-time 5xx that counted as an attempt, for the whole queue, and whether a claim-time
+   * read has succeeded since: another one counts only after the window and an answer.
+   */
+  lastServerAttempt: { at: number; answered: boolean } | null
+  /** The PRowlet that last ran `start`: its version, node and command file, and when it began. `init` and `service install` restart a service that differs from the PRowlet running them. */
+  startedWith: { version: string; nodePath: string; cliPath: string; at: number } | null
+  /** Per channel, notifications that another channel delivered but this one did not, since this one last sent. */
+  notifyFailures: Record<string, { count: number; firstAt: number; lastAt: number }>
+}
+
+/** The kept tail of a failure nobody recognised, or of a recognised usage limit (see limitSignals.ts); text from `claude`, shown only to the owner. */
+export type UnrecognisedFailure = {
+  at: number
+  /** `owner/name#number` of the job, lower-case owner/name. */
+  job: string
+  /** The engine failure kind it was classified as. */
+  kind: string
+  tail: FailureTail
+}
+
+/** What a row of `prowlet log` is about; the words shown for each are fixed (core/history.ts). */
+export type EventKind =
+  | 'pass'
+  | 'review_started'
+  | 'review_done'
+  | 'review_failed'
+  | 'review_requeued'
+  | 'unannounced_failures'
+  | 'usage_limit'
+  | 'circuit_breaker'
+  | 'notification'
+  | 'requested'
+  | 'paused'
+  | 'resumed'
+  | 'config_unreadable'
+  | 'head_move'
+
+/** One thing PRowlet did: ids and a fixed sentence, never text from a pull request or from the model. */
+export type HistoryEvent = {
+  kind: EventKind
+  repo: RepoKey | null
+  number: number | null
+  headSha: string | null
+  detail: string
+}
+
+/** How many history rows are kept; older ones are removed as new ones arrive. */
+export const MAX_EVENTS = 1000
+
+export type StoredEvent = HistoryEvent & { id: number; at: number }
+
+export type ReviewMd = { text: string; truncated: boolean }
+
+/**
+ * What the engine is handed for one review. `title` is text written by another person and is data:
+ * the engine must never treat it as an instruction.
+ */
+export type ReviewJob = {
+  jobId: number
+  repo: RepoRef
+  number: number
+  headSha: string
+  baseSha: string
+  baseRef: string
+  title: string
+  author: string
+  via: RequestedVia
+  /** The repository's default branch: only a pull request into it gets the repository's `REVIEW.md`. */
+  defaultBranch: string
+}
+
+/** What the watcher knows before it has ever run. */
+export const INITIAL_WATCH_STATE: WatchState = {
+  firstStartAt: null,
+  baselineDone: false,
+  baselineAt: null,
+  baselineComplete: false,
+  baselineScopes: [],
+  notificationsEtag: null,
+  notificationsSince: null,
+  notificationsResume: null,
+  lastSearchAt: null,
+  mode: 'notifications',
+  modeReason: null,
+  notificationsProbeAt: null,
+  login: null,
+  teamIds: null,
+  identityCheckedAt: null,
+  lastFailure: null,
+  lastPassAt: null,
+  usageLimit: null,
+  throttle: null,
+  adminPause: null,
+  lastUnrecognisedFailure: null,
+  lastLimitTail: null,
+  paused: false,
+  pausedAt: null,
+  pausedFor: null,
+  breaker: INITIAL_BREAKER,
+  lastReview: null,
+  lastServerAttempt: null,
+  startedWith: null,
+  notifyFailures: {},
+}
+
+/** The `StoreError` code of a state database written by a newer PRowlet than this one. */
+export const NEWER_SCHEMA_CODE = 'newer-schema'

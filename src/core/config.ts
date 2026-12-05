@@ -1,0 +1,194 @@
+// `config.toml` as typed settings: the watcher's allow-list, the scheduler's settings, the notifier's
+// two switches and the size limit of PRowlet's own clone store.
+//
+//   text ──parseToml──► table tree ──resolveConfig──► { watch, schedule, notify, clones }
+//                                            │
+//                                            └─ every problem is an issue: the key, its line, a fixed sentence
+//
+//   [watch]      allow, safety_net_search_minutes     (watch-scope.ts)
+//   [repos."o/n"] teams, approve                      (watch-scope.ts)
+//   [skip]       labels, authors                      (watch-scope.ts)
+//   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
+//                interactive_unknown, review_budget_usd   (scheduler.ts)
+//   [notify]     macos (true or false), webhook ("" or an address)
+//   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused)
+//
+// A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:
+// all errors. Nothing here repeats a value in a message. An empty file (or none) gives the defaults:
+// nothing is watched.
+
+import { parseToml } from './toml.js'
+import type { TomlTable, TomlValue } from './toml.js'
+import { resolveScheduleConfig } from './scheduler.js'
+import type { ScheduleConfig } from './scheduler.js'
+import { checkWebhookUrl } from './webhookPayload.js'
+import { DEFAULT_WATCH_CONFIG, parseWatchConfig } from './watch-scope.js'
+import type { WatchConfig } from './watch-scope.js'
+
+/** The notifier's settings (the same shape `createNotifier` takes). */
+export type NotifySettings = { macos: boolean; webhook: string }
+
+export type ProwletConfig = {
+  watch: WatchConfig
+  schedule: ScheduleConfig
+  notify: NotifySettings
+  clones: CloneSettings
+}
+
+/** PRowlet's own clone store: a new clone is refused once the store is this large. */
+export type CloneSettings = { maxGib: number }
+
+export const DEFAULT_CLONE_MAX_GIB = 20
+const CLONE_MAX_GIB_LIMIT = 100_000
+
+export type ConfigIssue = {
+  /** The dotted key; null for a problem with the file as a whole. */
+  key: string | null
+  /** 1-based; absent when the key has no line (a default, or the whole file). */
+  line?: number
+  message: string
+}
+
+export type ConfigResult =
+  { ok: true; config: ProwletConfig } | { ok: false; issues: ConfigIssue[] }
+
+const TOP_LEVEL = ['watch', 'repos', 'skip', 'schedule', 'notify', 'clones']
+/** The keys a syntax error may name: text from the file is never put in a message otherwise. */
+const KNOWN_KEYS = new Set([
+  ...TOP_LEVEL,
+  'watch.allow',
+  'watch.safety_net_search_minutes',
+  'schedule.max_reviews_per_day',
+  'schedule.quiet_hours',
+  'schedule.time_zone',
+  'schedule.wait_for_interactive',
+  'schedule.interactive_unknown',
+  'schedule.review_budget_usd',
+  'notify.macos',
+  'notify.webhook',
+  'clones.max_gib',
+])
+const NOTIFY_KEYS = ['macos', 'webhook']
+export const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
+
+function isTable(value: TomlValue | undefined): value is TomlTable {
+  return typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Plain objects for the readers that expect `unknown` (a table is already one). */
+function asPlain(value: TomlValue | undefined): unknown {
+  return value
+}
+
+export function resolveConfig(text: string, systemTimeZone: string): ConfigResult {
+  const read = parseToml(text)
+  if (!read.ok) {
+    const { line, key, message } = read.error
+    return {
+      ok: false,
+      issues: [{ key: key !== null && KNOWN_KEYS.has(key) ? key : null, line, message }],
+    }
+  }
+  const { value: root, lines } = read.parsed
+  const issues: ConfigIssue[] = []
+  const lineOf = (key: string): number | undefined => lines.get(key)
+  const add = (key: string | null, message: string): void => {
+    const line = key === null ? undefined : (lineOf(key) ?? lineOf(`repos.${key}`))
+    issues.push({ key, ...(line === undefined ? {} : { line }), message })
+  }
+
+  for (const key of Object.keys(root)) {
+    if (!TOP_LEVEL.includes(key)) add(key, 'unknown setting')
+  }
+
+  // The watcher's part is read by its own parser, which names the key inside its sentence.
+  const watchInput: Record<string, unknown> = {}
+  for (const name of ['watch', 'repos', 'skip']) {
+    if (root[name] !== undefined) watchInput[name] = asPlain(root[name])
+  }
+  let watch = DEFAULT_WATCH_CONFIG
+  const watched = parseWatchConfig(Object.keys(watchInput).length === 0 ? undefined : watchInput)
+  if (watched.ok) watch = watched.config
+  else {
+    const named = /'([^']+)'/.exec(watched.error)
+    add(named?.[1] ?? null, watched.error)
+  }
+
+  let schedule: ScheduleConfig | undefined
+  const scheduleTable = root['schedule']
+  if (scheduleTable !== undefined && !isTable(scheduleTable))
+    add('schedule', "'schedule' must be a table")
+  else {
+    const resolved = resolveScheduleConfig(scheduleTable ?? {}, systemTimeZone)
+    const known = [
+      'max_reviews_per_day',
+      'quiet_hours',
+      'time_zone',
+      'wait_for_interactive',
+      'interactive_unknown',
+      'review_budget_usd',
+    ]
+    for (const key of Object.keys(scheduleTable ?? {})) {
+      if (!known.includes(key)) add(`schedule.${key}`, 'unknown setting')
+    }
+    if (resolved.ok) schedule = resolved.value
+    else for (const issue of resolved.issues) add(`schedule.${issue.key}`, issue.message)
+  }
+
+  let notify: NotifySettings = { macos: false, webhook: '' }
+  const notifyTable = root['notify']
+  if (notifyTable !== undefined && !isTable(notifyTable)) add('notify', "'notify' must be a table")
+  else if (notifyTable !== undefined) {
+    for (const key of Object.keys(notifyTable)) {
+      if (!NOTIFY_KEYS.includes(key)) add(`notify.${key}`, 'unknown setting')
+    }
+    const macos = notifyTable['macos']
+    if (macos !== undefined) {
+      if (typeof macos === 'boolean') notify = { ...notify, macos }
+      else add('notify.macos', 'must be true or false (without quotes)')
+    }
+    const webhook = notifyTable['webhook']
+    if (webhook !== undefined) {
+      if (typeof webhook !== 'string')
+        add('notify.webhook', 'must be text: an address, or "" for none')
+      else if (webhook.trim() !== '') {
+        const checked = checkWebhookUrl(webhook)
+        if (checked.ok) notify = { ...notify, webhook: checked.url }
+        else add('notify.webhook', checked.message.replace(/^notify\.webhook /, ''))
+      }
+    }
+  }
+
+  let clones: CloneSettings = { maxGib: DEFAULT_CLONE_MAX_GIB }
+  const clonesTable = root['clones']
+  if (clonesTable !== undefined && !isTable(clonesTable)) add('clones', "'clones' must be a table")
+  else if (clonesTable !== undefined) {
+    for (const key of Object.keys(clonesTable)) {
+      if (key !== 'max_gib') add(`clones.${key}`, 'unknown setting')
+    }
+    const maxGib = clonesTable['max_gib']
+    if (maxGib !== undefined) {
+      if (
+        typeof maxGib === 'number' &&
+        Number.isInteger(maxGib) &&
+        maxGib >= 1 &&
+        maxGib <= CLONE_MAX_GIB_LIMIT
+      ) {
+        clones = { maxGib }
+      } else add('clones.max_gib', `must be a whole number of GiB from 1 to ${CLONE_MAX_GIB_LIMIT}`)
+    }
+  }
+
+  if (issues.length > 0 || schedule === undefined) {
+    issues.sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity))
+    return { ok: false, issues }
+  }
+  return { ok: true, config: { watch, schedule, notify, clones } }
+}
+
+/** One line per issue, in fixed wording: `line 12: 'notify.macos': must be true or false`. */
+export function describeIssue(issue: ConfigIssue): string {
+  const where = issue.line === undefined ? '' : `line ${issue.line}: `
+  const what = issue.key === null ? '' : `'${issue.key}': `
+  return `${where}${what}${issue.message}`
+}

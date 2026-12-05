@@ -1,0 +1,273 @@
+// What the watcher needs from the outside world, as types: a read-only way to ask GitHub, a source
+// of the token, and the place its state lives. The implementations are in the ports folder; tests hand in
+// fakes or an in-memory database.
+
+import type {
+  PendingCheck,
+  PendingInput,
+  HistoryEvent,
+  QueueState,
+  QueuedJob,
+  StoredCheck,
+  StoredEvent,
+  WatchState,
+} from './watch-types.js'
+import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
+import type { UsagePause } from './usageLimit.js'
+
+/** What GitHub answered. Header names are lower case. `body` is parsed JSON, or text when text was asked for. */
+export type HttpResponse = {
+  status: number
+  headers: Readonly<Record<string, string>>
+  body: unknown
+}
+
+export type GetOptions = {
+  /** Sent as `If-None-Match`; a 304 comes back with no body. */
+  etag?: string
+  /** Abandons the request when it aborts. */
+  signal?: AbortSignal
+}
+
+/**
+ * The only way PRowlet talks to GitHub. It can only read: there is no method for anything else, so
+ * no code that holds one can post, review, react or mark a notification read.
+ */
+export type GithubHttp = {
+  /** `path` starts with `/` and carries its own query string. Rejects only when the network fails. */
+  get(path: string, options?: GetOptions): Promise<HttpResponse>
+}
+
+/** The owner's GitHub token, in memory only. */
+export type TokenSource = {
+  get(): Promise<string>
+  /** Forget the token, after GitHub rejected it, so the next call asks again. */
+  invalidate(): void
+}
+
+/** A job as the watcher first describes it: the store adds its id and times. */
+export type NewJob = Omit<
+  QueuedJob,
+  'id' | 'createdAt' | 'updatedAt' | 'attempts' | 'failure' | 'findings' | 'dry' | 'rereview'
+> & {
+  /** Queued by the head-move pass: the claim-time gate lets it past "not requested" only. Absent means false. */
+  rereview?: boolean
+}
+
+export type SaveResult = {
+  job: 'inserted' | 'duplicate' | 'none'
+  /** Waiting jobs of the pull request that a refusal retired (see `saveCheck`). */
+  dropped: number
+}
+
+/** The repository id pinned the first time a repository was read: `repositoryId` is digits as text; null when what is stored is not 1 to 20 digits. */
+export type RepoPin = { repo: string; repositoryId: string | null; pinnedAt: number }
+
+export type OutcomeKind = 'approved' | 'needs_you' | 'draft'
+
+/** What a finished review did on GitHub. `reviewId` is null only for `needs_you`, which wrote nothing. */
+export type NewOutcome = {
+  kind: OutcomeKind
+  reviewId: number | null
+  postedHead: string
+  repositoryId: string
+}
+
+export type StoredOutcome = NewOutcome & {
+  jobId: number
+  repo: string
+  number: number
+  /** Milliseconds since 1970, when the outcome was recorded. */
+  outcomeAt: number
+}
+
+/** The outbox in the state database (see notifications.ts). Every method is one transaction. */
+export type NotificationStore = {
+  getState(): WatchState
+  patchState(patch: Partial<WatchState>): void
+  addEvent(event: HistoryEvent, now: number): void
+  /** Writes one row; null when its `episode` was raised before (the first row is kept). */
+  raiseNotification(notification: NewNotification): number | null
+  /** Rows not yet sent, not a dry run and not waiting for a retry, oldest first. */
+  listUnsent(now: number, limit: number): StoredNotification[]
+  /** The newest `limit` rows of every kind, dry ones included, oldest first. */
+  listRecent(limit: number): StoredNotification[]
+  /** Rows not yet sent and not a dry run, whatever their retry time. */
+  countUnsent(): number
+  /** Rows given up on after `maxAttempts` failed sends and still stored (the table keeps the newest 1,000). */
+  countGivenUp(maxAttempts: number): number
+  markSent(id: number, now: number): void
+  /** The row will never be sent (no channel to send to): recorded as handled and never reminded about. */
+  markHandled(id: number, now: number): void
+  /**
+   * Counts a failed send. Below `maxAttempts` the row is tried again at `retryAt` and `retry` is
+   * returned; at `maxAttempts` it is recorded as handled at `now` (and never reminded about) and `gave_up` is returned.
+   */
+  markSendFailed(id: number, now: number, retryAt: number, maxAttempts: number): 'retry' | 'gave_up'
+  /** Sent `draft_ready` and `needs_you` rows nobody was reminded about and nobody touched, whose touched check is not waiting for a retry. */
+  listWaiting(now: number): WaitingNotification[]
+  markTouched(id: number, now: number): void
+  /** Marks the item reminded and writes its `reminder` row, in one transaction; false when it was already reminded. */
+  raiseReminder(id: number, reminder: NewNotification): boolean
+  /** A failed read of GitHub: look at the item again at `at`. */
+  deferTouchCheck(id: number, at: number): void
+}
+
+/** The database the watcher keeps its memory in (SQLite, in the ports folder). Every method is one transaction. */
+export type WatchStore = NotificationStore & {
+  getState(): WatchState
+  patchState(patch: Partial<WatchState>): void
+  getCheck(repo: string, number: number): StoredCheck | undefined
+  /**
+   * Saves what was decided about one pull request and, when it is to be reviewed, its job, in one
+   * transaction. A job for a head the pull request already has is a duplicate and changes nothing.
+   * The job's times are the check's `checkedAt`. A new head supersedes the pull request's earlier job that is still waiting (queued or backlog).
+   * A skip that is a verdict on the pull request (any reason but `unreadable` and `forbidden`, which only say it could not
+   * be read) also drops its waiting jobs, in the same transaction, with the skip's reason; they are matched under the name
+   * the check is saved under and under `alsoUnder` (the name GitHub reports now, after a rename or a transfer).
+   */
+  saveCheck(check: StoredCheck, job?: NewJob, alsoUnder?: string): SaveResult
+  /**
+   * Records pull requests found and still to be read, and applies `statePatch` (the cursors that
+   * moved because of them), in one transaction: a cursor never advances past a request that was
+   * not written down. A decided pull request is re-opened unless the same notification was
+   * already seen.
+   */
+  recordPending(items: readonly PendingInput[], now: number, statePatch?: Partial<WatchState>): void
+  /**
+   * Counts one failed read of a pending pull request and returns how many failed reads it has now
+   * (0 when it is not pending). The count starts again whenever the pull request is re-opened.
+   */
+  noteReadFailure(repo: string, number: number): number
+  /** Entries found but not yet decided, oldest first. */
+  listPending(limit: number): PendingCheck[]
+  countPending(): number
+  listJobs(states?: readonly QueueState[]): QueuedJob[]
+  /**
+   * Takes the next queued job and marks it being reviewed. Jobs that never failed come first (the
+   * ones the owner asked for ahead of the rest, then oldest first); then the rest, the one that
+   * failed longest ago first. A job that just failed, or whose claim GitHub could not answer,
+   * therefore waits behind every other queued job, however it was queued.
+   */
+  claimNext(now: number): QueuedJob | undefined
+  /**
+   * A claimed job that failed for a reason specific to it: back to the queue, or to `failed` with
+   * the reason once it has failed `maxAttempts` times.
+   */
+  releaseClaim(
+    id: number,
+    now: number,
+    reason: string,
+    maxAttempts: number,
+    /** Written in the same transaction when the job ends `failed`. */
+    notification?: NewNotification,
+  ): 'requeued' | 'failed'
+  /** A claimed job put back because of something that is not its fault (the network, the token, a rate limit): no attempt is counted. It goes behind the other queued jobs (`last_failed_at` is stamped). */
+  requeue(id: number, now: number): void
+  /**
+   * A queued job whose review ended because the pull request moved: it goes behind the other queued
+   * jobs, with no attempt counted and no give-back.
+   */
+  sendBack(id: number, now: number): void
+  /**
+   * A claimed job that hit the Claude usage limit, in one transaction: the pause is stored, the job
+   * goes back to queued with no attempt counted, and the review is taken back off `day`'s count.
+   */
+  holdForUsageLimit(id: number, pause: UsagePause, now: number, day: string): void
+  /** A claimed job that is not to be reviewed: `superseded` (a newer head exists) or `dropped` (refused by a fresh read, with the reason). */
+  retire(id: number, state: 'superseded' | 'dropped', reason: string | null, now: number): void
+  /** `findings` is how many the review kept; stored with `done`. `dry` records that the review was a dry run, so nothing may publish it. */
+  finish(
+    id: number,
+    state: 'done' | 'failed',
+    now: number,
+    findings?: number,
+    dry?: boolean,
+    /** Written in the same transaction as the outcome. */
+    notification?: NewNotification,
+    /** What PRowlet did on GitHub for this review; written with the state, only when the job was still being reviewed. Only with the `done` state and not for a dry run; an invalid one, or any other state, throws a `StoreError` and writes nothing. */
+    outcome?: NewOutcome,
+  ): void
+  /**
+   * Pins the repository's GitHub id the first time it is read; a later call for a repository that has a pin
+   * changes nothing, whatever id it brings. `repositoryId` must be 1 to 20 digits (else a `StoreError`).
+   */
+  pinRepository(repo: string, repositoryId: string, now: number): void
+  /** The pinned id of the repository; null when there is no pin or the stored value is not 1 to 20 digits. Never throws for what the file holds. */
+  getPin(repo: string): string | null
+  /** Every pin, by repository name; an unreadable stored id comes back as null. */
+  listPins(): RepoPin[]
+  /** How many re-review jobs the head-move pass queued for each pull request (any state), by repository and number. */
+  listRereviews(): { repo: string; number: number; count: number }[]
+  /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
+  listOutcomes(repo: string, number: number): StoredOutcome[]
+  /** Pull requests with a not-forgotten approved or needs_you outcome, newest outcome first; `limit` is a positive integer (else a `StoreError`). */
+  listOutcomePulls(limit: number): { repo: string; number: number }[]
+  /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
+  forgetOutcomes(repo: string, number: number, now: number): number
+  /**
+   * A claimed job whose review was stopped from outside (not its fault, not the seat's): back to
+   * queued with no attempt counted, and the review taken back off `day`'s count, in one transaction.
+   * With `rotate` (the circuit breaker gave it back after it failed) the job also goes behind the others in the queue,
+   * and the give-back is remembered: from the second one in a row an attempt is counted when a review of some job
+   * finished (the `lastReview` time) after this job's `last_failed_at` (its last failure, give-back, unanswered claim or moved review), which proves the fault is this job's and not shared;
+   * from the third one in a row an attempt is also counted when `limit.seatSpent` says the failed run used the owner's Claude seat,
+   * so a job that keeps costing something cannot be retried for ever while nothing else works, and a shared outage that costs nothing fails no job,
+   * and with `limit` a job whose attempts then reach `maxAttempts` ends `failed` with `reason` ('failed'; else 'requeued').
+   */
+  abandonClaim(
+    id: number,
+    now: number,
+    day: string,
+    rotate?: boolean,
+    limit?: {
+      maxAttempts: number
+      reason: string
+      /** The failed run used the owner's Claude seat (the model ran and was billed). */
+      seatSpent?: boolean
+      notification?: NewNotification
+    },
+  ): 'requeued' | 'failed'
+  /** Turns a backlog entry into a queued job (the owner asked for it). Returns false when there is none. */
+  promoteBacklog(repo: string, number: number, now: number): boolean
+  /**
+   * The owner asks for a review of a pull request at the head PRowlet knows (the pull request's latest
+   * job that was not superseded): a backlog, failed or dropped job goes to `queued` with its attempts
+   * back at 0 and its reason cleared, and stays asked-for if the head moves before it is claimed.
+   * A `queued` job is moved up (`moved-up`): marked asked-for with its last-failure stamp cleared and its
+   * attempts untouched, so it is claimed ahead of the jobs that never failed and were not asked for.
+   * `reviewing` and a job `done` in a live run change nothing; a job `done` in a dry run is queued
+   * again like a failed one, since a dry run published nothing; `none` means no job exists for it.
+   */
+  requestReview(
+    repo: string,
+    number: number,
+    now: number,
+  ): 'queued' | 'moved-up' | 'reviewing' | 'done' | 'none'
+  /** Adds one row to the history `prowlet log` shows; only the newest `MAX_EVENTS` rows are kept. */
+  addEvent(event: HistoryEvent, now: number): void
+  /** The newest `limit` rows, oldest first. */
+  listEvents(limit: number): StoredEvent[]
+  /**
+   * After a crash: jobs left marked as being reviewed go back to the queue. Returns how many. With
+   * `dayOf` (the local day a time falls on) each one's review is also taken back off the day's
+   * count, the day its claim fell on, as an aborted review is: a crash does not cost the cap. A job
+   * that crashed between its claim and its count takes back a count it never made, which can cost
+   * another review of that day its count (never below 0).
+   */
+  releaseInterrupted(now: number, dayOf?: (claimedAt: number) => string): number
+  /**
+   * Puts back to `queued`, with attempts at 0, the job of each pull request that finished `done` in a
+   * dry run and is still its newest job that was not superseded, so a live run reviews it. Returns how
+   * many. The claim-time checks still drop one whose pull request is closed, merged or no longer asks
+   * for the owner, and supersede one whose head moved.
+   */
+  requeueDryReviews(now: number): number
+  /** Jobs that ended `failed` while every notification about them was a dry run's (never sent), so the owner was never told. */
+  countUnannouncedFailures(): number
+  /** Reviews counted against the daily cap on one local day (`YYYY-MM-DD`); 0 for a day never counted. */
+  reviewsOn(day: string): number
+  /** Adds `delta` (negative to take one back) to a day's count, never below 0; returns the new count. */
+  addReviews(day: string, delta: number): number
+  close(): void
+}

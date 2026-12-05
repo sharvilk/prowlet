@@ -1,0 +1,762 @@
+// One pass of the watcher, and turning a queued job into what the engine is handed.
+//
+//   pass:  identity (daily) ──► notifications probe (ETag) ──► since= fetch on change ─┐
+//                           └─► search net, when due ───────────────────────────────┤
+//                              written to the database as pending, with the cursor ◄──┘
+//          every pending pull request: read it ──► gate ──► the queue, or a recorded skip
+//
+// A pass makes only reads. It never posts, reviews, reacts or marks a notification read: the
+// GitHub port it is given cannot. What was found is written down before any cursor moves, so a
+// request is never lost to a failed read, a crash or a pass that ended early.
+
+import { isBaseline } from './baseline.js'
+import { GithubError } from './github-errors.js'
+import {
+  SEARCH_MAX_PAGES,
+  SEARCH_PAGE_SIZE,
+  getPull,
+  getDefaultBranch,
+  getTeamIds,
+  getViewerLogin,
+  listNotificationsSince,
+  probeNotifications,
+  searchReviewRequests,
+} from './github-api.js'
+import { gate } from './gate.js'
+import { cleanText, splitRepoKey } from './github-parse.js'
+import { SERVER_CLAIM_REASON } from './history.js'
+import { DEFAULT_POLL_SECONDS } from './pacing.js'
+import type { Clock } from './ports.js'
+import { claimFailedNotification } from './notifications.js'
+import { decisionFingerprint, needsCheck } from './recheck.js'
+import type { GithubHttp, WatchStore } from './watch-ports.js'
+import { resolveRepo, scopeOf, scopesOf, watchesNothing } from './watch-scope.js'
+import type { WatchConfig } from './watch-scope.js'
+import { REREVIEW_PASSES } from './watch-types.js'
+import type {
+  PendingCheck,
+  PendingInput,
+  PullFacts,
+  QueuedJob,
+  RepoKey,
+  ReviewJob,
+  SkipReason,
+  Viewer,
+  WatchFailure,
+} from './watch-types.js'
+
+export type WatchDeps = {
+  http: GithubHttp
+  store: WatchStore
+  clock: Clock
+  config: WatchConfig
+}
+
+/** Things that happened which the person may want to read about, once. */
+export type WatchEvent =
+  | { type: 'first_start'; at: number }
+  | { type: 'baseline_listed'; count: number }
+  | { type: 'notifications_unavailable'; reason: string }
+  | { type: 'notifications_restored' }
+  | { type: 'teams_unreadable' }
+  | { type: 'notification_pages_cut' }
+  | { type: 'search_incomplete' }
+  | { type: 'confirmation_cap_reached'; left: number }
+
+export type Outcome = {
+  repo: RepoKey
+  number: number
+  result: 'queued' | 'backlog' | 'duplicate' | 'skipped'
+  reason?: SkipReason
+}
+
+export type PassReport = {
+  mode: 'notifications' | 'search_only'
+  /** The `X-Poll-Interval` to follow (60 when GitHub did not say or was not asked). */
+  pollSeconds: number
+  outcomes: Outcome[]
+  events: WatchEvent[]
+  /** Candidates left alone because their repository is not watched. */
+  ignored: number
+  /** Elements of GitHub's answers that were not shaped as expected and were skipped. */
+  malformed: number
+  /** The pass ended early: nothing is watched, so GitHub was not asked anything. */
+  idle: boolean
+  failure?: WatchFailure
+}
+
+/** Stays small so a first start with a long backlog does not spend the hourly limit in one pass. */
+export const MAX_CONFIRMATIONS_PER_PASS = 200
+/** How far back a notification fetch reaches past the newest thread seen, so one updated mid-pass is not missed. */
+const SINCE_OVERLAP_MS = 2 * 60_000
+const IDENTITY_MAX_AGE_MS = 24 * 60 * 60_000
+/** In search-only mode, how often the notifications API is tried again. */
+const NOTIFICATIONS_REPROBE_MS = 60 * 60_000
+/** The most times claiming a job may fail for a reason specific to it before it is given up on. */
+export const MAX_CLAIM_ATTEMPTS = 3
+/** How many failed reads of one pending pull request are tried before it is settled as unreadable. */
+export const MAX_READ_ATTEMPTS = 3
+/** A failure that makes every other request pointless this pass. */
+const GLOBAL_FAILURES: ReadonlySet<WatchFailure['kind']> = new Set([
+  'auth',
+  'token_unavailable',
+  'rate_limited',
+])
+
+export async function watchOnce(deps: WatchDeps): Promise<PassReport> {
+  const { store, clock, config } = deps
+  const now = clock.now()
+  const report: PassReport = {
+    mode: store.getState().mode,
+    pollSeconds: DEFAULT_POLL_SECONDS,
+    outcomes: [],
+    events: [],
+    ignored: 0,
+    malformed: 0,
+    idle: false,
+  }
+  if (watchesNothing(config)) {
+    report.idle = true
+    store.patchState({ lastPassAt: now, lastFailure: null })
+    return report
+  }
+
+  const fail = (error: unknown): boolean => {
+    if (!(error instanceof GithubError)) throw error
+    // A rejected token may belong to another account now: read the login again next pass.
+    if (error.kind === 'auth') store.patchState({ identityCheckedAt: null })
+    report.failure ??= error.toFailure()
+    return GLOBAL_FAILURES.has(error.kind)
+  }
+
+  try {
+    if (store.getState().firstStartAt === null) {
+      store.patchState({ firstStartAt: now })
+      report.events.push({ type: 'first_start', at: now })
+    }
+    const viewer = await identity(deps, report, now)
+
+    if (await runStage(() => notificationsStage(deps, report, now), fail)) return finish()
+    if (await runStage(() => searchStage(deps, report, viewer, now), fail)) return finish()
+
+    await confirmAll(deps, viewer, report, fail)
+  } catch (error) {
+    fail(error)
+  }
+  return finish()
+
+  function finish(): PassReport {
+    report.mode = store.getState().mode
+    store.patchState({
+      lastPassAt: now,
+      lastFailure: report.failure === undefined ? null : { ...report.failure, at: now },
+    })
+    return report
+  }
+}
+
+/** Runs one stage; a failure that only affects it is noted and the pass goes on. True means stop the pass. */
+async function runStage(
+  stage: () => Promise<void>,
+  fail: (e: unknown) => boolean,
+): Promise<boolean> {
+  try {
+    await stage()
+    return false
+  } catch (error) {
+    return fail(error)
+  }
+}
+
+async function identity(deps: WatchDeps, report: PassReport, now: number): Promise<Viewer> {
+  const { http, store } = deps
+  const s = store.getState()
+  if (
+    s.login !== null &&
+    s.identityCheckedAt !== null &&
+    now - s.identityCheckedAt < IDENTITY_MAX_AGE_MS
+  ) {
+    return { login: s.login, teamIds: s.teamIds }
+  }
+  const login = await getViewerLogin(http)
+  const teamIds = await getTeamIds(http)
+  if (teamIds === null) report.events.push({ type: 'teams_unreadable' })
+  store.patchState({ login, teamIds, identityCheckedAt: now })
+  return { login, teamIds }
+}
+
+const normalise = (isoText: string): string => iso(Date.parse(isoText))
+
+/**
+ * Notifications:
+ *
+ *   probe (ETag) ── 304 ──► nothing
+ *        │ changed
+ *        ▼
+ *   since=<cursor> [before=<resume point>]  newest first, 10 pages of 100 at most
+ *        │  every pull request thread ─► pending rows ┐ one transaction with the new cursor
+ *        ▼                                            ┘
+ *   all read? yes ─► cursor = newest thread - 2 min, new ETag
+ *             no  ─► cursor stays, resume point = oldest thread read, ETag not saved
+ */
+async function notificationsStage(deps: WatchDeps, report: PassReport, now: number): Promise<void> {
+  const { http, store, config } = deps
+  const s = store.getState()
+  if (s.mode === 'search_only') {
+    if (s.notificationsProbeAt !== null && now - s.notificationsProbeAt < NOTIFICATIONS_REPROBE_MS)
+      return
+    store.patchState({ notificationsProbeAt: now })
+  }
+  try {
+    const resume = s.mode === 'notifications' ? s.notificationsResume : null
+    let probeEtag: string | null = null
+    if (resume === null) {
+      const probe = await probeNotifications(
+        http,
+        s.mode === 'search_only' ? null : s.notificationsEtag,
+      )
+      report.pollSeconds = probe.pollSeconds
+      if (s.mode === 'search_only') {
+        report.events.push({ type: 'notifications_restored' })
+        store.patchState({ mode: 'notifications', modeReason: null })
+      }
+      if (!probe.changed) return
+      if (s.mode === 'search_only' || s.notificationsSince === null) {
+        // First look: remember where things stand, by GitHub's clock when it gave one. What is
+        // already open is the search's to list.
+        store.patchState({
+          notificationsEtag: probe.etag,
+          notificationsSince: iso(probe.serverTime ?? now),
+        })
+        return
+      }
+      probeEtag = probe.etag
+    }
+    const since = s.notificationsSince as string
+    const page = await listNotificationsSince(http, since, resume?.before ?? null)
+    report.malformed += page.malformed
+
+    const items: PendingInput[] = []
+    for (const t of page.threads) {
+      // The thread's `reason` is only the latest event on it, so every pull request thread counts;
+      // reading the pull request decides whether the owner is asked.
+      if (t.pull === null) continue
+      if (!resolveRepo(config, t.pull.repo).allowed) {
+        report.ignored++
+        continue
+      }
+      const at = normalise(t.updatedAt)
+      items.push({
+        repo: t.pull.repo,
+        number: t.pull.number,
+        source: 'notification',
+        listed: false,
+        requestAt: t.reason === 'review_requested' ? at : null,
+        eventAt: at,
+        seenUpdatedAt: null,
+      })
+    }
+
+    const times = page.threads.map((t) => Date.parse(t.updatedAt))
+    const newest = times.length === 0 ? null : Math.max(...times)
+    const oldest = times.length === 0 ? null : Math.min(...times)
+    const carried = resume === null ? null : Date.parse(resume.nextSince)
+    const next = Math.max(
+      Date.parse(since),
+      carried ?? 0,
+      newest === null ? 0 : newest - SINCE_OVERLAP_MS,
+    )
+    const etag = resume === null ? probeEtag : resume.etag
+
+    if (page.more && oldest !== null) {
+      report.events.push({ type: 'notification_pages_cut' })
+      const before = Math.min(
+        oldest + 1000,
+        resume === null ? Infinity : Date.parse(resume.before) - 1000,
+      )
+      store.recordPending(items, now, {
+        notificationsResume: { before: iso(before), nextSince: iso(next), etag },
+      })
+      return
+    }
+    store.recordPending(items, now, {
+      notificationsEtag: etag,
+      notificationsSince: iso(next),
+      notificationsResume: null,
+    })
+  } catch (error) {
+    if (error instanceof GithubError && error.kind === 'forbidden') {
+      if (s.mode !== 'search_only') {
+        report.events.push({ type: 'notifications_unavailable', reason: error.message })
+      }
+      store.patchState({
+        mode: 'search_only',
+        modeReason: error.message,
+        notificationsProbeAt: now,
+        notificationsEtag: null,
+        notificationsSince: null,
+        notificationsResume: null,
+      })
+      return
+    }
+    throw error
+  }
+}
+
+async function searchStage(
+  deps: WatchDeps,
+  report: PassReport,
+  viewer: Viewer,
+  now: number,
+): Promise<void> {
+  const { http, store, config } = deps
+  const s = store.getState()
+  const every =
+    s.mode === 'search_only' ? DEFAULT_POLL_SECONDS * 1000 : config.safetyNetMinutes * 60_000
+  const due = !s.baselineDone || s.lastSearchAt === null || now - s.lastSearchAt >= every
+  if (!due) return
+
+  const hits: { repo: RepoKey; number: number; updatedAt: string }[] = []
+  let incomplete = false
+  let total = 0
+  const totals = new Set<number>()
+  for (let page = 1; page <= SEARCH_MAX_PAGES; page++) {
+    const result = await searchReviewRequests(http, page)
+    hits.push(...result.hits)
+    report.malformed += result.malformed
+    total = result.totalCount
+    totals.add(total)
+    incomplete ||= result.incomplete
+    if (result.hits.length < SEARCH_PAGE_SIZE || page * SEARCH_PAGE_SIZE >= total) break
+  }
+  // GitHub stops at 1,000 results, says when its own search came back partial, and the pages are
+  // fetched one after another: a pull request leaving the results between two fetches shifts the
+  // rest and can hide one. So the listing counts as complete only when every page reported the
+  // same total and the distinct pull requests seen add up to it.
+  const distinct = new Set(hits.map((h) => `${h.repo}#${h.number}`)).size
+  const complete = !incomplete && totals.size === 1 && distinct === total
+  if (!complete) report.events.push({ type: 'search_incomplete' })
+
+  const watched = hits.filter((h) => resolveRepo(config, h.repo).allowed)
+  report.ignored += hits.length - watched.length
+  const items: PendingInput[] = []
+  for (const h of watched) {
+    const known = store.getCheck(h.repo, h.number)
+    if (!needsCheck(known, h.updatedAt, decisionFingerprint(config, viewer, h.repo), now)) continue
+    items.push({
+      repo: h.repo,
+      number: h.number,
+      source: 'search',
+      // Everything open when the first search runs was requested before the first start.
+      listed: !s.baselineDone,
+      requestAt: null,
+      eventAt: null,
+      seenUpdatedAt: h.updatedAt,
+    })
+  }
+  // Written before any pull request is read, together with the search time and what the first
+  // search covered, so a pass that fails halfway loses nothing.
+  store.recordPending(items, now, {
+    lastSearchAt: now,
+    ...(s.baselineDone
+      ? {}
+      : {
+          baselineDone: true,
+          baselineAt: now,
+          baselineComplete: complete,
+          baselineScopes: complete ? scopesOf(config) : [],
+        }),
+  })
+  if (!s.baselineDone) report.events.push({ type: 'baseline_listed', count: watched.length })
+}
+
+async function confirmAll(
+  deps: WatchDeps,
+  viewer: Viewer,
+  report: PassReport,
+  fail: (e: unknown) => boolean,
+): Promise<void> {
+  const { store } = deps
+  for (const p of store.listPending(MAX_CONFIRMATIONS_PER_PASS)) {
+    if (await confirmOne(deps, viewer, p, report, fail)) return
+  }
+  const left = store.countPending()
+  if (left > 0) report.events.push({ type: 'confirmation_cap_reached', left })
+}
+
+/** Reads one pending pull request and decides it. True means stop the pass (a global failure). */
+async function confirmOne(
+  deps: WatchDeps,
+  viewer: Viewer,
+  p: PendingCheck,
+  report: PassReport,
+  fail: (e: unknown) => boolean,
+): Promise<boolean> {
+  const { http, store, config, clock } = deps
+  const state = store.getState()
+  const previous = store.getCheck(p.repo, p.number)
+  // A refusal also retires the pull request's waiting jobs, under the name it was found under and
+  // under the name GitHub reports now.
+  const skip = (
+    reason: SkipReason,
+    over: { detail?: string; fingerprint?: string; nowIn?: RepoKey } = {},
+  ): void => {
+    store.saveCheck(
+      {
+        repo: p.repo,
+        number: p.number,
+        seenUpdatedAt: p.seenUpdatedAt,
+        verdict: 'skipped',
+        reason,
+        baseline: previous?.baseline === true || p.listed,
+        checkedAt: clock.now(),
+        fingerprint: over.fingerprint ?? decisionFingerprint(config, viewer, p.repo),
+        detail: over.detail ?? null,
+      },
+      undefined,
+      over.nowIn,
+    )
+    report.outcomes.push({ repo: p.repo, number: p.number, result: 'skipped', reason })
+  }
+
+  if (!resolveRepo(config, p.repo).allowed) {
+    // Written down while the repository was watched and not any more: settled, so it does not
+    // wait among the pending checks for ever.
+    report.ignored++
+    store.saveCheck({
+      repo: p.repo,
+      number: p.number,
+      seenUpdatedAt: p.seenUpdatedAt,
+      verdict: 'skipped',
+      reason: 'repo_not_allowed',
+      baseline: previous?.baseline === true,
+      checkedAt: clock.now(),
+      fingerprint: decisionFingerprint(config, viewer, p.repo),
+      detail: null,
+    })
+    return false
+  }
+
+  let pull
+  try {
+    pull = await getPull(http, p.repo, p.number)
+  } catch (error) {
+    if (error instanceof GithubError && error.kind === 'bad_response') {
+      // Unreadable: never queued on a guess; looked at again when the pull request changes.
+      fail(error)
+      skip('unreadable')
+      return false
+    }
+    if (error instanceof GithubError && error.kind === 'forbidden') {
+      // Refused for this pull request alone (single sign-on, a blocked repository): recorded,
+      // and it must not slow the watcher for everything else.
+      skip('forbidden', { detail: error.message })
+      return false
+    }
+    if (error instanceof GithubError && (error.kind === 'server' || error.kind === 'bad_request')) {
+      // A fault with this pull request alone must not slow the watcher for everything else: it
+      // stays pending, is counted, and is settled as unreadable after a few tries.
+      if (store.noteReadFailure(p.repo, p.number) >= MAX_READ_ATTEMPTS) {
+        skip('unreadable', { detail: error.message })
+      }
+      return false
+    }
+    // Anything else (the network, a rejected token, a rate limit) leaves it pending: tried again on a later pass.
+    return fail(error)
+  }
+  if (pull === null) {
+    skip('not_found')
+    return false
+  }
+  pinSeen({ store, clock, config }, pull)
+
+  // The repository GitHub says the pull request is in now decides the allow-list and keys the job.
+  const fingerprint = decisionFingerprint(config, viewer, pull.repo)
+  const verdict = gate(pull, viewer, config)
+  if (!verdict.ok) {
+    skip(verdict.reason, { fingerprint, nowIn: pull.repo })
+    return false
+  }
+  const scope = scopeOf(config, pull.repo)
+  const baseline = isBaseline({
+    previouslyBaseline: previous?.baseline === true,
+    listed: p.listed,
+    requestAt: p.requestAt,
+    pullCreatedAt: pull.createdAt,
+    firstStartAt: state.firstStartAt ?? clock.now(),
+    listingDelayed:
+      state.baselineAt !== null && state.baselineAt > (state.firstStartAt ?? state.baselineAt),
+    listingCoversRepo:
+      state.baselineComplete && scope !== null && state.baselineScopes.includes(scope),
+  })
+  const saved = store.saveCheck(
+    {
+      repo: p.repo,
+      number: p.number,
+      seenUpdatedAt: p.seenUpdatedAt,
+      verdict: 'accepted',
+      reason: null,
+      baseline,
+      checkedAt: clock.now(),
+      fingerprint,
+      detail: null,
+    },
+    {
+      repo: pull.repo,
+      number: pull.number,
+      headSha: pull.headSha,
+      baseSha: pull.baseSha,
+      baseRef: pull.baseRef,
+      title: pull.title,
+      author: pull.author.login,
+      via: verdict.via,
+      state: baseline ? 'backlog' : 'queued',
+      source: p.source,
+    },
+  )
+  report.outcomes.push({
+    repo: pull.repo,
+    number: pull.number,
+    result: saved.job === 'duplicate' ? 'duplicate' : baseline ? 'backlog' : 'queued',
+  })
+  return false
+}
+
+/**
+ * Pins the repository's GitHub id the first time one of its pull requests is read (and never
+ * overwrites it). Only a watched repository is pinned. A store error here is not a failed read of the
+ * pull request, so it ends here.
+ */
+function pinSeen(deps: Pick<WatchDeps, 'store' | 'clock' | 'config'>, pull: PullFacts): void {
+  if (pull.repositoryId === null || !resolveRepo(deps.config, pull.repo).allowed) return
+  try {
+    deps.store.pinRepository(pull.repo, pull.repositoryId, deps.clock.now())
+  } catch {
+    // nothing depends on the pin yet; the next read tries again
+  }
+}
+
+function iso(ms: number): string {
+  return new Date(ms).toISOString()
+}
+
+/** Failures that say nothing about one job: the next attempt, after the watcher's back-off, may well succeed. */
+const NOT_THE_JOBS_FAULT: ReadonlySet<WatchFailure['kind']> = new Set([
+  'network',
+  'auth',
+  'token_unavailable',
+  'rate_limited',
+])
+/** A claim-time 5xx counts as an attempt at most once per this long across the whole queue, and then only after a whole claim has worked again. */
+export const SERVER_ATTEMPT_WINDOW_MS = 15 * 60_000
+/** How many jobs one claim looks at before giving up for now, so a queue of stale jobs cannot run a long chain of reads. */
+const MAX_CLAIM_SWEEP = 10
+
+/**
+ * Takes the oldest queued job that is still worth reviewing and reads what the engine is handed
+ * with it:
+ *
+ *   claim ─► repository still allowed? no ─► dropped (repo_not_allowed), nothing asked of GitHub
+ *        ─► read the pull request again ─► gone ─► dropped (not_found)
+ *                                        ─► gate refuses now ─► dropped (the gate's reason)
+ *                                        ─► head moved on ─► superseded; the pull request is read again
+ *                                                           by the next pass, which queues the new head
+ *                                        ─► read the default branch's REVIEW.md ─► the job
+ *
+ * A stale job is retired and the next one is tried (ten at most per call). A read that fails
+ * throws: for the network, the token or a rate limit the job goes back to the queue with no attempt
+ * counted (the watcher's back-off paces the retry); for a failure about this job alone (403, 404,
+ * 422, a malformed answer, a 5xx) an attempt is counted, and the third marks it `failed` with the
+ * reason, so a read that can never succeed does not come back for ever. When it gives a job up
+ * it also raises one `failed` notification with a fixed sentence (never the error's text), in the
+ * same transaction. `dry` marks that notification as a dry run's, so it is recorded but never
+ * sent.
+ */
+export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<ReviewJob | undefined> {
+  for (let tried = 0; tried < MAX_CLAIM_SWEEP; tried++) {
+    const job = deps.store.claimNext(deps.clock.now())
+    if (job === undefined) return undefined
+    const ready = await prepareClaimed(deps, job, dry)
+    if (ready !== null) return ready
+  }
+  return undefined
+}
+
+const claimsThatFailedAJob = new WeakSet<object>()
+
+/** True when `error`, thrown by `claimReviewJob`, was the failure that marked its job `failed`. */
+export function failedItsJob(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && claimsThatFailedAJob.has(error)
+}
+
+/** The job's handout, or null when it was retired because it is no longer to be reviewed. */
+async function prepareClaimed(
+  deps: WatchDeps,
+  job: QueuedJob,
+  dry: boolean,
+): Promise<ReviewJob | null> {
+  const { http, store, config, clock } = deps
+  if (!resolveRepo(config, job.repo).allowed) {
+    store.retire(job.id, 'dropped', 'repo_not_allowed', clock.now())
+    return null
+  }
+  try {
+    const state = store.getState()
+    const viewer: Viewer = {
+      login: state.login ?? (await getViewerLogin(http)),
+      teamIds: state.teamIds,
+    }
+    const pull = await getPull(http, job.repo, job.number)
+    if (pull !== null) pinSeen(deps, pull)
+    const answered = (): void => {
+      if (state.lastServerAttempt !== null && !state.lastServerAttempt.answered)
+        store.patchState({ lastServerAttempt: { ...state.lastServerAttempt, answered: true } })
+    }
+    const verdict = pull === null ? null : gate(pull, viewer, config)
+    // A re-review is queued after GitHub dropped the owner from the requested reviewers, so those
+    // two refusals (and only those) do not apply to it.
+    const refusal: SkipReason | null =
+      pull === null
+        ? 'not_found'
+        : verdict !== null && !verdict.ok && !(job.rereview && REREVIEW_PASSES.has(verdict.reason))
+          ? verdict.reason
+          : null
+    if (pull === null || refusal !== null) {
+      const previous = store.getCheck(job.repo, job.number)
+      store.saveCheck(
+        {
+          repo: job.repo,
+          number: job.number,
+          seenUpdatedAt: previous?.seenUpdatedAt ?? null,
+          verdict: 'skipped',
+          reason: refusal ?? 'not_found',
+          baseline: previous?.baseline === true,
+          checkedAt: clock.now(),
+          fingerprint: decisionFingerprint(config, viewer, pull?.repo ?? job.repo),
+          detail: null,
+        },
+        undefined,
+        pull?.repo,
+      )
+      store.retire(job.id, 'dropped', refusal ?? 'not_found', clock.now())
+      answered()
+      return null
+    }
+    if (pull.repo !== job.repo) {
+      // Renamed or transferred since the job was made: the pull request now lives under another
+      // name, where the next pass queues it (or already has), so this one must not run too.
+      store.retire(job.id, 'superseded', null, clock.now())
+      store.recordPending(
+        [
+          {
+            repo: pull.repo,
+            number: pull.number,
+            source: 'search',
+            listed: false,
+            requestAt: null,
+            eventAt: null,
+            seenUpdatedAt: null,
+          },
+        ],
+        clock.now(),
+      )
+      answered()
+      return null
+    }
+    if (pull.headSha !== job.headSha) {
+      store.retire(job.id, 'superseded', null, clock.now())
+      store.recordPending(
+        [
+          {
+            repo: job.repo,
+            number: job.number,
+            source: 'search',
+            listed: false,
+            requestAt: null,
+            eventAt: null,
+            seenUpdatedAt: null,
+          },
+        ],
+        clock.now(),
+      )
+      answered()
+      return null
+    }
+    const ready = await prepareReviewJob(http, job)
+    answered()
+    return ready
+  } catch (error) {
+    const now = clock.now()
+    if (error instanceof GithubError && NOT_THE_JOBS_FAULT.has(error.kind)) {
+      store.requeue(job.id, now)
+    } else if (
+      error instanceof GithubError &&
+      error.kind === 'server' &&
+      !countsServerFault(store, now)
+    ) {
+      store.requeue(job.id, now)
+    } else {
+      // A 5xx's own message ends "will try again", which a final reason must not say.
+      const reason =
+        error instanceof GithubError
+          ? error.kind === 'server'
+            ? SERVER_CLAIM_REASON
+            : cleanText(error.message, 200)
+          : 'the job could not be prepared'
+      const outcome = store.releaseClaim(
+        job.id,
+        now,
+        reason,
+        MAX_CLAIM_ATTEMPTS,
+        claimFailedNotification(
+          {
+            jobId: job.id,
+            repo: job.repo,
+            number: job.number,
+            headSha: job.headSha,
+            title: job.title,
+          },
+          now,
+          dry,
+        ),
+      )
+      if (outcome === 'failed' && typeof error === 'object' && error !== null)
+        claimsThatFailedAJob.add(error)
+    }
+    throw error
+  }
+}
+
+/**
+ * True when a claim-time 5xx is to count as an attempt now, and notes that it did. One outage on
+ * the pull-request endpoint counts once, whichever jobs it hits, and not again until a whole claim
+ * has worked; a pull request that keeps failing while others are read fine counts every window.
+ */
+function countsServerFault(store: WatchStore, now: number): boolean {
+  const last = store.getState().lastServerAttempt
+  // A stored time more than a window in the future (a clock set back) counts as no 5xx having been counted.
+  const live = last !== null && last.at - now <= SERVER_ATTEMPT_WINDOW_MS
+  if (live && (now - last.at < SERVER_ATTEMPT_WINDOW_MS || !last.answered)) return false
+  store.patchState({ lastServerAttempt: { at: now, answered: false } })
+  return true
+}
+
+/**
+ * A stored job plus the repository's default branch. The runner reads `REVIEW.md` only for a pull
+ * request into that branch: the author of a pull request can choose a base branch they control.
+ */
+export async function prepareReviewJob(http: GithubHttp, job: QueuedJob): Promise<ReviewJob> {
+  const defaultBranch = await getDefaultBranch(http, job.repo)
+  return {
+    jobId: job.id,
+    repo: splitRepoKey(job.repo),
+    number: job.number,
+    headSha: job.headSha,
+    baseSha: job.baseSha,
+    baseRef: job.baseRef,
+    title: job.title,
+    author: job.author,
+    via: job.via,
+    defaultBranch,
+  }
+}

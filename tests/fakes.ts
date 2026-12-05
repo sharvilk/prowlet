@@ -1,0 +1,160 @@
+import type { FilePort, Ports, SetupPorts, Terminal } from '../src/core/ports.js'
+import type { FileFacts } from '../src/core/runner.js'
+
+/** A clock that only moves when told to. */
+export function fixedClock(start = 1000): { now(): number; set(ms: number): void } {
+  let current = start
+  return { now: () => current, set: (ms) => void (current = ms) }
+}
+
+/** A random source that returns the given numbers in turn, then repeats the last. */
+/** A deadline that never passes by itself: it ends only when its signal aborts (the sender aborts it once the send settles). */
+export const idleDeadlines = {
+  sleep(_ms: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal.aborted) return resolve()
+      signal.addEventListener('abort', () => resolve(), { once: true })
+    })
+  },
+}
+
+export function scriptedRng(...values: number[]): { next(): number } {
+  let index = 0
+  return { next: () => values[Math.min(index++, values.length - 1)] as number }
+}
+
+export type MemoryFiles = FilePort & {
+  files: Map<string, { text: string; mode: number }>
+  /** Folders by path, with their permission bits. */
+  dirs: Map<string, number>
+  /** Every write, in order. */
+  writes: { path: string; mode: number }[]
+  /** Links by path, with the path each one resolves to (`realpath` follows them; `stat` does not). */
+  links: Map<string, string>
+}
+
+/** Files in memory; a write is whole at once, as the real port's is. */
+export function memoryFiles(initial: Record<string, string> = {}): MemoryFiles {
+  const files = new Map(Object.entries(initial).map(([k, text]) => [k, { text, mode: 0o644 }]))
+  const writes: { path: string; mode: number }[] = []
+  const dirs = new Map<string, number>()
+  const links = new Map<string, string>()
+  return {
+    files,
+    links,
+    dirs,
+    writes,
+    read: (path) => Promise.resolve(files.get(path)?.text),
+    writeAtomic: (path, text, mode) => {
+      files.set(path, { text, mode })
+      writes.push({ path, mode })
+      return Promise.resolve()
+    },
+    remove: (path) => {
+      files.delete(path)
+      return Promise.resolve()
+    },
+    realpath: (path) => Promise.resolve(links.get(path) ?? path),
+    exists: (path) => Promise.resolve(files.has(path)),
+    stat: (path) => {
+      if (links.has(path)) return Promise.resolve({ kind: 'other' as const, mode: 0o755 })
+      const file = files.get(path)
+      if (file !== undefined) return Promise.resolve({ kind: 'file' as const, mode: file.mode })
+      const dir = dirs.get(path)
+      return Promise.resolve(dir === undefined ? undefined : { kind: 'dir' as const, mode: dir })
+    },
+  }
+}
+
+/** A terminal that answers from a list, then ends its input; `asked` records each question. */
+export function scriptedTerminal(
+  answers: readonly string[],
+  interactive = true,
+): Terminal & { asked: string[] } {
+  let index = 0
+  const asked: string[] = []
+  return {
+    interactive,
+    asked,
+    ask(question) {
+      asked.push(question)
+      return Promise.resolve(index < answers.length ? (answers[index++] as string) : null)
+    },
+  }
+}
+
+export function fakeSetup(overrides: Partial<SetupPorts> = {}): SetupPorts {
+  return {
+    platform: 'test',
+    uid: 501,
+    user: 'tester',
+    home: '/home/test',
+    env: { PATH: '/usr/bin:/bin' },
+    nodePath: '/opt/node/bin/node',
+    nodeVersion: '22.15.0',
+    cliPath: '/opt/prowlet/bin/prowlet.mjs',
+    version: '0',
+    files: memoryFiles(),
+    programs: { find: () => Promise.resolve(undefined) },
+    terminal: scriptedTerminal([], false),
+    heartbeat: { waitMs: 90_000, pollMs: 2_000 },
+    ...overrides,
+  }
+}
+
+export function fakePorts(overrides: Partial<Ports> = {}): Ports {
+  return {
+    clock: fixedClock(),
+    sleeper: { sleep: () => Promise.resolve() },
+    rng: scriptedRng(0.5),
+    deadlines: idleDeadlines,
+    notifier: () => ({
+      send: () => Promise.reject(new Error('no notification may be sent in this test')),
+    }),
+    processes: {
+      run: () => Promise.reject(new Error('no program may be started in this test')),
+    },
+    signals: { subscribe: () => () => undefined },
+    app: {
+      paths: {
+        folder: '/home/test/.prowlet',
+        config: '/home/test/.prowlet/config.toml',
+        state: '/home/test/.prowlet/state.db',
+        lock: '/home/test/.prowlet/prowlet.lock',
+        clones: '/home/test/.prowlet/clones',
+        log: '/home/test/.prowlet/prowlet.log',
+      },
+      readConfig: () => Promise.reject(new Error('no config may be read in this test')),
+      systemTimeZone: () => 'UTC',
+      openStore: () => Promise.reject(new Error('no state may be opened in this test')),
+      openStateReadOnly: () => Promise.reject(new Error('no state may be opened in this test')),
+      lock: {
+        acquire: () => Promise.reject(new Error('no lock may be taken in this test')),
+        inspect: () => Promise.reject(new Error('no lock may be read in this test')),
+      },
+      tokens: () => {
+        throw new Error('no GitHub login in this test')
+      },
+      github: () => {
+        throw new Error('no GitHub in this test')
+      },
+      writer: () => {
+        throw new Error('no review writer in this test')
+      },
+      sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
+      cloneStoreBytes: () => Promise.resolve(0),
+      workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
+      reviewer: () => () => Promise.reject(new Error('no review may run in this test')),
+      clearCheck: () => () => Promise.reject(new Error('no check may run in this test')),
+    },
+    setup: fakeSetup(),
+    ...overrides,
+  }
+}
+
+/** What a workspace fake answers for `fileFacts` unless a test says otherwise: a plain text file. */
+export const plainFile = async (): Promise<FileFacts> => ({
+  regular: true,
+  executable: false,
+  hasNul: false,
+})

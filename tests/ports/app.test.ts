@@ -1,0 +1,322 @@
+import assert from 'node:assert/strict'
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import { resolveConfig } from '../../src/core/config.js'
+import type { ProwletConfig } from '../../src/core/config.js'
+import type { ProcessPort } from '../../src/core/ports.js'
+import type { gitReviewRunner } from '../../src/ports/reviewRunner.js'
+import { fakeSetup } from '../fakes.js'
+import { main } from '../../src/core/cli.js'
+import { run as runCli } from '../../src/index.js'
+import { systemClock } from '../../src/ports/clock.js'
+import { MAX_CONFIG_BYTES, nodeApp, stateFolder } from '../../src/ports/app.js'
+import { nodeProcesses } from '../../src/ports/process.js'
+import { systemSleeper } from '../../src/ports/sleep.js'
+import { systemRng } from '../../src/ports/random.js'
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'prowlet-app-'))
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+const app = (env: Record<string, string> = {}) =>
+  nodeApp({
+    env: { PROWLET_HOME: join(dir, 'state'), ...env },
+    home: dir,
+    processes: nodeProcesses,
+    clock: systemClock,
+    selfPid: process.pid,
+  })
+
+describe('the GitHub reader and the review writer', () => {
+  it('are built from the one token source `tokens()` returns, and each is built once', () => {
+    const seen: { http: unknown[]; writer: unknown[] } = { http: [], writer: [] }
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state') },
+      home: dir,
+      processes: nodeProcesses,
+      clock: systemClock,
+      selfPid: process.pid,
+      makeHttp: (options) => {
+        seen.http.push(options.tokens)
+        return { get: () => Promise.reject(new Error('no request in this test')) }
+      },
+      makeWriter: (options) => {
+        seen.writer.push(options.tokens)
+        return {
+          createPendingReview: () => Promise.reject(new Error('no request in this test')),
+          submitReview: () => Promise.reject(new Error('no request in this test')),
+          dismissReview: () => Promise.reject(new Error('no request in this test')),
+          deletePendingReview: () => Promise.reject(new Error('no request in this test')),
+        }
+      },
+    })
+    const tokens = a.tokens()
+    assert.equal(a.tokens(), tokens)
+    a.github()
+    a.writer()
+    a.writer()
+    a.github()
+    assert.equal(seen.http.length, 1)
+    assert.equal(seen.writer.length, 1)
+    assert.equal(seen.http[0], tokens)
+    assert.equal(seen.writer[0], tokens)
+    assert.deepEqual(
+      Object.keys(a.writer()),
+      ['createPendingReview'],
+      'a fuller writer is cut down',
+    )
+    assert.equal(a.writer(), a.writer())
+  })
+
+  it('give the real writer a token source it asks for each request, never a copy of the token', () => {
+    const a = app()
+    assert.equal(typeof a.writer().createPendingReview, 'function')
+    assert.deepEqual(Object.keys(a.writer()), ['createPendingReview'])
+    assert.equal(a.writer(), a.writer())
+  })
+})
+
+const config = (): ProwletConfig => {
+  const resolved = resolveConfig('', 'UTC')
+  assert.ok(resolved.ok)
+  return resolved.config
+}
+
+describe('what the review runner is built with', () => {
+  it('is the state folder, and its real path when the folder is a link, so every pass denies both', async () => {
+    await mkdir(join(dir, 'real-state'))
+    await symlink(join(dir, 'real-state'), join(dir, 'state-link'))
+    const built: Parameters<typeof gitReviewRunner>[0][] = []
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state-link') },
+      home: dir,
+      processes: nodeProcesses,
+      clock: systemClock,
+      selfPid: process.pid,
+      makeReviewRunner: (options) => {
+        built.push(options)
+        return () => Promise.reject(new Error('no review in this test'))
+      },
+    })
+    a.reviewer(config())
+    assert.equal(built.length, 1)
+    assert.equal(built[0]?.stateFolder, join(dir, 'state-link'))
+    assert.equal(await built[0]?.stateFolderReal?.(), await realpath(join(dir, 'real-state')))
+    const plain = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'real-state') },
+      home: dir,
+      processes: nodeProcesses,
+      clock: systemClock,
+      selfPid: process.pid,
+      makeReviewRunner: (options) => {
+        built.push(options)
+        return () => Promise.reject(new Error('no review in this test'))
+      },
+    })
+    plain.reviewer(config())
+    assert.equal(
+      await built[1]?.stateFolderReal?.(),
+      undefined,
+      'a folder that is not a link needs no second rule',
+    )
+  })
+})
+
+describe('where PRowlet keeps its files', () => {
+  it('is ~/.prowlet unless PROWLET_HOME names an absolute folder; an empty value is unset; a relative one is refused', () => {
+    assert.equal(stateFolder({}, '/home/me'), '/home/me/.prowlet')
+    assert.equal(stateFolder({ PROWLET_HOME: '/srv/p' }, '/home/me'), '/srv/p')
+    assert.throws(() => stateFolder({ PROWLET_HOME: 'relative' }, '/home/me'), {
+      message: 'PROWLET_HOME must be an absolute path; it is set to a relative one',
+    })
+    assert.equal(stateFolder({ PROWLET_HOME: '' }, '/home/me'), '/home/me/.prowlet')
+  })
+
+  it('reads the configuration, or says it is missing or cannot be read', async () => {
+    const a = app()
+    assert.deepEqual(await a.readConfig(), { kind: 'missing' })
+    await mkdir(join(dir, 'state'), { recursive: true })
+    await writeFile(a.paths.config, '[watch]\n')
+    assert.deepEqual(await a.readConfig(), { kind: 'text', text: '[watch]\n' })
+    await writeFile(a.paths.config, 'x'.repeat(MAX_CONFIG_BYTES + 1))
+    assert.deepEqual(await a.readConfig(), { kind: 'unreadable' })
+    await rm(a.paths.config)
+    await mkdir(a.paths.config) // a folder where the file belongs
+    assert.deepEqual(await a.readConfig(), { kind: 'unreadable' })
+  })
+})
+
+describe('the commands over the real files', () => {
+  async function run(argv: string[], env: Record<string, string> = {}) {
+    const out: string[] = []
+    const err: string[] = []
+    const code = await main(
+      argv,
+      { out: (t) => out.push(t), err: (t) => err.push(t) },
+      {
+        clock: systemClock,
+        sleeper: systemSleeper,
+        rng: systemRng,
+        deadlines: systemSleeper,
+        notifier: () => ({ send: () => Promise.resolve([]) }),
+        processes: nodeProcesses,
+        signals: { subscribe: () => () => undefined },
+        app: app(env),
+        setup: fakeSetup(),
+      },
+      { version: '0' },
+    )
+    return { code, out: out.join(''), err: err.join('') }
+  }
+
+  it('create the state folder privately, keep the pause across runs, and release the lock', async () => {
+    assert.match((await run(['status'])).out, /service {6}not running/)
+    assert.equal((await run(['pause'])).code, 0)
+    assert.match((await run(['status'])).out, /paused {7}by you/)
+    assert.match((await run(['log'])).out, /you paused reviewing/)
+    assert.equal((await run(['queue'])).out, 'nothing in the queue\n')
+    const once = await run(['run', '--once'])
+    assert.equal(once.code, 0)
+    assert.match(once.out, /^pass: nothing is watched; no review: paused by you/)
+    assert.equal((await stat(join(dir, 'state'))).mode & 0o077, 0)
+    const names = await readdir(join(dir, 'state'))
+    assert.ok(names.includes('state.db'))
+    assert.ok(!names.includes('prowlet.lock'), 'the lock is gone after the run')
+    assert.equal((await run(['resume'])).code, 0)
+  })
+
+  it('refuse a configuration with a string where a switch belongs, and say where', async () => {
+    await mkdir(join(dir, 'state'), { recursive: true })
+    await writeFile(join(dir, 'state', 'config.toml'), '[notify]\nmacos = "true"\n')
+    const { code, err } = await run(['status'])
+    assert.equal(code, 1)
+    assert.equal(
+      err,
+      `prowlet: ${join(dir, 'state', 'config.toml')}: line 2: 'notify.macos': must be true or false (without quotes)\n`,
+    )
+  })
+})
+
+describe('the GitHub login', () => {
+  const gh = (calls: string[]) =>
+    ({
+      run: (file: string, args: readonly string[]) => {
+        calls.push(`${file} ${args.join(' ')}`)
+        return Promise.resolve({
+          exit: { code: 0, signal: null },
+          stdout: 'gho_aTestTokenNotARealOneAbcdefghijkl01\n',
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+          killed: false,
+          truncated: false,
+        })
+      },
+    }) satisfies ProcessPort
+
+  it('is one source: the read and app.tokens() share it, and src builds it in one place', async () => {
+    const calls: string[] = []
+    const seen: (string | null)[] = []
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state') },
+      home: dir,
+      processes: gh(calls),
+      clock: systemClock,
+      selfPid: process.pid,
+      fetchImpl: (_url, init) => {
+        seen.push(new Headers(init.headers).get('authorization'))
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      },
+    })
+    assert.equal(a.tokens(), a.tokens())
+    await a.github().get('/user')
+    await a.tokens().get()
+    await a.github().get('/user')
+    assert.equal(calls.length, 1, 'one `gh auth token` for the read and the shared source')
+    assert.deepEqual(seen, [
+      'Bearer gho_aTestTokenNotARealOneAbcdefghijkl01',
+      'Bearer gho_aTestTokenNotARealOneAbcdefghijkl01',
+    ])
+
+    const root = join(import.meta.dirname, '..', '..', '..', 'src')
+    const builders: string[] = []
+    let tokenSourceCalls = 0
+    for (const entry of await readdir(root, { recursive: true })) {
+      if (!entry.endsWith('.ts')) continue
+      const text = await readFile(join(root, entry), 'utf8')
+      const own = (text.match(/\bghTokenSource\(/g) ?? []).length
+      if (own > 0 && !/export function ghTokenSource/.test(text)) {
+        builders.push(entry)
+        tokenSourceCalls += own
+      }
+    }
+    assert.deepEqual(builders, [join('ports', 'app.ts')])
+    assert.equal(tokenSourceCalls, 1, 'src/ branches exactly one shared token source')
+  })
+})
+
+describe('a relative PROWLET_HOME', () => {
+  it('stops every command, --help and --version included, with the usage exit code and creates nothing', async () => {
+    // run() reads the version from package.json beside the compiled src/, which is .test-dist/ here. Other test
+    // files load while this one runs, and Node reads that same file to learn each module's format, so it is
+    // written beside and renamed into place: a reader sees no file or the whole file, never half of one.
+    const manifest = new URL('../../package.json', import.meta.url)
+    const staged = new URL(`../../package.json.${process.pid}.tmp`, import.meta.url)
+    await copyFile(new URL('../../../package.json', import.meta.url), staged)
+    await rename(staged, manifest)
+    const cwd = process.cwd()
+    const work = join(dir, 'work')
+    await mkdir(work)
+    process.chdir(work)
+    try {
+      const cases = [
+        ['status'],
+        ['pause'],
+        ['run', '--once'],
+        ['log'],
+        ['--help'],
+        ['--version'],
+        [],
+      ]
+      for (const argv of cases) {
+        const out: string[] = []
+        const err: string[] = []
+        const code = await runCli(argv, {
+          env: { PROWLET_HOME: 'state' },
+          home: dir,
+          io: { out: (t) => out.push(t), err: (t) => err.push(t) },
+        })
+        assert.equal(code, 2, argv.join(' '))
+        assert.equal(out.join(''), '')
+        assert.equal(
+          err.join(''),
+          'prowlet: PROWLET_HOME must be an absolute path; it is set to a relative one\n',
+        )
+      }
+    } finally {
+      process.chdir(cwd)
+      await rm(manifest, { force: true })
+    }
+    assert.deepEqual(await readdir(work), [])
+    assert.deepEqual(await readdir(dir), ['work'])
+  })
+})

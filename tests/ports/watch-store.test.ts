@@ -1,0 +1,2209 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import {
+  MAX_NOTIFICATIONS,
+  noFindingsNotification,
+  publisherNotification,
+} from '../../src/core/notifications.js'
+import { failedNotification } from '../../src/core/notifications.js'
+import type { NewNotification } from '../../src/core/notifications.js'
+import type { NewJob, NewOutcome, OutcomeKind } from '../../src/core/watch-ports.js'
+import type { PendingInput, StoredCheck } from '../../src/core/watch-types.js'
+import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
+import { stateFolder } from '../../src/ports/app.js'
+import {
+  FORGET_OUTCOMES_SQL,
+  LIST_OUTCOMES_SQL,
+  MIGRATIONS,
+  STATE_DB_NAME,
+  StoreError,
+  migrate,
+  openWatchStateReadOnly,
+  openWatchStore,
+} from '../../src/ports/watch-store.js'
+import { loadSqlite } from '../../src/ports/sqlite.js'
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'prowlet-store-'))
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+const check = (over: Partial<StoredCheck> = {}): StoredCheck => ({
+  repo: 'acme/api',
+  number: 1,
+  seenUpdatedAt: null,
+  verdict: 'accepted',
+  reason: null,
+  baseline: false,
+  checkedAt: 100,
+  fingerprint: null,
+  detail: null,
+  ...over,
+})
+const job = (over: Partial<NewJob> = {}): NewJob => ({
+  repo: 'acme/api',
+  number: 1,
+  headSha: 'a'.repeat(40),
+  baseSha: 'b'.repeat(40),
+  baseRef: 'main',
+  title: 't',
+  author: 'sam',
+  via: 'user',
+  state: 'queued',
+  source: 'notification',
+  ...over,
+})
+
+describe('the database file', () => {
+  it('lives in the state folder: ~/.prowlet by default', () => {
+    assert.equal(
+      join(stateFolder({}, '/home/riley'), STATE_DB_NAME),
+      '/home/riley/.prowlet/state.db',
+    )
+  })
+
+  it('is created owner-only in an owner-only folder, with nothing group- or world-readable beside it', async () => {
+    const previous = process.umask(0o000)
+    try {
+      const path = join(dir, 'nested', 'state.db')
+      const store = await openWatchStore(path)
+      store.patchState({ login: 'riley' })
+      assert.equal((await stat(path)).mode & 0o777, 0o600)
+      assert.equal((await stat(join(dir, 'nested'))).mode & 0o777, 0o700)
+      for (const name of await readdir(join(dir, 'nested'))) {
+        assert.equal((await stat(join(dir, 'nested', name))).mode & 0o077, 0, name)
+      }
+      store.close()
+    } finally {
+      process.umask(previous)
+    }
+  })
+
+  it('keeps its contents across a restart', async () => {
+    const path = join(dir, 'state.db')
+    const first = await openWatchStore(path)
+    first.patchState({
+      firstStartAt: 5,
+      teamIds: [1, 2],
+      lastFailure: { kind: 'auth', message: 'm', at: 9 },
+    })
+    first.saveCheck(check(), job())
+    first.close()
+    const second = await openWatchStore(path)
+    assert.deepEqual(second.getState().teamIds, [1, 2])
+    assert.equal(second.getState().firstStartAt, 5)
+    assert.equal(second.listJobs().length, 1)
+    second.close()
+  })
+
+  it('starts at the initial state, and a patch changes only what it names', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.deepEqual(store.getState(), INITIAL_WATCH_STATE)
+    store.patchState({ login: 'riley' })
+    store.patchState({ mode: 'search_only' })
+    assert.equal(store.getState().login, 'riley')
+    assert.equal(store.getState().mode, 'search_only')
+    store.close()
+  })
+
+  it('runs its migrations from version 1 and records the version', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    store.close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    assert.deepEqual(
+      { ...(raw.prepare('PRAGMA user_version').get() as object) },
+      { user_version: MIGRATIONS.length },
+    )
+    raw.close()
+    await (await openWatchStore(path)).close() // a second open runs nothing and does not fail
+  })
+
+  it('upgrades a version 1 database in place and keeps its rows', async () => {
+    const path = join(dir, 'v1.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec(MIGRATIONS[0] as string)
+    raw.exec('PRAGMA user_version = 1')
+    raw.exec(`INSERT INTO kv (key, value) VALUES ('login', '"riley"')`)
+    raw.exec(`INSERT INTO pr_checks (repo, number, verdict, baseline, first_seen_at, checked_at)
+              VALUES ('acme/api', 1, 'pending', 1, 5, 5), ('acme/api', 2, 'accepted', 1, 5, 5)`)
+    raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, created_at, updated_at)
+              VALUES ('acme/api', 2, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'backlog', 'search', 5, 5)`)
+    raw.close()
+
+    const store = await openWatchStore(path)
+    assert.equal(store.getState().login, 'riley')
+    assert.deepEqual(
+      store.listPending(10).map((p) => `${p.number} ${p.source} listed=${p.listed}`),
+      ['1 search listed=true'],
+    )
+    const kept = store.getCheck('acme/api', 2)
+    assert.equal(kept?.fingerprint, null)
+    assert.equal(kept?.baseline, true)
+    const old = store.listJobs()[0]
+    assert.equal(old?.attempts, 0)
+    assert.equal(old?.failure, null)
+    assert.equal(old?.state, 'backlog')
+    // The rebuilt table keeps counting after the old rows, and knows the `dropped` state.
+    store.saveCheck(check({ number: 2, verdict: 'skipped', reason: 'draft' }))
+    assert.deepEqual(
+      store.listJobs().map((j) => `${j.id} ${j.state} ${j.failure}`),
+      [`${old?.id} dropped draft`],
+    )
+    store.saveCheck(check({ number: 3 }), job({ number: 3 }))
+    assert.ok((store.listJobs()[1]?.id ?? 0) > (old?.id ?? 0))
+    assert.equal(store.noteReadFailure('acme/api', 1), 1)
+    assert.equal(store.noteReadFailure('acme/api', 1), 2)
+    assert.equal(store.noteReadFailure('acme/api', 2), 0) // decided, not pending
+    store.close()
+    const again = new DatabaseSync(path)
+    assert.deepEqual(
+      { ...(again.prepare('PRAGMA user_version').get() as object) },
+      { user_version: MIGRATIONS.length },
+    )
+    again.close()
+  })
+
+  it('upgrades a version 2 database in place, keeping its rows and adding the daily counts', async () => {
+    const path = join(dir, 'v2.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec(MIGRATIONS[0] as string)
+    raw.exec(MIGRATIONS[1] as string)
+    raw.exec('PRAGMA user_version = 2')
+    raw.exec(`INSERT INTO kv (key, value) VALUES ('login', '"riley"')`)
+    raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, failure, created_at, updated_at)
+              VALUES ('acme/api', 2, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'queued', 'search', 1, NULL, 5, 5)`)
+    raw.close()
+
+    const store = await openWatchStore(path)
+    assert.equal(store.getState().login, 'riley')
+    assert.equal(store.getState().usageLimit, null)
+    const kept = store.listJobs()[0]
+    assert.equal(kept?.state, 'queued')
+    assert.equal(kept?.attempts, 1)
+    assert.equal(store.reviewsOn('2026-11-25'), 0)
+    assert.equal(store.addReviews('2026-11-25', 1), 1)
+    store.close()
+    const again = new DatabaseSync(path)
+    assert.deepEqual(
+      { ...(again.prepare('PRAGMA user_version').get() as object) },
+      { user_version: MIGRATIONS.length },
+    )
+    again.close()
+  })
+
+  it('refuses a database from a newer PRowlet and one that is not a database', async () => {
+    const newer = join(dir, 'newer.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(newer)
+    raw.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`)
+    raw.close()
+    await assert.rejects(
+      openWatchStore(newer),
+      (e: unknown) => e instanceof StoreError && /newer PRowlet/.test(e.message),
+    )
+
+    const junk = join(dir, 'junk.db')
+    await writeFile(junk, 'this is not sqlite at all, it is much longer than a header '.repeat(10))
+    await assert.rejects(openWatchStore(junk), (e: unknown) => e instanceof StoreError)
+  })
+})
+
+describe('the queue', () => {
+  it('queues a pull request head once: the same head is a duplicate', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.deepEqual(store.saveCheck(check(), job()), { job: 'inserted', dropped: 0 })
+    assert.deepEqual(store.saveCheck(check({ checkedAt: 200 }), job()), {
+      job: 'duplicate',
+      dropped: 0,
+    })
+    assert.equal(store.listJobs().length, 1)
+    store.close()
+  })
+
+  it('a new head supersedes the earlier job still waiting, but not one being reviewed', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check(), job({ headSha: '1'.repeat(40) }))
+    store.saveCheck(check({ number: 2 }), job({ number: 2, headSha: '2'.repeat(40) }))
+    const taken = store.claimNext(150)
+    assert.equal(taken?.number, 1)
+    store.saveCheck(check({ checkedAt: 200 }), job({ headSha: '3'.repeat(40) }))
+    store.saveCheck(
+      check({ number: 2, checkedAt: 200 }),
+      job({ number: 2, headSha: '4'.repeat(40) }),
+    )
+    assert.deepEqual(
+      store.listJobs().map((j) => `${j.number}:${j.headSha[0]}:${j.state}`),
+      ['1:1:reviewing', '2:2:superseded', '1:3:queued', '2:4:queued'],
+    )
+    store.close()
+  })
+
+  it('brings back a head that returns after being superseded', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check(), job({ headSha: '1'.repeat(40) }))
+    store.saveCheck(check(), job({ headSha: '2'.repeat(40) }))
+    assert.deepEqual(store.saveCheck(check(), job({ headSha: '1'.repeat(40) })), {
+      job: 'inserted',
+      dropped: 0,
+    })
+    assert.deepEqual(
+      store.listJobs().map((j) => j.state),
+      ['queued', 'superseded'],
+    )
+    store.close()
+  })
+
+  it('hands out the oldest queued job first, marks it reviewing, and skips the backlog', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 10 }), job({ number: 1, state: 'backlog' }))
+    store.saveCheck(check({ number: 2, checkedAt: 20 }), job({ number: 2 }))
+    store.saveCheck(check({ number: 3, checkedAt: 30 }), job({ number: 3 }))
+    assert.equal(store.claimNext(40)?.number, 2)
+    assert.equal(store.claimNext(41)?.number, 3)
+    assert.equal(store.claimNext(42), undefined)
+    store.close()
+  })
+
+  it('sends a job that just failed, or that the breaker gave back, behind every other queued job', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const n of [1, 2, 3])
+      store.saveCheck(check({ number: n, checkedAt: n }), job({ number: n }))
+    const first = store.claimNext(10)
+    assert.equal(first?.number, 1)
+    assert.equal(store.releaseClaim(first!.id, 11, 'boom', 3), 'requeued')
+    const second = store.claimNext(12)
+    assert.equal(second?.number, 2)
+    store.abandonClaim(second!.id, 13, '2026-11-25', true)
+    // 3 never failed; then 1 (failed at 11) before 2 (given back at 13)
+    assert.deepEqual(
+      [store.claimNext(14)?.number, store.claimNext(15)?.number, store.claimNext(16)?.number],
+      [3, 1, 2],
+    )
+    store.close()
+  })
+
+  it('a promoted job that has failed goes behind the others; asking for a review again puts it first', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1, state: 'backlog' }))
+    store.saveCheck(check({ number: 2, checkedAt: 2 }), job({ number: 2 }))
+    assert.equal(store.requestReview('acme/api', 1, 5), 'queued')
+    const first = store.claimNext(10)
+    assert.equal(first?.number, 1, 'never failed: promoted goes first')
+    assert.equal(store.releaseClaim(first!.id, 11, 'boom', 3), 'requeued')
+    assert.equal(store.claimNext(12)?.number, 2, 'failed: behind the job that never failed')
+    assert.equal(store.claimNext(13)?.number, 1)
+    store.close()
+  })
+
+  it('asking for a job done in a dry run queues it again, and a job done live stays done', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 2, checkedAt: 2 }), job({ number: 2 }))
+    store.finish(store.claimNext(10)!.id, 'done', 11, 1, true)
+    store.finish(store.claimNext(12)!.id, 'done', 13, 1, false)
+    assert.equal(store.requestReview('acme/api', 2, 20), 'done')
+    assert.equal(store.requestReview('acme/api', 1, 21), 'queued')
+    const one = store.listJobs().find((j) => j.number === 1)
+    assert.deepEqual([one?.state, one?.attempts], ['queued', 0])
+    assert.equal(store.claimNext(22)?.number, 1)
+    store.close()
+  })
+
+  it('requeueDryReviews puts back the newest dry-done job of each pull request, and no other', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const n of [1, 2, 3, 4])
+      store.saveCheck(check({ number: n, checkedAt: n }), job({ number: n }))
+    const dry = [1, 2, 3].map((n) => store.claimNext(10 + n)!)
+    store.finish(dry[0]!.id, 'done', 20, 1, true) // dry done: put back
+    store.finish(dry[1]!.id, 'done', 21, 1, false) // live done: stays
+    store.releaseClaim(dry[2]!.id, 22, 'boom', 1) // failed: stays
+    store.saveCheck(check({ number: 4, checkedAt: 5 }), job({ number: 4 }))
+    store.finish(store.claimNext(30)!.id, 'done', 31, 1, true)
+    assert.equal(store.requeueDryReviews(40), 2)
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.number, j.state]),
+      [
+        [1, 'queued'],
+        [2, 'done'],
+        [3, 'failed'],
+        [4, 'queued'],
+      ],
+    )
+    assert.equal(store.requeueDryReviews(41), 0, 'nothing left to put back')
+    store.close()
+  })
+
+  it('countUnannouncedFailures counts failed jobs whose only notices were dry', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const n of [1, 2, 3])
+      store.saveCheck(check({ number: n, checkedAt: n }), job({ number: n }))
+    const notice = (jobId: number, number: number, dry: boolean) =>
+      store.raiseNotification(
+        failedNotification(
+          { jobId, repo: 'acme/api', number, headSha: 'a'.repeat(40), title: 't' },
+          'timeout',
+          5,
+          dry,
+        ),
+      )
+    const ids = [1, 2, 3].map(() => store.claimNext(10)!.id)
+    store.releaseClaim(ids[0]!, 11, 'x', 1) // failed, dry notice only
+    notice(ids[0]!, 1, true)
+    store.releaseClaim(ids[1]!, 12, 'x', 1) // failed, live notice
+    notice(ids[1]!, 2, false)
+    store.releaseClaim(ids[2]!, 13, 'x', 3) // not failed
+    notice(ids[2]!, 3, true)
+    assert.equal(store.countUnannouncedFailures(), 1)
+    store.close()
+  })
+
+  it('requeueDryReviews leaves a dry-done job alone once a newer head has a job', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    store.finish(store.claimNext(10)!.id, 'done', 11, 1, true)
+    store.saveCheck(
+      check({ number: 1, checkedAt: 20 }),
+      job({ number: 1, headSha: 'c'.repeat(40) }),
+    )
+    assert.equal(store.requeueDryReviews(30), 0)
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.headSha.slice(0, 1), j.state]),
+      [
+        ['a', 'done'],
+        ['c', 'queued'],
+      ],
+    )
+    store.close()
+  })
+
+  it('asking again for a failed job clears its failure stamp, so it goes back among the jobs that never failed', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 2, checkedAt: 2 }), job({ number: 2 }))
+    const one = store.claimNext(10)!
+    assert.equal(store.releaseClaim(one.id, 11, 'boom', 1), 'failed')
+    assert.equal(store.requestReview('acme/api', 1, 20), 'queued')
+    assert.equal(store.claimNext(21)?.number, 1, 'promoted and no longer stamped: first')
+    store.close()
+  })
+
+  it("counts an attempt from a job's third give-back in a row only when the failed run used the seat", async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    const attempts = (): number | undefined => store.listJobs()[0]?.attempts
+    const giveBack = (at: number, seatSpent: boolean): string => {
+      const claimed = store.claimNext(at)!
+      return store.abandonClaim(claimed.id, at + 1, '2026-11-25', true, {
+        maxAttempts: 3,
+        reason: 'engine',
+        seatSpent,
+      })
+    }
+    for (const [at, expected] of [
+      [10, 0],
+      [20, 0],
+      [30, 0],
+      [40, 0],
+    ] as const) {
+      assert.equal(giveBack(at, false), 'requeued')
+      assert.equal(attempts(), expected, 'a failure that charged nothing counts none, however many')
+    }
+    assert.equal(giveBack(50, true), 'requeued')
+    assert.equal(attempts(), 1, 'the next one that used the seat counts')
+    assert.equal(giveBack(60, true), 'requeued')
+    assert.equal(giveBack(70, true), 'failed')
+    assert.equal(attempts(), 3)
+    store.close()
+  })
+
+  it("counts no attempt on a job's first or second give-back that used the seat while no review has worked", async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    const limit = { maxAttempts: 3, reason: 'engine', seatSpent: true }
+    const giveBack = (at: number): string =>
+      store.abandonClaim(store.claimNext(at)!.id, at + 1, '2026-11-25', true, limit)
+    giveBack(10)
+    giveBack(20)
+    assert.equal(store.listJobs()[0]?.attempts, 0)
+    giveBack(30)
+    assert.equal(store.listJobs()[0]?.attempts, 1)
+    store.close()
+  })
+
+  it("counts an attempt from a job's second give-back when a review worked since its failure", async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    const limit = { maxAttempts: 9, reason: 'engine' }
+    const attempts = (): number | undefined => store.listJobs()[0]?.attempts
+    const giveBack = (at: number): string => {
+      const claimed = store.claimNext(at)!
+      return store.abandonClaim(claimed.id, at + 1, '2026-11-25', true, limit)
+    }
+    giveBack(10)
+    store.patchState({ lastReview: { at: 15, dry: false } })
+    giveBack(20)
+    assert.equal(attempts(), 1, 'a review that worked in between lets the second one count')
+    giveBack(30)
+    assert.equal(attempts(), 1, 'and the same success is not counted twice')
+    const claimed = store.claimNext(50)!
+    store.finish(claimed.id, 'done', 51)
+    assert.equal(store.listJobs()[0]?.state, 'done')
+    store.close()
+  })
+
+  it('counts no attempt and raises nothing when the stored last review is corrupt', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    const limit = { maxAttempts: 3, reason: 'engine' }
+    store.abandonClaim(store.claimNext(10)!.id, 11, '2026-11-25', true, limit)
+    store.patchState({ lastReview: { at: 15, dry: false } })
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec(`UPDATE kv SET value = 'garbage' WHERE key = 'lastReview'`)
+    raw.close()
+    const claimed = store.claimNext(20)!
+    assert.equal(store.abandonClaim(claimed.id, 21, '2026-11-25', true, limit), 'requeued')
+    assert.equal(store.listJobs()[0]?.attempts, 0)
+    store.close()
+  })
+
+  it('ends a job failed on the give-back that reaches the limit, and a stop does not count', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    const limit = { maxAttempts: 2, reason: 'engine' }
+    const results: string[] = []
+    for (let n = 0; n < 3; n++) {
+      store.patchState({ lastReview: { at: 15 + n * 10, dry: false } })
+      const claimed = store.claimNext(10 + n * 10)!
+      results.push(store.abandonClaim(claimed.id, 11 + n * 10, '2026-11-25', true, limit))
+    }
+    assert.deepEqual(results, ['requeued', 'requeued', 'failed'])
+    const only = store.listJobs()[0]
+    assert.deepEqual([only?.state, only?.attempts, only?.failure], ['failed', 2, 'engine'])
+    assert.equal(store.requestReview('acme/api', 1, 90), 'queued')
+    const again = store.claimNext(91)!
+    assert.equal(store.abandonClaim(again.id, 92, '2026-11-25', true, limit), 'requeued')
+    assert.equal(store.listJobs()[0]?.attempts, 0, 'asking again cleared the give-back count')
+    store.saveCheck(check({ number: 2, checkedAt: 2 }), job({ number: 2 }))
+    const two = store.claimNext(100)!
+    assert.equal(store.abandonClaim(two.id, 101, '2026-11-25', false, limit), 'requeued')
+    assert.equal(store.listJobs().find((j) => j.number === 2)?.attempts, 0)
+    store.close()
+  })
+
+  it('does not rotate a job that was only stopped or moved, and keeps asked-for jobs first', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const n of [1, 2, 3])
+      store.saveCheck(check({ number: n, checkedAt: n }), job({ number: n }))
+    const first = store.claimNext(10)
+    store.abandonClaim(first!.id, 11, '2026-11-25')
+    assert.equal(store.claimNext(12)?.number, 1, 'a stop is not a failure: it keeps its place')
+    const two = store.listJobs().find((j) => j.number === 2)
+    store.claimNext(13)
+    store.releaseClaim(two!.id, 14, 'boom', 3)
+    store.saveCheck(check({ number: 4, checkedAt: 4 }), job({ number: 4, state: 'backlog' }))
+    assert.equal(store.requestReview('acme/api', 4, 20), 'queued')
+    assert.equal(store.claimNext(22)?.number, 4, 'an asked-for job goes before the rest')
+    assert.equal(
+      store.claimNext(23)?.number,
+      3,
+      'then the never-failed job before the one that failed',
+    )
+    store.close()
+  })
+
+  it('records on the job that a finished review was a dry run', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 2 }), job({ number: 2 }))
+    const a = store.claimNext(1)
+    const b = store.claimNext(2)
+    store.finish(a!.id, 'done', 3, 1, true)
+    store.finish(b!.id, 'done', 3, 1)
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.number, j.dry]),
+      [
+        [1, true],
+        [2, false],
+      ],
+    )
+    store.close()
+  })
+
+  it('finishes, requeues and releases interrupted jobs', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 2 }), job({ number: 2 }))
+    const a = store.claimNext(1)
+    const b = store.claimNext(2)
+    assert.ok(a && b)
+    store.finish(a.id, 'done', 3)
+    assert.equal(store.releaseClaim(b.id, 4, 'boom', 3), 'requeued')
+    assert.deepEqual(
+      store.listJobs().map((j) => j.state),
+      ['done', 'queued'],
+    )
+    store.claimNext(5)
+    assert.equal(store.releaseInterrupted(6), 1)
+    assert.deepEqual(
+      store.listJobs().map((j) => j.state),
+      ['done', 'queued'],
+    )
+    store.finish(a.id, 'failed', 7) // only a job being reviewed can be finished
+    assert.equal(store.listJobs()[0]?.state, 'done')
+    store.close()
+  })
+
+  it('takes the interrupted reviews back off the day they were counted on when given the day', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 2 }), job({ number: 2 }))
+    store.saveCheck(check({ number: 3 }), job({ number: 3 }))
+    store.claimNext(1_000)
+    store.claimNext(2_000)
+    store.addReviews('day-a', 2)
+    store.addReviews('day-b', 3)
+    const done = store.claimNext(3_000)
+    assert.ok(done)
+    store.finish(done.id, 'done', 3_100)
+    store.addReviews('day-b', 1)
+    const dayOf = (at: number): string => (at < 1_500 ? 'day-a' : 'day-b')
+    assert.equal(store.releaseInterrupted(9_000, dayOf), 2)
+    assert.deepEqual([store.reviewsOn('day-a'), store.reviewsOn('day-b')], [1, 3 + 1 - 1])
+    store.claimNext(9_100)
+    assert.equal(store.releaseInterrupted(9_200), 1, 'without a day nothing is taken back')
+    assert.deepEqual([store.reviewsOn('day-a'), store.reviewsOn('day-b')], [1, 3])
+    store.close()
+  })
+
+  it('never takes a day below 0 when the interrupted review was never counted', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+    store.claimNext(1_000)
+    store.releaseInterrupted(2_000, () => 'day-z')
+    assert.equal(store.reviewsOn('day-z'), 0)
+    store.close()
+  })
+
+  it('drops the waiting jobs of a pull request a skip refused, under both names, and keeps one being reviewed', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1, repo: 'acme/old' }))
+    store.saveCheck(
+      check({ number: 1 }),
+      job({ number: 1, headSha: 'c'.repeat(40), state: 'backlog' }),
+    )
+    store.saveCheck(check({ number: 2 }), job({ number: 2 }))
+    const reviewing = store.claimNext(1)
+    assert.equal(reviewing?.repo, 'acme/old')
+    const refused = store.saveCheck(
+      check({ number: 1, verdict: 'skipped', reason: 'skip_label', checkedAt: 9 }),
+      undefined,
+      'acme/old',
+    )
+    assert.equal(refused.dropped, 1)
+    assert.deepEqual(
+      store.listJobs().map((j) => `${j.repo}#${j.number} ${j.state} ${j.failure}`),
+      ['acme/old#1 reviewing null', 'acme/api#1 dropped skip_label', 'acme/api#2 queued null'],
+    )
+    // A read that only failed says nothing about whether it should be reviewed.
+    const unread = store.saveCheck(check({ number: 2, verdict: 'skipped', reason: 'unreadable' }))
+    assert.equal(unread.dropped, 0)
+    assert.equal(store.listJobs()[2]?.state, 'queued')
+    // The refusal lifted: the dropped head is waiting again rather than a duplicate.
+    assert.deepEqual(
+      store.saveCheck(check({ number: 1 }), job({ number: 1, headSha: 'c'.repeat(40) })),
+      {
+        job: 'inserted',
+        dropped: 0,
+      },
+    )
+    store.close()
+  })
+
+  it('sends a queued job to the back without counting an attempt', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 2 }), job({ number: 2 }))
+    const first = store.listJobs()[0]
+    assert.ok(first)
+    store.sendBack(first.id, 5)
+    assert.equal(store.listJobs()[0]?.attempts, 0)
+    assert.equal(store.claimNext(6)?.number, 2)
+    store.close()
+  })
+
+  it('requeues a job without counting an attempt, and retires one as superseded or dropped', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 2 }), job({ number: 2 }))
+    const a = store.claimNext(1)
+    assert.ok(a)
+    store.requeue(a.id, 2)
+    assert.equal(store.listJobs()[0]?.state, 'queued')
+    assert.equal(store.listJobs()[0]?.attempts, 0)
+    const again = store.claimNext(3)
+    const next = store.claimNext(4)
+    assert.ok(again && next)
+    assert.deepEqual([again.number, next.number], [2, 1], 'the requeued job goes behind the other')
+    store.retire(again.id, 'superseded', null, 5)
+    store.retire(next.id, 'dropped', 'not_open', 5)
+    assert.deepEqual(
+      store.listJobs().map((j) => `${j.state} ${j.failure}`),
+      ['dropped not_open', 'superseded null'],
+    )
+    store.close()
+  })
+
+  it('gives a job up as failed, with the reason, after its third failed claim', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check(), job())
+    const outcomes: string[] = []
+    for (let n = 1; n <= 3; n++) {
+      const claimed = store.claimNext(n)
+      assert.ok(claimed)
+      outcomes.push(store.releaseClaim(claimed.id, n, 'GitHub refused (403)', 3))
+    }
+    assert.deepEqual(outcomes, ['requeued', 'requeued', 'failed'])
+    const only = store.listJobs()[0]
+    assert.equal(only?.state, 'failed')
+    assert.equal(only?.failure, 'GitHub refused (403)')
+    assert.equal(only?.attempts, 3)
+    assert.equal(store.claimNext(9), undefined)
+    store.close()
+  })
+
+  it('promotes a backlog entry to the queue when the owner asks for it', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check(), job({ state: 'backlog' }))
+    assert.equal(store.promoteBacklog('acme/api', 9, 5), false)
+    assert.equal(store.promoteBacklog('acme/api', 1, 5), true)
+    assert.equal(store.promoteBacklog('acme/api', 1, 6), false)
+    assert.deepEqual(store.listJobs(['queued']).length, 1)
+    store.close()
+  })
+
+  it('rolls a failed save back whole: no check without its job', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.throws(() => store.saveCheck(check(), job({ via: 'nobody' as never })))
+    assert.equal(store.getCheck('acme/api', 1), undefined)
+    store.close()
+  })
+})
+
+const pending = (over: Partial<PendingInput> = {}): PendingInput => ({
+  repo: 'acme/api',
+  number: 1,
+  source: 'search',
+  listed: true,
+  requestAt: null,
+  eventAt: null,
+  seenUpdatedAt: null,
+  ...over,
+})
+
+describe('pending checks', () => {
+  it('lists what was found, oldest first, and a decision takes it off the list', async () => {
+    const store = await openWatchStore(':memory:')
+    store.recordPending([pending({ number: 1 }), pending({ number: 2, listed: false })], 10)
+    assert.deepEqual(
+      store.listPending(10).map((p) => `${p.number} ${p.source} ${p.listed}`),
+      ['1 search true', '2 search false'],
+    )
+    assert.equal(store.countPending(), 2)
+    store.saveCheck(check({ baseline: false, checkedAt: 50 }))
+    assert.equal(store.getCheck('acme/api', 1)?.verdict, 'accepted')
+    assert.deepEqual(
+      store.listPending(10).map((p) => p.number),
+      [2],
+    )
+    assert.equal(store.countPending(), 1)
+    store.close()
+  })
+
+  it('limits the pending list', async () => {
+    const store = await openWatchStore(':memory:')
+    store.recordPending(
+      [1, 2, 3].map((number) => pending({ number })),
+      10,
+    )
+    assert.equal(store.listPending(2).length, 2)
+    store.close()
+  })
+
+  it('writes the cursor and the pending rows together: a failure writes neither', async () => {
+    const store = await openWatchStore(':memory:')
+    const bad = pending({ number: 2, source: 'nobody' as never })
+    assert.throws(() => store.recordPending([pending(), bad], 10, { notificationsSince: 'x' }))
+    assert.equal(store.countPending(), 0)
+    assert.equal(store.getState().notificationsSince, null)
+    store.recordPending([pending()], 10, { notificationsSince: 'y' })
+    assert.equal(store.countPending(), 1)
+    assert.equal(store.getState().notificationsSince, 'y')
+    store.close()
+  })
+
+  it('re-opens a decided pull request for a newer notification, not for one it already saw', async () => {
+    const store = await openWatchStore(':memory:')
+    const at = '2026-11-25T10:00:00.000Z'
+    store.recordPending([pending({ source: 'notification', eventAt: at, requestAt: at })], 10)
+    store.saveCheck(check({ checkedAt: 20 }))
+    store.recordPending([pending({ source: 'notification', eventAt: at, requestAt: at })], 30)
+    assert.equal(store.getCheck('acme/api', 1)?.verdict, 'accepted')
+    const later = '2026-11-25T10:05:00.000Z'
+    store.recordPending([pending({ source: 'notification', eventAt: later, requestAt: null })], 40)
+    assert.equal(store.getCheck('acme/api', 1)?.verdict, 'pending')
+    // The earlier request time is kept when the new event does not date one.
+    assert.equal(store.listPending(1)[0]?.requestAt, at)
+    store.close()
+  })
+
+  it('counts failed reads of a pending pull request, keeps the count while pending, and restarts it on re-opening', async () => {
+    const store = await openWatchStore(':memory:')
+    store.recordPending([pending()], 10)
+    assert.equal(store.noteReadFailure('acme/api', 1), 1)
+    store.recordPending([pending()], 11)
+    assert.equal(store.noteReadFailure('acme/api', 1), 2)
+    store.saveCheck(check({ verdict: 'skipped', reason: 'unreadable', checkedAt: 20 }))
+    assert.equal(store.noteReadFailure('acme/api', 1), 0)
+    store.recordPending([pending({ seenUpdatedAt: '2026-11-25T11:00:00Z' })], 30)
+    assert.equal(store.noteReadFailure('acme/api', 1), 1)
+    store.close()
+  })
+
+  it('keeps the baseline flag once set and re-opens a decided hit the search found changed', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ baseline: true, checkedAt: 20 }))
+    store.recordPending([pending({ listed: false, seenUpdatedAt: 'new' })], 30)
+    assert.equal(store.getCheck('acme/api', 1)?.baseline, true)
+    assert.equal(store.getCheck('acme/api', 1)?.verdict, 'pending')
+    store.close()
+  })
+})
+
+describe('holding a job for a usage limit', () => {
+  it('stores the pause, requeues the job and takes the review back, together', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check(), job())
+    const claimed = store.claimNext(200)
+    assert.ok(claimed)
+    store.addReviews('2026-11-25', 1)
+    const pause = {
+      until: 900,
+      hits: 1,
+      relimits: 0,
+      cleared: false,
+      failedChecks: 0,
+      at: 200,
+      scope: 'session',
+      source: 'backoff' as const,
+      resetText: null,
+    }
+    store.holdForUsageLimit(claimed.id, pause, 300, '2026-11-25')
+    assert.deepEqual(store.getState().usageLimit, pause)
+    const after = store.listJobs().find((j) => j.id === claimed.id)
+    assert.equal(after?.state, 'queued')
+    assert.equal(after?.attempts, 0)
+    assert.equal(store.reviewsOn('2026-11-25'), 0)
+    store.close()
+  })
+})
+
+describe('the daily review count', () => {
+  it('counts per day, never below zero, and keeps its days apart', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(store.reviewsOn('2026-11-25'), 0)
+    assert.equal(store.addReviews('2026-11-25', 1), 1)
+    assert.equal(store.addReviews('2026-11-25', 1), 2)
+    assert.equal(store.addReviews('2026-11-26', 1), 1)
+    assert.equal(store.addReviews('2026-11-25', -1), 1)
+    assert.equal(store.addReviews('2026-11-25', -5), 0)
+    assert.equal(store.addReviews('2026-11-27', -1), 0) // taking one back from a day never counted
+    assert.equal(store.reviewsOn('2026-11-25'), 0)
+    assert.equal(store.reviewsOn('2026-11-26'), 1)
+    store.close()
+  })
+
+  it('keeps its counts across a restart, and the usage pause with them', async () => {
+    const path = join(dir, 'days.db')
+    const first = await openWatchStore(path)
+    first.addReviews('2026-11-25', 3)
+    first.patchState({
+      usageLimit: {
+        until: 9,
+        hits: 2,
+        relimits: 0,
+        cleared: false,
+        failedChecks: 0,
+        at: 5,
+        scope: 'weekly',
+        source: 'reset',
+        resetText: 'resets Mon 12:00am',
+      },
+    })
+    first.close()
+    const second = await openWatchStore(path)
+    assert.equal(second.reviewsOn('2026-11-25'), 3)
+    assert.deepEqual(second.getState().usageLimit, {
+      until: 9,
+      hits: 2,
+      relimits: 0,
+      cleared: false,
+      failedChecks: 0,
+      at: 5,
+      scope: 'weekly',
+      source: 'reset',
+      resetText: 'resets Mon 12:00am',
+    })
+    second.patchState({ usageLimit: null })
+    assert.equal(second.getState().usageLimit, null)
+    second.close()
+  })
+})
+
+describe('asking for a review, the history and the pause switch', () => {
+  const HEAD2 = 'c'.repeat(40)
+  const accepted = (n = 1): StoredCheck => check({ number: n })
+  const claim = (store: Awaited<ReturnType<typeof openWatchStore>>) => {
+    const claimed = store.claimNext(200)
+    assert.ok(claimed)
+    return claimed
+  }
+
+  it('queues a backlog job and keeps it asked-for when its head moves before it is claimed', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ baseline: true }), job({ state: 'backlog' }))
+    assert.equal(store.requestReview('acme/api', 1, 150), 'queued')
+    assert.deepEqual(
+      store.listJobs().map((j) => j.state),
+      ['queued'],
+    )
+    // The pull request moves on: the watcher finds the new head and would normally file it as backlog again.
+    store.saveCheck(check({ checkedAt: 300 }), job({ headSha: HEAD2, state: 'backlog' }))
+    assert.deepEqual(
+      store.listJobs().map((j) => `${j.headSha.slice(0, 1)} ${j.state}`),
+      ['a superseded', 'c queued'],
+    )
+    store.close()
+  })
+
+  it('keeps it asked-for when the head moves after the claim found it stale', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ baseline: true }), job({ state: 'backlog' }))
+    store.requestReview('acme/api', 1, 150)
+    const claimed = claim(store)
+    store.retire(claimed.id, 'superseded', null, 250) // the claim saw a newer head
+    store.saveCheck(check({ checkedAt: 300 }), job({ headSha: HEAD2, state: 'backlog' }))
+    assert.deepEqual(
+      store.listJobs().map((j) => `${j.headSha.slice(0, 1)} ${j.state}`),
+      ['a superseded', 'c queued'],
+    )
+    store.close()
+  })
+
+  it('does not carry a request over once that job has been reviewed, nor onto a plain backlog job', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ baseline: true }), job({ state: 'backlog' }))
+    store.requestReview('acme/api', 1, 150)
+    store.finish(claim(store).id, 'done', 250, 2)
+    store.saveCheck(check({ checkedAt: 300 }), job({ headSha: HEAD2, state: 'backlog' }))
+    assert.deepEqual(
+      store.listJobs().map((j) => j.state),
+      ['done', 'backlog'],
+    )
+    store.close()
+  })
+
+  it('re-queues a failed or dropped job with its attempts reset and its reason cleared', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(accepted(), job())
+    const first = claim(store)
+    store.releaseClaim(first.id, 210, 'engine:timeout', 1)
+    assert.equal(store.listJobs()[0]?.state, 'failed')
+    assert.equal(store.listJobs()[0]?.attempts, 1)
+    assert.equal(store.requestReview('acme/api', 1, 220), 'queued')
+    const again = store.listJobs()[0]
+    assert.deepEqual([again?.state, again?.attempts, again?.failure], ['queued', 0, null])
+
+    store.saveCheck(accepted(2), job({ number: 2 }))
+    store.saveCheck(check({ number: 2, verdict: 'skipped', reason: 'draft' }))
+    assert.equal(store.listJobs().find((j) => j.number === 2)?.state, 'dropped')
+    assert.equal(store.requestReview('acme/api', 2, 230), 'queued')
+    store.close()
+  })
+
+  it('resets the attempts of a dropped job that is revived by the watcher', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(accepted(), job())
+    claim(store)
+    store.releaseClaim(1, 210, 'engine:timeout', 3) // one attempt counted, back to queued
+    store.retire(claim(store).id, 'dropped', 'draft', 220)
+    assert.equal(store.listJobs()[0]?.attempts, 1)
+    store.saveCheck(accepted(), job()) // the refusal is lifted: the same head is accepted again
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.attempts, j.failure]),
+      [['queued', 0, null]],
+    )
+    store.close()
+  })
+
+  it('moves a queued job up, and changes nothing for a running or finished job or one it has never seen', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(store.requestReview('acme/api', 1, 150), 'none')
+    store.saveCheck(accepted(), job())
+    assert.equal(store.requestReview('acme/api', 1, 150), 'moved-up')
+    const claimed = claim(store)
+    assert.equal(store.requestReview('acme/api', 1, 160), 'reviewing')
+    store.finish(claimed.id, 'done', 170, 0)
+    assert.equal(store.requestReview('acme/api', 1, 180), 'done')
+    assert.equal(store.listJobs()[0]?.updatedAt, 170)
+    store.close()
+  })
+
+  it('moves a queued job that failed before ahead of the never-failed ones, attempts untouched', async () => {
+    const failedFirst = async () => {
+      const s = await openWatchStore(':memory:')
+      s.saveCheck(check({ number: 1 }), job({ number: 1 }))
+      s.saveCheck(check({ number: 2 }), job({ number: 2 }))
+      s.saveCheck(check({ number: 3 }), job({ number: 3 }))
+      const first = claim(s)
+      s.releaseClaim(first.id, 10, 'engine:timeout', 3) // attempt 1, stamped as failed, back in the queue
+      return s
+    }
+    const control = await failedFirst()
+    assert.equal(control.claimNext(40)?.number, 2) // without the ask it waits behind the never-failed ones
+    control.close()
+    const store = await failedFirst()
+    assert.equal(store.listJobs().find((j) => j.number === 1)?.attempts, 1)
+    assert.equal(store.requestReview('acme/api', 1, 20), 'moved-up')
+    assert.equal(store.requestReview('acme/api', 1, 30), 'moved-up') // a second ask changes nothing more
+    const moved = store.listJobs().find((j) => j.number === 1)
+    assert.deepEqual([moved?.state, moved?.attempts, moved?.updatedAt], ['queued', 1, 30])
+    assert.equal(store.claimNext(40)?.number, 1)
+    assert.equal(store.claimNext(41)?.number, 2)
+    store.close()
+  })
+
+  it('moves a never-failed queued job ahead of older ones nobody asked for, not ahead of an asked-for one filed earlier', async () => {
+    const store = await openWatchStore(':memory:')
+    const filed: [number, number][] = [
+      [1, 100],
+      [2, 110],
+      [3, 120],
+      [4, 90], // filed last by id, but the oldest
+    ]
+    for (const [number, checkedAt] of filed)
+      store.saveCheck(check({ number, checkedAt }), job({ number }))
+    // asked in the order 4, 3, 2: neither the asking order, its reverse nor the id order gives 4, 2, 3
+    assert.equal(store.requestReview('acme/api', 4, 200), 'moved-up')
+    assert.equal(store.requestReview('acme/api', 3, 205), 'moved-up')
+    assert.equal(store.requestReview('acme/api', 2, 210), 'moved-up')
+    assert.deepEqual(
+      [220, 221, 222, 223].map((at) => store.claimNext(at)?.number),
+      [4, 2, 3, 1],
+    )
+    store.close()
+  })
+
+  it('a re-ask on a queued job starts its give-back count again, so the next give-back counts no attempt', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1 }))
+    const limit = { maxAttempts: 3, reason: 'engine' }
+    store.abandonClaim(store.claimNext(110)!.id, 111, '2026-11-25', true, limit)
+    store.patchState({ lastReview: { at: 115, dry: false } }) // without the ask, the next give-back would count one
+    assert.equal(store.requestReview('acme/api', 1, 120), 'moved-up')
+    assert.equal(
+      store.abandonClaim(store.claimNext(130)!.id, 131, '2026-11-25', true, limit),
+      'requeued',
+    )
+    assert.equal(store.listJobs()[0]?.attempts, 0)
+    store.close()
+  })
+
+  it('acts on the pull request’s current head, never on a superseded one', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ baseline: true }), job({ state: 'backlog' }))
+    store.saveCheck(check({ checkedAt: 300 }), job({ headSha: HEAD2, state: 'backlog' }))
+    assert.equal(store.requestReview('acme/api', 1, 310), 'queued')
+    assert.deepEqual(
+      store.listJobs().map((j) => `${j.headSha.slice(0, 1)} ${j.state}`),
+      ['a superseded', 'c queued'],
+    )
+    store.close()
+  })
+
+  it('stores the findings count with a finished review', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(accepted(), job())
+    store.finish(claim(store).id, 'done', 300, 3)
+    assert.equal(store.listJobs()[0]?.findings, 3)
+    store.close()
+  })
+
+  it('puts an abandoned review back without an attempt and takes it off the day’s count', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(accepted(), job())
+    store.addReviews('2026-11-25', 1)
+    store.abandonClaim(claim(store).id, 300, '2026-11-25')
+    const back = store.listJobs()[0]
+    assert.deepEqual([back?.state, back?.attempts], ['queued', 0])
+    assert.equal(store.reviewsOn('2026-11-25'), 0)
+    store.close()
+  })
+
+  it('keeps the newest history rows only, oldest first, and stores the pause switch', async () => {
+    const store = await openWatchStore(':memory:')
+    for (let n = 1; n <= 1005; n++) {
+      store.addEvent(
+        { kind: 'pass', repo: null, number: null, headSha: null, detail: `row ${n}` },
+        n,
+      )
+    }
+    const all = store.listEvents(5000)
+    assert.equal(all.length, 1000)
+    assert.equal(all[0]?.detail, 'row 6')
+    assert.equal(all.at(-1)?.detail, 'row 1005')
+    assert.deepEqual(
+      store.listEvents(2).map((e) => e.detail),
+      ['row 1004', 'row 1005'],
+    )
+    assert.deepEqual(store.listEvents(0), [])
+    store.patchState({ paused: true, pausedAt: 7 })
+    assert.deepEqual([store.getState().paused, store.getState().pausedAt], [true, 7])
+    store.close()
+  })
+
+  it('upgrades a version 3 database, keeping its jobs', async () => {
+    const path = join(dir, 'v3.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 3)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 3')
+    raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, failure, created_at, updated_at)
+              VALUES ('acme/api', 2, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'queued', 'search', 1, NULL, 5, 5)`)
+    raw.close()
+    const store = await openWatchStore(path)
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.attempts, j.findings]),
+      [['queued', 1, null]],
+    )
+    assert.equal(store.getState().paused, false)
+    assert.deepEqual(store.listEvents(5), [])
+    store.close()
+  })
+  it('re-reads the version under the write lock, so a second opener of an old file does not migrate twice', async () => {
+    const path = join(dir, 'race.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    migrate(raw) // another process got there first
+    let reads = 0
+    const lagging = {
+      exec: (sql: string) => raw.exec(sql),
+      prepare: (sql: string) => {
+        const statement = raw.prepare(sql)
+        // The first look at the version (before the lock) still shows the old file.
+        return sql === 'PRAGMA user_version' && reads++ === 0
+          ? { get: () => ({ user_version: 3 }) }
+          : { get: () => statement.get() }
+      },
+    }
+    assert.doesNotThrow(() => migrate(lagging))
+    assert.equal(
+      (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      MIGRATIONS.length,
+    )
+    raw.close()
+  })
+})
+
+describe('openWatchStateReadOnly', () => {
+  it('reads the state without changing the file mode, the journal mode or the schema', async () => {
+    const path = join(dir, 'state.db')
+    const writer = await openWatchStore(path)
+    writer.patchState({ lastPassAt: 42 })
+    writer.close()
+    const { chmod } = await import('node:fs/promises')
+    await chmod(path, 0o644)
+    const reader = await openWatchStateReadOnly(path)
+    assert.equal(reader.getState().lastPassAt, 42)
+    reader.close()
+    assert.equal((await stat(path)).mode & 0o777, 0o644)
+  })
+
+  it('does not migrate an older file, and refuses a newer one', async () => {
+    const { DatabaseSync } = await loadSqlite()
+    const old = join(dir, 'old.db')
+    const raw = new DatabaseSync(old)
+    raw.exec(
+      'CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL); PRAGMA user_version = 1;',
+    )
+    raw.close()
+    const reader = await openWatchStateReadOnly(old)
+    assert.deepEqual(reader.getState(), INITIAL_WATCH_STATE)
+    reader.close()
+    const again = new DatabaseSync(old)
+    assert.equal(
+      (again.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      1,
+    )
+    again.close()
+
+    const newer = join(dir, 'newer.db')
+    const db = new DatabaseSync(newer)
+    db.exec(`PRAGMA user_version = ${MIGRATIONS.length + 1}`)
+    db.close()
+    await assert.rejects(openWatchStateReadOnly(newer), StoreError)
+  })
+
+  it('leaves the database file untouched; SQLite may add only the -shm and -wal files beside it', async () => {
+    const path = join(dir, 'state.db')
+    const writer = await openWatchStore(path)
+    writer.patchState({ lastPassAt: 7 })
+    writer.close()
+    const before = await stat(path)
+    const { readFile } = await import('node:fs/promises')
+    const bytes = await readFile(path)
+    const reader = await openWatchStateReadOnly(path)
+    assert.equal(reader.getState().lastPassAt, 7)
+    reader.close()
+    const after = await stat(path)
+    assert.equal(after.mtimeMs, before.mtimeMs)
+    assert.deepEqual(await readFile(path), bytes)
+    const extra = (await readdir(dir)).filter((name) => name !== 'state.db')
+    assert.ok(
+      extra.every((name) => name === 'state.db-shm' || name === 'state.db-wal'),
+      extra.join(),
+    )
+  })
+
+  it('fails with a code, and a StoreError, when the folder cannot be written', async (t) => {
+    if (process.getuid?.() === 0) return t.skip('root can write anywhere')
+    const path = join(dir, 'state.db')
+    const writer = await openWatchStore(path)
+    writer.close()
+    const { chmod } = await import('node:fs/promises')
+    await chmod(dir, 0o500)
+    try {
+      await assert.rejects(openWatchStateReadOnly(path), (error: unknown) => {
+        assert.ok(error instanceof StoreError)
+        assert.match(error.code ?? '', /^sqlite-\d+$/)
+        return true
+      })
+    } finally {
+      await chmod(dir, 0o700)
+    }
+  })
+
+  it('does not create a missing file', async () => {
+    await assert.rejects(openWatchStateReadOnly(join(dir, 'none.db')), StoreError)
+    assert.deepEqual(await readdir(dir), [])
+  })
+})
+
+describe('the notification outbox', () => {
+  const note = (over: Partial<NewNotification> = {}): NewNotification => ({
+    kind: 'failed',
+    jobId: 1,
+    repo: 'acme/api',
+    number: 1,
+    headSha: 'a'.repeat(40),
+    title: 't',
+    summary: 's',
+    counts: { major: 1 },
+    reviewId: null,
+    condition: null,
+    episode: null,
+    dry: false,
+    createdAt: 100,
+    ...over,
+  })
+  const queueOne = async (): Promise<{
+    store: Awaited<ReturnType<typeof openWatchStore>>
+    id: number
+  }> => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check(), job())
+    const claimed = store.claimNext(200)
+    assert.ok(claimed)
+    return { store, id: claimed.id }
+  }
+
+  it('finish writes the notification with the outcome, and not when the job was no longer being reviewed', async () => {
+    const { store, id } = await queueOne()
+    store.finish(id, 'done', 300, 0, false, note({ kind: 'no_findings' }))
+    assert.deepEqual(
+      store.listRecent(5).map((n) => [n.kind, n.counts, n.dry]),
+      [['no_findings', { major: 1 }, false]],
+    )
+    store.finish(id, 'done', 301, 0, false, note({ kind: 'no_findings' }))
+    assert.equal(store.listRecent(5).length, 1)
+    store.close()
+  })
+
+  it('releaseClaim writes it only when the attempts run out; abandonClaim only when the give-back limit ends the job', async () => {
+    const { store, id } = await queueOne()
+    assert.equal(store.releaseClaim(id, 300, 'r', 2, note()), 'requeued')
+    assert.equal(store.listRecent(5).length, 0)
+    store.claimNext(400)
+    assert.equal(store.releaseClaim(id, 400, 'r', 2, note()), 'failed')
+    assert.equal(store.listRecent(5).length, 1)
+    store.close()
+
+    const second = await queueOne()
+    const limit = { maxAttempts: 1, reason: 'r', notification: note() }
+    assert.equal(second.store.abandonClaim(second.id, 300, '2026-11-25', true, limit), 'requeued')
+    second.store.claimNext(400)
+    // the second give-back in a row counts an attempt once a review of some job finished in between
+    second.store.patchState({ lastReview: { at: 350, dry: false } })
+    assert.equal(second.store.abandonClaim(second.id, 400, '2026-11-25', true, limit), 'failed')
+    assert.equal(second.store.listRecent(5).length, 1)
+    second.store.close()
+  })
+
+  it('keeps the newest rows past the limit by removing handled ones, never a row still waiting', async () => {
+    const store = await openWatchStore(':memory:')
+    const first = store.raiseNotification(note({ kind: 'needs_you', episode: 'waiting' }))
+    assert.ok(first)
+    for (let n = 0; n < MAX_NOTIFICATIONS + 5; n++) {
+      const id = store.raiseNotification(note({ episode: `e${n}` }))
+      assert.ok(id)
+      store.markSent(id, 200)
+    }
+    assert.ok(store.listRecent(MAX_NOTIFICATIONS + 50).length <= MAX_NOTIFICATIONS + 1)
+    assert.equal(store.listUnsent(200, 5)[0]?.id, first)
+    store.close()
+  })
+
+  it('upgrades a version 6 database in place and keeps its jobs', async () => {
+    const path = join(dir, 'v6.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 6)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 6')
+    raw.close()
+    const store = await openWatchStore(path)
+    assert.deepEqual(store.listRecent(5), [])
+    assert.equal(store.countUnsent(), 0)
+    store.close()
+  })
+})
+
+describe('the outcome columns', () => {
+  type Store = Awaited<ReturnType<typeof openWatchStore>>
+  const HEAD = 'c'.repeat(40)
+  const outcome = (over: Partial<NewOutcome> = {}): NewOutcome => ({
+    kind: 'draft',
+    reviewId: 77,
+    postedHead: HEAD,
+    repositoryId: 'R_kgDOabc',
+    ...over,
+  })
+  const claim = (
+    store: Store,
+    number: number,
+    at: number,
+    headSha = 'a'.repeat(40),
+    repo = 'acme/api',
+  ): number => {
+    store.saveCheck(check({ repo, number }), job({ repo, number, headSha }))
+    const claimed = store.claimNext(at)
+    assert.ok(claimed)
+    return claimed.id
+  }
+  const outcomeColumns = async (path: string, id: number): Promise<unknown> => {
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const row = raw
+      .prepare(
+        'SELECT state, outcome, review_id, posted_head, repository_id, outcome_at, outcome_forgotten_at FROM jobs WHERE id = ?',
+      )
+      .get(id)
+    raw.close()
+    return { ...(row as object) }
+  }
+
+  it('upgrades a version 7 database keeping every column and leaving the outcome columns empty', async () => {
+    const path = join(dir, 'v7.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 7)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 7')
+    raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, findings, dry, created_at, updated_at)
+              VALUES ('acme/api', 2, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'done', 'search', 1, 3, 1, 5, 6)`)
+    const before = { ...(raw.prepare('SELECT * FROM jobs').get() as object) }
+    raw.close()
+
+    const store = await openWatchStore(path)
+    assert.deepEqual(store.listOutcomes('acme/api', 2), [])
+    store.close()
+    const after = new DatabaseSync(path)
+    const row = { ...(after.prepare('SELECT * FROM jobs').get() as Record<string, unknown>) }
+    assert.equal(
+      (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      MIGRATIONS.length,
+    )
+    after.close()
+    for (const column of [
+      'outcome',
+      'review_id',
+      'posted_head',
+      'repository_id',
+      'outcome_at',
+      'outcome_forgotten_at',
+    ]) {
+      assert.equal(row[column], null, column)
+      delete row[column]
+    }
+    assert.equal(row['rereview'], 0)
+    delete row['rereview']
+    assert.deepEqual(row, before)
+  })
+
+  it('reaches version 10 on a fresh file, and a file from a newer version is still refused', async () => {
+    assert.equal(MIGRATIONS.length, 10)
+    const path = join(dir, 'fresh.db')
+    ;(await openWatchStore(path)).close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    assert.equal(
+      (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      10,
+    )
+    raw.close()
+    const newer = join(dir, 'newer11.db')
+    const other = new DatabaseSync(newer)
+    other.exec('PRAGMA user_version = 11')
+    other.close()
+    await assert.rejects(
+      openWatchStore(newer),
+      (e: unknown) => e instanceof StoreError && /newer PRowlet/.test(e.message),
+    )
+  })
+
+  it('finish writes the outcome with the state, and writes neither when the job was not being reviewed', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const id = claim(store, 1, 200)
+    store.finish(id, 'done', 300, 2, false, undefined, outcome())
+    assert.deepEqual(await outcomeColumns(path, id), {
+      state: 'done',
+      outcome: 'draft',
+      review_id: 77,
+      posted_head: HEAD,
+      repository_id: 'R_kgDOabc',
+      outcome_at: 300,
+      outcome_forgotten_at: null,
+    })
+    store.finish(id, 'done', 400, 0, false, undefined, outcome({ kind: 'approved', reviewId: 5 }))
+    assert.deepEqual(await outcomeColumns(path, id), {
+      state: 'done',
+      outcome: 'draft',
+      review_id: 77,
+      posted_head: HEAD,
+      repository_id: 'R_kgDOabc',
+      outcome_at: 300,
+      outcome_forgotten_at: null,
+    })
+    const queued =
+      (store.saveCheck(check({ number: 2 }), job({ number: 2 })), store.listJobs(['queued'])[0])
+    assert.ok(queued)
+    store.finish(queued.id, 'done', 500, 0, false, undefined, outcome())
+    assert.deepEqual(store.listOutcomes('acme/api', 2), [])
+    store.close()
+  })
+
+  it('finish without an outcome leaves the columns empty', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const id = claim(store, 1, 200)
+    store.finish(id, 'done', 300, 1)
+    assert.deepEqual(await outcomeColumns(path, id), {
+      state: 'done',
+      outcome: null,
+      review_id: null,
+      posted_head: null,
+      repository_id: null,
+      outcome_at: null,
+      outcome_forgotten_at: null,
+    })
+    store.close()
+  })
+
+  it('refuses an invalid outcome and leaves the job exactly as it was', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const id = claim(store, 1, 200)
+    const bad: [string, NewOutcome, RegExp][] = [
+      [
+        'kind',
+        outcome({ kind: 'merged' as unknown as OutcomeKind }),
+        /approved, needs_you or draft/,
+      ],
+      ['a draft without a review id', outcome({ reviewId: null }), /no review id/],
+      [
+        'an approval without a review id',
+        outcome({ kind: 'approved', reviewId: null }),
+        /no review id/,
+      ],
+      ['a zero review id', outcome({ reviewId: 0 }), /positive integer/],
+      ['a negative review id', outcome({ reviewId: -3 }), /positive integer/],
+      ['a fractional review id', outcome({ reviewId: 1.5 }), /positive integer/],
+      ['an unsafe review id', outcome({ reviewId: 2 ** 53 }), /positive integer/],
+      ['an upper-case head', outcome({ postedHead: 'C'.repeat(40) }), /40 lower-case hex/],
+      ['a short head', outcome({ postedHead: 'c'.repeat(39) }), /40 lower-case hex/],
+      [
+        'a head with a newline',
+        outcome({ postedHead: `${'c'.repeat(40)}\n` }),
+        /40 lower-case hex/,
+      ],
+      ['an empty repository id', outcome({ repositoryId: '' }), /repository id/],
+    ]
+    for (const [name, value, message] of bad) {
+      assert.throws(
+        () => store.finish(id, 'done', 300, 1, false, undefined, value),
+        (e: unknown) => e instanceof StoreError && message.test(e.message),
+        name,
+      )
+    }
+    assert.deepEqual(await outcomeColumns(path, id), {
+      state: 'reviewing',
+      outcome: null,
+      review_id: null,
+      posted_head: null,
+      repository_id: null,
+      outcome_at: null,
+      outcome_forgotten_at: null,
+    })
+    // the legitimate look-alikes are accepted
+    store.finish(
+      id,
+      'done',
+      300,
+      1,
+      false,
+      undefined,
+      outcome({ kind: 'needs_you', reviewId: null }),
+    )
+    assert.equal(store.listOutcomes('acme/api', 1)[0]?.reviewId, null)
+    store.close()
+  })
+
+  it("lists a pull request's outcomes oldest first, without forgotten rows or rows with no outcome", async () => {
+    const store = await openWatchStore(':memory:')
+    const a = claim(store, 1, 100, '1'.repeat(40))
+    store.finish(a, 'done', 500, 0, false, undefined, outcome({ reviewId: 11 }))
+    const b = claim(store, 1, 110, '2'.repeat(40))
+    store.finish(b, 'done', 300, 0, false, undefined, outcome({ kind: 'approved', reviewId: 12 }))
+    const c = claim(store, 1, 120, '3'.repeat(40))
+    store.finish(
+      c,
+      'done',
+      300,
+      0,
+      false,
+      undefined,
+      outcome({ kind: 'needs_you', reviewId: null }),
+    )
+    const d = claim(store, 1, 130, '4'.repeat(40))
+    store.finish(d, 'done', 600) // no outcome
+    claim(store, 2, 140) // another pull request
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => [o.jobId, o.kind, o.reviewId, o.outcomeAt]),
+      [
+        [b, 'approved', 12, 300],
+        [c, 'needs_you', null, 300],
+        [a, 'draft', 11, 500],
+      ],
+    )
+    assert.deepEqual(store.listOutcomes('acme/api', 1)[0], {
+      jobId: b,
+      repo: 'acme/api',
+      number: 1,
+      kind: 'approved',
+      reviewId: 12,
+      postedHead: HEAD,
+      repositoryId: 'R_kgDOabc',
+      outcomeAt: 300,
+    })
+    assert.equal(store.forgetOutcomes('acme/api', 1, 700), 3)
+    assert.deepEqual(store.listOutcomes('acme/api', 1), [])
+    store.close()
+  })
+
+  it('lists each pull request once for approved and needs_you outcomes, newest first, up to the limit', async () => {
+    const store = await openWatchStore(':memory:')
+    const finishWith = (
+      number: number,
+      head: string,
+      at: number,
+      kind: OutcomeKind,
+      repo = 'acme/api',
+    ): void => {
+      const id = claim(store, number, at, head, repo)
+      store.finish(
+        id,
+        'done',
+        at,
+        0,
+        false,
+        undefined,
+        outcome({ kind, reviewId: kind === 'needs_you' ? null : at }),
+      )
+    }
+    finishWith(1, '1'.repeat(40), 100, 'approved')
+    finishWith(1, '2'.repeat(40), 150, 'needs_you') // same pull request, again
+    finishWith(2, '1'.repeat(40), 300, 'draft') // drafts are not listed
+    finishWith(3, '1'.repeat(40), 200, 'needs_you', 'acme/web')
+    finishWith(4, '1'.repeat(40), 250, 'approved')
+    assert.deepEqual(store.listOutcomePulls(10), [
+      { repo: 'acme/api', number: 4 },
+      { repo: 'acme/web', number: 3 },
+      { repo: 'acme/api', number: 1 },
+    ])
+    assert.deepEqual(store.listOutcomePulls(2), [
+      { repo: 'acme/api', number: 4 },
+      { repo: 'acme/web', number: 3 },
+    ])
+    store.forgetOutcomes('acme/api', 4, 400)
+    assert.deepEqual(store.listOutcomePulls(1), [{ repo: 'acme/web', number: 3 }])
+    for (const limit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(
+        () => store.listOutcomePulls(limit),
+        (e: unknown) => e instanceof StoreError && /positive integer/.test(e.message),
+        String(limit),
+      )
+    }
+    store.close()
+  })
+
+  it('forgetting counts the rows it hid, is idempotent and never deletes a row', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const a = claim(store, 1, 100, '1'.repeat(40))
+    store.finish(a, 'done', 200, 0, false, undefined, outcome())
+    const b = claim(store, 1, 110, '2'.repeat(40))
+    store.finish(b, 'done', 210, 0, false, undefined, outcome())
+    const c = claim(store, 1, 120, '3'.repeat(40))
+    store.finish(c, 'done', 220) // no outcome: not counted, not touched
+    const { DatabaseSync } = await loadSqlite()
+    const count = (): number => {
+      const raw = new DatabaseSync(path)
+      const n = (raw.prepare('SELECT COUNT(*) AS n FROM jobs').get() as { n: number }).n
+      raw.close()
+      return n
+    }
+    assert.equal(count(), 3)
+    assert.equal(store.forgetOutcomes('acme/api', 1, 900), 2)
+    assert.equal(store.forgetOutcomes('acme/api', 1, 950), 0)
+    assert.equal(store.forgetOutcomes('acme/api', 99, 950), 0)
+    assert.equal(count(), 3)
+    assert.equal(
+      ((await outcomeColumns(path, a)) as { outcome_forgotten_at: number }).outcome_forgotten_at,
+      900,
+    )
+    assert.equal(
+      ((await outcomeColumns(path, c)) as { outcome_forgotten_at: number | null })
+        .outcome_forgotten_at,
+      null,
+    )
+    store.close()
+  })
+
+  const dumpJobs = async (path: string): Promise<string> => {
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const rows = raw.prepare('SELECT * FROM jobs ORDER BY id').all()
+    raw.close()
+    return JSON.stringify(rows)
+  }
+
+  it('refuses a wrongly typed argument to every outcome entry point and changes nothing', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const id = claim(store, 1, 200)
+    const done = claim(store, 2, 210, 'b'.repeat(40))
+    store.finish(done, 'done', 220, 0, false, undefined, outcome())
+    const before = await dumpJobs(path)
+    const common = [null, undefined, Number.NaN, Number.POSITIVE_INFINITY, 1.5, -1, {}, []]
+    const badStrings = [...common, 0, 7]
+    const badNumbers = [...common, 0, '1', '5']
+    const badTimes = [...common, '5']
+    const typeError = (e: unknown): boolean => e instanceof StoreError
+    for (const value of badStrings) {
+      const name = `repo ${JSON.stringify(value)}`
+      assert.throws(() => store.listOutcomes(value as string, 1), typeError, name)
+      assert.throws(() => store.forgetOutcomes(value as string, 1, 5), typeError, name)
+    }
+    for (const value of badNumbers) {
+      const name = `number ${JSON.stringify(value)}`
+      assert.throws(() => store.listOutcomes('acme/api', value as number), typeError, name)
+      assert.throws(() => store.forgetOutcomes('acme/api', value as number, 5), typeError, name)
+    }
+    for (const value of [...badTimes, -1]) {
+      assert.throws(
+        () => store.forgetOutcomes('acme/api', 2, value as number),
+        typeError,
+        `now ${String(value)}`,
+      )
+      assert.throws(
+        () => store.finish(id, 'done', value as number, 0, false, undefined, outcome()),
+        typeError,
+        `finish now ${String(value)}`,
+      )
+    }
+    for (const value of [...badNumbers, '']) {
+      assert.throws(
+        () => store.listOutcomePulls(value as number),
+        typeError,
+        `limit ${String(value)}`,
+      )
+    }
+    for (const value of [null, 7, 'x', [], Number.NaN] as unknown[]) {
+      assert.throws(
+        () => store.finish(id, 'done', 300, 0, false, undefined, value as NewOutcome),
+        (e: unknown) => typeError(e) && /an outcome must be an object/.test((e as Error).message),
+        `outcome ${JSON.stringify(value)}`,
+      )
+    }
+    for (const value of [null, 7, {}, [], ' ', '\t\n', Number.NaN]) {
+      assert.throws(
+        () =>
+          store.finish(
+            id,
+            'done',
+            300,
+            0,
+            false,
+            undefined,
+            outcome({ repositoryId: value as string }),
+          ),
+        (e: unknown) =>
+          typeError(e) && /an outcome repository id must not be empty/.test((e as Error).message),
+        `repository id ${JSON.stringify(value)}`,
+      )
+    }
+    for (const value of ['  ', '\t']) {
+      assert.throws(() => store.listOutcomes(value, 1), typeError, `repo ${JSON.stringify(value)}`)
+      assert.throws(
+        () => store.forgetOutcomes(value, 1, 5),
+        typeError,
+        `repo ${JSON.stringify(value)}`,
+      )
+    }
+    for (const value of [...common, 0, '1', '', ' ']) {
+      assert.throws(
+        () => store.finish(value as number, 'done', 300, 0, false, undefined, outcome()),
+        typeError,
+        `finish id ${String(value)}`,
+      )
+    }
+    for (const value of [null, Number.NaN, Number.POSITIVE_INFINITY, 1.5, -1, '1', {}, [], '']) {
+      assert.throws(
+        () => store.finish(id, 'done', 300, value as number, false, undefined, outcome()),
+        typeError,
+        `finish findings ${String(value)}`,
+      )
+    }
+    for (const value of [null, 0, 1, '1', 'true', {}, [], '']) {
+      assert.throws(
+        () => store.finish(id, 'done', 300, 0, value as boolean, undefined, outcome()),
+        typeError,
+        `finish dry ${String(value)}`,
+      )
+    }
+    for (const value of [null, 0, 7, '1', '', {}, [], Number.NaN]) {
+      assert.throws(
+        () => store.finish(id, 'done', 300, 0, false, value as NewNotification, outcome()),
+        (e: unknown) => typeError(e) && /notification object/.test((e as Error).message),
+        `finish notification ${String(value)}`,
+      )
+    }
+    assert.equal(await dumpJobs(path), before)
+    assert.equal(store.listOutcomes('acme/api', 2).length, 1)
+    store.close()
+  })
+
+  it('forgetting with a bad time stores nothing and leaves the outcome visible', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const id = claim(store, 1, 200)
+    store.finish(id, 'done', 300, 0, false, undefined, outcome())
+    for (const value of [null, Number.NaN, undefined, Number.POSITIVE_INFINITY, 1.5, -1, '5']) {
+      assert.throws(
+        () => store.forgetOutcomes('acme/api', 1, value as number),
+        StoreError,
+        String(value),
+      )
+      assert.equal(store.listOutcomes('acme/api', 1).length, 1)
+    }
+    assert.equal(store.forgetOutcomes('acme/api', 1, 0), 1)
+    assert.deepEqual(store.listOutcomes('acme/api', 1), [])
+    store.close()
+  })
+
+  it('refuses an outcome for any state but done, and a done outcome survives a request for a review', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const id = claim(store, 1, 200)
+    const before = await dumpJobs(path)
+    assert.throws(
+      () => store.finish(id, 'failed', 300, 0, false, undefined, outcome()),
+      (e: unknown) => e instanceof StoreError && /done state/.test(e.message),
+    )
+    assert.equal(await dumpJobs(path), before)
+    store.finish(id, 'done', 300, 2, false, undefined, outcome({ kind: 'approved', reviewId: 9 }))
+    assert.equal(store.requestReview('acme/api', 1, 400), 'done')
+    assert.deepEqual(await outcomeColumns(path, id), {
+      state: 'done',
+      outcome: 'approved',
+      review_id: 9,
+      posted_head: HEAD,
+      repository_id: 'R_kgDOabc',
+      outcome_at: 300,
+      outcome_forgotten_at: null,
+    })
+    store.close()
+  })
+
+  it('refuses an outcome for a dry run', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const id = claim(store, 1, 200)
+    const before = await dumpJobs(path)
+    assert.throws(
+      () => store.finish(id, 'done', 300, 0, true, undefined, outcome()),
+      (e: unknown) => e instanceof StoreError && /dry run/.test(e.message),
+    )
+    assert.equal(await dumpJobs(path), before)
+    store.close()
+  })
+
+  it('writes the outcome and the notification together, or neither', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const note = (over: Partial<NewNotification> = {}): NewNotification => ({
+      kind: 'no_findings',
+      jobId: 1,
+      repo: 'acme/api',
+      number: 1,
+      headSha: 'a'.repeat(40),
+      title: 't',
+      summary: 's',
+      counts: {},
+      reviewId: null,
+      condition: null,
+      episode: null,
+      dry: false,
+      createdAt: 100,
+      ...over,
+    })
+    const a = claim(store, 1, 200)
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec(
+      `CREATE TRIGGER refuse_note BEFORE INSERT ON notifications BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+    )
+    assert.throws(
+      () => store.finish(a, 'done', 300, 0, false, note({ jobId: a }), outcome()),
+      /refused/,
+    )
+    raw.exec('DROP TRIGGER refuse_note')
+    raw.close()
+    assert.deepEqual(await outcomeColumns(path, a), {
+      state: 'reviewing',
+      outcome: null,
+      review_id: null,
+      posted_head: null,
+      repository_id: null,
+      outcome_at: null,
+      outcome_forgotten_at: null,
+    })
+    assert.equal(store.listRecent(5).length, 0)
+    store.finish(a, 'done', 310, 0, false, note({ jobId: a }), outcome())
+    assert.equal(store.listRecent(5).length, 1)
+    assert.equal(store.listOutcomes('acme/api', 1).length, 1)
+    store.close()
+  })
+
+  it('accepts the notifications the real builders make and writes them with the outcome', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = claim(store, 1, 200)
+    const b = claim(store, 2, 210)
+    const job = (jobId: number, number: number) => ({
+      jobId,
+      repo: 'acme/api',
+      number,
+      headSha: 'a'.repeat(40),
+      title: 'A change',
+    })
+    const draft = publisherNotification(
+      { kind: 'draft_ready', job: job(a, 1), reviewId: '77', counts: { major: 1 }, dry: false },
+      300,
+    )
+    store.finish(a, 'done', 300, 1, false, draft, outcome())
+    const clean = noFindingsNotification(job(b, 2), 310, false)
+    store.finish(b, 'done', 310, 0, false, clean, outcome({ kind: 'approved' }))
+    const kinds = store.listRecent(5).map((n) => n.kind)
+    assert.deepEqual(kinds.sort(), ['draft_ready', 'no_findings'])
+    assert.equal(store.listOutcomes('acme/api', 1).length, 1)
+    assert.equal(store.listOutcomes('acme/api', 2).length, 1)
+    store.close()
+  })
+
+  it('refuses a notification with any field missing or wrongly typed, and writes nothing', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const id = claim(store, 1, 200)
+    const valid = noFindingsNotification(
+      { jobId: id, repo: 'acme/api', number: 1, headSha: 'a'.repeat(40), title: 'A change' },
+      300,
+      false,
+    )
+    const wrong: Record<keyof NewNotification, unknown[]> = {
+      kind: [1, null, 'bogus', 'toString'],
+      jobId: ['1', true, Number.NaN, 1.5, 0, -1],
+      repo: [1, true],
+      number: ['1', true, Number.NaN, 1.5, 0, -1],
+      headSha: [1, true],
+      title: [1, null],
+      summary: [1, true],
+      counts: ['x', 1, [], { major: 'x' }, { major: -1 }, { major: 1.5 }],
+      reviewId: [77, true],
+      condition: [1, 'bogus', 'constructor'],
+      episode: [1, true],
+      dry: [1, 'true', null],
+      createdAt: ['300', 1.5, null, Number.NaN, -1],
+    }
+    const before = await dumpJobs(path)
+    for (const [field, values] of Object.entries(wrong)) {
+      const missing = Object.fromEntries(Object.entries(valid).filter(([key]) => key !== field))
+      const cases: Record<string, unknown>[] = [
+        missing,
+        ...values.map((value) => ({ ...valid, [field]: value })),
+      ]
+      for (const n of cases) {
+        assert.throws(
+          () => store.finish(id, 'done', 300, 0, false, n as NewNotification, outcome()),
+          (e: unknown) => e instanceof StoreError && /notification object/.test(e.message),
+          `${field} ${JSON.stringify(n[field]) ?? 'missing'}`,
+        )
+      }
+    }
+    assert.equal(await dumpJobs(path), before)
+    assert.equal(store.listRecent(5).length, 0)
+    store.close()
+  })
+
+  it('refuses a dry notification with a recorded outcome and writes nothing, and takes a non-dry one', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const id = claim(store, 1, 200)
+    const note = (dry: boolean): NewNotification =>
+      noFindingsNotification(
+        { jobId: id, repo: 'acme/api', number: 1, headSha: 'a'.repeat(40), title: 'A change' },
+        300,
+        dry,
+      )
+    const before = await dumpJobs(path)
+    assert.throws(
+      () => store.finish(id, 'done', 300, 0, false, note(true), outcome()),
+      (e: unknown) => e instanceof StoreError && /dry notification cannot go with/.test(e.message),
+    )
+    assert.equal(await dumpJobs(path), before)
+    assert.equal(store.listRecent(5).length, 0)
+    store.finish(id, 'done', 300, 0, false, note(false), outcome())
+    assert.equal(store.listRecent(5).length, 1)
+    assert.equal(store.listOutcomes('acme/api', 1).length, 1)
+    store.close()
+  })
+
+  it('breaks equal outcome times by job id for one pull request and by repo then number across pull requests', async () => {
+    const store = await openWatchStore(':memory:')
+    const first = claim(store, 5, 100, '1'.repeat(40))
+    const second = claim(store, 5, 110, '2'.repeat(40))
+    store.finish(second, 'done', 500, 0, false, undefined, outcome())
+    store.finish(first, 'done', 500, 0, false, undefined, outcome())
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 5).map((o) => o.jobId),
+      [first, second],
+    )
+    const finishAt = (repo: string, number: number): void => {
+      const id = claim(store, number, 120, 'a'.repeat(40), repo)
+      store.finish(id, 'done', 900, 0, false, undefined, outcome({ kind: 'approved' }))
+    }
+    finishAt('acme/web', 3)
+    finishAt('acme/api', 9)
+    finishAt('acme/api', 2)
+    assert.deepEqual(store.listOutcomePulls(10), [
+      { repo: 'acme/api', number: 2 },
+      { repo: 'acme/api', number: 9 },
+      { repo: 'acme/web', number: 3 },
+    ])
+    store.close()
+  })
+
+  it('breaks equal outcome times by job id even when the outcome index is not used', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    // The heads sort against the job ids, so a plan through the (repo, number, head_sha) key reads them reversed.
+    const first = claim(store, 5, 100, '2'.repeat(40))
+    const second = claim(store, 5, 110, '1'.repeat(40))
+    store.finish(second, 'done', 500, 0, false, undefined, outcome())
+    store.finish(first, 'done', 500, 0, false, undefined, outcome())
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec('DROP INDEX jobs_by_outcome')
+    raw.close()
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 5).map((o) => o.jobId),
+      [first, second],
+    )
+    store.close()
+  })
+
+  it('refuses an unknown outcome value in raw SQL through the CHECK constraint', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const id = claim(store, 1, 200)
+    store.close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    assert.throws(
+      () => raw.prepare("UPDATE jobs SET outcome = 'bogus' WHERE id = ?").run(id),
+      /CHECK constraint/,
+    )
+    raw.close()
+  })
+
+  it('seeks through jobs_by_outcome for the lists of one pull request and for forgetting', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    store.close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const plan = (sql: string, ...args: (string | number)[]): string =>
+      JSON.stringify(raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args))
+    const list = plan(LIST_OUTCOMES_SQL, 'a', 1)
+    const forget = plan(FORGET_OUTCOMES_SQL, 5, 'a', 1)
+    const stored = raw
+      .prepare(`SELECT sql FROM sqlite_master WHERE name = 'jobs_by_outcome'`)
+      .get() as { sql: string }
+    raw.close()
+    assert.match(stored.sql, /WHERE outcome IS NOT NULL AND outcome_forgotten_at IS NULL/)
+    assert.match(list, /USING (COVERING )?INDEX jobs_by_outcome \(repo=\? AND number=\?\)/)
+    assert.match(forget, /USING (COVERING )?INDEX jobs_by_outcome \(repo=\? AND number=\?\)/)
+  })
+})
+
+describe('the repository pins', () => {
+  it('upgrades a version 8 database with its data intact and no pins', async () => {
+    const path = join(dir, 'v8.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 8)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 8')
+    raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, findings, dry, created_at, updated_at)
+              VALUES ('acme/api', 2, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'done', 'search', 1, 3, 1, 5, 6)`)
+    raw.close()
+    const store = await openWatchStore(path)
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.findings, j.dry]),
+      [['done', 3, true]],
+    )
+    assert.deepEqual(store.listPins(), [])
+    assert.equal(store.getPin('acme/api'), null)
+    store.close()
+    const after = new DatabaseSync(path)
+    assert.equal(
+      (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      10,
+    )
+    after.close()
+  })
+
+  it('upgrades a version 9 database: its jobs read as no re-review, and a flagged job is stored, counted and revived with its flag', async () => {
+    const path = join(dir, 'v9.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 9)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 9')
+    raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, findings, dry, created_at, updated_at)
+              VALUES ('acme/api', 2, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'queued', 'search', 0, NULL, 0, 5, 6)`)
+    raw.close()
+    const store = await openWatchStore(path)
+    assert.deepEqual(
+      store.listJobs().map((j) => j.rereview),
+      [false],
+    )
+    assert.deepEqual(store.listRereviews(), [])
+    const check = {
+      repo: 'acme/api',
+      number: 2,
+      seenUpdatedAt: null,
+      verdict: 'accepted' as const,
+      reason: null,
+      baseline: false,
+      checkedAt: 9,
+      fingerprint: null,
+      detail: null,
+    }
+    const flagged = (head: string, rereview?: boolean) => ({
+      repo: 'acme/api',
+      number: 2,
+      headSha: head.repeat(40),
+      baseSha: 'b'.repeat(40),
+      baseRef: 'main',
+      title: 't',
+      author: 'sam',
+      via: 'user' as const,
+      state: 'queued' as const,
+      source: 'search' as const,
+      ...(rereview === undefined ? {} : { rereview }),
+    })
+    store.saveCheck(check, flagged('c', true))
+    store.saveCheck({ ...check, checkedAt: 10 }, flagged('d'))
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.headSha[0], j.rereview]),
+      [
+        ['a', false],
+        ['c', true],
+        ['d', false],
+      ],
+    )
+    assert.deepEqual(store.listRereviews(), [{ repo: 'acme/api', number: 2, count: 1 }])
+    // the head comes back after being superseded: the job is revived and its flag follows the request
+    store.saveCheck({ ...check, checkedAt: 11 }, flagged('c'))
+    assert.deepEqual(store.listRereviews(), [])
+    store.close()
+  })
+
+  it('a skip the watcher records after the owner reviewed (not requested) spares a queued re-review and drops an ordinary job', async () => {
+    const store = await openWatchStore(':memory:')
+    const check = (n: number, reason: 'not_requested' | 'teams_unreadable' | 'draft') => ({
+      repo: 'acme/api',
+      number: n,
+      seenUpdatedAt: null,
+      verdict: 'skipped' as const,
+      reason,
+      baseline: false,
+      checkedAt: 9,
+      fingerprint: null,
+      detail: null,
+    })
+    const accept = (n: number, rereview: boolean) =>
+      store.saveCheck(
+        { ...check(n, 'draft'), verdict: 'accepted', reason: null },
+        {
+          repo: 'acme/api',
+          number: n,
+          headSha: String(n).repeat(40).slice(0, 40),
+          baseSha: 'b'.repeat(40),
+          baseRef: 'main',
+          title: 't',
+          author: 'sam',
+          via: 'user',
+          state: 'queued',
+          source: 'search',
+          rereview,
+        },
+      )
+    accept(1, true)
+    accept(2, true)
+    accept(3, true)
+    accept(4, false)
+    store.saveCheck(check(1, 'not_requested'))
+    store.saveCheck(check(2, 'teams_unreadable'))
+    store.saveCheck(check(3, 'draft'))
+    store.saveCheck(check(4, 'not_requested'))
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.number, j.rereview, j.state, j.failure]),
+      [
+        [1, true, 'queued', null],
+        [2, true, 'queued', null],
+        [3, true, 'dropped', 'draft'],
+        [4, false, 'dropped', 'not_requested'],
+      ],
+    )
+    store.close()
+  })
+
+  it('keeps the first id: a later one, whatever it is, does not overwrite it', async () => {
+    const store = await openWatchStore(':memory:')
+    store.pinRepository('acme/api', '1234567', 100)
+    store.pinRepository('acme/api', '7654321', 200)
+    assert.equal(store.getPin('acme/api'), '1234567')
+    assert.deepEqual(store.listPins(), [
+      { repo: 'acme/api', repositoryId: '1234567', pinnedAt: 100 },
+    ])
+    store.pinRepository('acme/web', '42', 300)
+    assert.deepEqual(
+      store.listPins().map((p) => [p.repo, p.repositoryId]),
+      [
+        ['acme/api', '1234567'],
+        ['acme/web', '42'],
+      ],
+    )
+    store.close()
+  })
+
+  it('refuses an id that is not 1 to 20 digits and an empty name, writing nothing', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const bad of ['', 'R_kgDOabc', '12 3', '1'.repeat(21), '-5']) {
+      assert.throws(() => store.pinRepository('acme/api', bad, 1), StoreError, bad)
+    }
+    assert.throws(() => store.pinRepository('', '5', 1), StoreError)
+    assert.deepEqual(store.listPins(), [])
+    store.close()
+  })
+
+  it('reads a stored value that is not digits as unpinned, and never throws for what the file holds', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec(
+      `INSERT INTO repo_pins (repo, repository_id, pinned_at) VALUES ('acme/odd', 'oops', 5)`,
+    )
+    raw.close()
+    assert.equal(store.getPin('acme/odd'), null)
+    assert.deepEqual(store.listPins(), [{ repo: 'acme/odd', repositoryId: null, pinnedAt: 5 }])
+    store.close()
+  })
+
+  it('shows pins through the read-only reader, and shows none for a file from before version 9', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    store.pinRepository('acme/api', '99', 1)
+    store.close()
+    const reader = await openWatchStateReadOnly(path)
+    assert.deepEqual(reader.listPins(), [{ repo: 'acme/api', repositoryId: '99', pinnedAt: 1 }])
+    reader.close()
+
+    const { DatabaseSync } = await loadSqlite()
+    const old = join(dir, 'v8.db')
+    const raw = new DatabaseSync(old)
+    for (const migration of MIGRATIONS.slice(0, 8)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 8')
+    raw.close()
+    const older = await openWatchStateReadOnly(old)
+    assert.deepEqual(older.listPins(), [])
+    older.close()
+    const still = new DatabaseSync(old)
+    assert.equal(
+      (still.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      8,
+    )
+    still.close()
+  })
+})

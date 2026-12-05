@@ -1,0 +1,76 @@
+// The would-approve measure: would the policy have approved this review if approval were switched on?
+//
+// Approval stays off in the product (APPROVAL_ENABLED is false), so the question is answered without
+// any override: the real `decidePublication` is fed a maximally trusted input, with the repository's
+// `approve = true` opt-in set, the verdict built by `panelVerdict` from the panel's result, and the real
+// pre-trust scan result. With the switch off, the one thing that separates that input from an approval
+// is the switch itself, so the review WOULD have been approved exactly when the decision is one of two rows
+// of the policy's table:
+//
+//   silent / clean_pass_not_approved   a clean PASS: the approve row is skipped only because the switch is off
+//   draft  / nits                      a PASS with nits only: the approve row is skipped, nits go in a draft
+//
+// Both rows were re-derived from decideAfterWho in src/core/publication-policy.ts: every row before them
+// (repository mismatch, moved head, pre-trust hit, too big, redactions, forbidden tool, gate reasons,
+// inconsistent PASS, STOP, sensitive or non-ordinary files, REVISE, dropped findings) returns first, and
+// after the `approvalEnabled && approvable` test only the nits row and the clean-PASS row are left.
+// Nothing here imports or calls `decideWithSwitch`, and there is no switch anywhere.
+//
+// Pure: the core functions come in as `core` ({ decidePublication, panelVerdict }), so the same code runs
+// against dist/ in the scripts and against src/ in the tests.
+
+/** A stand-in for "only ordinary source, test and documentation files", so the measure sees content signals only. */
+export const ORDINARY_STUB = [{ path: 'src/example.ts', oldPath: null, changedLines: null }]
+
+const TRUSTED_FACTS = {
+  authorLogin: 'some-author',
+  viewerLogin: 'the-owner',
+  authorAssociation: 'OWNER',
+  fork: false,
+  requestedOnlyViaTeam: false,
+  teamsListable: true,
+  repositoryId: '1',
+}
+
+/** What the policy decided, as a short label; the reason is a fixed code, never text from the pull request. */
+export const labelOf = (decision) => `${decision.kind} / ${decision.reason}`
+
+export function isApprovalRow(decision) {
+  return (
+    (decision.kind === 'silent' && decision.reason === 'clean_pass_not_approved') ||
+    (decision.kind === 'draft' && decision.reason === 'nits')
+  )
+}
+
+/**
+ * @param core { decidePublication, panelVerdict } from the product's core
+ * @param run  { panel, preTrust, files? }  the panel's result, the real scan's result, and the changed files
+ *             (the ordinary stub when left out)
+ * @returns { wouldApprove, decision, why }  `decision` is null when the panel's result was not trusted
+ */
+export function wouldApproveOf(core, { panel, preTrust, files }) {
+  const built = core.panelVerdict(panel)
+  if (!built.ok) return { wouldApprove: false, decision: null, why: 'verdict_not_trusted' }
+  const decision = core.decidePublication({
+    verdict: built.verdict,
+    currentHead: panel.head,
+    facts: TRUSTED_FACTS,
+    optIn: { approve: true, repositoryId: TRUSTED_FACTS.repositoryId },
+    labels: [],
+    paused: false,
+    files: files ?? ORDINARY_STUB,
+    preTrust,
+  })
+  if (decision.kind === 'approve') {
+    // The switch is on: the measure was written for a policy that cannot approve, so it must be re-derived.
+    throw new Error(
+      'the policy approved: APPROVAL_ENABLED is on, so this measure no longer applies',
+    )
+  }
+  return { wouldApprove: isApprovalRow(decision), decision, why: labelOf(decision) }
+}
+
+/** How many of the runs would have been approved. */
+export function approvalCount(core, runs) {
+  return runs.filter((run) => wouldApproveOf(core, run).wouldApprove).length
+}

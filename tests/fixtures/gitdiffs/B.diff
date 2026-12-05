@@ -1,0 +1,10 @@
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+diff --git a/src/a.ts b/src/a.ts
+index 4171549..a853d87 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1 +1 @@
+-export const a = 1
++export const a = 2

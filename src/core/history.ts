@@ -1,0 +1,181 @@
+// The words PRowlet shows about itself. Every sentence here is fixed text written for it: nothing
+// from a pull request, from GitHub's answers or from the model is ever put in one. A reason stored
+// with a job is looked up here; a reason this table does not know is shown as a generic sentence,
+// never as the stored text.
+
+import type { FailureKind as EngineFailureKind } from './engineTypes.js'
+import type { PassReport, WatchEvent } from './watcher.js'
+import type { FailureKind, HistoryEvent, SkipReason } from './watch-types.js'
+
+const SKIP_SENTENCES: Readonly<Record<SkipReason, string>> = {
+  repo_not_allowed: 'the repository is no longer on the allow-list',
+  not_open: 'the pull request is closed or merged',
+  own_pull_request: 'it is your own pull request',
+  bot_author: 'a bot opened it',
+  author_skipped: 'its author is on your skip list',
+  draft: 'it is a draft',
+  skip_label: 'it carries a label that skips review',
+  not_requested: 'your review is no longer requested',
+  teams_off: 'it asks one of your teams, and team requests are off for the repository',
+  teams_unreadable: 'it asks a team, and the token cannot list your teams',
+  not_found: 'the pull request no longer exists',
+  unreadable: 'GitHub would not let it be read',
+  forbidden: 'GitHub refused access to it',
+}
+
+const ENGINE_SENTENCES: Readonly<Record<EngineFailureKind, string>> = {
+  timeout: 'the review ran out of time',
+  aborted: 'the review was stopped',
+  truncated: 'the review printed more than the cap',
+  'killed-by-signal': 'Claude was ended by a signal',
+  'exit-code': 'Claude exited with an error (is it signed in?)',
+  'not-json': 'Claude printed something that is not a review',
+  'bad-envelope': 'Claude printed something that is not a review',
+  'forbidden-tool': 'Claude used a tool the review sandbox does not allow',
+  'engine-error': 'Claude reported an error',
+  budget: 'the review reached its spending cap',
+  'usage-limit': 'the Claude usage limit was reached',
+  throttle: 'Claude is rate-limiting requests',
+  'admin-pause': 'Claude is switched off for this account by an administrator',
+  'bad-findings': 'the review answer was not in the expected form',
+  'bad-verdicts': 'the second pass answer was not in the expected form',
+  'bad-cross': 'the cross-examination answer was not in the expected form',
+  'checkout-failed': 'the commit could not be checked out',
+  'pull-request-moved': 'the pull request moved since it was claimed',
+  'too-big': "the pull request's diff is too big for one review; review it yourself",
+  'sanitize-failed': 'the checkout could not be made safe to read; review it yourself',
+  'unreadable-tree':
+    "the pull request's files cannot be checked out here (for example a file name that is too long); review it yourself",
+  'spawn-failed': 'Claude could not be started',
+  'pull-unreadable': "the pull request's text could not be read from GitHub for the review",
+  'review-md-hit':
+    "the repository's REVIEW.md has steering or hidden text, so it needs your own review; fix REVIEW.md, then ask for a review",
+  'outside-read':
+    'a review pass opened a path outside its checkout, so the review was stopped and it needs your own review; run `prowlet doctor`',
+}
+
+const GENERIC = 'it could not be prepared for review (see `prowlet log`)'
+
+/** The prefix a stored review failure carries: `engine:<kind>`. */
+export const ENGINE_REASON = 'engine:'
+
+/** The reason stored on a job that GitHub answered with a 5xx at claim, three attempts running. */
+export const SERVER_CLAIM_REASON = 'claim:server'
+
+/** The reason stored on a job that a review failed, for `failureSentence` to read back. */
+export function engineReason(kind: EngineFailureKind): string {
+  return `${ENGINE_REASON}${kind}`
+}
+
+/** What `prowlet queue` says for a job's stored reason (a skip reason or an engine failure). */
+export function failureSentence(stored: string | null): string {
+  if (stored === null) return GENERIC
+  if (Object.hasOwn(SKIP_SENTENCES, stored)) return SKIP_SENTENCES[stored as SkipReason]
+  if (stored === SERVER_CLAIM_REASON) return 'GitHub kept answering with an error when it was read'
+  if (stored.startsWith(ENGINE_REASON)) {
+    const kind = stored.slice(ENGINE_REASON.length)
+    if (Object.hasOwn(ENGINE_SENTENCES, kind)) return ENGINE_SENTENCES[kind as EngineFailureKind]
+  }
+  return GENERIC
+}
+
+const WATCH_FAILURE: Readonly<Record<FailureKind, string>> = {
+  token_unavailable: 'the GitHub login is not available (is `gh` installed and signed in?)',
+  auth: 'GitHub rejected the login',
+  forbidden: 'GitHub refused access',
+  rate_limited: 'GitHub is rate-limiting requests',
+  network: 'GitHub could not be reached',
+  server: 'GitHub had an error',
+  bad_response: 'GitHub sent an answer PRowlet could not read',
+  bad_request: 'a request to GitHub was refused as malformed',
+}
+
+export function watchFailureSentence(kind: FailureKind): string {
+  return WATCH_FAILURE[kind]
+}
+
+function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+/** The watcher's notable happenings, one sentence each. */
+export function watchEventSentence(event: WatchEvent): string {
+  switch (event.type) {
+    case 'first_start':
+      return 'first start: only requests that arrive from now on are reviewed'
+    case 'baseline_listed':
+      return `${plural(event.count, 'open request')} listed in the backlog, not to be reviewed unless asked`
+    case 'notifications_unavailable':
+      return 'GitHub notifications are unavailable: searching instead'
+    case 'notifications_restored':
+      return 'GitHub notifications are available again'
+    case 'teams_unreadable':
+      return 'the token cannot list your teams: team requests are not seen'
+    case 'notification_pages_cut':
+      return 'more notifications than one pass reads: the rest wait for the next pass'
+    case 'search_incomplete':
+      return 'GitHub cut the search short: some requests may be missed until the next one'
+    case 'confirmation_cap_reached':
+      return `left for the next pass to read: ${plural(event.left, 'request')}`
+  }
+}
+
+/** What a pass found, as counts; null when it found nothing. */
+export function passCounts(report: PassReport): string | null {
+  const count = (result: PassReport['outcomes'][number]['result']): number =>
+    report.outcomes.filter((o) => o.result === result).length
+  const parts = [
+    [count('queued'), 'queued'],
+    [count('backlog'), 'in the backlog'],
+    [count('skipped'), 'skipped'],
+  ] as const
+  const shown = parts.filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`)
+  return shown.length === 0 ? null : `found: ${shown.join(', ')}`
+}
+
+/** The log rows a pass earns: its counts, what happened, and why it failed; none for a quiet pass. */
+export function passEvents(report: PassReport): HistoryEvent[] {
+  const row = (detail: string): HistoryEvent => ({
+    kind: 'pass',
+    repo: null,
+    number: null,
+    headSha: null,
+    detail,
+  })
+  const rows: HistoryEvent[] = []
+  const counts = passCounts(report)
+  if (counts !== null) rows.push(row(counts))
+  for (const event of report.events) rows.push(row(watchEventSentence(event)))
+  if (report.failure !== undefined) {
+    rows.push(row(`the check failed: ${watchFailureSentence(report.failure.kind)}`))
+  }
+  return rows
+}
+
+/** `40 s`, `12 min`, `3 h`, `2 d`: how long ago, for a person. */
+export function formatAge(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  if (s < 90) return `${s} s`
+  const min = Math.round(s / 60)
+  if (min < 90) return `${min} min`
+  const h = Math.round(min / 60)
+  if (h < 48) return `${h} h`
+  return `${Math.round(h / 24)} d`
+}
+
+export function shortSha(sha: string): string {
+  return sha.slice(0, 7)
+}
+
+/** 1536 as `1.5 KiB`, 20 GiB as `20 GiB`; whole bytes below 1 KiB. */
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KiB', 'MiB', 'GiB', 'TiB']
+  let value = bytes / 1024
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit++
+  }
+  return `${value.toFixed(1).replace(/\.0$/, '')} ${units[unit]}`
+}

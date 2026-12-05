@@ -1,0 +1,328 @@
+// Reads the stream one `claude -p --output-format stream-json --verbose` run printed: one JSON
+// object per line, the model's tool calls as they happen, and a last `result` line that is the
+// envelope the engine has always read.
+//
+//   {"type":"system","subtype":"init",...}
+//   {"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{...}}]}}
+//   {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,...}]}}
+//   ... more assistant and user lines ...
+//   {"type":"result","subtype":"success","is_error":false,"result":"<answer>","total_cost_usd":0.2}
+//
+// The stream is read whole, line by line, and fails closed: a line that is not a JSON object fails
+// the run (`not-json`), and so does a stream with more than one `result` line or one that does not
+// end on it. A call to a tool outside Read, Grep and Glob is recorded and flagged; the sandbox
+// leaves the model no other tool, so one that was refused (its tool result is an error) is only
+// counted, while one that was not refused, or has no result at all, fails the run as
+// `forbidden-tool`, decided once the whole stream is read. The last `result` line goes through the
+// same checks a lone envelope always did. What is kept from the rest is one record per tool call
+// (which tool, which path, for Read the window asked for, and whether the call worked) and nothing
+// the tool returned: file text never leaves this function. A Glob's `pattern` is kept as well (a path
+// can hide in it), like a Grep's `path`; a Grep's search pattern is a regular expression and is not kept. A stream fails closed as `not-json` when a
+// `tool_use` id repeats, when a `tool_result` names an id with no earlier `tool_use`, when one call
+// has two results, and when a result's `is_error` is present but not true or false. A Read's path is
+// kept up to PATH_MAX characters; a longer one is recorded as too long and covers nothing. Neither
+// tool names nor paths are ever logged.
+//
+// A usage limit is read only from text claude itself wrote: the result line's own text and error,
+// `system` lines, plus stderr. A raw line on stdout that is not JSON is never read: nothing proves it
+// is not file text. Never from `assistant` lines
+// (the model's words, which a pull request can steer) nor from `user` lines (tool results, which
+// hold the pull request's files).
+
+import { noResult, parseResultObject, ranFailure } from './envelope.js'
+import type { Envelope } from './envelope.js'
+import { fail } from './engineTypes.js'
+import type { Result } from './engineTypes.js'
+import type { Ran } from './ports.js'
+
+/** The tools the sandbox allows, and so the only ones a stream may call. */
+export const STREAM_TOOLS = ['Read', 'Grep', 'Glob'] as const
+export type StreamTool = (typeof STREAM_TOOLS)[number]
+
+/**
+ * The most of each output stream kept for a streamed pass. A stream carries every file the model
+ * read, so the 1 MiB default would fail any pass that reads a few large files; this is the cap that
+ * replaces it for these passes only.
+ */
+export const STREAM_OUTPUT_CAP = 32 * 1024 * 1024
+
+/** The longest tool name kept in a record. */
+const TOOL_NAME_MAX = 40
+
+/** The longest path kept in a record. A longer one is recorded as too long and is never taken to cover a file. */
+export const PATH_MAX = 512
+
+export type ToolCall = {
+  /** Read, Grep or Glob; for a forbidden call, its name cut to a short plain identifier. */
+  tool: string
+  /** `file_path` of a Read, `path` of a Grep or Glob; null when the call named none, or named one over PATH_MAX characters. */
+  path: string | null
+  /** The call named a path longer than PATH_MAX characters: it is not kept and covers nothing. Only set when true. */
+  pathTooLong?: true
+  /** A Glob's `pattern`, kept up to PATH_MAX characters; only set on a Glob call that gave one. A longer one is recorded as `patternTooLong`. */
+  pattern?: string
+  /** The Glob named a pattern longer than PATH_MAX characters: it is not kept. Only set when true. */
+  patternTooLong?: true
+  /** A Read's first line (1-based), when the call gave one. */
+  offset: number | null
+  /** A Read's line count, when the call gave one. */
+  limit: number | null
+  /** Whether the matching tool result says the call worked; null when the stream holds no result for it. */
+  ok: boolean | null
+  /** The call is to a tool outside Read, Grep and Glob. Only set when true; no path or arguments are kept. */
+  forbidden?: true
+  /** A Read gave an offset or limit that is present but not a usable number: it covers nothing. Only set when true. */
+  invalidWindow?: true
+}
+
+export type StreamRun = Envelope & {
+  toolCalls: ToolCall[]
+  /** Calls to a forbidden tool whose tool result was an error: the sandbox refused them. */
+  forbiddenRefused: number
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function contentOf(line: Record<string, unknown>): Record<string, unknown>[] {
+  const message = line.message
+  if (!isRecord(message) || !Array.isArray(message.content)) return []
+  return message.content.filter(isRecord)
+}
+
+type Field = { value: number | null; invalid: boolean }
+
+/**
+ * One window field of a Read: absent is `null` and valid; present is valid only as a whole number
+ * of at least `min`; anything else present (a string, a fraction, a negative, `null`) is invalid.
+ */
+function windowField(input: Record<string, unknown>, key: string, min: number): Field {
+  if (!(key in input) || input[key] === undefined) return { value: null, invalid: false }
+  const value = input[key]
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= min) {
+    return { value, invalid: false }
+  }
+  return { value: null, invalid: true }
+}
+
+function toolNameOf(name: unknown): string {
+  const text = typeof name === 'string' ? name : ''
+  const cut = text.slice(0, TOOL_NAME_MAX).replace(/[^A-Za-z0-9_.:-]/g, '?')
+  return cut === '' ? '?' : cut
+}
+
+/** The text claude itself wrote in `system` lines, for the usage-limit reader. */
+function claudeText(parsed: readonly (Record<string, unknown> | undefined)[]): string {
+  const out: string[] = []
+  for (const row of parsed) {
+    if (row === undefined || row.type !== 'system') continue
+    for (const key of ['result', 'error', 'message']) {
+      const value = row[key]
+      if (typeof value === 'string') out.push(value)
+    }
+  }
+  return out.join('\n')
+}
+
+function isStreamTool(name: unknown): name is StreamTool {
+  return typeof name === 'string' && (STREAM_TOOLS as readonly string[]).includes(name)
+}
+
+/** The record of one `tool_use` block: a Read, Grep or Glob with its path (and pattern), or a forbidden call with only its name. */
+function callOf(block: Record<string, unknown>): ToolCall {
+  let call: ToolCall
+  if (isStreamTool(block.name)) {
+    const input = isRecord(block.input) ? block.input : {}
+    const path = block.name === 'Read' ? input.file_path : input.path
+    call = {
+      tool: block.name,
+      path: typeof path === 'string' && path.length <= PATH_MAX ? path : null,
+      offset: null,
+      limit: null,
+      ok: null,
+    }
+    if (typeof path === 'string' && path.length > PATH_MAX) call.pathTooLong = true
+    if (block.name === 'Glob' && typeof input.pattern === 'string') {
+      if (input.pattern.length <= PATH_MAX) call.pattern = input.pattern
+      else call.patternTooLong = true
+    }
+    if (block.name === 'Read') {
+      const offset = windowField(input, 'offset', 0)
+      const limit = windowField(input, 'limit', 1)
+      call.offset = offset.value
+      call.limit = limit.value
+      if (offset.invalid || limit.invalid) call.invalidWindow = true
+    }
+  } else {
+    call = {
+      tool: toolNameOf(block.name),
+      path: null,
+      offset: null,
+      limit: null,
+      ok: null,
+      forbidden: true,
+    }
+  }
+  return call
+}
+
+/**
+ * The tool calls of a stream that did not parse cleanly, as far as they can be read: lines that are not JSON
+ * objects are skipped (a stream cut by a time limit ends in half a line), a repeated id keeps both calls, and a
+ * result for an unknown id is ignored. A call with no result stays `ok: null`. Only the tripwire reads these.
+ */
+function lenientCalls(stdout: string): ToolCall[] {
+  const calls: ToolCall[] = []
+  // Per tool id, fail closed: every call with the id counts as worked if ANY result said it worked, as refused only if
+  // EVERY result refused, and has no result (which trips) if none came, before or after the call.
+  const byId = new Map<string, { calls: ToolCall[]; worked: boolean; refused: boolean }>()
+  const verdict = (e: { worked: boolean; refused: boolean }): boolean | null =>
+    e.worked ? true : e.refused ? false : null
+  for (const row of stdout.split('\n')) {
+    let line: unknown
+    try {
+      line = JSON.parse(row.trim())
+    } catch {
+      continue
+    }
+    if (!isRecord(line)) continue
+    for (const block of contentOf(line)) {
+      if (line.type === 'assistant' && block.type === 'tool_use') {
+        const call = callOf(block)
+        calls.push(call)
+        if (typeof block.id === 'string') {
+          const entry = byId.get(block.id) ?? { calls: [], worked: false, refused: false }
+          entry.calls.push(call)
+          call.ok = verdict(entry)
+          byId.set(block.id, entry)
+        }
+      } else if (line.type === 'user' && block.type === 'tool_result') {
+        const entry =
+          typeof block.tool_use_id === 'string' ? byId.get(block.tool_use_id) : undefined
+        if (entry === undefined) continue
+        if (block.is_error === true) entry.refused = true
+        else entry.worked = true
+        for (const call of entry.calls) call.ok = verdict(entry)
+      }
+    }
+  }
+  return calls
+}
+
+/**
+ * Reads the stream of one run. A failure carries `toolCalls`, the calls the pass made before it failed, when it
+ * made any: a pass that read outside the checkout and then timed out, overflowed or errored is still seen by the
+ * tripwire.
+ */
+export function parseStream(ran: Ran): Result<StreamRun> {
+  const parsed = parseStreamStrict(ran)
+  if (parsed.ok) return parsed
+  const toolCalls = lenientCalls(ran.stdout)
+  return toolCalls.length === 0 ? parsed : { ok: false, failure: { ...parsed.failure, toolCalls } }
+}
+
+function parseStreamStrict(ran: Ran): Result<StreamRun> {
+  const early = ranFailure(ran)
+  if (early !== null) return early
+
+  // Every row is parsed once; the usage-limit reader and the checks below share the result.
+  const lines: Record<string, unknown>[] = []
+  const parsedRows: (Record<string, unknown> | undefined)[] = []
+  const ownRows: string[] = []
+  let firstBad = 0
+  const rows = ran.stdout.split('\n')
+  for (let i = 0; i < rows.length; i++) {
+    const row = (rows[i] ?? '').trim()
+    if (row === '') continue
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(row)
+    } catch {
+      parsed = undefined
+    }
+    if (!isRecord(parsed)) {
+      if (firstBad === 0) firstBad = i + 1
+      parsedRows.push(undefined)
+      continue
+    }
+    parsedRows.push(parsed)
+    lines.push(parsed)
+    if (parsed.type === 'system' || parsed.type === 'result' || parsed.type === 'rate_limit_event')
+      ownRows.push(row)
+  }
+  // A failure's tail and signals come from claude's own lines (system, rate_limit_event and result): the `user`
+  // lines carry file text.
+  const own = ownRows.join('\n')
+  let scanned: string | null = null
+  const scanOf = (): string => (scanned ??= claudeText(parsedRows))
+  if (firstBad > 0) {
+    return noResult(ran, `line ${firstBad} of the output was not a JSON object`, scanOf(), own)
+  }
+  if (lines.length === 0) return noResult(ran, 'the output was empty', '', own)
+
+  const toolCalls: ToolCall[] = []
+  const callIndex = new Map<string, number>()
+  const answered = new Set<string>()
+  for (const line of lines) {
+    if (line.type === 'assistant') {
+      for (const block of contentOf(line)) {
+        if (block.type !== 'tool_use') continue
+        const call = callOf(block)
+        if (typeof block.id === 'string' && callIndex.has(block.id)) {
+          return noResult(ran, 'the stream has two tool calls with one id', scanOf(), own)
+        }
+        toolCalls.push(call)
+        if (typeof block.id === 'string') callIndex.set(block.id, toolCalls.length - 1)
+      }
+    } else if (line.type === 'user') {
+      for (const block of contentOf(line)) {
+        if (block.type !== 'tool_result') continue
+        const at =
+          typeof block.tool_use_id === 'string' ? callIndex.get(block.tool_use_id) : undefined
+        const call = at === undefined ? undefined : toolCalls[at]
+        if (call === undefined || typeof block.tool_use_id !== 'string') {
+          return noResult(
+            ran,
+            'the stream has a tool result for a tool call it never made',
+            scanOf(),
+            own,
+          )
+        }
+        if (answered.has(block.tool_use_id)) {
+          return noResult(ran, 'the stream has two tool results for one tool call', scanOf(), own)
+        }
+        answered.add(block.tool_use_id)
+        if (block.is_error !== undefined && typeof block.is_error !== 'boolean') {
+          return noResult(
+            ran,
+            'a tool result has an is_error that is not true or false',
+            scanOf(),
+            own,
+          )
+        }
+        call.ok = block.is_error !== true
+      }
+    }
+  }
+
+  const results = lines.filter((line) => line.type === 'result')
+  const scan = scanOf()
+  if (results.length === 0) return noResult(ran, 'the stream has no result line', scan, own)
+  if (results.length > 1)
+    return noResult(ran, 'the stream has more than one result line', scan, own)
+  if (lines[lines.length - 1]?.type !== 'result') {
+    return noResult(ran, 'the result line is not the last line of the stream', scan, own)
+  }
+
+  const forbidden = toolCalls.filter((call) => call.forbidden === true)
+  if (forbidden.some((call) => call.ok !== false)) {
+    return fail(
+      'forbidden-tool',
+      'the stream shows a call to a tool the sandbox does not allow that was not refused',
+    )
+  }
+  const envelope = parseResultObject(results[0], ran, scan, own)
+  if (!envelope.ok) return envelope
+  return { ok: true, value: { ...envelope.value, toolCalls, forbiddenRefused: forbidden.length } }
+}

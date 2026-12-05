@@ -1,0 +1,317 @@
+// When the next review may start: the pure decision, and the settings it follows.
+//
+//   queue, clock, settings, today's count, usage pause, interactive session
+//        │
+//        ▼
+//   decide ──► run            start the next job now
+//         ──► idle           nothing is waiting
+//         ──► wait until T   with a typed reason (and no T while a review is running)
+//
+// Order: a review already running, then a pause (the owner's, or PRowlet's own after the usage limit
+// kept coming back), then nothing queued, then the blocks that name an instant (a usage-limit pause,
+// a throttle's short hold, the circuit breaker, quiet hours, the daily cap: the latest instant wins,
+// since nothing can start before all of them end), then an interactive Claude session (checked again soon). Time is the
+// `now` handed in and the zone is the owner's, so every case is testable with a fixed clock.
+
+import { DEFAULT_PANEL_OPTIONS } from './panel.js'
+import type { PanelOptions } from './panel.js'
+import type { ReviewOptions } from './runner.js'
+import { DEFAULT_REVIEW_OPTIONS } from './runner.js'
+import type { InteractiveState } from './interactive.js'
+import type { UsagePause } from './usageLimit.js'
+import { formatLocal, isValidTimeZone, minuteOfDay, nextLocalTime } from './zonedTime.js'
+
+/** How long to wait before asking again whether an interactive session is still open. */
+export const INTERACTIVE_RECHECK_MS = 2 * 60_000
+
+/** A window of local clock time, in minutes since midnight; it may cross midnight (`22:00-07:00`). */
+export type QuietHours = { startMinute: number; endMinute: number }
+
+export type ScheduleConfig = {
+  /** The owner's IANA time zone: quiet hours and "today" are read in it. */
+  timeZone: string
+  /** Reviews started per local day; null for no cap. */
+  dailyCap: number | null
+  quietHours: QuietHours | null
+  /** Hold reviews while a Claude Code session of the owner's is open. */
+  waitForInteractive: boolean
+  /** What to do when open sessions cannot be detected. */
+  whenInteractiveUnknown: 'run' | 'wait'
+  /** What one review may spend in total, split across the panel's passes, in dollars; null for no budget. */
+  reviewBudgetUsd: number | null
+}
+
+export const DEFAULT_SCHEDULE: Omit<ScheduleConfig, 'timeZone'> = {
+  dailyCap: null,
+  quietHours: null,
+  waitForInteractive: false,
+  whenInteractiveUnknown: 'run',
+  reviewBudgetUsd: null,
+}
+
+/** The reviewer pass's part of a budget; the disprove pass gets the rest. */
+const REVIEWER_SHARE = 2 / 3
+
+export type ConfigIssue = { key: string; message: string }
+
+const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
+
+/** `22:00-07:00` as minutes; null for an empty string or `off`; a string error for anything else. */
+export function parseQuietHours(text: string): QuietHours | null | string {
+  const value = text.trim().toLowerCase()
+  if (value === '' || value === 'off' || value === 'none') return null
+  const parts = value.split('-')
+  const start = parts.length === 2 ? HHMM.exec((parts[0] as string).trim()) : null
+  const end = parts.length === 2 ? HHMM.exec((parts[1] as string).trim()) : null
+  if (start === null || end === null)
+    return 'must look like "22:00-07:00" (24-hour times), or be empty for none'
+  const startMinute = Number(start[1]) * 60 + Number(start[2])
+  const endMinute = Number(end[1]) * 60 + Number(end[2])
+  if (startMinute === endMinute) return 'the start and the end are the same time'
+  return { startMinute, endMinute }
+}
+
+/**
+ * The settings from their `config.toml` keys (already parsed to plain values), each checked. A bad
+ * value is an issue naming its key, never a silent default. `systemTimeZone` is used when
+ * `time_zone` is absent.
+ *
+ *   max_reviews_per_day   whole number; absent or 0 means no cap
+ *   quiet_hours           "22:00-07:00" or ""
+ *   time_zone             an IANA name
+ *   wait_for_interactive  true | false
+ *   interactive_unknown   "run" | "wait"
+ *   review_budget_usd     a number from 0.05 to 50; absent means no budget
+ */
+export function resolveScheduleConfig(
+  input: Readonly<Record<string, unknown>>,
+  systemTimeZone: string,
+): { ok: true; value: ScheduleConfig } | { ok: false; issues: ConfigIssue[] } {
+  const issues: ConfigIssue[] = []
+  const bad = (key: string, message: string): void => void issues.push({ key, message })
+  const config: ScheduleConfig = { ...DEFAULT_SCHEDULE, timeZone: systemTimeZone }
+
+  const zone = input['time_zone']
+  if (zone !== undefined) {
+    if (typeof zone === 'string' && isValidTimeZone(zone)) config.timeZone = zone
+    else bad('time_zone', 'must be a time zone name such as "America/Los_Angeles"')
+  } else if (!isValidTimeZone(systemTimeZone)) {
+    bad('time_zone', 'the system time zone is not known; set one such as "America/Los_Angeles"')
+  }
+
+  const cap = input['max_reviews_per_day']
+  if (cap !== undefined) {
+    if (typeof cap === 'number' && Number.isInteger(cap) && cap >= 0 && cap <= 10_000) {
+      config.dailyCap = cap === 0 ? null : cap
+    } else bad('max_reviews_per_day', 'must be a whole number from 0 (no cap) to 10000')
+  }
+
+  const quiet = input['quiet_hours']
+  if (quiet !== undefined) {
+    const parsed = typeof quiet === 'string' ? parseQuietHours(quiet) : 'must be a string'
+    if (typeof parsed === 'string') bad('quiet_hours', parsed)
+    else config.quietHours = parsed
+  }
+
+  const wait = input['wait_for_interactive']
+  if (wait !== undefined) {
+    if (typeof wait === 'boolean') config.waitForInteractive = wait
+    else bad('wait_for_interactive', 'must be true or false')
+  }
+
+  const unknown = input['interactive_unknown']
+  if (unknown !== undefined) {
+    if (unknown === 'run' || unknown === 'wait') config.whenInteractiveUnknown = unknown
+    else bad('interactive_unknown', 'must be "run" or "wait"')
+  }
+
+  const budget = input['review_budget_usd']
+  if (budget !== undefined) {
+    if (typeof budget === 'number' && Number.isFinite(budget) && budget >= 0.05 && budget <= 50) {
+      config.reviewBudgetUsd = budget
+    } else bad('review_budget_usd', 'must be a number of dollars from 0.05 to 50')
+  }
+
+  return issues.length > 0 ? { ok: false, issues } : { ok: true, value: config }
+}
+
+/**
+ * The engine's per-pass options for one review's budget: a budget is split between the reviewer
+ * pass and the disprove pass in 2 to 1 proportion, and the timeouts stay as they are. With no
+ * budget, neither pass has one.
+ */
+export function reviewOptionsFor(
+  config: Pick<ScheduleConfig, 'reviewBudgetUsd'>,
+  base: ReviewOptions = DEFAULT_REVIEW_OPTIONS,
+): ReviewOptions {
+  const budget = config.reviewBudgetUsd
+  if (budget === null) return { ...base, reviewerBudgetUsd: null, disproveBudgetUsd: null }
+  const cents = (usd: number): number => Math.max(0.01, Math.round(usd * 100) / 100)
+  return {
+    ...base,
+    reviewerBudgetUsd: cents(budget * REVIEWER_SHARE),
+    disproveBudgetUsd: cents(budget * (1 - REVIEWER_SHARE)),
+  }
+}
+
+/**
+ * The panel's options for the configured per-review budget: the whole budget is one review's total,
+ * shared out between its passes (budget.ts). With no budget configured there is none (null): no pass
+ * is given a spending cap.
+ */
+export function panelOptionsFor(
+  config: Pick<ScheduleConfig, 'reviewBudgetUsd'>,
+  base: PanelOptions = DEFAULT_PANEL_OPTIONS,
+): PanelOptions {
+  const budget = config.reviewBudgetUsd
+  return { ...base, totalBudgetUsd: budget }
+}
+
+export type WaitReason =
+  | { reason: 'already-running' }
+  | { reason: 'paused' }
+  | { reason: 'paused-usage-limit' }
+  | { reason: 'usage-limit-check'; scope: string; resetText: string | null }
+  | { reason: 'throttle' }
+  | { reason: 'usage-limit'; scope: string; resetText: string | null }
+  | { reason: 'circuit-breaker' }
+  | { reason: 'quiet-hours' }
+  | { reason: 'daily-cap'; cap: number; done: number }
+  | { reason: 'interactive-session'; detection: 'open' | 'unknown' }
+
+export type NextAction =
+  | { action: 'run' }
+  | { action: 'idle' }
+  /** `until` is an instant (ms), or null when it is "when the running review ends". */
+  | ({ action: 'wait'; until: number | null } & WaitReason)
+
+export type DecideInput = {
+  now: number
+  config: ScheduleConfig
+  /** Jobs waiting to be reviewed. */
+  queued: number
+  /** A review is in progress. */
+  running: boolean
+  /** Reviews are paused: by the owner, or by PRowlet itself (see `pausedFor`). */
+  paused: boolean
+  /** Why PRowlet paused itself, when it did. */
+  pausedFor?: 'usage-limit' | null
+  /** Reviews started on the local day `now` falls on. */
+  reviewsToday: number
+  /** The stored pause; one whose `until` has passed is ignored. */
+  usagePause: UsagePause | null
+  /** Reviews are held until this time by the circuit breaker (see breaker.ts); absent or null when they are not. */
+  breakerUntil?: number | null
+  /** Reviews are held until this time after a rate-limit signal that was not a usage limit; absent or null when they are not. */
+  throttleUntil?: number | null
+  interactive: InteractiveState
+}
+
+function inQuietHours(now: number, quiet: QuietHours, timeZone: string): boolean {
+  const m = minuteOfDay(now, timeZone)
+  return quiet.startMinute < quiet.endMinute
+    ? m >= quiet.startMinute && m < quiet.endMinute
+    : m >= quiet.startMinute || m < quiet.endMinute
+}
+
+export function decide(input: DecideInput): NextAction {
+  const { now, config } = input
+  if (input.running) return { action: 'wait', until: null, reason: 'already-running' }
+  if (input.paused) {
+    return {
+      action: 'wait',
+      until: null,
+      reason: input.pausedFor === 'usage-limit' ? 'paused-usage-limit' : 'paused',
+    }
+  }
+  if (input.queued === 0) return { action: 'idle' }
+
+  const blocks: ({ until: number } & WaitReason)[] = []
+  const pause = input.usagePause
+  if (pause !== null && pause.until > now) {
+    blocks.push({
+      until: pause.until,
+      reason: 'usage-limit',
+      scope: pause.scope,
+      resetText: pause.resetText,
+    })
+  }
+  if (
+    input.throttleUntil !== undefined &&
+    input.throttleUntil !== null &&
+    input.throttleUntil > now
+  ) {
+    blocks.push({ until: input.throttleUntil, reason: 'throttle' })
+  }
+  if (input.breakerUntil !== undefined && input.breakerUntil !== null && input.breakerUntil > now) {
+    blocks.push({ until: input.breakerUntil, reason: 'circuit-breaker' })
+  }
+  if (config.quietHours !== null && inQuietHours(now, config.quietHours, config.timeZone)) {
+    const end = nextLocalTime(now, config.timeZone, {
+      hour: Math.floor(config.quietHours.endMinute / 60),
+      minute: config.quietHours.endMinute % 60,
+    })
+    blocks.push({ until: end, reason: 'quiet-hours' })
+  }
+  if (config.dailyCap !== null && input.reviewsToday >= config.dailyCap) {
+    blocks.push({
+      until: nextLocalTime(now, config.timeZone, { hour: 0, minute: 0 }),
+      reason: 'daily-cap',
+      cap: config.dailyCap,
+      done: input.reviewsToday,
+    })
+  }
+  let latest: ({ until: number } & WaitReason) | undefined
+  for (const block of blocks) if (latest === undefined || block.until > latest.until) latest = block
+  if (latest !== undefined) return { action: 'wait', ...latest }
+
+  if (config.waitForInteractive) {
+    const holds =
+      input.interactive === 'open' ||
+      (input.interactive === 'unknown' && config.whenInteractiveUnknown === 'wait')
+    if (holds) {
+      return {
+        action: 'wait',
+        until: now + INTERACTIVE_RECHECK_MS,
+        reason: 'interactive-session',
+        detection: input.interactive === 'open' ? 'open' : 'unknown',
+      }
+    }
+  }
+  return { action: 'run' }
+}
+
+/** One line for `status` and the log: what is being waited for, and until when in the owner's time. */
+export function describeNextAction(action: NextAction, timeZone: string): string {
+  if (action.action === 'run') return 'ready to review the next pull request'
+  if (action.action === 'idle') return 'nothing is waiting for a review'
+  const until = action.until === null ? '' : ` until ${formatLocal(action.until, timeZone)}`
+  switch (action.reason) {
+    case 'already-running':
+      return 'a review is already running'
+    case 'paused':
+      return 'paused by you: `prowlet resume` starts reviewing again'
+    case 'paused-usage-limit':
+      return 'paused by PRowlet: the Claude usage limit kept coming back; `prowlet resume` starts reviewing again'
+    case 'usage-limit': {
+      const which = action.scope === '' ? 'usage' : action.scope
+      return `paused${until}: the Claude ${which} limit was reached`
+    }
+    case 'usage-limit-check': {
+      const which = action.scope === '' ? 'usage' : action.scope
+      return `the Claude ${which} limit's wait is over; one small check runs before the next review`
+    }
+    case 'throttle':
+      return `waiting${until}: Claude is rate-limiting requests`
+    case 'circuit-breaker':
+      return `paused${until}: reviews keep failing for the same kind of reason`
+    case 'quiet-hours':
+      return `waiting${until}: quiet hours`
+    case 'daily-cap':
+      return `waiting${until}: ${action.done} of ${action.cap} reviews done today`
+    case 'interactive-session':
+      return action.detection === 'open'
+        ? `waiting${until}: a Claude Code session is open (checked again soon)`
+        : `waiting${until}: open Claude Code sessions could not be checked, and the setting says wait`
+  }
+}

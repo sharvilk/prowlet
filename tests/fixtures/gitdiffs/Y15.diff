@@ -1,0 +1,11 @@
+diff --git a/x.so b/Dir/x.so
+similarity index 100%
+rename from x.so
+rename to Dir/x.so
+diff --git a/src/a.ts b/src/a.ts
+index 4171549..a853d87 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1 +1 @@
+-export const a = 1
++export const a = 2

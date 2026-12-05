@@ -1,0 +1,618 @@
+// The review panel: several sandboxed `claude -p` passes, one after another, and a gate made by code.
+//
+//   request ─► diff over the cap, cut, or not matching git's file list? ─► STOP, no pass runs
+//        │
+//        ▼  checkout + sanitize (withCheckout, runner.ts), then, strictly in this order, one run each:
+//   1 correctness lens ─► 2 intent lens ─► 3 scrutiny lens (only if a changed file is on the risk list)
+//        │                      each answer ─► findings (validated), each pass's Reads recorded
+//        ▼
+//   code: shuffle every finding, relabel F1.., strip lens names (nothing is merged: each finding is its own)
+//        │   any finding above a nit?  no ─► skip 4 and 5
+//        ▼
+//   4 cross-examination: one call over all findings, anonymous ─► agree / dispute, own severity
+//   5 verifier: one call over the findings above a nit (at most 20 of them), shown the lens's
+//     severity, never the examiner's ─► confirmed / refuted / unsure
+//        ▼
+//   code: group findings of different lenses on overlapping lines (display only), coverage of the
+//   lens passes' Reads, then decideGate ─► PanelResult
+//
+// The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
+// failure and the name of the pass; there is never a result from fewer passes. A model never decides
+// the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
+
+import { passBudgetUsd } from './budget.js'
+import type { PassName } from './budget.js'
+import { computeCoverage, filesRead } from './coverage.js'
+import type { Coverage } from './coverage.js'
+import { parseCrossExam } from './crossExam.js'
+import { comparablePath, findDiffFile, parseDiff } from './diffParse.js'
+import type { ParsedDiff } from './diffParse.js'
+import { fail } from './engineTypes.js'
+import type { EngineFailure } from './engineTypes.js'
+import { riskFiles } from './fileKinds.js'
+import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit } from './findings.js'
+import type { Finding, Severity, TextSignals } from './findings.js'
+import { parseFindings, parseVerdicts } from './passOutput.js'
+import { makePanelResult } from './panelResult.js'
+import type {
+  Examiner,
+  FindingGroup,
+  LensName,
+  LensRecord,
+  PanelFinding,
+  PanelResult,
+  PassRecord,
+} from './panelResult.js'
+import type { Rng } from './ports.js'
+import {
+  crossPrompt,
+  disprovePrompt,
+  intentPrompt,
+  reviewerPrompt,
+  scrutinyPrompt,
+} from './prompts.js'
+import { locateClaude, runPass, withCheckout } from './runner.js'
+import type { ReviewDeps } from './runner.js'
+import { foldName } from './sanitize.js'
+import { OUTSIDE_READ_DETAIL, outsideTouches } from './tripwire.js'
+import type { StreamRun, ToolCall } from './streamRun.js'
+import type { ReviewMd } from './watch-types.js'
+
+/** Findings above this many skip the verifier, and the gate is REVISE: no approval was possible anyway. */
+export const MAX_VERIFIED_FINDINGS = 20
+
+const COMMIT = /^[0-9a-f]{40}$/
+
+/** A size limit on the pull request. No pass runs on a diff over it. */
+export type DiffCap = { bytes: number; files: number }
+
+export type PanelOptions = {
+  /**
+   * What one review may spend in all, in US dollars, shared out between the passes (see budget.ts);
+   * null for no budget: no pass is given `--max-budget-usd` and each keeps only its time limit.
+   */
+  totalBudgetUsd: number | null
+  lensTimeoutMs: number
+  crossTimeoutMs: number
+  verifyTimeoutMs: number
+  graceMs?: number
+  /** null means no cap. */
+  diffCap: DiffCap | null
+}
+
+export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
+  totalBudgetUsd: null,
+  lensTimeoutMs: 10 * 60_000,
+  crossTimeoutMs: 5 * 60_000,
+  verifyTimeoutMs: 5 * 60_000,
+  diffCap: null,
+}
+
+export type PanelRequest = {
+  /** A local clone that has the commit. */
+  repoDir: string
+  /** The commit to review: 40 hex digits. */
+  commit: string
+  title: string
+  /** The pull request's description. */
+  body: string
+  /** The subject and body of each commit. */
+  commitMessages: readonly string[]
+  /** The description was cut by a size cap, so the intent lens did not get all of it. */
+  bodyCut?: boolean
+  /** A commit message was cut or left out by a size cap. */
+  commitsCut?: boolean
+  diff: string
+  /** The diff was cut by a size cap or by git, so it is not the whole change. */
+  diffTruncated?: boolean
+  /** The paths git lists as changed (the new path of a rename). */
+  changedFiles: readonly string[]
+  /** The repository's `REVIEW.md` at the pull request's base commit; only the correctness lens is shown it. */
+  reviewMd?: ReviewMd | null
+  signal?: AbortSignal
+}
+
+export type PanelDeps = ReviewDeps & {
+  /** The shuffle that hides which lens found what. */
+  rng: Rng
+}
+
+export type PanelStage = 'workspace' | PassName
+
+/**
+ * A result never carries an exception. If removing the workspace fails after the passes finished,
+ * the result is kept as it was and `cleanupWarning` says what was left behind.
+ */
+export type PanelReviewResult = (
+  | {
+      ok: true
+      panel: PanelResult
+      diff: string
+      /** The pull request's text as read, before any size cap; the runner that read it sets it. */
+      pullText?: { body: string; commitMessages: readonly string[] }
+    }
+  | { ok: false; failure: EngineFailure; stage: PanelStage }
+) & { cleanupWarning?: string }
+
+const LENSES: readonly LensName[] = ['correctness', 'intent', 'scrutiny']
+
+type Work = { finding: PanelFinding }
+
+function highest(a: Severity, b: Severity): Severity {
+  return SEVERITIES.indexOf(a) >= SEVERITIES.indexOf(b) ? a : b
+}
+
+function shuffled<T>(items: readonly T[], rng: Rng): T[] {
+  const out = [...items]
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.min(i, Math.floor(rng.next() * (i + 1)))
+    const held = out[i] as T
+    out[i] = out[j] as T
+    out[j] = held
+  }
+  return out
+}
+
+function overlap(a: Finding, b: Finding): boolean {
+  if (a.line === null || b.line === null) return false
+  return a.line <= (b.endLine ?? b.line) && b.line <= (a.endLine ?? a.line)
+}
+
+/** One work item per finding. Nothing is merged: two findings that look alike are still verified one by one. */
+function itemsOf(found: readonly { lens: LensName; findings: Finding[] }[]): Work[] {
+  return found.flatMap(({ lens, findings }) =>
+    findings.map((finding) => ({
+      finding: {
+        ...finding,
+        lens,
+        group: null,
+        lensSeverity: finding.severity,
+        examiner: null,
+        verdict: 'unverified' as const,
+        verifierReason: '',
+        split: false,
+      },
+    })),
+  )
+}
+
+/** The lens's severity and the examiner's are on different sides of the nit line. */
+function isSplit(work: Work): boolean {
+  const examiner = work.finding.examiner
+  if (examiner === null) return false
+  return isAboveNit(work.finding.lensSeverity) !== isAboveNit(examiner.severity)
+}
+
+function settle(work: Work): void {
+  const examiner = work.finding.examiner
+  work.finding.severity =
+    examiner === null
+      ? work.finding.lensSeverity
+      : highest(work.finding.lensSeverity, examiner.severity)
+  work.finding.split = isSplit(work)
+}
+
+/**
+ * After every verdict: findings of different lenses on the same path with overlapping lines go in one
+ * group. A group blocks when any member blocks and counts as dropped only when every member was
+ * dropped. Sets `group` on each member. A group whose members' own lens severities fall on both
+ * sides of the nit line is split, whatever the verifier did to the members (a nit the examiner rated
+ * higher is verified and can be dropped too); it and its members are marked, and the gate stops on it.
+ */
+function groupFindings(
+  all: readonly PanelFinding[],
+  blocking: ReadonlySet<PanelFinding>,
+  dropped: ReadonlySet<PanelFinding>,
+): FindingGroup[] {
+  const parent = all.map((_, i) => i)
+  const root = (i: number): number => {
+    let at = i
+    while (parent[at] !== at) at = parent[at] as number
+    return at
+  }
+  all.forEach((a, i) => {
+    all.forEach((b, j) => {
+      if (j <= i || a.lens === b.lens || a.path !== b.path || !overlap(a, b)) return
+      parent[root(j)] = root(i)
+    })
+  })
+  const byRoot = new Map<number, PanelFinding[]>()
+  all.forEach((finding, i) => byRoot.set(root(i), [...(byRoot.get(root(i)) ?? []), finding]))
+  const groups: FindingGroup[] = []
+  for (const members of byRoot.values()) {
+    if (members.length < 2) continue
+    const ordered = [...members].sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)))
+    const split =
+      ordered.some((member) => !isAboveNit(member.lensSeverity)) &&
+      ordered.some((member) => isAboveNit(member.lensSeverity))
+    if (split) for (const member of ordered) member.split = true
+    groups.push({
+      id: '',
+      path: ordered[0]?.path ?? '',
+      members: ordered.map((member) => member.id),
+      status: ordered.some((member) => blocking.has(member))
+        ? 'blocking'
+        : ordered.every((member) => dropped.has(member))
+          ? 'dropped'
+          : 'clear',
+      split,
+    })
+  }
+  groups.sort(
+    (a, b) => Number((a.members[0] ?? 'F0').slice(1)) - Number((b.members[0] ?? 'F0').slice(1)),
+  )
+  groups.forEach((group, index) => {
+    group.id = `G${index + 1}`
+    for (const member of all) if (group.members.includes(member.id)) member.group = group.id
+  })
+  return groups
+}
+
+/** The lenses' own cost, Reads and findings, for the record. */
+function readCount(calls: readonly ToolCall[]): number {
+  return calls.filter((call) => call.tool === 'Read').length
+}
+
+function emptyCoverage(changedPaths: readonly string[], diff: ParsedDiff): Coverage {
+  return computeCoverage({ changedPaths, diff, toolCalls: [], root: '' })
+}
+
+export async function runPanel(
+  deps: PanelDeps,
+  request: PanelRequest,
+  options: PanelOptions = DEFAULT_PANEL_OPTIONS,
+): Promise<PanelReviewResult> {
+  if (!COMMIT.test(request.commit)) {
+    return {
+      ok: false,
+      stage: 'workspace',
+      failure: { kind: 'checkout-failed', detail: 'the commit is not 40 hex digits' },
+    }
+  }
+  const diff = parseDiff(request.diff)
+  const listed = emptyCoverage(request.changedFiles, diff)
+  const cap = options.diffCap
+  const gateFacts = {
+    diffOverCap:
+      cap !== null &&
+      (new TextEncoder().encode(request.diff).length > cap.bytes ||
+        request.changedFiles.length > cap.files),
+    diffTruncated: request.diffTruncated === true || diff.incomplete,
+    fileListMismatch: listed.unparsed.length > 0 || listed.unlisted.length > 0,
+    changedFiles: request.changedFiles.length,
+  }
+  // A rename out of a risk path is still a change to that path: classify the old side too.
+  const classified = new Set(request.changedFiles)
+  for (const file of diff.files) if (file.oldPath !== null) classified.add(file.oldPath)
+  const risk = riskFiles([...classified])
+
+  if (
+    gateFacts.diffOverCap ||
+    gateFacts.diffTruncated ||
+    gateFacts.fileListMismatch ||
+    request.changedFiles.length === 0
+  ) {
+    const lenses: LensRecord[] = LENSES.map((lens) => ({
+      lens,
+      ran: false,
+      why: 'stopped before any pass',
+    }))
+    return {
+      ok: true,
+      diff: request.diff,
+      panel: makePanelResult({
+        ...gateFacts,
+        head: request.commit,
+        blocking: [],
+        nits: [],
+        dropped: [],
+        groups: [],
+        coverage: listed,
+        riskFiles: risk,
+        lenses,
+        unsureOnSerious: 0,
+        verifierUnread: 0,
+        forbiddenRefused: 0,
+        passRecords: [],
+        passes: 0,
+        costUsd: 0,
+        signals: NO_SIGNALS,
+      }),
+    }
+  }
+
+  return withCheckout(deps, request, (root, realRoot) =>
+    runPasses(deps, request, options, root, realRoot, diff, risk, gateFacts),
+  )
+}
+
+type GateFacts = {
+  diffOverCap: boolean
+  diffTruncated: boolean
+  fileListMismatch: boolean
+  changedFiles: number
+}
+
+async function runPasses(
+  deps: PanelDeps,
+  request: PanelRequest,
+  options: PanelOptions,
+  root: string,
+  realRoot: string | undefined,
+  diff: ParsedDiff,
+  risk: ReturnType<typeof riskFiles>,
+  gateFacts: GateFacts,
+): Promise<PanelReviewResult> {
+  const located = await locateClaude(deps, root)
+  if (!located.ok) return { ok: false, stage: 'correctness', failure: located.failure }
+  const claudeFile = located.value
+  // The checkout as the lenses see it: a link was removed by the sanitizer and a submodule is a folder,
+  // so a changed path that is missing here is not a file a Read can open.
+  const regularFiles = new Map<string, string>()
+  for (const entry of await deps.workspace.list(root)) {
+    if (entry.kind === 'file') regularFiles.set(comparablePath(entry.path), entry.path)
+  }
+  // Two paths in the commit's tree that differ only in case or Unicode form are one file on macOS,
+  // holding whichever twin git wrote last, so a Read or a fact about a changed path may be about the
+  // other twin. A changed path with a twin is therefore not a file the review can vouch for, on any
+  // system: on Linux, where both exist, coverage compares paths in NFC form and cannot tell
+  // Unicode-form twins apart; case twins follow the same rule so a verdict does not depend on the system.
+  const treePaths = await deps.workspace.treePaths(root)
+  // A tree that lists nothing while the folder holds files means the index is gone; the twin check
+  // would then pass everything.
+  if (treePaths.length === 0 && regularFiles.size > 0) throw new Error('the tree listing is empty')
+  const byFold = new Map<string, Set<string>>()
+  for (const path of treePaths) {
+    const fold = foldName(path)
+    byFold.set(fold, (byFold.get(fold) ?? new Set<string>()).add(path))
+  }
+  const hasTwin = (path: string): boolean => {
+    return (byFold.get(foldName(path))?.size ?? 0) > 1
+  }
+  for (const path of request.changedFiles) {
+    if (hasTwin(path)) regularFiles.delete(comparablePath(path))
+  }
+  // A file git shows no content for (no hunks, no Binary line: a rename at 100% or a mode change alone)
+  // may still be a binary or an executable, which only the checkout can say.
+  const binaryByContent = new Set<string>()
+  const executable = new Set<string>()
+  for (const path of request.changedFiles) {
+    const key = comparablePath(path)
+    const file = findDiffFile(diff, path)
+    const listed = regularFiles.get(key)
+    if (
+      file === undefined ||
+      listed === undefined ||
+      file.status === 'deleted' ||
+      file.binary ||
+      file.hunks.length > 0
+    )
+      continue
+    const facts = await deps.workspace.fileFacts(root, listed)
+    if (!facts.regular) regularFiles.delete(key)
+    if (facts.hasNul) binaryByContent.add(key)
+    if (facts.executable) executable.add(key)
+  }
+
+  let spentUsd = 0
+  let forbiddenRefused = 0
+  let verifierUnread = 0
+  let signals: TextSignals = NO_SIGNALS
+  const passRecords: PassRecord[] = []
+  const lensCalls: ToolCall[] = []
+
+  async function run(
+    pass: PassName,
+    prompt: string,
+    timeoutMs: number,
+    ahead: PassName[],
+  ): Promise<
+    { ok: true; value: StreamRun; chargedUsd: number } | { ok: false; failure: EngineFailure }
+  > {
+    const total = options.totalBudgetUsd
+    const budgetUsd = total === null ? null : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
+    const ran = await runPass(
+      deps,
+      claudeFile,
+      root,
+      { prompt, budgetUsd, timeoutMs },
+      {
+        ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
+        ...(realRoot === undefined ? {} : { realRoot }),
+      },
+      request.signal,
+    )
+    const spellings = realRoot === undefined ? root : [root, realRoot]
+    // The tripwire, for every kind of pass and for a pass that failed after its calls (a time limit, a stream
+    // over the cap, an engine error): a call that worked on a path outside the checkout ends the review, with no
+    // retry and a fixed reason. A stop the owner asked for is left as it is: the review runs again from nothing.
+    // Whatever the failure, it keeps what the review had spent on the seat (the earlier passes' cost and its own),
+    // and the calls are removed before it goes any further.
+    if (!ran.ok) {
+      const { toolCalls, ...failure } = ran.failure
+      const charged = spentUsd + (failure.spentUsd ?? 0)
+      if (failure.kind !== 'aborted' && outsideTouches(toolCalls ?? [], spellings).succeeded > 0) {
+        const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)
+        if (charged > 0) tripped.failure.spentUsd = charged
+        return tripped
+      }
+      return { ok: false, failure: charged > 0 ? { ...failure, spentUsd: charged } : failure }
+    }
+    // A cost that is missing, negative or not finite is not believed: the pass is taken to have spent
+    // its whole share, so the pool left for later passes can only shrink.
+    const reported = ran.value.costUsd
+    const costUsd =
+      reported !== null && Number.isFinite(reported) && reported >= 0 ? reported : (budgetUsd ?? 0)
+    const outside = outsideTouches(ran.value.toolCalls, spellings)
+    if (outside.succeeded > 0) {
+      const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)
+      if (spentUsd + costUsd > 0) tripped.failure.spentUsd = spentUsd + costUsd
+      return tripped
+    }
+    spentUsd += costUsd
+    forbiddenRefused += ran.value.forbiddenRefused
+    passRecords.push({
+      pass,
+      costUsd,
+      readCalls: readCount(ran.value.toolCalls),
+      forbiddenRefused: ran.value.forbiddenRefused,
+      outsideRefused: outside.refused,
+    })
+    return { ok: true, value: ran.value, chargedUsd: costUsd }
+  }
+
+  const input = { title: request.title, diff: request.diff }
+  const lensesToRun: LensName[] = risk.length > 0 ? [...LENSES] : ['correctness', 'intent']
+  const lensRecords: LensRecord[] = []
+  const found: { lens: LensName; findings: Finding[] }[] = []
+  for (const [index, lens] of lensesToRun.entries()) {
+    const prompt =
+      lens === 'correctness'
+        ? reviewerPrompt({ ...input, reviewMd: request.reviewMd ?? null })
+        : lens === 'intent'
+          ? intentPrompt({
+              ...input,
+              body: request.body,
+              commitMessages: request.commitMessages,
+              bodyCut: request.bodyCut === true,
+              commitsCut: request.commitsCut === true,
+            })
+          : scrutinyPrompt(input, risk)
+    const ahead: PassName[] = [...lensesToRun.slice(index), 'cross', 'verifier']
+    const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
+    if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
+    const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens })
+    if (!answer.ok) return { ok: false, stage: lens, failure: answer.failure }
+    signals = addSignals(signals, answer.value.signals)
+    lensCalls.push(...ran.value.toolCalls)
+    found.push({ lens, findings: answer.value.findings })
+    lensRecords.push({
+      lens,
+      ran: true,
+      findings: answer.value.findings.length,
+      costUsd: ran.chargedUsd,
+      readCalls: readCount(ran.value.toolCalls),
+    })
+  }
+  if (risk.length === 0) lensRecords.push({ lens: 'scrutiny', ran: false, why: 'no risk files' })
+
+  const work = shuffled(itemsOf(found), deps.rng)
+  work.forEach((item, index) => {
+    item.finding.id = `F${index + 1}`
+  })
+  for (const item of work) settle(item)
+  const prompted = (): Finding[] => work.map((item) => item.finding)
+
+  if (work.some((item) => isAboveNit(item.finding.lensSeverity))) {
+    const ran = await run('cross', crossPrompt(input, prompted()), options.crossTimeoutMs, [
+      'cross',
+      'verifier',
+    ])
+    if (!ran.ok) return { ok: false, stage: 'cross', failure: ran.failure }
+    const answer = parseCrossExam(
+      ran.value.text,
+      work.map((item) => item.finding.id),
+    )
+    if (!answer.ok) return { ok: false, stage: 'cross', failure: answer.failure }
+    signals = addSignals(signals, answer.value.signals)
+    for (const item of work) {
+      const assessment = answer.value.byId.get(item.finding.id)
+      if (assessment === undefined) continue
+      const examiner: Examiner = { ...assessment }
+      item.finding.examiner = examiner
+      settle(item)
+    }
+  }
+
+  const toVerify = work.filter((item) => isAboveNit(item.finding.severity))
+  if (toVerify.length > 0 && toVerify.length <= MAX_VERIFIED_FINDINGS) {
+    const findings = toVerify.map((item) => item.finding)
+    // The verifier is shown each lens's own severity, never the examiner's opinion.
+    const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
+    const ran = await run('verifier', disprovePrompt(input, shown), options.verifyTimeoutMs, [
+      'verifier',
+    ])
+    if (!ran.ok) return { ok: false, stage: 'verifier', failure: ran.failure }
+    const answer = parseVerdicts(ran.value.text, findings)
+    if (!answer.ok) return { ok: false, stage: 'verifier', failure: answer.failure }
+    signals = addSignals(signals, answer.value.signals)
+    const opened = filesRead(ran.value.toolCalls, root)
+    for (const [index, item] of toVerify.entries()) {
+      const verdict = answer.value.verdicts[index]
+      if (verdict === undefined)
+        return {
+          ok: false,
+          stage: 'verifier',
+          failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
+        }
+      // A refutation (or "unsure", which counts as one) only drops a finding when the verifier read
+      // the file it names and said why. Without both it stays blocking: the verifier's word alone
+      // is not evidence, and a hostile diff can tell it to refute everything. Every finding names a
+      // file in the diff. A finding on a deleted file, or on a renamed file's old path, names a file
+      // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
+      const finding = item.finding
+      const unfounded =
+        verdict.verdict === 'confirmed'
+          ? null
+          : !opened.has(comparablePath(finding.path))
+            ? 'not read by the verifier'
+            : verdict.reason.trim() === ''
+              ? 'no reason given'
+              : null
+      if (unfounded === null) {
+        finding.verdict = verdict.verdict
+        finding.verifierReason = verdict.reason
+      } else {
+        finding.verdict = 'unverified'
+        finding.verifierReason = unfounded
+        verifierUnread++
+      }
+    }
+  }
+
+  const all = work.map((item) => item.finding)
+  const aboveNit = all.filter((finding) => isAboveNit(finding.severity))
+  // A confirmed verdict keeps a finding; "unsure" and a missing verdict are refuted, but a refutation
+  // only counts when it was founded (see above). A finding the verifier was never asked about (more
+  // than 20) stays, since it was not refuted.
+  const blocking = aboveNit.filter(
+    (finding) => finding.verdict === 'confirmed' || finding.verdict === 'unverified',
+  )
+  const dropped = aboveNit.filter((finding) => !blocking.includes(finding))
+  const groups = groupFindings(all, new Set(blocking), new Set(dropped))
+  const coverage = computeCoverage({
+    changedPaths: request.changedFiles,
+    diff,
+    toolCalls: lensCalls,
+    root,
+    regularFiles: new Set(regularFiles.keys()),
+    binaryByContent,
+    executable,
+  })
+  return {
+    ok: true,
+    diff: request.diff,
+    panel: makePanelResult({
+      ...gateFacts,
+      head: request.commit,
+      blocking,
+      nits: all.filter((finding) => !isAboveNit(finding.severity)),
+      dropped,
+      groups,
+      coverage,
+      riskFiles: risk,
+      lenses: lensRecords,
+      unsureOnSerious: dropped.filter(
+        (finding) =>
+          finding.verdict === 'unsure' &&
+          (finding.lensSeverity === 'major' || finding.lensSeverity === 'blocker'),
+      ).length,
+      verifierUnread,
+      forbiddenRefused,
+      passRecords,
+      passes: passRecords.length,
+      costUsd: spentUsd,
+      signals,
+    }),
+  }
+}

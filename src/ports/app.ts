@@ -1,0 +1,199 @@
+// The real files and services behind the stateful commands, built once by the shell.
+//
+//   <state folder>/            default ~/.prowlet, or $PROWLET_HOME when absolute
+//     config.toml              read by `readConfig` (no larger than 256 KiB)
+//     state.db                 the queue, the history, the pause switch (watch-store.ts)
+//     prowlet.lock             the single-instance lock (lockfile.ts)
+//     prowlet.log              the background service's output (written by launchd or systemd)
+//     clones/<owner>/<name>.git  PRowlet's own bare clones (cloneStore.ts)
+
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
+import type { DraftWriter } from '../core/review-writer-types.js'
+import type { TokenSource } from '../core/watch-ports.js'
+import { CLONES_FOLDER, folderBytes } from './cloneStore.js'
+import { psSessionDetector } from './claudeSessions.js'
+import { ghTokenSource } from './gh-token.js'
+import { githubWriter } from './githubWriter.js'
+import { githubHttp } from './github-http.js'
+import type { FetchLike } from './github-http.js'
+import { fileLock } from './lockfile.js'
+import { nodeProgramFinder } from './program.js'
+import { systemRng } from './random.js'
+import { aliasesOf } from '../core/pathAliases.js'
+import { runClearCheck } from '../core/runner.js'
+import { gitReviewRunner } from './reviewRunner.js'
+import { openWatchStateReadOnly, openWatchStore } from './watch-store.js'
+import { makeCheckFolder, nodeWorkspace, workspaceLeftovers } from './workspace.js'
+
+export const CONFIG_NAME = 'config.toml'
+export const LOCK_NAME = 'prowlet.lock'
+export const LOG_NAME = 'prowlet.log'
+export const MAX_CONFIG_BYTES = 256 * 1024
+
+export const STATE_HOME_REFUSAL =
+  'PROWLET_HOME must be an absolute path; it is set to a relative one'
+
+/** `$PROWLET_HOME` is set to something that is not an absolute path. The message never echoes the value. */
+export class StateHomeError extends Error {
+  constructor() {
+    super(STATE_HOME_REFUSAL)
+    this.name = 'StateHomeError'
+  }
+}
+
+/**
+ * The state folder: `$PROWLET_HOME` when it is an absolute path, else `<home>/.prowlet`. An empty
+ * value counts as unset; any other value that is not absolute throws `StateHomeError`, so a
+ * relative setting never silently lands in the real folder.
+ */
+export function stateFolder(
+  env: Readonly<Record<string, string | undefined>>,
+  home: string,
+): string {
+  const override = env['PROWLET_HOME']
+  if (override === undefined || override === '') return join(home, '.prowlet')
+  if (!override.startsWith('/')) throw new StateHomeError()
+  return override
+}
+
+/** The state folder's real path when that is not the folder itself (a link); undefined when it is the same or cannot be read. */
+async function realStateFolder(folder: string): Promise<string | undefined> {
+  try {
+    const real = await realpath(folder)
+    // the /private spelling of /var, /tmp or /etc is the same folder, not a link
+    return aliasesOf(folder).includes(real) ? undefined : real
+  } catch {
+    return undefined
+  }
+}
+
+export function nodeApp(deps: {
+  env: Readonly<Record<string, string | undefined>>
+  home: string
+  processes: ProcessPort
+  clock: Clock
+  selfPid: number
+  /** The shuffle that hides which lens found what in a review; the system's own when not given. */
+  rng?: Rng
+  /** Replaces the network for GitHub reads and writes; only tests pass it. */
+  fetchImpl?: FetchLike
+  /** Replace how the reader and the writer are built, to see which token source each gets; only tests pass them. */
+  makeHttp?: typeof githubHttp
+  makeWriter?: typeof githubWriter
+  /** Replaces the review runner, to see what it is built with; only tests pass it. */
+  makeReviewRunner?: typeof gitReviewRunner
+}): AppPorts {
+  const folder = stateFolder(deps.env, deps.home)
+  const paths = {
+    folder,
+    config: join(folder, CONFIG_NAME),
+    state: join(folder, 'state.db'),
+    lock: join(folder, LOCK_NAME),
+    clones: join(folder, CLONES_FOLDER),
+    log: join(folder, LOG_NAME),
+  }
+  let http: ReturnType<typeof githubHttp> | undefined
+  let reviewWriter: DraftWriter | undefined
+  let tokenSource: TokenSource | undefined
+
+  const tokens = (): TokenSource => {
+    tokenSource ??= ghTokenSource({
+      processes: deps.processes,
+      clock: deps.clock,
+      env: deps.env,
+      cwd: deps.home,
+    })
+    return tokenSource
+  }
+
+  const app: AppPorts = {
+    paths,
+
+    async readConfig(): Promise<ConfigFile> {
+      try {
+        const info = await stat(paths.config)
+        if (!info.isFile() || info.size > MAX_CONFIG_BYTES) return { kind: 'unreadable' }
+        return { kind: 'text', text: await readFile(paths.config, 'utf8') }
+      } catch (error) {
+        return (error as NodeJS.ErrnoException).code === 'ENOENT'
+          ? { kind: 'missing' }
+          : { kind: 'unreadable' }
+      }
+    },
+
+    systemTimeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+
+    openStore: () => openWatchStore(paths.state),
+
+    openStateReadOnly: () => openWatchStateReadOnly(paths.state),
+
+    lock: fileLock({ path: paths.lock, processes: deps.processes, selfPid: deps.selfPid }),
+
+    tokens,
+
+    github() {
+      http ??= (deps.makeHttp ?? githubHttp)({
+        tokens: tokens(),
+        ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
+      })
+      return http
+    },
+
+    writer() {
+      if (reviewWriter === undefined) {
+        const full = (deps.makeWriter ?? githubWriter)({
+          tokens: tokens(),
+          ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
+        })
+        // Only the create call leaves this function; submit, dismiss and delete stay out of reach at run time too.
+        reviewWriter = { createPendingReview: (...args) => full.createPendingReview(...args) }
+      }
+      return reviewWriter
+    },
+
+    sessions: () => psSessionDetector({ processes: deps.processes, selfPid: deps.selfPid }),
+
+    cloneStoreBytes: () => folderBytes(paths.clones),
+
+    workspaceLeftovers: () => workspaceLeftovers(),
+
+    clearCheck: (maxBudgetUsd) => async (signal) => {
+      const folder = await makeCheckFolder()
+      if (folder === null) return { kind: 'failed' }
+      try {
+        return await runClearCheck(
+          {
+            processes: deps.processes,
+            env: deps.env,
+            programs: nodeProgramFinder,
+            stateFolder: paths.folder,
+            stateFolderReal: await realStateFolder(paths.folder),
+          },
+          folder.dir,
+          signal,
+          maxBudgetUsd,
+        )
+      } finally {
+        await folder.remove()
+      }
+    },
+
+    reviewer: (config) =>
+      (deps.makeReviewRunner ?? gitReviewRunner)({
+        processes: deps.processes,
+        workspace: nodeWorkspace(deps.processes, deps.env),
+        programs: nodeProgramFinder,
+        env: deps.env,
+        clonesDir: paths.clones,
+        stateFolder: paths.folder,
+        stateFolderReal: () => realStateFolder(paths.folder),
+        maxClonesBytes: config.clones.maxGib * 1024 ** 3,
+        github: () => app.github(),
+        rng: deps.rng ?? systemRng,
+      }),
+  }
+  return app
+}

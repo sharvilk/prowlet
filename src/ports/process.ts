@@ -1,0 +1,181 @@
+// The one place PRowlet starts another program. It takes a file and an argument vector and passes
+// them straight to the operating system (`shell: false`), so an argument such as `; rm -rf ~` is
+// just a string the program receives. A program that outlives its time is asked to end with
+// SIGTERM so it can clean up; one that ignores that for the grace period is killed with SIGKILL.
+// With `group: true` the program leads its own process group and every signal goes to the whole
+// group, so its grandchildren end with it. A run resolves when the program exits, not when its
+// pipes close: a grandchild that keeps a pipe open cannot hold the result back.
+
+import { spawn } from 'node:child_process'
+import type { Readable } from 'node:stream'
+
+import type { ProcessPort, Ran, StartOptions } from '../core/ports.js'
+
+/** The most of each output stream kept when the caller names no cap of its own; the rest is dropped. */
+export const OUTPUT_CAP = 1024 * 1024
+
+/** How long to wait, after asking a program to end, before killing it. */
+export const END_GRACE_MS = 10_000
+
+/** After the program exits, how long its pipes may stay open before the output is taken as it is. */
+export const DRAIN_MS = 500
+
+/** Drops a trailing, cut-off UTF-8 sequence so the text never ends in a broken character. */
+function wholeCharacters(bytes: Buffer): Buffer {
+  for (let back = 1; back <= Math.min(4, bytes.length); back++) {
+    const byte = bytes[bytes.length - back]
+    if (byte === undefined || (byte & 0xc0) === 0x80) continue // a continuation byte: keep looking
+    const needed = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1
+    return needed > back ? bytes.subarray(0, bytes.length - back) : bytes
+  }
+  return bytes
+}
+
+function collect(
+  cap: number,
+  onDrop?: () => void,
+): {
+  add(chunk: Buffer): void
+  text(): string
+  truncated(): boolean
+} {
+  const chunks: Buffer[] = []
+  let size = 0
+  let dropped = false
+  return {
+    add(chunk) {
+      const kept = chunk.subarray(0, Math.max(0, cap - size))
+      if (kept.length < chunk.length) {
+        if (!dropped) onDrop?.()
+        dropped = true
+      }
+      if (kept.length === 0) return
+      chunks.push(kept)
+      size += kept.length
+    },
+    text() {
+      const all = Buffer.concat(chunks)
+      return (dropped ? wholeCharacters(all) : all).toString('utf8')
+    },
+    truncated: () => dropped,
+  }
+}
+
+function definedOnly(env: StartOptions['env']): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== undefined) out[key] = value
+  }
+  return out
+}
+
+export const nodeProcesses: ProcessPort = {
+  run(file, args, options: StartOptions) {
+    return new Promise<Ran>((resolve, reject) => {
+      const grouped = options.group === true
+      const child = spawn(file, [...args], {
+        cwd: options.cwd,
+        env: definedOnly(options.env),
+        shell: false,
+        detached: grouped,
+        stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      })
+      const out = child.stdout as Readable // piped above
+      const err = child.stderr as Readable
+      const atCap = (): void => {
+        if (options.endAtCap === true) end()
+      }
+      const cap = options.outputCap ?? OUTPUT_CAP
+      const stdout = collect(cap, atCap)
+      const stderr = collect(cap, atCap)
+      let timedOut = false
+      let aborted = false
+      let killed = false
+      let settled = false
+      let exited = false
+      let grace: NodeJS.Timeout | undefined
+      let drain: NodeJS.Timeout | undefined
+
+      const signalProgram = (signal: NodeJS.Signals): void => {
+        try {
+          if (grouped && child.pid !== undefined) process.kill(-child.pid, signal)
+          else child.kill(signal)
+        } catch {
+          // already gone
+        }
+      }
+      const cleanup = (): void => {
+        clearTimeout(timer)
+        clearTimeout(grace)
+        clearTimeout(drain)
+        options.signal?.removeEventListener('abort', onAbort)
+      }
+      const finish = (exit: Ran['exit']): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        child.removeAllListeners('close')
+        child.removeAllListeners('exit')
+        out.removeAllListeners('data')
+        err.removeAllListeners('data')
+        out.destroy()
+        err.destroy()
+        resolve({
+          exit,
+          stdout: stdout.text(),
+          stderr: stderr.text(),
+          timedOut,
+          aborted,
+          killed,
+          truncated: stdout.truncated() || stderr.truncated(),
+          stdoutTruncated: stdout.truncated(),
+        })
+      }
+      const asExit = (code: number | null, signal: NodeJS.Signals | null): Ran['exit'] =>
+        signal === null ? { code: code ?? 0, signal: null } : { code: null, signal }
+
+      out.on('data', stdout.add)
+      err.on('data', stderr.add)
+      child.once('error', (error) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        reject(error)
+      })
+      child.once('close', (code, signal) => finish(asExit(code, signal)))
+      child.once('exit', (code, signal) => {
+        exited = true
+        clearTimeout(grace)
+        // Anything the program left running in its group goes now; its pipes get a moment to drain.
+        if (grouped) signalProgram('SIGKILL')
+        drain = setTimeout(() => finish(asExit(code, signal)), DRAIN_MS)
+      })
+      if (options.stdin !== undefined && child.stdin !== null) {
+        child.stdin.on('error', () => undefined) // the program may exit without reading its input
+        child.stdin.end(options.stdin)
+      }
+
+      const end = (): void => {
+        if (exited || settled) return
+        signalProgram('SIGTERM')
+        clearTimeout(grace)
+        grace = setTimeout(() => {
+          if (exited) return
+          killed = true
+          signalProgram('SIGKILL')
+          finish({ code: null, signal: 'SIGKILL' })
+        }, options.graceMs ?? END_GRACE_MS)
+      }
+      const timer = setTimeout(() => {
+        timedOut = true
+        end()
+      }, options.timeoutMs)
+      function onAbort(): void {
+        aborted = true
+        end()
+      }
+      if (options.signal?.aborted) onAbort()
+      else options.signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  },
+}

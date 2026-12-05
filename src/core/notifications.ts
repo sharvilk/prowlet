@@ -1,0 +1,350 @@
+// The outbox: what PRowlet has to tell the owner, kept in the state database from the moment the
+// thing happens until the notification went out. Each row is one notification item and carries the
+// three facts the reminder rule needs (`notifiedAt`, `lastTouchedAt`, `reminded`). This file is the
+// pure part: the shapes, how each kind of row is built, and how a row becomes the event the
+// notifier sends. Sending is notifySender.ts; touched is touched.ts; the table is in ports.
+//
+//   review ends / condition begins ─► NewNotification ─► written with the outcome (one transaction)
+//        │
+//        ▼  (later, off the poll path)
+//   StoredNotification ─ eventOf ─► NotifyEvent ─► notifier.send ─► notifiedAt recorded
+//
+// Text that came from a pull request (its title) travels in the row and is cleaned by the notifier
+// when it is shown; the sentences PRowlet writes itself are fixed.
+
+import { engineReason, failureSentence } from './history.js'
+import type { FailureKind as EngineFailureKind } from './engineTypes.js'
+import { headline } from './notifyEvent.js'
+import type { FindingCounts, NotifyEvent, NotifyKind } from './notifyEvent.js'
+import type { WaitingItem } from './reminder.js'
+
+/** A notification about the state of PRowlet itself rather than one pull request. */
+export type NotificationCondition = 'breaker' | 'usage_limit'
+
+export type NewNotification = {
+  kind: NotifyKind
+  jobId: number | null
+  /** Lower-case `owner/name`; null for a condition. */
+  repo: string | null
+  number: number | null
+  /** The head the notification is about; a changed head counts as the owner touching it. */
+  headSha: string | null
+  title: string
+  summary: string | null
+  counts: FindingCounts | null
+  /** The pending review's id (digits), when the publisher made one. */
+  reviewId: string | null
+  condition: NotificationCondition | null
+  /** Raising the same episode twice keeps the first row. */
+  episode: string | null
+  /** A dry run: the row is the record that it would have been sent, and it is never sent. */
+  dry: boolean
+  createdAt: number
+}
+
+export type StoredNotification = NewNotification & {
+  id: number
+  /** When it was sent (or given up on, or found to have nothing to send to); null while it waits. */
+  notifiedAt: number | null
+  /** Sends tried and failed. */
+  attempts: number
+  /** A failed send is tried again after this time. */
+  retryAt: number | null
+  lastTouchedAt: number | null
+  reminded: boolean
+  /** The item a `reminder` row is about. */
+  reminderOf: number | null
+  /** A failed read of GitHub for the touched check is tried again after this time. */
+  touchRetryAt: number | null
+}
+
+/** A sent item that waits on the owner; what `remindersDue` reads. */
+export type WaitingNotification = StoredNotification & WaitingItem
+
+/** Rows kept (the handled ones past this are removed, oldest first), like the history. */
+export const MAX_NOTIFICATIONS = 1000
+
+/** The job fields every pull request notification needs. */
+export type NotifiedJob = {
+  jobId: number
+  /** Lower-case `owner/name`. */
+  repo: string
+  number: number
+  headSha: string
+  title: string
+}
+
+const base = (
+  now: number,
+): Pick<
+  NewNotification,
+  'summary' | 'counts' | 'reviewId' | 'condition' | 'episode' | 'dry' | 'createdAt'
+> => ({
+  summary: null,
+  counts: null,
+  reviewId: null,
+  condition: null,
+  episode: null,
+  dry: false,
+  createdAt: now,
+})
+
+function forJob(
+  kind: NotifyKind,
+  job: NotifiedJob,
+): Pick<NewNotification, 'kind' | 'jobId' | 'repo' | 'number' | 'headSha' | 'title'> {
+  return {
+    kind,
+    jobId: job.jobId,
+    repo: job.repo,
+    number: job.number,
+    headSha: job.headSha,
+    title: job.title,
+  }
+}
+
+/** A clean pull request: the review found nothing worth a comment, so no draft was made. */
+export function noFindingsNotification(
+  job: NotifiedJob,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return { ...forJob('no_findings', job), ...base(now), dry }
+}
+
+/** A review that ended `failed` for good (its attempts ran out). */
+export function failedNotification(
+  job: NotifiedJob,
+  reason: EngineFailureKind,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('failed', job),
+    ...base(now),
+    summary: failureSentence(engineReason(reason)),
+    dry,
+  }
+}
+
+/** A pull request whose diff is too big for one review: no review ran and none will, so the owner is asked to do it. The sentence is fixed. */
+export function tooBigNotification(job: NotifiedJob, now: number, dry: boolean): NewNotification {
+  return {
+    ...forJob('needs_you', job),
+    ...base(now),
+    summary: failureSentence(engineReason('too-big')),
+    dry,
+  }
+}
+
+/** A pull request whose repository's REVIEW.md has steering or hidden text: no review ran and none will until the file is fixed. The sentence is fixed and holds none of the file's text. */
+export function reviewMdHitNotification(
+  job: NotifiedJob,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('needs_you', job),
+    ...base(now),
+    summary: failureSentence(engineReason('review-md-hit')),
+    dry,
+  }
+}
+
+/** A pull request whose own files stop PRowlet from checking it out or making the checkout safe: no review ran and none will for this head. The sentence is fixed. */
+export function unreadableTreeNotification(
+  job: NotifiedJob,
+  reason: 'unreadable-tree' | 'sanitize-failed',
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('needs_you', job),
+    ...base(now),
+    summary: failureSentence(engineReason(reason)),
+    dry,
+  }
+}
+
+/** A review stopped because a pass opened a path outside its checkout: no draft was made and none will be. The sentence is fixed and holds no path. */
+export function outsideReadNotification(
+  job: NotifiedJob,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('needs_you', job),
+    ...base(now),
+    summary: failureSentence(engineReason('outside-read')),
+    dry,
+  }
+}
+
+/**
+ * A pull request that needs the owner and has no pending review to point at: the policy's fixed
+ * sentence, or the publisher's. `summary` must be one of PRowlet's own sentences, never outside text.
+ */
+export function needsYouNotification(
+  job: NotifiedJob,
+  summary: string,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('needs_you', job),
+    ...base(now),
+    summary: summary.slice(0, MAX_SUMMARY_CHARS),
+    dry,
+  }
+}
+
+/** What a dry run records for a review that would have left a draft: a `draft_ready` row that is never sent and has no review id, since none was made. */
+export function dryDraftNotification(
+  job: NotifiedJob,
+  counts: FindingCounts,
+  now: number,
+): NewNotification {
+  return { ...forJob('draft_ready', job), ...base(now), counts, dry: true }
+}
+
+/** A job given up while it was being prepared for review, whatever the cause; no review ran. The sentence is fixed and never carries GitHub's text. */
+export function claimFailedNotification(
+  job: NotifiedJob,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('failed', job),
+    ...base(now),
+    summary:
+      'The review could not start: PRowlet could not prepare the pull request; the job is given up',
+    dry,
+  }
+}
+
+const CONDITION_TEXT: Record<NotificationCondition, { title: string; summary: string }> = {
+  breaker: {
+    title: 'Reviews keep failing',
+    summary:
+      'Reviews failed in a row across pull requests, so they are paused; `prowlet status` has the detail',
+  },
+  usage_limit: {
+    title: 'The Claude usage limit keeps coming back',
+    summary:
+      'The Claude usage limit keeps coming back; reviews are paused until you run prowlet resume',
+  },
+}
+
+/** The second `usage_limit` notice: an administrator switched Claude off for the account, which waiting never lifts. */
+const ADMIN_TEXT = {
+  title: 'Claude reviews are switched off for this account',
+  summary:
+    'Claude reviews are switched off for this account by an administrator; PRowlet does not wait this out, and each review fails until it is switched back on',
+}
+
+/** Prefix of the `episode` of the administrator notice, to tell it from the limit-keeps-coming-back one. */
+export const ADMIN_EPISODE = 'admin:'
+
+/** PRowlet itself needs the owner: raised once per episode (`episode` tells episodes apart). */
+export function conditionNotification(
+  condition: NotificationCondition,
+  episode: string,
+  now: number,
+  dry: boolean,
+  admin = false,
+): NewNotification {
+  const text = admin ? ADMIN_TEXT : CONDITION_TEXT[condition]
+  return {
+    kind: 'needs_you',
+    jobId: null,
+    repo: null,
+    number: null,
+    headSha: null,
+    title: text.title,
+    ...base(now),
+    summary: text.summary,
+    condition,
+    episode: `${condition}:${admin ? ADMIN_EPISODE : ''}${episode}`,
+    dry,
+  }
+}
+
+/** What the publisher tells the notifier about a pending review it made, or an approval it posted. */
+export type PublisherEvent = {
+  kind: 'draft_ready' | 'needs_you' | 'approved'
+  job: NotifiedJob
+  /** The review's id on GitHub: 1 to 15 digits; anything else is refused. */
+  reviewId: string
+  counts?: FindingCounts
+  /** One line: why it needs the owner. */
+  summary?: string
+  dry: boolean
+}
+
+/** Longest summary a row keeps; the notifier shortens it further for display. */
+export const MAX_SUMMARY_CHARS = 300
+
+/**
+ * The row for a publisher event. Pass it to the store call that records the publish, to share its
+ * transaction. A review id that is not 1 to 15 digits throws and no row is written: a row without
+ * the id could never be seen as handled, and would be reminded about for good.
+ */
+export function publisherNotification(event: PublisherEvent, now: number): NewNotification {
+  if (!/^[0-9]{1,15}$/.test(event.reviewId)) {
+    throw new Error('the pending review has no usable id, so no notification was recorded')
+  }
+  return {
+    ...forJob(event.kind, event.job),
+    ...base(now),
+    reviewId: event.reviewId,
+    counts: event.counts ?? null,
+    summary: event.summary === undefined ? null : event.summary.slice(0, MAX_SUMMARY_CHARS),
+    dry: event.dry,
+  }
+}
+
+/**
+ * What the publisher calls when it ends a review that made a pending review (`draft_ready`), needs
+ * the owner for something else (`needs_you`) or approved (`approved`). One call writes one row;
+ * the sender picks it up on the loop's next turn.
+ */
+export function raisePublisherEvent(
+  store: { raiseNotification(notification: NewNotification): number | null },
+  event: PublisherEvent,
+  now: number,
+): void {
+  store.raiseNotification(publisherNotification(event, now))
+}
+
+/** The one reminder for a waiting item. */
+export function reminderNotification(item: StoredNotification, now: number): NewNotification {
+  return {
+    ...item,
+    kind: 'reminder',
+    summary: `${headline(item.kind)}, untouched for 4 hours`,
+    counts: null,
+    reviewId: null,
+    condition: item.condition,
+    episode: `reminder:${item.id}`,
+    createdAt: now,
+  }
+}
+
+/** The pull request's address, built from its name. */
+export function pullRequestUrl(repo: string, number: number): string {
+  return `https://github.com/${repo}/pull/${number}`
+}
+
+/** The event the notifier sends for a row. A condition has no repository: it is shown as `prowlet`. */
+export function eventOf(row: StoredNotification): NotifyEvent {
+  const pull = row.repo !== null && row.number !== null
+  return {
+    kind: row.kind,
+    repo: pull ? (row.repo as string) : 'prowlet',
+    number: pull ? (row.number as number) : -1,
+    title: row.title,
+    ...(pull ? { url: pullRequestUrl(row.repo as string, row.number as number) } : {}),
+    ...(row.summary === null ? {} : { summary: row.summary }),
+    ...(row.counts === null ? {} : { counts: row.counts }),
+  }
+}

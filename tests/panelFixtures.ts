@@ -1,0 +1,133 @@
+// A finished panel result for the tests of the steps after the panel: built the way the panel builds
+// one (through `makePanelResult`, so the gate is the real chair's), from findings and a few switches.
+// By default every changed file of the diff was read in full, so a result with no findings is a PASS.
+
+import { computeCoverage } from '../src/core/coverage.js'
+import type { Coverage } from '../src/core/coverage.js'
+import { parseDiff } from '../src/core/diffParse.js'
+import { NO_SIGNALS, isAboveNit } from '../src/core/findings.js'
+import type { Finding, TextSignals } from '../src/core/findings.js'
+import type { PanelReviewResult } from '../src/core/panel.js'
+import { makePanelResult } from '../src/core/panelResult.js'
+import type {
+  LensName,
+  LensRecord,
+  PanelFinding,
+  PanelResult,
+  PassRecord,
+} from '../src/core/panelResult.js'
+import type { RiskFile } from '../src/core/fileKinds.js'
+import { SMALL_DIFF } from './findingFixtures.js'
+
+export const HEAD_SHA = 'c'.repeat(40)
+
+export type PanelRun = { panel: PanelResult; diff: string }
+
+export type PanelRunSpec = {
+  /** Findings that stand; one above a nit blocks, a nit is a nit. */
+  kept?: Finding[]
+  /** Findings above a nit the verifier dropped. */
+  dropped?: Finding[]
+  signals?: TextSignals
+  diff?: string
+  forbiddenRefused?: number
+  head?: string
+  /** Changed files that were read; every changed file when left out. */
+  read?: readonly string[]
+  lenses?: readonly LensName[]
+  riskFiles?: RiskFile[]
+  /** Replaces the coverage the diff and the reads give. */
+  coverage?: Coverage
+  diffOverCap?: boolean
+  fileListMismatch?: boolean
+}
+
+const asPanelFinding = (
+  f: Finding,
+  verdict: PanelFinding['verdict'],
+  lens: LensName,
+): PanelFinding => ({
+  ...f,
+  lens,
+  group: null,
+  lensSeverity: f.severity,
+  examiner: null,
+  verdict,
+  verifierReason: '',
+  split: false,
+})
+
+export function panelRun(spec: PanelRunSpec = {}): PanelRun {
+  const diff = spec.diff ?? SMALL_DIFF
+  const parsed = parseDiff(diff)
+  const changed = parsed.files.map((file) => file.path)
+  const root = '/r'
+  const reads = spec.read ?? changed
+  const coverage =
+    spec.coverage ??
+    computeCoverage({
+      changedPaths: changed,
+      diff: parsed,
+      toolCalls: reads.map((path) => ({
+        tool: 'Read',
+        path: `${root}/${path}`,
+        offset: null,
+        limit: null,
+        ok: true,
+      })),
+      root,
+      regularFiles: new Set(changed),
+    })
+  const lensNames = spec.lenses ?? ['correctness', 'intent']
+  const lenses: LensRecord[] = (['correctness', 'intent', 'scrutiny'] as const).map((lens) =>
+    lensNames.includes(lens)
+      ? { lens, ran: true, findings: 0, costUsd: 0.1, readCalls: reads.length }
+      : { lens, ran: false, why: 'no risk files' },
+  )
+  const kept = spec.kept ?? []
+  const passRecords: PassRecord[] = lensNames.map((pass) => ({
+    pass,
+    costUsd: 0.1,
+    readCalls: reads.length,
+    forbiddenRefused: 0,
+    outsideRefused: 0,
+  }))
+  const panel = makePanelResult({
+    diffOverCap: spec.diffOverCap ?? false,
+    diffTruncated: false,
+    fileListMismatch: spec.fileListMismatch ?? false,
+    changedFiles: changed.length,
+    head: spec.head ?? HEAD_SHA,
+    blocking: kept
+      .filter((f) => isAboveNit(f.severity))
+      .map((f) => asPanelFinding(f, 'confirmed', 'correctness')),
+    nits: kept
+      .filter((f) => !isAboveNit(f.severity))
+      .map((f) => asPanelFinding(f, 'unverified', 'correctness')),
+    dropped: (spec.dropped ?? [])
+      .filter((f) => isAboveNit(f.severity))
+      .map((f) => asPanelFinding(f, 'refuted', 'correctness')),
+    groups: [],
+    coverage,
+    riskFiles: spec.riskFiles ?? [],
+    lenses,
+    unsureOnSerious: 0,
+    verifierUnread: 0,
+    forbiddenRefused: spec.forbiddenRefused ?? 0,
+    passRecords,
+    passes: passRecords.length,
+    costUsd: 0.2,
+    signals: spec.signals ?? NO_SIGNALS,
+  })
+  return { panel, diff }
+}
+
+/** What the panel port returns for a finished review. */
+export const panelReview = (spec: PanelRunSpec = {}): PanelReviewResult => {
+  const { panel, diff } = panelRun(spec)
+  return { ok: true, panel, diff }
+}
+
+/** The result as the panel returns it for a job: the panel always reads the commit it was asked for. */
+export const atHead = (head: string, result: PanelReviewResult): PanelReviewResult =>
+  result.ok ? { ...result, panel: { ...result.panel, head } } : result

@@ -1,0 +1,14 @@
+diff --git a/src/a.ts b/src/a.ts
+index 4171549..a853d87 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1 +1 @@
+-export const a = 1
++export const a = 2
+diff --git a/vendor b/vendor
+index 5c8e833..8d65ec4 160000
+--- a/vendor
++++ b/vendor
+@@ -1 +1 @@
+-Subproject commit 5c8e833400a7b1fd82c68080ab94960de45d734a
++Subproject commit 8d65ec4767cfd8d4d57fc75e6eae88b3a5273bcf

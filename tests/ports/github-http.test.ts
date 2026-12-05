@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { GithubError } from '../../src/core/github-errors.js'
+import type { TokenSource } from '../../src/core/watch-ports.js'
+import { githubHttp } from '../../src/ports/github-http.js'
+import type { FetchLike } from '../../src/ports/github-http.js'
+
+const SECRET = 'ghp_thisIsATestTokenNotARealOne0123456789'
+
+function tokens(): TokenSource & { invalidated: number } {
+  const source = {
+    invalidated: 0,
+    get: () => Promise.resolve(SECRET),
+    invalidate: () => void source.invalidated++,
+  }
+  return source
+}
+
+function recorder(reply: () => Response): {
+  fetchImpl: FetchLike
+  seen: { url: string; init: RequestInit }[]
+} {
+  const seen: { url: string; init: RequestInit }[] = []
+  return {
+    seen,
+    fetchImpl: (url, init) => {
+      seen.push({ url, init })
+      return Promise.resolve(reply())
+    },
+  }
+}
+
+describe('the GitHub HTTP port', () => {
+  it('sends only GET, with the token, the API version and a user agent', async () => {
+    const { fetchImpl, seen } = recorder(() => new Response('{"login":"riley"}', { status: 200 }))
+    const http = githubHttp({ tokens: tokens(), fetchImpl })
+    const res = await http.get('/user')
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0]?.url, 'https://api.github.com/user')
+    assert.equal(seen[0]?.init.method, 'GET')
+    assert.equal(seen[0]?.init.body, undefined)
+    const headers = seen[0]?.init.headers as Record<string, string>
+    assert.equal(headers['authorization'], `Bearer ${SECRET}`)
+    assert.equal(headers['x-github-api-version'], '2022-11-28')
+    assert.equal(headers['user-agent'], 'prowlet')
+    assert.deepEqual(res.body, { login: 'riley' })
+  })
+
+  it('sends If-None-Match when given an ETag, and returns a 304 with no body', async () => {
+    const { fetchImpl, seen } = recorder(
+      () => new Response(null, { status: 304, headers: { 'x-poll-interval': '60' } }),
+    )
+    const res = await githubHttp({ tokens: tokens(), fetchImpl }).get(
+      '/notifications?all=true&per_page=1',
+      { etag: 'W/"a"' },
+    )
+    assert.equal((seen[0]?.init.headers as Record<string, string>)['if-none-match'], 'W/"a"')
+    assert.equal(res.status, 304)
+    assert.equal(res.body, null)
+    assert.equal(res.headers['x-poll-interval'], '60')
+  })
+
+  it('forgets the token when GitHub rejects it, so the next request asks again', async () => {
+    const source = tokens()
+    const { fetchImpl } = recorder(
+      () => new Response('{"message":"Bad credentials"}', { status: 401 }),
+    )
+    const res = await githubHttp({ tokens: source, fetchImpl }).get('/user')
+    assert.equal(res.status, 401)
+    assert.equal(source.invalidated, 1)
+  })
+
+  it('reports a network failure without the token or the cause in the message', async () => {
+    const fetchImpl: FetchLike = () => Promise.reject(new TypeError(`fetch failed for ${SECRET}`))
+    await assert.rejects(
+      githubHttp({ tokens: tokens(), fetchImpl }).get('/user'),
+      (error: unknown) => {
+        assert.ok(error instanceof GithubError)
+        assert.equal(error.kind, 'network')
+        assert.equal(
+          JSON.stringify([error.message, error.stack, String(error)]).includes(SECRET),
+          false,
+        )
+        return true
+      },
+    )
+  })
+
+  it('gives an undefined body for a reply that is not JSON, and refuses a path that is not a path', async () => {
+    const { fetchImpl } = recorder(() => new Response('<html>', { status: 200 }))
+    const http = githubHttp({ tokens: tokens(), fetchImpl })
+    assert.equal((await http.get('/user')).body, undefined)
+    await assert.rejects(http.get('https://evil.example/x'), GithubError)
+  })
+
+  it('refuses an enormous response', async () => {
+    const { fetchImpl } = recorder(() => new Response('x'.repeat(9 * 1024 * 1024), { status: 200 }))
+    await assert.rejects(
+      githubHttp({ tokens: tokens(), fetchImpl }).get('/user'),
+      (e: unknown) => e instanceof GithubError && e.kind === 'bad_response',
+    )
+  })
+})

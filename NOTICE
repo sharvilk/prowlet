@@ -1,0 +1,12 @@
+PRowlet
+Copyright 2026 Sharvil Kadam
+
+This product includes software developed as an open-source project.
+Licensed under the Apache License, Version 2.0 (the "License"); see the LICENSE
+file. You may obtain a copy of the License at:
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+PRowlet is a background service and command line that reviews the pull requests
+that ask for you with your own Claude and leaves each review as a private pending
+draft on GitHub for you to edit and send.

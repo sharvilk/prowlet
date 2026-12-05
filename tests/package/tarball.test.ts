@@ -1,0 +1,896 @@
+// The tarball gate (scripts/package-gate.mjs) and the staging script that feeds it. The rules are
+// tried on planted files in both directions: each one must trip on what it is for, and the
+// look-alikes that are ordinary code (a base64 class `B64`, the `C0` controls) must not. The last
+// group stages the real package into a scratch folder and asks npm for the file list, so a stale or
+// foreign file in what would be published fails here.
+
+import assert from 'node:assert/strict'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { after, before, describe, it } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+import { NODE_MINIMUM } from '../../src/core/nodeVersion.js'
+import { nodeProcesses } from '../../src/ports/process.js'
+
+const ROOT = join(import.meta.dirname, '..', '..', '..')
+// The README that ships: docs/public/README.md where the repository keeps one beside its internal README, else the root one.
+const BESIDE = join(ROOT, 'docs', 'public', 'README.md')
+const SHIPPED_README = existsSync(BESIDE) ? BESIDE : join(ROOT, 'README.md')
+
+type Input = {
+  files: string[]
+  read: (path: string) => string
+  manifest: Record<string, unknown>
+  needles?: string[]
+}
+type FolderOptions = { requireNeedles?: boolean; needleRoot?: string }
+type Gate = {
+  checkPackage(input: Input): string[]
+  checkFolder(folder: string, env?: NodeJS.ProcessEnv, options?: FolderOptions): string[]
+  packedFiles(folder: string, env?: NodeJS.ProcessEnv, needles?: string[]): string[]
+  loadNeedles(env: NodeJS.ProcessEnv, root: string): string[]
+}
+type Stager = {
+  stage(options: {
+    out: string
+    dist: string
+    env?: NodeJS.ProcessEnv
+    requireNeedles?: boolean
+  }): string[]
+}
+
+const load = async <T>(script: string): Promise<T> =>
+  (await import(pathToFileURL(join(ROOT, 'scripts', script)).href)) as T
+
+const LICENSE = readFileSync(join(ROOT, 'LICENSE'), 'utf8')
+const NOTICE = readFileSync(join(ROOT, 'NOTICE'), 'utf8')
+const OWNER = 'Sharvil Kadam'
+const ROOT_VERSION = (
+  JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }
+).version
+const GOOD_README = '# PRowlet\n\nA background service. Install with `npm i -g prowlet@beta`.\n'
+const REPOSITORY = { type: 'git', url: 'git+https://github.com/sharvilk/prowlet.git' }
+const HOMEPAGE = 'https://github.com/sharvilk/prowlet#readme'
+const BUGS = { url: 'https://github.com/sharvilk/prowlet/issues' }
+const GOOD_MANIFEST = {
+  name: 'prowlet',
+  version: '0.1.0-beta.1',
+  license: 'Apache-2.0',
+  repository: REPOSITORY,
+  homepage: HOMEPAGE,
+  bugs: BUGS,
+}
+// An invented needle: the real private ones are never committed.
+const NEEDLE = 'zz-private-needle'
+// The needles these tests run with: an invented one in the environment, which replaces the caller's own
+// LEAK_SCAN_EXTRA and the `.leak-needles` file of a maintainer's clone, so no result here depends on them.
+const ISOLATED = { ...process.env, LEAK_SCAN_EXTRA: NEEDLE }
+
+/** A package.json text as the stage writes it: one field per line. */
+const manifestText = (extra: Record<string, unknown>): string =>
+  `${JSON.stringify({ ...GOOD_MANIFEST, ...extra }, null, 2)}\n`
+
+/** A clean package, with the given files replaced or added. */
+function pkg(
+  over: { files?: Record<string, string>; manifest?: Record<string, unknown> } = {},
+): Input {
+  const contents: Record<string, string> = {
+    'README.md': GOOD_README,
+    LICENSE,
+    'package.json': '{}',
+    'bin/prowlet.mjs': '#!/usr/bin/env node\n',
+    'dist/index.js': 'export const x = 1\n',
+    ...over.files,
+  }
+  return {
+    files: Object.keys(contents),
+    read: (path) => contents[path] ?? '',
+    manifest: { ...GOOD_MANIFEST, ...over.manifest },
+  }
+}
+
+describe('the tarball gate rules', () => {
+  let gate: Gate
+  before(async () => {
+    gate = await load<Gate>('package-gate.mjs')
+  })
+
+  it('passes a clean package', () => {
+    assert.deepEqual(gate.checkPackage(pkg()), [])
+  })
+
+  it('rejects a path outside bin/, dist/, README.md, LICENSE, NOTICE and package.json', () => {
+    for (const path of [
+      'src/index.ts',
+      'docs/public/README.md',
+      'AGENTS.md',
+      'tests/a.js',
+      '.env',
+    ]) {
+      const problems = gate.checkPackage(pkg({ files: { [path]: 'x' } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('path:') && p.includes(path)),
+        path,
+      )
+    }
+    assert.deepEqual(gate.checkPackage(pkg({ files: { NOTICE: 'PRowlet' } })), [])
+  })
+
+  it('rejects a source map or a declaration file in dist, and nothing else there', () => {
+    for (const path of ['dist/index.js.map', 'dist/index.d.ts', 'dist/core/a.d.mts']) {
+      const problems = gate.checkPackage(pkg({ files: { [path]: '{}' } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('dist:') && p.includes(path)),
+        path,
+      )
+    }
+    assert.deepEqual(gate.checkPackage(pkg({ files: { 'dist/core/help.js': '// ok\n' } })), [])
+  })
+
+  it('rejects a planning id or a private pointer in any packed text file', () => {
+    const planted = [
+      '// see D-020 for why',
+      '// requirement R11 says so',
+      '// ledger L-407',
+      '// probe P-3',
+      '// the red team found it',
+      '// phase 4 only',
+      '// see docs/internal/PRD.md',
+      '// the 07-PATH-AND-PHASES plan',
+      '// https://github.com/sharvilk/prowlet',
+      '// the finding F3',
+      '// the fix for V1',
+      '// probe P5 measured it',
+      '// plan item P13',
+      '// red-team finding L4',
+      '// the red-team verdict',
+      '// plan-review note',
+      '// question Q3',
+      '// security finding S-4 and C-31',
+      '// see src/core/README.md',
+      '// the README explains it',
+    ]
+    for (const line of planted) {
+      const problems = gate.checkPackage(pkg({ files: { 'dist/core/x.js': `${line}\n` } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('leak:') && p.includes('dist/core/x.js:1')),
+        line,
+      )
+    }
+  })
+
+  it('does not trip on the look-alikes that are ordinary code', () => {
+    const ordinary = [
+      "const B64 = '[A-Za-z0-9+/]+={0,2}'",
+      '// the C0 and C1 controls',
+      '// finds F1 and F2, then relabels from F0',
+      '// a 0x7F byte, CR2032 battery, SHA256, R2D2 and H264 are not ids',
+      'const phase = 1 // the phases of the moon',
+      '// SHA256 digests and the phase of the build',
+      "const src = 'src/main/kotlin'",
+    ]
+    for (const line of ordinary) {
+      assert.deepEqual(
+        gate.checkPackage(pkg({ files: { 'dist/core/x.js': `${line}\n` } })),
+        [],
+        line,
+      )
+    }
+  })
+
+  it('runs the private needles over every packed file, the manifest description included', () => {
+    const files = {
+      'dist/core/x.js': `// the ${NEEDLE.toUpperCase()} is here\n`,
+      'package.json': `{"description":"${NEEDLE}"}`,
+      'README.md': `${GOOD_README}Mentions Zz-Private-Needle.\n`,
+    }
+    const problems = gate.checkPackage({ ...pkg({ files }), needles: [NEEDLE] })
+    for (const path of ['dist/core/x.js:1', 'package.json:1', 'README.md:']) {
+      assert.ok(
+        problems.some((p) => p.startsWith('needle:') && p.includes(path)),
+        path,
+      )
+    }
+    assert.equal(
+      problems.some((p) => p.includes(NEEDLE)),
+      false,
+      'a report never repeats the needle',
+    )
+    assert.deepEqual(gate.checkPackage({ ...pkg({ files }), needles: [] }), [])
+  })
+
+  it('rejects a .ts or .md file inside dist', () => {
+    for (const path of ['dist/core/x.ts', 'dist/NOTES.md']) {
+      assert.ok(
+        gate.checkPackage(pkg({ files: { [path]: 'x' } })).some((p) => p.startsWith('dist:')),
+        path,
+      )
+    }
+  })
+
+  it('allows the owner name in the LICENSE, the NOTICE and the package.json author only', () => {
+    assert.ok(LICENSE.includes('Sharvil'), 'control: the LICENSE does name him')
+    assert.ok(NOTICE.includes('Sharvil'), 'control: the NOTICE does name him')
+    assert.deepEqual(gate.checkPackage(pkg()), [])
+    assert.deepEqual(gate.checkPackage(pkg({ files: { NOTICE } })), [], 'the real NOTICE ships')
+    const withAuthor = { files: { 'package.json': manifestText({ author: OWNER }) } }
+    assert.deepEqual(gate.checkPackage(pkg({ ...withAuthor, manifest: { author: OWNER } })), [])
+    for (const path of ['bin/x.mjs', 'dist/core/x.js', 'README.md']) {
+      const problems = gate.checkPackage(pkg({ files: { [path]: '// by Sharvil\n' } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('leak:') && p.includes('owner name')),
+        path,
+      )
+    }
+  })
+
+  it('rejects the owner name in any package.json field but the author', () => {
+    for (const field of ['name', 'description', 'keywords', 'contributors', 'config']) {
+      const value = field === 'keywords' ? ['sharvil'] : 'by Sharvil Kadam'
+      const text = manifestText({ author: OWNER, [field]: value })
+      const problems = gate.checkPackage(pkg({ files: { 'package.json': text } }))
+      assert.ok(
+        problems.some(
+          (p) =>
+            p.startsWith('leak:') && p.includes(`package.json field ${field} carries owner name`),
+        ),
+        field,
+      )
+    }
+    const sameLine = '{"author":"Sharvil Kadam","description":"Sharvil"}'
+    const problems = gate.checkPackage(pkg({ files: { 'package.json': sameLine } }))
+    assert.ok(problems.some((p) => p.startsWith('leak:') && p.includes('owner name')))
+  })
+
+  it('rejects a contact line in the NOTICE: an email address or a URL, but not the licence URL', () => {
+    assert.ok(
+      NOTICE.includes('http://www.apache.org/licenses/LICENSE-2.0'),
+      'control: it has the URL',
+    )
+    for (const line of [
+      'Contact: sharvil.kadam@example.com',
+      'Questions: https://example.com/prowlet',
+      'See http://example.org/help)',
+      'Site: www.example.com',
+      'Docs at example.com/path',
+      'Mail: a.b@example.co.uk',
+    ]) {
+      const problems = gate.checkPackage(pkg({ files: { NOTICE: `${NOTICE}${line}\n` } }))
+      assert.ok(
+        problems.some(
+          (p) => p.startsWith('leak:') && p.includes('NOTICE:') && p.includes('contact'),
+        ),
+        line,
+      )
+    }
+  })
+
+  it('accepts the licence URL in its http and https forms in the NOTICE', () => {
+    for (const url of [
+      'http://www.apache.org/licenses/LICENSE-2.0',
+      'https://www.apache.org/licenses/LICENSE-2.0',
+    ]) {
+      assert.deepEqual(gate.checkPackage(pkg({ files: { NOTICE: `${NOTICE}${url}\n` } })), [], url)
+    }
+  })
+
+  it('rejects a package.json key that holds the owner name, not only a value', () => {
+    for (const key of ['sharvil', 'config-Sharvil']) {
+      const text = manifestText({ author: OWNER, [key]: 'x' })
+      const problems = gate.checkPackage(pkg({ files: { 'package.json': text } }))
+      assert.ok(
+        problems.some((p) => p.includes(`package.json field ${key} carries owner name`)),
+        key,
+      )
+    }
+  })
+
+  it('accepts only the plain name as the author: no contact line', () => {
+    for (const author of [
+      'Sharvil Kadam <sharvil@example.com>',
+      'Sharvil Kadam (https://example.com)',
+      { name: 'Sharvil Kadam', email: 'sharvil@example.com' },
+      'Someone Else',
+    ]) {
+      const problems = gate.checkPackage(
+        pkg({ files: { 'package.json': manifestText({ author }) }, manifest: { author } }),
+      )
+      assert.ok(
+        problems.some((p) => p.startsWith('manifest:') && p.includes('author')),
+        JSON.stringify(author),
+      )
+    }
+  })
+
+  it('keeps the changelog and the release notes out of the package', () => {
+    for (const path of ['CHANGELOG.md', 'RELEASING.md']) {
+      const problems = gate.checkPackage(pkg({ files: { [path]: '# x\n' } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('path:') && p.includes(path)),
+        path,
+      )
+    }
+  })
+
+  it('rejects relative links in the README', () => {
+    for (const link of ['docs/internal/PRD.md', 'AGENTS.md', '../x.md', 'LICENSE']) {
+      const problems = gate.checkPackage(pkg({ files: { 'README.md': `[a](${link})\n` } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('readme-link:')),
+        link,
+      )
+    }
+    const fine = '[npm](https://www.npmjs.com/) and [here](#install) and a `prowlet init` span\n'
+    assert.deepEqual(gate.checkPackage(pkg({ files: { 'README.md': fine } })), [])
+  })
+
+  it('rejects a LICENSE that is not Apache 2.0 with the copyright line', () => {
+    const rights = 'Copyright (c) 2026 Sharvil Kadam. All rights reserved.\n'
+    assert.ok(
+      gate.checkPackage(pkg({ files: { LICENSE: rights } })).some((p) => p.startsWith('license:')),
+    )
+    const unsigned = LICENSE.replace('Copyright 2026 Sharvil Kadam', 'Copyright [yyyy] [name]')
+    assert.ok(
+      gate
+        .checkPackage(pkg({ files: { LICENSE: unsigned } }))
+        .some((p) => p.includes('copyright line')),
+    )
+  })
+
+  it('rejects a private package and another licence', () => {
+    for (const manifest of [{ private: true }, { license: 'UNLICENSED' }, { license: 'MIT' }]) {
+      const problems = gate.checkPackage(pkg({ manifest }))
+      assert.ok(
+        problems.some((p) => p.startsWith('manifest:')),
+        JSON.stringify(manifest),
+      )
+    }
+  })
+
+  it('requires the repository, homepage and bugs fields to be exactly the publishing repository', () => {
+    const wrong: Record<string, unknown>[] = [
+      { repository: undefined },
+      { homepage: undefined },
+      { bugs: undefined },
+      { repository: 'https://example.com/x' },
+      { repository: { type: 'git', url: 'git+https://github.com/Sharvilk/prowlet.git' } },
+      { repository: { type: 'git', url: 'git+https://github.com/sharvilk/prowlet' } },
+      { homepage: 'https://github.com/sharvilk/prowlet' },
+      { bugs: { email: 'a@b.c' } },
+      { bugs: 'https://github.com/sharvilk/prowlet/issues' },
+    ]
+    for (const manifest of wrong) {
+      const problems = gate.checkPackage(pkg({ manifest }))
+      assert.ok(
+        problems.some((p) => p.startsWith('manifest:')),
+        JSON.stringify(manifest),
+      )
+    }
+  })
+
+  it('lets exactly those three values through the name and contact rules, nowhere else', () => {
+    const text = manifestText({ author: OWNER })
+    assert.ok(text.includes('sharvilk'), 'control: the manifest text does name the owner handle')
+    assert.deepEqual(
+      gate.checkPackage(pkg({ files: { 'package.json': text }, manifest: { author: OWNER } })),
+      [],
+    )
+    for (const extra of [
+      { description: 'see github.com/sharvilk/other' },
+      { description: 'by Sharvil' },
+      { description: 'mail a@b.co' },
+      { keywords: ['https://example.com/x'] },
+      { repository: { type: 'git', url: 'git+https://github.com/sharvilk/prowlet-fork.git' } },
+    ]) {
+      const bad = pkg({
+        files: { 'package.json': manifestText({ author: OWNER, ...extra }) },
+        manifest: { author: OWNER },
+      })
+      assert.ok(
+        gate.checkPackage(bad).some((p) => p.startsWith('leak:') && p.includes('package.json')),
+        JSON.stringify(extra),
+      )
+    }
+    for (const path of ['bin/x.mjs', 'dist/core/x.js', 'README.md']) {
+      const line = '// https://github.com/sharvilk/prowlet\n'
+      const problems = gate.checkPackage(pkg({ files: { [path]: line } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('leak:') && p.includes(path)),
+        path,
+      )
+    }
+  })
+
+  it('never repeats a needle in any problem line, whichever rule reports it', () => {
+    const text = manifestText({
+      author: OWNER,
+      homepage: `https://example.com/${NEEDLE}`,
+      bugs: { url: `https://example.com/${NEEDLE}/issues` },
+      contributors: [`a@${NEEDLE}.example`],
+    })
+    const problems = gate.checkPackage({
+      files: ['README.md', 'LICENSE', 'NOTICE', 'package.json', `dist/${NEEDLE}.js`],
+      read: (path) =>
+        ({
+          'README.md': `[x](${NEEDLE}/page.md)\n`,
+          LICENSE,
+          NOTICE: `${NOTICE}See https://${NEEDLE}.example/x\n`,
+          'package.json': text,
+        })[path] ?? '',
+      manifest: { ...GOOD_MANIFEST, license: NEEDLE.toUpperCase() },
+      needles: [NEEDLE],
+    })
+    for (const rule of ['needle:', 'leak:', 'readme-link:', 'manifest:']) {
+      assert.ok(
+        problems.some((p) => p.startsWith(rule)),
+        `control: a ${rule} problem is reported`,
+      )
+    }
+    assert.ok(problems.some((p) => p.includes('<private needle>')))
+    for (const problem of problems)
+      assert.equal(problem.toLowerCase().includes(NEEDLE), false, problem)
+  })
+
+  it('reports a needle in package.json at its real line, with the exempt fields in place', () => {
+    const text = manifestText({ author: OWNER, engines: { node: NEEDLE } })
+    const lines = text.split('\n')
+    const real = lines.findIndex((l) => l.includes(NEEDLE)) + 1
+    assert.ok(lines.findIndex((l) => l.includes('"repository"')) < real, 'control: after them')
+    const files = { 'package.json': text }
+    const problems = gate.checkPackage({ ...pkg({ files }), needles: [NEEDLE] })
+    assert.ok(
+      problems.includes(`needle: package.json:${real} matches a private needle`),
+      `${problems}`,
+    )
+    const twice = text.replace('"license"', `"homepage": "https://example.com/x",\n  "license"`)
+    assert.ok(
+      gate
+        .checkPackage(pkg({ files: { 'package.json': twice } }))
+        .some((p) => p.startsWith('leak:') && p.includes('package.json:')),
+      'a duplicate key with another value is not exempt',
+    )
+  })
+
+  it('matches a phrase split across lines or spaced oddly, and honours = and # lines', () => {
+    const run = (needle: string, text: string): string[] =>
+      gate.checkPackage({
+        ...pkg({ files: { 'dist/core/x.js': `// first\n${text}\n` } }),
+        needles: [needle],
+      })
+    const at = ['needle: dist/core/x.js:2 matches a private needle']
+    assert.deepEqual(run('two words', '// two\n// words'), at, 'comment slashes between')
+    assert.deepEqual(
+      run('two words', '/**\n * two\n * words\n */'),
+      at.map((l) => l.replace(':2', ':3')),
+    )
+    assert.deepEqual(run('two words', '> two\n> words'), at)
+    assert.deepEqual(run('two words', '# two\n  # words'), at)
+    assert.deepEqual(run('two words', '// two\nwords'), at)
+    assert.deepEqual(run('two words', 'a\nb two\nxwords'), [], 'control: another word between')
+    const hit = run('two words', 'a two\nwords b')
+    assert.deepEqual(hit, ['needle: dist/core/x.js:2 matches a private needle'])
+    assert.equal(run('two words', 'TWO   WORDS').length, 1)
+    assert.equal(run('=Two Words', 'two words').length, 0, 'an = line is case-sensitive')
+    assert.equal(run('=Two Words', 'Two  Words').length, 1)
+    assert.equal(run('=two', 'two').length, 1, 'the = is not part of the needle')
+  })
+
+  it('maps a match to its line after astral characters, and drops empty = lines', () => {
+    const text = '// 😀😀😀😀\n😀 a 😀 x\n😀😀 zz-private-needle\n'
+    const problems = gate.checkPackage({
+      ...pkg({ files: { 'dist/core/x.js': text } }),
+      needles: [NEEDLE],
+    })
+    assert.deepEqual(problems, ['needle: dist/core/x.js:3 matches a private needle'])
+    assert.deepEqual(gate.checkPackage({ ...pkg(), needles: ['=', '=  '] }), [])
+  })
+
+  it('redacts overlapping needles whole, with no fragment of either left', () => {
+    const problems = gate.checkPackage({
+      ...pkg({ files: { 'dist/foo bar baz.js': 'x\n' } }),
+      needles: ['foo bar', 'bar baz'],
+    })
+    assert.ok(problems.length >= 2)
+    for (const problem of problems) assert.equal(/foo|bar|baz/.test(problem), false, problem)
+  })
+
+  it('does not exempt a repository value with whitespace inside the URL', () => {
+    const spaced = manifestText({ author: OWNER }).replace('"https://', '"https: //')
+    assert.ok(spaced.includes('https: //'), 'control: the text was altered')
+    const problems = gate.checkPackage(pkg({ files: { 'package.json': spaced } }))
+    assert.ok(problems.some((p) => p.startsWith('leak:') && p.includes('package.json:')))
+  })
+
+  it('runs the needles over the packed paths too', () => {
+    const problems = gate.checkPackage({
+      ...pkg({ files: { [`dist/core/${NEEDLE}.js`]: 'x\n' } }),
+      needles: [NEEDLE],
+    })
+    assert.ok(problems.some((p) => p.startsWith('needle:') && p.includes('packed path')))
+    assert.equal(problems.join('\n').includes(NEEDLE), false)
+  })
+
+  it('loads needles from LEAK_SCAN_EXTRA first, else from .leak-needles, one literal per line', () => {
+    const root = mkdtempSync(join(tmpdir(), 'prowlet-needles-'))
+    try {
+      assert.deepEqual(gate.loadNeedles({}, root), [], 'neither source: none')
+      writeFileSync(join(root, '.leak-needles'), `# a comment\nfile one\n\n  ${NEEDLE}  \n`)
+      assert.deepEqual(gate.loadNeedles({}, root), ['file one', NEEDLE])
+      assert.deepEqual(gate.loadNeedles({ LEAK_SCAN_EXTRA: '  \n' }, root), ['file one', NEEDLE])
+      assert.deepEqual(gate.loadNeedles({ LEAK_SCAN_EXTRA: 'env a\r\nenv.b\n' }, root), [
+        'env a',
+        'env.b',
+      ])
+      const problems = gate.checkPackage({
+        ...pkg({ files: { 'dist/core/x.js': '// env-b\n' } }),
+        needles: gate.loadNeedles({ LEAK_SCAN_EXTRA: 'env.b' }, root),
+      })
+      assert.deepEqual(problems, [], 'a needle is a literal, not a pattern')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the staged package', () => {
+  let scratch: string
+  let dist: string
+  let out: string
+  let gate: Gate
+  let stager: Stager
+
+  before(async () => {
+    gate = await load<Gate>('package-gate.mjs')
+    stager = await load<Stager>('stage-package.mjs')
+    scratch = mkdtempSync(join(tmpdir(), 'prowlet-stage-test-'))
+    dist = join(scratch, 'dist')
+    out = join(scratch, 'stage')
+    const tsc = join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc')
+    const built = await nodeProcesses.run(
+      process.execPath,
+      [tsc, '-p', join(ROOT, 'tsconfig.build.json'), '--outDir', dist],
+      { cwd: ROOT, env: { PATH: process.env.PATH }, timeoutMs: 180_000 },
+    )
+    assert.equal(built.exit.code, 0, built.stdout + built.stderr)
+  })
+  after(() => rmSync(scratch, { recursive: true, force: true }))
+
+  const files = (folder: string): string[] =>
+    readdirSync(folder, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => relative(folder, join(entry.parentPath, entry.name)))
+
+  it('stages the public README, the licence and a manifest without scripts, and passes the gate', () => {
+    assert.deepEqual(stager.stage({ out, dist, env: ISOLATED }), [])
+    assert.equal(readFileSync(join(out, 'README.md'), 'utf8'), readFileSync(SHIPPED_README, 'utf8'))
+    if (SHIPPED_README !== join(ROOT, 'README.md')) {
+      assert.notEqual(
+        readFileSync(join(out, 'README.md'), 'utf8'),
+        readFileSync(join(ROOT, 'README.md'), 'utf8'),
+        'where the repository README is the internal one, it must not be what ships',
+      )
+    }
+    assert.equal(readFileSync(join(out, 'LICENSE'), 'utf8'), LICENSE)
+    assert.equal(readFileSync(join(out, 'NOTICE'), 'utf8'), NOTICE)
+    const manifest = JSON.parse(readFileSync(join(out, 'package.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >
+    for (const gone of ['scripts', 'devDependencies', 'packageManager', 'private']) {
+      assert.equal(gone in manifest, false, gone)
+    }
+    assert.equal(manifest.license, 'Apache-2.0')
+    assert.equal(manifest.author, OWNER)
+    assert.deepEqual(manifest.repository, REPOSITORY)
+    assert.equal(manifest.homepage, HOMEPAGE)
+    assert.deepEqual(manifest.bugs, BUGS)
+    assert.ok(Array.isArray(manifest.keywords) && manifest.keywords.length >= 3, 'keywords')
+    assert.equal(manifest.version, ROOT_VERSION)
+    assert.deepEqual(manifest.publishConfig, { access: 'public', tag: 'beta' })
+    assert.equal(
+      manifest.engines && (manifest.engines as { node: string }).node,
+      `>=${NODE_MINIMUM.replace(/\.0$/, '')}`,
+    )
+  })
+
+  it('agrees with npm: the packed list is bin/, dist/ and the four files, and nothing else', () => {
+    const expected = [
+      ...files(join(out, 'bin')).map((f) => `bin/${f}`),
+      ...files(join(out, 'dist')).map((f) => `dist/${f}`),
+      'LICENSE',
+      'NOTICE',
+      'README.md',
+      'package.json',
+    ].sort()
+    assert.deepEqual(gate.packedFiles(out), expected)
+    assert.ok(expected.includes('bin/prowlet.mjs') && expected.includes('bin/node-version.mjs'))
+    assert.ok(expected.some((f) => f.startsWith('dist/core/')))
+  })
+
+  it('fails when a planning id, a source map or a stray file is planted in what would ship', () => {
+    const copy = join(scratch, 'planted')
+    cpSync(out, copy, { recursive: true })
+    assert.deepEqual(gate.checkFolder(copy, ISOLATED), [])
+
+    const target = join(copy, 'dist', 'core', 'help.js')
+    const original = readFileSync(target, 'utf8')
+    writeFileSync(target, `// the D-020 decision\n${original}`)
+    assert.ok(
+      gate
+        .checkFolder(copy, ISOLATED)
+        .some((p) => p.includes('dist/core/help.js:1') && p.includes('decision id')),
+    )
+
+    writeFileSync(target, `// the C0 controls and a B64 class\n${original}`)
+    assert.deepEqual(gate.checkFolder(copy, ISOLATED), [], 'look-alikes pass')
+    writeFileSync(target, original)
+
+    writeFileSync(join(copy, 'dist', 'index.js.map'), '{}')
+    assert.ok(gate.checkFolder(copy, ISOLATED).some((p) => p.startsWith('dist:')))
+    rmSync(join(copy, 'dist', 'index.js.map'))
+
+    mkdirSync(join(copy, 'bin', 'x'))
+    writeFileSync(join(copy, 'bin', 'x', 'ok.mjs'), '')
+    assert.deepEqual(gate.checkFolder(copy, ISOLATED), [], 'a file under bin/ is allowed')
+  })
+
+  it('catches a needle planted through LEAK_SCAN_EXTRA, and refuses to run with none when required', () => {
+    const copy = join(scratch, 'needled')
+    cpSync(out, copy, { recursive: true })
+    const env = { ...process.env, LEAK_SCAN_EXTRA: NEEDLE }
+    assert.deepEqual(gate.checkFolder(copy, env, { requireNeedles: true }), [])
+    const target = join(copy, 'dist', 'core', 'help.js')
+    writeFileSync(target, `// ${NEEDLE}\n${readFileSync(target, 'utf8')}`)
+    assert.ok(
+      gate
+        .checkFolder(copy, env)
+        .some((p) => p.startsWith('needle:') && p.includes('dist/core/help.js:1')),
+    )
+    assert.deepEqual(
+      gate.checkFolder(
+        copy,
+        { ...process.env, LEAK_SCAN_EXTRA: '' },
+        {
+          needleRoot: scratch,
+        },
+      ),
+      [],
+      'without needles only the shape rules run',
+    )
+
+    const bare = { ...process.env, LEAK_SCAN_EXTRA: '' }
+    const options = { requireNeedles: true, needleRoot: scratch }
+    assert.deepEqual(gate.checkFolder(out, bare, options), [
+      'needles: no private leak needles configured: set LEAK_SCAN_EXTRA or create .leak-needles',
+    ])
+  })
+
+  it('records in the staging marker whether the private needles were checked', () => {
+    const target = join(scratch, 'marked')
+    const env = { ...process.env, LEAK_SCAN_EXTRA: NEEDLE }
+    assert.deepEqual(stager.stage({ out: target, dist, env, requireNeedles: true }), [])
+    assert.match(readFileSync(join(target, '.prowlet-stage'), 'utf8'), /private-needles=checked\n$/)
+  })
+
+  it('exits 1 with a needle in the folder and the option wired through the command line', async () => {
+    const run = (args: string[], needle: string) =>
+      nodeProcesses.run(process.execPath, [join(ROOT, 'scripts', 'package-gate.mjs'), ...args], {
+        cwd: ROOT,
+        env: { PATH: process.env.PATH, LEAK_SCAN_EXTRA: needle },
+        timeoutMs: 60_000,
+      })
+    const clean = await run(['--require-needles', out], NEEDLE)
+    assert.deepEqual(clean.exit, { code: 0, signal: null }, clean.stderr)
+    const copy = join(scratch, 'cli-needled')
+    cpSync(out, copy, { recursive: true })
+    const target = join(copy, 'dist', 'core', 'help.js')
+    writeFileSync(target, `// ${NEEDLE}\n${readFileSync(target, 'utf8')}`)
+    const caught = await run(['--require-needles', copy], NEEDLE)
+    assert.deepEqual(caught.exit, { code: 1, signal: null })
+    assert.match(caught.stderr, /needle: dist\/core\/help\.js:1/)
+    assert.equal(caught.stderr.includes(NEEDLE), false, 'the needle is not echoed')
+  })
+
+  it('wires --require-needles through both commands: exactly one needles line, exit 1', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'prowlet-noneedles-')))
+    try {
+      mkdirSync(join(root, 'scripts'))
+      for (const script of ['package-gate.mjs', 'stage-package.mjs'])
+        cpSync(join(ROOT, 'scripts', script), join(root, 'scripts', script))
+      const env = { PATH: process.env.PATH, LEAK_SCAN_EXTRA: '' }
+      const line =
+        'needles: no private leak needles configured: set LEAK_SCAN_EXTRA or create .leak-needles'
+      const gateRun = await nodeProcesses.run(
+        process.execPath,
+        [join(root, 'scripts', 'package-gate.mjs'), '--require-needles', out],
+        { cwd: root, env, timeoutMs: 60_000 },
+      )
+      assert.deepEqual(gateRun.exit, { code: 1, signal: null })
+      assert.equal(gateRun.stderr, `package-gate: ${line}\n`)
+      const target = join(root, 'out')
+      const stageRun = await nodeProcesses.run(
+        process.execPath,
+        [
+          join(root, 'scripts', 'stage-package.mjs'),
+          '--require-needles',
+          '--out',
+          target,
+          '--dist',
+          dist,
+        ],
+        { cwd: root, env, timeoutMs: 60_000 },
+      )
+      assert.deepEqual(stageRun.exit, { code: 1, signal: null })
+      assert.equal(stageRun.stderr, `stage: ${line}\n`)
+      assert.equal(existsSync(target), false, 'nothing is staged when the check cannot run')
+      const loose = await nodeProcesses.run(
+        process.execPath,
+        [join(root, 'scripts', 'package-gate.mjs'), out],
+        { cwd: root, env, timeoutMs: 60_000 },
+      )
+      assert.deepEqual(loose.exit, { code: 0, signal: null }, 'control: without the flag it runs')
+      assert.match(loose.stderr, /private needles were not checked/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('runs its command line when started through a symlinked path', async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'prowlet-symlink-')))
+    try {
+      const real = join(base, 'real')
+      mkdirSync(join(real, 'scripts'), { recursive: true })
+      for (const script of ['package-gate.mjs', 'stage-package.mjs'])
+        cpSync(join(ROOT, 'scripts', script), join(real, 'scripts', script))
+      symlinkSync(real, join(base, 'link'))
+      const env = { PATH: process.env.PATH, LEAK_SCAN_EXTRA: '' }
+      const line =
+        'needles: no private leak needles configured: set LEAK_SCAN_EXTRA or create .leak-needles'
+      const run = (script: string, args: string[]) =>
+        nodeProcesses.run(process.execPath, [join(base, 'link', 'scripts', script), ...args], {
+          cwd: base,
+          env,
+          timeoutMs: 60_000,
+        })
+      const gateRun = await run('package-gate.mjs', ['--require-needles', out])
+      assert.deepEqual(gateRun.exit, { code: 1, signal: null })
+      assert.equal(gateRun.stderr, `package-gate: ${line}\n`)
+      const stageRun = await run('stage-package.mjs', ['--require-needles', '--dist', dist])
+      assert.deepEqual(stageRun.exit, { code: 1, signal: null })
+      assert.equal(stageRun.stderr, `stage: ${line}\n`)
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it('says the needles were not checked in the marker and the ready line when none are set', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'prowlet-notchecked-')))
+    try {
+      mkdirSync(join(root, 'scripts'))
+      for (const script of ['package-gate.mjs', 'stage-package.mjs'])
+        cpSync(join(ROOT, 'scripts', script), join(root, 'scripts', script))
+      for (const name of ['bin', 'LICENSE', 'NOTICE', 'package.json'])
+        cpSync(join(ROOT, name), join(root, name), { recursive: true })
+      cpSync(SHIPPED_README, join(root, 'README.md'))
+      const target = join(root, 'out')
+      const ran = await nodeProcesses.run(
+        process.execPath,
+        [join(root, 'scripts', 'stage-package.mjs'), '--out', target, '--dist', dist],
+        { cwd: root, env: { PATH: process.env.PATH, LEAK_SCAN_EXTRA: '' }, timeoutMs: 90_000 },
+      )
+      assert.deepEqual(ran.exit, { code: 0, signal: null }, ran.stderr)
+      assert.match(
+        readFileSync(join(target, '.prowlet-stage'), 'utf8'),
+        /private-needles=not-checked\n$/,
+      )
+      assert.match(ran.stdout, /private needles NOT checked/)
+      assert.match(ran.stderr, /private needles were not checked/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('rejects an unknown flag with a usage line in both commands', async () => {
+    const run = (script: string, args: string[]) =>
+      nodeProcesses.run(process.execPath, [join(ROOT, 'scripts', script), ...args], {
+        cwd: ROOT,
+        env: { PATH: process.env.PATH, LEAK_SCAN_EXTRA: NEEDLE },
+        timeoutMs: 30_000,
+      })
+    const gateRun = await run('package-gate.mjs', ['--require-needle', out])
+    assert.deepEqual(gateRun.exit, { code: 2, signal: null })
+    assert.match(gateRun.stderr, /^usage: node scripts\/package-gate\.mjs/)
+    const stageRun = await run('stage-package.mjs', [
+      '--require-needle',
+      '--out',
+      join(scratch, 'typo'),
+    ])
+    assert.deepEqual(stageRun.exit, { code: 2, signal: null })
+    assert.match(stageRun.stderr, /^stage: unknown argument; usage: /)
+    assert.equal(existsSync(join(scratch, 'typo')), false)
+  })
+
+  it('prints no needle when npm pack fails on a malformed package.json', () => {
+    const copy = join(scratch, 'malformed')
+    cpSync(out, copy, { recursive: true })
+    writeFileSync(join(copy, 'package.json'), `{ "version": "1", "name": "${NEEDLE}`)
+    assert.throws(
+      () => gate.packedFiles(copy),
+      (e: Error) => e.message.includes(NEEDLE),
+      'control',
+    )
+    const problems = gate.checkFolder(copy, { ...process.env, LEAK_SCAN_EXTRA: NEEDLE })
+    assert.equal(problems.length, 1)
+    assert.match(problems[0] ?? '', /^pack: npm pack failed; last output: /)
+    assert.equal((problems[0] ?? '').toLowerCase().includes(NEEDLE), false)
+  })
+
+  it('refuses an option with no value with a usage line, not a stack trace', async () => {
+    const ran = await nodeProcesses.run(
+      process.execPath,
+      [join(ROOT, 'scripts', 'stage-package.mjs'), '--out'],
+      { cwd: ROOT, env: { PATH: process.env.PATH }, timeoutMs: 20_000 },
+    )
+    assert.deepEqual(ran.exit, { code: 2, signal: null })
+    assert.match(ran.stderr, /^stage: --out needs a folder; usage:/)
+    assert.equal(ran.stderr.includes('    at '), false)
+  })
+
+  it('will not replace a folder that is not a staging folder', () => {
+    const other = join(scratch, 'precious')
+    mkdirSync(other)
+    writeFileSync(join(other, 'keep.txt'), 'mine')
+    assert.throws(() => stager.stage({ out: other, dist }), /not a staging folder/)
+    assert.equal(existsSync(join(other, 'keep.txt')), true)
+  })
+})
+
+describe('the package manifest in the repository', () => {
+  it('packs the bin scripts and not the bin README, from the repository root as well', async () => {
+    const gate = await load<Gate>('package-gate.mjs')
+    const packed = gate.packedFiles(ROOT)
+    assert.ok(packed.includes('bin/prowlet.mjs') && packed.includes('bin/node-version.mjs'))
+    assert.equal(existsSync(join(ROOT, 'bin', 'README.md')), true, 'control: the README exists')
+    assert.equal(packed.includes('bin/README.md'), false)
+    assert.ok(packed.includes('NOTICE'), 'the NOTICE ships')
+    for (const doc of ['CHANGELOG.md', 'RELEASING.md']) {
+      assert.equal(existsSync(join(ROOT, doc)), true, `control: ${doc} exists at the root`)
+      assert.equal(packed.includes(doc), false, `${doc} stays out of the package`)
+    }
+  })
+
+  it('is private at the root, so only the staged folder can be published', () => {
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      private?: boolean
+      version: string
+      license: string
+      publishConfig: { tag: string }
+      scripts: Record<string, string>
+      bin: Record<string, string>
+      files: string[]
+      author: string
+    }
+    assert.equal(manifest.private, true, 'a root publish must be refused by npm itself')
+    assert.match(manifest.version, /^0\.1\.0-beta\.\d+$/)
+    assert.equal(manifest.license, 'Apache-2.0')
+    assert.equal(manifest.publishConfig.tag, 'beta')
+    assert.match(manifest.scripts.prepublishOnly ?? '', /^pnpm check && /)
+    assert.match(manifest.scripts.stage ?? '', /stage-package\.mjs --require-needles$/)
+    assert.deepEqual(manifest.bin, { prowlet: 'bin/prowlet.mjs' })
+    assert.deepEqual(manifest.files, ['bin/*.mjs', 'dist', 'NOTICE'])
+    assert.equal(manifest.author, OWNER)
+  })
+})

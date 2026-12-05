@@ -1,0 +1,64 @@
+{
+  "name": "prowlet",
+  "private": true,
+  "version": "0.1.0-beta.2",
+  "description": "Reviews the pull requests that ask for you with your own Claude and leaves a private draft for you to edit and send.",
+  "keywords": [
+    "github",
+    "pull-request",
+    "code-review",
+    "review",
+    "claude",
+    "claude-code",
+    "cli",
+    "macos"
+  ],
+  "license": "Apache-2.0",
+  "author": "Sharvil Kadam",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sharvilk/prowlet.git"
+  },
+  "homepage": "https://github.com/sharvilk/prowlet#readme",
+  "bugs": {
+    "url": "https://github.com/sharvilk/prowlet/issues"
+  },
+  "bin": {
+    "prowlet": "bin/prowlet.mjs"
+  },
+  "files": [
+    "bin/*.mjs",
+    "dist",
+    "NOTICE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "beta"
+  },
+  "packageManager": "pnpm@9.15.0",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "rm -rf .test-dist && tsc -p tsconfig.test.json && node --test --test-concurrency=4 \".test-dist/tests/**/*.test.js\"",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node scripts/smoke.mjs",
+    "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build",
+    "stage": "pnpm check && node scripts/stage-package.mjs --require-needles",
+    "prepublishOnly": "pnpm check && node scripts/stage-package.mjs --refuse-root"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.5",
+    "eslint": "10.15.0",
+    "micromark": "4.0.2",
+    "micromark-extension-gfm": "3.0.0",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.73.0"
+  }
+}

@@ -1,0 +1,7 @@
+# The structured forms only (no blank issues). A security report never belongs in a public issue: it goes to
+# GitHub's private vulnerability reporting.
+blank_issues_enabled: false
+contact_links:
+  - name: Security report (private)
+    url: https://github.com/sharvilk/prowlet/security/advisories/new
+    about: Report a vulnerability privately. Never open a public issue for it.

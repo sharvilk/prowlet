@@ -1,0 +1,41 @@
+name: Bug report
+description: Something does not work as the README says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. PRowlet is a quiet beta: reports are read, but no support or response time is promised.
+        **Security issue? Do not file it here.** Use private vulnerability reporting (see SECURITY.md).
+        Do not paste a token, a private repository's code or the contents of `~/.prowlet/config.toml`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What went wrong, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran, in order. The output of `prowlet doctor` helps.
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `prowlet --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: The macOS version, the Node version, and the `claude` and `gh` versions.
+    validations:
+      required: false

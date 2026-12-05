@@ -1,0 +1,15 @@
+diff --git a/logo.png b/logo.png
+new file mode 120000
+index 0000000..9b40195
+--- /dev/null
++++ b/logo.png
+@@ -0,0 +1 @@
++../../etc/passwd
+\ No newline at end of file
+diff --git a/src/a.ts b/src/a.ts
+index 4171549..a853d87 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1 +1 @@
+-export const a = 1
++export const a = 2

@@ -1,0 +1,568 @@
+// Which changed files always need the owner's own eyes, which are ordinary enough to approve, and when a
+// lockfile change is only hashes.
+//
+// These functions are pure and fail toward "needs him": a path nobody recognised is not sensitive,
+// but a lockfile whose lines nobody recognised is not hashes-only.
+
+import { foldName } from './sanitize.js'
+import type { ChangedFile, SensitiveKind } from './publication-types.js'
+
+/** Backslashes to slashes, leading `./` and `/` removed, and the name folded the way the sanitizer folds names. */
+const norm = (path: string): string =>
+  foldName(path.replaceAll('\\', '/').replace(/^(?:\.?\/)+/, ''))
+const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+
+const LOCKFILES = new Set([
+  'pnpm-lock.yaml',
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'cargo.lock',
+  'go.sum',
+  'poetry.lock',
+  'gemfile.lock',
+  'composer.lock',
+  'pipfile.lock',
+  'uv.lock',
+  'bun.lock',
+  'bun.lockb',
+  'pubspec.lock',
+  'packages.lock.json',
+  'podfile.lock',
+  'flake.lock',
+  'deno.lock',
+  'mix.lock',
+  'package.resolved',
+  'gradle.lockfile',
+  'pdm.lock',
+  'paket.lock',
+  'conan.lock',
+  'gopkg.lock',
+  'packages.config',
+  'go.work.sum',
+])
+
+/** Any other file named like a lock: `*.lock`, `*.lockfile`, `*-lock.json`, `*-lock.yaml`, `*-lock.yml`. */
+const LOCK_NAME = /(\.lock|\.lockfile|-lock\.json|-lock\.ya?ml)$/
+
+const MANIFESTS = new Set([
+  'package.json',
+  'pnpm-workspace.yaml',
+  '.npmrc',
+  '.yarnrc',
+  '.yarnrc.yml',
+  'requirements.txt',
+  'pyproject.toml',
+  'pipfile',
+  'setup.py',
+  'setup.cfg',
+  'cargo.toml',
+  'go.mod',
+  'go.work',
+  'gemfile',
+  'pom.xml',
+  'build.gradle',
+  'build.gradle.kts',
+  'settings.gradle',
+  'settings.gradle.kts',
+  'composer.json',
+  'podfile',
+  'package.swift',
+  'conanfile.py',
+  'conanfile.txt',
+  'gems.rb',
+  'gems.locked',
+  'mix.exs',
+  'pubspec.yaml',
+  'deno.json',
+  'deno.jsonc',
+  'directory.packages.props',
+  '.pnpmfile.cjs',
+  'bunfig.toml',
+  '.bunfig.toml',
+  'build.sbt',
+  'requirements.in',
+  'constraints.txt',
+  'environment.yml',
+  '.pnp.cjs',
+  '.pnp.loader.mjs',
+  'nuget.config',
+])
+
+const CI_FILES = new Set([
+  '.gitlab-ci.yml',
+  '.travis.yml',
+  'jenkinsfile',
+  'azure-pipelines.yml',
+  'appveyor.yml',
+  'bitbucket-pipelines.yml',
+  'cloudbuild.yaml',
+  'cloudbuild.yml',
+  'buildspec.yml',
+  'codecov.yml',
+  '.drone.yml',
+  'lefthook.yml',
+  'lefthook.yaml',
+  '.pre-commit-config.yaml',
+])
+
+const SETTINGS_FILES = new Set([
+  'codeowners',
+  'dependabot.yml',
+  'dependabot.yaml',
+  'renovate.json',
+  'renovate.json5',
+  '.renovaterc',
+  '.renovaterc.json',
+  '.renovaterc.json5',
+  '.gitmodules',
+  '.gitattributes',
+  '.mergify.yml',
+  '.kodiak.toml',
+])
+
+const INSTRUCTION_FILES = new Set([
+  'review.md',
+  'agents.md',
+  'agents.override.md',
+  'claude.md',
+  'claude.local.md',
+  'gemini.md',
+  'skill.md',
+  'agent.md',
+  'qwen.md',
+  'warp.md',
+  'crush.md',
+  '.cursorrules',
+  '.windsurfrules',
+  '.clinerules',
+  '.mcp.json',
+])
+
+const INFRA_NAMES = new Set([
+  'dockerfile',
+  'docker-compose.yml',
+  'docker-compose.yaml',
+  'compose.yml',
+  'compose.yaml',
+  'serverless.yml',
+  'serverless.yaml',
+  'serverless.ts',
+  'serverless.js',
+  'chart.yaml',
+  'pulumi.yaml',
+  'cdk.json',
+  'template.yaml',
+  'samconfig.toml',
+])
+
+/** A directory (or the file itself) named exactly, or anything under it. */
+const under = (p: string, dir: string): boolean => p === dir || p.startsWith(`${dir}/`)
+
+function kindOfPath(raw: string, chartRoots: string[]): SensitiveKind | null {
+  const p = norm(raw)
+  const name = baseName(p)
+  if (
+    under(p, '.github/workflows') ||
+    under(p, '.github/actions') ||
+    under(p, '.circleci') ||
+    name === 'action.yml' ||
+    name === 'action.yaml' ||
+    /(^|\/)\.husky(\/|$)/.test(p) ||
+    p.startsWith('.buildkite/') ||
+    p.startsWith('.woodpecker/') ||
+    p.startsWith('.gitlab/ci/') ||
+    CI_FILES.has(name) ||
+    name.startsWith('.gitlab-ci.') ||
+    /^jenkinsfile(\..*)?$/.test(name)
+  ) {
+    return 'ci-workflow'
+  }
+  if (
+    LOCKFILES.has(name) ||
+    LOCK_NAME.test(name) ||
+    /(^|\/)gradle\/verification-metadata\.xml$/.test(p)
+  ) {
+    return 'lockfile'
+  }
+  if (
+    MANIFESTS.has(name) ||
+    /^package@swift-[^/]*\.swift$/.test(name) ||
+    (/(^|\/)project\/[^/]+\.scala$/.test(p) && !p.split('/').includes('src')) ||
+    /(^|\/)\.yarn\/(releases|plugins|cache|sdks)(\/|$)/.test(p) ||
+    /(^|\/)gradle\/wrapper\//.test(p) ||
+    /(^|\/)\.mvn\//.test(p) ||
+    /^(gradlew|mvnw)(\.bat|\.cmd)?$/.test(name) ||
+    /(^|\/)\.cargo\/config(\.toml)?$/.test(p) ||
+    /^requirements[-_.\w]*\.txt$/.test(name) ||
+    /(^|\/)gradle\/[^/]+\.versions\.toml$/.test(p) ||
+    /(^|\/)requirements\/[^/]+\.(txt|in)$/.test(p) ||
+    /\.(csproj|fsproj|vbproj|gemspec)$/.test(name)
+  ) {
+    return 'dependency-manifest'
+  }
+  if (
+    SETTINGS_FILES.has(name) ||
+    p.startsWith('.github/rulesets/') ||
+    p.startsWith('.github/branch-protection') ||
+    p === '.github/settings.yml' ||
+    p === '.github/settings.yaml' ||
+    p === '.github/mergify.yml' ||
+    p.startsWith('.mergify/')
+  ) {
+    return 'repository-settings'
+  }
+  if (
+    INSTRUCTION_FILES.has(name) ||
+    /(^|\/)\.(claude|cursor|clinerules|windsurf|gemini)(\/|$)/.test(p) ||
+    /^\.github\/(instructions|prompts|agents|chatmodes)\//.test(p) ||
+    p === '.vscode/mcp.json' ||
+    p === '.github/copilot-instructions.md'
+  ) {
+    return 'review-instructions'
+  }
+  if (
+    /(^|\/)(migrations?|alembic|flyway|liquibase)(\/|$)/.test(p) ||
+    /(^|\/)db\/migrate(\/|$)/.test(p) ||
+    /(^|\/)sql\/(ddl|dml|dcl|migrations?)(\/|$)/.test(p) ||
+    /(^|\/)prisma\/migrations(\/|$)/.test(p)
+  ) {
+    return 'migration'
+  }
+  if (
+    /^\.env($|\.)/.test(name) ||
+    /\.(pem|key|p12|pfx|jks|keystore|kdbx|gpg|asc)$/.test(name) ||
+    /^(id_rsa|id_dsa|id_ecdsa|id_ed25519)(\.pub)?$/.test(name) ||
+    /^(secrets?|credentials?)(\.|$)/.test(name) ||
+    /(^|[._-])(secrets?|credentials?)([._-][\w-]*)?\.(json|ya?ml|toml|env|ini|txt|properties)$/.test(
+      name,
+    ) ||
+    /(^|\/)(secrets?|\.secrets?|\.aws|\.ssh)\//.test(p) ||
+    name === '.netrc' ||
+    name === '.pgpass' ||
+    name === '.htpasswd' ||
+    /-secrets\.ya?ml$/.test(name) ||
+    name.endsWith('.sops.yaml') ||
+    name.endsWith('.sops.json')
+  ) {
+    return 'secrets'
+  }
+  if (
+    INFRA_NAMES.has(name) ||
+    /\.(tf|tfvars|tf\.json|hcl|bicep|nomad)$/.test(name) ||
+    /^dockerfile\./.test(name) ||
+    /\.dockerfile$/.test(name) ||
+    /(^|\/)(terraform|infrastructure|k8s|kubernetes|ansible|cloudformation|pulumi|\.terraform)\//.test(
+      p,
+    ) ||
+    /^(infra|helm|charts)\//.test(p) ||
+    chartRoots.some((root) => p.startsWith(root))
+  ) {
+    return 'infrastructure'
+  }
+  return null
+}
+
+/** The folders (lower case, with a trailing slash) that hold a changed `Chart.yaml`: everything under one is infrastructure. */
+export function chartRootsOf(files: ChangedFile[]): string[] {
+  const roots: string[] = []
+  for (const f of files) {
+    for (const raw of [f.path, f.oldPath]) {
+      if (typeof raw !== 'string') continue
+      const p = norm(raw)
+      const slash = p.lastIndexOf('/')
+      if (p.slice(slash + 1) === 'chart.yaml' && slash > 0) roots.push(p.slice(0, slash + 1))
+    }
+  }
+  return roots
+}
+
+/**
+ * The kind of file this change touches that always goes to the owner, or null. A rename counts when
+ * either side is sensitive. A lockfile counts unless the change is only hashes (see `isHashesOnly`).
+ */
+export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): SensitiveKind | null {
+  const now = kindOfPath(file.path, chartRoots)
+  const before = file.oldPath === null ? null : kindOfPath(file.oldPath, chartRoots)
+  if (now === 'lockfile' || before === 'lockfile') {
+    if (
+      file.oldPath === null &&
+      file.changedLines !== null &&
+      isHashesOnly(file.path, file.changedLines)
+    ) {
+      return null
+    }
+    return 'lockfile'
+  }
+  return now ?? before
+}
+
+/** The first sensitive kind among the changed files, or null. */
+export function firstSensitiveKind(files: ChangedFile[]): SensitiveKind | null {
+  const chartRoots = chartRootsOf(files)
+  for (const file of files) {
+    const kind = sensitiveKind(file, chartRoots)
+    if (kind !== null) return kind
+  }
+  return null
+}
+
+/** Source and markup written as code. A file whose extension is not here, or in `DOCS_EXTENSIONS`, is not ordinary. */
+export const SOURCE_EXTENSIONS: ReadonlySet<string> = new Set([
+  'ts',
+  'tsx',
+  'mts',
+  'cts',
+  'js',
+  'jsx',
+  'mjs',
+  'cjs',
+  'py',
+  'pyi',
+  'go',
+  'rs',
+  'java',
+  'kt',
+  'swift',
+  'rb',
+  'php',
+  'c',
+  'h',
+  'cc',
+  'cpp',
+  'hpp',
+  'cs',
+  'scala',
+  'dart',
+  'ex',
+  'exs',
+  'vue',
+  'svelte',
+  'css',
+  'scss',
+])
+
+/** Documentation text. MDX is left out because it imports and runs JavaScript when the docs are built. */
+export const DOCS_EXTENSIONS: ReadonlySet<string> = new Set(['md', 'rst', 'adoc'])
+
+/** The only `.txt` files that are documentation; other `.txt` files are pins (`dev-requirements.txt`) or build input. */
+export const DOCS_TEXT_NAMES: ReadonlySet<string> = new Set([
+  'readme.txt',
+  'changelog.txt',
+  'changes.txt',
+  'history.txt',
+])
+
+/** Files with an ordinary extension that run at build, test or install time, wherever they sit. */
+export const BUILD_TOOL_NAMES: ReadonlySet<string> = new Set([
+  'build.rs',
+  'setup.py',
+  'noxfile.py',
+  'conftest.py',
+  'conf.py',
+  'hatch_build.py',
+  'sitecustomize.py',
+  'usercustomize.py',
+  'codegen.ts',
+  'codegen.js',
+  'codegen.mjs',
+  'codegen.cjs',
+  'pdm_build.py',
+  'ember-cli-build.js',
+  'magefile.go',
+  'rector.php',
+  'ecs.php',
+  'deploy.php',
+  'build.dart',
+  'cucumber.js',
+  'cucumber.mjs',
+  'cucumber.cjs',
+  'knip.ts',
+  'knip.js',
+  'knip.mjs',
+  'knip.cjs',
+  'tuist.swift',
+  'project.swift',
+  'workspace.swift',
+  'toxfile.py',
+  'dodo.py',
+  'pavement.py',
+  'testem.js',
+  'robofile.php',
+  'knexfile.js',
+  'knexfile.ts',
+  'ormconfig.ts',
+  'ormconfig.js',
+  'jakefile.js',
+  'envoy.blade.php',
+  'pelicanconf.py',
+  'publishconf.py',
+  'castor.php',
+  'phinx.php',
+  'scoper.inc.php',
+])
+
+/** Build and install scripts that count only at the repository root; deeper they are usually application code. */
+export const ROOT_ONLY_BUILD_NAMES: ReadonlySet<string> = new Set([
+  'build.js',
+  'build.mjs',
+  'build.cjs',
+  'build.mts',
+  'build.cts',
+  'build.ts',
+  'esbuild.js',
+  'esbuild.mjs',
+  'esbuild.cjs',
+  'esbuild.ts',
+  'esbuild.mts',
+  'esbuild.cts',
+  'build.py',
+  'tasks.py',
+  'fabfile.py',
+  'postinstall.js',
+  'postinstall.mjs',
+  'postinstall.cjs',
+  'preinstall.js',
+  'preinstall.mjs',
+  'preinstall.cjs',
+  'install.js',
+  'prepare.js',
+])
+
+/**
+ * Name shapes of tool configuration and build hooks: `*.config.<ext>`, `*.conf.<ext>`, `gatsby-*`,
+ * `dangerfile*`, the `gulpfile`, `gruntfile` and `webpackfile` families, and the bundler and test
+ * runner families (`vite`, `vitest`, `jest`, `webpack`, `rollup`, `karma`, `babel`, `eslint` followed by
+ * a dot, a hyphen or the end).
+ */
+const BUILD_TOOL_PATTERN =
+  /\.conf(?:ig)?\.[^.]+$|^gatsby-|^dangerfile|^(?:gulpfile|gruntfile|webpackfile)|^(?:vite|vitest|jest|webpack|rollup|karma|babel|eslint)(?:[.-]|$)/
+
+/** A type declaration never runs, so it is never a build file. */
+const DECLARATION = /\.d\.(?:ts|mts|cts)$/
+
+const INCLUDED_BUILD_FOLDER = /build|conventions|plugins/
+
+/** Kotlin or Groovy sources of a Gradle included build: `src/main/kotlin` or `src/main/groovy` under a top-level folder, or the folder holding `src`, named like build, conventions or plugins. */
+function inGradleIncludedBuild(segments: string[]): boolean {
+  const at = segments.findIndex(
+    (s, i) =>
+      s === 'src' &&
+      segments[i + 1] === 'main' &&
+      ['kotlin', 'groovy'].includes(segments[i + 2] ?? ''),
+  )
+  if (at < 1) return false
+  return (
+    INCLUDED_BUILD_FOLDER.test(segments[0] ?? '') ||
+    INCLUDED_BUILD_FOLDER.test(segments[at - 1] ?? '')
+  )
+}
+
+function ordinaryPath(raw: string): boolean {
+  const p = norm(raw)
+  const segments = p.split('/')
+  if (
+    segments.some(
+      (s) =>
+        s.startsWith('.') ||
+        s === 'buildsrc' ||
+        s === 'build-logic' ||
+        s === 'magefiles' ||
+        s === 'tuist' ||
+        s === 'convention-plugins',
+    )
+  ) {
+    return false
+  }
+  if (/(^|\/)cypress\/plugins\//.test(p)) return false
+  if (/(^|\/)gradle\/plugins(\/|$)/.test(p)) return false
+  if (/(^|\/)spec\/support\/jasmine\.[^/]+$/.test(p)) return false
+  if (inGradleIncludedBuild(segments)) return false
+  if (/(^|\/)hook\/link\.dart$/.test(p)) return false
+  if (/(^|\/)config\/deploy(\.rb$|\/)/.test(p)) return false
+  const name = baseName(p)
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return false
+  const ext = name.slice(dot + 1)
+  const folders = segments.slice(0, -1)
+  if (ext === 'swift' && folders.includes('plugins')) return false
+  if (ext === 'rb' && folders.includes('_plugins')) return false
+  const listed = SOURCE_EXTENSIONS.has(ext) || DOCS_EXTENSIONS.has(ext) || DOCS_TEXT_NAMES.has(name)
+  if (!listed) return false
+  if (DECLARATION.test(name)) return true
+  if (BUILD_TOOL_NAMES.has(name) || BUILD_TOOL_PATTERN.test(name)) return false
+  return !(segments.length === 1 && ROOT_ONLY_BUILD_NAMES.has(name))
+}
+
+/** True when the file is an ordinary source, test or documentation file; a rename needs both sides ordinary. */
+export function isOrdinaryFile(file: ChangedFile): boolean {
+  return ordinaryPath(file.path) && (file.oldPath === null || ordinaryPath(file.oldPath))
+}
+
+/** The first changed file that is not ordinary, or null when every one is. */
+export function firstNotOrdinary(files: ChangedFile[]): ChangedFile | null {
+  return files.find((f) => !isOrdinaryFile(f)) ?? null
+}
+
+const B64 = '[A-Za-z0-9+/]+={0,2}'
+const SRI = `sha(?:1|256|384|512)-${B64}`
+
+type Format = {
+  /** Reads one changed line's content (without the leading + or -); the key pairs a removed line with an added one. */
+  hash: (content: string) => { key: string } | null
+}
+
+/** A removed hash line pairs with an added one of the same algorithm, so a sha512 turned into a sha1 is not a refresh. */
+const ONLY_HASH = (re: RegExp): Format => ({
+  hash: (c) => (re.test(c) ? { key: /\bsha(?:1|256|384|512)-/.exec(c)?.[0] ?? '' } : null),
+})
+
+const FORMATS: Record<string, Format> = {
+  'pnpm-lock.yaml': ONLY_HASH(
+    new RegExp(`^\\s*(?:integrity: ${SRI}|resolution: \\{integrity: ${SRI}\\})\\s*$`),
+  ),
+  'package-lock.json': ONLY_HASH(new RegExp(`^\\s*"integrity": "${SRI}",?\\s*$`)),
+  'yarn.lock': ONLY_HASH(
+    new RegExp(`^\\s*(?:integrity ${SRI}|checksum: (?:\\d+c\\d+/)?[0-9a-f]{64,128})\\s*$`),
+  ),
+  'cargo.lock': ONLY_HASH(/^checksum = "[0-9a-f]{64}"\s*$/),
+  'go.sum': {
+    hash: (c) => {
+      const m = new RegExp(`^(\\S+) (v\\S+?)(/go\\.mod)? h1:${B64}\\s*$`).exec(c)
+      return m === null ? null : { key: `${m[1]} ${m[2]}${m[3] ?? ''}` }
+    },
+  },
+  'poetry.lock': {
+    hash: (c) => {
+      const file = /^\s*\{file = "([^"\n]+)", hash = "sha256:[0-9a-f]{64}"\},?\s*$/.exec(c)
+      if (file !== null) return { key: `file ${file[1]}` }
+      if (/^content-hash = "[0-9a-f]{64}"\s*$/.test(c)) return { key: 'content-hash' }
+      return null
+    },
+  },
+}
+
+/**
+ * True only when every changed line of the lockfile replaces an integrity, checksum or hash value and
+ * nothing else: a removed hash line has a matching added one (same package, version or file where the
+ * format names one), and no version, URL, key or new entry changed. An unrecognised file name, an
+ * unrecognised line, a bare added or removed line and an empty change are all false.
+ */
+export function isHashesOnly(path: string, changedLines: string[]): boolean {
+  const key = baseName(norm(path))
+  const format = Object.hasOwn(FORMATS, key) ? FORMATS[key] : undefined
+  if (format === undefined || changedLines.length === 0) return false
+  const removed: string[] = []
+  const added: string[] = []
+  for (const line of changedLines) {
+    const sign = line[0]
+    if (sign !== '+' && sign !== '-') return false
+    const read = format.hash(line.slice(1))
+    if (read === null) return false
+    ;(sign === '-' ? removed : added).push(read.key)
+  }
+  if (removed.length !== added.length) return false
+  removed.sort()
+  added.sort()
+  return removed.every((key, i) => key === added[i])
+}

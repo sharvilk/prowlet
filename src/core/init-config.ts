@@ -1,0 +1,135 @@
+// The text of `config.toml` as `init` writes and edits it.
+//
+//   a new file   newConfigText ─► [watch] [schedule] [notify] [repos."o/n"]… (comments none)
+//   an old file  describeChanges ─► what would change, in words (never the webhook address)
+//                applyEdits ─► the same text with only those lines changed: comments, [skip],
+//                              [schedule] and every other table stay byte for byte
+//
+// An edit is checked by reading the result back with the strict reader; one that would not read
+// is refused and the file stays as it was.
+
+import { resolveConfig } from './config.js'
+import type { ProwletConfig } from './config.js'
+import { PATTERN } from './watch-scope.js'
+
+/** `a/b, c/*` as lower-case patterns in order, without repeats; null when anything is malformed or nothing is listed. */
+export function parseRepoList(text: string): string[] | null {
+  const entries = text
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry !== '')
+  if (entries.length === 0 || !entries.every((entry) => PATTERN.test(entry))) return null
+  if (entries.some((entry) => /\/\.\.?$/.test(entry))) return null
+  return [...new Set(entries)]
+}
+
+const quote = (text: string): string => JSON.stringify(text)
+
+export function newConfigText(input: {
+  repos: readonly string[]
+  webhook: string
+  macos: boolean
+}): string {
+  return [
+    '# PRowlet settings, written by `prowlet init`. A key that is not here has its default.',
+    '[watch]',
+    'allow = "list"',
+    '',
+    '[schedule]',
+    'wait_for_interactive = false',
+    '',
+    '[notify]',
+    `macos = ${input.macos}`,
+    `webhook = ${quote(input.webhook)}`,
+    ...input.repos.flatMap((repo) => ['', `[repos.${quote(repo)}]`]),
+    '',
+  ].join('\n')
+}
+
+export type Wanted = { repos?: readonly string[] | undefined; webhook?: string | undefined }
+
+const same = (a: readonly string[], b: readonly string[]): boolean => {
+  const left = [...a].sort()
+  const right = [...b].sort()
+  return left.length === right.length && left.every((value, i) => value === right[i])
+}
+
+/** One sentence per difference between the file and what was asked for; empty when none. */
+export function describeChanges(current: ProwletConfig, wanted: Wanted): string[] {
+  const lines: string[] = []
+  const have = current.watch.repos.map((r) => r.pattern)
+  if (wanted.repos !== undefined && (current.watch.allow === 'all' || !same(have, wanted.repos))) {
+    const before =
+      current.watch.allow === 'all'
+        ? 'every repository'
+        : have.length === 0
+          ? 'none'
+          : have.join(', ')
+    lines.push(`allow-list: ${before} -> ${wanted.repos.join(', ')}`)
+  }
+  if (wanted.webhook !== undefined && wanted.webhook !== current.notify.webhook) {
+    const before = current.notify.webhook === '' ? 'none' : 'set'
+    const after = wanted.webhook === '' ? 'none' : current.notify.webhook === '' ? 'set' : 'changed'
+    lines.push(`webhook: ${before} -> ${after}`)
+  }
+  return lines
+}
+
+type Block = { header: string | null; lines: string[] }
+
+const HEADER = /^\s*\[\s*([^[\]]+?)\s*\]\s*(#.*)?$/
+const REPO_HEADER = /^repos\s*\.\s*"([^"]+)"$/
+
+function blocksOf(text: string): Block[] {
+  const blocks: Block[] = [{ header: null, lines: [] }]
+  for (const line of text.split('\n')) {
+    const m = HEADER.exec(line)
+    if (m === null) blocks[blocks.length - 1]?.lines.push(line)
+    else blocks.push({ header: m[1] as string, lines: [line] })
+  }
+  return blocks
+}
+
+function setKey(blocks: Block[], table: string, key: string, value: string): void {
+  const block = blocks.find((b) => b.header === table)
+  const line = `${key} = ${value}`
+  if (block === undefined) {
+    blocks.push({ header: table, lines: [`[${table}]`, line, ''] })
+    return
+  }
+  const own = new RegExp(`^\\s*${key}\\s*=`)
+  const at = block.lines.findIndex((l, i) => i > 0 && own.test(l))
+  if (at >= 0) {
+    const comment = new RegExp(
+      `^\\s*${key}\\s*=\\s*(?:"(?:[^"\\\\]|\\\\.)*"|'[^']*')(\\s*#.*)$`,
+    ).exec(block.lines[at] as string)?.[1]
+    block.lines[at] = `${line}${comment ?? ''}`
+  } else block.lines.splice(1, 0, line)
+}
+
+/**
+ * The file's text with the allow-list and the webhook set as asked, or null when the result would
+ * not read back as a valid configuration. Repository tables that stay keep their own settings.
+ */
+export function applyEdits(text: string, wanted: Wanted, timeZone: string): string | null {
+  const blocks = blocksOf(text)
+  if (wanted.repos !== undefined) {
+    const keep = new Set(wanted.repos)
+    const present = new Set<string>()
+    for (let i = blocks.length - 1; i >= 1; i--) {
+      const m = REPO_HEADER.exec((blocks[i] as Block).header ?? '')
+      if (m === null) continue
+      const pattern = (m[1] as string).toLowerCase()
+      if (keep.has(pattern)) present.add(pattern)
+      else blocks.splice(i, 1)
+    }
+    setKey(blocks, 'watch', 'allow', quote('list'))
+    for (const repo of wanted.repos) {
+      if (present.has(repo)) continue
+      blocks.push({ header: `repos.${quote(repo)}`, lines: [`[repos.${quote(repo)}]`, ''] })
+    }
+  }
+  if (wanted.webhook !== undefined) setKey(blocks, 'notify', 'webhook', quote(wanted.webhook))
+  const edited = blocks.flatMap((b) => b.lines).join('\n')
+  return resolveConfig(edited, timeZone).ok ? edited : null
+}

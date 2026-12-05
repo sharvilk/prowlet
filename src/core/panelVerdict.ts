@@ -1,0 +1,99 @@
+// The verdict the publication policy reads, built from the review panel's result. Pure: it reads the
+// panel's counted facts and its own gate and invents nothing.
+//
+//   PanelResult ──► gate        the chair's gate, as it is
+//                   reasons     the panel's reasons without `surviving_finding` (that one is what makes
+//                               a REVISE and is counted in `blocking`); `forbidden_tool_attempt` is added
+//                               when a tool call was refused, so the policy steers the pull request to
+//                               its owner and writes no draft
+//                   lensesRan   the lenses that ran, in order
+//                   notOpened   deleted and exempt media files, plus every required file no Read opened
+//                               in full
+//                   riskFiles   the changed files on the risk list
+//                   blocking / dropped / nits   the verified findings, as cleaned findings
+//                   redactions  secrets and home paths the cleaning removed from the model's text
+//                   tooBig      false: a diff too big for a review ends before the panel runs
+//
+// A result that contradicts itself (a PASS with an unread file, a blocking nit) is not trusted and
+// gives no verdict. So does a finding whose text would change under the cleaning again. The findings
+// leave as plain `CleanedFinding`s: the lens, the examiner and the verifier's remarks stay behind.
+
+import { asCleanedFinding } from './publisher.js'
+import type { CleanedFinding, PublishFindings } from './publisher.js'
+import type { Finding } from './findings.js'
+import { inconsistencies } from './panelResult.js'
+import type { PanelFinding, PanelResult } from './panelResult.js'
+import type { ReviewVerdict } from './publication-types.js'
+
+export type PanelVerdict =
+  { ok: true; verdict: ReviewVerdict; findings: PublishFindings } | { ok: false }
+
+const FORBIDDEN_TOOL_REASON = 'forbidden_tool_attempt'
+
+/** The panel's own bookkeeping on a finding; none of it is shown. */
+const PANEL_ONLY = [
+  'lens',
+  'group',
+  'lensSeverity',
+  'examiner',
+  'verdict',
+  'verifierReason',
+  'split',
+] as const
+
+function plain(finding: PanelFinding): Finding {
+  const copy: Record<string, unknown> = { ...finding }
+  for (const key of PANEL_ONLY) delete copy[key]
+  return copy as unknown as Finding
+}
+
+function cleaned(list: readonly PanelFinding[]): CleanedFinding[] | null {
+  const out: CleanedFinding[] = []
+  for (const finding of list) {
+    const clean = asCleanedFinding(plain(finding))
+    if (clean === null) return null
+    out.push(clean)
+  }
+  return out
+}
+
+/** The files the review did not open in full, each once: the exempt ones, then the required ones no Read covered. */
+function notOpenedOf(panel: PanelResult): string[] {
+  const { coverage } = panel
+  const paths = [
+    ...coverage.notOpened.map((file) => file.path),
+    ...coverage.filesNotRead,
+    ...coverage.filesPartial,
+  ]
+  return [...new Set(paths)]
+}
+
+export function panelVerdict(panel: PanelResult): PanelVerdict {
+  if (inconsistencies(panel).length > 0) return { ok: false }
+  const blocking = cleaned(panel.blocking)
+  const dropped = cleaned(panel.dropped)
+  const nits = cleaned(panel.nits)
+  if (blocking === null || dropped === null || nits === null) return { ok: false }
+  const reasons: string[] = panel.reasons.filter((reason) => reason !== 'surviving_finding')
+  if (panel.forbiddenRefused > 0 && !reasons.includes(FORBIDDEN_TOOL_REASON)) {
+    reasons.push(FORBIDDEN_TOOL_REASON)
+  }
+  const { secrets, homePaths } = panel.signals
+  return {
+    ok: true,
+    findings: { blocking, dropped, nits },
+    verdict: {
+      gate: panel.gate,
+      reasons,
+      reviewedHead: panel.head,
+      blocking: blocking.length,
+      dropped: dropped.length,
+      nits: nits.length,
+      notOpened: notOpenedOf(panel),
+      riskFiles: panel.riskFiles.map((file) => file.path),
+      lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
+      redactions: secrets + homePaths,
+      tooBig: false,
+    },
+  }
+}

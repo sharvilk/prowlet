@@ -1,0 +1,584 @@
+// The part of a turn that `run --once` and `start` share: put interrupted reviews back at boot, and
+// claim one job and review it, recording how it ended.
+//
+//   claimReviewJob ─► recordStart ─► the panel(job) ─► summarizeReview
+//        │                                     ├─ ok ───────► job `done` with its findings count
+//        │                                     ├─ usage limit ► the queue pauses, job back, count taken back
+//        │                                     │                  (the limit coming back five times in a row, the sixth limit, pauses PRowlet itself)
+//        │                                     ├─ throttle ──► job back, no attempt, reviews held 2, 4, 8 minutes
+//        │                                     ├─ aborted ───► job back, no attempt, count taken back
+//        │                                     ├─ moved ─────► job back, no attempt, count taken back
+//        │                                     ├─ too big ───► job `failed` at once, `needs_you` raised, breaker untouched
+//        │                                     ├─ trips the breaker ► job back, reviews held; an attempt from its third give-back if it cost the seat
+//        │                                     └─ other ────► attempt counted; `failed` after three
+//        ▼
+//   one fixed summary line and an exit code (0 for a clean review, 1 for a failure)
+//
+// After an ok review, `publishStep` (publishStep.ts) decides what it is worth on GitHub and, in a live
+// run, writes at most one private draft; the job is then closed by `finishReviewed` below, the only
+// caller of `store.finish`. With `dry` the review is made, the decision is made and recorded
+// (the job is `done`, the history and `status` say it was a dry run, the notification row is marked
+// dry) and nothing is written: no writer is built. A job that finished `done` in a dry run is never
+// published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
+
+import type { CommandContext } from './commands.js'
+import { errorCodeOf } from './engineTypes.js'
+import { GithubError, TokenUnavailableError } from './github-errors.js'
+import { engineReason, failureSentence, shortSha, watchFailureSentence } from './history.js'
+import {
+  conditionNotification,
+  failedNotification,
+  outsideReadNotification,
+  reviewMdHitNotification,
+  tooBigNotification,
+  unreadableTreeNotification,
+} from './notifications.js'
+import type { NotifiedJob } from './notifications.js'
+import { publishStep, stepEvents } from './publishStep.js'
+import type { PublishStepInput, PublishStepResult } from './publishStep.js'
+import { summarizeReview } from './reviewRecord.js'
+import type { SchedulingCondition } from './scheduling.js'
+import type { Scheduling } from './scheduling.js'
+import { MAX_CLAIM_ATTEMPTS, claimReviewJob, failedItsJob } from './watcher.js'
+import type { WatchDeps } from './watcher.js'
+import type { StopSignal } from './ports.js'
+import { MAX_EVENTS } from './watch-types.js'
+import type { FailureKind, HistoryEvent } from './watch-types.js'
+import { formatLocal, localDay } from './zonedTime.js'
+import {
+  EXIT_FAILED,
+  EXIT_OK,
+  EXIT_SIGHUP,
+  EXIT_SIGINT,
+  EXIT_SIGTERM,
+  lockFailureSentence,
+  withState,
+} from './command-common.js'
+import type { State } from './command-common.js'
+
+/** `start` exits with this when another PRowlet holds the lock: a service manager reads it as a failure and tries again. */
+export const EXIT_BUSY = 75
+
+/** Returned by a turn when a stop request ended it; the command turns it into 130, 143 or 129. */
+export const STOPPED = -1
+
+export const stopCode = (signal: StopSignal): number =>
+  signal === 'SIGINT' ? EXIT_SIGINT : signal === 'SIGHUP' ? EXIT_SIGHUP : EXIT_SIGTERM
+
+export const DRY_NOTE = 'dry run: nothing posted'
+
+export function logEvent({ store, context }: State, event: HistoryEvent): void {
+  store.addEvent(event, context.ports.clock.now())
+}
+
+/** Reviews a crash left half-done go back to queued, and their count off the day's cap. Call it once, under the lock, before anything is asked. */
+export function releaseInterruptedReviews(state: State): void {
+  const { config, store, context } = state
+  const interrupted = store.releaseInterrupted(context.ports.clock.now(), (at) =>
+    localDay(at, config.schedule.timeZone),
+  )
+  if (interrupted > 0) {
+    logEvent(state, {
+      kind: 'review_requeued',
+      repo: null,
+      number: null,
+      headSha: null,
+      detail: `${interrupted} interrupted ${interrupted === 1 ? 'review' : 'reviews'} put back in the queue`,
+    })
+  }
+}
+
+/**
+ * Forgets when the signed-in login was last read, so the first pass of a start or a run reads
+ * `/user` again: the owner may have signed in to `gh` as someone else since. Call it with the other
+ * start-up steps, under the lock.
+ */
+export function forgetIdentity(state: State): void {
+  state.store.patchState({ identityCheckedAt: null })
+}
+
+/**
+ * A live run reviews again the pull requests a dry run only pretended to review: their newest job
+ * that finished `done` in a dry run goes back to queued. A dry run changes nothing. Call it once,
+ * under the lock, before the first watcher pass.
+ */
+export function requeueDryReviews(state: State, dry: boolean): void {
+  if (dry) return
+  const { store, context } = state
+  const put = store.requeueDryReviews(context.ports.clock.now())
+  const silent = store.countUnannouncedFailures()
+  if (silent > 0) {
+    const detail = `${silent} ${silent === 1 ? 'job that failed in a dry run stays' : 'jobs that failed in a dry run stay'} failed and you were never told (dry notices are not sent); \`prowlet queue\` lists them and \`prowlet review\` queues ${silent === 1 ? 'it' : 'one'} again`
+    // Written once per count: a later start with the same jobs still failed says nothing new.
+    const last = store
+      .listEvents(MAX_EVENTS)
+      .filter((e) => e.kind === 'unannounced_failures')
+      .at(-1)
+    if (last?.detail !== detail) {
+      logEvent(state, {
+        kind: 'unannounced_failures',
+        repo: null,
+        number: null,
+        headSha: null,
+        detail,
+      })
+    }
+  }
+  if (put > 0) {
+    logEvent(state, {
+      kind: 'review_requeued',
+      repo: null,
+      number: null,
+      headSha: null,
+      detail: `${put} ${put === 1 ? 'pull request' : 'pull requests'} reviewed in a dry run put back in the queue for a live review`,
+    })
+  }
+}
+
+/**
+ * What the scheduler reports that the owner should see. Two conditions raise one `needs_you`
+ * notification each: the limit coming back five times in a row (PRowlet paused itself), and an
+ * administrator's switch-off (once per episode, until a review works). The others become one
+ * history line each, with fixed wording; nothing from `claude` is in any of them.
+ */
+export function raiseCondition(state: State, condition: SchedulingCondition, dry: boolean): void {
+  const note = (detail: string): void =>
+    logEvent(state, { kind: 'usage_limit', repo: null, number: null, headSha: null, detail })
+  const zone = state.config.schedule.timeZone
+  switch (condition.kind) {
+    case 'usage-limit-gave-up':
+      note(
+        `the Claude usage limit keeps coming back (${condition.relimits} times in a row): reviews are paused; \`prowlet resume\` starts them again`,
+      )
+      raiseOnce(state, 'usage_limit', dry)
+      return
+    case 'admin-pause':
+      note(
+        'Claude is switched off for this account by an administrator; PRowlet does not wait this out',
+      )
+      raiseOnce(state, 'usage_limit', dry, true)
+      return
+    case 'throttle':
+      note(
+        `Claude reported a rate limit without a usage-limit message (${condition.streak} in a row): reviews held until ${formatLocal(condition.until, zone)}`,
+      )
+      return
+    case 'usage-limit-check': {
+      const until = condition.until === null ? '' : formatLocal(condition.until, zone)
+      note(
+        {
+          answered: 'the check after the usage-limit wait was answered: reviews start again',
+          limited: `the check after the usage-limit wait hit the limit again: paused until ${until}`,
+          failed: `the check after the usage-limit wait failed: trying again at ${until}`,
+          'resumed-anyway':
+            'the check after the usage-limit wait failed three times and the stated reset has passed: reviews start again',
+        }[condition.outcome],
+      )
+      return
+    }
+    case 'usage-limit-state-malformed':
+      return
+  }
+}
+
+/** The failing-reviews condition: once per episode, when the breaker first trips. */
+export function raiseBreakerAlert(state: State, dry: boolean): void {
+  raiseOnce(state, 'breaker', dry)
+}
+
+/**
+ * A notification is a courtesy: a database error while writing its row must not become a failed
+ * review or a failed pass, so it ends here. The state change that caused it is already saved.
+ */
+function raiseOnce(
+  state: State,
+  condition: 'breaker' | 'usage_limit',
+  dry: boolean,
+  admin = false,
+): void {
+  try {
+    const now = state.context.ports.clock.now()
+    state.store.raiseNotification(conditionNotification(condition, String(now), now, dry, admin))
+  } catch {
+    // the condition shows in `prowlet status` either way
+  }
+}
+
+export type TurnResult = {
+  /** The exit code `run --once` ends with; `STOPPED` when a stop request ended it. */
+  code: number
+  /** A review was claimed and ran to an end. False for a claim that found nothing and for a pull request that moved: the loop sleeps after those. */
+  ran: boolean
+  /** Claiming failed on GitHub's side: the loop backs off by this kind of failure. */
+  claimFailure?: FailureKind
+  /** The review ended because the pull request moved: the job went behind the queue and the loop sleeps until the next poll. */
+  moved?: boolean
+}
+
+/** What the publish step reads of the watcher's state; a database that cannot be read gives "unknown", which the policy sends to the owner. */
+function watcherState(store: State['store']): PublishStepInput['state'] {
+  try {
+    const { login, teamIds, paused } = store.getState()
+    return { login, teamIds, paused }
+  } catch {
+    return { login: null, teamIds: null, paused: false }
+  }
+}
+
+/** Runs a store step whose failure must not end the turn or the loop. */
+function settle(step: () => void): void {
+  try {
+    step()
+  } catch {
+    // the state database could not be written; the job and the history say what they can
+  }
+}
+
+/**
+ * Closes a reviewed job with what the publish step decided, in one `finish` transaction. A store
+ * refusal never ends the turn and never leaves the job `reviewing`: the job is closed with less
+ * (the notification alone, then nothing), and the history says where a draft that was written
+ * can be found. `finish` returns nothing, so a recorded outcome is looked for afterwards.
+ */
+function finishReviewed(
+  state: State,
+  jobId: number,
+  target: { repo: string; number: number; headSha: string },
+  findings: number,
+  dry: boolean,
+  step: PublishStepResult,
+  now: number,
+): void {
+  const { store } = state
+  const events = stepEvents(step, target)
+  const where = step.reviewId === null ? '' : ` (review ${step.reviewId})`
+  const attempts: [PublishStepResult['notification'], PublishStepResult['outcome']][] = [
+    [step.notification, step.outcome],
+    [step.notification, undefined],
+    [undefined, undefined],
+  ]
+  let closed = false
+  let kept: PublishStepResult['notification'] = step.notification
+  for (const [notification, outcome] of attempts) {
+    try {
+      store.finish(jobId, 'done', now, findings, dry, notification, outcome)
+      closed = true
+      kept = notification
+      break
+    } catch {
+      // try again with less
+    }
+  }
+  if (!closed)
+    events.push({
+      kind: 'review_done',
+      ...target,
+      detail: `the review could not be recorded${where}`,
+    })
+  else if (step.outcome !== undefined) {
+    let recorded = false
+    try {
+      recorded = store.listOutcomes(target.repo, target.number).some((o) => o.jobId === jobId)
+    } catch {
+      // not confirmed: said below
+    }
+    if (!recorded) {
+      events.push({
+        kind: 'review_done',
+        ...target,
+        detail: `the outcome of this review was not recorded${where}`,
+      })
+    }
+  }
+  if (
+    closed &&
+    step.outcome === undefined &&
+    step.notification !== undefined &&
+    kept === undefined
+  ) {
+    events.push({
+      kind: 'review_done',
+      ...target,
+      detail: 'the notice for this review was not recorded',
+    })
+  }
+  for (const event of events) settle(() => logEvent(state, event))
+}
+
+/** Claims the next job and reviews it. `prefix` is the line the pass already earned. */
+export async function claimAndReview(
+  state: State,
+  deps: WatchDeps,
+  scheduling: Scheduling,
+  prefix: string,
+  stop: AbortSignal,
+  dry: boolean,
+): Promise<TurnResult> {
+  const { config, store, context } = state
+  const { clock, app } = context.ports
+  const say = (line: string): void => context.io.out(`${line}\n`)
+  const log = (event: HistoryEvent): void => logEvent(state, event)
+
+  let job
+  try {
+    job = await claimReviewJob(deps, dry)
+  } catch (error) {
+    let kind: FailureKind
+    if (error instanceof GithubError) kind = error.kind
+    else if (error instanceof TokenUnavailableError) kind = 'token_unavailable'
+    else throw error
+    if (stop.aborted) {
+      say(`${prefix}; stopped before a review started`)
+      return { code: STOPPED, ran: false }
+    }
+    const fate = failedItsJob(error) ? 'the job is now failed' : 'the job stays queued'
+    say(`${prefix}; no review: ${watchFailureSentence(kind)}; ${fate}`)
+    return { code: EXIT_FAILED, ran: false, claimFailure: kind }
+  }
+  if (job === undefined) {
+    if (stop.aborted) {
+      say(`${prefix}; stopped before a review started`)
+      return { code: STOPPED, ran: false }
+    }
+    say(`${prefix}; no review: the queued pull requests are no longer to be reviewed`)
+    return { code: EXIT_OK, ran: false }
+  }
+
+  const label = `${job.repo.owner}/${job.repo.name}#${job.number}`
+  const target = {
+    repo: `${job.repo.owner}/${job.repo.name}`.toLowerCase(),
+    number: job.number,
+    headSha: job.headSha,
+  }
+  const notified: NotifiedJob = {
+    jobId: job.jobId,
+    repo: target.repo,
+    number: job.number,
+    headSha: job.headSha,
+    title: job.title,
+  }
+  const ticket = scheduling.recordStart()
+  log({ kind: 'review_started', ...target, detail: 'review started' })
+
+  const result = await app.reviewer(config)(job, scheduling.panelOptions(), stop)
+  const record = summarizeReview(result)
+  const now = clock.now()
+
+  if (record.ok) {
+    if (stop.aborted) {
+      // A stop that arrived while the review ran: nothing is written to GitHub after it.
+      settle(() => store.abandonClaim(job.jobId, now, ticket.day))
+      log({
+        kind: 'review_requeued',
+        ...target,
+        detail: 'the review was stopped: back in the queue',
+      })
+      say(`${prefix}; review: ${label} was stopped and is back in the queue`)
+      return { code: STOPPED, ran: true }
+    }
+    const step = await publishStep({
+      job,
+      panel: record.panel,
+      diff: record.diff,
+      ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
+      dry,
+      state: watcherState(store),
+      notified,
+      now: clock.now(),
+      http: deps.http,
+      writer: () => app.writer(),
+      sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
+    })
+    const doneAt = clock.now()
+    finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt)
+    const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
+    const dryNote = dry ? ` (${DRY_NOTE})` : ''
+    const note = step.note === '' ? '' : `; ${step.note}`
+    settle(() => {
+      scheduling.recordSuccess()
+      store.patchState({ lastReview: { at: doneAt, dry } })
+      log({ kind: 'review_done', ...target, detail: `review done: ${words}${dryNote}${note}` })
+    })
+    say(`${prefix}; review: ${label} ${shortSha(job.headSha)} done, ${words}${dryNote}${note}`)
+    return { code: EXIT_OK, ran: true }
+  }
+
+  const { failure } = record
+  if (failure.kind === 'aborted') {
+    store.abandonClaim(job.jobId, now, ticket.day)
+    log({ kind: 'review_requeued', ...target, detail: 'the review was stopped: back in the queue' })
+    say(`${prefix}; review: ${label} was stopped and is back in the queue`)
+    return { code: stop.aborted ? STOPPED : EXIT_FAILED, ran: true }
+  }
+  if (failure.kind === 'pull-request-moved') {
+    store.abandonClaim(job.jobId, now, ticket.day)
+    store.sendBack(job.jobId, now)
+    log({
+      kind: 'review_requeued',
+      ...target,
+      detail: 'the pull request moved since it was claimed: back in the queue',
+    })
+    say(`${prefix}; review: ${label} moved since it was claimed and is back in the queue`)
+    return { code: EXIT_OK, ran: false, moved: true }
+  }
+  if (
+    failure.kind === 'too-big' ||
+    failure.kind === 'review-md-hit' ||
+    failure.kind === 'unreadable-tree' ||
+    failure.kind === 'sanitize-failed' ||
+    failure.kind === 'outside-read'
+  ) {
+    // Nothing about the engine is wrong, and no retry could change the diff's size, the file's
+    // text or the names in the tree (or make a pass that opened a path outside its checkout safe to
+    // run again), so the job ends here and never reaches the breaker; the owner is told in the
+    // same transaction. A new push, or `prowlet review` once REVIEW.md is fixed, asks again.
+    store.releaseClaim(
+      job.jobId,
+      now,
+      engineReason(failure.kind),
+      1,
+      failure.kind === 'too-big'
+        ? tooBigNotification(notified, now, dry)
+        : failure.kind === 'review-md-hit'
+          ? reviewMdHitNotification(notified, now, dry)
+          : failure.kind === 'outside-read'
+            ? outsideReadNotification(notified, now, dry)
+            : unreadableTreeNotification(notified, failure.kind, now, dry),
+    )
+    log({ kind: 'review_failed', ...target, detail: `review failed: ${failure.detail}` })
+    say(`${prefix}; review: ${label} failed: ${failureSentence(engineReason(failure.kind))}`)
+    return { code: EXIT_FAILED, ran: true }
+  }
+  const zone = config.schedule.timeZone
+  if (failure.disagree !== undefined) {
+    log({
+      kind: 'usage_limit',
+      ...target,
+      detail:
+        failure.disagree === 'signal-without-limit'
+          ? 'the run showed a rate-limit signal but its text is not a recognised usage limit: treated as a throttle'
+          : 'the text is a usage limit but the structured events of the run show no rate-limit signal: treated as a limit',
+    })
+  }
+  if (failure.tail !== undefined) {
+    const kept = {
+      at: now,
+      job: `${target.repo}#${target.number}`,
+      kind: failure.kind,
+      tail: failure.tail,
+    }
+    // A recognised usage limit keeps its raw text in its own entry, so it never overwrites an unrecognised failure.
+    store.patchState(
+      failure.kind === 'usage-limit' ? { lastLimitTail: kept } : { lastUnrecognisedFailure: kept },
+    )
+  }
+  const failed = failedNotification(notified, failure.kind, now, dry)
+  const outcome = scheduling.onFailure(job.jobId, ticket, failure, failed)
+  if (outcome === 'gave-up') {
+    say(
+      `${prefix}; review: ${label} hit the Claude usage limit again; it keeps coming back, so reviews are paused until \`prowlet resume\``,
+    )
+    return { code: EXIT_FAILED, ran: true }
+  }
+  if (outcome === 'throttled') {
+    say(
+      `${prefix}; review: ${label} was rate-limited by Claude and is back in the queue; reviews are held for a few minutes`,
+    )
+    return { code: EXIT_FAILED, ran: true }
+  }
+  if (outcome === 'paused') {
+    const pause = scheduling.activePause()
+    const until = pause === null ? '' : ` until ${formatLocal(pause.until, zone)}`
+    log({
+      kind: 'usage_limit',
+      ...target,
+      detail: `the Claude usage limit was reached: queue paused${until}`,
+    })
+    say(`${prefix}; review: ${label} hit the Claude usage limit; the queue is paused${until}`)
+    return { code: EXIT_FAILED, ran: true }
+  }
+  const reason = engineReason(failure.kind)
+  if (outcome === 'tripped' || outcome === 'given-up') {
+    const givenUp = outcome === 'given-up'
+    const hold = scheduling.breakerHold()
+    const until = hold === null ? '' : ` until ${formatLocal(hold, zone)}`
+    log({
+      kind: 'review_failed',
+      ...target,
+      detail: givenUp
+        ? `review failed: ${failure.detail}; given up after ${MAX_CLAIM_ATTEMPTS} attempts; reviews are paused${until}`
+        : `review failed: ${failure.detail}; reviews are paused${until}`,
+    })
+    if (scheduling.takeBreakerAlert()) {
+      log({
+        kind: 'circuit_breaker',
+        repo: null,
+        number: null,
+        headSha: null,
+        detail: `reviews keep failing across pull requests: paused${until}; a review that works clears it`,
+      })
+      raiseBreakerAlert(state, dry)
+    }
+    say(
+      `${prefix}; review: ${label} failed: ${failureSentence(reason)}; reviews are paused${until} after failing in a row, and ${givenUp ? 'it is given up' : 'it stays queued'}`,
+    )
+    return { code: EXIT_FAILED, ran: true }
+  }
+  const final = store.releaseClaim(job.jobId, now, reason, MAX_CLAIM_ATTEMPTS, failed)
+  const detail = `review failed: ${failure.detail}${final === 'failed' ? `; given up after ${MAX_CLAIM_ATTEMPTS} attempts` : ''}`
+  log({ kind: 'review_failed', ...target, detail })
+  say(
+    `${prefix}; review: ${label} failed: ${failureSentence(reason)}${final === 'failed' ? '; given up' : '; it stays queued'}`,
+  )
+  return { code: EXIT_FAILED, ran: true }
+}
+
+/**
+ * What `run --once` and `start` both do around their work: take the single-instance lock (busy:
+ * say so, exit 0), listen for stop signals, run `work` with the settings and the open state
+ * database, then release the lock on every way out. A stop request that arrived turns the
+ * result into 130, 143 or 129 whenever `work` reports `STOPPED`.
+ */
+export async function underLock(
+  context: CommandContext,
+  work: (state: State, stop: AbortSignal) => Promise<number>,
+  busyCode: number = EXIT_OK,
+): Promise<number> {
+  let lock
+  try {
+    lock = await context.ports.app.lock.acquire()
+  } catch (error) {
+    context.io.err(`prowlet: ${lockFailureSentence(error)}\n`)
+    return EXIT_FAILED
+  }
+  if (!lock.ok) {
+    context.io.out(`PRowlet is already running (process ${lock.heldBy}); see \`prowlet status\`\n`)
+    return busyCode
+  }
+  const stop = new AbortController()
+  let received: StopSignal | null = null
+  const unsubscribe = context.ports.signals.subscribe((signal) => {
+    received ??= signal
+    stop.abort()
+  })
+  let code = EXIT_FAILED
+  let thrown: unknown
+  let threw = false
+  try {
+    code = await withState(context, (state) => work(state, stop.signal))
+    if (code === STOPPED && received !== null) code = stopCode(received)
+  } catch (error) {
+    threw = true
+    thrown = error
+  }
+  unsubscribe()
+  let released = true
+  try {
+    await lock.release()
+  } catch (error) {
+    released = false
+    context.io.err(`prowlet: the lock file could not be removed (${errorCodeOf(error)})\n`)
+  }
+  if (threw) throw thrown
+  return !released && code === EXIT_OK ? EXIT_FAILED : code
+}

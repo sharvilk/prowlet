@@ -1,0 +1,283 @@
+// The publication policy: what happens to a finished review. A pure function over facts already
+// gathered; it calls nothing, stores nothing and writes nothing.
+//
+//   verdict + pull request facts + opt-in + labels + pause + files + pre-trust scan
+//                                   │
+//                                   ▼
+//                      decidePublication ──► silent | needs-you | draft | approve
+//
+// The rules run in order and the first that matches decides. Nothing here can approve while
+// APPROVAL_ENABLED is false. Reasons are fixed codes, never text from the model or the pull request.
+
+import { firstNotOrdinary, firstSensitiveKind } from './publication-files.js'
+import type { Decision, NeedsYouReason, PolicyInput, ReviewVerdict } from './publication-types.js'
+
+/**
+ * Whether the policy may ever return 'approve'. It stays false until the owner approves a later change
+ * that flips it, after the review panel and the replays pass and a dismissal test on a throwaway repository.
+ */
+export const APPROVAL_ENABLED = false
+
+/** Author associations GitHub gives to people the repository already trusts. */
+const TRUSTED_ASSOCIATIONS = new Set(['MEMBER', 'OWNER', 'COLLABORATOR'])
+
+/** The lens whose run a fully confident review needs. */
+const INTENT_LENS = 'intent'
+
+/** The label that keeps a pull request from being approved. */
+export const NO_APPROVE_LABEL = 'no-ai-approve'
+
+/** The gate reason that says the model attempted a tool call it was forbidden. */
+const FORBIDDEN_TOOL_REASON = 'forbidden_tool_attempt'
+
+/** One fixed sentence per reason a pull request goes to the owner. */
+export const NEEDS_YOU_SUMMARIES: Record<NeedsYouReason, string> = {
+  malformed_facts: 'The pull request details could not be read, so it needs your own review.',
+  no_lenses: 'The review did not run any lens, so it needs your own review.',
+  files_unknown: 'The list of changed files was empty or unknown, so it needs your own review.',
+  malformed_verdict: 'The review result could not be read, so it needs your own review.',
+  unknown_gate:
+    'The review ended with a verdict PRowlet does not know, so it needs your own review.',
+  unknown_author: 'The pull request author could not be identified, so it needs your own review.',
+  unknown_viewer: 'Your own account could not be identified, so it needs your own review.',
+  untrusted_author:
+    'The author is not a member, owner or collaborator of the repository, so it needs your own review.',
+  fork: 'The pull request comes from a fork, so it needs your own review.',
+  team_request_only: 'You were asked only through a team, so it needs your own review.',
+  teams_not_listable:
+    'Your teams could not be listed, so a team-only request could not be ruled out and it needs your own review.',
+  repository_mismatch:
+    'The repository is not the one the approval opt-in was recorded for, so it needs your own review.',
+  head_moved: 'The pull request changed after the review read it, so it needs a fresh look.',
+  pretrust_hit:
+    'The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.',
+  too_big: 'The change was too big to review in full, so it needs your own review.',
+  gate_reasons: 'The review could not cover everything, so it needs your own review.',
+  inconsistent_verdict:
+    'The review passed but also reported blocking findings, so it needs your own review.',
+  gate_stop: 'The review stopped with a serious concern, so it needs your own review.',
+  steered_tool_call:
+    'The review tried a tool call it was not allowed, which can mean the pull request steered it, so it needs your own review.',
+  sensitive_files:
+    'The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure).',
+  files_not_ordinary:
+    'The change touches files outside ordinary source, tests and docs, so it needs your own review.',
+  redactions: 'The review text had to be redacted, so it needs your own review.',
+}
+
+/**
+ * Whether a needs-you reason may still carry a private draft. True only when the review itself is
+ * sound and the owner's own rule says to post it: the fixed sensitive files, a STOP, and a gate that
+ * gave reasons. Every reason that casts doubt on the input, the author or
+ * the review is false. The reasons in `DRAFT_WHEN_FINDINGS` are false here and become true in
+ * `needsYou` when the review has something to show.
+ */
+export const DRAFT_ALLOWED: Record<NeedsYouReason, boolean> = {
+  malformed_facts: false,
+  malformed_verdict: false,
+  no_lenses: false,
+  files_unknown: false,
+  unknown_gate: false,
+  unknown_author: false,
+  unknown_viewer: false,
+  untrusted_author: false,
+  fork: false,
+  team_request_only: false,
+  teams_not_listable: false,
+  repository_mismatch: false,
+  head_moved: false,
+  pretrust_hit: false,
+  too_big: false,
+  redactions: false,
+  inconsistent_verdict: false,
+  gate_reasons: true,
+  gate_stop: true,
+  steered_tool_call: false,
+  sensitive_files: true,
+  files_not_ordinary: false,
+}
+
+/**
+ * The reasons whose draft is useful only if the review found something: the four about who asked or
+ * wrote (where the draft also needs the review itself to be sound, see `decideWithSwitch`) and the files
+ * outside the ordinary set.
+ */
+const DRAFT_WHEN_FINDINGS: ReadonlySet<NeedsYouReason> = new Set([
+  'untrusted_author',
+  'fork',
+  'team_request_only',
+  'teams_not_listable',
+  'files_not_ordinary',
+])
+
+const needsYou = (reason: NeedsYouReason, hasFindings = false): Decision => ({
+  kind: 'needs-you',
+  reason,
+  summary: NEEDS_YOU_SUMMARIES[reason],
+  draftAllowed: DRAFT_ALLOWED[reason] || (DRAFT_WHEN_FINDINGS.has(reason) && hasFindings),
+})
+
+const count = (n: unknown): boolean => typeof n === 'number' && Number.isInteger(n) && n >= 0
+const text = (s: unknown): s is string => typeof s === 'string' && s.trim() !== ''
+const isObject = (o: unknown): o is Record<string, unknown> =>
+  typeof o === 'object' && o !== null && !Array.isArray(o)
+const stringOrNull = (s: unknown): boolean => s === null || typeof s === 'string'
+
+/** The facts, opt-in, labels, files and scan are all present and of the right type. */
+function wellFormedInput(input: PolicyInput): boolean {
+  const { facts, optIn, labels, files, preTrust } = input
+  if (!isObject(facts) || !isObject(optIn) || !isObject(preTrust)) return false
+  if (!Array.isArray(labels) || !labels.every((l) => typeof l === 'string')) return false
+  if (
+    typeof preTrust.hit !== 'boolean' ||
+    !Array.isArray(preTrust.signals) ||
+    !Array.isArray(files)
+  )
+    return false
+  if (
+    !files.every(
+      (f) =>
+        isObject(f) &&
+        text(f.path) &&
+        stringOrNull(f.oldPath) &&
+        (f.changedLines === null ||
+          (Array.isArray(f.changedLines) && f.changedLines.every((l) => typeof l === 'string'))),
+    )
+  ) {
+    return false
+  }
+  return (
+    typeof facts.fork === 'boolean' &&
+    typeof facts.requestedOnlyViaTeam === 'boolean' &&
+    typeof facts.teamsListable === 'boolean' &&
+    stringOrNull(facts.authorLogin) &&
+    stringOrNull(facts.viewerLogin) &&
+    stringOrNull(facts.authorAssociation) &&
+    stringOrNull(facts.repositoryId) &&
+    stringOrNull(optIn.repositoryId)
+  )
+}
+
+function malformed(v: ReviewVerdict, currentHead: string): boolean {
+  return (
+    !isObject(v) ||
+    !count(v.blocking) ||
+    !count(v.dropped) ||
+    !count(v.nits) ||
+    !count(v.redactions) ||
+    !Array.isArray(v.reasons) ||
+    !v.reasons.every(text) ||
+    !Array.isArray(v.lensesRan) ||
+    !v.lensesRan.every(text) ||
+    typeof v.tooBig !== 'boolean' ||
+    !text(v.reviewedHead) ||
+    !text(currentHead)
+  )
+}
+
+function repositoryMismatch(input: PolicyInput): boolean {
+  const { optIn, facts } = input
+  if (optIn.repositoryId === null) return optIn.approve === true
+  if (optIn.approve === true && (!text(optIn.repositoryId) || !text(facts.repositoryId)))
+    return true
+  return facts.repositoryId === null || optIn.repositoryId !== facts.repositoryId
+}
+
+function untrustedReason(input: PolicyInput): NeedsYouReason | null {
+  const { facts } = input
+  if (facts.authorAssociation === null || !TRUSTED_ASSOCIATIONS.has(facts.authorAssociation)) {
+    return 'untrusted_author'
+  }
+  if (facts.fork) return 'fork'
+  if (facts.requestedOnlyViaTeam) return 'team_request_only'
+  if (!facts.teamsListable) return 'teams_not_listable'
+  return null
+}
+
+/**
+ * The decision for a finished review. Same as `decideWithSwitch` with the real switch; this is the
+ * only entry point callers use.
+ */
+export function decidePublication(input: PolicyInput): Decision {
+  return decideWithSwitch(input, APPROVAL_ENABLED)
+}
+
+/**
+ * The policy with the approval switch passed in, so tests can prove the approve row works when the
+ * switch is on. Production code calls `decidePublication`, which passes the constant.
+ */
+export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): Decision {
+  if (!isObject(input) || !wellFormedInput(input)) return needsYou('malformed_facts')
+  const { verdict, facts } = input
+  const author = text(facts.authorLogin) ? facts.authorLogin.toLowerCase() : null
+  const viewer = text(facts.viewerLogin) ? facts.viewerLogin.toLowerCase() : null
+
+  // Own pull request: never reviewed, never approved, no notice.
+  if (author !== null && author === viewer) {
+    return { kind: 'silent', reason: 'own_pull_request', noFindingsDue: false }
+  }
+
+  if (author === null) return needsYou('unknown_author')
+  if (viewer === null) return needsYou('unknown_viewer')
+  if (malformed(verdict, input.currentHead)) return needsYou('malformed_verdict')
+  if (verdict.gate !== 'PASS' && verdict.gate !== 'REVISE' && verdict.gate !== 'STOP') {
+    return needsYou('unknown_gate')
+  }
+  if (verdict.lensesRan.length === 0) return needsYou('no_lenses')
+  if (input.files.length === 0) return needsYou('files_unknown')
+
+  const untrusted = untrustedReason(input)
+  if (untrusted !== null) {
+    // The reason stays who-asked-or-wrote, but a draft goes beside the notice only when the review has
+    // findings and the same pull request from a trusted requester would itself get a draft or an approval.
+    const rest = decideAfterWho(input, approvalEnabled)
+    const restDrafts =
+      rest.kind === 'draft' ||
+      rest.kind === 'approve' ||
+      (rest.kind === 'needs-you' && rest.draftAllowed)
+    return needsYou(untrusted, hasFindings(verdict) && restDrafts)
+  }
+  return decideAfterWho(input, approvalEnabled)
+}
+
+/** The verdict is well-formed here, so its counts are whole numbers. */
+const hasFindings = (v: ReviewVerdict): boolean => v.blocking > 0 || v.dropped > 0 || v.nits > 0
+
+/** Every rule after the author, fork and team checks; the input is already known to be well-formed. */
+function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision {
+  const { verdict, facts } = input
+  if (repositoryMismatch(input)) return needsYou('repository_mismatch')
+  if (input.currentHead !== verdict.reviewedHead) return needsYou('head_moved')
+  if (input.preTrust.hit || input.preTrust.signals.length > 0) return needsYou('pretrust_hit')
+  if (verdict.tooBig) return needsYou('too_big')
+  if (verdict.redactions > 0) return needsYou('redactions')
+  if (verdict.reasons.includes(FORBIDDEN_TOOL_REASON)) return needsYou('steered_tool_call')
+  if (verdict.reasons.length > 0) return needsYou('gate_reasons')
+  if (verdict.gate === 'PASS' && verdict.blocking > 0) return needsYou('inconsistent_verdict')
+  if (verdict.gate === 'STOP') return needsYou('gate_stop')
+  if (firstSensitiveKind(input.files) !== null) return needsYou('sensitive_files')
+  if (firstNotOrdinary(input.files) !== null)
+    return needsYou('files_not_ordinary', hasFindings(verdict))
+
+  if (verdict.gate === 'REVISE') return { kind: 'draft', reason: 'gate_revise' }
+  if (verdict.dropped > 0) return { kind: 'draft', reason: 'dropped_findings' }
+
+  const blockedByLabel = input.labels.some((l) => l.toLowerCase() === NO_APPROVE_LABEL)
+  // The pause blocks approval only; a draft or a notice still goes ahead.
+  const approvable =
+    input.optIn.approve === true &&
+    input.paused === false &&
+    verdict.lensesRan.includes(INTENT_LENS) &&
+    !blockedByLabel &&
+    facts.fork === false &&
+    facts.requestedOnlyViaTeam === false &&
+    facts.teamsListable === true &&
+    text(facts.repositoryId) &&
+    text(input.optIn.repositoryId)
+  if (approvalEnabled && approvable) {
+    return { kind: 'approve', reason: 'clean_pass_opted_in' }
+  }
+  // Nits do not block approval; the publisher posts every one with it.
+  if (verdict.nits > 0) return { kind: 'draft', reason: 'nits' }
+  return { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true }
+}

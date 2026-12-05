@@ -1,0 +1,85 @@
+// The shell around the core: wires the real clock, randomness, process port and terminal to
+// `main`. The `prowlet` bin calls `run` and nothing else.
+
+import { readFileSync } from 'node:fs'
+import { homedir, userInfo } from 'node:os'
+import { fileURLToPath } from 'node:url'
+
+import { EXIT, main } from './core/cli.js'
+import type { Io } from './core/commands.js'
+import { nodeApp, StateHomeError } from './ports/app.js'
+import { systemClock } from './ports/clock.js'
+import { nodeFiles } from './ports/files.js'
+import { nodeProcesses } from './ports/process.js'
+import { createNotifier } from './ports/notifier.js'
+import { nodeProgramFinder } from './ports/program.js'
+import { systemRng } from './ports/random.js'
+import { processSignals } from './ports/signals.js'
+import { systemSleeper } from './ports/sleep.js'
+import { nodeTerminal } from './ports/terminal.js'
+import { quietWriter } from './ports/terminalOutput.js'
+
+function version(): string {
+  const manifest = new URL('../package.json', import.meta.url)
+  return (JSON.parse(readFileSync(manifest, 'utf8')) as { version: string }).version
+}
+
+/**
+ * Runs the command line and returns the exit code. A `PROWLET_HOME` that is set but not absolute
+ * stops every command before it touches anything: one stderr line, the usage exit code.
+ */
+export function run(
+  argv: readonly string[],
+  shell: { env: Readonly<Record<string, string | undefined>>; home: string; io?: Io } = {
+    env: process.env,
+    home: homedir(),
+  },
+): Promise<number> {
+  // A reader that stops early (`prowlet --help | head -1`) or a closed terminal ends the output
+  // quietly rather than with a crash.
+  const io = shell.io ?? { out: quietWriter(process.stdout), err: quietWriter(process.stderr) }
+  let app: ReturnType<typeof nodeApp>
+  try {
+    app = nodeApp({
+      env: shell.env,
+      home: shell.home,
+      processes: nodeProcesses,
+      clock: systemClock,
+      selfPid: process.pid,
+    })
+  } catch (error) {
+    if (!(error instanceof StateHomeError)) throw error
+    io.err(`prowlet: ${error.message}\n`)
+    return Promise.resolve(EXIT.usage)
+  }
+  return main(
+    argv,
+    io,
+    {
+      clock: systemClock,
+      sleeper: systemSleeper,
+      rng: systemRng,
+      deadlines: systemSleeper,
+      notifier: (settings) => createNotifier(settings, { processes: nodeProcesses }),
+      processes: nodeProcesses,
+      signals: processSignals,
+      app,
+      setup: {
+        platform: process.platform,
+        uid: process.getuid?.() ?? -1,
+        user: userInfo().username,
+        home: shell.home,
+        env: shell.env,
+        nodePath: process.execPath,
+        nodeVersion: process.versions.node,
+        cliPath: fileURLToPath(new URL('../bin/prowlet.mjs', import.meta.url)),
+        version: version(),
+        files: nodeFiles,
+        programs: nodeProgramFinder,
+        terminal: nodeTerminal(),
+        heartbeat: { waitMs: 90_000, pollMs: 2_000 },
+      },
+    },
+    { version: version() },
+  )
+}

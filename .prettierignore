@@ -1,0 +1,11 @@
+**/node_modules/**
+pnpm-lock.yaml
+dist
+.test-dist
+.worktrees
+.scratch
+.stage
+# Prose has its own checks and hand-aligned tables.
+**/*.md
+docs
+LICENSE

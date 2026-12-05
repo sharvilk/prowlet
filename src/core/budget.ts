@@ -1,0 +1,42 @@
+// How one review's total budget is shared between its passes. Each pass gets the budget that is
+// left, times its weight, over the summed weights of the passes that have not run yet and can still
+// run. What a pass did not spend stays in the pool, so a clean pull request (fewer passes) gives each
+// lens more room.
+//
+//   total 1.50, nothing spent, passes ahead: correctness 3, intent 2, cross 1.5, verifier 2 (8.5)
+//     correctness  1.50 x 3/8.5   = 0.53
+//     (it spent 0.10)  intent  1.40 x 2/5.5 = 0.51      ◄─ rolls forward: the pool is what is left
+//
+// `--max-budget-usd` is checked by claude between turns, so a pass can overshoot by one turn: the
+// total is a target, not a hard ceiling.
+
+export type PassName = 'correctness' | 'intent' | 'scrutiny' | 'cross' | 'verifier'
+
+export const PASS_WEIGHTS: Readonly<Record<PassName, number>> = {
+  correctness: 3,
+  intent: 2,
+  scrutiny: 2,
+  cross: 1.5,
+  verifier: 2,
+}
+
+/** The least a pass is given, in US dollars. */
+export const MIN_PASS_BUDGET_USD = 0.01
+
+/**
+ * The cap for the pass at the head of `ahead` (the pass about to run, then those after it that can
+ * still run), in dollars rounded to the cent and never below a cent. `spentUsd` is what the earlier
+ * passes cost in all.
+ */
+export function passBudgetUsd(input: {
+  totalUsd: number
+  spentUsd: number
+  ahead: readonly PassName[]
+}): number {
+  const first = input.ahead[0]
+  if (first === undefined) throw new Error('a budget needs a pass to give it to')
+  const left = Math.max(0, input.totalUsd - input.spentUsd)
+  const weights = input.ahead.reduce((sum, pass) => sum + PASS_WEIGHTS[pass], 0)
+  const share = (left * PASS_WEIGHTS[first]) / weights
+  return Math.max(MIN_PASS_BUDGET_USD, Math.round(share * 100) / 100)
+}

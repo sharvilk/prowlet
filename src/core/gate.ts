@@ -1,0 +1,33 @@
+// The gate: whether one pull request, read fresh from GitHub, is to be reviewed. A pure function
+// with one reason per refusal, so the queue can say why a pull request was left alone.
+
+import { resolveRepo } from './watch-scope.js'
+import type { WatchConfig } from './watch-scope.js'
+import type { GateVerdict, PullFacts, Viewer } from './watch-types.js'
+
+const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+export function gate(pull: PullFacts, viewer: Viewer, config: WatchConfig): GateVerdict {
+  const { allowed, settings } = resolveRepo(config, pull.repo)
+  if (!allowed) return { ok: false, reason: 'repo_not_allowed' }
+  if (pull.state !== 'open' || pull.merged) return { ok: false, reason: 'not_open' }
+  if (same(pull.author.login, viewer.login)) return { ok: false, reason: 'own_pull_request' }
+  if (pull.author.isBot) return { ok: false, reason: 'bot_author' }
+  if (config.skipAuthors.some((a) => same(a, pull.author.login))) {
+    return { ok: false, reason: 'author_skipped' }
+  }
+  if (pull.draft) return { ok: false, reason: 'draft' }
+  if (pull.labels.some((l) => config.skipLabels.some((s) => same(s, l)))) {
+    return { ok: false, reason: 'skip_label' }
+  }
+
+  const direct = pull.requestedUsers.some((u) => same(u, viewer.login))
+  const team =
+    viewer.teamIds !== null && pull.requestedTeamIds.some((id) => viewer.teamIds?.includes(id))
+  if (direct) return { ok: true, via: team ? 'both' : 'user' }
+  if (team) return settings.teams ? { ok: true, via: 'team' } : { ok: false, reason: 'teams_off' }
+  if (viewer.teamIds === null && pull.requestedTeamIds.length > 0) {
+    return { ok: false, reason: 'teams_unreadable' }
+  }
+  return { ok: false, reason: 'not_requested' }
+}

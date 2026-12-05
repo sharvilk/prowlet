@@ -1,0 +1,222 @@
+// What the notifier is told and what it says about it. Everything here is pure: the same event always
+// gives the same text. Pull request titles and repository names are written by strangers, so every
+// piece of text is cleaned and capped here, before any channel sees it.
+
+import type { Severity } from './findings.js'
+
+export type NotifyKind =
+  'draft_ready' | 'needs_you' | 'no_findings' | 'approved' | 'failed' | 'reminder'
+
+/** How many findings of each kind a review left. Missing or zero entries are not mentioned. */
+export type FindingCounts = {
+  blocker?: number
+  major?: number
+  minor?: number
+  nit?: number
+  question?: number
+}
+
+/**
+ * The notifier's counts for a review's findings. The review format has the severities nit, minor,
+ * major and blocker and no questions, so `question` is never set here and each severity counts under
+ * its own name. This is the one place the two vocabularies meet.
+ */
+export function countFindings(findings: readonly { severity: Severity }[]): FindingCounts {
+  const counts: FindingCounts = {}
+  for (const { severity } of findings) counts[severity] = (counts[severity] ?? 0) + 1
+  return counts
+}
+
+export type NotifyEvent = {
+  kind: NotifyKind
+  /** `owner/name`. */
+  repo: string
+  number: number
+  title: string
+  /** The pull request's address; shown only when it is an https address. */
+  url?: string | undefined
+  /** One line of detail, such as why it needs the owner. */
+  summary?: string | undefined
+  counts?: FindingCounts | undefined
+}
+
+export type NotifyChannel = 'macos' | 'webhook'
+
+const MAX_CHANNEL_LABEL = 32
+
+/**
+ * How a channel is named in a sentence for the owner. A name this build does not know is shown as
+ * itself, cut to a short length and with anything but letters, digits, `_` and `-` replaced.
+ */
+export function channelName(channel: string): string {
+  if (channel === 'macos') return 'macOS notifications'
+  if (channel === 'webhook') return 'the webhook'
+  return channel.slice(0, MAX_CHANNEL_LABEL).replace(/[^A-Za-z0-9_-]/g, '?')
+}
+
+/** Why a notification did not go out. The text never contains the webhook address or the notification text. */
+export type NotifyError =
+  | { kind: 'config'; message: string }
+  | { kind: 'spawn'; message: string }
+  | { kind: 'exit_code'; code: number | null }
+  | { kind: 'timeout' }
+  | { kind: 'network'; message: string }
+  | { kind: 'unexpected'; message: string }
+  | { kind: 'redirect'; status: number }
+  | { kind: 'http_status'; status: number }
+
+export type NotifyResult =
+  | { channel: NotifyChannel; status: 'sent' }
+  | { channel: NotifyChannel; status: 'unavailable'; reason: string }
+  | { channel: NotifyChannel; status: 'failed'; error: NotifyError }
+
+export const LIMITS = {
+  title: 60,
+  subtitle: 80,
+  body: 200,
+  repo: 100,
+  prTitle: 150,
+  summary: 140,
+} as const
+
+const ELLIPSIS = '…'
+
+/** Controls, the byte-order mark, zero-width and direction-changing characters, and line and paragraph separators. */
+function isDroppedCodePoint(cp: number): boolean {
+  return (
+    cp <= 0x1f ||
+    (cp >= 0x7f && cp <= 0x9f) ||
+    (cp >= 0x200b && cp <= 0x200f) ||
+    (cp >= 0x2028 && cp <= 0x202e) ||
+    (cp >= 0x2060 && cp <= 0x206f) ||
+    cp === 0xfeff ||
+    (cp >= 0xfff9 && cp <= 0xfffb) ||
+    (cp >= 0xd800 && cp <= 0xdfff)
+  )
+}
+
+/**
+ * One clean line: tabs and line breaks become a space, other control and invisible characters are
+ * dropped, runs of whitespace collapse, and the result is cut to `max` characters (counted as code
+ * points) with an ellipsis. Quotes, backslashes and the rest are left alone: they are only ever passed
+ * as data, never interpolated into a script or a command.
+ */
+export function cleanLine(text: unknown, max: number): string {
+  if (typeof text !== 'string') return ''
+  let out = ''
+  let pendingSpace = false
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0
+    if (
+      cp === 0x09 ||
+      cp === 0x0a ||
+      cp === 0x0d ||
+      cp === 0x2028 ||
+      cp === 0x2029 ||
+      cp === 0x20 ||
+      cp === 0xa0
+    ) {
+      pendingSpace = out.length > 0
+      continue
+    }
+    if (isDroppedCodePoint(cp)) continue
+    if (pendingSpace) out += ' '
+    pendingSpace = false
+    out += ch
+  }
+  const points = Array.from(out)
+  return points.length <= max
+    ? out
+    : points
+        .slice(0, Math.max(0, max - 1))
+        .join('')
+        .trimEnd() + ELLIPSIS
+}
+
+const LINK_BREAK = String.fromCodePoint(0x200b)
+
+/**
+ * Puts a zero-width space after every `://`, so a chat or the notification centre does not turn a
+ * web address inside a pull request title into a link or an unfurled preview. Run it after
+ * `cleanLine`, which drops zero-width characters.
+ */
+export function breakLinks(text: string): string {
+  return text.replaceAll('://', `://${LINK_BREAK}`)
+}
+
+/**
+ * A cleaned pull request title shown as a quotation, so it reads as the author's words and not as
+ * PRowlet's. Curly quotation marks inside the title become straight ones, so it cannot close its own quotation.
+ */
+export function quoteTitle(title: string): string {
+  const inner = title.replace(/[\u201c\u201d\u201e\u201f]/g, '"')
+  return inner === '' ? '' : `\u201c${inner}\u201d`
+}
+
+/** A pull request address worth showing: https, no embedded login. Anything else is dropped. */
+export function safePullRequestUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value.length > 2000) return undefined
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.username !== '' || url.password !== '') return undefined
+    return url.href
+  } catch {
+    return undefined
+  }
+}
+
+const HEADLINES: Record<NotifyKind, string> = {
+  draft_ready: 'Draft ready',
+  needs_you: 'Needs you',
+  no_findings: 'No findings',
+  approved: 'Approved',
+  failed: 'Review failed',
+  reminder: 'Still waiting',
+}
+
+export function headline(kind: NotifyKind): string {
+  return HEADLINES[kind]
+}
+
+/** `1 major, 2 nits`; empty when there is nothing to count. */
+export function describeCounts(counts: FindingCounts | null | undefined): string {
+  if (counts === undefined || counts === null || typeof counts !== 'object') return ''
+  const parts: string[] = []
+  const add = (n: number | undefined, one: string, many: string): void => {
+    if (typeof n === 'number' && Number.isInteger(n) && n > 0)
+      parts.push(`${n} ${n === 1 ? one : many}`)
+  }
+  add(counts.blocker, 'blocker', 'blockers')
+  add(counts.major, 'major', 'major')
+  add(counts.minor, 'minor', 'minor')
+  add(counts.nit, 'nit', 'nits')
+  add(counts.question, 'question', 'questions')
+  return parts.join(', ')
+}
+
+export type NotificationText = {
+  /** `PRowlet: Draft ready` */
+  title: string
+  /** `acme/api#412` */
+  subtitle: string
+  /** The pull request's title and the detail. */
+  body: string
+}
+
+/** The three lines a desktop notification shows. */
+export function notificationText(event: NotifyEvent): NotificationText {
+  const repo = cleanLine(event.repo, LIMITS.repo)
+  const number = Number.isInteger(event.number) && event.number >= 0 ? `#${event.number}` : ''
+  const detail = [describeCounts(event.counts), cleanLine(event.summary, LIMITS.summary)].filter(
+    (p) => p !== '',
+  )
+  const lead = quoteTitle(cleanLine(event.title, LIMITS.prTitle))
+  const title = cleanLine(`PRowlet: ${headline(event.kind)}`, LIMITS.title)
+  const body = cleanLine([lead, ...detail].filter((p) => p !== '').join(' · '), LIMITS.body)
+  return {
+    title,
+    subtitle: cleanLine(`${repo}${number}`, LIMITS.subtitle),
+    // An empty body can make `display notification` fail, so the headline stands in for it.
+    body: body === '' ? title : breakLinks(body),
+  }
+}

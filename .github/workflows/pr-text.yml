@@ -1,0 +1,40 @@
+name: Pull request text
+
+# A pull request's title and body are public. This fails a pull request whose title or body holds one of the
+# private needles (see scripts/pr-text-scan.mjs for the format and the rules). Its own workflow, with `edited`
+# among the types: editing a title or a body triggers none of the types ci.yml runs on. Nothing is installed, and
+# the text reaches the script through `env`, never spliced into a `run:` script.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-text:
+    name: pull request text
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          # This job installs nothing, so there is nothing to restore or save.
+          package-manager-cache: false
+      - name: Scan the title and body
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          LEAK_SCAN_EXTRA: ${{ secrets.LEAK_SCAN_EXTRA }}
+          # A pull request from this repository gets the secret, so its absence is an error; a fork's pull request
+          # and dependabot's get none, and the script then passes with a notice.
+          REQUIRE_NEEDLES: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+        run: node scripts/pr-text-scan.mjs

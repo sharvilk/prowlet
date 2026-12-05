@@ -1,0 +1,57 @@
+// Runs the built `prowlet` bin as a person would: the help lists the commands, a built command works
+// against an empty state folder (never the real one), and a command that is not built yet answers on
+// stderr with a non-zero exit, and the setup commands and `doctor` refuse a bad command line. Run by `pnpm build` after it compiles.
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const bin = fileURLToPath(new URL('../bin/prowlet.mjs', import.meta.url))
+// Every child gets its own absolute state folder, so an inherited PROWLET_HOME (a relative one is
+// refused, any other would be used) can neither fail the smoke nor touch the real folder.
+const state = mkdtempSync(join(tmpdir(), 'prowlet-smoke-'))
+process.on('exit', () => rmSync(state, { recursive: true, force: true }))
+const env = { ...process.env, PROWLET_HOME: state }
+const run = (...args) => spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env })
+
+const fail = (message) => {
+  console.error(`smoke: ${message}`)
+  process.exit(1)
+}
+
+const help = run('--help')
+if (help.status !== 0) fail(`--help exited ${help.status}`)
+for (const name of ['init', 'start', 'service', 'run', 'status', 'queue', 'review', 'doctor']) {
+  if (!help.stdout.includes(`prowlet ${name}`)) fail(`--help does not list '${name}'`)
+}
+
+const built = run('status')
+if (built.status !== 0) fail(`status exited ${built.status}`)
+if (!built.stdout.includes('prowlet status')) fail('status did not print its screen')
+
+// A usage error ends the setup commands and doctor before any program is started or any file is written.
+const home = mkdtempSync(join(tmpdir(), 'prowlet-smoke-home-'))
+try {
+  const env = { ...process.env, HOME: home, PROWLET_HOME: join(home, 'state') }
+  for (const args of [
+    ['init', '--bogus'],
+    ['service', 'install', 'extra'],
+    ['doctor', '--bogus'],
+  ]) {
+    const bad = spawnSync(process.execPath, [bin, ...args], { encoding: 'utf8', env })
+    if (bad.status !== 2) fail(`${args.join(' ')} exited ${bad.status}, not 2`)
+    if (!bad.stderr.includes('usage: prowlet')) fail(`${args.join(' ')} did not print its usage`)
+  }
+} finally {
+  rmSync(home, { recursive: true, force: true })
+}
+
+const unbuilt = run('replies')
+if (unbuilt.status === 0) fail('an unbuilt command exited 0')
+if (!unbuilt.stderr.includes('not built yet')) fail('an unbuilt command did not say so')
+
+const unknown = run('nope')
+if (unknown.status !== 2) fail(`an unknown command exited ${unknown.status}, not 2`)
+
+console.log('smoke: ok')

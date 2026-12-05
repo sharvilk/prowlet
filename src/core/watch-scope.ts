@@ -1,0 +1,176 @@
+// Which repositories PRowlet watches, and the per-repository settings. The default watches
+// nothing: a person turns repositories on by listing them, or chooses "every repository where my
+// review is requested" on purpose. Settings are a typed shape so later features (approval) add a
+// field rather than a new mechanism.
+
+import type { RepoKey } from './watch-types.js'
+
+/** Per-repository settings. Approval stays off until a repository's own entry turns it on. */
+export type RepoSettings = {
+  /** Review requests made to one of the owner's teams count (the owner's own requests always do). */
+  teams: boolean
+  approve: boolean
+}
+
+export const DEFAULT_REPO_SETTINGS: RepoSettings = { teams: true, approve: false }
+
+export const NO_AI_REVIEW_LABEL = 'no-ai-review'
+
+export type WatchConfig = {
+  /** `list`: only the repositories named in `repos`. `all`: every repository where review is requested. */
+  allow: 'list' | 'all'
+  /** Lower-case patterns, `owner/name` or `owner/*`, with the settings they override. */
+  repos: readonly { pattern: string; settings: Partial<RepoSettings> }[]
+  skipLabels: readonly string[]
+  skipAuthors: readonly string[]
+  safetyNetMinutes: number
+}
+
+export const DEFAULT_WATCH_CONFIG: WatchConfig = {
+  allow: 'list',
+  repos: [],
+  skipLabels: [NO_AI_REVIEW_LABEL],
+  skipAuthors: [],
+  safetyNetMinutes: 5,
+}
+
+export const PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?:\*|[A-Za-z0-9._-]{1,100})$/
+const KNOWN = {
+  top: ['watch', 'repos', 'skip'],
+  watch: ['allow', 'safety_net_search_minutes'],
+  repo: ['teams', 'approve'],
+  skip: ['labels', 'authors'],
+}
+
+export type ConfigResult = { ok: true; config: WatchConfig } | { ok: false; error: string }
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function unknownKey(o: Record<string, unknown>, known: readonly string[]): string | undefined {
+  return Object.keys(o).find((k) => !known.includes(k))
+}
+
+function stringList(v: unknown): string[] | null {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string' && x.trim() !== '')
+    ? (v as string[])
+    : null
+}
+
+/**
+ * Reads the watching part of the parsed configuration file:
+ *
+ *   { watch: { allow: 'all', safety_net_search_minutes: 5 },
+ *     repos: { 'acme/api': { teams: false }, 'acme/*': {} },
+ *     skip: { labels: ['wip'], authors: ['renovate[bot]'] } }
+ *
+ * Anything it does not understand is an error, never a guess: an allow-list that is read wrongly
+ * could watch repositories nobody chose.
+ */
+export function parseWatchConfig(raw: unknown): ConfigResult {
+  const fail = (error: string): ConfigResult => ({ ok: false, error })
+  if (raw === undefined) return { ok: true, config: DEFAULT_WATCH_CONFIG }
+  if (!isObject(raw)) return fail('the configuration must be a table')
+  const extra = unknownKey(raw, KNOWN.top)
+  if (extra !== undefined) return fail(`unknown setting '${extra}'`)
+
+  let allow: WatchConfig['allow'] = 'list'
+  let safetyNetMinutes = DEFAULT_WATCH_CONFIG.safetyNetMinutes
+  const watch = raw['watch']
+  if (watch !== undefined) {
+    if (!isObject(watch)) return fail("'watch' must be a table")
+    const bad = unknownKey(watch, KNOWN.watch)
+    if (bad !== undefined) return fail(`unknown setting 'watch.${bad}'`)
+    const a = watch['allow']
+    if (a !== undefined) {
+      if (a !== 'list' && a !== 'all') return fail('\'watch.allow\' must be "list" or "all"')
+      allow = a
+    }
+    const m = watch['safety_net_search_minutes']
+    if (m !== undefined) {
+      if (typeof m !== 'number' || !Number.isInteger(m) || m < 1 || m > 1440) {
+        return fail("'watch.safety_net_search_minutes' must be a whole number from 1 to 1440")
+      }
+      safetyNetMinutes = m
+    }
+  }
+
+  const repos: WatchConfig['repos'][number][] = []
+  const rawRepos = raw['repos']
+  if (rawRepos !== undefined) {
+    if (!isObject(rawRepos)) return fail("'repos' must be a table")
+    for (const [pattern, value] of Object.entries(rawRepos)) {
+      if (!PATTERN.test(pattern)) {
+        return fail(`'${pattern}' is not a repository: write owner/name or owner/*`)
+      }
+      if (!isObject(value)) return fail(`'repos.${pattern}' must be a table`)
+      const bad = unknownKey(value, KNOWN.repo)
+      if (bad !== undefined) return fail(`unknown setting 'repos.${pattern}.${bad}'`)
+      const settings: Partial<RepoSettings> = {}
+      for (const key of ['teams', 'approve'] as const) {
+        const v = value[key]
+        if (v === undefined) continue
+        if (typeof v !== 'boolean') return fail(`'repos.${pattern}.${key}' must be true or false`)
+        settings[key] = v
+      }
+      repos.push({ pattern: pattern.toLowerCase(), settings })
+    }
+  }
+
+  let skipLabels = [...DEFAULT_WATCH_CONFIG.skipLabels]
+  let skipAuthors: string[] = []
+  const skip = raw['skip']
+  if (skip !== undefined) {
+    if (!isObject(skip)) return fail("'skip' must be a table")
+    const bad = unknownKey(skip, KNOWN.skip)
+    if (bad !== undefined) return fail(`unknown setting 'skip.${bad}'`)
+    if (skip['labels'] !== undefined) {
+      const labels = stringList(skip['labels'])
+      if (labels === null) return fail("'skip.labels' must be a list of names")
+      skipLabels = [...new Set([...skipLabels, ...labels.map((l) => l.toLowerCase())])]
+    }
+    if (skip['authors'] !== undefined) {
+      const authors = stringList(skip['authors'])
+      if (authors === null) return fail("'skip.authors' must be a list of logins")
+      skipAuthors = [...new Set(authors.map((a) => a.toLowerCase()))]
+    }
+  }
+
+  return { ok: true, config: { allow, repos, skipLabels, skipAuthors, safetyNetMinutes } }
+}
+
+/** True when nothing can ever be watched: no repository is listed and "all" was not chosen. */
+export function watchesNothing(config: WatchConfig): boolean {
+  return config.allow === 'list' && config.repos.length === 0
+}
+
+function matches(pattern: string, repo: RepoKey): boolean {
+  if (pattern.endsWith('/*')) return repo.startsWith(pattern.slice(0, -1))
+  return pattern === repo
+}
+
+/** Whether a repository is watched, and the settings that apply to it (an exact entry beats `owner/*`). */
+export function resolveRepo(
+  config: WatchConfig,
+  repo: RepoKey,
+): { allowed: boolean; settings: RepoSettings } {
+  const exact = config.repos.find((r) => r.pattern === repo)
+  const entry = exact ?? config.repos.find((r) => matches(r.pattern, repo))
+  const allowed = config.allow === 'all' || entry !== undefined
+  return { allowed, settings: { ...DEFAULT_REPO_SETTINGS, ...(entry?.settings ?? {}) } }
+}
+
+/** The allow-list entry that covers a repository: '*' when everything is watched, null when none does. */
+export function scopeOf(config: WatchConfig, repo: RepoKey): string | null {
+  if (config.allow === 'all') return '*'
+  const entry =
+    config.repos.find((r) => r.pattern === repo) ??
+    config.repos.find((r) => matches(r.pattern, repo))
+  return entry?.pattern ?? null
+}
+
+/** Every entry the allow-list has now (see `scopeOf`). */
+export function scopesOf(config: WatchConfig): string[] {
+  return config.allow === 'all' ? ['*'] : config.repos.map((r) => r.pattern)
+}

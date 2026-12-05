@@ -1,0 +1,54 @@
+name: CodeQL
+
+# Static analysis: GitHub's CodeQL over the code that ships or runs in CI, on every push to main, on every pull
+# request and weekly. This is the workflow route; GitHub's "default setup" (Settings, Code security) must stay off,
+# or GitHub refuses this workflow's results.
+#
+# Actions are pinned to full commit SHAs; the trailing "# vX" comment is the human-readable version, and
+# Dependabot (github-actions) bumps both.
+
+on:
+  push:
+    branches: [main]
+  # No path filter on the pull request trigger: if CodeQL becomes a required check, a skipped workflow never
+  # reports and the pull request waits for it forever.
+  pull_request:
+  schedule:
+    # Weekly, so an advisory-driven query update is run against an unchanged main too.
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  analyze:
+    name: analyze (javascript-typescript)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A job's own permissions replace the workflow's, so the three the analysis needs are all named here: it reads
+    # the code, uploads its findings as code-scanning alerts, and reads the workflow runs it reports against.
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          # TypeScript is analysed from source, so there is no build to run.
+          languages: javascript-typescript
+          build-mode: none
+          # The default query suite, over what ships or runs in CI. Not the tests: their stubs and fixtures are
+          # written to look like the inputs these queries warn about, so they report false positives.
+          config: |
+            paths-ignore:
+              - tests
+      - uses: github/codeql-action/analyze@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+        with:
+          category: /language:javascript-typescript

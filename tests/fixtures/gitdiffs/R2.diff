@@ -1,0 +1,20 @@
+diff --git a/.gitmodules b/.gitmodules
+index 5c0ca22..69661c2 100644
+--- a/.gitmodules
++++ b/.gitmodules
+@@ -1,3 +1,3 @@
+ [submodule "vendor"]
+-	path = vendor
++	path = lib
+ 	url = /example/sub
+diff --git a/vendor b/lib
+similarity index 100%
+rename from vendor
+rename to lib
+diff --git a/src/a.ts b/src/a.ts
+index 4171549..a853d87 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1 +1 @@
+-export const a = 1
++export const a = 2

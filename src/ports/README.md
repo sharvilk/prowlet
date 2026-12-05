@@ -1,0 +1,877 @@
+# src/ports: the impure side of the watcher
+
+The pure core defines what it needs as types ([../core/watch-ports.ts](../core/watch-ports.ts)); these files are the
+implementations that touch the machine. The older ports (clock, random, process, atomic state files) are described in
+[../README.md](../README.md). The rules the watcher follows are in [../core/README.md](../core/README.md).
+
+```text
+ src/core/command-*.ts ──use──► AppPorts ◄─implements── app.ts ──► config.toml, state.db, lockfile.ts, reviewRunner.ts
+ src/core/watcher.ts ──uses──► GithubHttp ◄─implements── github-http.ts ──► api.github.com   (GET only)
+ (the publish step, drafts only) ──► DraftWriter ◄─implements── githubWriter.ts ──► api.github.com   (four review writes)
+        │                                                     │ asks for a token
+        │                                                     ▼
+        │                                  TokenSource ◄── gh-token.ts ──► `gh auth token` (process port)
+        ├────────────uses──► WatchStore ◄─implements── watch-store.ts ──► ~/.prowlet/state.db (node:sqlite)
+        │                                                     └─ sqlite.ts loads node:sqlite quietly
+ watch-runner.ts: pass ─► wait (GitHub's interval, or back-off) ─► pass ...   until told to stop
+```
+
+## github-http.ts
+
+`githubHttp({ tokens })` returns the read-only port. It sends `GET` to `https://api.github.com` with
+`Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: prowlet`, and `If-None-Match` when given an ETag. There is no
+code path for another method. It returns the status, the headers (lower-case names) and the parsed JSON body, `null` for a 304 and `undefined` for a reply that is not JSON. A 401 makes the token source forget
+its token. A response over 8 MiB, or a failure to reach GitHub (within 30 seconds), is a typed error that never
+contains the token. A caller may pass an abort signal with a read (the notification sender does, so a stop request abandons a slow read); it ends the request as the 30-second limit does. Redirects are followed by `fetch`, which drops the `Authorization` header when the host changes.
+
+## githubWriter.ts: the review writer
+
+`githubWriter({ tokens })` is the only code that writes to GitHub. It is a separate port from `github-http.ts`, which
+stays GET only, and it takes a token source of the same kind: `app.writer()` (which hands out only `createPendingReview`, whatever the writer it wraps can do, so submit, dismiss and delete are out of reach at run time as well as in the type) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
+types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it, only for a private draft, and no `src/` file outside this one and the type file names the submit, dismiss and delete calls (`tests/lint/writer-calls.test.ts`).
+
+```text
+ caller ──► ReviewWriter ──validate──► one of four requests ──► https://api.github.com (fixed host, no redirects)
+              │  bad input: refused here, nothing sent
+              └─ every reply (or none) becomes { ok: true, ... } or { ok: false, kind, message, status? }
+```
+
+| Operation | Request | Sends | Result on success |
+| --- | --- | --- | --- |
+| `createPendingReview` | `POST /repos/{owner}/{name}/pulls/{n}/reviews` | `commit_id`, `body`, `comments` (each `path`, `line`, `side`, `body`, and `start_line` and `start_side` for a range); no `event` | `{ ok: true, reviewId }` |
+| `submitReview` | `POST .../reviews/{id}/events` | `event`: `COMMENT` or `APPROVE` | `{ ok: true, reviewId, state }` |
+| `dismissReview` | `PUT .../reviews/{id}/dismissals` | `message` | `{ ok: true, reviewId, state }` |
+| `deletePendingReview` | `DELETE .../reviews/{id}` | nothing | `{ ok: true }` |
+
+Why a pending review: GitHub's REST documentation says a review created without an `event` is left in the state
+`PENDING` (verified in the documentation). That a pending review is visible only to its author is GitHub's behaviour
+as its help describes it for the web interface; the REST page does not say it, so it is not yet confirmed here and is to be
+confirmed by a live probe before the writer is used for real. PRowlet posts as its owner, so the draft is meant to sit
+in his own review box on the pull request, for him to submit. `createPendingReview` checks that GitHub's reply says
+`PENDING` and that its `commit_id` is the commit that was sent (compared in lower case; a reply without one counts as a
+mismatch); anything else is a `bad_response` that carries the review's id, so the caller knows something was posted: a
+pending one can be deleted; one that came back submitted cannot (an `APPROVED` one can be dismissed, a `COMMENTED` one
+only edited by hand).
+`REQUEST_CHANGES` is not available: `submitReview` refuses it before sending anything. Whether to dismiss is the
+caller's call; `dismissReview` and `deletePendingReview` act on the id they are given and GitHub refuses a delete of a
+submitted review.
+
+Worked example: `createPendingReview({ repo: 'octo/hello-world', number: 12, commitId: <40 hex>, body: 'Looks fine.',
+comments: [{ path: 'src/a.ts', line: 20, side: 'RIGHT', body: 'Why?', startLine: 15 }] })` sends
+`POST https://api.github.com/repos/octo/hello-world/pulls/12/reviews` with `Authorization: Bearer <token>`,
+`Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: prowlet` and the JSON body
+`{"commit_id":"<40 hex>","body":"Looks fine.","comments":[{"path":"src/a.ts","line":20,"side":"RIGHT","body":"Why?","start_line":15,"start_side":"RIGHT"}]}`.
+
+Every URL is built from checked parts: the repository must pass the repository-name rules (`owner/name`, exactly one
+slash), numbers and review ids must be positive safe whole numbers, a comment `line` and `startLine` at most 10,000,000, a commit id is 40 hex digits (sent in lower case),
+a comment needs a path (no NUL), a positive `line`, `side` of `LEFT` or `RIGHT`, text, and a `startLine` below its
+`line` when it is a range; review and comment text is capped at 65,536 characters, and a review carries at most 100 comments. The host is fixed. The request has a
+30-second timeout, `redirect: 'manual'` (a redirect is never followed), and a reply over 1 MiB is refused: a
+`Content-Length` above the cap is refused without reading, otherwise reading stops at the cap. The token
+comes from the token source for each request, goes only into the `Authorization` header, and is never in a URL, a log,
+a sentence or a result; a 401 makes the token source forget it. No operation throws: input that is not the expected
+shape (a null request, a comment that is not an object, a repository that is not a string) is refused as `bad_request`,
+and anything unexpected thrown inside an operation, a getter that throws on the input for example, becomes the
+`internal` failure. `retryAfterMs` comes from `Retry-After` (whole seconds, or an HTTP date), else from
+`X-RateLimit-Reset`, else 60 seconds; an empty or unreadable `Retry-After` is never taken as 0, and a wait longer than one hour is cut to one hour (3,600,000 ms), whichever header it came from.
+
+What a caller sees when it fails (`kind`, then the sentence exactly; GitHub's own message text is read only to tell the
+three 422 cases of a create apart and is never repeated):
+
+| kind | When | Sentence |
+| --- | --- | --- |
+| `bad_request` | input refused, nothing sent | `the review request was not sent: <reason>`, the reason one of: `the request is not an object`, `the repository is not written owner/name`, `the pull request number is not a positive whole number`, `the review id is not a positive whole number`, `the commit id is not 40 hex digits`, `the review text is too long`, `the comments are not a list`, `there are more than 100 comments`, `a comment is not an object`, `a comment has no usable file path`, `a comment line is not a whole number from 1 to 10000000`, `a comment side is not LEFT or RIGHT`, `a comment is empty or too long`, `a comment start line is not a whole number from 1 to 10000000 below its line`, `a comment start side is not LEFT or RIGHT`, `a comment gives a start side without a start line`, `the review event is not COMMENT or APPROVE`, `the dismissal message is empty or too long` |
+| `token_unavailable` | the token source threw | `the GitHub token could not be had; run `gh auth login`` |
+| `auth` | 401 | `GitHub did not accept the token (401); run `gh auth login`` |
+| `forbidden` | 403 that is not a rate limit | `GitHub refused the request (403): the token may not review in this repository` |
+| `rate_limited` | 429, or 403 with `Retry-After` or `X-RateLimit-Remaining: 0`; `retryAfterMs` when GitHub said how long | `GitHub is limiting requests; try again later` |
+| `not_found` | 404 | `GitHub could not find the pull request or the review (404)` |
+| `pending_review_exists` | create, 422: this account already has a pending review on the pull request | `a pending review by this account already exists on the pull request` |
+| `line_not_in_diff` | create, 422: a comment line (or the start of a range) is not in the diff | `a comment is on a line that is not part of the pull request diff` |
+| `commit_not_in_pull_request` | create, 422: the commit is not one of the pull request's | `the commit is not part of the pull request` |
+| `rejected` | any other 422 or other 4xx | `GitHub rejected the request (<status>)`, with the status number |
+| `server` | 5xx | `GitHub had a problem; try again later` |
+| `network` | the request failed or timed out | `could not reach GitHub; will try again` |
+| `bad_response` | a redirect, an over-large reply, or a reply without a review id and state (or a created review that is not `PENDING`, or whose `commit_id` is not the one sent) | `GitHub sent a reply that was not what was expected` |
+| `internal` | something unexpected was thrown inside an operation | `the review writer hit an unexpected error; check the pull request for a review` |
+
+The three 422 wordings that tell `pending_review_exists`, `line_not_in_diff` and `commit_not_in_pull_request` apart
+are not published by GitHub and are unverified until a live probe of GitHub's 422 responses has been run. An unmatched wording falls to `rejected (422)`, so a
+wrong guess makes the failure less specific. The 65,536-character cap is also unverified.
+
+What it never does: send `REQUEST_CHANGES`, create a review with an `event`, post a comment outside a review, resolve a
+thread, touch a notification, merge, or send any other request; talk to any host but `api.github.com`; follow a
+redirect; read anything (no GET: reading reviews stays on `github-http.ts`); decide whether a write should happen.
+`tests/lint/github-read-only.test.ts` does not try to recognise a write by how it is spelled. It pins the
+capabilities a write needs, for every `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` file under `src`
+(comments ignored, and text inside single- and double-quoted strings, and inside template literals without `${}`,
+ignored when looking for `fetch`):
+
+- A file may use `fetch` (called, passed on or aliased), `new Request(`, import `node:http`, `node:https`, `node:http2`,
+  `node:net`, `node:tls`, `node:dgram` or one of these packages: `undici`, `axios`, `node-fetch`, `cross-fetch`,
+  `isomorphic-fetch`, `got`, `ky`, `superagent`, `needle`, `request`, `requests`, `phin`, `bent`, `ws`, `octokit`,
+  `@octokit/*`, or import `node:child_process`, only if
+  it is in the allow-list below, and only for the capability listed. The computed map of file to capabilities must
+  equal the allow-list exactly.
+- The program `gh` may be named (quoted, as a quoted path ending in `/gh`, or at the start of a shell string) only on
+  the lines listed below. Programs other than `gh`, and the arguments passed to any program, are not checked: any file
+  may start any program through the process port, so `processes.run('git', [..., 'push'])`, `curl -X POST`, `ssh`,
+  `node -e`, or `sh -c 'cd x && gh pr merge 1'` (`gh` not at the start of the string) pass this test. `git` runs in a
+  clone with the owner's own credential helper (or one built from `gh auth git-credential`), so a `git push` added there
+  would be a real write with his rights. No code in `src` passes `push` to git today; that was checked by hand, not by
+  this test. The fix, not built yet: an allow-list of the program names passed to `processes.run` and `programs.find`.
+- `github-http.ts` may name a `method` only as `method: 'GET',` and has no `body:` key.
+- `githubWriter.ts` has exactly the four review routes in its `ROUTES` table (compared whole, whitespace and trailing
+  commas ignored); outside the table it names no `method` (except the line that passes the table's method on and the
+  type that carries it) and no endpoint path.
+- `notifyWebhook.ts` has exactly one `method` line, `method: 'POST',`.
+- `GithubHttp` (the read port in `core/watch-ports.ts`) has the one method `get`.
+
+| File | Allowed | Why |
+| --- | --- | --- |
+| `ports/github-http.ts` | `fetch` | the read-only GitHub client, GET only |
+| `ports/githubWriter.ts` | `fetch` | the review writer's four routes |
+| `ports/notifyWebhook.ts` | `fetch` | the notifier's one POST, to the owner's own address, never to GitHub |
+| `ports/process.ts` | `child_process` | the one place programs are started; ESLint forbids it everywhere else |
+| `ports/gh-token.ts` | `gh` on its one `auth token` line | asks the owner's `gh` for the sign-in token |
+| `ports/reviewRunner.ts` | `gh` on a `programs.find('gh', ...)` line and on `auth git-credential` | finds `gh` to build git's credential helper for a clone (a read of the sign-in; the file may not exist on every branch, in which case nothing is checked) |
+
+Every write shape and every honest line in the test file is a regression sample: each write sample must fail in an
+ordinary file and each honest line must pass.
+
+Its limits: it reads text. A new file that legitimately needs the network, a process module or `gh` must be added to the
+allow-list on purpose, which is the point: the change then gets a human look. It cannot see a program name or an
+address built at run time (`'g' + 'h'`, a name read from the environment), a module loaded under a name it does not
+know, or code outside `src`. A write added inside an allowed file is caught only by the route-table, method and
+body checks above. A reviewer should still read any change that touches a request.
+
+The package list is a deny-list: a package not on it (`graphql-request`, `ofetch`, `@actions/github`, `simple-git`,
+`execa`, among others) is not seen. `src/core` cannot import any package (ESLint allows only relative imports there), so
+this applies to `src/ports` and `src/index.ts`. `package.json` has no runtime `dependencies` today; adding one is the
+moment to check what it can reach. The fix, not built yet: assert that `dependencies` stays empty.
+
+It fails some honest lines; rephrase the line rather than widen the allow-list. These are: the word `fetch` in a
+template literal with `${}` or in a regular-expression literal, or `fetch` as a property, method or destructured name
+(the failure says `capability fetch` without the line); and a string that is exactly `gh`, starts with `gh `
+(`'gh is not installed'`), or ends in `/gh` (`'https://github.com/cli/gh'`). A `' // '` inside a string hides the rest
+of its line.
+
+`tests/ports/githubWriter.test.ts` runs the writer against a fake `fetch` with synthetic replies: the statuses and
+fields follow GitHub's REST documentation, the 422 message texts are guesses.
+
+## githubWriter.ts: the review writer
+
+`githubWriter({ tokens })` is the only code that writes to GitHub. It is a separate port from `github-http.ts`, which
+stays GET only, and it takes the same token source, so the token is the owner's, asked of `gh` and held in memory. The
+types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it, only for a private draft.
+
+```text
+ caller ──► ReviewWriter ──validate──► one of four requests ──► https://api.github.com (fixed host, no redirects)
+              │  bad input: refused here, nothing sent
+              └─ every reply (or none) becomes { ok: true, ... } or { ok: false, kind, message, status? }
+```
+
+| Operation | Request | Sends | Result on success |
+| --- | --- | --- | --- |
+| `createPendingReview` | `POST /repos/{owner}/{name}/pulls/{n}/reviews` | `commit_id`, `body`, `comments` (each `path`, `line`, `side`, `body`, and `start_line` and `start_side` for a range); no `event` | `{ ok: true, reviewId }` |
+| `submitReview` | `POST .../reviews/{id}/events` | `event`: `COMMENT` or `APPROVE` | `{ ok: true, reviewId, state }` |
+| `dismissReview` | `PUT .../reviews/{id}/dismissals` | `message` | `{ ok: true, reviewId, state }` |
+| `deletePendingReview` | `DELETE .../reviews/{id}` | nothing | `{ ok: true }` |
+
+Why a pending review: GitHub's REST documentation says a review created without an `event` is left in the state
+`PENDING` (verified in the documentation). That a pending review is visible only to its author is GitHub's behaviour
+as its help describes it for the web interface; the REST page does not say it, so it is not yet confirmed here and is to be
+confirmed by a live probe before the writer is used for real. PRowlet posts as its owner, so the draft is meant to sit
+in his own review box on the pull request, for him to submit. `createPendingReview` checks that GitHub's reply says
+`PENDING` and that its `commit_id` is the commit that was sent (compared in lower case; a reply without one counts as a
+mismatch); anything else is a `bad_response` that carries the review's id, so the caller knows something was posted: a
+pending one can be deleted; one that came back submitted cannot (an `APPROVED` one can be dismissed, a `COMMENTED` one
+only edited by hand).
+`REQUEST_CHANGES` is not available: `submitReview` refuses it before sending anything. Whether to dismiss is the
+caller's call; `dismissReview` and `deletePendingReview` act on the id they are given and GitHub refuses a delete of a
+submitted review.
+
+Worked example: `createPendingReview({ repo: 'octo/hello-world', number: 12, commitId: <40 hex>, body: 'Looks fine.',
+comments: [{ path: 'src/a.ts', line: 20, side: 'RIGHT', body: 'Why?', startLine: 15 }] })` sends
+`POST https://api.github.com/repos/octo/hello-world/pulls/12/reviews` with `Authorization: Bearer <token>`,
+`Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: prowlet` and the JSON body
+`{"commit_id":"<40 hex>","body":"Looks fine.","comments":[{"path":"src/a.ts","line":20,"side":"RIGHT","body":"Why?","start_line":15,"start_side":"RIGHT"}]}`.
+
+Every URL is built from checked parts: the repository must pass the repository-name rules (`owner/name`, exactly one
+slash), numbers and review ids must be positive safe whole numbers, a comment `line` and `startLine` at most 10,000,000, a commit id is 40 hex digits (sent in lower case),
+a comment needs a path (no NUL), a positive `line`, `side` of `LEFT` or `RIGHT`, text, and a `startLine` below its
+`line` when it is a range; review and comment text is capped at 65,536 characters, and a review carries at most 100 comments. The host is fixed. The request has a
+30-second timeout, `redirect: 'manual'` (a redirect is never followed), and a reply over 1 MiB is refused: a
+`Content-Length` above the cap is refused without reading, otherwise reading stops at the cap. The token
+comes from the token source for each request, goes only into the `Authorization` header, and is never in a URL, a log,
+a sentence or a result; a 401 makes the token source forget it. No operation throws: input that is not the expected
+shape (a null request, a comment that is not an object, a repository that is not a string) is refused as `bad_request`,
+and anything unexpected thrown inside an operation, a getter that throws on the input for example, becomes the
+`internal` failure. `retryAfterMs` comes from `Retry-After` (whole seconds, or an HTTP date), else from
+`X-RateLimit-Reset`, else 60 seconds; an empty or unreadable `Retry-After` is never taken as 0, and a wait longer than one hour is cut to one hour (3,600,000 ms), whichever header it came from.
+
+What a caller sees when it fails (`kind`, then the sentence exactly; GitHub's own message text is read only to tell the
+three 422 cases of a create apart and is never repeated):
+
+| kind | When | Sentence |
+| --- | --- | --- |
+| `bad_request` | input refused, nothing sent | `the review request was not sent: <reason>`, the reason one of: `the request is not an object`, `the repository is not written owner/name`, `the pull request number is not a positive whole number`, `the review id is not a positive whole number`, `the commit id is not 40 hex digits`, `the review text is too long`, `the comments are not a list`, `there are more than 100 comments`, `a comment is not an object`, `a comment has no usable file path`, `a comment line is not a whole number from 1 to 10000000`, `a comment side is not LEFT or RIGHT`, `a comment is empty or too long`, `a comment start line is not a whole number from 1 to 10000000 below its line`, `a comment start side is not LEFT or RIGHT`, `a comment gives a start side without a start line`, `the review event is not COMMENT or APPROVE`, `the dismissal message is empty or too long` |
+| `token_unavailable` | the token source threw | `the GitHub token could not be had; run `gh auth login`` |
+| `auth` | 401 | `GitHub did not accept the token (401); run `gh auth login`` |
+| `forbidden` | 403 that is not a rate limit | `GitHub refused the request (403): the token may not review in this repository` |
+| `rate_limited` | 429, or 403 with `Retry-After` or `X-RateLimit-Remaining: 0`; `retryAfterMs` when GitHub said how long | `GitHub is limiting requests; try again later` |
+| `not_found` | 404 | `GitHub could not find the pull request or the review (404)` |
+| `pending_review_exists` | create, 422: this account already has a pending review on the pull request | `a pending review by this account already exists on the pull request` |
+| `line_not_in_diff` | create, 422: a comment line (or the start of a range) is not in the diff | `a comment is on a line that is not part of the pull request diff` |
+| `commit_not_in_pull_request` | create, 422: the commit is not one of the pull request's | `the commit is not part of the pull request` |
+| `rejected` | any other 422 or other 4xx | `GitHub rejected the request (<status>)`, with the status number |
+| `server` | 5xx | `GitHub had a problem; try again later` |
+| `network` | the request failed or timed out | `could not reach GitHub; will try again` |
+| `bad_response` | a redirect, an over-large reply, or a reply without a review id and state (or a created review that is not `PENDING`, or whose `commit_id` is not the one sent) | `GitHub sent a reply that was not what was expected` |
+| `internal` | something unexpected was thrown inside an operation | `the review writer hit an unexpected error; check the pull request for a review` |
+
+The three 422 wordings that tell `pending_review_exists`, `line_not_in_diff` and `commit_not_in_pull_request` apart
+are not published by GitHub and are unverified until a live probe of GitHub's 422 responses has been run. An unmatched wording falls to `rejected (422)`, so a
+wrong guess makes the failure less specific. The 65,536-character cap is also unverified.
+
+What it never does: send `REQUEST_CHANGES`, create a review with an `event`, post a comment outside a review, resolve a
+thread, touch a notification, merge, or send any other request; talk to any host but `api.github.com`; follow a
+redirect; read anything (no GET: reading reviews stays on `github-http.ts`); decide whether a write should happen.
+`tests/lint/github-read-only.test.ts` does not try to recognise a write by how it is spelled. It pins the
+capabilities a write needs, for every `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` file under `src`
+(comments ignored, and text inside single- and double-quoted strings, and inside template literals without `${}`,
+ignored when looking for `fetch`):
+
+- A file may use `fetch` (called, passed on or aliased), `new Request(`, import `node:http`, `node:https`, `node:http2`,
+  `node:net`, `node:tls`, `node:dgram` or one of these packages: `undici`, `axios`, `node-fetch`, `cross-fetch`,
+  `isomorphic-fetch`, `got`, `ky`, `superagent`, `needle`, `request`, `requests`, `phin`, `bent`, `ws`, `octokit`,
+  `@octokit/*`, or import `node:child_process`, only if
+  it is in the allow-list below, and only for the capability listed. The computed map of file to capabilities must
+  equal the allow-list exactly.
+- The program `gh` may be named (quoted, as a quoted path ending in `/gh`, or at the start of a shell string) only on
+  the lines listed below. Programs other than `gh`, and the arguments passed to any program, are not checked: any file
+  may start any program through the process port, so `processes.run('git', [..., 'push'])`, `curl -X POST`, `ssh`,
+  `node -e`, or `sh -c 'cd x && gh pr merge 1'` (`gh` not at the start of the string) pass this test. `git` runs in a
+  clone with the owner's own credential helper (or one built from `gh auth git-credential`), so a `git push` added there
+  would be a real write with his rights. No code in `src` passes `push` to git today; that was checked by hand, not by
+  this test. The fix, not built yet: an allow-list of the program names passed to `processes.run` and `programs.find`.
+- `github-http.ts` may name a `method` only as `method: 'GET',` and has no `body:` key.
+- `githubWriter.ts` has exactly the four review routes in its `ROUTES` table (compared whole, whitespace and trailing
+  commas ignored); outside the table it names no `method` (except the line that passes the table's method on and the
+  type that carries it) and no endpoint path.
+- `notifyWebhook.ts` has exactly one `method` line, `method: 'POST',`.
+- `GithubHttp` (the read port in `core/watch-ports.ts`) has the one method `get`.
+
+| File | Allowed | Why |
+| --- | --- | --- |
+| `ports/github-http.ts` | `fetch` | the read-only GitHub client, GET only |
+| `ports/githubWriter.ts` | `fetch` | the review writer's four routes |
+| `ports/notifyWebhook.ts` | `fetch` | the notifier's one POST, to the owner's own address, never to GitHub |
+| `ports/process.ts` | `child_process` | the one place programs are started; ESLint forbids it everywhere else |
+| `ports/gh-token.ts` | `gh` on its one `auth token` line | asks the owner's `gh` for the sign-in token |
+| `ports/reviewRunner.ts` | `gh` on a `programs.find('gh', ...)` line and on `auth git-credential` | finds `gh` to build git's credential helper for a clone (a read of the sign-in; the file may not exist on every branch, in which case nothing is checked) |
+
+Every write shape and every honest line in the test file is a regression sample: each write sample must fail in an
+ordinary file and each honest line must pass.
+
+Its limits: it reads text. A new file that legitimately needs the network, a process module or `gh` must be added to the
+allow-list on purpose, which is the point: the change then gets a human look. It cannot see a program name or an
+address built at run time (`'g' + 'h'`, a name read from the environment), a module loaded under a name it does not
+know, or code outside `src`. A write added inside an allowed file is caught only by the route-table, method and
+body checks above. A reviewer should still read any change that touches a request.
+
+The package list is a deny-list: a package not on it (`graphql-request`, `ofetch`, `@actions/github`, `simple-git`,
+`execa`, among others) is not seen. `src/core` cannot import any package (ESLint allows only relative imports there), so
+this applies to `src/ports` and `src/index.ts`. `package.json` has no runtime `dependencies` today; adding one is the
+moment to check what it can reach. The fix, not built yet: assert that `dependencies` stays empty.
+
+It fails some honest lines; rephrase the line rather than widen the allow-list. These are: the word `fetch` in a
+template literal with `${}` or in a regular-expression literal, or `fetch` as a property, method or destructured name
+(the failure says `capability fetch` without the line); and a string that is exactly `gh`, starts with `gh `
+(`'gh is not installed'`), or ends in `/gh` (`'https://github.com/cli/gh'`). A `' // '` inside a string hides the rest
+of its line.
+
+`tests/ports/githubWriter.test.ts` runs the writer against a fake `fetch` with synthetic replies: the statuses and
+fields follow GitHub's REST documentation, the 422 message texts are guesses.
+
+## gh-token.ts
+
+`app.ts` builds `ghTokenSource` once per app and exposes it as `app.tokens()`; `app.github()` reads with that same instance, and a test in `tests/ports/app.test.ts` proves it. `ghTokenSource` runs `gh auth token --hostname github.com` through the process port (an argument vector, no shell)
+with only `PATH`, `HOME`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` passed on, and keeps the token in
+memory for ten minutes (invalidated after a 401, so a fresh `gh auth login` is picked up). It is never written to a
+file or the database, never logged, and never in an error: if `gh` echoes the token on stderr it is cut out of the
+message. `GH_HOST` is never passed on and the host is named in the arguments, so the token of an Enterprise host that
+`gh` is pointed at can never be sent to api.github.com. A token must be printable ASCII with no space, so it cannot end a header line.
+
+## watch-store.ts and sqlite.ts: the state database
+
+`openWatchStore(path)`; the default path is `state.db` inside the state folder (`stateFolder` in `app.ts`: `~/.prowlet`, or `$PROWLET_HOME`); tests pass `:memory:` or
+a temporary folder. The folder is created 0700 and the file 0600 before SQLite opens it, so its `-wal` and `-shm`
+companions have the same owner-only mode. `busy_timeout = 5000` is set first, then `journal_mode = WAL`, so a second PRowlet opening the file at the same moment waits up to 5 s instead of failing with "database is locked".
+
+`openWatchStateReadOnly(path)` (used by `doctor`) opens an existing file read-only and gives `getState()`, `listJobs(states)` and `close()`: no migration, no mode change. A schema newer than this build knows is refused with a `StoreError` whose code is `newer-schema`; SQLite refusing the file (not a database, corrupt) carries `sqlite-<number>`; a file that opens but whose tables are missing or damaged (an empty file) fails at the first read with a `StoreError` that has no code. `doctor` turns each of these into one fixed sentence and never prints SQLite's text.
+
+Migrations are numbered, run together in one write transaction, and the number done is the file's `PRAGMA user_version`,
+which is read again after the write lock is taken: a second process opening the same older file at the same moment finds
+the work done and does not fail with `duplicate column name`. A
+database from an earlier version is upgraded in place when it is opened; its rows keep their meaning (a version 1
+pending row was listed by the first-start search). Version 2 added the pending-check columns, the claim counters and
+the `dropped` job state (SQLite cannot change a CHECK, so the migration rebuilds the `jobs` table and copies its rows,
+ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`.
+The tables after version 10:
+
+```text
+kv         key, value (JSON)            the watcher's small values, one key per field of the watcher's state, listed
+                                        below (times are milliseconds since 1970, except the ISO cursors)
+pr_checks  repo, number  (primary key)  what is known about each pull request: verdict accepted|skipped|pending
+                                        (pending = found, not yet read: the durable list of candidates), the skip
+                                        reason and detail (GitHub's words for a refusal), fingerprint (what the
+                                        decision depended on), seen_updated_at (the search hit's time), baseline
+                                        (backlog, sticky), listed (by the first search), request_at (when GitHub dated
+                                        the request), event_at (the newest notification seen), source
+                                        notification|search, read_attempts (failed reads
+                                        while pending; restarts when the row is re-opened), first_seen_at, checked_at
+jobs       id, repo, number, head_sha,  one review to do: base_sha, base_ref, title, author, via user|team|both,
+           UNIQUE(repo, number,         state queued|backlog|reviewing|done|failed|superseded|dropped,
+           head_sha)                    source notification|search, attempts (failed claims), failure (why it was
+                                        given up on, or why a refusal dropped it; `engine:<kind>` when a review
+                                        failed), findings (how many a finished review kept; null otherwise),
+                                        promoted (the owner asked for it: `prowlet review`; a moved head's new job
+                                        stays queued instead of going to the backlog), last_failed_at (when it last failed or the circuit
+                                        breaker gave it back; null if never), dry (the review that finished it was a
+                                        dry run, so it is never published as it is: a live start puts it back
+                                        in the queue to be reviewed again), gave_back (times in a row the
+                                        circuit breaker gave it back; cleared by a finished review or by
+                                        `prowlet review`), rereview (1 for a job the head-move pass queued: the
+                                        claim-time gate lets it past `not_requested` and `teams_unreadable` only;
+                                        an older file reads 0), created_at, updated_at; and the outcome columns
+                                        below (all null until a finished review records one)
+events     id, at, kind, repo,          the history `prowlet log` shows: a kind, the pull request when there is one, and a
+           number, head_sha, detail     fixed sentence (never text from a pull request or from the model); only the
+                                        newest 1,000 rows are kept: a row past that is removed as a new one is added
+notifications id, job_id, kind,       the notification outbox, one row per item the owner is to be told about (the wiring is in
+           repo, number, head_sha,    ../NOTIFIER.md): kind draft_ready|needs_you|no_findings|approved|failed|reminder,
+           title, summary, counts     the pull request (null for a condition), title and one-line summary (fixed text or
+           (JSON), review_id,         the pull request's title), counts, review_id (digits; the pending review),
+           condition, episode,        condition breaker|usage_limit (PRowlet itself needs the owner), episode (unique:
+           dry, created_at,           a condition is raised once per episode), dry (recorded, never sent), created_at,
+           notified_at, attempts,     notified_at (sent, or given up on, or nothing to send to; null while it waits; the last two are also marked reminded, so no reminder is read for them),
+           retry_at,                  attempts and retry_at (failed sends), last_touched_at, reminded, reminder_of (the
+           last_touched_at,           item a `reminder` row is about), touch_retry_at (a failed read of GitHub is
+           reminded, reminder_of,     tried again after it); written in the transaction of the outcome that caused it
+           touch_retry_at             (`finish`, `releaseClaim`, `abandonClaim` take the row); the newest 1,000 rows are
+                                      kept, removing only handled ones
+review_days day (primary key, local      how many reviews were started on that local day, for the daily cap; a review
+           `YYYY-MM-DD`), started        a usage limit cut short is taken back off; one small row a day, never pruned
+repo_pins  repo (primary key),           the GitHub id of each watched repository, pinned the first time it is read
+           repository_id, pinned_at      and never overwritten (below)
+```
+
+### The outcome columns (version 8)
+
+After a review PRowlet records, on the job row, what it did on GitHub for that head, so a later pass can act when the
+pull request's head moves (withdraw PRowlet's own stale approval, or review again where it approved or asked the owner).
+One outcome per reviewed head, because a job is one head. Rows from before version 8 keep NULLs.
+
+```text
+outcome               approved | needs_you | draft   an approval, a needs-you item that wrote nothing on GitHub,
+                                                     or a private (pending) draft
+review_id             integer, null only for         GitHub's id of the pending review PRowlet created for this head
+                      needs_you                      (a needs_you outcome may carry one, or null)
+posted_head           40 lower-case hex              the head the review was posted against
+repository_id         non-empty string               GitHub's id for the repository (it survives a rename or transfer)
+outcome_at            integer, ms since 1970         when the outcome was recorded (the `now` given to `finish`)
+outcome_forgotten_at  integer or null                set when nothing is left to do for the pull request; hides the row
+```
+
+There is one review id, not two. The writer submits a pending review in place, by the id `createPendingReview` returned
+(`POST .../reviews/{id}/events`), so an approval PRowlet submits keeps the id it was created with. A draft the owner later
+submits on GitHub is the same pending review submitted, so it keeps its id too; that second half is GitHub's documented
+behaviour and nothing in this repository tests it. A partial index on `(repo, number, outcome_at, id)` over the rows that
+have an outcome and are not forgotten serves `listOutcomes` and `forgetOutcomes` by a seek on `(repo, number)`, and
+`listOutcomePulls` by a scan of that index, which holds only the live outcome rows (never the whole table), followed by a
+sort for the newest-first order.
+
+`finish(id, state, now, findings, dry, notification, outcome?)` takes an optional trailing
+`outcome` `{ kind, reviewId, postedHead, repositoryId }`. It is written in the same transaction as the state and only when
+the job row actually changed (the job was still `reviewing`), with `outcome_at = now`; a job that was no longer being
+reviewed gets neither. Callers that pass no outcome are unchanged. An outcome is accepted only with the `done` state and
+not for a dry run (a dry run publishes nothing, so there is nothing to record); the outcome is an object, and `now` must
+be a non-negative integer. A later `finish` never clears an outcome: it records a write that is still on GitHub, so an
+approval stays recorded until `forgetOutcomes` hides it. A `done` job from a live run is terminal (`requestReview` answers `done` and
+nothing moves it back to `queued` or `reviewing`), so a recorded outcome cannot be left behind by a requeue. A job `done` in a dry run is the one exception: it has no outcome, and `requestReview` and `requeueDryReviews` queue it again. A
+`needs_you` outcome may carry a review id, though it wrote nothing on GitHub (null is also allowed).
+
+```text
+listOutcomes(repo, number)       the pull request's rows with an outcome and no outcome_forgotten_at, oldest first by
+                                 outcome_at then job id: { jobId, repo, number, kind, reviewId, postedHead,
+                                 repositoryId, outcomeAt } (outcomeAt is the integer; the caller makes it ISO)
+listOutcomePulls(limit)          distinct { repo, number } with a not-forgotten approved or needs_you outcome, the
+                                 newest outcome first, at most `limit`
+forgetOutcomes(repo, number, now)  sets outcome_forgotten_at on that pull request's rows that have an outcome and are
+                                 not already forgotten; returns how many; deletes nothing
+```
+
+Worked example:
+
+```text
+finish(7, 'done', 1000, 2, false, undefined,
+       { kind: 'draft', reviewId: 4412, postedHead: 'a1b2...(40 hex)', repositoryId: 'R_kgDOabc' })
+                                 job 7 is done; outcome draft, review 4412, outcome_at 1000
+(the pull request's head moves to c3d4...)
+listOutcomes('acme/api', 412)  -> [{ jobId: 7, kind: 'draft', reviewId: 4412, postedHead: 'a1b2...', outcomeAt: 1000, ... }]
+(the pull request is closed)
+forgetOutcomes('acme/api', 412, 5000)  -> 1
+listOutcomes('acme/api', 412)  -> []        the row is still in `jobs`, only hidden
+```
+
+Errors (`StoreError`), raised before anything is written, so the job stays `reviewing` and no column changes: "an outcome
+must be approved, needs_you or draft"; "only a needs_you outcome may have no review id"; "an outcome review id must be a
+positive integer" (zero, negative, fractional or beyond the safe integers); "an outcome posted head must be 40 lower-case
+hex characters"; "an outcome repository id must not be empty" (a blank one counts as empty); "an outcome must be an
+object"; "an outcome can only be recorded with the done state"; "a dry run cannot record an outcome"; "the time must be a
+non-negative integer" (`now` in `finish` with an outcome, and in `forgetOutcomes`). `listOutcomes` and `forgetOutcomes`
+also refuse a repo that is not a non-empty string ("the repo must be a non-empty string"; a blank repo counts as empty)
+and a number that is not a positive integer ("the pull request number must be a positive integer"); `listOutcomePulls`
+refuses a limit that is not a positive integer with "the limit must be a positive integer". When `finish` is given an
+outcome it also checks the rest of its arguments: "the job id must be a positive integer", "the findings count must be
+a non-negative integer" (when given), "dry must be true or false" (when given), "the notification must be a
+notification object" (when given; every field of a notification has to be there with its type: a kind and a
+condition, when it has one, that the notifications table knows, each count a non-negative integer, the job id and the
+number positive integers or null, the creation time a non-negative integer), and "a dry notification cannot go with a
+recorded outcome" (a dry notification is never sent, so it is refused rather than recorded). Every one of these is checked before any SQL runs, so
+a wrongly typed argument is a `StoreError`, never a raw `TypeError` and never a silent empty list or a silent write.
+`listOutcomePulls` refuses a bad limit where `listEvents` clamps it (to 0, an empty list), because a silent clamp to 0
+would read as "nothing to do" and hide a caller's bug.
+
+`releaseInterrupted(now, dayOf)` puts every job found `reviewing` back to `queued` in one transaction; given `dayOf`
+(the local day a time falls on) it also takes one count off the `review_days` row of the day each job's `updated_at`
+(its claim time) falls on, never below 0, so a crash does not cost the daily cap. Both commands pass it at boot.
+
+The keys of `kv` are the camelCase field names of the state (the list is checked against the code by a test):
+
+<!-- kv-keys:start -->
+`firstStartAt` (when the first pass began), `baselineDone`, `baselineComplete`, `baselineScopes` (what the first search
+covered), `baselineAt` (when the first search finished), `notificationsEtag`, `notificationsSince`,
+`notificationsResume` (a long window being read across passes), `lastSearchAt`, `mode` (notifications or
+search-only), `modeReason`, `notificationsProbeAt`, `login`, `teamIds`, `identityCheckedAt`, `lastFailure`,
+`lastPassAt`, `usageLimit` (the queue-wide pause a usage limit started: when it ends, how many limits in a row, which
+limit, whether the time came from the message or from a back-off, how many re-limits in a row, whether the check at the end of the wait was answered and how many checks failed; empty before any limit and after a review worked),
+`throttle` (rate-limit signals without a usage limit in a row, and when reviews are held until; empty after a review worked), `adminPause` (when an administrator's switch-off was first seen in the episode; empty after a review worked),
+`lastUnrecognisedFailure` (the newest failed run whose output was not recognised: when, the job, the failure kind and a bounded cleaned tail of what Claude printed; overwritten each time, shown by `prowlet log --failure`), `lastLimitTail` (the same, for the newest recognised usage limit; overwritten each time, shown by `prowlet log --failure` after the first),
+`paused` (the owner's pause switch, or PRowlet's own after the usage limit came back five times in a row), `pausedAt` (when it was turned on; null while off), `pausedFor` (`usage-limit` when PRowlet paused itself; null for the owner's pause), `breaker` (the circuit breaker
+over ordinary review failures: the streak, the trips, when reviews are held until, whether the condition was
+raised; empty after a review worked), `lastReview` (when the last review finished and whether it was a dry run),
+`lastServerAttempt` (the time of the last claim-time 5xx that counted as an attempt, for the whole queue, and whether a whole claim, every one of its GitHub reads, has worked since),
+`startedWith` (the version, node and command file of the PRowlet that last started the loop, and when; init and service install compare it with their own to decide whether a live service must be restarted),
+`notifyFailures` (per notification channel, how many notifications it did not take while another channel delivered them, since when and the last time; a channel that sends clears its entry, and the next send, even one with nothing to send, drops an entry for a channel the config no longer turns on)
+<!-- kv-keys:end -->
+
+`recordPending(items, now, statePatch)` is the one write that finds work: it adds the pending rows and applies the
+cursor or search time they advance in a single transaction, so a cursor never moves past a request that was not written
+down. A decided pull request is re-opened by a search hit that changed, or by a notification newer than the last one
+seen for it; a pending row is never overwritten with older information. `releaseClaim` puts a claimed job back
+counting an attempt and, at the third, marks it `failed` with the reason; `requeue` puts one back without counting; `retire`
+moves a claimed job to `superseded` or `dropped` (with the reason). `saveCheck` with a skip that is a verdict on the
+pull request (any reason but `unreadable` and `forbidden`) moves the pull request's waiting jobs (queued or backlog) to
+`dropped` in the same transaction, matched under the name it was found under and under the name GitHub reports now;
+a job the head-move pass queued (`rereview = 1`) is spared when the reason is `not_requested` or `teams_unreadable`, the two
+refusals it passes at claim; a dropped or superseded job whose head is accepted again is waiting again.
+
+Repository names are stored lower-case. The token is not stored. PRowlet deletes no job or decision (a job moves to
+`superseded`, `dropped`, `done` or `failed`); the one removal is the history's oldest rows past 1,000. Pull request
+titles are stored as data and never printed by a command.
+
+The command line's writes: `requestReview(repo, number, now)` acts on the pull request's newest job that is not
+`superseded`: `backlog`, `failed` and `dropped` go to `queued` with `attempts` back at 0, `failure` cleared and
+`promoted` set; a `queued` job is moved up (`promoted` set, `last_failed_at` cleared, `gave_back` 0, `attempts` kept; it answers `moved-up`), so `claimNext` takes it ahead of every job that was not asked for and every job that failed (among the asked-for jobs that never failed, the oldest (the one PRowlet filed first) still goes first); `reviewing` and a job `done` in a live run are left alone (it answers which); a job `done` in a dry run is queued again like a `failed` one, with attempts at 0 and its reason cleared (it answers `queued`), because a dry run published nothing. When a head moves, `saveCheck` files
+the new head's job as `queued` instead of `backlog` if the pull request's newest earlier job (whatever its state) was
+`promoted` and was still waiting (`queued`, `backlog` or `superseded`, never `done`, `failed` or `dropped`), and a revived
+job (a refusal lifted, a head back) gets `attempts` reset. `finish(id, 'done', now, findings, dry, notification, outcome?)` stores the count and whether the review was a dry run (and the outcome, see above);
+`abandonClaim(id, now, day)` puts a claimed job back with no attempt and takes the review off `day`'s count in one
+transaction (a review stopped from outside); with `rotate` (the circuit breaker gave it back) it also stamps
+`last_failed_at`, as `releaseClaim` does, and adds one to `gave_back`: from the second give-back in a row it also counts
+an attempt when the `lastReview` value in `kv` (the time the last review finished, of any job) is later than
+the job's previous `last_failed_at` (a stored `lastReview` that is not valid JSON counts as no review and raises nothing), and from the third give-back in a row it also counts an attempt when `limit.seatSpent` is true (the failed run used the owner's Claude seat), whatever `lastReview` says, so a job that keeps failing at a cost ends `failed` after about five runs instead of being retried for ever while nothing else works, and a shared outage that costs nothing fails no job; with `limit` (`maxAttempts`, `reason`) a job whose attempts then reach the maximum ends `failed` with
+that reason (the call returns `failed`, else `requeued`). `requeueDryReviews(now)` puts back to `queued` (attempts 0, reason and last-failure stamp cleared, `gave_back` 0, with `promoted` left as it was) every job that is `done` with `dry` set and is its pull request's newest job that is not superseded, and returns how many; `countUnannouncedFailures()` counts jobs that ended `failed` whose notifications were all a dry run's (never sent), so a live start can say they stay failed; `start` and `run --once` without `--dry` call it before the first watcher pass. `finish` sets `gave_back` to 0, and so does `requestReview` on
+a `failed`, `dropped` or `queued` job, which also clears `last_failed_at`. `requeue` (a claimed job put back for a reason that is not its fault) and `sendBack` (a queued job whose pull request moved) stamp `last_failed_at` without counting an attempt, so the job goes behind the others. `claimNext` orders by
+`last_failed_at IS NOT NULL, last_failed_at, promoted DESC, created_at, id`: jobs that never failed first (the ones the owner asked
+for ahead of the rest), then the ones that failed, the one that failed longest ago first, so a job that just failed waits
+behind every job that has not, a promoted one included, and promotion never lifts a failed job over another failed one. `addEvent` and `listEvents(limit)` write and read the history.
+
+`sqlite.ts` loads `node:sqlite` on first use. On Node 22 the module prints an ExperimentalWarning when first loaded;
+that one warning (a type of ExperimentalWarning that mentions SQLite) is held back for the instant of the import and
+`process.emitWarning` is put back; any other warning passes. Node 24 prints none.
+
+Example, reading the queue by hand:
+
+```text
+$ sqlite3 ~/.prowlet/state.db "select repo, number, substr(head_sha,1,7), state from jobs order by id"
+acme/api|412|a1b2c3d|queued
+acme/web|9|e4f5a6b|backlog
+```
+
+Errors (`StoreError`): "the state database is from a newer PRowlet (schema 6; this one knows 5); update PRowlet"; "the
+state database could not be opened (<sqlite's message>)" (a file that is not a database, a folder that cannot be
+written); "the state database holds an unreadable value for '<key>'". A damaged database fails closed: the watcher
+does not run on a guess. A `StoreError` is not a GitHub problem, so the watcher loop does not retry it; it ends the
+loop and the service manager restarts the process.
+
+
+### Re-review jobs (version 10)
+
+`jobs.rereview` is `INTEGER NOT NULL DEFAULT 0`; migration 10 is one `ALTER TABLE jobs ADD COLUMN`, so a file from
+version 9 keeps every row and reads `rereview = 0` for each (the store reads any value other than 1 as false). The
+head-move pass queues a job with it set to 1 (`saveCheck` with `rereview: true` in the job). `saveCheck` writes the flag
+when it inserts the job, and sets it again from the request when it revives a superseded or dropped job for the same head,
+so an ordinary request clears a flag a revived job had. `listRereviews()` counts the flagged jobs of each pull request,
+in any state, for `prowlet status` (`SELECT repo, number, COUNT(*) ... WHERE rereview = 1 GROUP BY repo, number`); the
+read-only reader (`openStateReadOnly`) does not offer it. The claim-time gate's handling of the flag is in
+[../core/README.md](../core/README.md#the-gate).
+
+### The repository pins (version 9)
+
+The first time PRowlet reads a pull request of a watched repository it pins the repository's GitHub id (the number in
+`base.repo.id` of the pull request, as text), so a later read that brings another id (a repository deleted and made again under
+the same name) can be told from the one that was watched. Nothing compares them yet: the publication policy's
+repository check takes the id of an opt-in and approval is off, so today the pin is only recorded and shown.
+
+```text
+repo_pins   repo           lower-case owner/name as the watcher keys it   (primary key)
+            repository_id  1 to 20 digits, as text
+            pinned_at      integer, ms since 1970
+```
+
+`pinRepository(repo, id, now)` is `INSERT OR IGNORE`: the first id stays whatever a later call brings, and an id that is not 1 to
+20 digits is refused with a `StoreError`. The watcher calls it at its two pull reads (a pending pull request being decided, and a
+job being claimed), only for a repository still on the allow-list, and a store error there is swallowed: it is not a failed
+read of the pull request. For a repository watched before this version, the first read after the upgrade becomes the pin;
+`prowlet status` shows one `pinned` row per repository (name and id) so the owner can see them. Readers do not throw for what the
+file holds: `getPin` answers null for a missing row or a stored value that is not 1 to 20 digits, `listPins` shows such a value as
+null, and the read-only reader (`openStateReadOnly`) answers an empty list for a file from before version 9, which has no table.
+A pull request answer with no usable id is still read and queued; it only pins nothing.
+
+## lockfile.ts: the single-instance lock
+
+`fileLock({ path, processes, selfPid })` is the lock behind `run --once` (and later `start`): `<state folder>/prowlet.lock`
+holds the process id and the time that process started. It is written whole to a temporary file and put in place with a
+hard link, which fails when a lock exists, so a reader never sees half a lock and two processes cannot both win. A lock
+that exists is read and the process asked about with `ps -p <pid> -o lstart=,comm=` (the program's name and start time,
+never its arguments); `core/lockfile.ts` decides: live means the process exists, is `node`, `prowlet` or `MainThread` by name, and
+started when the lock says. Anything else (no such process, another program, a process id reused later, a file that is
+not a lock, our own id from an earlier life) is stale and is replaced, up to three tries. Replacing is done by renaming
+the stale file to a unique `.prowlet.lock.<random>.stale` name, checking that the moved file holds the text that was
+judged stale, and deleting it; a different file (another process replaced the stale lock while `ps` was being asked,
+which takes tens of milliseconds) is linked back at once and the process finds that lock live. Without a usable `ps` the
+process id alone is checked (`kill(pid, 0)`). `release` removes the lock only when it still names this process.
+
+```text
+ acquire ──► write .prowlet.lock.<random>.tmp ──link──► prowlet.lock     ok: { release }
+                                              └─ exists ─► read, ps ─► live  ─► { ok: false, heldBy: pid }
+                                                                   └─ stale ─► rename aside, verify, delete, try again
+ inspect ──► the same reading, without taking the lock                       { held, pid }
+```
+
+Errors: file system errors from creating the folder or the lock (`EACCES`, `EPERM`, `EROFS`, `ENOTDIR`, `EEXIST`) pass
+through with their code; three lost tries in a row throw `LockError` ("the lock could not be taken"). `run --once` turns
+each into a fixed sentence (src/README.md, the commands table).
+
+On Linux with Node 24 the main thread is named `MainThread`, and `ps -o comm=` prints the thread name, so a running
+PRowlet shows up as `MainThread` rather than `node`; that name is accepted too, and the recorded start time must still
+match `lstart`, so a reused process id is still stale. GitHub's Ubuntu runner with Node 24 confirms it: the real-ps test
+failed there until `MainThread` was accepted, and passes with it. If it fails again, its message prints what `ps`
+answered for the test's own process.
+
+Known limits: between renaming a lock aside and linking it back (two file system calls, no waiting on another program)
+a third process could take the lock; the put-back then fails and two processes run, which needs three starters inside
+the same few microseconds after a crash. A reused process id that is another Node program (`node`, or `MainThread` on Linux
+with Node 24) started in the same second as the old PRowlet looks live; it holds the lock until that process ends. If
+`prowlet status` names a process that `ps -p <n> -o comm=,lstart=` shows is not PRowlet, stop the service and delete
+`<state folder>/prowlet.lock`. No alerts exist.
+
+## signals.ts: stop requests
+
+`processSignals.subscribe(handler)` adds a SIGINT, a SIGTERM and a SIGHUP listener to the process and returns the function that
+removes them; `run --once` and `start` subscribe for the length of the run and turn a signal into an abort (see src/README.md).
+Both exit 130 for SIGINT, 143 for SIGTERM and 129 for SIGHUP. A process with no subscriber keeps Node's default, so a signal ends it at once.
+
+## sleep.ts: waiting that a stop can end
+
+`systemSleeper.sleep(ms, signal)` resolves after `ms` milliseconds or, at once, when `signal` aborts or is already aborted;
+the timer and the abort listener are removed either way, so a stopped `start` leaves nothing running. It is the `sleeper`
+member of `Ports`; the loop sleeps only through it, and tests hand in a fake that moves their clock. No alerts exist.
+
+## terminalOutput.ts: writing when the other end is gone
+
+`quietWriter(stream)` returns the function `src/index.ts` gives the commands as `io.out` and `io.err` (one for stdout,
+one for stderr). It adds an `error` listener to the stream and wraps each write: `EPIPE` (a reader such as `head` quit) and
+`EIO` (the terminal window was closed, so the next write fails) are swallowed, the text is dropped, nothing is printed
+about it, and the run goes on to release its lock and exit with its own code (129 after a closed terminal, when the run sees the signal). Any other write
+error is rethrown.
+
+## process.ts: the output cap
+
+`nodeProcesses.run` keeps at most `OUTPUT_CAP` (1 MiB) of each output stream, cut on a UTF-8 character boundary, and sets
+`truncated` when it dropped any. A run may pass `outputCap` to change that for itself: the review passes pass 32 MiB
+(`STREAM_OUTPUT_CAP` in `core/streamRun.ts`) with `endAtCap`, because their standard output carries the text of every file
+the model read. The cap is applied as chunks arrive, so no more than the cap is ever held per stream, and the dropped
+part is never stored. Every other caller (git, `gh`) keeps the 1 MiB default. A truncated review pass fails as
+`truncated` and is never read, so a stream cut in the middle can never pass as a complete one.
+
+What the engine does with a review pass's output once it is kept whole is in [../README.md](../README.md#the-stream-the-tool-call-record-and-coverage): one JSON object per line, exactly one `result` line that ends the stream, tool calls recorded, a malformed stream failed closed (a repeated call id, a result with no earlier call, a non-boolean `is_error`) (a call outside Read, Grep and Glob that the sandbox refused is counted and does not fail the pass; one it did not refuse fails it as `forbidden-tool`), and a usage limit read only from the `result` line, `system` lines and standard error (a raw line on standard output that is not JSON is never read), never from the model's text or from tool results. For a person: a refused attempt shows nowhere yet (it is counted for a later gate), and a failed pass shows the failure kind's fixed sentence from that table.
+
+## reviewRunner.ts and cloneStore.ts: the review panel on one queued job
+
+`gitReviewRunner({ processes, workspace, programs, env, clonesDir, maxClonesBytes, github, rng, claudeFile?, stateFolder?, remote?, remoteUrl? })`
+returns the `ReviewRunner` that `run --once` and `start` call. For a job it finds PRowlet's own bare clone of the repository (making it
+the first time), makes sure the pull request's commits are in it, takes the diff and the list of changed files from git,
+reads the pull request's description and commit messages from GitHub (first, before any clone) and calls `runPanel`. `github` is the app's read-only
+GitHub and `rng` is the shuffle that hides which lens found what (`systemRng` unless `nodeApp` is given another). `stateFolder` is the state folder (`paths.folder`): every pass is started with a deny rule for it, since no pass has any reason to read PRowlet's database, log or clones (the clones are read by git, never by the model: the model works in a checkout with no `.git`). The checkout is made under the OS temp folder (`TMPDIR`), never under the state folder, and no deny rule covers it: a pass refuses to start (`spawn-failed`) if `TMPDIR` is itself under a denied folder. `nodeWorkspace.checkout` also returns the checkout's real path (`realRoot`) when `TMPDIR` is reached through a link, and a state folder that is a link gets a second rule for its real target (`stateFolderReal`, read at each review). An `outside-read` failure from the panel (the tripwire) passes through unchanged:
+
+```text
+ job ─► GET the pull request, GET its commits               the description and the commit messages, data for the intent
+                                                               lens; either read failing (after one retry of a 5xx, 429, rate-limit 403 or
+                                                               network error), or a commit list that is short or malformed
+                                                               ─► failure `pull-unreadable`, no claude; more than 250 commits
+                                                               ─► failure `too-big`, before any clone, fetch or claude
+    ─► <state>/clones/<owner>/<name>.git exists?
+          no ─► store at or over its cap?   yes ─► failure: the clone store is at its size limit ...
+              ─► gh found?                  no  ─► failure: GitHub CLI (gh) was not found ...
+              ─► git clone --bare --no-tags --quiet -- https://github.com/<owner>/<name>.git <temporary sibling>
+                    ok ─► rename into place          failed or stopped ─► remove the temporary folder, failure
+    ─► head commit in the clone?     no ─► git fetch --no-tags --no-recurse-submodules --no-auto-gc --quiet origin
+                                           +refs/pull/<n>/head:refs/prowlet/pull/<n>, look again
+    ─► base commit in the clone?     no ─► git fetch ... origin <base sha>:refs/prowlet/base/<base sha>, look again
+    ─► git diff --no-ext-diff --no-textconv <base>...<head>      over 500,000 characters, or more than the
+                                                                 1 MiB cap ─► failure `too-big`, no retry
+    ─► git diff --name-only -z <base>...<head>                   the changed files as git lists them (new path of a rename);
+                                                                 a failure ─► `checkout-failed`, "git could not list the changed files"
+    ─► capPullText: description 20,000 characters, each commit message 2,000, all messages 60,000 (cut lines, never inside a character;
+                    the intent prompt's labels say when a cut was made)
+    ─► runPanel(deps + rng, { repoDir, commit, title, body, commitMessages, diff, changedFiles }, panelOptions, signal)
+    ─► the result carries `pullText` (the full text as read) for the publish step's pre-trust scan
+```
+
+The panel's options (`PanelOptions`: the total budget for the review and the passes' timeouts) come from the caller, which makes
+them from `[schedule] review_budget_usd`; this file adds nothing to them. The workspace (`nodeWorkspace`), the process port and the
+`claude` lookup are handed to the panel as they were to the single pass before it: the same sanitized checkout, the same flags,
+the same cleaned environment. A review whose description or commits cannot be read is not run, because the intent lens would
+otherwise check a description it never saw; the failure is an ordinary one (an attempt is counted, the job stays queued). The commit list is read as the publish step reads it: a read that fails, has a malformed entry, or returns a number of messages that is not the pull request's own commit count fails the review; a pull request with more than 250 commits (the endpoint lists no more, so its list can never be read in full) ends with the `too-big` failure before anything is cloned, fetched or paid for, and the GitHub reads come first for that reason. `sleep` (a timer by default) is the wait before the one retry.
+
+**Size caps (`pullTextCap.ts`).** The description is cut at 20,000 characters, each commit message at 2,000 and all commit messages together at 60,000, because the author's text has no limit of its own (250 commits of 10 KB is a 2.5 MB prompt). Each cut is followed by one fixed line: for a description or a message, that this text was cut there and how many characters were left out and not checked; for the messages past the total, one line counting the messages and characters left out. These are prompt-size caps only: they add no budget, usage limit or count limit, so the default of no budget is unchanged. The panel is given the capped text; the uncut text is returned on the result as `pullText` and the publish step's pre-trust scan reads it, together with its own fresh read of the pull request, so cutting text never hides a steering phrase from the scan.
+
+### When a failed checkout is the pull request's fault (`workspace.ts`)
+
+`read-tree` and `checkout-index` failing on a commit that is in the clone is `unreadable-tree` (one needs-you notice, no
+retry, the breaker untouched) only when git can be shown to refuse the tree's names; anything else stays `checkout-failed`
+and reaches the breaker. After `checkout-index` fails, `git ls-files -z` reads the index `read-tree` wrote: a path
+component of 256 bytes or more, or the checkout folder's own path (link-resolved, as the file system measures it: `TMPDIR` often reaches the folder
+through a link that adds bytes) plus a slash plus a file's path of the platform's limit or more (macOS's 1,024 bytes, Linux's 4,096), is the pull request's. After `read-tree` fails, `git ls-tree -r -t -z`
+must still work (the objects are there) and `git read-tree -n`, a dry run that writes no index (it makes and removes only its lock file), must fail too, and a small file must still be creatable in the run folder: a full disk
+fails the real `read-tree` but not the dry run. Both listings run with the 64 MiB list cap and are split on NUL
+without trimming; a listing that is cut, a timeout or a signal gives `checkout-failed`.
+
+### The clone store (`cloneStore.ts`)
+
+```text
+ <state folder>/                      ~/.prowlet, or $PROWLET_HOME
+   clones/                            mode 0700
+     <owner>/                         mode 0700, lower case
+       <name>.git/                    a bare clone; only ever put here by a rename after a successful clone
+       .<name>.git.tmp-<12 hex>/      a clone in progress
+```
+
+- **Names.** `<owner>/<name>` is checked with the same rules the configuration uses for repositories (an owner of up to 39
+  letters, digits and hyphens; a name of up to 100 letters, digits, `.`, `_` and `-`, never `.` or `..`) and lower-cased, so
+  no path can leave the folder and `Acme/API` and `acme/api` share one clone.
+- **The temporary folder.** A clone is made in the hidden sibling folder and renamed to `<name>.git` only when git exits 0.
+  A failed, timed-out or stopped clone has its temporary folder removed before the failure is returned, so a folder PRowlet
+  renamed into place is a whole clone. A folder under the final name that a person made or half-deleted is not trusted:
+  before every review the runner runs `git --git-dir <folder> rev-parse --is-bare-repository`, and anything but `true`
+  (an empty folder, a clone without its `objects` or `refs`) fails the review with `the clone of <owner>/<name> is damaged;
+  remove <path> and PRowlet makes a new one`. Nothing is removed automatically: remove the folder and the next review makes
+  a new clone. If the process itself is killed mid-clone, the temporary folder stays: nothing
+  uses it, it counts toward the store's size, and only a person removes it. If another run renamed a clone into place first,
+  the temporary one is removed and the existing clone is used.
+- **The size cap.** Before making a *new* clone the runner measures the clones folder (the disk space of every file, as
+  `du` counts it, links not followed). At or over `[clones] max_gib` (default 20 GiB) the review fails with the size-limit
+  sentence. An existing clone is not refused for its size, only a fetch into it is (below); nothing is deleted automatically, and `prowlet status` shows the size.
+  The same measurement runs before every fetch into an existing clone: at or over the cap the fetch is refused with
+  `the clone store is at its size limit (20 GiB): not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need`
+  (a store that cannot be measured gives `... could not be measured: not fetching; ...`), so a store grows past the cap by
+  one fetch at most; only a pull request into a branch other than the default one, whose commits are already in its clone, needs no fetch and still runs (a pull request into the default branch fetches the branch tip for `REVIEW.md`, so it is refused too). Nothing runs `git gc`
+  or prunes, so objects of a force-pushed branch stay until a person removes the clone. The walk reads
+  each folder's files in parallel but visits folders one after another and costs about 13 seconds per million files (a
+  measured figure; there is no background measurer, so every `status`, every new clone and every fetch pays it). A folder or file that
+  cannot be read (not one that vanished meanwhile) makes `folderBytes` throw: `status` falls back to `the clone store could
+  not be measured`, and a new clone is refused with `the clone store could not be measured: not making a new clone; check
+  that every folder under the clones folder is readable`, as if the store were at the cap.
+- **What a fetch keeps.** Each fetch stores the commit under `refs/prowlet/pull/<n>` (forced, since a pull request can be
+  force-pushed) or `refs/prowlet/base/<sha>`. The refs keep the objects from being collected and tell the next fetch what the
+  clone already has, so a later review downloads only new commits. No branch is moved, nothing is checked out, no submodule
+  is fetched and `git gc` never starts (`--no-auto-gc`), so loose objects (a fetch of fewer than 100 objects stays loose) and
+  the refs, one per reviewed pull request and one per distinct base commit, only grow; a person may run `git gc` inside a
+  clone. The clone is a full clone, not a partial one, because the engine's
+  checkout reads its objects through an alternate and must not trigger a lazy fetch.
+
+### Signing git in
+
+`git clone` and `git fetch` get `-c credential.helper= -c credential.helper=!<gh> auth git-credential` on their own command
+line, where `<gh>` is the absolute path found in the cleaned `PATH` (single-quoted when it holds a character the shell would
+split on). The first, empty setting drops any helper the configuration names; the second asks GitHub CLI, which reads its own
+sign-in (`gh auth login`). The token is never in an argument, a file, the remote address or git's environment: `GH_TOKEN`,
+`GITHUB_TOKEN` and `GH_ENTERPRISE_TOKEN` are not passed on, so a token that exists only in one of those variables does not
+reach git (run `gh auth login` instead). `GH_CONFIG_DIR` is passed on, since it says where `gh` keeps its sign-in.
+`XDG_CONFIG_HOME` is given to `gh` alone: the helper command is `XDG_CONFIG_HOME=<value> <gh> auth git-credential` (a shell prefix, so a `gh` path containing `=` still works)
+(the value quoted for `sh`), and git's own environment does not hold it, so git never reads files under the owner's
+`$XDG_CONFIG_HOME/git`. Commands that stay on this machine (`cat-file`, `diff`) get no helper. If `gh` is not installed, a command that
+needs the network fails with the `gh` sentence; a review whose commits are already in the clone does not need it.
+
+### Isolation
+
+The clone is PRowlet's own, so git ignores the owner's git configuration: every command runs with
+`GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` (no `url.*.insteadOf`, no `safe.directory`, no credential helper
+of theirs), with `GIT_ATTR_NOSYSTEM=1` and `core.attributesFile=/dev/null` so the owner's global attributes cannot reach
+`git diff` (a `* -diff` there would turn every hunk into `Binary files differ` and the engine would review without the code),
+with `core.hooksPath=/dev/null` and `core.fsmonitor=false` set on the command line, `GIT_TERMINAL_PROMPT=0`, and
+an environment limited to `PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, `USER`, `LOGNAME` and `GH_CONFIG_DIR`. Every git call is started in its own session (`group: true`, which is `setsid` on POSIX) with no standard
+input, so git has no controlling terminal and cannot ask for a password on the owner's terminal. The commit ids must be 40
+hex digits and the pull request number a positive whole number before any git runs. A fetch that succeeds but leaves the
+job's head out of the clone, while `refs/prowlet/pull/<n>` holds a different commit, returns `pull-request-moved` (the
+pull request was pushed to after the job was claimed): the job goes back with no attempt counted. The repository's `REVIEW.md` is read here, and only when `job.baseRef` equals `job.defaultBranch` (compared exactly, so `Main` is not `main`) and is shorter than 255 characters: GitHub's base branch name is cut at 255, so a name at the cap may be a longer one cut to it and cannot vouch for the default branch (a pull request into any other branch makes no fetch and no tree read and gets no block, because its author can write that branch). After the diff and the file list the runner fetches the default branch's current tip with the clone's usual fetch (`git fetch origin +refs/heads/<default>:refs/prowlet/default`, signed in and limited like the other fetches); a fetch that fails ends the review with `checkout-failed` ("the default branch could not be fetched for its REVIEW.md") before any claude run. Reading the tip, not the job's base commit, means a fixed file counts when the same job is asked for again. Then `git ls-tree -z refs/prowlet/default -- REVIEW.md` and `git cat-file blob <id>` run in the clone
+with the same environment, `GIT_SAFE` settings, time limit and output cap as every other call, and the result goes to the
+panel as `reviewMd` for the correctness lens alone (`baseReviewMd.ts` holds the rules). The pull request's head is never read for it. No block is made when the default branch has no `REVIEW.md`,
+or when it is a symlink, a submodule, a folder, a file with a NUL character in its first 8,000 characters, text that is not valid
+UTF-8 (git's output arrives decoded, so any replacement character counts) or only white space. A leading byte order mark is dropped. Text over 64 Ki characters is cut there and the block's label says
+so. A file past git's 1 MiB output cap arrives cut (git is ended, so its exit code is not zero): that is read as a cut file, capped at 64 Ki characters
+with the label saying so. Right after the read, before the panel and so before any `claude` run, the whole text goes through the
+pre-trust scan as source `review-md`: a hit returns the engine failure `review-md-hit` ("the repository's REVIEW.md has steering or hidden text"), which the run loop ends the job with, no retry, and one `needs_you` notification
+naming `REVIEW.md`; none of the file's text is in the result. A git failure on either read (other than the cut above) ends the review with `checkout-failed` ("git could not read the default branch's tree" or "...
+REVIEW.md"), because a review that silently lacked the repository's rules would look like one that had them; a stop request
+returns the `aborted` failure. The reads write nothing but the one ref under `refs/prowlet/`, so `--dry` changes nothing else about them.
+
+Every git call is run with `endAtCap`: git is ended at once when an output stream passes the cap, not left to its timeout
+(2 minutes for local commands, 10 for a fetch, 30 for a clone). The failure sentences, all of kind `checkout-failed`, are
+listed with their conditions in [../README.md](../README.md#the-commands); a stop request that is set before, during or just
+after any git call (the checks, the clone, both fetches, the diff) gives `aborted` ("the review was cancelled") instead, so
+the job goes back with no attempt counted.
+
+## app.ts: the real files behind the commands
+
+`nodeApp({ env, home, processes, clock, selfPid, rng? })` builds the `AppPorts` the commands use: the paths
+(`<state folder>/config.toml`, `state.db`, `prowlet.lock`, `prowlet.log` and the `clones` folder; the folder is `~/.prowlet`, or
+`$PROWLET_HOME` when that is an absolute path), `cloneStoreBytes` (the store's size, for `status`), `readConfig` (missing, unreadable, or its text, at most 256 KiB), the state database, the lock, GitHub
+(read-only, one instance, the token from `gh`), the review writer (`writer()`: built on first use, one instance, from the same `tokens()` object as `github()`), the process-table session detector and the reviewer above. `src/index.ts`
+is the only caller. `workspaceLeftovers` (in `workspace.ts`) counts the `run-*` and `check-*` folders under `<temp>/prowlet-workspaces` and adds up their
+disk space, for `doctor`; it returns `null` when a folder cannot be read, never deletes anything, and treats a missing
+folder as none.
+`makeCheckFolder` makes one fresh empty `check-*` folder under the same root, after the same ownership and permission checks, for the small `claude -p` check that ends a usage-limit wait; the app's `clearCheck` removes it in every outcome, and the check never runs in the state folder. The check is started with the same deny rules as a review pass (it is given `stateFolder`).
+
+`PROWLET_HOME` is the one way to point PRowlet at another state folder (tests and probes use it). The rule:
+
+```
+PROWLET_HOME unset or empty (PROWLET_HOME=)  ──► ~/.prowlet   (an empty value counts as unset)
+PROWLET_HOME=/abs/path                       ──► /abs/path
+PROWLET_HOME=state (anything else)           ──► refused: nothing is read, written or created
+```
+
+"Anything else" includes a whitespace-only value and one with a leading space (`" /abs"`): both count as relative and are
+refused. A trailing space after an absolute path (`"/abs "`) is kept as part of the path.
+
+A relative value used to fall back to `~/.prowlet` silently, so a person who believed they were working in a separate
+folder was reading and writing the real one. Now `stateFolder` throws `StateHomeError` and `run` in `src/index.ts`
+turns it into one stderr line and exit code 2 (the usage code), for every command, before any file is touched. The
+value is never echoed (it may be odd text). `--help` and `--version` are refused too, because the folder is resolved
+before the command is chosen.
+
+```
+$ PROWLET_HOME=state prowlet status; echo $?
+prowlet: PROWLET_HOME must be an absolute path; it is set to a relative one
+2
+```
+
+## files.ts, terminal.ts and the service files
+
+`init` and `service` write four kinds of file, all for one user and none outside these places:
+
+| File | Written by | Mode | Contents |
+| --- | --- | --- | --- |
+| `<state folder>/config.toml` | `init` | 0600, in a folder made 0700 | the settings (the webhook address can be a secret) |
+| `~/Library/LaunchAgents/dev.prowlet.service.plist` | `service install`, `init` (macOS) | 0644 | the LaunchAgent that runs `prowlet start` |
+| `~/.config/systemd/user/prowlet.service` | `service install`, `init` (Linux) | 0644 | the systemd user unit that runs `prowlet start` |
+| `<state folder>/prowlet.log` | launchd or systemd, not PRowlet | the manager's | the service's output (the state folder is `~/.prowlet`, or `$PROWLET_HOME`) |
+
+`files.ts` writes a file whole or not at all: the text goes to a temporary file in the same folder (created exclusively with
+the final mode, then `chmod`ed in case the umask cleared a bit), is flushed, and is renamed over the target; on any failure
+the temporary file is removed and the old file is untouched. `remove` deletes one file and ignores a missing one. `stat` says whether a path is a file, a folder or something else
+(a link is `other`, never followed) and gives its permission bits, or `undefined` when nothing is there; `realpath` resolves every link (or gives `undefined`), and `doctor` uses `stat` then
+`realpath` and `stat` again for the modes of `config.toml` and the state folder. PRowlet
+removes only a startup file whose marker (`Written by prowlet service install`) is the whole second line of a plist or the whole first line of a unit. `terminal.ts` asks one question
+at a time through `readline` (`init --webhook -` reads its one line the same way, with no prompt); `interactive` needs both standard input and standard output to be a terminal, so a pipe, cron
+or a script never waits.
+
+Programs the setup commands start, always through the process port by file and arguments: `gh auth status --hostname
+github.com`, `claude auth status`, `claude --version` and `claude --help` (`doctor` only), `launchctl print|bootstrap|bootout|kill SIGTERM|kickstart`, `systemctl --user daemon-reload|show|is-enabled|enable
+--now|restart|disable --now`, and `loginctl show-user <user> --property=Linger --value` (read-only; lingering is never turned on). None of them is asked for a token. Tests use in-memory files, a scripted terminal and a fake
+process port; nothing in them touches `~/Library/LaunchAgents`, `~/.config/systemd` or a real service manager.
+
+## watch-runner.ts
+
+`runWatcher({ pass, rng, signal })` calls the pass, then waits `nextDelayMs(...)`: GitHub's `X-Poll-Interval` after a
+good pass, a doubling, jittered back-off after a failed one, so a signed-out token or a network outage is retried at a
+gentle pace and never spins. It stops when the signal aborts (the wait ends at once). `sleep` is the real timer.
+
+Worked example, a signed-out `gh` (`auth` failures): waits of about 5 min, 10 min, 20 min, 40 min, then 1 hour each,
+and the first good pass after a `gh auth login` returns to 60 seconds.
+
+The notifier's channels (`notifier.ts`, `notifyMacos.ts`, `notifyWebhook.ts`) are described in [../NOTIFIER.md](../NOTIFIER.md).
+
+The notification outbox is part of the store: `raiseNotification` (null when the episode was already raised),
+`listUnsent` (not sent, not dry, not waiting for a retry), `countUnsent`, `countGivenUp(maxAttempts)` (rows recorded after that many failed sends, not dry, still stored), `markSent`, `markHandled` (nothing to send to:
+recorded as handled and never reminded about), `markSendFailed` (a retry, then `gave_up` at the limit, also never
+reminded about), `listWaiting`, `markTouched`, `raiseReminder` (marks the item reminded and writes its
+`reminder` row in one transaction, so a reminder is never raised twice), `deferTouchCheck` and `listRecent`. The ports
+the sender needs are `Ports.notifier(settings)` (the real one is `createNotifier`; `start` calls it with the `[notify]` settings in force at each send, so a change in config.toml applies without a restart) and `Ports.deadlines` (the real one is
+`systemSleeper`, a separate sleeper so a send's time limit never moves the loop's clock in a test).
+
+## claudeSessions.ts
+
+`psSessionDetector({ processes, selfPid, own? })` answers one question for the scheduler: is a Claude Code session of the
+owner's open? It runs `ps ax -o pid=,ppid=,pgid=,comm=` (first `/bin/ps`, then `/usr/bin/ps`, a fixed environment, a
+five-second timeout) through the process port and hands the table to the pure core
+([../core/README.md](../core/README.md#the-scheduler)). It asks for process, parent and group numbers and each program's
+name only: never `args` or `command` (another program's arguments can hold a secret), never the environment, and it
+does not look in `~/.claude`. On macOS `comm` prints the process's argv[0], not the path of its executable; argv[0] is
+the one part of another process's command line that is read. It stays in memory for the length of one check and is never
+stored, logged or printed. Because a process chooses its own argv[0], any program can appear as `claude` by naming itself
+so (it would then hold reviews); that is accepted, since the check only decides whether to wait.
+
+```text
+ ps ax -o pid=,ppid=,pgid=,comm=         100  10 100 node                    PRowlet
+        │                                 200 100 200 claude                 its review (own group: not counted)
+        ▼                                 300  10 300 /opt/bin/claude        the owner's: counted
+ parseProcessTable ─► interactiveState ─► 'open'
+```
+
+| Answer | When |
+| --- | --- |
+| `open` | a `claude` that is not PRowlet's own (not PRowlet's process, a recorded process id or group, or a descendant of those) |
+| `closed` | the table was read and holds none |
+| `unknown` | `ps` is missing at both paths, exits non-zero, times out, is cut off, or prints something that is not a table (a minimal container image, BusyBox) |
+
+The caller decides what `unknown` means (the setting `interactive_unknown`, default: not open). Limits: only the name is
+seen, so a `claude` that runs as `node` (an npm install on some systems) is invisible; on the owner's Mac, `comm` (argv[0]) of the VS Code extension's Claude processes ends in `/claude`, so they match (15 or
+more were running when this was measured); a native install's versioned binary under `claude/versions/` is matched too; a `claude` started by the owner with `-p` for something else counts as open, and so does a
+session sitting idle in a terminal or an editor panel, because the table cannot tell busy from idle. The check is off by default
+(`wait_for_interactive = false`); `true` turns it on. On macOS `comm` prints argv[0], so the VS Code extension's
+native `claude` binaries match and an open editor panel holds reviews; on Linux (procps) `comm` is the kernel's
+15-character name, so a native install may show as a version string or as `node` and be missed; and when PRowlet runs
+inside the owner's Claude terminal, that terminal's `claude` is its ancestor, not its own, so the state is open for ever.
+Recorded process ids and groups are pruned against each table: one that is gone, or whose process is not a `claude`, is
+not treated as PRowlet's own.
+
+## Tests
+
+`tests/ports/` runs these against fakes and real SQLite; `tests/lint/github-read-only.test.ts` reads the source and
+fails if a write method or write endpoint appears anywhere in `src` outside the review writer's four routes (and the
+notifier's one webhook POST).

@@ -1,0 +1,1284 @@
+// The watcher's memory: a SQLite file (default ~/.prowlet/state.db, owner-only) holding the
+// queue, what was decided about each pull request and a few small values. Schema changes are
+// numbered migrations tracked in `PRAGMA user_version`; a file from a newer PRowlet is refused.
+
+import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
+import { dirname } from 'node:path'
+
+import { MAX_NOTIFICATIONS } from '../core/notifications.js'
+import type {
+  NewNotification,
+  NotificationCondition,
+  StoredNotification,
+  WaitingNotification,
+} from '../core/notifications.js'
+import type { NotifyKind } from '../core/notifyEvent.js'
+import type {
+  NewJob,
+  NewOutcome,
+  OutcomeKind,
+  RepoPin,
+  SaveResult,
+  StoredOutcome,
+  WatchStore,
+} from '../core/watch-ports.js'
+import {
+  INITIAL_WATCH_STATE,
+  MAX_EVENTS,
+  NEWER_SCHEMA_CODE,
+  REREVIEW_PASSES,
+  UNDECIDED_SKIPS,
+} from '../core/watch-types.js'
+import type {
+  EventKind,
+  HistoryEvent,
+  PendingCheck,
+  QueueState,
+  QueuedJob,
+  RepoKey,
+  Source,
+  StoredCheck,
+  StoredEvent,
+  WatchState,
+} from '../core/watch-types.js'
+import { DIR_MODE, FILE_MODE } from './state.js'
+import { loadSqlite } from './sqlite.js'
+
+export class StoreError extends Error {
+  /** A short fixed code (`sqlite-<number>`) when SQLite refused to open the file; never a path. */
+  readonly code: string | undefined
+
+  constructor(message: string, code?: string) {
+    super(message)
+    this.name = 'StoreError'
+    this.code = code
+  }
+}
+
+export const STATE_DB_NAME = 'state.db'
+
+/** Migration n is `MIGRATIONS[n - 1]`; the file's `user_version` is how many have run. */
+export const MIGRATIONS: readonly string[] = [
+  `
+  CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+  CREATE TABLE pr_checks (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    seen_updated_at TEXT,
+    verdict TEXT NOT NULL CHECK (verdict IN ('accepted', 'skipped', 'pending')),
+    reason TEXT,
+    baseline INTEGER NOT NULL DEFAULT 0,
+    first_seen_at INTEGER NOT NULL,
+    checked_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
+  );
+
+  CREATE TABLE jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    base_ref TEXT NOT NULL,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    via TEXT NOT NULL CHECK (via IN ('user', 'team', 'both')),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'backlog', 'reviewing', 'done', 'failed', 'superseded')),
+    source TEXT NOT NULL CHECK (source IN ('notification', 'search')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (repo, number, head_sha)
+  );
+  CREATE INDEX jobs_by_state ON jobs (state, created_at, id);
+  `,
+  // Version 2: what a pending check needs to be read later and classified, what a decision depended on, how often reading a
+  // pending pull request failed, and, on a job, how often claiming it failed, why it was given up on
+  // and the `dropped` state. SQLite cannot change a CHECK, so the jobs table is rebuilt. Existing
+  // rows keep their meaning: a pending row of version 1 was listed by the first-start search.
+  `
+  ALTER TABLE pr_checks ADD COLUMN source TEXT NOT NULL DEFAULT 'search' CHECK (source IN ('notification', 'search'));
+  ALTER TABLE pr_checks ADD COLUMN listed INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE pr_checks ADD COLUMN request_at TEXT;
+  ALTER TABLE pr_checks ADD COLUMN event_at TEXT;
+  ALTER TABLE pr_checks ADD COLUMN fingerprint TEXT;
+  ALTER TABLE pr_checks ADD COLUMN detail TEXT;
+  ALTER TABLE pr_checks ADD COLUMN read_attempts INTEGER NOT NULL DEFAULT 0;
+  UPDATE pr_checks SET listed = baseline WHERE verdict = 'pending';
+
+  CREATE TABLE jobs_v2 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    base_ref TEXT NOT NULL,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL,
+    via TEXT NOT NULL CHECK (via IN ('user', 'team', 'both')),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'backlog', 'reviewing', 'done', 'failed', 'superseded', 'dropped')),
+    source TEXT NOT NULL CHECK (source IN ('notification', 'search')),
+    attempts INTEGER NOT NULL DEFAULT 0,
+    failure TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (repo, number, head_sha)
+  );
+  INSERT INTO jobs_v2 (id, repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, created_at, updated_at)
+    SELECT id, repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, created_at, updated_at FROM jobs;
+  DROP TABLE jobs;
+  ALTER TABLE jobs_v2 RENAME TO jobs;
+  CREATE INDEX jobs_by_state ON jobs (state, created_at, id);
+  `,
+  // Version 3: how many reviews were started on each local day, for the daily cap. One small row
+  // per day; nothing prunes them.
+  `
+  CREATE TABLE review_days (
+    day TEXT PRIMARY KEY,
+    started INTEGER NOT NULL DEFAULT 0 CHECK (started >= 0)
+  );
+  `,
+  // Version 4: how many findings a finished review kept, whether the owner asked for a job (so it
+  // stays asked-for if its head moves), and the history that `prowlet log` shows (bounded: the
+  // newest MAX_EVENTS rows). The pause switch lives in `kv` with the other small values.
+  `
+  ALTER TABLE jobs ADD COLUMN findings INTEGER;
+  ALTER TABLE jobs ADD COLUMN promoted INTEGER NOT NULL DEFAULT 0;
+
+  CREATE TABLE events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    repo TEXT,
+    number INTEGER,
+    head_sha TEXT,
+    detail TEXT NOT NULL
+  );
+  `,
+  // Version 5: when a job last failed (or was given back by the circuit breaker), so the queue
+  // can send it behind the others, and whether the review that finished it was a dry run.
+  `
+  ALTER TABLE jobs ADD COLUMN last_failed_at INTEGER;
+  ALTER TABLE jobs ADD COLUMN dry INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Version 6: how many times in a row the circuit breaker gave a job back with no success of that
+  // job between, so a job that keeps tripping it still runs out of attempts.
+  `
+  ALTER TABLE jobs ADD COLUMN gave_back INTEGER NOT NULL DEFAULT 0;
+  `,
+  // Version 7: the notification outbox. One row per thing the owner is to be told, written with the
+  // outcome that caused it, and carrying what the one-reminder rule needs. `episode` is unique so a
+  // condition is raised once per episode; the oldest handled rows are removed past MAX_NOTIFICATIONS.
+  `
+  CREATE TABLE notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER,
+    kind TEXT NOT NULL CHECK (kind IN ('draft_ready', 'needs_you', 'no_findings', 'approved', 'failed', 'reminder')),
+    repo TEXT,
+    number INTEGER,
+    head_sha TEXT,
+    title TEXT NOT NULL,
+    summary TEXT,
+    counts TEXT,
+    review_id TEXT,
+    condition TEXT CHECK (condition IN ('breaker', 'usage_limit')),
+    episode TEXT UNIQUE,
+    dry INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    notified_at INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    retry_at INTEGER,
+    last_touched_at INTEGER,
+    reminded INTEGER NOT NULL DEFAULT 0,
+    reminder_of INTEGER,
+    touch_retry_at INTEGER
+  );
+  CREATE INDEX notifications_unsent ON notifications (notified_at, id);
+  `,
+  // Version 8: what PRowlet did on GitHub for a reviewed job (an approval, a needs-you item that wrote
+  // nothing, or a private draft), so a later pass can act when the pull request's head moves. One
+  // outcome per reviewed head; `outcome_forgotten_at` hides it once nothing is left to do. Old rows keep NULLs.
+  `
+  ALTER TABLE jobs ADD COLUMN outcome TEXT CHECK (outcome IN ('approved', 'needs_you', 'draft'));
+  ALTER TABLE jobs ADD COLUMN review_id INTEGER;
+  ALTER TABLE jobs ADD COLUMN posted_head TEXT;
+  ALTER TABLE jobs ADD COLUMN repository_id TEXT;
+  ALTER TABLE jobs ADD COLUMN outcome_at INTEGER;
+  ALTER TABLE jobs ADD COLUMN outcome_forgotten_at INTEGER;
+  CREATE INDEX jobs_by_outcome ON jobs (repo, number, outcome_at, id)
+    WHERE outcome IS NOT NULL AND outcome_forgotten_at IS NULL;
+  `,
+  // Version 9: the GitHub id of each watched repository, pinned the first time it is read and never
+  // overwritten, so a later read that brings a different id (a repository deleted and made again under
+  // the same name) can be told from the one that was watched.
+  `
+  CREATE TABLE repo_pins (
+    repo TEXT PRIMARY KEY,
+    repository_id TEXT NOT NULL,
+    pinned_at INTEGER NOT NULL
+  );
+  `,
+  // Version 10: a job the head-move pass queued because the pull request's head moved after PRowlet
+  // spoke on it. GitHub has dropped the owner from the requested reviewers by then, so the claim-time
+  // gate lets such a job past "not requested" (and its team twin) and nothing else. Older rows read 0.
+  `
+  ALTER TABLE jobs ADD COLUMN rereview INTEGER NOT NULL DEFAULT 0;
+  `,
+]
+
+/** The statements behind `listOutcomes` and `forgetOutcomes`; exported so a test can read their query plans. */
+export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, posted_head, repository_id, outcome_at FROM jobs
+         WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL
+         ORDER BY outcome_at, id`
+
+export const FORGET_OUTCOMES_SQL = `UPDATE jobs SET outcome_forgotten_at = ?
+         WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL`
+
+type Row = Record<string, unknown>
+
+const OUTCOME_KINDS: readonly OutcomeKind[] = ['approved', 'needs_you', 'draft']
+const HEAD_PATTERN = /^[0-9a-f]{40}$/
+
+function checkRepo(repo: unknown): void {
+  if (typeof repo !== 'string' || repo.trim() === '')
+    throw new StoreError('the repo must be a non-empty string')
+}
+
+function checkNumber(number: unknown): void {
+  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0) {
+    throw new StoreError('the pull request number must be a positive integer')
+  }
+}
+
+function checkNow(now: unknown): void {
+  if (typeof now !== 'number' || !Number.isSafeInteger(now) || now < 0) {
+    throw new StoreError('the time must be a non-negative integer')
+  }
+}
+
+function checkJobId(id: unknown): void {
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+    throw new StoreError('the job id must be a positive integer')
+  }
+}
+
+const isNullable = (value: unknown, type: 'string' | 'number'): boolean =>
+  value === null || typeof value === type
+
+const NOTIFY_KINDS: Record<NotifyKind, true> = {
+  draft_ready: true,
+  needs_you: true,
+  no_findings: true,
+  approved: true,
+  failed: true,
+  reminder: true,
+}
+const CONDITIONS: Record<NotificationCondition, true> = { breaker: true, usage_limit: true }
+
+const isOneOf = (value: unknown, names: Record<string, true>): boolean =>
+  typeof value === 'string' && Object.hasOwn(names, value)
+
+const isPositiveOrNull = (value: unknown): boolean =>
+  value === null || (Number.isSafeInteger(value) && (value as number) > 0)
+
+/** Null, or an object whose every count is a non-negative integer. */
+const isCounts = (value: unknown): boolean =>
+  value === null ||
+  (typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.values(value).every((count) => Number.isSafeInteger(count) && (count as number) >= 0))
+
+/** The rest of a finish that records an outcome, checked before anything is written. */
+function checkFinishRest(
+  id: unknown,
+  findings: unknown,
+  dry: unknown,
+  notification: unknown,
+): void {
+  checkJobId(id)
+  if (
+    findings !== undefined &&
+    (typeof findings !== 'number' || !Number.isSafeInteger(findings) || findings < 0)
+  ) {
+    throw new StoreError('the findings count must be a non-negative integer')
+  }
+  if (dry !== undefined && typeof dry !== 'boolean')
+    throw new StoreError('dry must be true or false')
+  if (notification === undefined) return
+  const n = notification as Record<string, unknown>
+  if (
+    typeof notification !== 'object' ||
+    notification === null ||
+    Array.isArray(notification) ||
+    !isOneOf(n['kind'], NOTIFY_KINDS) ||
+    typeof n['title'] !== 'string' ||
+    typeof n['dry'] !== 'boolean' ||
+    !Number.isSafeInteger(n['createdAt']) ||
+    (n['createdAt'] as number) < 0 ||
+    !isPositiveOrNull(n['jobId']) ||
+    !isPositiveOrNull(n['number']) ||
+    !isNullable(n['repo'], 'string') ||
+    !isNullable(n['headSha'], 'string') ||
+    !isNullable(n['summary'], 'string') ||
+    !isNullable(n['reviewId'], 'string') ||
+    (n['condition'] !== null && !isOneOf(n['condition'], CONDITIONS)) ||
+    !isNullable(n['episode'], 'string') ||
+    !isCounts(n['counts'])
+  ) {
+    throw new StoreError('the notification must be a notification object')
+  }
+}
+
+/** Refuses an outcome the table should never hold, before anything is written. */
+function checkOutcome(outcome: NewOutcome): void {
+  if (typeof outcome !== 'object' || outcome === null || Array.isArray(outcome)) {
+    throw new StoreError('an outcome must be an object')
+  }
+  if (!OUTCOME_KINDS.includes(outcome.kind)) {
+    throw new StoreError('an outcome must be approved, needs_you or draft')
+  }
+  if (outcome.reviewId === null) {
+    if (outcome.kind !== 'needs_you')
+      throw new StoreError('only a needs_you outcome may have no review id')
+  } else if (!Number.isSafeInteger(outcome.reviewId) || outcome.reviewId <= 0) {
+    throw new StoreError('an outcome review id must be a positive integer')
+  }
+  if (typeof outcome.postedHead !== 'string' || !HEAD_PATTERN.test(outcome.postedHead)) {
+    throw new StoreError('an outcome posted head must be 40 lower-case hex characters')
+  }
+  if (typeof outcome.repositoryId !== 'string' || outcome.repositoryId.trim() === '') {
+    throw new StoreError('an outcome repository id must not be empty')
+  }
+}
+
+const PIN_PATTERN = /^[0-9]{1,20}$/
+
+/** A pinned id as stored, or null when it is not 1 to 20 digits (a file edited by hand). */
+function readPinValue(value: unknown): string | null {
+  return typeof value === 'string' && PIN_PATTERN.test(value) ? value : null
+}
+
+function toPin(row: Row): RepoPin {
+  const at = row['pinned_at']
+  return {
+    repo: String(row['repo']),
+    repositoryId: readPinValue(row['repository_id']),
+    pinnedAt: typeof at === 'number' ? at : 0,
+  }
+}
+
+function toOutcome(row: Row): StoredOutcome {
+  return {
+    jobId: row['id'] as number,
+    repo: row['repo'] as string,
+    number: row['number'] as number,
+    kind: row['outcome'] as OutcomeKind,
+    reviewId: (row['review_id'] as number | null) ?? null,
+    postedHead: row['posted_head'] as string,
+    repositoryId: row['repository_id'] as string,
+    outcomeAt: row['outcome_at'] as number,
+  }
+}
+
+function toJob(row: Row): QueuedJob {
+  return {
+    id: row['id'] as number,
+    repo: row['repo'] as string,
+    number: row['number'] as number,
+    headSha: row['head_sha'] as string,
+    baseSha: row['base_sha'] as string,
+    baseRef: row['base_ref'] as string,
+    title: row['title'] as string,
+    author: row['author'] as string,
+    via: row['via'] as QueuedJob['via'],
+    state: row['state'] as QueueState,
+    source: row['source'] as QueuedJob['source'],
+    attempts: row['attempts'] as number,
+    failure: (row['failure'] as string | null) ?? null,
+    findings: (row['findings'] as number | null) ?? null,
+    dry: row['dry'] === 1,
+    rereview: row['rereview'] === 1,
+    createdAt: row['created_at'] as number,
+    updatedAt: row['updated_at'] as number,
+  }
+}
+
+function toNotification(row: Row): StoredNotification {
+  const str = (key: string): string | null => (row[key] as string | null) ?? null
+  const num = (key: string): number | null => (row[key] as number | null) ?? null
+  const counts = str('counts')
+  return {
+    id: row['id'] as number,
+    jobId: num('job_id'),
+    kind: row['kind'] as StoredNotification['kind'],
+    repo: str('repo'),
+    number: num('number'),
+    headSha: str('head_sha'),
+    title: row['title'] as string,
+    summary: str('summary'),
+    counts: counts === null ? null : (JSON.parse(counts) as StoredNotification['counts']),
+    reviewId: str('review_id'),
+    condition: str('condition') as StoredNotification['condition'],
+    episode: str('episode'),
+    dry: row['dry'] === 1,
+    createdAt: row['created_at'] as number,
+    notifiedAt: num('notified_at'),
+    attempts: row['attempts'] as number,
+    retryAt: num('retry_at'),
+    lastTouchedAt: num('last_touched_at'),
+    reminded: row['reminded'] === 1,
+    reminderOf: num('reminder_of'),
+    touchRetryAt: num('touch_retry_at'),
+  }
+}
+
+function toCheck(row: Row): StoredCheck {
+  return {
+    repo: row['repo'] as string,
+    number: row['number'] as number,
+    seenUpdatedAt: (row['seen_updated_at'] as string | null) ?? null,
+    verdict: row['verdict'] as StoredCheck['verdict'],
+    reason: (row['reason'] as StoredCheck['reason']) ?? null,
+    baseline: row['baseline'] === 1,
+    checkedAt: row['checked_at'] as number,
+    fingerprint: (row['fingerprint'] as string | null) ?? null,
+    detail: (row['detail'] as string | null) ?? null,
+  }
+}
+
+/**
+ * Opens (creating if needed) the database at `path`, or an in-memory one for `:memory:`. A new
+ * file is made owner-only (0600) in a 0700 folder before SQLite touches it, so its journal files
+ * inherit that mode.
+ */
+export type StateReader = {
+  getState(): WatchState
+  listJobs(states: readonly QueueState[]): QueuedJob[]
+  /** The pinned repository ids; none when the file predates the table. */
+  listPins(): RepoPin[]
+  close(): void
+}
+
+/**
+ * Opens an existing database for reading the state values only: no mode change, no WAL setting, no
+ * migration, no write to the database file. SQLite may still create the shared-memory files
+ * (`state.db-shm`, `state.db-wal`) beside a WAL database it opens, when the folder is writable; with a
+ * folder that is not writable (or a lock it cannot take) the open fails. A newer schema is refused
+ * like `openWatchStore` does.
+ */
+export async function openWatchStateReadOnly(path: string): Promise<StateReader> {
+  const { DatabaseSync } = await loadSqlite()
+  let db: InstanceType<typeof DatabaseSync>
+  try {
+    db = new DatabaseSync(path, { readOnly: true })
+    db.exec('PRAGMA busy_timeout = 5000;')
+    const have = (db.prepare('PRAGMA user_version').get() as Row)['user_version'] as number
+    if (have > MIGRATIONS.length) {
+      throw new StoreError(
+        `the state database is from a newer PRowlet (schema ${have}; this one knows ${MIGRATIONS.length}); update PRowlet`,
+        NEWER_SCHEMA_CODE,
+      )
+    }
+  } catch (error) {
+    if (error instanceof StoreError) throw error
+    const errcode = (error as { errcode?: unknown }).errcode
+    throw new StoreError(
+      `the state database could not be opened (${(error as Error).message})`,
+      typeof errcode === 'number' ? `sqlite-${errcode}` : 'error',
+    )
+  }
+  return {
+    getState() {
+      const state: Record<string, unknown> = { ...INITIAL_WATCH_STATE }
+      try {
+        for (const row of db.prepare('SELECT key, value FROM kv').all() as Row[]) {
+          state[row['key'] as string] = JSON.parse(row['value'] as string)
+        }
+      } catch {
+        throw new StoreError('the state database could not be read')
+      }
+      return state as WatchState
+    },
+    listJobs(states) {
+      try {
+        const marks = states.map(() => '?').join(', ')
+        const rows = db
+          .prepare(`SELECT * FROM jobs WHERE state IN (${marks}) ORDER BY created_at, id`)
+          .all(...states) as Row[]
+        return rows.map(toJob)
+      } catch {
+        throw new StoreError('the state database could not be read')
+      }
+    },
+    listPins() {
+      try {
+        return (
+          db
+            .prepare('SELECT repo, repository_id, pinned_at FROM repo_pins ORDER BY repo')
+            .all() as Row[]
+        ).map(toPin)
+      } catch (error) {
+        // A file from before version 9 has no such table: no pins, not a failure.
+        if (/no such table/i.test((error as Error).message)) return []
+        throw new StoreError('the state database could not be read')
+      }
+    },
+    close: () => db.close(),
+  }
+}
+
+export async function openWatchStore(path: string): Promise<WatchStore> {
+  const { DatabaseSync } = await loadSqlite()
+  if (path !== ':memory:') {
+    mkdirSync(dirname(path), { recursive: true, mode: DIR_MODE })
+    closeSync(openSync(path, 'a', FILE_MODE))
+    chmodSync(path, FILE_MODE)
+  }
+  let db: InstanceType<typeof DatabaseSync>
+  try {
+    db = new DatabaseSync(path)
+    db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;')
+    migrate(db)
+  } catch (error) {
+    if (error instanceof StoreError) throw error
+    throw new StoreError(`the state database could not be opened (${(error as Error).message})`)
+  }
+
+  const get = (sql: string, ...params: (string | number)[]): Row | undefined =>
+    db.prepare(sql).get(...params) as Row | undefined
+  const all = (sql: string, ...params: (string | number)[]): Row[] =>
+    db.prepare(sql).all(...params) as Row[]
+  const run = (sql: string, ...params: (string | number | null)[]): number =>
+    Number(db.prepare(sql).run(...params).changes)
+  const transaction = <T>(fn: () => T): T => {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      db.exec('COMMIT')
+      return result
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  const writeState = (patch: Partial<WatchState>): void => {
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue
+      run(
+        'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+        key,
+        JSON.stringify(value),
+      )
+    }
+  }
+
+  const insertNotification = (n: NewNotification, reminderOf: number | null): number | null => {
+    const changes = run(
+      `INSERT INTO notifications (job_id, kind, repo, number, head_sha, title, summary, counts, review_id,
+         condition, episode, dry, created_at, reminder_of)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT DO NOTHING`,
+      n.jobId,
+      n.kind,
+      n.repo,
+      n.number,
+      n.headSha,
+      n.title,
+      n.summary,
+      n.counts === null ? null : JSON.stringify(n.counts),
+      n.reviewId,
+      n.condition,
+      n.episode,
+      n.dry ? 1 : 0,
+      n.createdAt,
+      reminderOf,
+    )
+    if (changes === 0) return null
+    const id = (get('SELECT last_insert_rowid() AS id') as Row)['id'] as number
+    run(
+      `DELETE FROM notifications
+       WHERE id <= (SELECT id FROM notifications ORDER BY id DESC LIMIT 1 OFFSET ?)
+         AND (notified_at IS NOT NULL OR dry = 1)`,
+      MAX_NOTIFICATIONS,
+    )
+    return id
+  }
+
+  return {
+    getState() {
+      const state: Record<string, unknown> = { ...INITIAL_WATCH_STATE }
+      for (const row of all('SELECT key, value FROM kv')) {
+        try {
+          state[row['key'] as string] = JSON.parse(row['value'] as string)
+        } catch {
+          throw new StoreError(
+            `the state database holds an unreadable value for '${String(row['key'])}'`,
+          )
+        }
+      }
+      return state as WatchState
+    },
+
+    patchState(patch) {
+      transaction(() => writeState(patch))
+    },
+
+    getCheck(repo, number) {
+      const row = get('SELECT * FROM pr_checks WHERE repo = ? AND number = ?', repo, number)
+      return row === undefined ? undefined : toCheck(row)
+    },
+
+    saveCheck(check: StoredCheck, job?: NewJob, alsoUnder?: string): SaveResult {
+      return transaction(() => {
+        run(
+          `INSERT INTO pr_checks (repo, number, seen_updated_at, verdict, reason, baseline, first_seen_at, checked_at, fingerprint, detail)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (repo, number) DO UPDATE SET
+             seen_updated_at = excluded.seen_updated_at, verdict = excluded.verdict, reason = excluded.reason,
+             baseline = MAX(baseline, excluded.baseline), checked_at = excluded.checked_at,
+             fingerprint = excluded.fingerprint, detail = excluded.detail`,
+          check.repo,
+          check.number,
+          check.seenUpdatedAt,
+          check.verdict,
+          check.reason,
+          check.baseline ? 1 : 0,
+          check.checkedAt,
+          check.checkedAt,
+          check.fingerprint,
+          check.detail,
+        )
+        if (job === undefined) {
+          const decided =
+            check.verdict === 'skipped' &&
+            check.reason !== null &&
+            !UNDECIDED_SKIPS.has(check.reason)
+          const dropped = decided
+            ? run(
+                `UPDATE jobs SET state = 'dropped', failure = ?, updated_at = ?
+                 WHERE number = ? AND repo IN (?, ?) AND state IN ('queued', 'backlog')
+                   AND NOT (rereview = 1 AND ? IN (${[...REREVIEW_PASSES].map(() => '?').join(', ')}))`,
+                check.reason,
+                check.checkedAt,
+                check.number,
+                check.repo,
+                alsoUnder ?? check.repo,
+                check.reason,
+                ...REREVIEW_PASSES,
+              )
+            : 0
+          return { job: 'none', dropped }
+        }
+        const now = check.checkedAt
+        const existing = get(
+          'SELECT id, state FROM jobs WHERE repo = ? AND number = ? AND head_sha = ?',
+          job.repo,
+          job.number,
+          job.headSha,
+        )
+        if (
+          existing !== undefined &&
+          existing['state'] !== 'superseded' &&
+          existing['state'] !== 'dropped'
+        )
+          return { job: 'duplicate', dropped: 0 }
+        // A pull request the owner asked for (`prowlet review`) stays asked-for when its head moves
+        // before the review has run: the newest earlier job was asked for and never reviewed.
+        const earlier = get(
+          `SELECT state, promoted FROM jobs WHERE repo = ? AND number = ? AND head_sha <> ?
+           ORDER BY updated_at DESC, id DESC LIMIT 1`,
+          job.repo,
+          job.number,
+          job.headSha,
+        )
+        const asked =
+          earlier !== undefined &&
+          earlier['promoted'] === 1 &&
+          ['queued', 'backlog', 'superseded'].includes(earlier['state'] as string)
+        const state = asked && job.state === 'backlog' ? 'queued' : job.state
+        const promoted = asked ? 1 : 0
+        // A new head makes the pull request's older job that is still waiting out of date.
+        run(
+          `UPDATE jobs SET state = 'superseded', updated_at = ?
+           WHERE repo = ? AND number = ? AND head_sha <> ? AND state IN ('queued', 'backlog')`,
+          now,
+          job.repo,
+          job.number,
+          job.headSha,
+        )
+        if (existing !== undefined) {
+          // The head came back (a force-push undone) or a refusal was lifted (a label removed): its
+          // old, superseded or dropped row is waiting again.
+          run(
+            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, updated_at = ? WHERE id = ?`,
+            state,
+            promoted,
+            job.rereview === true ? 1 : 0,
+            now,
+            existing['id'] as number,
+          )
+          return { job: 'inserted', dropped: 0 }
+        }
+        run(
+          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          job.repo,
+          job.number,
+          job.headSha,
+          job.baseSha,
+          job.baseRef,
+          job.title,
+          job.author,
+          job.via,
+          state,
+          job.source,
+          promoted,
+          job.rereview === true ? 1 : 0,
+          now,
+          now,
+        )
+        return { job: 'inserted', dropped: 0 }
+      })
+    },
+
+    recordPending(items, now, statePatch) {
+      transaction(() => {
+        for (const item of items) {
+          run(
+            `INSERT INTO pr_checks (repo, number, seen_updated_at, verdict, reason, baseline, first_seen_at, checked_at,
+                                    source, listed, request_at, event_at)
+             VALUES (?, ?, ?, 'pending', NULL, 0, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (repo, number) DO UPDATE SET
+               verdict = 'pending', reason = NULL, detail = NULL,
+               read_attempts = CASE WHEN verdict = 'pending' THEN read_attempts ELSE 0 END,
+               seen_updated_at = COALESCE(excluded.seen_updated_at, seen_updated_at),
+               source = CASE WHEN verdict = 'pending' AND source = 'notification' THEN source ELSE excluded.source END,
+               request_at = COALESCE(excluded.request_at, request_at),
+               event_at = COALESCE(excluded.event_at, event_at),
+               listed = MAX(listed, excluded.listed)
+             WHERE verdict = 'pending' OR excluded.event_at IS NULL OR event_at IS NULL OR excluded.event_at > event_at`,
+            item.repo,
+            item.number,
+            item.seenUpdatedAt,
+            now,
+            now,
+            item.source,
+            item.listed ? 1 : 0,
+            item.requestAt,
+            item.eventAt,
+          )
+        }
+        if (statePatch !== undefined) writeState(statePatch)
+      })
+    },
+
+    noteReadFailure(repo, number) {
+      const row = get(
+        `UPDATE pr_checks SET read_attempts = read_attempts + 1
+         WHERE repo = ? AND number = ? AND verdict = 'pending' RETURNING read_attempts`,
+        repo,
+        number,
+      )
+      return row === undefined ? 0 : (row['read_attempts'] as number)
+    },
+
+    listPending(limit) {
+      return all(
+        `SELECT repo, number, source, listed, request_at, seen_updated_at FROM pr_checks
+         WHERE verdict = 'pending' ORDER BY first_seen_at, repo, number LIMIT ?`,
+        limit,
+      ).map((r): PendingCheck => ({
+        repo: r['repo'] as RepoKey,
+        number: r['number'] as number,
+        source: r['source'] as Source,
+        listed: r['listed'] === 1,
+        requestAt: (r['request_at'] as string | null) ?? null,
+        seenUpdatedAt: (r['seen_updated_at'] as string | null) ?? null,
+      }))
+    },
+
+    countPending() {
+      return Number(
+        get(`SELECT COUNT(*) AS n FROM pr_checks WHERE verdict = 'pending'`)?.['n'] ?? 0,
+      )
+    },
+
+    listJobs(states) {
+      const rows =
+        states === undefined || states.length === 0
+          ? all('SELECT * FROM jobs ORDER BY created_at, id')
+          : all(
+              `SELECT * FROM jobs WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY created_at, id`,
+              ...states,
+            )
+      return rows.map(toJob)
+    },
+
+    claimNext(now) {
+      const row = get(
+        `UPDATE jobs SET state = 'reviewing', updated_at = ?
+         WHERE id = (SELECT id FROM jobs WHERE state = 'queued'
+                     ORDER BY last_failed_at IS NOT NULL, last_failed_at, promoted DESC, created_at, id LIMIT 1)
+         RETURNING *`,
+        now,
+      )
+      return row === undefined ? undefined : toJob(row)
+    },
+
+    releaseClaim(id, now, reason, maxAttempts, notification) {
+      return transaction(() => {
+        run(
+          `UPDATE jobs SET attempts = attempts + 1, last_failed_at = ?, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+          now,
+          now,
+          id,
+        )
+        const row = get('SELECT attempts FROM jobs WHERE id = ?', id)
+        const failed = row !== undefined && (row['attempts'] as number) >= maxAttempts
+        run(
+          `UPDATE jobs SET state = ?, failure = ?, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+          failed ? 'failed' : 'queued',
+          failed ? reason : null,
+          now,
+          id,
+        )
+        if (failed && notification !== undefined) insertNotification(notification, null)
+        return failed ? 'failed' : 'requeued'
+      })
+    },
+
+    requeue(id, now) {
+      run(
+        `UPDATE jobs SET state = 'queued', last_failed_at = ?, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+        now,
+        now,
+        id,
+      )
+    },
+
+    sendBack(id, now) {
+      run(`UPDATE jobs SET last_failed_at = ? WHERE id = ? AND state = 'queued'`, now, id)
+    },
+
+    holdForUsageLimit(id, pause, now, day) {
+      transaction(() => {
+        writeState({ usageLimit: pause })
+        run(
+          `UPDATE jobs SET state = 'queued', updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+          now,
+          id,
+        )
+        run(
+          `INSERT INTO review_days (day, started) VALUES (?, 0)
+           ON CONFLICT (day) DO UPDATE SET started = MAX(0, started - 1)`,
+          day,
+        )
+      })
+    },
+
+    retire(id, state, reason, now) {
+      run(
+        `UPDATE jobs SET state = ?, failure = ?, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+        state,
+        reason,
+        now,
+        id,
+      )
+    },
+
+    finish(id, state, now, findings, dry, notification, outcome) {
+      if (outcome !== undefined) {
+        checkOutcome(outcome)
+        if (state !== 'done')
+          throw new StoreError('an outcome can only be recorded with the done state')
+        if (dry === true) throw new StoreError('a dry run cannot record an outcome')
+        if (notification?.dry === true) {
+          throw new StoreError('a dry notification cannot go with a recorded outcome')
+        }
+        checkNow(now)
+        checkFinishRest(id, findings, dry, notification)
+      }
+      transaction(() => {
+        const changed = run(
+          `UPDATE jobs SET state = ?, findings = ?, dry = ?, gave_back = 0, updated_at = ? WHERE id = ? AND state = 'reviewing'`,
+          state,
+          findings ?? null,
+          dry === true ? 1 : 0,
+          now,
+          id,
+        )
+        if (changed > 0 && outcome !== undefined) {
+          run(
+            `UPDATE jobs SET outcome = ?, review_id = ?, posted_head = ?, repository_id = ?, outcome_at = ? WHERE id = ?`,
+            outcome.kind,
+            outcome.reviewId,
+            outcome.postedHead,
+            outcome.repositoryId,
+            now,
+            id,
+          )
+        }
+        if (changed > 0 && notification !== undefined) insertNotification(notification, null)
+      })
+    },
+
+    pinRepository(repo, repositoryId, now) {
+      checkRepo(repo)
+      checkNow(now)
+      if (typeof repositoryId !== 'string' || !PIN_PATTERN.test(repositoryId)) {
+        throw new StoreError('a repository id must be 1 to 20 digits')
+      }
+      run(
+        'INSERT OR IGNORE INTO repo_pins (repo, repository_id, pinned_at) VALUES (?, ?, ?)',
+        repo,
+        repositoryId,
+        now,
+      )
+    },
+
+    getPin(repo) {
+      checkRepo(repo)
+      return readPinValue(
+        get('SELECT repository_id FROM repo_pins WHERE repo = ?', repo)?.['repository_id'],
+      )
+    },
+
+    listPins() {
+      return all('SELECT repo, repository_id, pinned_at FROM repo_pins ORDER BY repo').map(toPin)
+    },
+
+    listRereviews() {
+      return all(
+        `SELECT repo, number, COUNT(*) AS n FROM jobs WHERE rereview = 1 GROUP BY repo, number ORDER BY repo, number`,
+      ).map((r) => ({
+        repo: r['repo'] as string,
+        number: r['number'] as number,
+        count: Number(r['n']),
+      }))
+    },
+
+    listOutcomes(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      return all(LIST_OUTCOMES_SQL, repo, number).map(toOutcome)
+    },
+
+    listOutcomePulls(limit) {
+      if (!Number.isSafeInteger(limit) || limit <= 0) {
+        throw new StoreError('the limit must be a positive integer')
+      }
+      return all(
+        `SELECT repo, number FROM jobs
+         WHERE outcome IN ('approved', 'needs_you') AND outcome_forgotten_at IS NULL
+         GROUP BY repo, number ORDER BY MAX(outcome_at) DESC, repo, number LIMIT ?`,
+        limit,
+      ).map((r) => ({ repo: r['repo'] as string, number: r['number'] as number }))
+    },
+
+    forgetOutcomes(repo, number, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      return run(FORGET_OUTCOMES_SQL, now, repo, number)
+    },
+
+    abandonClaim(id, now, day, rotate, limit) {
+      return transaction(() => {
+        const give = rotate === true ? 1 : 0
+        run(
+          `UPDATE jobs SET state = 'queued',
+             last_failed_at = CASE WHEN ? = 1 THEN ? ELSE last_failed_at END,
+             attempts = attempts + CASE WHEN ? = 1 AND ((? = 1 AND gave_back >= 2) OR (gave_back >= 1
+               AND COALESCE((SELECT json_extract(value, '$.at') FROM kv WHERE key = 'lastReview' AND json_valid(value)), -1)
+                   > COALESCE(last_failed_at, 0))) THEN 1 ELSE 0 END,
+             gave_back = gave_back + ?,
+             updated_at = ?
+           WHERE id = ? AND state = 'reviewing'`,
+          give,
+          now,
+          give,
+          limit?.seatSpent === true ? 1 : 0,
+          give,
+          now,
+          id,
+        )
+        run(
+          `INSERT INTO review_days (day, started) VALUES (?, 0)
+           ON CONFLICT (day) DO UPDATE SET started = MAX(0, started - 1)`,
+          day,
+        )
+        if (give === 0 || limit === undefined) return 'requeued'
+        const row = get('SELECT attempts FROM jobs WHERE id = ?', id)
+        if (row === undefined || (row['attempts'] as number) < limit.maxAttempts) return 'requeued'
+        run(
+          `UPDATE jobs SET state = 'failed', failure = ?, updated_at = ? WHERE id = ? AND state = 'queued'`,
+          limit.reason,
+          now,
+          id,
+        )
+        if (limit.notification !== undefined) insertNotification(limit.notification, null)
+        return 'failed'
+      })
+    },
+
+    promoteBacklog(repo, number, now) {
+      const row = get(
+        `UPDATE jobs SET state = 'queued', promoted = 1, updated_at = ?
+         WHERE id = (SELECT id FROM jobs WHERE repo = ? AND number = ? AND state = 'backlog' ORDER BY id DESC LIMIT 1)
+         RETURNING id`,
+        now,
+        repo,
+        number,
+      )
+      return row !== undefined
+    },
+
+    requestReview(repo, number, now) {
+      return transaction(() => {
+        const row = get(
+          `SELECT id, state, dry FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
+           ORDER BY updated_at DESC, id DESC LIMIT 1`,
+          repo,
+          number,
+        )
+        if (row === undefined) return 'none'
+        const state = row['state'] as QueueState
+        if (state === 'queued') {
+          run(
+            `UPDATE jobs SET promoted = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
+            now,
+            row['id'] as number,
+          )
+          return 'moved-up'
+        }
+        if (state === 'reviewing') return 'reviewing'
+        if (state === 'done' && row['dry'] !== 1) return 'done'
+        run(
+          `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
+          now,
+          row['id'] as number,
+        )
+        return 'queued'
+      })
+    },
+
+    raiseNotification(notification) {
+      return transaction(() => insertNotification(notification, null))
+    },
+
+    listUnsent(now, limit) {
+      return all(
+        `SELECT * FROM notifications WHERE notified_at IS NULL AND dry = 0 AND (retry_at IS NULL OR retry_at <= ?)
+         ORDER BY id LIMIT ?`,
+        now,
+        limit,
+      ).map(toNotification)
+    },
+
+    listRecent(limit) {
+      return all('SELECT * FROM notifications ORDER BY id DESC LIMIT ?', limit)
+        .map(toNotification)
+        .reverse()
+    },
+
+    countUnsent() {
+      const row = get(
+        'SELECT COUNT(*) AS n FROM notifications WHERE notified_at IS NULL AND dry = 0',
+      )
+      return (row?.['n'] as number | undefined) ?? 0
+    },
+
+    countGivenUp(maxAttempts) {
+      const row = get(
+        'SELECT COUNT(*) AS n FROM notifications WHERE notified_at IS NOT NULL AND dry = 0 AND attempts >= ?',
+        maxAttempts,
+      )
+      return (row?.['n'] as number | undefined) ?? 0
+    },
+
+    markSent(id, now) {
+      run('UPDATE notifications SET notified_at = ? WHERE id = ? AND notified_at IS NULL', now, id)
+    },
+
+    markHandled(id, now) {
+      run(
+        'UPDATE notifications SET notified_at = ?, reminded = 1 WHERE id = ? AND notified_at IS NULL',
+        now,
+        id,
+      )
+    },
+
+    markSendFailed(id, now, retryAt, maxAttempts) {
+      return transaction(() => {
+        run(
+          'UPDATE notifications SET attempts = attempts + 1, retry_at = ? WHERE id = ? AND notified_at IS NULL',
+          retryAt,
+          id,
+        )
+        const row = get('SELECT attempts FROM notifications WHERE id = ?', id)
+        if (row === undefined || (row['attempts'] as number) < maxAttempts) return 'retry'
+        run(
+          'UPDATE notifications SET notified_at = ?, retry_at = NULL, reminded = 1 WHERE id = ?',
+          now,
+          id,
+        )
+        return 'gave_up'
+      })
+    },
+
+    listWaiting(now) {
+      return all(
+        `SELECT * FROM notifications
+         WHERE kind IN ('draft_ready', 'needs_you') AND notified_at IS NOT NULL AND dry = 0 AND reminded = 0
+           AND (last_touched_at IS NULL OR last_touched_at < notified_at)
+           AND (touch_retry_at IS NULL OR touch_retry_at <= ?)
+         ORDER BY notified_at, id LIMIT 200`,
+        now,
+      ).map((row) => toNotification(row) as WaitingNotification)
+    },
+
+    markTouched(id, now) {
+      run('UPDATE notifications SET last_touched_at = ? WHERE id = ?', now, id)
+    },
+
+    raiseReminder(id, reminder) {
+      return transaction(() => {
+        if (run('UPDATE notifications SET reminded = 1 WHERE id = ? AND reminded = 0', id) === 0) {
+          return false
+        }
+        insertNotification(reminder, id)
+        return true
+      })
+    },
+
+    deferTouchCheck(id, at) {
+      run('UPDATE notifications SET touch_retry_at = ? WHERE id = ?', at, id)
+    },
+
+    addEvent(event: HistoryEvent, now: number) {
+      transaction(() => {
+        run(
+          `INSERT INTO events (at, kind, repo, number, head_sha, detail) VALUES (?, ?, ?, ?, ?, ?)`,
+          now,
+          event.kind,
+          event.repo,
+          event.number,
+          event.headSha,
+          event.detail,
+        )
+        run(`DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`, MAX_EVENTS)
+      })
+    },
+
+    listEvents(limit: number): StoredEvent[] {
+      return all(
+        `SELECT * FROM (SELECT * FROM events ORDER BY id DESC LIMIT ?) ORDER BY id`,
+        Math.max(0, Math.floor(limit)),
+      ).map((r) => ({
+        id: r['id'] as number,
+        at: r['at'] as number,
+        kind: r['kind'] as EventKind,
+        repo: (r['repo'] as string | null) ?? null,
+        number: (r['number'] as number | null) ?? null,
+        headSha: (r['head_sha'] as string | null) ?? null,
+        detail: r['detail'] as string,
+      }))
+    },
+
+    releaseInterrupted(now, dayOf) {
+      return transaction(() => {
+        if (dayOf !== undefined) {
+          // The job's `updated_at` is when it was claimed, which is when its review was counted.
+          for (const row of all(`SELECT updated_at FROM jobs WHERE state = 'reviewing'`)) {
+            run(
+              `INSERT INTO review_days (day, started) VALUES (?, 0)
+               ON CONFLICT (day) DO UPDATE SET started = MAX(0, started - 1)`,
+              dayOf(row['updated_at'] as number),
+            )
+          }
+        }
+        return run(
+          `UPDATE jobs SET state = 'queued', updated_at = ? WHERE state = 'reviewing'`,
+          now,
+        )
+      })
+    },
+
+    requeueDryReviews(now) {
+      return run(
+        `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, last_failed_at = NULL, gave_back = 0, updated_at = ?
+         WHERE state = 'done' AND dry = 1
+           AND id = (SELECT j.id FROM jobs j WHERE j.repo = jobs.repo AND j.number = jobs.number AND j.state <> 'superseded'
+                     ORDER BY j.updated_at DESC, j.id DESC LIMIT 1)`,
+        now,
+      )
+    },
+
+    countUnannouncedFailures() {
+      return Number(
+        get(
+          `SELECT COUNT(*) AS n FROM jobs j
+           WHERE j.state = 'failed'
+             AND EXISTS (SELECT 1 FROM notifications n WHERE n.job_id = j.id AND n.dry = 1)
+             AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.job_id = j.id AND n.dry = 0)`,
+        )?.['n'] ?? 0,
+      )
+    },
+
+    reviewsOn(day) {
+      return Number(get('SELECT started FROM review_days WHERE day = ?', day)?.['started'] ?? 0)
+    },
+
+    addReviews(day, delta) {
+      const row = get(
+        `INSERT INTO review_days (day, started) VALUES (?, MAX(0, ?))
+         ON CONFLICT (day) DO UPDATE SET started = MAX(0, started + ?) RETURNING started`,
+        day,
+        delta,
+        delta,
+      )
+      return Number(row?.['started'] ?? 0)
+    },
+
+    close() {
+      db.close()
+    },
+  }
+}
+
+/**
+ * Brings the database to the newest schema. The version is read again under the write lock, so a
+ * second process that opened the same older file at the same moment finds the work done instead of
+ * running a migration twice.
+ */
+export function migrate(db: {
+  exec(sql: string): void
+  prepare(sql: string): { get(): unknown }
+}): void {
+  const version = (): number =>
+    (db.prepare('PRAGMA user_version').get() as Row)['user_version'] as number
+  const refuseNewer = (have: number): void => {
+    if (have > MIGRATIONS.length) {
+      throw new StoreError(
+        `the state database is from a newer PRowlet (schema ${have}; this one knows ${MIGRATIONS.length}); update PRowlet`,
+      )
+    }
+  }
+  const first = version()
+  refuseNewer(first)
+  if (first === MIGRATIONS.length) return
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const have = version()
+    refuseNewer(have)
+    for (let n = have; n < MIGRATIONS.length; n++) {
+      db.exec(MIGRATIONS[n] as string)
+      db.exec(`PRAGMA user_version = ${n + 1}`)
+    }
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}

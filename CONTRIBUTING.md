@@ -1,0 +1,92 @@
+# Contributing to PRowlet
+
+How to build, test and change PRowlet. Read [`AGENTS.md`](AGENTS.md) too if an AI tool works on your change: it holds the
+same rules in the form agents read.
+
+- [A quiet beta](#a-quiet-beta)
+- [Build and test](#build-and-test)
+- [The commit hook](#the-commit-hook)
+- [Commits, branches and pull requests](#commits-branches-and-pull-requests)
+- [Rules a change must not weaken](#rules-a-change-must-not-weaken)
+- [Releases](#releases)
+
+Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md). Issues and pull requests use the forms and
+template in [`.github/`](.github/). Security reports go **privately**, through [`SECURITY.md`](SECURITY.md), never a
+public issue.
+
+## A quiet beta
+
+PRowlet is a beta run by one person. Issues and pull requests are read, but **no support and no response time is
+promised**, and a pull request may be closed without a detailed reason. For anything larger than a small fix, open an
+issue first and say what you plan, so the work is not wasted.
+
+## Build and test
+
+You need macOS, Node 22.15 or newer, and pnpm (through corepack).
+
+```bash
+git clone https://github.com/sharvilk/prowlet.git
+cd prowlet
+pnpm install --frozen-lockfile
+pnpm check
+```
+
+`pnpm check` is the whole gate, and CI runs it: `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test` and
+`pnpm build`. Every change must pass it. Tests use the Node test runner (`node:test`), live under `tests/` mirroring
+`src/`, and are deterministic: a clock and a random source are passed in, never read from the machine.
+
+`pnpm stage` builds the folder that would be published and runs the package gate on it. It needs the maintainer's
+private leak needles, so it is for the maintainer; the rest of the gate does not.
+
+How the code is organised is in [`src/README.md`](src/README.md), with a README beside each folder that explains how it
+works. Update the README beside the code you change, in the same pull request.
+
+## The commit hook
+
+```bash
+./scripts/setup.sh
+```
+
+This points git at `.githooks/`. Before each commit the hook runs prettier on the staged files, eslint with no
+warnings allowed on the staged code, and the typecheck when code is staged, so a commit that passes the hook passes the
+same checks in CI. It never installs anything, and it refuses a commit whose files on disk differ from what is staged,
+because the tools would then judge something else. Never skip it with `--no-verify`.
+
+## Commits, branches and pull requests
+
+- Commits follow [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`, `docs:`, `test:`,
+  `refactor:`, `chore:`, with an optional scope, such as `fix(publisher): ...`.
+- Branch off `main` with `feature/`, `fix/` or `chore/` and a short name for the change.
+- Open the pull request in the shape of the template: what and why, how it was tested, the checklist. Use `see #123` to
+  reference an issue without closing it.
+- Pull requests are squash-merged. Add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) for a change a
+  user would notice, in user terms.
+- The title and description of a pull request are public and are scanned for private strings; keep both to the change.
+- Never put a secret, a token or personal data in a commit, an issue or a pull request.
+
+## Rules a change must not weaken
+
+These are what PRowlet promises its users. A pull request that loosens one is declined, and each has tests that fail
+when it is loosened:
+
+- **It never approves a pull request.** Approval is switched off in code, not by a setting: the publisher cannot
+  produce an approving review, whatever the review's findings say.
+- **It leaves pending drafts only.** A review is one private pending draft that only its owner sees until they edit and
+  send it. PRowlet writes nothing else to GitHub than the four review calls of the publisher.
+- **The pre-trust scan runs first.** The text a pull request's author wrote (title, description, commit messages, added
+  lines, file names, the repository's `REVIEW.md`) is scanned for hidden characters and for phrases aimed at an AI
+  reviewer before the model's output is trusted. A hit sends the pull request to its owner with no draft, and a scan
+  that fails counts as a hit, never as a pass.
+- **A review cannot read the owner's home folders.** Every review runs with a deny rule for credential folders and a
+  tripwire that fails a pass that opened a path outside its checkout.
+- **No token reaches a file.** The service file and the logs never hold a token; the owner's token is read from `gh`
+  when it is needed and not stored.
+- **Zero runtime dependencies.** `package.json` has no `dependencies`. A change that adds one is declined: write the
+  few lines instead, or use what Node ships. Dev dependencies are pinned to exact versions.
+- **The core stays pure.** Code under `src/core/` does no I/O and reads no clock or random source; ESLint enforces it.
+  What touches the machine lives in `src/ports/`.
+
+## Releases
+
+Only the maintainer publishes, from CI, with an npm provenance attestation. [`RELEASING.md`](RELEASING.md) is the
+process.

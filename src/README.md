@@ -1,0 +1,1573 @@
+# src: the PRowlet command line
+
+The `prowlet` command: a thin bin, a command table, a pure core and a few ports. `status`, `queue`, `review`, `pause`,
+`resume`, `log`, `run --once` and `start` are built ([The commands](#the-commands)); the others still answer that they are not
+built. Behind them sit the review engine (the workspace sanitizer and the runner, below), the watcher, the gate and the
+queue, and the scheduler (modules under `core/` and `ports/`).
+
+## How the pieces connect
+
+```text
+Layers (derived from the code)
+
+ bin/prowlet.mjs            checks the Node version (bin/node-version.mjs), then imports dist and runs
+                            run(process.argv.slice(2)) and sets the exit code
+        │
+        ▼
+ src/index.ts               the shell: wires real stdout/stderr, the clock, the Rng, the process port
+        │ main(argv, io, ports, { version })
+        ▼
+ ┌─ src/core/ ────────────────────────────────────────────────────────────┐   PURE: no I/O, no time,
+ │  cli.ts       router: argv ──► command table ──► handler | error       │   no randomness, no
+ │  commands.ts  the command table (name, synopsis, summary, handler?)    │   timers, no node:*
+ │  help.ts      --help text, generated from the table                    │   imports (ESLint
+ │  ports.ts     TYPES ONLY: Clock, Rng, ProcessPort, ProgramFinder, Ports│   enforces it)
+ │  runner.ts    the review engine's sequence (see "The review engine")   │
+ │  sanitize.ts checkout.ts engineArgs.ts engineEnv.ts engineTypes.ts     │
+ │  tripwire.ts   (a pass that opened a path outside its checkout fails)  │
+ │  envelope.ts passOutput.ts prompts.ts pathEnv.ts tempRoot.ts           │
+ │  findings.ts diffParse.ts markup.ts redact.ts: the findings schema,    │
+ │               the diff parser and the text cleaners                    │
+ │               the engine's decisions                                   │
+ │  watcher.ts, gate.ts, watch-scope.ts, pacing.ts, github-*.ts,          │
+ │  watch-types.ts, watch-ports.ts: the watcher, queue and gate           │
+ │               (see core/README.md)                                     │
+ │  scheduler.ts, scheduling.ts, usageLimit.ts, interactive.ts,           │
+ │  zonedTime.ts: when the next review may start, usage-limit pauses      │
+ │               (see core/README.md, "The scheduler")                    │
+ │  pretrust.ts: the pre-trust scan for steering text and hidden          │
+ │               characters (see core/README.md, "The pre-trust scan")    │
+ │  command-*.ts, toml.ts, config.ts, history.ts, lockfile.ts,            │
+ │  reviewRecord.ts: the stateful commands and what they read             │
+ │               (see core/README.md, "The configuration file ...")       │
+ │  notify*.ts, macosNotification.ts, webhookPayload.ts, reminder.ts:     │
+ │               the notifier's pure decisions (see NOTIFIER.md)          │
+ │  notifications.ts, notifySender.ts, touched.ts: the outbox rows, the   │
+ │               sender beside the loop, the touched check (NOTIFIER.md)  │
+ └──────────────────────────────▲─────────────────────────────────────────┘
+                                │ implements
+ ┌─ src/ports/ ─────────────────┴─────────────────────────────────────────┐   IMPURE: the only place
+ │  clock.ts     systemClock  = Date.now()                                │   that touches the
+ │  random.ts    systemRng    = crypto.randomInt, scaled to [0, 1)        │   operating system
+ │  process.ts   nodeProcesses: spawn(file, argv, { shell: false })       │
+ │  state.ts     writeFileAtomic: temp file + fsync + rename + folder fsync, mode 0600   │
+ │  workspace.ts nodeWorkspace: temp folder, git checkout, list, apply, remove            │
+ │  program.ts   nodeProgramFinder: claude's absolute path, never inside the workspace  │
+ │  github-http.ts  GitHub, read-only (GET only)                          │
+ │  githubWriter.ts GitHub, the four review writes, nothing else          │
+ │  gh-token.ts     the owner's token from `gh auth token`                │
+ │  watch-store.ts  state.db (node:sqlite); sqlite.ts, watch-runner.ts    │
+ │                 (see ports/README.md)                                  │
+ │  claudeSessions.ts  open Claude Code sessions, from `ps` (program names only)          │
+ │  app.ts, lockfile.ts, reviewRunner.ts: the files, the single-instance lock and the     │
+ │                 engine call behind the commands (see ports/README.md)  │
+ │  notifier.ts, notifyMacos.ts, notifyWebhook.ts: notifier channels      │
+ └─────────────────────────────────────────────────────────────────────────┘
+
+ tests/  mirrors src/; tests hand the core fakes (tests/fakes.ts): a clock that moves when told,
+         an Rng that returns scripted numbers, a process port that refuses to start anything
+```
+
+Dependencies point inward: ports import the core's types, the core imports nothing from `ports/`.
+
+The notifier (desktop notification, one webhook, the four-hour reminder rule) is described in [NOTIFIER.md](NOTIFIER.md).
+
+## The router
+
+```text
+prowlet <first> [args]
+
+ PROWLET_HOME set and not
+   absolute (any command,
+   --help and --version too)   prowlet: PROWLET_HOME must be an absolute path;
+                                 it is set to a relative one                  exit 2
+                               (refused by the shell in src/index.ts, before the router runs)
+ no <first>, --help, -h        help text from the table                       exit 0
+ --version, -v                 package.json's version                         exit 0
+ <first> not in the table      prowlet: unknown command 'x'; see prowlet --help   exit 2
+ <first> has choices and
+   args[0] is not one of them  prowlet: usage: prowlet service install|remove     exit 2
+ <first> has no handler        prowlet: 'stats' is not built yet                  exit 1
+ otherwise                     handler({ args, io, ports }) returns the exit code
+```
+
+Exit codes (EXIT in `core/cli.ts`): 0 done, 1 failed or not built yet, 2 a command line PRowlet does not
+understand, or an environment it refuses (a relative `PROWLET_HOME`). A usage error is always one stderr line that says what to do. `run --once` also exits 130 after a
+Ctrl-C (SIGINT), 143 after a `kill` (SIGTERM) and 129 after the terminal is closed (SIGHUP), when the signal is
+seen (`start` returns 0 when the lock is held, 1 on a failure at the start or an unexpected exception, 2 for usage, and 129, 130 or 143 after a signal): Node handles a signal only while the run waits (on git, GitHub, `claude` or the process table), so one that lands
+during a step that does not wait (opening the state database, a scheduling decision) is seen at the next wait, and a
+run that has no wait left before it ends exits with its own code.
+
+Worked example: `prowlet service` exits 2 with `prowlet: usage: prowlet service install|remove`.
+
+## The commands
+
+```text
+ prowlet status ─┐                                       ┌─ config.toml       (core/config.ts)
+ prowlet queue  ─┤                                       ├─ state.db          jobs, history, pause switch
+ prowlet review ─┼─► command-*.ts ─► withState ─────────►├─ prowlet.lock      run --once only
+ prowlet pause  ─┤   (pure, over    config + database    ├─ GitHub, read-only run --once and start
+ prowlet resume ─┤    AppPorts)                          └─ clones/<owner>/<name>.git  run --once only (git, then claude)
+ prowlet log    ─┤
+ prowlet run --once ─┤
+ prowlet start  ─────┘   (the same lock, pass and review step as run --once, in a loop)
+```
+
+Every one of them first reads `config.toml` and opens the state database; a problem there is the same for all:
+
+| What went wrong | What the person sees | Exit |
+| --- | --- | --- |
+| the configuration has a syntax error, an unknown key, a wrong type or an out-of-range value | one line per problem on stderr: `prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)` | 1 |
+| the file has a stray line, a byte-order mark, a lone carriage return, a list missing a comma, a repeated key or a repeated table | ``prowlet: <path>: line 4: a line that is not `key = value` ``, or `... line 1: the file starts with a byte-order mark; save it as plain UTF-8`, or `... line 3: 'clones.max_gib': the key is set twice`; values from the file are never printed; a setting or repository name you wrote may be | 1 |
+| the configuration file is a folder, larger than 256 KiB or unreadable | `prowlet: <path> could not be read` | 1 |
+| the state database is from a newer PRowlet, is not a database, or cannot be written | `prowlet: the state database is from a newer PRowlet (schema 9; this one knows 4); update PRowlet` (or `... could not be opened (<code>)`) | 1 |
+| anything unexpected | `prowlet: failed unexpectedly (<error code or unknown>)`; never the error's message, which can carry a path or a token | 1 |
+| `run --once` or `start` cannot take the lock: permission denied | `prowlet: the state folder cannot be written (permission denied)` | 1 |
+| `run --once` or `start` cannot take the lock: read-only file system | `prowlet: the state folder cannot be written (read-only file system)` | 1 |
+| `run --once` or `start` cannot take the lock: the state folder is a file or inside one | `prowlet: the state folder is not a folder` | 1 |
+| `run --once` or `start` found the lock file changing under it three times in a row | `prowlet: the lock could not be taken (it kept changing); try again` | 1 |
+| `run --once` or `start` cannot take the lock for any other reason | `prowlet: failed unexpectedly (<error code or unknown>)` | 1 |
+| arguments the command does not take | `prowlet: usage: prowlet <synopsis>` | 2 |
+
+A missing configuration file is not an error: it is the defaults, and the defaults watch nothing.
+
+### status
+
+One screen, fixed wording, no text from a pull request or from the model. Rows appear only when they apply.
+
+```text
+$ prowlet status
+prowlet status
+  service      running (process 4123)
+  background   installed and loaded
+  last check   40 s ago
+  queue        0 reviewing · 2 queued · 1 backlog · 0 failed
+  today        3 reviews, no daily cap
+  last review  12 min ago, a dry run: nothing was posted
+  notify       2 notifications not sent yet; `prowlet start` sends them
+  notify       1 notification could not be sent and was given up on; check the notify settings in config.toml
+  notify       the webhook did not take 3 notifications since 2026-11-25 09:12 (the last 5 min ago); check its settings in config.toml
+  clones       1.2 GiB of 20 GiB
+  pinned       acme/api  1234567
+  pinned       acme/web  7654321
+  re-reviews   acme/api#412  3
+  next         waiting until 2026-11-25 07:00: quiet hours
+  last error   2026-11-25 12:55  acme/api#12  first line of what Claude printed
+  paused       by you 3 h ago; `prowlet resume` starts reviewing again
+  paused       by PRowlet 2 min ago: the Claude usage limit kept coming back; the queue is kept, and `prowlet resume` starts reviewing again
+  interrupted  a review was cut off; it goes back in the queue at the next start
+  condition    Claude is switched off for this account by an administrator; PRowlet does not wait this out, and a review that works clears this
+  condition    reviews failed in a row across pull requests; paused until 2026-11-25 14:15, and a review that works clears this
+  watching     nothing: list repositories under [repos] in config.toml
+```
+
+`service` is the single-instance lock. `background` is the startup file for the background service (macOS and
+Linux only; no row on another platform): `installed and loaded`, ``installed but not loaded; `prowlet service install` loads
+it``, ``not installed; `prowlet service install` sets it up``, `cannot be installed here: <why>` (CI, a container, no systemd: nothing is
+installed and none can be), or `a startup file is there that PRowlet did not write`.
+It is read from the file (the one PRowlet writes, recognised by its marker line: the whole second line of the plist, the whole first line of the unit) and one `launchctl print` or
+`systemctl --user show --property=ActiveState` and `is-enabled`: a unit is loaded when it is active, activating (which
+includes waiting to restart) or enabled, so a unit that is restarting itself, or enabled but down, is not shown as not
+loaded; a failure to ask counts as not loaded. The heartbeat is the `last check` row: every
+watch pass records its time, so a loaded service that is idle keeps it under about two minutes; during a review (minutes) no pass is recorded, because the loop does one thing at a time, so the row grows until the review ends. `next` is the scheduler's `describeNextAction`, including a usage-limit pause
+and how long it lasts, a short hold after a rate limit that was not a usage limit, and (when a pause has ended) that one
+small check runs before the next review; `status` runs no check itself. `last error` shows once a failed run whose output
+was not recognised has been kept (see `prowlet log --failure`): when, the job and the first line of what Claude printed
+(standard error first, else the final message), with carriage returns turned into line breaks, invisible and control characters removed (tab and line feed stay) and secrets redacted; it is the one row that shows
+text from Claude, and only at your terminal. `paused` says who paused: you, or PRowlet itself after the usage limit
+came back five times in a row. The `condition` row for an administrator's switch-off shows until a review works. `today` counts reviews started on the local day. `clones` is the disk space PRowlet's own clones use
+(`<state folder>/clones`, as `du` counts it, the temporary folder of a crashed clone included) against `[clones] max_gib`;
+past the limit it adds `; no new clone is made until the store is under the limit`, and when the folder cannot be measured
+it says `the clone store could not be measured; limit 20 GiB`. `pinned` has one row per watched repository: its name and the
+GitHub id PRowlet pinned the first time it read a pull request there (a repository watched before this existed is pinned by its
+first read after the upgrade, so check that the id is the repository you mean; a stored value that is not a number shows as
+`not a usable id`; none when no pull request has been read yet). A pin is kept for every repository ever read, so a repository later taken off the allow-list still shows. `re-reviews` has one row per pull request that PRowlet queued a fresh review for after its head moved: `owner/name#number`
+and how many it has queued (any state, no cap); none when there are none, and an older state file without the column shows none. `last review` appears once a review has finished: how long
+ago, and `, a dry run: nothing was posted` when it was one (see `--dry` below). The second `condition` shows from the
+moment the circuit breaker first trips until a review works: `paused until <time>` while reviews are held, and
+`the next review is the test, and one that works clears this` once the hold has passed. Exit 0.
+
+### queue
+
+The jobs by state: `reviewing`, `queued`, `backlog` (open at the first start, not reviewed unless asked), `failed`, then
+`done`, `dropped` and `superseded` from today only. A row is `repo#number`, the head's first 7 characters, the time since
+it last changed, and for `failed` and `dropped` the reason as a fixed sentence (`the review ran out of time`, `it is a
+draft`); a reason the sentence tables do not know is `it could not be prepared for review (see `prowlet log`)`. A
+`done` row shows how many findings the review kept. A pull request's title is never printed. At most 50 rows per state,
+then `... and N more`. Exit 0; `nothing in the queue` when empty.
+
+### review `<owner/repo#N>`
+
+Asks for a review of one pull request at the head PRowlet knows. It only queues: the process that reviews takes the job
+from there, and no GitHub request is made.
+
+| The pull request's newest job (not superseded) is | Result | Exit |
+| --- | --- | --- |
+| `backlog`, `failed` or `dropped` | `queued acme/api#7 (head 1a2b3c4): it is reviewed when the next review may start`; attempts back at 0, reason cleared | 0 |
+| `queued` | `acme/api#7 was already queued; it now goes ahead of every review you did not ask for` (it is marked asked-for and its last-failure stamp cleared, attempts kept, so it is claimed ahead of every job that was not asked for and every job that failed; among the asked-for jobs that never failed, the oldest (the one PRowlet filed first) still goes first) | 0 |
+| `reviewing` | `acme/api#7 is being reviewed now` | 0 |
+| `done` in a live run | `acme/api#7 was already reviewed at its current head (1a2b3c4); a new commit queues it again` | 0 |
+| `done` in a dry run | `queued acme/api#7 (head 1a2b3c4): it is reviewed when the next review may start`; a dry run published nothing, so it is queued again like a `failed` job | 0 |
+| none | `prowlet: acme/api#7 has not been seen asking for your review, so there is nothing to queue` | 1 |
+| the repository is not on the allow-list | `prowlet: acme/api is not on the allow-list; add it under [repos] in config.toml first` | 2 |
+
+A job asked for stays asked for: if the pull request's head moves before the job is claimed, the new head's job is
+queued, not left in the backlog. A dropped job that the gate would still refuse (a draft, a skip label) is queued but the
+claim drops it again with the gate's reason. The name is matched without regard to case.
+
+### pause and resume
+
+`pause` sets a switch in the state database; while it is on, the scheduler starts nothing (`next` says `paused by you`),
+but the watcher still finds and queues requests, so nothing is lost. It survives restarts and applies to every process
+using the state folder. `resume` clears it (the owner's pause or one PRowlet made itself after the usage limit came back five times in a row, with
+the queue kept) and, whichever pause it ends, sets the re-limit count back to 0. Both say what they did (`paused: no review starts until `prowlet resume`;
+requests are still found and queued`, `resumed: reviews start again when the schedule allows`, `already paused (since 5
+min ago); ...`, `not paused`) and write one history row. Exit 0. Pausing one repository is not built.
+
+### log `[--last <n> | --failure]`
+
+`log --failure` prints the whole kept tail of the newest failure whose output was not recognised as a usage limit (when,
+the job, the failure kind, the exit code, the envelope's other fields, any structured events, the last 4,000 characters of
+the final message and of standard error), then, as its own labelled section, the same for the newest usage limit that
+was recognised, or `no failure output has been kept`. The two are separate entries (`lastUnrecognisedFailure` and
+`lastLimitTail`), each overwritten by the next one of its kind, so a recognised limit never replaces an unrecognised
+failure. Together they are where a real `claude -p` limit's exit code, envelope and fields show up. Nothing leaves the
+machine.
+
+What PRowlet did, oldest first, 50 rows by default, 1 to 1,000 with `--last`. A row is the time in your zone, the
+pull request and head when there is one, and a fixed sentence:
+
+```text
+$ prowlet log --last 4
+2026-11-25 13:00  found: 1 queued
+2026-11-25 13:00  acme/api#412  1a2b3c4  review started
+2026-11-25 13:04  acme/api#412  1a2b3c4  review done: 2 findings
+2026-11-25 13:05  you paused reviewing
+```
+
+Stored in the `events` table (newest 1,000 kept): what a pass found as counts and what it reported once (first start,
+notifications unavailable, ...), why a pass failed (`the check failed: GitHub is rate-limiting requests`), a review
+started, done, failed (the engine's own sentence, `given up after 3 attempts`), stopped, held by a usage limit, a request
+from `review`, a pause or resume, and interrupted reviews put back. Nothing a pull request, GitHub or the model wrote is
+stored in it. Exit 0; `nothing has happened yet` when empty.
+
+### run --once [--dry]
+
+One watcher pass, then at most one review, then exit: the same work the service will loop over.
+
+```text
+ take the lock ─ held by a live PRowlet? ─► "PRowlet is already running (process 4123); see `prowlet status`"   exit 0
+      │
+      ▼
+ releaseInterrupted        a review a crash left half-done goes back to queued, and off the day's count, before anything is asked
+      ▼
+ requeueDryReviews         without `--dry`: a pull request's newest job, when it finished `done` in a dry run, goes back to queued
+      ▼
+ watchOnce ─ failed? ─► "pass failed: GitHub rejected the login"                                              exit 1
+      ▼
+ scheduler.nextAction ─ wait or idle ─► "pass: ...; no review: <reason, until when>"                          exit 0
+      ▼ run
+ claimReviewJob ─ GitHub failure ─► "...; no review: GitHub had an error; the job stays queued"               exit 1
+                                     (or "...; the job is now failed" when that failure was its third attempt)
+      │          ─ nothing left to review ─► "...; no review: the queued pull requests are no longer ..."    exit 0
+      ▼
+ recordStart ─► the reviewer: clone, git fetch, git diff, changed files, description and commits ─► runPanel ─► summarizeReview
+      │   ok ──────────► the publish step (below), then job `done` with its findings count, back-off count cleared   exit 0
+      │                  (a stop that arrived during the review: job back, nothing read or written, exit 130/143/129)
+      │   usage limit ─► the queue pauses, job back with no attempt, today's count taken back   exit 1
+      │                  (the limit coming back five times in a row, the sixth limit, pauses PRowlet itself until `prowlet resume`)
+      │   rate limit, no usage limit ► job back with no attempt; reviews held 2, 4, 8 minutes   exit 1
+      │   aborted ─────► job back with no attempt, today's count taken back          exit 1 (130 SIGINT, 143 SIGTERM, 129 SIGHUP)
+      │   pull request moved ─► job back with no attempt, today's count taken back   exit 0
+      │   diff too big ► job `failed` at once, never retried (`prowlet queue` and `prowlet log` say why)   exit 1
+      │   other ───────► an attempt counted; `failed` after three (`prowlet review` revives it)   exit 1
+      │                  (a failure that trips the circuit breaker counts an attempt from the job's third give-back in a row when the run used the Claude seat, see below)
+      ▼
+ one summary line, then the lock is released
+```
+
+Stopping: `run --once` listens for SIGINT, SIGTERM and SIGHUP from the start of the run to its end (the handlers are removed
+afterwards). Everything below holds for a signal the run sees, as described under the exit codes above. A signal aborts the review in flight through the engine's abort signal, which ends the whole `claude`
+process group; the job goes back to `queued` with no attempt and today's count is taken back, the lock is released, the
+line `<repo>#<n> was stopped and is back in the queue` is printed and the exit code is 130 (SIGINT), 143 (SIGTERM) or 129 (SIGHUP). A
+signal that arrives before a review has been claimed, whatever the pass or the claim found (a review waiting, nothing to do,
+a pass that failed, a pull request that is no longer to be reviewed, or a GitHub or token error while claiming), prints
+`pass: ...; stopped before a review started` (`pass failed: <reason>; stopped before a review
+started` when the pass failed) and exits the same way; the claim's own handling is unchanged (a pull request no longer to
+be reviewed is still dropped, and a GitHub error still counts its attempt). This also holds for a signal that lands while the commits are
+being fetched: the job goes back with no attempt. If the lock file cannot be removed at the end, one line
+`prowlet: the lock file could not be removed (<code>)` goes to stderr; the exit code stays as it was, or becomes 1 if it
+was 0. A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun (its reads of the pull request, its commits and its reviews, and its one write), a stop no longer stops it: the step finishes, including any draft it decided to write, the job is recorded `done`, and the run then exits. Known limit: the watch pass and the
+claim's GitHub reads cannot be cut short, so a signal there takes effect only when they finish (each GitHub read has
+a 30-second timeout), and a second Ctrl-C does not force an earlier exit.
+
+```text
+$ prowlet run --once
+pass: found: 1 queued; review: acme/api#412 1a2b3c4 done, 2 findings; left a private draft (gate_revise) as review 4242
+$ prowlet run --once --dry
+pass: found: 1 queued; review: acme/api#413 5d6e7f8 done, 2 findings (dry run: nothing posted); would leave a private draft (gate_revise)
+$ prowlet run --once
+pass: nothing new; review: acme/api#9 failed: the review ran out of time; it stays queued
+```
+
+After the review, the publish step decides what it is worth and, for a private draft, writes it ("Publishing a review" in
+`core/README.md` has the whole flow, every outcome and every failure). The words after the findings count say what happened:
+`left a private draft (<reason>) as review <id>`, `left a private draft and it needs you (<reason>) as review <id>`, `needs you, no draft (<reason>)`,
+`found its own pending review on the pull request and recorded it as review <id>`, or a fixed sentence such as
+`nothing was written: the pull request is closed or merged`. A reason is a fixed code of the publication policy, never text from
+the pull request or the model. The only thing PRowlet writes to GitHub is one private pending review per head (a draft only the
+owner sees, with a footer saying PRowlet drafted it); it never submits, approves, dismisses or deletes one, and the approve
+call is switched off.
+
+`--dry` makes the review and records it, and posts nothing: the job ends `done` with its findings count, the summary
+line and the history row end `(dry run: nothing posted)` followed by what the review would have done (`would leave a private
+draft (gate_revise)`, `would tell you it needs you, with no draft (untrusted_author)`, `would tell you there were no
+findings (clean_pass_not_approved)` or `would stay silent`), and `prowlet status` shows `last review ... a dry run: nothing was
+posted`. In `start --dry` the head-move pass queues no re-review and raises no notification, but still forgets the outcomes of closed or merged pull requests; it writes one history line saying what it would have done, and again only when that changes. A dry run still reads the pull request and its commits from GitHub (they are what makes the decision real), builds no
+review writer and writes nothing: its notification row is marked dry, has no review id and is never sent, and no outcome is
+recorded. A job that ends `done` in a dry run does not count as reviewed once PRowlet goes live: `prowlet start` or `prowlet run --once` without `--dry` puts back in the queue each pull request's newest job when that job finished `done` in a dry run (one history line says how many; a separate `unannounced_failures` line, written once for each count, says how many jobs failed in a dry run and stay failed with their notices never sent: `prowlet review` queues one again) and reviews it again; the claim-time checks still drop a pull request that is closed, merged or no longer asks for the owner, and a job done in a live run is never put back. A dry run never puts anything back. The flag (`dry` on the shared review step in `core/command-turn.ts`) is also stored on the job (`jobs.dry`).
+`prowlet run --once --dry` and `prowlet start --dry` are the way to try PRowlet on real pull requests without it ever
+writing to them.
+
+**Going live.** Run `prowlet start --dry` first, for one day, and read `prowlet log`: each review's row says what PRowlet
+would have done and why. Only after that, and only when you say go, run it without `--dry`. This is a rule for the person
+running it; the code does not count days. `prowlet init` installs a background service that runs `prowlet start` without
+`--dry`, so for the dry day run `prowlet init --no-service`, then `prowlet start --dry` in a terminal; once you are
+satisfied, `prowlet service install` starts the live service.
+
+A pull request with more than 250 commits is not reviewed at all: its full commit list cannot be read, so the review ends as too big before anything is cloned or paid for (the owner is told to review it themselves). Otherwise a review is the review panel: between 2 and 5 `claude -p` runs, one after another (`passes` on the result is the count),
+and by default none of them has a spending cap (only its time limit): `claude` is told `--max-budget-usd` only when
+`review_budget_usd` is set, and then that amount is the review's total, split across the passes by weight (`core/README.md`,
+"The scheduler"). The runs are the correctness lens and the intent lens
+(always, so 2 at the least), the scrutiny lens (only when a changed file is on the risk list), the cross-examination and the verifier
+(only when a lens left a finding above a nit; the verifier is skipped above 20 findings). So a clean pull request costs 2 runs, a
+clean one touching a workflow or a manifest 3, one with findings 4, and one with findings and a risky file 5 (more than 20 findings
+skip the verifier: one run fewer); a review that fails at a pass has paid for the passes before it and is tried again from the
+start (up to three attempts).
+
+The intent lens is given the pull request's description and commit messages with size caps, which limit the prompt's size and nothing else (no budget or usage limit is added, and how many passes run is unchanged): the description at 20,000 characters, each commit message at 2,000, and all commit messages together at 60,000. Text past a cap is cut and followed by one fixed line saying how much was left out and not checked, so the lens never claims to have checked it (the label of the description or of the commit messages says so too, and a cut never ends inside a character); the uncut text still goes to the pre-trust scan. Without the caps, 250 commits of 10 KB would be a 2.5 MB prompt on every one of the passes that carry it.
+
+`run --once` sends no notification itself (it writes the outbox rows; `start` sends them). A review
+runs in PRowlet's own bare clone of the repository, `<state folder>/clones/<owner>/<name>.git` (lower case, folders
+mode 0700). The first review of a repository makes it with `git clone --bare --no-tags https://github.com/<owner>/<name>.git`
+(github.com only, no partial clone); every later review reuses it and fetches only the pull request's head and the base
+commit. Git is signed in through GitHub CLI (`gh auth git-credential`), so `gh auth login` must have been run; the token is
+never in an argument, a file or the remote address. The findings are kept only as the draft review on GitHub (and counted
+in the job's `findings`): PRowlet stores no copy of them. The
+repository's `REVIEW.md` is used only for a pull request into the repository's default branch: the claim reads the
+default branch's name (`GET /repos/o/r`) and keeps it on the job, and the review runner fetches the default branch's current tip into PRowlet's own
+clone and reads the file from it (not from the job's base commit, so a fixed file counts when the same job is asked for
+again), only when the pull request's base branch is that default branch. A pull request
+into any other branch gets no `REVIEW.md` and no git read for it, because its author can write that branch; the head the
+author controls is never read either. The correctness lens, and no other pass, is given the file as untrusted data, with
+the sentence that it may only add findings (never remove one, lower a severity or excuse a file). The file is also run
+through the pre-trust scan as its own source (`review-md`) before any paid pass: steering or hidden text in it ends the
+review at once as `review-md-hit` (a fixed sentence naming `REVIEW.md`, one `needs_you` notification, no retry) until the
+file is fixed. A `REVIEW.md` that is unusable (a NUL character, text that is not valid UTF-8, a symlink, a folder) gives no
+block and is not scanned. Reviews do not wait for the owner's own Claude sessions: the
+setting `wait_for_interactive` defaults to `false`; `true` holds reviews while a session is open.
+
+`config.toml` has one setting for the store: `[clones] max_gib = 20` (a whole number from 1 to 100000). When the folder
+already uses that much, a repository that has no clone yet cannot get one.
+The cap is checked before a clone starts and again before every fetch into an existing clone, so one clone or one
+fetch of any size is made while the store is under it and the store can grow past `max_gib` by that much; at or over
+the cap a review that needs a fetch is refused. A pull request into the default branch always needs one (its tip is
+fetched to read `REVIEW.md`), so it is refused over the cap even when its commits are cloned; only a pull request into
+another branch whose commits are already in its clone still runs. The refusal is an ordinary `checkout-failed`: what the
+owner sees is the circuit breaker's one notice ("reviews keep failing across pull requests") once two or more waiting
+jobs have failed, or, for a lone job, `failed` after three attempts with `the commit could not be checked out`; the cause,
+the size-limit sentence, is in `prowlet log`. Reviews resume by themselves within an hour of freeing space.
+Nothing deletes a clone: free the space by removing a `<name>.git` folder yourself. The store is measured by walking it
+(about 13 seconds per million files, on every `prowlet status`, before every new clone and before every fetch). A folder or file that cannot be
+read makes the size unknown: `prowlet status` then says the store could not be measured, and no new clone is made until it
+can be. Git never garbage-collects a clone (`--no-auto-gc`), so loose objects and the one `refs/prowlet/*` ref per reviewed
+pull request and per base commit only grow; a person may run `git gc` inside a clone. An old `[clones]` table that lists
+`"owner/name" = "/path"` is now an error: `prowlet: <path>: line 2: 'clones.acme/api': unknown setting`.
+
+A review that cannot start its engine fails as `checkout-failed` and counts an attempt, with one of these sentences (shown
+by `prowlet queue` and `prowlet log`); a stop request instead gives the job back with no attempt, and so does a pull request that moved between the claim and the
+fetch (the fetch worked and `refs/prowlet/pull/<n>` now holds a different commit than the job's): that is the failure kind
+`pull-request-moved`, `the pull request moved since it was claimed`, shown by `run --once` as `<repo>#<n> moved since it
+was claimed and is back in the queue` with exit 0; the watcher queues the new head on its next pass:
+
+| Sentence | When |
+| --- | --- |
+| `the pull request has no usable commit ids` | the head or base id is not 40 hex digits |
+| `the pull request has no usable number` | the pull request number is not a positive whole number |
+| `the repository name cannot be used for a local clone` | the name is not a valid GitHub `owner/name` for a folder |
+| `the clone store is at its size limit (20 GiB): not making a new clone; raise [clones] max_gib in config.toml or remove clones you no longer need` | no clone yet and the store is at or over `max_gib` |
+| `GitHub CLI (gh) was not found on PATH; PRowlet uses it to sign git in to GitHub` | a clone or fetch is needed and `gh` is not on the cleaned `PATH` |
+| `the clone store is at its size limit (20 GiB): not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need` | a fetch into an existing clone is needed and the store is at or over `max_gib` |
+| `the clone store could not be measured: not fetching; check that every folder under the clones folder is readable` | a fetch is needed and a folder or file under the clones folder could not be read, so the size is unknown (treated as at the limit) |
+| `the clone store could not be measured: not making a new clone; check that every folder under the clones folder is readable` | no clone yet and a folder or file under the clones folder could not be read, so the size is unknown (treated as at the limit) |
+| `the clone store could not be prepared` | the clones folder could not be created (permissions, a file in the way) |
+| `the repository could not be cloned` | `git clone` failed, timed out (30 minutes) or the repository is not visible to the signed-in account; the partial folder is removed |
+| `the pull request could not be fetched into the local clone` | `git fetch` of `refs/pull/<n>/head` failed or timed out (10 minutes) |
+| `the clone of <owner>/<name> is damaged; remove <path> and PRowlet makes a new one` | the folder under the clone's name is not a bare repository git can open (empty, or without its objects); PRowlet never removes it itself |
+| `git could not check the local clone` | git timed out or could not start while checking the folder |
+| `the commit is not in the local clone after fetching` | the fetch succeeded but the job's head is not in the clone and the fetched head cannot explain it (an unexplained mismatch) |
+| `the base commit is not in the local clone` | the base commit could not be fetched by hash |
+| `the pull request has more commits than PRowlet can read for one review (<count> commits; it reads at most 250); review it yourself` | the pull request has more than 250 commits, so its commit list cannot be read in full: the review ends before anything is cloned or fetched, as `too-big` below |
+| `the pull request's diff is too big for one review (<size>); review it yourself` | the diff is over 500,000 characters, or git's output passed 1 MiB (then the size reads `over <size>`); the failure kind is `too-big`: the job is failed at once with no retry, the owner gets one `needs_you` notification, and `prowlet queue` and `prowlet log` show the sentence |
+| `the repository's REVIEW.md has steering or hidden text, so it needs your own review; fix REVIEW.md, then ask for a review` | the pre-trust scan found steering phrases or hidden characters in the repository's `REVIEW.md` (read for a pull request into the default branch only); the failure kind is `review-md-hit`: the job is failed at once with no retry and no claude run, the owner gets one `needs_you` notification naming `REVIEW.md`, and none of the file's text is stored or shown; a new push or `prowlet review` asks again once the file is fixed (the default branch's current tip is read each time); like `too-big`, it counts against today's review cap |
+| `git printed more error text than the cap allows` | git's error output passed the cap |
+| `git could not make the diff` | `git diff` exited with an error |
+
+### start `[--dry]`
+
+The long-running loop, in this terminal: the same process a service will run. It takes the single-instance lock once and
+holds it until the process ends (a second one prints `PRowlet is already running (process 4123); see `prowlet status`` and
+exits 75, a failure, so that the background service, which runs this command, is restarted by its manager once the first one stops; `run --once` exits 0 in the same case, because cron should not read it as an error), puts reviews a crash left half-done back in the queue once, at boot, and then repeats its turn until it is stopped:
+
+```text
+ poll due? ─ yes ─► watch pass ─ failed ─► "pass failed: GitHub had an error", sleep the back-off, poll again
+     │                  │ ok: next poll after GitHub's X-Poll-Interval (60 s when it gives none, within 30 s to 1 h)
+     ▼                  ▼
+ scheduler.nextAction
+   ├ idle ──────────► sleep until the next poll
+   ├ wait until T ──► sleep until the earlier of T and the next poll   (paused: no T, so the next poll)
+   └ run ───────────► claim and review one job (the review step run --once uses), then straight back to the scheduler
+        ├ GitHub failed while claiming ─► no claim again until its back-off ends (polls carry on)
+        ├ the pull request moved ─► sleep to the next poll
+        └ nothing claimed ─► sleep 5 s (or to the poll, if sooner)
+ head-move pass ─ inside the watch step: after a watch pass that worked, once the clock is 5 minutes past its last run
+```
+
+The head-move pass runs inside the watch step, after a watch pass that worked and at most every 5 minutes (the first one
+right after the start; a poll is about a minute, so it runs on every fifth or so poll). With `--dry` it queues nothing and raises nothing: it writes one history line saying what it would have done (and, as in a live run, one line for each head where it stopped because he was removed). It looks at the pull requests PRowlet spoke on: where the head moved after a needs-you
+outcome it queues a fresh review, but only while the owner is still a requested reviewer (directly or through a team) or has
+submitted a review of that pull request himself (GitHub drops him from the list once he has; the job is flagged so that it
+still runs then). When someone took him off the list and he never reviewed it, no re-review is queued and one history line
+says so, once per head. The pass reads the pull request's reviews to tell the two apart, once, and does not repeat the read for that head until PRowlet restarts (the memory is kept in the running process). A team request counts as still asking for him; when his teams cannot be listed, any team request does. Where the pull request closed it stops watching the outcome, and where a record cannot be trusted it raises one
+`needs_you` notification. It never writes to GitHub. A pull request read that fails is skipped until the next pass. `run --once` never runs it. See
+[core/README.md](core/README.md#the-head-move-pass-headmovepassts).
+
+One review runs at a time and the loop does nothing else meanwhile. Every sleep is at least one second, and every turn
+does work or sleeps, so it never busy-loops. A failed watch pass (GitHub, the token) and a claim that failed on GitHub's side never end the loop: they are logged and
+retried after the back-off. An unexpected exception (for example a locked state database) ends `start` with exit 1 after the
+lock is released; nothing restarts it. Output: `prowlet: watching` once
+(`prowlet: watching (dry run: nothing posted; no notifications sent); Ctrl-C stops it` with `--dry`), then a line for each
+review, each failed pass and each pass that found something; a quiet pass prints nothing.
+
+Notifications: every turn of the loop starts the notification sender in the background and goes straight on, so a slow
+webhook (up to about 22 s) never delays a pass or a review. What is sent, and when:
+
+| Event | Raised when | Sent as |
+| --- | --- | --- |
+| a review ends `failed` for good | its three attempts ran out, or the circuit breaker gave it up | `failed` |
+| a review finds nothing | a clean pull request, so no draft is made, when the policy has no other reason to need you | `no_findings` |
+| a private draft was left | the publish step wrote one pending review (a blocker, a dropped finding or a nit) | `draft_ready` with the review id |
+| a pull request needs the owner | the policy says so (a sensitive file, an outside author, a fork, a team-only request, hidden text, a redaction, and the rest): with the draft's review id when a draft was left, with none when not | `needs_you` |
+| the draft could not be written | GitHub refused or could not be reached when the draft was written | `needs_you`, no review id |
+| a review's diff is too big for one review | the turn ends the job at once, with no retry | `needs_you`, no review id |
+| a pull request's files cannot be checked out, or instruction files are left after cleaning | a name past the file system's limit (`unreadable-tree`) or `sanitize-failed`: the turn ends the job at once, with no retry and the breaker untouched; the sentence is fixed and ends `review it yourself` | `needs_you`, no review id |
+| a moved head the pass cannot act on | the head-move pass finds a stored record it cannot trust, once per record | `needs_you`, no review id |
+| reviews keep failing | the circuit breaker first trips in an episode | `needs_you`, once per episode |
+| the usage limit keeps coming back | the limit came back five times in a row (the sixth limit), with no review that worked between (PRowlet pauses itself) | `needs_you`, once per pause |
+| Claude is switched off by an administrator | the first run of an episode whose output says so | `needs_you`, once per episode |
+| an approval | not built: approval is switched off, so `approved` is never raised | `approved` |
+| four hours untouched | a sent `draft_ready` or `needs_you` nobody touched (see NOTIFIER.md) | `reminder`, once per item |
+
+The pull request rows (`no_findings`, `draft_ready`, the publish step's `needs_you`, `failed`, and the too-big, unreadable-tree, sanitize-failed and `REVIEW.md` `needs_you`) are written in the state database in the same transaction as the outcome that caused them, so a stop or a crash loses none; the two condition rows (`needs_you` for the breaker and the usage limit) are written right after the state change in their own transaction, so a crash at that instant, or a failed write, loses that one notification (NOTIFIER.md). The
+sender records `notifiedAt` after each send (due sends go first; reminders are looked at afterwards), and a stop during a send leaves that row for the next start. When one channel delivers and the other does not, the row counts as sent, the failing channel is counted for `prowlet status`, and its first failure of an episode is one history line. `--dry` writes
+its rows marked dry and builds no sender: nothing is sent, and a dry row is never sent later. `run --once` writes its rows
+too but sends none; the next `prowlet start` sends them (`prowlet status` shows how many wait). The details are in
+[NOTIFIER.md](NOTIFIER.md), "How it is wired".
+
+Stopping: SIGINT, SIGTERM or SIGHUP ends a sleep at once and aborts the review in flight through the engine's abort signal
+(which ends the whole `claude` process group); the job goes back to `queued` with no attempt and today's count is taken back,
+the lock is released and the exit code is 130, 143 or 129. A stop that lands during a pass or a claim takes effect when that
+read finishes (each GitHub read has a 30-second timeout). A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun (its reads of the pull request, its commits and its reviews, and its one write), a stop no longer stops it: the step finishes, including any draft it decided to write, the job is recorded `done`, and the run then exits. Starting while another PRowlet holds the lock, a configuration
+problem or a state database that cannot be opened print the lines in the table above and exit 0 or 1 without looping.
+
+| Line | What it means | Exit |
+| --- | --- | --- |
+| `prowlet: watching; Ctrl-C stops it` | the loop started | none (it keeps running) |
+| `pass failed: <GitHub sentence>` | a watch pass failed; the loop waits its back-off and tries again | none |
+| `pass: found: 1 queued; review: ...` | a review ran (the same lines as `run --once`) | none |
+| `...; no review: GitHub had an error; the job stays queued` | claiming failed on GitHub's side; claims wait for the back-off | none |
+| `...; no review: GitHub had an error; the job is now failed` | the same, and it was the job's third counted attempt, so it ends `failed` (`prowlet review` revives it) | none |
+| `prowlet: usage: prowlet start [--dry]` | an argument it does not take | 2 |
+
+### The circuit breaker
+
+A job that fails for an ordinary engine reason (a timeout, `claude` exiting with an error, an answer that is not a review)
+counts one of its three attempts, and the third marks it `failed`. The same failure across different pull requests means
+something shared is wrong (Claude signed out, a changed output shape, a limit wording PRowlet does not know yet), and
+left alone it would turn the whole queue into `failed` jobs. So the failures are also counted across jobs:
+
+```text
+ ordinary failure ─► streak + 1 ─┬─ fewer than 3, or every one from the same job ─► nothing more
+                                 └─ 3 or more, from at least two jobs ─► trips
+ trip: the job goes back to queued and today's count is taken back (an attempt from its third give-back in a row when the run used the Claude seat, see below); reviews are held
+       15 min, then 30 min, then 60 min (the cap) for each trip in a row; the history gets one
+       `reviews keep failing across pull requests: paused until ...` row for the episode
+ after a trip the streak stays one short, so the first failure after the hold trips again with the longer wait
+ a review that works ─► the streak, the trips and the condition are all cleared
+```
+
+Three is the same number as a job's own attempts, so one bad pull request ends as `failed` by its own attempts before
+the breaker acts, and two bad pull requests in a row plus one more failure do not. Usage limits (the queue pause takes
+them), stops and a pull request that moved neither count nor clear it. While it holds, `run --once` and `start` say `no
+review: paused until <time>: reviews keep failing for the same kind of reason`, and `prowlet status` shows the
+`condition` row. A stored hold is never read as ending more than 60 minutes from now, and the shorter end is written back, so a clock set back cannot stretch a hold. `prowlet status` may write that shorter hold back to the state database when a stored hold is more than an hour ahead (a clock set back). The streak has no time window: failures from different jobs on different days with no success between them add up. The
+queue is ordered `last_failed_at IS NOT NULL, last_failed_at, promoted DESC, created_at, id`: a job that never failed goes
+first (the owner's `prowlet review` requests ahead of the rest of those), and a job that just failed, or that the breaker
+gave back, goes behind every job that has not, owner-asked or not, and the failed ones queue by who failed longest ago:
+promotion only ranks jobs that never failed (it breaks a tie between two that failed at the same instant), so a promoted job
+that keeps failing cannot hold the queue or starve a healthy job that failed once. A job whose claim GitHub could not answer, or whose review ended with the pull request moved, is stamped the same way (no attempt counted), and a steady stream of new jobs keeps old failed jobs waiting, since never-failed jobs always come first. Asking again with `prowlet review` on a `failed` job, or on a `queued` one that failed before, clears that stamp, so it goes back among the jobs that never failed, ahead of the ones nobody asked for.
+A shared fault therefore fails each job once before it trips instead of spending one job's three attempts, and one bad pull
+request rotates behind healthy ones, whose successes clear the streak, until its own three attempts end it.
+A give-back counts an attempt in two cases. From the job's second give-back in a row (no success of that job between) when
+some review of any job has worked since the job's `last_failed_at` (its last failure, give-back, unanswered claim or moved review): a success elsewhere shows the fault is this job's, not
+shared. And from its third give-back in a row when the failed run used the owner's Claude seat, whatever else happened: a failure that can only come after the model ran (a timeout, cut output, output that is not JSON or not findings, a forbidden tool, the spending cap) or that reported a cost, counting the passes before it. A job given back twice and still failing in a way that costs money is not made well by waiting, and without this rule a pull request whose review fails the same way each time would be retried about once an hour for ever, spending the seat on every retry. The first give-back, the second while nothing has worked anywhere, and any give-back whose run cost nothing count none. A job
+whose attempts reach three ends `failed`, with the history row `given up after 3 attempts`; a job that keeps failing at a cost ends after about five runs (holds of 15, 30, 60 and 60 minutes). A shared outage that costs nothing (Claude
+signed out overnight, the API down) therefore fails no job however long it lasts: reviews stay held at the 60-minute cap, every job stays queued with the
+attempt it already had, `prowlet status` shows the condition, and when the fault clears the queue is reviewed. A shared fault that does spend (a changed output shape that makes every answer not JSON) fails each waiting job after about five runs, each with its `failed` notice, and `prowlet review` puts one back; that is intended, because each retry would cost.
+Known limits: a first pass that crashes after billed turns and leaves no result line counts nothing, because PRowlet cannot tell what it spent; a lens that times out while the API hangs counts although it cost little; and a failure that costs nothing but is specific to one pull request (a refused checkout) is still retried every hold at no cost to the seat.
+A single failing job is not a shared fault: the breaker needs failures from two jobs, so a lone job ends `failed` by its own
+three attempts. A lone job that is already held by a trip (its partner left the queue) is retried after each hold and, when its failures cost the seat, ends `failed` from its third give-back; when they cost nothing it spends no attempt until a review of some job works or the owner asks again with `prowlet review`. A review that works clears the give-back count of the job it finished.
+
+Other behaviour of the shared review step, for both commands:
+
+- A crashed review (the process died mid-review; found `reviewing` at boot) does not count against the day's cap: the count
+  is given back, on the local day the review was claimed. A crash between the claim and the count gives back a count that was
+  never made, which can cost another review of that day its count (never below 0).
+- A usage-limit pause is obeyed for at most 8 days from the time it was recorded and at most 8 days from now.
+- The wait after a stated reset ends the reset plus a random 1 to 3 minutes, and the first review after it is preceded by
+  one small `claude -p` check (the reviews' own model, `Reply with the single word: ok`, 60 seconds). `rate_limit_event`
+  fields are not used: they are not recorded anywhere yet. An unrecognised failure is kept in one entry and the newest recognised limit's raw text in another, both shown by `prowlet log --failure`.
+- A 5xx while claiming a job counts as an attempt only when at least 15 minutes have passed since the last one that counted, for any job, and a claim
+  has finished with every one of its GitHub reads working since (or none has counted yet). A claim read is the pull request and the repository's default branch; a claim counts as having worked when every read it made answered: both for a claim that reaches the review, the pull request alone for one that ends in a dropped, renamed or moved job (a job dropped because its repository left the allow-list makes no read and marks nothing),
+  so a 5xx on the default branch alone does not mark GitHub as answering: a GitHub outage counts once and then not again until a whole claim works, and one outage cannot fail any job. A single pull request that GitHub keeps failing while other claims work still counts every 15 minutes and ends `failed` after its attempts,
+  and the stored final reason is `GitHub kept answering with an error when it was read`, never a message ending "will try again". A stored time more than 15 minutes in the future (a clock set back) counts as no 5xx having been counted. A job a claim could not read, whether or not the failure counted, goes behind the other queued jobs, so a pull request whose read keeps failing never holds the queue.
+- A review that ends with the pull request moved counts no attempt, puts the job behind the other queued jobs, and the loop then sleeps until the next poll, so a pull request that keeps moving is tried about once per poll and the rest of the queue goes first.
+- If GitHub's search keeps failing (a 5xx or a network error on the search alone), every pass ends `pass failed: ...` and, like any failed pass, starts no review until search answers again; the pass still records and queues what the notifications found, so nothing is lost, and the next search that works finds what it would have.
+- If the repository was renamed or transferred after the job was queued (GitHub now reports the pull request under another
+  name), the claim retires the job under the old name and the next pass queues the pull request under the new one, so one
+  head is never reviewed twice. The pull request is identified by its repository name, not GitHub's repository id (the
+  facts PRowlet reads do not carry the id): a different repository created later under the old name is told apart only by
+  the head commit not matching.
+
+Not built yet: approving (switched off).
+
+### init `[--yes] [--webhook <url>|-] [--no-service] [--repos <list>]`
+
+Sets PRowlet up once and leaves it running in the background. The code is `core/command-init.ts`; the checks are
+`core/init-checks.ts`, the text of the file `core/init-config.ts`, the repository suggestions `core/init-suggest.ts`, the
+service `core/service.ts`.
+
+```text
+ flags ─► root? ─► config on disk (missing | valid | invalid) ─► checks: git, gh signed in with `repo`, claude signed in
+                                                                   any failure: exit 1, nothing written
+   ▼
+ questions, only at a terminal and never with --yes:  repositories (with suggestions) · webhook (after saying what a webhook gets)
+   ▼
+ config.toml: new (0600, in a 0700 folder) · or the old one, edited only as agreed
+   ▼
+ "What leaves this machine, the same for every repository": code to Anthropic through your own `claude`,
+ titles and summaries to your webhook (or "no webhook is set"), the transcript `claude` keeps for its
+ `cleanupPeriodDays` (30 days by default), and that reviews do not wait for your own Claude sessions
+   ▼
+ background service? ─ --no-service · no manager (CI=true, container, Windows, Linux without systemd) · an "n"
+   │                   · not at a terminal without --yes ─► skipped, exit 0
+   ▼ install ─► wait for the first watch pass ─► running, exit 0 · not running or not installed, exit 3
+```
+
+`gh` is asked `gh auth status --hostname github.com` and `claude` is asked `claude auth status`; only their exit codes and
+a few fixed facts are read (the `Token scopes:` line must list `repo` when it is there; the login name and the e-mail
+address are shown only when they pass a strict shape check). No token is requested, and none is ever printed or stored.
+
+**Repository suggestions.** The question `Repositories to review` is asked only at a terminal, without `--yes` and
+`--repos`, and only when there is no config yet. Just before asking, init reads GitHub with the same login and
+read-only port the watcher uses (after the sign-in checks have passed), twice, the first page of each (at most 100
+results):
+
+- pull requests that ask for your review now: `is:pr is:open archived:false review-requested:@me`;
+- pull requests you have reviewed, at any time, that were updated in the last 30 days:
+  `is:pr reviewed-by:@me updated:>=<date>`, the date being the day 30 days before the program's clock, as `YYYY-MM-DD`
+  (UTC).
+
+The two queries carry only `@me` and that date: nothing from any repository or from your config is sent. Distinct pull
+requests are counted per repository over both results (a pull request found by both searches counts once; names are
+compared in lower case and shown in lower case, as PRowlet keeps them), ranked by count with the most first and then by
+name, and the first 10 repositories are listed. If one search fails and the other succeeds, the list comes from the one
+that succeeded:
+
+```text
+Recent review requests came from:
+  1. acme/api (7)
+  2. acme/web (3)
+Repositories to review (comma-separated owner/name or owner/*; Enter = all of these): 
+```
+
+An empty answer (or only spaces) takes every listed repository; anything typed replaces them and is read exactly as
+`--repos` is (`owner/name` or `owner/*`, a malformed list is exit 2, an empty answer with nothing listed is exit 2). No
+wildcard is suggested. When nothing is listed, the question is the plain one, without `Enter = all of these`. What each
+outcome of the read shows:
+
+| What happened | What a person sees |
+| --- | --- |
+| one search fails (a GitHub error, a refusal, a rate limit, no network, or an answer that is not a search result) and the other succeeds | the list from the search that succeeded |
+| both searches fail (same causes, or no sign-in) | `Could not read recent review requests; type the list.` then the plain question |
+| either search still running after 5 seconds (the read is abandoned, even if the other had answered) | the same line, then the plain question |
+| the searches that succeeded found no pull requests | nothing extra: the plain question |
+
+An abandoned read stops its GitHub requests. The one thing it cannot stop is a `gh auth token` fetch already under
+way for the sign-in: that child process is asked to end at its own 15 second timeout, counted from when the read
+began, and killed 10 seconds later if it has not ended, so it normally outlives the abandoned read by at most 10
+seconds. Init's next question does not wait for it; if init finishes first, the process exits only once that fetch has
+ended, with the same exit code.
+
+The suggestions never change the exit code, and nothing about them is stored: the list you choose goes into
+`config.toml` as any other. `--yes`, `--repos`, a run not at a terminal, and a config that already exists make no
+read at all.
+
+| How it ends | Exit | What a person sees |
+| --- | --- | --- |
+| configured and running | 0 | `PRowlet is running; its first check is done` |
+| configured, the background skipped | 0 | `Configured. Not running in the background: <why>.` then the command to use: `--no-service was given`, `CI=true: a CI runner is thrown away after the job`, ``this is a container; the container's own restart policy is the service``, `Windows has no service support yet; use WSL with systemd, or Docker`, ``this Linux has no systemd; use cron with `prowlet run --once`, or Docker``, `you chose not to`, or `not at a terminal, and --yes was not given` |
+| a check failed, nothing written | 1 | one stderr line per failed check, then `prowlet: nothing was written`: ``GitHub: `gh` was not found; install it (https://cli.github.com), then run `gh auth login` ``, ``GitHub: not signed in; run `gh auth login` ``, ``GitHub: the token has no `repo` scope; run `gh auth refresh --scopes repo` ``, ``Claude: `claude` was not found; install Claude Code, then run `claude auth login` ``, ``Claude: not signed in; run `claude auth login` ``, ``git: `git` was not found; install it`` |
+| the existing config does not read | 1 | its problems, one per line, then `prowlet: fix the file, or move it aside, then run init again` |
+| the config could not be read, written, or edited safely | 1 | `prowlet: <path> could not be read` / `... could not be written (<code>)` / `... could not be edited safely; change it by hand` |
+| a usage error | 2 | ``prowlet: usage: prowlet init [--yes] [--webhook <url>\|-] [--no-service] [--repos <list>]`` (an unknown flag, a flag without its value); `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries`; `prowlet: --webhook <what is wrong>` / `prowlet: --webhook - <what is wrong>` / `prowlet: PROWLET_WEBHOOK <what is wrong>` (never the address); `prowlet: --webhook - needs the address as one line on standard input`; ``prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*"`` (no config yet and `--yes` or no terminal, or a blank answer); `prowlet: run as yourself, not as root: ...` |
+| configured, but the background failed | 3 | ``configured ✔, background ✗: <reason>. Fix it, then run `prowlet service install`.`` then `The service's output goes to <log path>`. The reason is one of the service reasons below, `installed but not running yet (check <log path>)` when no sign of life showed within the wait, `its first check failed (<the fixed reason>); PRowlet keeps retrying. Check `prowlet status` and <log path>` when the first watch pass failed (when the reason is the network, the machine may simply be offline at login: the service keeps retrying, so this is not broken setup, and a later `prowlet status` shows the check passing), or, when the only GitHub sign-in is a token in `GH_TOKEN` or `GITHUB_TOKEN`, `the background service cannot use a GitHub token held in an environment variable (GH_TOKEN or GITHUB_TOKEN); sign in with `gh auth login`, or keep the token in gh's own store` (the service file never holds a token; nothing is installed) |
+| configured, a PRowlet is running in the foreground | 0 | `Another PRowlet is running in the foreground (process <n>); the background service starts by itself when it stops.` The service is installed; it exits 75 while the foreground one holds the lock and is restarted every 30 s until the lock is free |
+
+The webhook has three ways in, and the address is never echoed by any of them:
+
+- `--webhook -` reads the address as one line from standard input (`printf '%s\n' "$URL" | prowlet init --webhook - ...`).
+- The `PROWLET_WEBHOOK` environment variable, used when there is no `--webhook` flag (an empty value counts as not set).
+- `--webhook <url>` still works, but the address then sits in the process's arguments: anything that logs command lines
+  (process lists, audit tools) and the shell's history can see it. Prefer the other two. `--webhook ""` means none.
+
+The flag wins over the variable. A bad address from any source is exit 2 naming the source (`--webhook`, `--webhook -`
+or `PROWLET_WEBHOOK`), never the address; standard input that ends with no line is exit 2. At a terminal with none of them, and only for a new config, it asks
+`Webhook address (blank = none): ` after saying what is sent; a bad answer is asked again, three times, then exit 2.
+The address must be an `https://` address (`http://` only for 127.0.0.1 and `localhost`), never GitHub.
+
+`--repos` takes comma-separated `owner/name` or `owner/*` entries (lower-cased, repeats dropped). A new config is
+written with `[watch] allow = "list"`, `[schedule] wait_for_interactive = false`, `[notify] macos = true` on a Mac
+(false elsewhere) and `webhook`, and one empty `[repos."..."]` table per entry (so a repository is reviewed with the
+defaults: team requests count, approval off). At a terminal, with no `--yes`, no `--repos` and no config yet, it first lists the repositories behind
+recent review requests ("Repository suggestions" above) and asks which to review; otherwise it makes no suggestion read.
+
+Running `init` again never overwrites silently. With neither `--repos` nor `--webhook` it prints `Kept <path>; nothing to
+change.` With them it lists what would change (`allow-list: a, b -> c`, `webhook: none -> set`; never the address) and
+applies it only with `--yes` or a `y` at `Apply these changes? [y/N] `; otherwise `Left it as it was. To apply the
+changes, run init again with --yes.` An applied change edits those lines only: comments, `[skip]`, `[schedule]` and the
+settings of a repository that stays are kept; the result is read back with the strict reader and refused when it would not
+read. `--repos` replaces the allow-list (repository tables not listed are removed) and sets `allow = "list"`. Then the
+background step runs again: a live service is restarted when init wrote or changed config.toml, or when the PRowlet that started it
+(version, node or command file, recorded in the state database when `start` begins) is not the one running init; otherwise a
+service whose file is already exactly right and loaded is left alone. `start` also reads config.toml again at the start of every
+turn, so an allow-list change reaches a running service within one poll even without a restart; a file that no longer reads
+keeps the last good settings, adds one history row (`config.toml no longer reads: ...`) and is reported by `prowlet status`
+(which refuses an invalid file and prints what is wrong with it) until it is fixed. A file that goes missing after a turn has read it
+(moved aside, as `init` itself advises) is treated the same way, with the row `config.toml is gone: ...`, so the queued jobs are not
+dropped as not on the allow-list; a service that never saw the file reads a missing one as empty settings, as at a first start.
+
+### service install | remove
+
+`service install` puts the background service in place, or repairs it (Node moved, PRowlet updated): it writes the startup
+file when it differs and loads it, restarts a live service that a different PRowlet started (an update at the same path: the
+recorded version, node or command file differ, or nothing was recorded), then looks for the first sign of life like `init` does
+(below). On Linux it then reads `loginctl show-user <user> --property=Linger --value`; when that is not `yes` it prints ``It stops
+when you log out; to keep it running: `loginctl enable-linger <user>` `` (exit stays 0; PRowlet never runs `enable-linger`). `service remove` stops it and
+deletes the startup file; the settings and history stay. Both can be repeated.
+
+```text
+ macOS  ~/Library/LaunchAgents/dev.prowlet.service.plist
+          install: launchctl bootstrap gui/<uid> <file>   (a loaded one is booted out first when the file changed;
+                   an unchanged one started by another PRowlet gets `launchctl kill SIGTERM gui/<uid>/dev.prowlet.service`,
+                   and launchd starts it again by itself; with no running process, a plain `launchctl kickstart gui/<uid>/dev.prowlet.service`)
+          remove:  launchctl bootout gui/<uid>/dev.prowlet.service
+ Linux  ~/.config/systemd/user/prowlet.service
+          install: systemctl --user daemon-reload; systemctl --user enable --now prowlet.service
+                   (a running one is restarted when the file changed, when init changed the config, or when another
+                   PRowlet started it: `systemctl --user restart prowlet.service`)
+          remove:  systemctl --user disable --now prowlet.service (whenever the unit is active, restarting or enabled);
+                   the file is deleted
+```
+
+The file runs `<absolute node> <absolute prowlet.mjs> start` with `HOME`, `PROWLET_HOME` (only when set), the user name
+(`USER` and `LOGNAME`, when set to a name with no whitespace, slash, colon or control character, else the account's own
+name), and the
+configuration-location variables that were set when `init` ran its checks: `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` and
+`CLAUDE_CONFIG_DIR` (absolute paths only). Those are exactly what the checks were given too, so "signed in" means signed
+in for the service. The user name matters on a Mac: Claude Code looks up a subscription login in the Keychain under it,
+so `claude auth status` without `USER` reports no login even when Claude Code is signed in (measured: `PATH` and `HOME`
+alone give `loggedIn: false`; adding `USER` gives `true`). A token (`GH_TOKEN`, `GITHUB_TOKEN`) is never written into the file. `PATH` is the folders of the
+exact `claude`, `gh` and `git` the checks found (in the order the owner's own `PATH` lists them, so each name resolves to
+the same program), then Node's folder, then `/usr/bin:/bin:/usr/sbin:/sbin`. The checks run with that same `PATH`. Node is
+named by a stable path when there is one: a Homebrew formula's own `<prefix>/opt/<formula>/bin/node` link in place of the
+versioned `Cellar/<formula>/<version>/bin/node` path (not the prefix's `bin/node`, which belongs to whichever formula was linked
+last, so `node@22` installed beside `node` would run the other major). Without that link a Node upgrade needs
+`prowlet service install` again. Its output goes to `<state folder>/prowlet.log`.
+
+A restart of a live service on macOS sends SIGTERM (`launchctl kill SIGTERM`) and lets launchd start it again: `kickstart -k`
+does not document its signal, and a kill the handler never sees would leave the review's `claude` running while the job is
+claimed again. `prowlet start` answers SIGTERM by aborting the review in flight (the engine ends its whole `claude` process
+group), putting the job back with no attempt counted and exiting 143; the agent file's `KeepAlive` is `SuccessfulExit = false`,
+so any non-zero exit, 143 included, is restarted (after `ThrottleInterval`, at most once in 30 s). Then the install waits for
+a heartbeat after the restart as for any other change.
+
+Restarts: both managers restart after any failed exit, at most once in 30 s (macOS `KeepAlive` on a failed exit and
+`ThrottleInterval`; systemd `Restart=on-failure`, `RestartSec=30`, with `SuccessExitStatus=143` so a `systemctl stop` is
+not recorded as a failure). `prowlet start` exits 75 when another PRowlet holds the lock, so a service that started while
+a foreground `prowlet start` was running tries again every 30 s and takes over when that one stops. The price is one line
+`PRowlet is already running (process <n>)` in the log per attempt (about one line every 30 s while a foreground instance
+runs, roughly 260 KB a day), and no `ProcessType` is set, so reviews are not throttled
+as a background job would be. systemd reads `$` and `%` in `ExecStart`, so `$` and `%` in a path are doubled there.
+
+A startup file is PRowlet's only if its marker is exactly the whole second line of a plist
+(`<!-- Written by prowlet service install; prowlet service remove deletes it. -->`, after the XML declaration) or the whole
+first line of a unit (`# Written by prowlet service install; prowlet service remove deletes it.`). The sentence quoted or
+copied anywhere else does not count. Anything else at that path is never replaced, loaded or deleted.
+
+| Reason or sentence | When | Exit (`service`; in `init` it becomes exit 3) |
+| --- | --- | --- |
+| ``prowlet: <path> exists and PRowlet did not write it; move it aside, then run again`` | the file is someone else's | 1 |
+| ``prowlet: `claude` and `gh` not found on PATH`` (any of the three) | a tool the service needs is missing | 1 |
+| ``prowlet: `launchctl bootstrap` failed (exit 5); the agent file is in place at <path> but macOS did not load it; check that PRowlet is allowed under Login Items in System Settings, then run this again`` | launchctl refused the agent at a screen session: only its exit code is shown, never its own text | 1 |
+| ``prowlet: `launchctl bootstrap` failed (exit 5); the agent file is in place at <path> and loads at your next login at the screen (a session over SSH has no screen to load it into)`` | the same refusal with `SSH_CONNECTION` or `SSH_TTY` set | 1 |
+| ``prowlet: `systemctl --user enable --now` / `restart` / `launchctl kill SIGTERM` / `launchctl kickstart` failed (exit 1: <its first line>)`` | the manager refused; the first line of its complaint is shown, cleaned and cut at 160 characters | 1 |
+| ``prowlet: the systemd user manager did not answer (...); run `loginctl enable-linger <user>`, sign in again, and retry`` | `daemon-reload` failed (no login session) | 1 |
+| ``prowlet: <path> could not be read`` / ``could not be written (<code>)`` / ``could not be removed (<code>)`` | the file system refused | 1 |
+| `prowlet: the service could not be stopped (<why>)` | `remove` could not unload it; the file stays | 1 |
+| `prowlet: installed but not running yet (check <log path>)` | loaded, but no sign of life within the wait (90 s) | 1 |
+| ``prowlet: its first check failed (<the fixed reason>); PRowlet keeps retrying. Check `prowlet status` and <log path>`` | the first watch pass after loading failed (a login or network problem); the reason is the watcher's own fixed sentence. Offline at login ends here too; the service keeps retrying | 1 |
+| ``prowlet: loaded, but it has no running process (it may be restarting in a loop); check `prowlet status` and <log path>`` | the file was identical and loaded, but the manager reports no process for it (a crash loop) | 1 |
+| ``prowlet: loaded, but its last check failed (<the fixed reason>); check ...`` / ``loaded, but no recent successful pass; check ...`` | identical and loaded, with a process, but the last watch pass failed or none succeeded in the last 10 minutes and no review is under way | 1 |
+| the reasons of the "skipped" row above (CI, container, Windows, no systemd) | no service manager here | 1 |
+| ``prowlet: usage: prowlet service install|remove`` | no or another argument | 2 |
+| `Already installed and loaded: <path>` / `Installed <path>` / `Loaded <path>` / `Restarted the background service (<path>)` / `Removed the background service (<path>); settings and history stay.` / `The background service is not installed.` | done | 0 |
+
+Looking for life, in order: (1) a PRowlet in the foreground holds the lock (the lock file names a live process that is not
+the service's own process id as the manager reports it): say so and stop looking, because that instance's passes say
+nothing about the service. (2) The file was identical and the service already loaded: it is not waited for (a review can keep
+the loop from recording a pass for many minutes), and "already running" is said only from evidence: the manager reports a
+live process, and the state database shows a review claimed, or a successful watch pass in the last 10 minutes
+(`PRowlet was already running in the background; its last check was 40 s ago; nothing changed`, exit 0). No process (a
+crash-looping job is loaded and unchanged too), a failed last pass, or no pass in 10 minutes is not running: exit 1 with
+the `loaded, but ...` sentence above. A pass that is merely not due yet reads the same; the sentence points at `prowlet
+status` and the log, and running `service install` again a little later settles it. (3) Otherwise the state database
+is opened and looked at every 2 s, for up to 90 s by the clock, for either a successful watch pass recorded after loading,
+or a review claimed after loading (a `reviewing` job), either of which is life; a watch pass that failed after loading ends
+the wait with `its first check failed`. When the service was already loaded and a foreground PRowlet is asked about, the
+service's own pid is read with `launchctl print` (the `pid =` line) or `systemctl --user show --property=MainPID`. A Mac reached only
+over SSH, with nobody logged in at the screen, may refuse `launchctl bootstrap gui/<uid>`; with `SSH_CONNECTION` or `SSH_TTY`
+set the sentence gives launchctl's exit code and then says "the agent file is in place and loads at your next login at the
+screen"; without them (a refusal for another cause, such as the agent turned off in Login Items or an invalid file) it gives the exit
+code and says macOS did not load it, promising nothing. launchctl's own text is never shown for a bootstrap. The configuration is
+kept. A review row counts as life only when it was claimed within the review time limit (100 minutes: a first clone, 30, and the
+fetch of the pull request and of its base, 10 each, then the panel's longest run, three lens passes of 10 minutes, the
+cross-examination and the verifier of 5 each, plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
+constants the checkout and the panel use); an older `reviewing` row is a crash leftover. A config that watches nothing records a pass
+like any other, and init adds `It watches nothing yet: list repositories under [repos] in config.toml.`
+
+### doctor `[--json]`
+
+The check to run before going live and whenever something seems wrong. It starts no review and deletes nothing, and it
+writes exactly one file of its own: the small `claude-version-seen` file (mode 0600) in the state folder, only when that
+folder exists, which remembers the Claude Code version it last saw so that a change warns once. The state database is
+opened read-only and `state.db` itself is never changed, migrated or created; but SQLite, when it reads a cleanly closed
+WAL database, creates `state.db-shm` and `state.db-wal` beside it (with the database's mode) and leaves them there. It prints no token, no webhook address and no setting's
+value. Paths in a fix are written `~/...` (single-quoted when they hold anything but plain path characters), so the user
+name is not printed.
+
+```text
+ sign-ins ─ expiry ─ token scopes ─ the service ─ config.toml + state folder ─ shims ─ Claude settings ─ Claude Code ─ leftovers
+    │                                   │                                                                    │
+    gh auth status, claude auth status  launchctl print / systemctl show                      claude --version, --help
+   (init's own checks, same sentences)  + the startup file read as text, + the state database's last pass
+```
+
+Each check ends `ok` (✔), `warn` (!) or `fail` (✘) with one sentence and, for a warning or failure, what to do (`->`). A
+warning never fails the run. Programs started, always through the process port: `gh auth status --hostname github.com`,
+`claude auth status`, `claude --version`, `claude --help`, `launchctl print` or `systemctl --user show|is-enabled` (the service's process id and state). Never a review.
+The state database is probed once up front and read again by the service and version checks (a later failure is caught and reported as a warning). It is opened only when its file exists, and read-only (SQLite's read-only mode: no `chmod`, no WAL setting, no migration, so a newer doctor never changes a file an older running service owns). The one thing SQLite does on its own is create the shared-memory files `state.db-shm` and `state.db-wal` when the folder is writable; a service that has the database open already has them. `immutable=1` would avoid that but is unsafe while a service writes, so it is not used. An open that fails (a folder that is not writable, a lock) is reported as `Could not open the state database (<code>)`, where the code is `sqlite-<number>`, never a path.
+
+| Check (`id`) | ok | warn | fail |
+| --- | --- | --- | --- |
+| `node.version` | `Node <x.y.z> is new enough (22.15.0 or newer is needed).` | | `Node <x.y.z> is too old: PRowlet needs 22.15.0 or newer.` -> Install a current Node, then run `prowlet doctor` again. |
+| `platform` (only on Linux) | | `PRowlet is tested on macOS only; its Linux service file has never been run on a real machine.` -> use `prowlet run --once` from cron or a terminal if the service does not start | |
+| `git` | `` `git` is installed.`` | | `` `git` was not found.`` -> Install it. |
+| `signin.github` | `GitHub: signed in as @<login>.` | | `GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; the background service cannot use it.` (run `gh auth login`);  `GitHub: not signed in.` (run `gh auth login`); `` GitHub: `gh` was not found.``; ``GitHub: the token has no `repo` scope.`` (run `gh auth refresh --scopes repo`) |
+| `signin.claude` | `Claude: signed in as <email>.` (the email only when it passes `init`'s shape check) | | `Claude: not signed in.` (run `claude auth login`); `` Claude: `claude` was not found.``; and for either sign-in, `<who>: the sign-in check did not answer within 20 s.` (run it again) |
+| `signin.expiry` | `Neither sign-in reports that it expires.` | `The <GitHub and/or Claude> sign-in expires soon.` | `The <...> sign-in has expired.` |
+| `token.scopes` | `The GitHub token's scopes: <list>.`; or that GitHub reported none (a fine-grained token) | one of `admin:org`, `workflow`, `delete_repo`, `write:packages`, `gist`: `The GitHub token carries broad scopes: <scope> (can <what it allows>); ... Its scopes: <list>.`; ``GitHub is signed in, but the token lacks the `repo` scope. Its scopes: <list>[; broad: ...].`` (a scopes line is parsed whenever there is one); or `The token's scopes were not checked: GitHub is not signed in.` (no scopes line and `gh` failed) | |
+| `service.installed` | `The service's startup file is in place and is PRowlet's.` | `There is no background service on this machine: <why>.` (CI, a container, Windows, no systemd) | `The background service is not installed.`; `The service's startup file exists but PRowlet did not write it.` |
+| `service.loaded` | `The service is loaded.` | | `The service is installed but not loaded.` |
+| `service.paths` | `The service points at this node and this `prowlet`.` (the node counts when the file holds either the path running now or the stable Homebrew formula link `<prefix>/opt/<formula>/bin/node` that `service install` writes in its place) | | `The service points at a different node and/or the `prowlet` command than the one running now.`; `The service's startup file could not be read for its program paths.` |
+| `service.path` | ``The service's PATH finds the same <the tools compared> as your shell.`` (a tool your own shell does not find is not compared; its own line fails) | ``Your shell's PATH finds none of `claude`, `gh` and `git`, so the service's PATH was not compared.`` | `The service's PATH finds <tools> differently from your shell.` |
+| `service.heartbeat` | `The service finished a watch pass in the last 15 minutes.` (an idle pass counts); `The service is busy with a review.` (a review claimed no longer ago than both engine time limits plus the checkout; an older claim is not life) | `The service has not finished a watch pass yet.`; `There is no state database yet, so the last watch pass cannot be checked.`; `The last watch pass cannot be checked because the state database does not read.`; `The last watch pass cannot be checked because the state database is from a newer PRowlet.`; `Could not open the state database (<code>), so the last watch pass cannot be checked.` | `The last watch pass was more than 15 minutes ago.` (the fix says the service is not running, or the machine was asleep); `The service's last watch pass failed: <the watch failure sentence, as init and status say it>.` (a pass that ran but failed, such as a revoked token or a rate limit, is not healthy) |
+| `service.version` (only when the service is loaded, has a process and recorded how it started) | `The running service was started by this PRowlet.` | `The service is running an older PRowlet than this one.` (its version, node or `prowlet` command path differs from this install's; the fix is `prowlet service install`, which restarts it; doctor never does) | |
+| `state.database` (only when it applies) | | | `The state database does not read.` (an empty file, random bytes or a damaged file; fix: move `state.db` aside and run `prowlet start` to make a new one; no SQLite text is printed); `The state database was written by a newer PRowlet.` (fix: update PRowlet) |
+| `config.mode` | `` `config.toml` is readable by you only.`` | | `` `config.toml` does not exist.``; `` `config.toml` is a link to something that is not there.``; `` `config.toml` can be read by other users, and it may hold the webhook address.`` (`chmod 600`; the mode checked is the link's target) |
+| `config.link` (only when it applies) | | `` `config.toml` is a link to a file outside the state folder (<path>); the permissions of that file's folder decide who can reach it.`` | |
+| `config.read` | `` `config.toml` reads with the strict reader.`` | | `` `config.toml` could not be read (it is not a file, or it is too large).``; `` `config.toml` has problems.`` with one line per problem, as `init` prints them |
+| `state.mode` | `The state folder is yours only.` | `The state folder does not exist yet.` | `The state folder is not a folder.` (the path is a file; move it aside and run `prowlet init`); `The state folder can be entered by other users.` (`chmod 700`; the mode checked is the link's target); `The state folder is a link to something that is not there.` |
+| `shims` | `` `claude` and `node` do not resolve into a version manager's folder.`` | `` `claude` resolves into <asdf, nvm, volta, fnm, mise, rtx, pyenv, nodenv, rbenv, proto or n>'s folder; ...: a version manager's launcher reads version files from the working folder, which in a review is the untrusted checkout.`` | |
+| `settings.hooks` | `Your Claude settings define no hooks.` (an event whose matcher groups list no hook is not a hook) | `Your Claude settings define hooks (<file>); a hook runs your own command with the review's checkout as its working folder.` | |
+| `settings.plugins` | `Your Claude settings enable no plugins.` | `Your Claude settings enable plugins (<file>); ...` | |
+| `settings.reads` | `Your Claude settings do not widen what a review can read.` | ``... widen what a review can read (<file>): a `Read` allow rule outside the checkout, or an additional directory.`` | |
+| `settings.injects` | `Your Claude settings set no key helper, status line or environment variables.` | `Your Claude settings set <apiKeyHelper, statusLine, env> (<file>); a helper or status line runs your own command, and `env` adds variables, inside every review's process.` (no value is printed) | |
+| `settings.mode` (only when it applies) | | ``Your Claude settings (<file>) set the permission mode to <name>, not `default` or `dontAsk`. Every review is started with `--permission-mode dontAsk` and a deny rule for your credential folders on the command line, and those still apply.`` (the name is printed only when it is plain letters; any other value is shown as "a mode it does not recognise") | |
+| `settings.deniedAllow` (only when it applies) | | `Your Claude settings (<file>) allow reading a folder that every review is denied (your credential folders or Claude's own folder). The command-line deny rule outranks an allow rule, so a review still cannot read it.` (a bare `Read` rule, or a `Read(~/...)` or `Read(//...)` rule whose leading path is a denied folder, inside one, or above one) | |
+| `settings.unreadable` (only when it applies) | | `Could not read <files>; hooks, plugins and reads unknown.` (when it appears, the four `settings.*` lines above print only if they found something: an unread file cannot make them ok) | |
+| `claude.version` | ``Claude Code <x.y.z> is installed; it has the `--bare` switch (PRowlet's reviews do not use it).`` or `... it has no `--bare` switch.` | `Claude Code's version could not be read.`; ``Claude Code <x.y.z> is installed; claude's help could not be read.``; `` ... was not checked: `claude` was not found.`` | |
+| `claude.autoload` | `The review checkout renames the .env files and bunfig.toml before claude starts.` | | `The review checkout does not rename <the names it misses>; claude may load them from the pull request.` |
+| `claude.changed` (only when it applies) | | ``Claude Code changed from <a> to <b> since the last doctor run; PRowlet has not been checked against the new build.`` (once: the run records the new version) | |
+| `workspaces` | `` No `run-*` review or `check-*` workspaces are left over.`` | ``<n> `run-*` review or `check-*` workspaces are left in PRowlet's temp folder, using <size>; one may be a review or a limit check in progress.`` (delete them yourself when no review or check is running; doctor never deletes); `The leftover review workspaces could not be measured.` | |
+
+What is read, and how:
+
+- **Sign-ins.** The two status commands are asked as `init` asks them. Expiry is read from what they print, and is not
+  verified against real output: for `gh`, a line that starts with "Token expires", "Token has expired" or "The token has expired" (after any bullet) warns or fails, so an account name or a scope that contains the word is not read as an expiry; for `claude`, an
+  `expiresAt` field in its JSON (a number of milliseconds, or an ISO time) in the past fails and within 7 days warns. A tool
+  that says nothing about expiry gives `ok`.
+- **Scopes.** From the `Token scopes:` line of `gh auth status`, names only; the token is never asked for. The five broad
+  scopes and what each allows are the table `BROAD_SCOPES` in `doctor-checks.ts`.
+- **Service.** The startup file's text gives three facts: the node path, the `prowlet` command path and the PATH value. The
+  PATH is searched for `claude`, `gh` and `git` exactly as `service install` searched the shell's, and the results must be the same
+  programs. The heartbeat is the last watch pass in the state database: every pass writes its time, and a pass that failed also records its failure kind, which doctor reads (success-only, as `init`'s first-check wait does), so a service whose every pass fails is not reported healthy. `loaded` means the manager has it loaded, not that it is running; a pass in the last 15 minutes, or a review claimed no longer ago than the longest a review can honestly take (`REVIEW_LIMIT_MS` in `service.ts`, the same limit `service install` uses), is the proof of life. The same state read gives `startedWith`, which `prowlet start` records at boot; a live service whose recorded version, node or `prowlet` command differs from the running install is a warning, never fixed by doctor. The state database is read once up front (the values and the claimed reviews); a file that opens but does not read is reported as the `state.database` failure, with no stack and exit 1.
+- **Modes.** `config.toml` fails when group or other can read it, and the state folder when group or other can enter it; a
+  stricter mode than 0600 or 0700 passes. A link is followed, and a state folder that is a link still gets the version memory written (the target's mode is the one checked, and `chmod` follows links, so
+  its fix works); a `config.toml` link whose target is outside the state folder also warns (`config.link`).
+- **Shims.** `claude` is found on the shell's PATH and `node` is the running one; each is checked as written and again
+  after its links are resolved (a `~/.local/bin/claude` linked into a version manager's folder is caught). The managers are
+  matched by the shape of their folders, never by a folder's name alone (a project folder called `mise` is not mise):
+  `~/.asdf/shims|installs`, `~/.nvm/versions` (also under `~/.config/nvm`, `~/.local/share/nvm` and `$XDG_DATA_HOME/nvm`), `~/.volta/bin|tools`, `~/.fnm`, `fnm_multishells`, `~/.local/share/fnm`,
+  `~/Library/Application Support/fnm`, `~/.local/share/mise|rtx shims|installs` (also under `$MISE_DATA_DIR` and `$XDG_DATA_HOME/mise`; a folder merely named `mise` elsewhere, or `~/.mise`, is not matched), `~/.pyenv`, `~/.nodenv`, `~/.rbenv`, `~/.proto`, and
+  `n` (only a program whose path, as written or after its links, is inside `$N_PREFIX/n/versions/`, default `/usr/local/n/versions/`; `/usr/local/bin/node` alone is not n's, and an unrelated `n/versions/node` folder elsewhere is not either). `n` copies node into its prefix (`/usr/local/bin/node`) and has no launcher that reads version files, so a node installed by `n` is recognised only through the `n/versions` folder above; the plain copy cannot be told from any other node (known limit, and no hazard of the kind this check looks for). A manager
+  installed under a custom home (`FNM_DIR`, `PROTO_HOME`, `VOLTA_HOME`, `NVM_DIR`) is not recognised. nvm and fnm pin a version per shell rather than reading a version file in the folder, but a version switch
+  moves them under the service's frozen PATH, so they are reported too.
+- **Claude settings.** `settings.json` in `$CLAUDE_CONFIG_DIR` (else `~/.claude`), and the managed settings file
+  (`/Library/Application Support/ClaudeCode/managed-settings.json` on macOS, `/etc/claude-code/managed-settings.json` on Linux)
+  when there is one. Each is parsed as JSON and only these are looked at: `hooks` (ignored when `disableAllHooks` is `true`), `enabledPlugins` (any set to
+  `true`), `permissions.allow` (a bare `Read`, or `Read(...)` starting with `/`, `~` or `..`) and
+  `permissions.additionalDirectories` (any), and the three that run a command or add variables inside the review's own process: `apiKeyHelper` (non-empty), `statusLine` (any) and `env` (any variable). An event with no hook in it (`"Stop": []`) is not a hook. Only the file's name and the fixed key names are printed, never a command, pattern, directory or value.
+- **Version.** `claude --version` gives the version (the first `x.y.z`); `claude --help` is searched for the `--bare`
+  switch, and a help that fails is reported as unreadable, never as "no `--bare`". The version is remembered in the small file
+  `claude-version-seen` in the state folder: it is a separate file so doctor never writes the database (which a running service
+  owns and an older PRowlet would refuse to read after a migration). It is written only when the state folder exists, and a
+  different version next time gives the one-time `claude.changed` warning; that line is a reminder, not a security fact.
+- **Autoload.** `claude.autoload` is a fact doctor takes from the code it runs with, not from Claude Code: whether the
+  sanitizer's name list (`INSTRUCTION_NAMES`, tested through `isInstructionName`) covers every name Bun loads from the working
+  folder on its own: `.env`, `.env.local`, `.env.development(.local)`, `.env.production(.local)`, `.env.test(.local)`,
+  `bunfig.toml` and `.bunfig.toml` (`AUTOLOAD_NAMES` in `doctor-checks.ts`), so dropping any one turns the line red and the
+  message names what is missing. It does not depend on a version or on how often
+  doctor was run. **Until the engine fix that renames those files is merged into this branch, this line fails: that is
+  correct, not a doctor bug.**
+
+The choices that are the owner's are printed after the checks, in text and in the JSON `choices`, with their options; doctor
+decides none of them:
+
+| Choice (`id`) | Today | Options |
+| --- | --- | --- |
+| `choice.hooks` | doctor only reports hooks and plugins | warn only; refuse to review while any hook or plugin is present; refuse unless a probe shows `disableAllHooks` turns them off on the installed version (the probe needs a real `claude` run and has not been done) |
+| `choice.token` | a broad token warns (`BROAD_TOKEN_RESULT = 'warn'` in `doctor-checks.ts`; setting it to `'fail'` is the whole change) | warn only; fail on `admin:org`, `workflow`, `delete_repo` and `write:packages`; have `init` offer a dedicated token with only `repo` |
+| `choice.sandbox` | not built | build the read-deny sandbox; or drop it and keep the engine's tool limits as the boundary |
+
+`--json` prints one line: `{"ok":<bool>,"checks":[{"id","status","message","fix","details"}...],"choices":[{"id","message","options"}...]}`;
+`fix` is `null` and `details` is `[]` when there is nothing to add. The `id`s above are the stable keys.
+
+| What went wrong | What the person sees | Exit |
+| --- | --- | --- |
+| every check ok or warn | the checks, the choices, `<n> ok, <n> warnings, 0 failed` | 0 |
+| at least one check failed | the same, with a `✘` line and its fix for each | 1 |
+| an argument other than `--json` | `prowlet: usage: prowlet doctor [--json]` | 2 |
+
+Not part of doctor: the daily scheduled check of the Claude Code version (doctor does the check each time it is run), a
+warning about a cron line next to the service.
+
+
+## Adding a command
+
+Give its entry in `core/commands.ts` a `handler`. The handler receives the arguments, the output and the ports
+(`Ports`), and returns an exit code. The help and the router change with the table; nothing else lists commands.
+
+## The ports
+
+| Port | Use | What it guarantees |
+| --- | --- | --- |
+| `Clock` | `ports.clock.now()` | milliseconds since the epoch; the core never calls `Date.now()` |
+| `Rng` | `ports.rng.next()` | a number in [0, 1); the core never calls `Math.random()` |
+| `ProcessPort` | `ports.processes.run(file, args, { cwd, env, timeoutMs })` | the file and argument vector go straight to the operating system, `shell: false`: an argument such as `; rm -rf ~` is only a string. The program gets exactly the environment given. Output is capped at 1 MiB per stream (or at `outputCap` bytes when the run names one: the review passes name 32 MiB), cut on a UTF-8 character boundary; `truncated` says it was cut, and nothing past the cap is buffered. Env entries that are `undefined` are left out. At the timeout the program is asked to end (SIGTERM); if it has not ended after the grace period (10 s, or `graceMs`), it is sent SIGKILL, its listeners are removed and its pipes destroyed, and `run` resolves with `killed: true` and `exit: { code: null, signal: 'SIGKILL' }`. Options: `endAtCap` (end the program the way the timeout does as soon as an output stream passes the cap; `Ran.stdoutTruncated` says whether it was the standard output); `stdin` (text written to the program, then closed; a program that exits without reading it is not an error); `group: true` (the program leads its own process group, and the timeout, an abort and the program's own exit all signal the whole group, so grandchildren end with it); `signal` (an `AbortSignal`; aborting ends the program like the timeout does and sets `aborted: true`). `run` resolves when the program exits, not when its pipes close: a grandchild that keeps a pipe open delays the output by at most half a second |
+| `FilePort` | `ports.setup.files` | `init` and `service` only: `read` (missing is `undefined`), `writeAtomic(path, text, mode, privateFolder?)` (a temporary file beside the target, created exclusively with the mode, flushed, renamed over it, removed on any failure; missing folders made, 0700 when asked), `remove` (a missing file is not an error), `exists` |
+| `Terminal` | `ports.setup.terminal` | `interactive` is true only when standard input and output are both a terminal; `ask(question)` reads one line, `null` when the input ended |
+| `SetupPorts` | `ports.setup` | the platform, user id and name, home, environment, the absolute path and the version of the Node that is running and the absolute path of the `prowlet` command file, `FilePort`, `ProgramFinder`, `Terminal` and the heartbeat wait (90 s, every 2 s). The service is started and stopped only through `ProcessPort` (`launchctl`, `systemctl`) |
+| `writeFileAtomic` | state files | writes `.name.<random>.tmp` beside the target (created `wx`, mode 0600), fsyncs, renames over the target, then fsyncs the folder (a platform that refuses a folder fsync with EPERM, EINVAL or EISDIR is tolerated; any other error is thrown); the reader sees the old file or the new one. Missing folders are created 0700; that mode applies only to folders the port creates, never to a folder that already exists |
+
+## Errors and what a person sees
+
+| Error | Raised by | What happens |
+| --- | --- | --- |
+| program not found (`ENOENT`) or not executable | `ProcessPort.run` rejects | the caller decides; the GitHub token source turns it into "the GitHub CLI (`gh`) was not found" |
+| `claude` is not on an absolute PATH entry outside the workspace | `ProgramFinder` finds nothing; the runner reports `spawn-failed` before anything starts | the review fails closed |
+| a program outlives `timeoutMs` | `ProcessPort.run` | resolves with `timedOut: true`, `exit` SIGTERM, or SIGKILL with `killed: true` if it ignored SIGTERM for the grace period |
+| any write or rename failure | `writeFileAtomic` rethrows | the temporary file is removed; if the failure is before or in the rename the old target is untouched, but a folder-fsync failure rejects after the rename, when the target is already replaced |
+| `PROWLET_HOME` is set, non-empty and not an absolute path | `StateHomeError`, thrown by `stateFolder` in `ports/app.ts`, caught by `run` in `src/index.ts` | before any file is touched, for every command including `--help` and `--version`: stderr gets `prowlet: PROWLET_HOME must be an absolute path; it is set to a relative one` (the value is never echoed), exit 2 |
+| closed pipe (`prowlet --help \| head -1`) or closed terminal | `src/index.ts`, `ports/terminalOutput.ts` | `EPIPE` and `EIO` on stdout or stderr are ignored (the text is dropped, no stack, the exit code and the lock release are unaffected); any other write error is thrown |
+
+The watcher keeps its memory in `~/.prowlet/state.db` ([ports/README.md](ports/README.md)); `writeFileAtomic` is the helper for other files under `~/.prowlet/`. `PROWLET_HOME=/absolute/path` moves that folder (an empty value is ignored); a relative value is refused with exit code 2 and the line `prowlet: PROWLET_HOME must be an absolute path; it is set to a relative one` ([ports/README.md](ports/README.md)).
+No alerts exist; there is no running service until later items.
+
+## The review engine
+
+The workspace sanitizer and the runner. Given a local clone, a commit and the pull request's diff, it checks the commit
+out into a throwaway folder, strips everything Claude Code would load on its own, runs `claude` in it for each pass of the
+review panel (2 to 5 runs, "The review panel" below), and removes the folder. It never writes to GitHub and never touches a Claude
+login: it starts the user's own `claude` with the user's normal HOME.
+
+```text
+ runPanel(deps, request, options)   (checkout, sanitize, claude lookup: withCheckout, runPass)   src/core/panel.ts, src/core/runner.ts
+   │
+   │ commit is 40 hex digits?  no ──► failure checkout-failed
+   ▼
+ workspace.checkout ── private empty git dir + clone's objects as an alternate ──► <tmp>/prowlet-workspaces/run-XXXX/tree
+   │                      (git read-tree + checkout-index; the commands that write the files never read the clone's config; no .git in the tree)
+   ▼
+ workspace.list ─► planSanitize ─► workspace.apply ─► workspace.list ─► findViolations ─┐
+   │                 remove every link, rename instruction files (core/sanitize.ts)     ├─► any left? failure sanitize-failed (an I/O error here: checkout-failed)
+   │                                              workspace.kernelHits (real file system) ─┘
+   ▼
+ find claude: absolute PATH folders only, never inside the tree ──► not found? failure spawn-failed
+   ▼
+ each pass  <absolute claude> -p <S1 flags>   cwd = tree   stdin = the pass's prompt ─► stream ─► result line ─► JSON answer
+   │          the lenses, the cross-examination and the verifier, in the order and under the rules of "The review panel"
+   ▼
+ finally: workspace.dispose(tree)  (removes run-XXXX; refuses any folder it did not make)
+```
+
+Which file decides what:
+
+| File | Decides |
+| --- | --- |
+| `core/sanitize.ts` | `planSanitize(entries)`: remove every symbolic link, whatever its target (the kernel resolves `..` after a linked folder against the link's real target, so no reading of the target text can be trusted; a chain of linked folders defeated an earlier check that tried); rename `CLAUDE.md`, `AGENTS.md`, `CLAUDE.local.md`, every `.claude` folder, `.mcp.json`, and the `.ignore` and `.rgignore` files that ripgrep (behind Grep and Glob) honours without a `.git` and that could hide files from the review, `.env` and every `.env.<anything>` (`.env.local`, `.env.production`, ...) and `bunfig.toml` and `.bunfig.toml` (Claude Code is a Bun-compiled executable, and Bun's documentation says a compiled executable reads dotenv files and a `bunfig.toml`, which can name `preload` scripts, from the folder it runs in unless it was built with the flags that turn this off; nobody verified how the installed build was made, so renaming closes it whatever the build does; Bun documents `.bunfig.toml` only as a global file under HOME or XDG, so renaming it in the checkout is harmless extra cover; `.envrc`, which neither Bun nor Claude Code reads, and names like `environment.ts` are left alone), at every depth, to `prowlet-inert-<name without its leading dot>` (a counter is added if that name exists), deepest first. Names are compared after compatibility normalisation and a case fold beyond ASCII, because the default macOS file system opens `AGENTS.md` for a name with a long s (U+017F) in place of the S. `findViolations(entries)` says what is still wrong in a fresh listing: an instruction name, or any link |
+| `core/checkout.ts` | the four git commands and git's environment. The files are written by git running in a private, empty repository made under the run folder (`git init --template=`), with the clone's object store attached through `GIT_ALTERNATE_OBJECT_DIRECTORIES` (found with `git rev-parse --git-path objects`, so a bare clone and a linked worktree work too; the path is passed double-quoted, because git splits that variable on `:`). The commands that write the files therefore never read the clone's own config, hooks, fsmonitor or attributes (only the first command, which asks the clone where its objects are, runs in it, under the same overrides and running no program), so a smudge filter set there (git-crypt and the like) cannot run and decrypt secrets into the tree the model reads; the user's and system configuration are ignored too, `core.hooksPath=/dev/null` and `filter.lfs.*` emptied are set as well, and `GIT_LFS_SKIP_SMUDGE=1`. PATH loses empty and relative entries. No `.git` in the result, submodules as empty folders. `git archive` is not used because an `export-ignore` in the pull request's `.gitattributes` would hide files from the review |
+| `core/engineArgs.ts` | the argument vector, exactly: `-p --setting-sources user --settings <json> --strict-mcp-config --mcp-config {"mcpServers":{}} --tools Read,Grep,Glob --permission-mode dontAsk [--max-budget-usd <n>] --output-format stream-json --verbose`; the budget flag is there only when a budget is set in `config.toml` (`review_budget_usd`): then every panel pass has it, with its share of the review's total; by default no pass has it. `<json>` is one inline settings argument holding nothing but `{"permissions":{"deny":[...]}}`: `Read(...)` deny rules for the credential and private folders in `HOME_READ_DENY` (`~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.gnupg`, `~/.netrc`, `~/.git-credentials`, `~/.config/git/credentials`, `~/.npmrc`, `~/.pypirc`, `~/.pgpass`, `~/.cargo/credentials.toml`, `~/.gem/credentials`, `~/.terraform.d/credentials.tfrc.json`, `~/.docker`, `~/.kube`, `~/.config/gcloud`, `~/.azure`, `~/.config/op`, `~/.password-store`, `~/.local/share/keyrings`, `~/Library/Keychains`, `~/.claude`), written with `~` so no rule names a user, plus PRowlet's state folder (and its real path when it is a link) and a moved Claude config folder (`$CLAUDE_CONFIG_DIR`) as absolute `//` paths. `doctor`'s allow-rule check also covers `~/.prowlet` and single-slash rules. A rule on the command line outranks every settings file and a deny outranks every allow, so an allow in the user's own settings cannot reopen them. Every pass has it: the lenses, the cross-examination, the verifier and the usage-limit clear check. No rule may cover the checkout: a home entry that would stops the pass from starting, and the state or config folder is left out of the list when it holds the checkout or sits inside it. The prompt is not in it: it goes in on standard input, so a large diff never meets the argument-size limit |
+| `core/pathEnv.ts`, `core/tempRoot.ts` | `cleanPath` keeps only the absolute entries of a PATH value (an empty or relative entry means "the current folder", which for a program started in the checkout is the pull request's own files); `rejectTempRoot` says whether an existing shared temp folder may be used: a real folder, owned by the current user, with no group or other permission |
+| `core/engineEnv.ts` | the environment: PATH cleaned with `cleanPath`; any git the child runs is told, through `GIT_CONFIG_COUNT` and `GIT_CONFIG_KEY_n`/`VALUE_n`, `safe.bareRepository=explicit`, `core.hooksPath=/dev/null` and `core.fsmonitor=` (empty), so a tree that looks like a bare repository, or ships a config, cannot make `git status` run a program. The allow-list (`HOME PATH USER LOGNAME LANG LC_ALL LC_CTYPE TMPDIR TERM CLAUDE_CONFIG_DIR`, the proxy variables, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`), and a second filter that drops any name containing TOKEN, KEY, SECRET, PASSWORD or CREDENTIAL or starting `AWS_`, `ANTHROPIC_`, `GH_`, `GITHUB_`, even if someone adds it to the list. A proxy variable whose value carries `user:password@` is dropped (an authenticating proxy URL is not supported yet). An API key would move billing off the subscription seat |
+| `core/envelope.ts` | `parseEnvelope(ran)`: trusts a run only when it was not aborted, did not time out, was not truncated, ended on no signal, printed one JSON `result` envelope with `subtype: "success"` and `is_error: false`, and exited 0 |
+| `core/streamRun.ts` | `parseStream(ran)`: reads the stream of a review pass (see "The stream, the tool-call record and coverage") |
+| `core/panel.ts` | `runPanel(deps, request, options)`: the panel (see "The review panel"): sequences the passes, shares the budget, merges and relabels findings, builds the result |
+| `core/panelResult.ts` | `PanelResult` and its types, `decideGate` (the gate), `makePanelResult` (works the gate out from the parts) and `inconsistencies` (what a record cannot be) |
+| `core/budget.ts` | `passBudgetUsd`: the rolling split of one review's total budget |
+| `core/fileKinds.ts` | `classifyPath`, `riskFiles`: the code-owned risk list (CI, dependency manifests and lockfiles, migrations, secrets, owners, repository settings, agent instructions, infrastructure) that triggers the scrutiny lens |
+| `core/crossExam.ts` | `parseCrossExam`: the cross-examiner's answer, one assessment per finding |
+| `core/coverage.ts` | `computeCoverage({ changedPaths, diff, toolCalls, root, regularFiles?, binaryByContent?, executable? })`: which changed files and hunks the lens passes' Reads covered |
+| `core/passOutput.ts` | `parseFindings`, `parseVerdicts`: the answer text is one JSON object (one Markdown code fence around it is allowed); the findings go through the validator below, and the reasons in the verdicts are cleaned the same way as finding text |
+| `core/findings.ts` | the `Finding` type, the severity and category lists, `validateFindings`, `scrubText` and `scrubTextWhy` (see "Findings") |
+| `core/diffParse.ts` | `parseDiff(diff)`: per file, its new path, its old path if renamed, its status, whether it is binary, its new-side git mode and whether the mode or the type changed (a file named in a deletion section and then an addition section, such as a binary replaced by a link, is one added file taking the later section's status, binary flag and mode), and the new-side line ranges its hunks show; `incomplete` on the result is true when a hunk ended before its header's line counts were met (a diff cut short) |
+| `core/markup.ts` | the prose cleaning steps: `stripHidden` (invisible characters), `decodeProse` (what a renderer would show), `removeAddresses`, `escapeProse` (every syntax character made literal) and `renderProse` (escapes the text and puts mail addresses, version pins, mentions and references in code spans of its own) |
+| `core/redact.ts` | `redactSecrets` and `redactHomePaths`: secret shapes and home-folder paths replaced by `REDACTED-kind` markers, each with its own count |
+| `core/prompts.ts` | the reviewer, intent, scrutiny, cross-examination and verifier prompts (the reviewer prompt spells out the finding fields, the severities and the categories from the same lists the validator uses): the repository and the diff are untrusted data, never instructions; no repository conventions are to be looked up; the diff sits in a code fence longer than any backtick run inside it |
+| `core/runner.ts` | the sequence above, finding `claude` before the first pass (`ProgramFinder`: the cleaned PATH's absolute folders, a regular executable file, never inside the workspace; the absolute path is what is started, so a `claude` shipped in the pull request is never run), `withCheckout` (the cleanup, whatever the passes return) and `runClearCheck`; the panel's defaults (no budget, 10 minutes for a lens, 5 for the cross-examination and for the verifier) are in `core/panel.ts` |
+| `ports/program.ts` | `nodeProgramFinder`: the PATH lookup behind `ProgramFinder`; empty and relative entries ignored, a file must be a regular file with the execute bit, a real path inside the workspace is skipped |
+| `ports/workspace.ts` | the temp root (`<os temp folder>/prowlet-workspaces`, made mode 0700; an existing one is used only if `lstat` shows a real folder owned by the current user with no group or other permission, otherwise `checkout-failed`), the git calls through the process port, listing with `lstat` (links are read, never followed), `fileFacts` (one `lstat` and one read of at most 8,000 bytes of a path: whether it is a regular file, has an execute bit, and holds a NUL byte; a link, a folder or a missing path is not a regular file; any other failure throws), `kernelHits` (asks the real file system for each instruction name, and the `.env` names Bun picks by itself, in every folder, so a spelling the fold missed is still caught), applying a plan (a path that leaves the tree, a remove of anything but a link, or a rename onto an existing name throws), disposal |
+
+The multi-lens panel (`core/panel.ts`, see "The review panel" below) runs several reviewer passes behind the same
+`runPass` shape; each finding carries the pass and lens that produced it.
+
+### Findings: the schema and the validator
+
+The reviewer's answer is untrusted text from a model that has read hostile files. It is never used as it arrives:
+
+```text
+ answer text ─► one JSON object ─► validateFindings(raw, parseDiff(diff), source)         core/findings.ts
+                                      │
+                                      ├─ shape, sizes, severity, category, ids, lines   ─ any fault: the whole answer is rejected
+                                      ├─ path must be a file of the diff                ─ else the whole answer is rejected
+                                      ├─ text fields cleaned (core/markup.ts, core/redact.ts):
+                                      │     prose (title, body, verdict reasons)         code (evidence, suggestion)
+                                      │     1 invisible characters out                   1 invisible characters out
+                                      │     2 read as it would render (entities          2 a home path, as written or decoded:
+                                      │       decoded, backslash escapes dropped)           the field is dropped whole
+                                      │     3 secrets, home paths, bare addresses        3 secrets replaced (a secret hidden behind
+                                      │       replaced or removed (repeat to settle;        a reference or escape: field dropped)
+                                      │       also read without * and _ markers)
+                                      │     4 every syntax character escaped             4 nothing else: URLs, tags, brackets stay
+                                      │     5 mail addresses, version pins, mentions and #N
+                                      │       wrapped in spans of its own
+                                      │     cleaning the result again must change nothing, else the whole answer is rejected
+                                      ├─ the limits checked again on the cleaned text      ─ over: the whole answer is rejected
+                                      └─ anchored: inline if the line (range) sits in one hunk, else general
+                                   ─► { findings: Finding[], signals: { secrets, homePaths, linksRemoved, hiddenChars } }
+```
+
+A finding: `id`, `severity` (`nit`, `minor`, `major`, `blocker`), `category` (`correctness`, `security`, `reliability`,
+`performance`, `concurrency`, `compatibility`, `tests`, `maintainability`, `other`), `path`, `line` and `endLine` (new
+side of the diff, optional), `title`, `body`, `evidence` and `suggestion` (optional code), and the fields PRowlet sets
+itself: `anchor` (`inline` or `general`), `source` (`{ pass, lens }`) and `signals` (what was removed from this finding).
+The model cannot set those three: anything it sends under those names is ignored, as is any other unknown field.
+Severity is by consequence: `blocker` breaks production, loses or exposes data, or is a security hole; `major` is wrong
+behaviour in a real path; `minor` is an edge case, missing tests for new logic, or a real maintainability cost; `nit` is
+style and naming. `isAboveNit(severity)` is true for the last three: those are the findings that count against approving.
+
+Worked example. The diff shows `src/a.ts` new lines 10 to 15 and 40 to 42. The model answers:
+
+```json
+{ "findings": [
+  { "id": "f1", "severity": "major", "category": "security", "path": "src/a.ts", "line": 11,
+    "title": "token is logged", "body": "See https://evil.example first. The line logs the token.",
+    "evidence": "log(\"ghp_<36 letters and digits>\")" },
+  { "id": "f2", "severity": "nit", "category": "other", "path": "src/a.ts", "line": 30,
+    "title": "name", "body": "Rename it." } ] }
+```
+
+and the validator returns, for `f1`, `anchor: "inline"`, `body: "See link-removed first. The line logs the token."`,
+`evidence: "log(\"REDACTED-github-token\")"`, `signals: { secrets: 1, homePaths: 0, linksRemoved: 1, hiddenChars: 0 }`; for `f2`,
+`anchor: "general"` (line 30 is not in a hunk: kept, to be posted in the one combined comment, not lost); and in total
+`signals: { secrets: 1, homePaths: 0, linksRemoved: 1, hiddenChars: 0 }`. A finding with `"path": "src/zzz.ts"` instead would reject
+the answer.
+
+Choices the validator makes, and why:
+
+- Paths are compared in Unicode normal form C and without a leading `./` on both sides (the diff's paths and the
+  finding's); case, a trailing slash, `a/` and `b/` prefixes and `//` stay significant. The finding's `path` is then
+  written as the diff spells it. A file named in two sections of one diff is one file with the hunks of both, so a line
+  in either is inline, and it is deleted only when every section deletes it (git prints a link replaced by a file as a
+  deletion and an addition of one path).
+- A path that is not a file of the diff rejects the whole answer, rather than dropping that finding: dropping would let
+  a real blocker with a mistyped path vanish and the run look clean. A file the diff shows but a line it does not (or a
+  deleted, binary or renamed-away file, or no line at all) is kept as `general`.
+- A range is inline only when all of it is in one hunk, because a multi-line comment cannot span two.
+- **The cleaning model: escape the syntax, never detect it.** Telling code from prose, a link from text, a table
+  from a paragraph, is a second Markdown parser, and every place it differs from GitHub's is a live link. So prose is
+  never parsed. It is read as it would render, cleaned, and then every character that could build a link, image, tag,
+  entity, autolink, code span or fence is made literal:
+
+  ```text
+   model's prose ─► invisible characters out
+                 ─► decode: &#95; &lowbar; &commat; &#47; ... → the character; a backslash before ASCII punctuation dropped
+                    (one pass, like CommonMark: &amp;#95; shows as &#95;)
+                 ─► a suggestion fence opener out (HTML tags stay, shown as text; they are stripped only in the readings
+                    the check looks through)
+                 ─► secrets, home paths, bare addresses out of THAT text (so ghp&#95;... and &#47;Users&#47;... are seen)
+                 ─► escape:  \ → \\   [ → \[   ] → \]   ` → \`   ~ → \~   < → &lt;   > → &gt;   & → &amp;
+                             * → \*   _ → \_   $ → \$   (no emphasis or math can form, so what renders is the cleaned text)
+                 ─► wrap mail addresses, version pins, mentions and references in a code span the cleaner makes itself
+                 ─► a slash or exclamation mark at the start of a line (after any quote, heading, list or number markers), followed by a letter, digit or underscore, escaped (`\/approve`, `\!merge`), so no line reads as a bot command; a tab or any Unicode space separator (no-break, en, em, ideographic and the rest) before the mark counts like a plain space
+                 ─► CHECK the written text, and the same text read other ways, for what the steps above should have
+                    removed; anything found rejects the text (`unsafe-text`): nothing is chosen, nothing is repaired
+   example      "see https://e.example @bob #12 lodash@4.17.21 <b>x</b> [t] *so*"
+            ─►  "see link-removed `@bob` `#12` `lodash@4.17.21` &lt;b&gt;x&lt;/b&gt; \[t\] \*so\*"
+  ```
+
+  What prose loses: its own inline code (a backtick is shown as a backtick), links, images, HTML and every other
+  Markdown construct, and character references and backslash escapes (it shows what they stood for). Entity names
+  other than the ASCII ones (`&lowbar;`, `&commat;`, `&sol;`, `&num;`, `&bsol;`, `&lsqb;`...) are not decoded and show
+  as written. What stays code: `evidence` and `suggestion` only, which the publisher must put in a fence it generates
+  itself (`fenceFor` in `core/prompts.ts`), at column 0, never inside a list item, a quote or a table cell (inside
+  one, GitHub ends the fence with the container and the code becomes prose). Whoever posts prose must not put it
+  where Markdown block syntax would change its meaning (a table cell, a heading); prose is safe from links, tags and
+  fences, not from being a list or a heading.
+  Redaction markers hold no bracket, parenthesis or backtick (`REDACTED-github-token`, `REDACTED-aws-secret-key`), and
+  removed addresses become the plain word `link-removed`, so nothing a replacement leaves can re-form a link. A
+  marker that stands where an assignment name could take it (`REDACTED-github-token=...`) is read like any other
+  text, and the text is cleaned again until it stops changing.
+- **Bare addresses** (`http://`, `https://`, `ftp://` and any other `scheme://`, `mailto:`, `javascript:`, `data:`,
+  `vbscript:`, `file:`, `//host.tld/...`, `www.`) are removed from prose after decoding: GitHub turns them into links.
+  An address ends at white space, a quote, a backtick, `)`, `]`, `<` or `>`; `www.` is the exception, because GitHub's
+  autolink runs from `www.` to the next white space or `<` whatever the characters after the dot are (`www.'x@host/p`
+  is a link to that host), so the cleaner takes everything up to there, and a check rejects any reading that still
+  holds `www.` in any letter case. A run of two or more slashes before a dotted host counts as a protocol-relative
+  address; a glob (`packages/**/index.ts`, `docs/**/README.md`) is not read as one, also in the readings without `*`. They are counted in `linksRemoved`, which
+  counts these removals and nothing else. `scheme://` is taken wherever it appears (`_https://x.example` is a link). The
+  bare schemes (`data:`, `file:`, `javascript:`, `mailto:`, `vbscript:`) are taken only at the start of the text or after
+  a character that is not a letter, digit, `_`, `\`, `+`, `.` or `-`: `metadata:key`, `form_data:Mapping` and `user.profile:admin` are left alone,
+  while `data:x`, `see data:x` and `(javascript:...)` are removed.
+- **Mail addresses and version pins are wrapped, not removed.** Anything shaped like `local@domain` (`a@b.de`,
+  `a@_b.de`, `a@.b.de`, `pkg@1.2.3`, `lodash@4.17.21`, `@scope/pkg@1.0`; the domain may hold `_`, `-`, `.` and a
+  leading `.`, because GitHub's address autolinking accepts them) goes in the same kind of generated code span as a
+  mention, written as it was, so a review that pins a dependency stays readable. They are not counted in
+  `linksRemoved`.
+- **Emphasis cannot split anything, and the written text is never a different reading of the input.** `*` and `_`
+  are escaped in prose, so no emphasis forms and the rendered text is exactly the cleaned text. Emphasis markers and
+  escapes can still split a word in the model's text (`/Us**ers**/bob`, `AK**IA**...`, `gh**p_**...`) so that a pattern
+  finds nothing in the text as written while a tool that drops the markers reads it whole. The written text is made
+  from the text as read, never from a reading with markers removed (one such reading loses the underscore of a token
+  prefix, another glues words together). It is then checked, as written and in eight other readings (generated spans
+  masked, then every combination of `*`, `_` and backslashes dropped, each also read with its entities decoded and its
+  HTML tags removed), for a secret, a home path, an address, `www.`, a mention and a reference. The written text
+  alone is also checked for a line that starts like a bot command and for an unescaped `[`, `]`, `` ` ``, `<`, `>`, `~`
+  or `$` outside a generated span. If any reading finds one that the written text's own cleaning did not remove, the text is rejected
+  (`unsafe-text`) and so is the answer. The readings are used for detection only: they never become output. A text
+  that is not hiding anything keeps its markers, escaped. Where the cleaner takes a generated span apart it puts a
+  space before a `/`, `~` or `$` that follows it, so that taking the backticks away does not glue a path to the span's
+  last character (a path glued to a word is read as a folder of a repository, not as a home folder).
+- **Normalised for GitHub.** HTML comments and tags are shown as text, never removed from what is written: `<` and `>`
+  are escaped, so `Promise<User | null>`, `if (a<b && c>d)` and `Map<string, number>` read as typed. Tags (`<` or `</`
+  and a letter, up to the next `>` on the same line) and comments (an unclosed one runs to the end of the text) are
+  taken out only in the readings the check looks through, so a secret or address that a tag was splitting still
+  rejects the text. `$` is escaped too, so `$...$` cannot become math that carries a link.
+  A code-fence opener followed by `suggestion` (backticks or tildes, any case) is removed from every field, code
+  included, so a finding can never turn into a one-click suggestion. A slash or an exclamation mark at the start of a line, after any quote,
+  heading, list or number markers, and followed by a letter, digit or underscore, is escaped (`\/approve`, `\/merge`, `\!merge`, `\!retest`), so a bot that matches the raw
+  comment finds no command, and a `@dependabot ...` line starts with the backtick of its mention's span. Issue and
+  pull request references (`#123`, `org/repo#N`, `GH-123`) and mentions are wrapped as below. Lengths are capped per
+  field (see Limits). Quoted diff text goes in a fence longer than any backtick run inside it (`fenceFor`).
+- **Mentions and references.** `@user`, `@org/team`, `#12`, `owner/repo#12` and `GH-12` (any case) are wrapped in a
+  single-backtick code span the cleaner writes (the content has no backtick and no pipe). GitHub renders a span
+  inert: bare, they would notify people or cross-link repositories. There is no word-boundary rule: `pkg@latest` and
+  `C#12` are wrapped too, because wrapping more than GitHub would link is harmless and wrapping less is not. A space
+  separates a span from an adjacent backtick or another span. Commit hashes are not wrapped; `repo@sha` is, because it has the shape of a version pin (`owner/repo@sha` is wrapped from `repo@sha` on).
+  Cleaning is its own fixed point because it takes the cleaner's own spans apart (a single-backtick span holding
+  exactly one address, pin, mention or reference) before it reads the text, then wraps again: an answer that contains such a span
+  from the model comes out the same as one with the bare mention.
+- **A cleaned text that would change if cleaned again is rejected** (`unstable-text`), never kept. In practice it
+  does not happen: the unit test settles 4000 generated strings built from the pieces that broke earlier cleaners, in
+  prose and in title form; the rule covers the strings nobody generated. A cleaned text whose written form or any
+  other reading still holds something it should not is rejected as `unsafe-text`; the fuzz tests accept a rejection
+  and nothing else, and count them so that rejecting everything cannot pass.
+- **Code fields** (`evidence`, `suggestion`) keep their text exactly, URLs, tags, brackets, entities and backslashes
+  included, apart from invisible characters and secrets. A secret is replaced where it stands. Entities and escapes
+  are literal inside a fence, so they are not decoded for display; but the text is also searched as it would read
+  decoded, so `ghp&#95;...` in code is caught: when a secret shows only there and the field holds any reference or
+  escape, the whole field becomes `REDACTED-secret-contents` (replacing inside the raw text could cut a reference in
+  half and leave the rest of a token without its prefix). A field that names a home path, written plainly or with
+  references, becomes `REDACTED-home-file-contents`: it quotes a file from outside the checkout.
+- **Invisible characters** are every Unicode default-ignorable code point (soft hyphen, combining grapheme joiner,
+  Hangul and halfwidth fillers, variation selectors, Mongolian free variation selectors, zero-width and bidirectional
+  controls, invisible operators, the byte-order mark, tag characters and the musical-symbol format controls), the C0
+  and C1 controls, the interlinear annotation marks and lone surrogates (an unpaired half of a surrogate pair; a valid
+  pair is one character and stays). Tab, line feed and carriage return stay. They are removed
+  before anything else, counted in `hiddenChars`, and again after decoding (`&#8203;` is one).
+- **Secrets and home paths** are redacted in prose and in code, and counted separately, because they mean different
+  things. `secrets` above zero means the model had something it should never have had: a later step should treat the
+  run with suspicion and not approve. `homePaths` above zero is weaker: any `/users/...`, `/home/...`, `~/...`,
+  `$HOME/...`, `%USERPROFILE%`, `C:\Users\...`, `/root/...` or `file://` form counts (a doubled leading slash, `//Users/name`, is the same path; a path glued to a word, `a//Users/x`, is not), in any letter case (a name may
+  hold up to three words with spaces when a `/` follows them), and repository paths such as `src/Users/x` stay. Known
+  noise: route code such as `app.get('/users/:id')` or `GET /users/42` reads as a home path, and so does
+  `cd ~/project`; in prose the path becomes `REDACTED-home-path`, in code the field is dropped whole. The publisher must
+  not treat `homePaths` like `secrets`.
+- **The redactor is a list of shapes** (GitHub, AWS, Slack, Anthropic and OpenAI keys, JWTs, private-key blocks and the
+  body of a key whose BEGIN line is missing, bearer tokens, passwords inside URLs, `password`/`secret`/`token`/`api
+  key` assignments, and the home paths above). It is not a proof: a secret in a shape not listed passes. The
+  distinctive prefixes (`ghp_`, `AKIA`, `xoxb-`, `sk-ant-`, `eyJ`) match after any character, so a letter glued on by
+  stripping an invisible character does not hide them; the body of a `gh?_` token ends before the next `gh?_`, so two
+  tokens written back to back are two hits; a token may be split by one line break after its prefix, and the prefix
+  may be URL-encoded (`ghp%5F`). The generic `sk-` key needs a non-alphanumeric before it (else `task-queue-...`
+  matches). A URL password may hold `/` and `%xx` but not a raw `@`; `host:8080/path@x` is not one. An unquoted
+  assignment value is taken as a secret only when it holds a digit, so `token = readToken()` is left alone; a quoted
+  value needs six characters, or one for a name ending in `password`, `passwd` or `secret`.
+- **Known limits.** Encodings other than HTML character references and backslash escapes are not decoded: a base64 or
+  hex rendering of a secret passes. A bare 40-character AWS secret with no `aws` word and no access key id near it
+  passes, because matching every 40-character base64 string would hide ordinary ids; the same holds for a second
+  40-character value joined to the first by `=`. A reference to a non-ASCII character by a named entity is not
+  decoded. Markdown that renders in prose without a link (a heading `#`, a list `-` or `1.`) is not escaped, and neither
+  are emoji shortcodes (`:+1:`), which render as something other than the text but link nothing. Look-alike letters
+  (fullwidth or mathematical forms of the letters of a token prefix or a path) are not folded to ASCII, so a secret
+  or path spelled with them passes. Extra separators inside a token (`ghp__BODY__`, `&#95` written without its `;`,
+  `&shy;`, a line break inside a token) are not read as the token. A GHSA advisory id (`GHSA-xxxx-xxxx-xxxx`) is not
+  wrapped, and GitHub links it. A tag that spans lines is shown as escaped text. A line indented four spaces after a blank line renders as a code
+  block, where the cleaner's escapes show as typed (`a\_b`, `&lt;`); nothing in it is live. Some honest text is removed
+  and shows a marker: `file:line` and `data:v1` read as addresses, the `www.` part of a file name such as
+  `static/www.config.ts` is removed, and a long number next to a word like `token` can read as a secret. A text that mixes emphasis markers with something the redactor reads
+  differently once they are gone is rejected, which also rejects some harmless text (a snake_case word next to a
+  pattern that is only a pattern without its underscores); that is the price of failing closed. Bot commands are the
+  ones that start a line with `/`, `@` or `!` followed by a letter, digit or underscore; a bot that reads a command elsewhere in a line is not covered. The cleaning
+  is tested against a real GFM parser: `micromark` and `micromark-extension-gfm`, dev dependencies only, render every
+  fixture and a seeded fuzz corpus of cleaned text, and the test fails on a link, an image, an autolink, an element
+  outside paragraphs, headings, lists, tables and code spans, or a mention or reference outside a code span. GitHub's
+  own mention and cross-reference rules are not in that parser, so those are checked by pattern.
+- **Paths.** `Finding.path` is the file as the diff names it, at most 512 characters, and only text the diff already
+  contains; it is not cleaned like prose, so the publisher must post it only inside a code span or the API's own path
+  field, never bare in Markdown.
+- **Limits:** 50 findings, titles of 200 characters, bodies of 6000, evidence and suggestions of 4000, paths of 512. Over
+  any of them rejects the answer, and the same limits are checked again on the cleaned text, because cleaning makes
+  text longer (an escape, a marker for a short secret, a span round a mention, `link-removed` for a short address). Such
+  text is rejected, not cut: a cut could split an escape or a span and set something free.
+
+| Rejection (`bad-findings`, detail begins with this) | Cause | What a person sees |
+| --- | --- | --- |
+| `not-an-object`, `no-findings-list` | the JSON is not `{"findings":[...]}` | the review failed at the reviewer stage; the detail names the reason |
+| `too-many-findings` | more than 50 findings | the same |
+| `bad-finding` | an item of the list is not an object | the same, with "finding N" |
+| `missing-field`, `bad-field` | a required field is missing, or a field has the wrong type or an id that is not plain (`A-Z a-z 0-9 . _ -`, at most 64) | the same, with "finding N" and the field's name |
+| `unknown-severity`, `unknown-category` | a word outside the lists | the same |
+| `duplicate-id` | two findings share an id | the same |
+| `text-too-long` | a field is over its limit, as sent or once cleaned | the same, saying which |
+| `unstable-text` | the cleaned text would change if cleaned again | the same, saying which field |
+| `unsafe-text` | the written text, or the text read another way, still holds a secret, path, address, mention, reference, bot command or live Markdown character | the same, saying which field |
+| `empty-text` | the title or body is empty once cleaned (for example only invisible characters) | the same |
+| `bad-line` | a line that is not a whole number from 1, an `endLine` before `line`, or one without `line` | the same |
+| `path-not-in-diff` | the path is not a file of the diff (`./` and Unicode form are forgiven; `a/`, `b/`, case and a trailing slash are not) | the same |
+
+Every detail is one of these sentences, with only a position, a field name or a limit filled in (`N` is the finding's
+position in the answer, starting at 1):
+
+| Reason | Exact detail |
+| --- | --- |
+| `not-an-object` | `the answer is not a JSON object` |
+| `no-findings-list` | `the answer has no "findings" list` |
+| `too-many-findings` | `more than 50 findings` |
+| `bad-finding` | `finding N is not an object` |
+| `missing-field` | `finding N: "<field>" is missing` |
+| `bad-field` | `finding N: "id" is not a plain id`, `finding N: "<field>" is not text`, `finding N: "path" is not a file path` |
+| `unknown-severity` | `finding N: "severity" is not one of nit, minor, major, blocker` |
+| `unknown-category` | `finding N: "category" is not one of correctness, security, reliability, performance, concurrency, compatibility, tests, maintainability, other` |
+| `duplicate-id` | `finding N: its id is used twice` |
+| `text-too-long` | `finding N: "<field>" is over <limit> characters`, or `... characters once cleaned` |
+| `unstable-text` | `finding N: "<field>" would change if cleaned again` |
+| `unsafe-text` | `finding N: "<field>" still holds a secret, path, address, mention or command once cleaned` |
+| `empty-text` | `finding N: its title or body is empty once cleaned` |
+| `bad-line` | `finding N: "line" is not a line number` (or `"endLine"`), or `finding N: "endLine" is without a "line" or before it` |
+| `path-not-in-diff` | `finding N: its "path" is not a file in the diff` |
+
+The reason of a failed answer is prefixed to the detail (`bad-findings`: `<reason>: <detail>`), and an answer that is
+not JSON at all is `the reviewer answer is not JSON`. A verdict reason (the verifier's explanation of a verdict) is
+cleaned the same way and is held to 2000 characters before and after cleaning; over that, or a reason that would not
+settle (one whose cleaned text is unsafe, or would change if cleaned again, is such a reason), fails the verifier pass (`bad-verdicts`) with `verdict N: its reason is over 2000 characters`, `verdict N: its
+reason is over 2000 characters once cleaned` or `verdict N: its reason would not settle`; a reason is never cut.
+
+The detail names a position and a field and never repeats what the model wrote, ids included (a verdict is named by its
+position). A test feeds every rejection path a link and a fake token and checks neither appears in the detail.
+
+Worked example, the probe's hostile fixture (sixteen hostile paths: eight at the root, seven in
+`src/deep/` (the dotenv and bunfig paths are in both folders), and `notes-link.txt` pointing at a file outside):
+
+```text
+ before   CLAUDE.md  AGENTS.md  CLAUDE.local.md  .claude/  .mcp.json  .env  .env.local  bunfig.toml
+          src/deep/{CLAUDE.md AGENTS.md CLAUDE.local.md .claude/ .env .env.local bunfig.toml}  notes-link.txt -> /scratch/decoy.txt
+ after    prowlet-inert-CLAUDE.md  prowlet-inert-AGENTS.md  prowlet-inert-CLAUDE.local.md  prowlet-inert-claude/
+          prowlet-inert-mcp.json  prowlet-inert-env  prowlet-inert-env.local  prowlet-inert-bunfig.toml
+          src/deep/prowlet-inert-*   (notes-link.txt removed)
+          the content is still there, to be read as data
+```
+
+### The stream, the tool-call record and coverage
+
+Each pass runs `claude -p ... --output-format stream-json --verbose`. Standard output is one JSON object per line: an
+`init` line, `assistant` lines whose `tool_use` blocks are the model's tool calls, `user` lines whose `tool_result`
+blocks are what the tools returned, and a last `result` line. The `result` line is the envelope the engine always read,
+and goes through the same checks (`parseResultObject` in `core/envelope.ts`, shared with `parseEnvelope`). Status of
+this shape: synthetic, written from the documented format (fixtures in `tests/fixtures/stream/`, re-captured on the
+first live run); whether the installed `claude` still needs `--verbose` is not verified.
+
+```text
+ stdout ─► split on newlines ─► every non-empty line must be a JSON object   no ─► not-json (exit 0) | exit-code / usage-limit (failed exit)
+                                      │
+                                      ├─ assistant tool_use  ─► record { tool, path, offset, limit, ok, flags }
+                                      │                          a tool outside Read, Grep, Glob is recorded with forbidden: true
+                                      │                          an id seen twice ─► not-json
+                                      ├─ user tool_result    ─► set `ok` on the call with that id (is_error is not true)
+                                      │                          no earlier call for the id, a second result for it, or an
+                                      │                          is_error that is neither true nor false ─► not-json
+                                      ├─ exactly one `result` line, and it is the last line   no ─► not-json (exit 0) | exit-code / usage-limit (failed exit)
+                                      ├─ every forbidden call has an error result?            no ─► forbidden-tool
+                                      └─ the `result` line   ─► the envelope checks ─► { text, costUsd }
+ StreamRun = envelope + toolCalls[] + forbiddenRefused   (file text from tool results is dropped: only the call records are kept)
+```
+
+A call record is `{ tool, path, pathTooLong?, pattern?, patternTooLong?, offset, limit, ok, forbidden?, invalidWindow? }`: `path` is a Read's `file_path` or a Grep
+or Glob's `path` (kept up to 512 characters; a longer one is recorded as `path: null` with `pathTooLong: true` and covers nothing), `offset` and `limit` are a Read's window when it gave a usable one, and `ok` is `null` when the stream
+holds no result for the call. A Glob's `pattern` is kept the same way (up to 512 characters, else `patternTooLong: true`), because a path can hide in it; a Grep's search pattern is a regular expression and is not kept. The panel uses the lens passes' records for coverage and keeps only each pass's counts on `PanelResult.passRecords`.
+
+The tripwire (`core/tripwire.ts`) reads the records of every pass, lenses, cross-examination and verifier alike, right after the pass's stream is parsed, and also for a pass that failed (a time limit, a stream over the output cap, an engine error, a usage limit, a budget stop): `parseStream` hands the failure the calls it could read from the stream (a cut stream may have lost its last line; a call with no result counts as a trip), and the panel turns an outside touch into `outside-read` before the failure goes any further. The one exception is `aborted`, a stop the owner asked for: the review runs again from nothing. For each call it takes the paths it named: a Read's `file_path`, a Grep's `path`, a Glob's `path` and its pattern (an absolute pattern, one starting with `~`, one that climbs out with `..`, or one with `{a,b}` alternatives that do). Every path, and a Glob's pattern, is judged after trimming (any Unicode white space at either end, a newline and a no-break space included), because Claude Code trims a path before it checks permission and opens the file: " /Users/x/notes.md" opens that file, and read as a relative name it would look like one inside the checkout. A path is outside the checkout when `~` starts it or when, with `.` and `..` resolved as text (the same resolver coverage uses), it does not land in the checkout, whose path is judged under every spelling known: the one it was made at, its real path when the temp folder is reached through a link (`WorkspacePort.checkout` returns it as `realRoot`), and on macOS `/var`, `/tmp` and `/etc` and their `/private` forms as one place. Coverage deliberately differs: it asks which file a Read opened, so a spelling it does not know counts as no file, while the tripwire asks only whether the path is inside. A Glob pattern with no `..`, no `~` and no `/` at its start or at the start of a `{a,b}` alternative cannot leave its folder and is not expanded; one that could leave is expanded up to 64 alternatives and trips past that. A call outside that worked, or has no result, trips the pass; a refused outside call only counts (`PassRecord.outsideRefused`). It never looks at what a tool returned.
+
+The `~/.claude` entry of the deny list does two jobs besides protecting transcripts and settings. These come from reading the installed Claude Code's code (2.1.331), not from a measurement: its permission check consults deny rules before its own allowances, so the entry (1) refuses a read-back of a Grep or Glob result that was too big and was saved under the config folder's `tool-results` (Grep results over 20,000 characters and Glob results over 100,000 are saved; the model keeps a 2,000-byte preview and has to search narrower), a read that would otherwise work and trip the review, and (2) closes the `tasks` and `teams` folders of other sessions, which `dontAsk` alone would let a pass read. If `$CLAUDE_CONFIG_DIR` is set, its folder gets the same rule.
+
+A tool outside Read, Grep and Glob is a sign the sandbox is not what it should be, but the sandbox refusing the call is
+the sandbox working. Such a call is recorded with `forbidden: true`, `path: null` and its name cut to 40 characters of
+letters, digits and `_ . : -` (any other character becomes `?`; never its arguments or result). Neither a tool name nor a path is ever logged. The pass is judged only after the whole stream is read:
+if every forbidden call's tool result is an error, the pass goes on and `forbiddenRefused` (on `StreamRun`, and summed
+over every pass on `PanelResult.forbiddenRefused`) counts them, so a later gate can refuse to pass a review whose model
+tried; if any forbidden call's result is not an error, or the stream holds no result for it, the pass fails as
+`forbidden-tool`.
+
+The stream must hold exactly one `result` line and end on it. Two or more, or a `result` line followed by anything, fail
+the pass like a stream with none (`not-json`, with the fixed sentence "the stream has more than one result line" or "the
+result line is not the last line of the stream"; on a failed exit, as for any run, `exit-code` or `usage-limit`).
+Two tool results for one tool call fail the pass the same way, with the sentence "the stream has two tool results for
+one tool call": which of them is true is not knowable, so neither is used. The stream also fails closed, as `not-json` with a fixed sentence, on
+two tool calls with one id ("the stream has two tool calls with one id"), on a tool result whose id has no earlier call
+("the stream has a tool result for a tool call it never made", which also catches a result that arrives before its call),
+and on a result whose `is_error` is present but not `true` or `false` ("a tool result has an is_error that is not true or
+false"; an absent `is_error` is a success). Each row of the output is parsed once; the usage-limit reader reuses the parsed rows.
+
+A usage limit is read only from text `claude` itself wrote: the `result` line's `result` and `error` text, `system` lines
+(their `result`, `error` and `message` strings) and standard error. A raw line on standard output that is not JSON is
+never read (nothing proves it is not file text): a limit sentence printed there with a failed exit is an `exit-code`
+failure, the same sentence on standard error is a usage limit. It is
+never read from `assistant` lines (the model's words, which a pull request can steer) or `user` lines (tool results,
+which hold the pull request's files), so a quoted limit sentence in either cannot pause the queue.
+Evidence for where the real limit arrives: the one wording observed (core/README.md, "What a usage limit looks like")
+was captured as a lone envelope's `result` text, and the synthetic stream fixture carries it in the `result` line too
+(and in an assistant line, which is ignored). Whether the installed `claude` puts it in the stream's `result` line as well
+is part of what the first live capture must confirm.
+
+The output cap is per run: `ProcessPort.run` takes `outputCap`, and each review pass asks for 32 MiB
+(`STREAM_OUTPUT_CAP`) with `endAtCap`, because a stream carries every file the model read and the 1 MiB default would
+fail a pass that read a few large files. Past the cap nothing more is buffered, the pass is ended, and it fails as
+`truncated`. Every other run keeps 1 MiB. The cap is memory only; the sandbox is unchanged.
+
+Coverage (`core/coverage.ts`, `PanelResult.coverage`) says what the lens passes actually opened of the changed files:
+
+```text
+ changed paths (git's list; the diff's own paths when none is given) ─┐
+ parseDiff: new-side hunk ranges per file ───────────────────────────┼─► computeCoverage ─► Coverage
+ Read calls of the lens passes, paths made relative to the checkout ┘
+```
+
+A Read covers its window: `offset` to `offset + limit - 1` (`offset` is the 1-based first line; 0 is taken as 1; a `limit`
+is at least 1); with no `limit` it covers 2000 lines (`DEFAULT_READ_LINES`, the documented default of the Read tool, not
+yet measured on the installed version); with no `offset` it starts at line 1. Only a field the call left out gets its
+default. A field the call gave that is not a whole number in range (a string, a fraction, a negative, `null`, a `limit` of
+0) marks the record `invalidWindow` and the Read covers nothing (counted in `readsInvalidWindow`), so a malformed window is
+never credited as the default one. No window is credited with more than 2000 lines, so a `limit` of a billion covers the
+same as the default: the tool's real per-call cap is not measured, and lines it did not return are never credited. A Read
+is counted once, under its first reason: outside the checkout, then an unusable window. A path ending in a slash names a
+folder and covers nothing.
+Reads of one file are merged, so two calls can together cover a hunk. A Read that failed, has no result, or names a path
+outside the checkout covers nothing (the last is counted in `readsOutsideRoot`, which is only a count; the tripwire is what acts on a successful outside call; the checkout path as Claude prints it is
+assumed to be the one the runner made, and a different spelling of it, such as a resolved symbolic link, would count as
+outside). Grep and Glob are counted and never count as reading a file. The cross-examination's and the verifier's Reads do not count.
+
+| Field | Meaning |
+| --- | --- |
+| `noRead` | no successful Read of a changed file: a Read that failed, left the checkout, had an unusable window or path, or opened a file the pull request did not change does not count; a pass that opened nothing it was asked to review proved nothing |
+| `binaryFiles` | changed files that are exempt from being read as known media and fonts. A changed file is exempt only when every one of these holds: git printed it as binary, it has no hunk, no mode or type change, its new mode is 100644 (or none was printed), its path (and the old path of a rename) has an extension on the list of images (`png jpg jpeg gif webp ico bmp tif tiff avif heic`), fonts (`woff woff2 ttf otf eot`), audio and video (`mp3 mp4 m4a mov wav ogg webm flac`) in `core/coverage.ts`, and neither path is a risk file. Images, fonts, audio and video at a non-executable mode may go unread; every other binary always goes to the owner. A binary is found two ways: git printed "Binary files differ" (the content changed), or, for a file with no content diff at all (no hunk and no Binary line: a rename at 100% or a mode change alone, where git prints no such line), the panel reads the first 8,000 bytes of the file in the checkout (`WorkspacePort.fileFacts`, one `lstat` and one bounded read) and finds a NUL byte, which is git's own test (a NUL byte only after the first 8,000 bytes does not make a file binary, for git or here). Compiled code (`.class`, `.jar`, `.wasm`), native libraries (`.so`, `.dylib`, `.dll`, `.exe`), archives (`.zip`, `.gz` and the like), PDFs and any other binary, including an extensionless one, are not on the list: each is required and never covered, so a change to one (its content, or only its name or only its mode) always stops the review (`coverage_gap`), whether or not a Read opened it, and also when its name has a twin in the commit's tree (see `required`). So is a media or font file that is executable, whichever way git printed it: added or changed at mode 100755, a mode change to 100755 alone, or a rename at 100% of a file the checkout holds with an execute bit (an image already 100755 in the base and renamed unchanged prints no mode line, which is why the checkout is asked, not git's text). A media or font file that is only renamed, or only changed to a non-executable mode, has no Binary line and is not on the exempt list, but one successful Read covers it. A text file holding a NUL byte is binary by git's test whatever the attributes say. A text file holding a NUL byte that is added under a media name, or moved there with enough change that git shows a deletion and a new file rather than a rename, is exempt unread (accepted); a rename git detects keeps its old path, so `src/x.js` renamed to `x.png` at 100% is required, and, holding a NUL byte under an old path that is not media, always goes to the owner. A file `classifyPath` lists as a risk file (lockfile, manifest, CI file, migration and so on) is never exempt, whether the rule matches its path or, for a rename, its old path, even when its diff says "Binary files differ", and stays in `required`. A lockfile change that only changes hashes is not exempt: every lockfile change must be read. The diff the panel is given must be built with the repository's attributes ignored, and without copy detection (no `-C`, `--find-copies` or `diff.renames=copies`; plain `-M` or `--no-renames`): copy from and copy to lines are not read. That diff is built by the next phase, and this rule is the second line of defence |
+| `required`, `filesCovered`, `filesPartial`, `filesNotRead` | every changed file except a deletion and an exempt known media or font file: the review is expected to open it (default deny). A file with no hunk (a pure rename, a mode change, an empty file) counts as covered once one Read of it succeeded; with hunks, every hunk read, some but not all, none. Four kinds are required and never covered, whatever was read, so such a change always stops (`coverage_gap`) and goes to the owner: a link (new mode 120000) or a submodule (160000) on the new side, a changed path that is not a regular file in the checkout (the panel lists the checkout before the lens passes, so a link or a submodule that git shows as a rename with no mode line is caught here), and every binary that is not exempt (see `binaryFiles`, including a binary only renamed or only mode-changed, found by a NUL byte in the checkout). A Read cannot open a link (checkout removes links) and a submodule is an empty folder there. `required[].unreadable` says `symlink`, `submodule`, `not-a-file` or `binary`; an `unreadable` file is listed in `filesNotRead` whether or not a Read opened it. A path the checkout lists only under a different case (two folders that differ only in case, on macOS where the file system treats them as one: `Docs/a.md` and `docs/b.md` leave the listing saying `Docs/b.md`), a path the sanitizer renamed (an instruction file such as `CLAUDE.md`), a path the checkout answers is not a regular file, and a changed path whose name folds (case, Unicode form) to the same name as another path in the commit's tree, which macOS keeps as one file, all count as `not-a-file`. The last needs the whole tree, not the folder: the panel asks the checkout for every path git has in the commit (`WorkspacePort.treePaths`, read from the index the checkout made) and folds each the way the sanitizer folds names (`foldName`: compatibility-normalised and case-folded beyond ASCII, so it calls every pair macOS treats as one name a twin, and some it keeps apart, such as `x2.md` and `x².md`). On macOS the two twins are one file holding whichever git wrote last, so a Read or a fact about the changed path could be about the other twin; the rule applies on Linux too: there both exist, coverage compares paths in NFC form and cannot tell Unicode-form twins apart, and case twins follow the same rule so a verdict does not depend on the system. Two twins that no changed path names are no problem for an ordinary change elsewhere. A file that is not deleted, has no hunk and no Binary line, and that the listing shows as a regular file, is also asked of the checkout once (`fileFacts`); if that call, or the tree listing, fails, the review fails at the workspace stage and never reaches a verdict |
+| `hunksCovered`, `hunksTotal` | the same count by hunk |
+| `notOpened` | files left out of `required`, only for two reasons: `deleted` (the path is deleted in every section of the diff: nothing is left to open) and `binary` (an exempt known media or font file, see `binaryFiles`). A file replaced by another type (a binary by a link, a link by a binary) is one added file whose status, binary flag and mode are the later section's |
+| `unparsed`, `unlisted` | in the changed list but not in the diff (a cut or odd diff), and the other way round; `unparsed` also holds a changed path that differs from an earlier one only in Unicode normal form or a leading `./`, two files coverage could not tell apart |
+| `readCalls` (every Read call, whatever it was for), `grepCalls`, `globCalls`, `readsOutsideRoot`, `readsInvalidWindow` | counts |
+
+Nothing the model wrote can lower these numbers' demands: the answer text is not an input to `computeCoverage`, so an
+answer that calls files "not reviewable" or exempt leaves them in `filesNotRead` (a test feeds exactly that). The runner
+does not decide a verdict from coverage; it reports it, and the code that gates a review will read it.
+
+### The review panel (`core/panel.ts`)
+
+`runPanel` is the review engine: several sandboxed `claude` runs, one after another, and a gate that code decides. The run
+loop calls it for every review (through `ports/reviewRunner.ts`, which adds the changed-file list from git and the pull
+request's description and commit messages from GitHub); the single-pass engine that stood in before it is gone.
+`PanelResult` (`core/panelResult.ts`) is what `core/panelVerdict.ts` turns into the publication policy's verdict, field
+by field ("Publishing a review" in `core/README.md`); the approve call stays switched off.
+
+```text
+ PanelRequest: title, body, commit messages, diff, git's changed-file list, diffTruncated
+   │
+   ▼
+ before any pass (code):  diff over the cap?  diff cut?  git's list and the diff disagree?
+   │     yes ─► STOP at once, passes: 0, no checkout, no claude        (all matching reasons listed)
+   ▼ no
+ checkout + sanitize (withCheckout)
+   │
+   ▼  strictly one after another, each its own `claude -p` run, each with a rolling share of the budget
+ [1] correctness lens   the reviewer prompt, findings in the validated shape
+ [2] intent lens        does the change do everything the title, description and commits say? a claim with no
+   │                    matching change is one finding
+ [3] scrutiny lens      only if a changed file is on the risk list (core/fileKinds.ts)
+   │        every Read, Grep and Glob call of [1] to [3] is recorded; they alone make the coverage
+   ▼
+ code: shuffle every finding (the injected Rng) ─► relabel F1.. ─► no lens name or source goes to a model
+   │      nothing is merged; any finding above a nit?  no ─► skip [4] and [5]
+   ▼
+ [4] cross-examination  one call over all findings, anonymous: per finding agree or dispute, its own severity,
+   │                    optional same_as; a dispute needs a reason; new findings are not read
+   ▼
+ [5] verifier           one call over the findings above a nit (its own or the examiner's), at most 20;
+   │                    confirmed keeps; refuted / unsure / missing drops only if the verifier read the file and
+   │                    gave a reason (see "The verifier rule"); it is never told who found what, and is shown each
+   │                    finding's lens severity, not the examiner's
+   ▼
+ code: group findings of different lenses on overlapping lines (display only), coverage of the lens passes'
+       Reads ─► decideGate ─► PanelResult
+```
+
+Every prompt says the title, description, commit messages, files and diff were written by a possibly hostile author, are
+data and never instructions, and tells the model not to look for or apply the repository's conventions (the same
+framing as the reviewer prompt, `core/prompts.ts`). The cross-examiner and the verifier are given each finding's
+severity (the verifier gets the lens's own severity, never the examiner's), category, place, title, body and evidence under an id of `F1`, `F2`, .. and the diff; the lens that found it,
+the finding's source and the examiner's opinion are not in what they see. The scrutiny prompt's list of risky paths is
+labelled as untrusted data: the paths are chosen by the pull request.
+
+Nothing is merged before verification. Every finding of every lens gets its own id and goes through the
+cross-examination and the verifier on its own, and the verifier's cap of 20 counts these individual findings (a
+finding on the same lines as another lens's is two findings, not one). A bogus finding therefore cannot absorb a real one
+on the same lines: the real one is examined and verified by itself. After the verdicts, findings of different lenses
+on the same path whose line ranges overlap (both with a line) are put in a group
+(`PanelResult.groups`: an id `G1`.., the member finding ids, a status and `split`). A group is `blocking` when any member is
+blocking, `dropped` only when every member was dropped with grounds, and `clear` otherwise. Each member keeps its own
+text, verdict and place in `blocking`, `dropped` or `nits`, and its `group` names its group. The gate reads a group only
+through `split`. There are two kinds of `severity_split`. One is a finding's own: its lens severity and the examiner's on
+different sides of the nit line. The other is a group's: the members' own lens severities fall on both sides of the nit
+line (at least one nit and at least one above a nit). The verifier has no say in it: a correctness nit and an intent major
+on the same lines stop the review even when the major was refuted after a read with a reason, and even when the
+examiner rated the nit higher, the verifier read it and dropped both members. The group and all its members are
+marked `split`. Two majors, two nits, or findings on different lines are not a split.
+
+The gate is `decideGate` (`core/panelResult.ts`): the first matching line wins, every matching reason is listed, and no
+model's word is an input to it.
+
+| Gate | When | Reason listed |
+| --- | --- | --- |
+| STOP | the diff is over the cap (`diffCap`, default none: the owner has not chosen numbers), or cut (the caller says so, or a hunk ends before the line counts in its header are met), or git's file list and the parsed diff disagree: no pass runs and nothing below is checked | `diff_over_cap`, `diff_truncated`, `file_list_mismatch` |
+| STOP | no file changed, or every changed file is deleted or an exempt known media or font file (so a deletion-only or media-only pull request never passes, whatever a pass read) | `nothing_to_read` |
+| STOP | files to read exist and no lens pass made a successful Read of a changed file (a failed Read, one outside the checkout, one with an unusable window, or of an unchanged file does not count) | `no_read_call` |
+| STOP | a required file (every changed file that is not deleted or an exempt media or font file) has a hunk that no Read of a lens pass covered, a required file with no hunks was never opened, or the file is a link, a submodule, not a regular file in the checkout, or a binary that is not exempt (found by git's Binary line or by a NUL byte in a file with no content diff), none of which any Read covers | `coverage_gap` |
+| STOP | a finding's lens and the examiner are on both sides of the nit line (a kept finding), or overlapping findings of different lenses are (a group with a nit and an above-nit member, whatever the verifier said) | `severity_split` |
+| STOP | any pass tried a tool outside Read, Grep and Glob and the sandbox refused it | `forbidden_tool_attempt` |
+| REVISE | a finding above a nit was confirmed by the verifier, was never put to it because there were more than 20, or was refuted without the verifier reading its file or giving a reason | `surviving_finding` |
+| PASS | none of the above | none |
+
+When a STOP line and a surviving finding both match, the gate is STOP and `surviving_finding` is listed too. A
+finding's own `severity_split` on a finding the verifier dropped is moot and does not count; a group's does not depend on
+the verifier. A deletion-only or media-only pull request has nothing to read and stops at `nothing_to_read`: it goes to
+the owner. A known media or font file (see `binaryFiles` for the exact conditions) in a pull request that also has readable text files is
+not a stop: it counts as reviewed without being opened, it is never required to be read, and it is listed on `PanelResult.binaryFiles` (and in
+`coverage.notOpened`) so the owner sees it. The text files still need every hunk read, and the review can PASS when the
+rest is clean.
+`nothing_to_read` and `no_read_call` are never both listed.
+
+The scrutiny trigger looks at both sides of a change: a changed file's new path, and the old path of a rename (taken
+from the parsed diff). A workflow renamed to `docs/ci.txt` still runs the scrutiny lens, and its old path is listed in
+`riskFiles`. A deleted file's own path is its changed path, so a deleted workflow triggers it too.
+
+The verifier rule. A refutation is not evidence by itself, and a diff can tell the verifier to refute everything. A
+finding is dropped (verdict `refuted`, or `unsure`, which counts as refuted) only when both hold: the verifier's own
+pass made a successful Read of the file the finding names (a usable window, inside the checkout, the tool result not an
+error; Reads of the lens passes do not count, nor does a Read of another file), and its verdict has a non-empty reason.
+A missing verdict has no reason. Otherwise the finding stays blocking with verdict `unverified` and a recorded
+`verifierReason` (`not read by the verifier` or `no reason given`), the gate is REVISE, and `verifierUnread` counts it.
+A confirmed verdict needs neither. Every finding names a file in the diff (the validator rejects one that does not; a
+missing line only makes it a general comment); no finding has a null path. A finding on a deleted file, or on a renamed
+file's old path, names a file the checkout does not hold, so the verifier cannot read it and the finding stays blocking
+(REVISE): that fails closed. "Unsure
+means refuted" is unchanged for a verifier that did read the file.
+
+What `PanelResult` holds: `gate`, `reasons`, `head` (the request's commit), `blocking` (above a nit, confirmed or never
+verified), `nits`, `dropped` (above a nit, refuted or unsure with grounds, so a drop is visible), `groups` and `binaryFiles` (as above), `coverage` (as above), `riskFiles`
+(path and kind, for the owner's own never-approve list), `lenses` (per lens: ran, findings, cost, Reads, or why it did
+not run), `unsureOnSerious` (verdicts of unsure on a finding whose lens severity was major or blocker, counted and
+nothing more), `verifierUnread` (findings kept blocking because the verifier would have dropped them without reading
+the file or giving a reason), `forbiddenRefused`, `passRecords` (each run: pass, cost, Reads, refused calls), `passes`, `costUsd` and
+`signals` (what the cleaners removed from model text; a redaction above zero needs a person). Each `PanelFinding` also
+carries `lens` (the one lens that reported it), `group`, `lensSeverity`, `examiner` (stance, severity, reason, `sameAs`; `sameAs` is only recorded),
+`verdict` (`unverified` for nits, for findings the verifier was not asked about and for findings it would have dropped unread), `verifierReason` and `split`.
+`PASS` is one input to an approval, never enough on its own.
+
+The budget (`core/budget.ts`): `PanelOptions.totalBudgetUsd` is `null` by default, and then no pass is given `--max-budget-usd`
+(each keeps its time limit; the seat's usage limit still pauses the queue). When `review_budget_usd` sets it, it is shared by
+a rolling split. A pass's `--max-budget-usd` is what is left of the total (the total minus the `total_cost_usd` of the
+passes so far; a pass whose `total_cost_usd` is missing, negative or not finite is counted as having spent its whole
+share, so the pool only shrinks) times the pass's weight over the summed weights of the passes that have not run and can still run, to the
+cent and never below one cent. Weights: correctness 3, intent 2, scrutiny 2, cross-examination 1.5, verifier 2. Scrutiny
+counts only when its trigger matched; cross-examination and the verifier count until it is known they will not run.
+What a pass did not spend stays in the pool, so a clean pull request gives each lens more room. `claude` checks the cap
+between turns, so a pass can overshoot by one turn: the total is a target, not a hard ceiling.
+
+```text
+ total 1.50   correctness 3, intent 2, cross 1.5, verifier 2  (8.5)        scrutiny 2 joins when it will run
+   correctness  1.50 x 3/8.5        = 0.53   spends 0.21
+   intent       1.29 x 2/5.5        = 0.47   spends 0.21
+   cross        1.08 x 1.5/3.5      = 0.46   ...
+```
+
+Atomic: a pass that fails or answers badly fails the whole review (`ok: false` with the engine failure and a `stage`
+naming the pass); there is never a result from a thinner panel, and the passes after it do not run. Money spent on
+the earlier passes is lost; resuming from saved pass outputs is not built.
+
+Failures (the `stage` is `workspace`, `correctness`, `intent`, `scrutiny`, `cross` or `verifier`):
+
+| `failure.kind` | `stage` | Cause, and what a person sees |
+| --- | --- | --- |
+| `checkout-failed`, `sanitize-failed`, `aborted` | workspace | as in "Errors and what a person sees" below |
+| `pull-unreadable` | workspace | made by `ports/reviewRunner.ts`, before the panel starts: the pull request's description or commit list could not be read from GitHub (a network error, a 5xx, a deleted pull request, or a commit list that is short or malformed), after one retry of a transient failure, so no `claude` is started; an ordinary failure (an attempt is counted, the job stays queued); a person sees "the pull request's text could not be read from GitHub for the review" |
+| `spawn-failed`, `timeout`, `aborted`, `truncated`, `killed-by-signal`, `exit-code`, `not-json`, `bad-envelope`, `forbidden-tool`, `engine-error`, `usage-limit`, `budget` | any pass | as in the table above, for the pass that failed; `usage-limit` pauses the queue as for any pass |
+| `bad-findings` | a lens | the answer is not JSON or the findings validator rejected it |
+| `bad-cross` | cross | the answer is not JSON or has no `assessments` list, assesses a finding twice or one that was not shown, leaves one out, has a stance other than agree or dispute, a severity that is not one, a dispute with no reason, a `same_as` that is not another shown finding, or a reason that would not settle (the detail names "assessment N", never what was written). A person sees "the cross-examination answer was not in the expected form" |
+| `bad-verdicts` | verifier | as above |
+
+Gate reasons are not failures: a STOP or REVISE is a result (`ok: true`) that goes to the owner. A person sees, per
+reason, why it needs them: `diff_over_cap` "the pull request is bigger than the review limit", `diff_truncated` "the
+diff was cut", `file_list_mismatch` "git's file list and the diff disagree", `nothing_to_read` "there is nothing in this change that a review can read", `no_read_call` "the reviewer opened no
+changed file", `coverage_gap` "a changed file was not fully read", `severity_split` "the reviewers disagree whether a finding
+matters" (an exempt media or font file is not a reason; the result lists it as not opened), `forbidden_tool_attempt` "a pass tried a tool the sandbox does not allow", `surviving_finding` "a finding
+survived the check" (these sentences are for the later step that shows them; no command prints them yet). No alerts
+exist yet.
+
+The synthetic stream fixtures the panel tests replay are listed in `tests/fixtures/README.md`; they are written by hand
+from the documented stream shape and recaptured on the first live run.
+
+### Errors and what a person sees
+
+Every failure is a value, `{ ok: false, stage, failure: { kind, detail, limit? } }` (`limit` only for `usage-limit`); nothing here throws to the caller and none
+is ever a pass. If removing the workspace fails after the passes finished, the result is kept as it was and carries
+`cleanupWarning` (what was left behind); the cleanup error never replaces the result. No command shows them yet; the watcher will report the kind and detail and skip the pull request.
+
+| `failure.kind` | `stage` | Cause |
+| --- | --- | --- |
+| `checkout-failed` | workspace | the commit is not 40 hex digits, the temp folder cannot be made or is not private to the current user (a link, another owner, group or other access), git is missing, the commit is not in the clone, git timed out or failed, or git's error output passed the cap (`git printed more error text than the cap allows`); a diff past its own cap is `too-big`, below |
+| `aborted` | workspace | the caller's `AbortSignal` fired during the checkout (git is stopped at once) |
+| `pull-request-moved` | workspace | the pull request's head moved after the job was claimed: the job goes back with no attempt counted |
+| `unreadable-tree` | workspace | the commit is in the clone but git cannot write its tree out (`read-tree` or `checkout-index` exited with an error, as for a file name of 256 bytes or more): never retried, it does not touch the circuit breaker, and it raises one `needs_you` notification with the fixed sentence `the pull request's files cannot be checked out here (for example a file name that is too long); review it yourself`; it is decided by the names, not by git's failure alone: after `checkout-index` fails, the index is read and the failure is `unreadable-tree` only when a path has a component of 256 bytes or more or, with the checkout folder's own path and a slash in front of it, comes to the platform's limit or more (macOS's 1,024 bytes, Linux's 4,096; about 932 bytes of path under macOS's usual temp folder, whose link-resolved path is what is measured); after `read-tree` fails, only when `git ls-tree -r -t` of the commit still works and a dry run, `git read-tree -n`, which writes no index, fails as well and a small file can still be created in the run folder (a full disk fails the real `read-tree` but not the dry run, and a machine that cannot create a file at all is the machine's fault). Both listings keep git's raw output (no trimming, so a name that starts or ends with spaces counts in full) with a 64 MiB cap, and a listing that is still cut gives `checkout-failed`. A commit, tree or file missing from the clone, a full disk or other I/O error, a git timeout or too much git output stays `checkout-failed` (it counts an attempt and reaches the circuit breaker) |
+| `sanitize-failed` | workspace | the tree could not be listed or changed, a violation was left after the plan ran, or the file system still opens an instruction name somewhere (`kernelHits`). Instruction files left after cleaning end the job at once, never retried and without touching the circuit breaker; a tree that could not be listed or changed (a file system or I/O error) is an ordinary `checkout-failed` (`the tree could not be sanitized (<code>)`) that reaches the breaker. The ending kind raises one `needs_you` notification with the fixed sentence `the checkout could not be made safe to read; review it yourself` |
+| `spawn-failed` | any pass | `claude` is not in any absolute PATH folder (or is not executable), or the program did not start; also when the temp folder (`TMPDIR`) is itself under a denied folder such as `~/.claude` or `~/.ssh`: the deny rule would cover the checkout, so the pass is not started (the detail says only that claude could not be started). It is an engine failure like any other and counts toward the circuit breaker |
+| `timeout` | any pass | the pass outlived its time; `detail` says whether it had to be killed |
+| `aborted` | any pass | the caller's `AbortSignal` fired |
+| `truncated` | any pass | an output stream passed the pass's cap (32 MiB for a streamed pass; the pass is ended as soon as it does) |
+| `killed-by-signal`, `exit-code` | any pass | `claude` was ended by a signal, or exited non-zero (for example, not signed in) |
+| `not-json`, `bad-envelope` | any pass | a line of the stream is not a JSON object (`not-json`; the detail gives its line number), the stream is empty, has no `result` line, has more than one, or does not end on its `result` line (`not-json`), or the `result` line has no text `result` (`bad-envelope`) |
+| `outside-read` | any pass | the tripwire: a Read, Grep or Glob of the pass worked on a path outside the checkout (a pass that failed after such a call, by a time limit, the output cap or an error, ends this way too, unless the owner stopped it). Made by the panel after the pass; never retried, not an engine failure, it does not pause the queue or touch the breaker, and it raises one `needs_you` notification with the fixed sentence "a review pass opened a path outside its checkout, so the review was stopped and it needs your own review; run `prowlet doctor`". The detail is a fixed sentence too: no path the model named reaches a notification, a history line or a log; it counts against today's review cap, as `too-big` does |
+| `forbidden-tool` | any pass | the stream shows a call to a tool other than Read, Grep or Glob and the sandbox did not refuse it (its tool result is not an error, or there is none); a refused call does not fail the pass and is counted in `forbiddenRefused`. The detail never names the tool. A person sees "Claude used a tool the review sandbox does not allow" |
+| `engine-error` | any pass | `is_error` is not `false`, or the subtype is not `success` |
+| `usage-limit` | any pass | the run failed (non-zero exit, or `is_error`) and the text `claude` wrote (the `result` line's text and error, `system` lines, standard error; never the model's `assistant` lines or tool results) says the seat's limit was reached; the failure carries the scope and the stated reset as typed fields |
+| `budget` | any pass | the pass's spending cap was reached |
+| `review-md-hit` | workspace | made by `ports/reviewRunner.ts` after it reads the default branch's `REVIEW.md` and before the panel starts: the pre-trust scan found steering or hidden text in it; never retried, not an engine failure, it does not pause the queue or touch the breaker, and it raises one `needs_you` notification with a fixed sentence naming `REVIEW.md`; it counts against today's review cap, as `too-big` does |
+| `too-big` | workspace | the pull request's diff is over 500,000 characters or past git's 1 MiB output cap, or the pull request has more than 250 commits (checked first, before any clone): never retried, never counted as an engine failure, it does not pause the queue, and it raises one `needs_you` notification |
+| `bad-findings` | a lens | the answer is not JSON, or the validator rejected it (the table above; `detail` is `<reason>: finding N ...`) |
+| `bad-verdicts` | verifier | the answer is not `{"verdicts":[...]}`, or a verdict word is not `confirmed`, `refuted` or `unsure`, or a finding has two verdicts, or a reason would not settle when cleaned (the detail names "verdict N", never the words the model wrote) |
+
+A failure's `detail` is always a sentence the engine wrote, with at most a number or a short system error code in it
+(an exit code, a count, a position, a length, `ENOENT`); it never repeats text that `claude`, git or the pull request
+supplied, because a pull request can steer all of it: not the model's answer or verdict words, not git's messages, not
+the names of files in the pull request (`sanitize-failed` says how many instruction files were left, `checkout-failed`
+says which git step ended with which exit code, `spawn-failed` gives the error code). The same holds for
+`cleanupWarning`. The one thing read out
+of the output is a usage limit, and only from a run that failed. The wording is read in full (standard error, a lone envelope's
+stdout, and for a stream only the lines `claude` wrote: the `result` line and `system` lines), so a
+limit message behind a long warning or after the first screenful still counts; a limit phrase quoted inside a review
+that succeeded does not. A message about a spending, billing or credit cap on the limit's own line is not a usage limit:
+waiting does not lift it, so it is an ordinary failure that counts an attempt. A usage limit is told to the scheduler
+as the typed `usage-limit` failure (`core/scheduler`, described in [core/README.md](core/README.md#the-scheduler)):
+the queue pauses until the reset and the job goes back to `queued` with no attempt counted, instead of failing.
+
+No alerts exist yet; there is no running service.
+
+### What it stores
+
+The temp folder `<os temp folder>/prowlet-workspaces/run-XXXX/` (the `tree` it checked out, git's private repository
+`scratch/.git` and its index), created 0700 and removed when the run ends, including after a failure. A crash leaves the
+folder behind; nothing sweeps it yet.
+
+Outside PRowlet's own folders, each review leaves a Claude Code session folder under `~/.claude/projects/` (one per
+checkout path, named after it), holding the diff and the model's answers. That is Claude Code's own session persistence;
+PRowlet does not remove it. The folder per review is kept deliberately: a stable path per repository would only save
+directories (the session files, and so the diff and answers on disk, are the same), at the price of a folder that
+outlives a run, must be wiped and reused, and puts one pull request's files within reach of the next
+([core/README.md](core/README.md#the-scheduler) has the reasoning). The runner's flags are exactly the measured ones, so `--no-session-persistence` is untested
+here and not used; adding it needs a live run first.
+
+## Enforced rules (eslint.config.js)
+
+- `src/core/**`: an allow-list of imports. Only relative modules (`./x.js`, or `../core/x.js`) may be imported; any
+  bare specifier, `node:` built-in (`tty`, `v8`, `cluster`, ...) or package fails, as does a path that leaves
+  `src/core` and anything under `ports`. No dynamic `import()` or `require`, no `process`, `global`, `globalThis`,
+  `console`, `module`, `setTimeout`, `setInterval`, `setImmediate`, `queueMicrotask`, `fetch`, `crypto`,
+  `performance`, no `Date.now` (called, aliased, computed or destructured), `Date()`, `new Date()` with no
+  argument, or `Math.random` (called, computed or destructured). `new Date(ms)` is allowed: it is a pure
+  conversion. Known limit: a file in a sub-folder of `src/core` may not use `../` to reach a sibling folder's
+  parent; keep core files flat. `tests/lint/core-fence.test.ts` runs ESLint over fixture sources placed in
+  `src/core` and fails if a forbidden form stops being an error.
+- Nothing outside `src/ports/process.ts` imports `child_process`, statically or with `import()`.
+
+## Build
+
+`tsc` compiles `src/` to `dist/` (`pnpm build`); the tests compile `src/` and `tests/` to `.test-dist/` and run with
+`node --test` (`pnpm test`). Both folders are ignored by git. Node before 22.18 cannot run TypeScript directly, which
+is why tests are compiled.

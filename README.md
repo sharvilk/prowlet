@@ -1,0 +1,107 @@
+# PRowlet
+
+PRowlet is a background service and command line that watches GitHub for pull requests that ask for your review,
+reviews each one with your own `claude`, and leaves the review on GitHub as a private pending draft for you to edit
+and send.
+
+**This is a beta. It works on macOS only, and there is no support during the beta.** Linux has not been tested.
+
+## Table of contents
+
+- [What you need](#what-you-need)
+- [Install](#install)
+- [Set it up](#set-it-up)
+- [What it posts](#what-it-posts)
+- [What it costs](#what-it-costs)
+- [Day to day](#day-to-day)
+- [Stop and remove](#stop-and-remove)
+- [License](#license)
+
+## What you need
+
+- macOS
+- Node 22.15 or newer
+- `git`
+- `gh`, signed in with the `repo` scope
+- `claude` (Claude Code), signed in
+
+## Install
+
+```bash
+npm i -g prowlet@beta
+prowlet --version
+```
+
+Always name the `beta` tag when you install or update. To update, run the same install
+again, then `prowlet service install` once so the background service restarts on the new code.
+
+## Set it up
+
+```bash
+prowlet init
+```
+
+`init` checks that `git`, `gh` and `claude` are ready (it writes nothing if one check fails), lists the repositories
+behind your recent review requests and asks which to review, then installs the background service, which starts at
+login. To configure without installing the service, run `prowlet init --no-service`.
+
+```bash
+prowlet doctor
+```
+
+`doctor` checks the logins, the token scopes, the Node version, the service, your configuration and the Claude Code
+version, and says what to do about anything that is not right. A warning is advice; a failure makes `doctor` exit with 1.
+
+The first time PRowlet runs it records the review requests that are already waiting as a backlog and reviews none of
+them; only requests that arrive afterwards are reviewed automatically. `prowlet queue` lists the backlog, and
+`prowlet review owner/repo#123` queues one of them.
+
+## What it posts
+
+- One private pending draft review per pull request. Only you can see it until you edit it and send it.
+- A short footer on the draft: it was drafted with PRowlet and names you as the sender, which review passes ran, and which files were not opened.
+- It never approves a pull request.
+- Your own pull requests are skipped.
+
+What leaves your machine: each review sends the pull request's code to Anthropic through your own `claude`.
+Titles and summaries go to a webhook only if you set one.
+`claude` keeps each review's transcript under `~/.claude/projects/` for its `cleanupPeriodDays` setting (30 days by
+default).
+
+## What it costs
+
+Each review runs up to 5 `claude -p` passes on your own Claude seat. A pull request that gets new commits can be
+reviewed again, so a busy repository costs more. There is no spending cap by default. In `config.toml`, under
+`[schedule]`, `review_budget_usd` (a number from 0.05 to 50) caps one review and `max_reviews_per_day` caps the
+reviews in a day. `prowlet pause` stops starting reviews at any time.
+
+## Day to day
+
+| Command | What it does |
+| --- | --- |
+| `prowlet status` | running? last check, queue, reviews today, what is next |
+| `prowlet queue` | the pull requests by state: reviewing, queued, backlog, failed |
+| `prowlet log` | what it did, in order |
+| `prowlet pause` | stop starting reviews (requests are still found and queued) |
+| `prowlet resume` | start reviewing again |
+| `prowlet start --dry` | in a terminal: review and record, post nothing |
+
+`prowlet --help` lists every command.
+
+## Stop and remove
+
+`prowlet service remove` takes the background service out, and `npm rm -g prowlet` removes the command:
+
+```bash
+prowlet service remove
+npm rm -g prowlet
+```
+
+PRowlet keeps its files in `~/.prowlet` (or in the folder named by `PROWLET_HOME`): `config.toml`, the state
+database `state.db`, `prowlet.log` and `clones/`. Neither command above deletes that folder; delete it by hand to
+remove everything. The service file is `~/Library/LaunchAgents/dev.prowlet.service.plist`, and `prowlet service
+remove` deletes it.
+
+## License
+
+Apache-2.0, as in the LICENSE file in this package.

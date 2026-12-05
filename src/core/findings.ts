@@ -1,0 +1,512 @@
+// The shape of a finding and the validator that turns the reviewer's raw answer into findings. A
+// finding is what a person would be told about: it must point at a line the diff shows, carry no
+// secret and no link, and say how serious it is.
+//
+//   raw JSON ─► shape and sizes ─► text scrubbed (hidden characters, secrets, home paths, addresses;
+//               prose also escaped so nothing in it can render as a link, image, tag or code)
+//            ─► anchored against the diff ─► Finding[] with a count of what was removed
+//
+// Anything that is not exactly this shape rejects the whole answer, so a half-understood answer is
+// never half-used. The one softer outcome is anchoring: a finding about a file the diff shows, at a
+// line it does not show, is kept as a general finding (to be posted in the combined comment) rather
+// than lost. A finding about a file the diff does not show at all rejects the answer: the model made
+// the path up or misread the diff, and a real finding may have been dropped with it.
+
+import { findDiffFile, findRenamedAway, rangeInDiff } from './diffParse.js'
+import type { ParsedDiff } from './diffParse.js'
+import {
+  breakCommands,
+  decodeProse,
+  detectionViews,
+  hasCommandLine,
+  hasLiveSyntax,
+  hasToken,
+  removeAddresses,
+  removeSuggestionFences,
+  stripHidden,
+  stripHtml,
+  unwrapGenerated,
+  renderProse,
+} from './markup.js'
+import {
+  HOME_EVIDENCE_REMOVED,
+  SECRET_EVIDENCE_REMOVED,
+  hasHomePath,
+  redactHomePaths,
+  redactSecrets,
+} from './redact.js'
+
+/**
+ * By consequence. blocker: breaks production, loses or exposes data, a security hole. major: wrong
+ * behaviour in a real path. minor: an edge case, missing tests for new logic, a maintainability cost
+ * that is real. nit: style and naming. Anything above a nit counts against approving.
+ */
+export const SEVERITIES = ['nit', 'minor', 'major', 'blocker'] as const
+export type Severity = (typeof SEVERITIES)[number]
+
+export const CATEGORIES = [
+  'correctness',
+  'security',
+  'reliability',
+  'performance',
+  'concurrency',
+  'compatibility',
+  'tests',
+  'maintainability',
+  'other',
+] as const
+export type Category = (typeof CATEGORIES)[number]
+
+/** True for minor, major and blocker: the findings that stop an approval. */
+export function isAboveNit(severity: Severity): boolean {
+  return severity !== 'nit'
+}
+
+/** What was taken out of a finding's text. All zero means the model's text went through as it was. */
+export type TextSignals = {
+  /** Secrets replaced by a marker. Above zero, the model had something it should never have had: treat the finding with suspicion. */
+  secrets: number
+  /**
+   * Home-folder paths replaced by a marker (or, in `evidence` and `suggestion`, the whole field
+   * dropped). Not a sign of a leak by itself: a route such as `/users/42` reads as one.
+   */
+  homePaths: number
+  /** Bare addresses (URLs, `//host`, `www.`, mail addresses) removed from prose. */
+  linksRemoved: number
+  /** Invisible and bidirectional characters removed. */
+  hiddenChars: number
+}
+
+export const NO_SIGNALS: TextSignals = { secrets: 0, homePaths: 0, linksRemoved: 0, hiddenChars: 0 }
+
+export function addSignals(a: TextSignals, b: TextSignals): TextSignals {
+  return {
+    secrets: a.secrets + b.secrets,
+    homePaths: a.homePaths + b.homePaths,
+    linksRemoved: a.linksRemoved + b.linksRemoved,
+    hiddenChars: a.hiddenChars + b.hiddenChars,
+  }
+}
+
+/** Which pass and lens produced a finding. Set by PRowlet, never read from the model's answer. */
+export type FindingSource = { pass: 'reviewer'; lens: string }
+
+export type Finding = {
+  /** Unique within one answer. */
+  id: string
+  severity: Severity
+  category: Category
+  /** The file as the diff names it (its new path; for a file renamed away, the old one). */
+  path: string
+  /** A line on the new side of the diff; the first of a range. Null: about the file as a whole. */
+  line: number | null
+  /** The last line of a range, or null. */
+  endLine: number | null
+  title: string
+  body: string
+  /** Quoted code, exactly as the model quoted it (secrets and hidden characters still removed). */
+  evidence: string | null
+  /** Replacement code, as the model wrote it. */
+  suggestion: string | null
+  /**
+   * inline: the line (or range) is shown by one hunk of the diff, so a review comment can sit there.
+   * general: it cannot be anchored (no line, a line outside the hunks, a deleted, renamed-away or
+   * binary file) and goes in the one combined comment.
+   */
+  anchor: 'inline' | 'general'
+  source: FindingSource
+  signals: TextSignals
+}
+
+export type RejectionReason =
+  | 'not-an-object'
+  | 'no-findings-list'
+  | 'too-many-findings'
+  | 'bad-finding'
+  | 'missing-field'
+  | 'bad-field'
+  | 'unknown-severity'
+  | 'unknown-category'
+  | 'duplicate-id'
+  | 'text-too-long'
+  | 'unstable-text'
+  | 'unsafe-text'
+  | 'empty-text'
+  | 'bad-line'
+  | 'path-not-in-diff'
+
+/** Why an answer was rejected. `detail` names a position and a field, never what the model wrote. */
+export type FindingsRejection = { reason: RejectionReason; detail: string }
+
+export type ValidatedFindings = {
+  findings: Finding[]
+  /** The sum of every finding's signals. */
+  signals: TextSignals
+}
+
+export type FindingsResult =
+  { ok: true; value: ValidatedFindings } | { ok: false; rejection: FindingsRejection }
+
+export const LIMITS = {
+  findings: 50,
+  id: 64,
+  path: 512,
+  title: 200,
+  body: 6000,
+  evidence: 4000,
+  suggestion: 4000,
+} as const
+
+const MAX_LINE = 10_000_000
+const ID = /^[A-Za-z0-9._-]+$/
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+type Scrubbed = { text: string; signals: TextSignals }
+
+/** Whether a text is shown as prose, as a single line of prose (a title), or as code. */
+export type TextKind = 'prose' | 'line' | 'code'
+
+/** What the text still holds that one cleaning round would remove: a secret, a home path, an address. */
+function remaining(text: string): number {
+  const found = cleanOnce(text)
+  return found.secrets + found.homePaths + found.linksRemoved
+}
+
+const WWW = /www\./i
+
+/**
+ * True when the written text, or the text read another way (without its emphasis markers, escapes
+ * or generated spans), still holds anything the cleaner exists to remove: a secret, a home path, an
+ * address, a mention, a reference, a bot command, or a character of Markdown or HTML syntax. The
+ * other readings are only looked through, never written; the answer is rejected rather than
+ * choosing one of them.
+ */
+function leaks(written: string): boolean {
+  if (hasCommandLine(written) || hasLiveSyntax(written)) return true
+  // Each reading is also looked at with its entities decoded and its HTML tags removed, as a tool that
+  // drops tags would read it; `www.` is never left in any reading, whatever follows it.
+  return detectionViews(written).some((view) =>
+    [view, stripHtml(decodeProse(view))].some(
+      (reading) => remaining(reading) > 0 || hasToken(reading) || WWW.test(reading),
+    ),
+  )
+}
+
+// Null when the written text would not pass the check above: the caller rejects the answer.
+function cleanProse(input: string, singleLine: boolean): Scrubbed | null {
+  const hidden = stripHidden(input)
+  // The cleaner's own spans from an earlier pass are taken apart first, so the text is read the same
+  // way each time: what is read is what would render, cleaned of what must not be there, escaped, and
+  // only then are mentions wrapped again.
+  const decoded = stripHidden(decodeProse(unwrapGenerated(hidden.text)))
+  // Each step can leave what the next one needs (a removed address leaves a value with a digit in it,
+  // a removed emphasis marker leaves a doubled space), so the steps repeat until the text stops changing.
+  const tidy = (value: string): string =>
+    singleLine ? value.replace(/\s+/g, ' ') : value.replace(/\n{3,}/g, '\n\n')
+  let text = tidy(decoded.text)
+  const signals = { ...NO_SIGNALS, hiddenChars: hidden.count + decoded.count }
+  for (let round = 0; round < 6; round++) {
+    const done = cleanOnce(text)
+    signals.secrets += done.secrets
+    signals.homePaths += done.homePaths
+    signals.linksRemoved += done.linksRemoved
+    const next = tidy(done.text)
+    const settled = next === text
+    text = next
+    if (settled) break
+  }
+  const written = breakCommands(renderProse(text).trim())
+  return leaks(written) ? null : { text: written, signals }
+}
+
+type Round = { text: string; secrets: number; homePaths: number; linksRemoved: number }
+
+function cleanOnce(input: string): Round {
+  const text = removeSuggestionFences(input)
+  const secrets = redactSecrets(text)
+  const paths = redactHomePaths(secrets.text)
+  const addresses = removeAddresses(paths.text)
+  return {
+    text: addresses.text,
+    secrets: secrets.count,
+    homePaths: paths.count,
+    linksRemoved: addresses.count,
+  }
+}
+
+// Code keeps its text. A home path anywhere in it, as written or as it would read with its character
+// references and escapes decoded, drops the field whole: it quotes a file from outside the checkout. A
+// secret is replaced where it stands. Replacing inside the raw text can cut a character reference in
+// half and leave the rest of a token without its prefix, so when the decoded view shows a secret and
+// the field holds any reference or escape at all, the field is dropped whole instead.
+function cleanCode(input: string): Scrubbed {
+  const stripped = stripHidden(input)
+  const hidden = { ...stripped, text: removeSuggestionFences(stripped.text) }
+  const signals = { ...NO_SIGNALS, hiddenChars: hidden.count }
+  const decoded = stripHidden(decodeProse(hidden.text))
+  if (hasHomePath(hidden.text) || hasHomePath(decoded.text)) {
+    return { text: HOME_EVIDENCE_REMOVED, signals: { ...signals, homePaths: 1 } }
+  }
+  if (decoded.text !== hidden.text) {
+    const seen = redactSecrets(decoded.text)
+    if (seen.count > 0) {
+      return { text: SECRET_EVIDENCE_REMOVED, signals: { ...signals, secrets: seen.count } }
+    }
+  }
+  const plain = redactSecrets(hidden.text)
+  return { text: plain.text.trim(), signals: { ...signals, secrets: plain.count } }
+}
+
+/** Why a text was not kept: it would change if cleaned again, or it still held something that must not be posted. */
+export type ScrubFailure = 'unstable' | 'unsafe'
+
+/**
+ * One text field cleaned, or the reason it cannot be kept (the caller rejects the answer: nothing
+ * unstable or unsafe is ever kept).
+ *
+ * Prose and title lines are read as they would render, cleaned, and escaped, so that no character of
+ * them can build a link, image, tag, entity or code span; the only code in them is a span the
+ * cleaner generated round a mention or reference. HTML comments and tags are shown as escaped text;
+ * suggestion fences and a leading slash command are broken. The written text is made from the text as read; it
+ * is then checked again as written and as read without its emphasis markers, escapes and generated
+ * spans, and anything found there that the written text's own cleaning did not remove rejects the
+ * text. Code (`evidence`, `suggestion`) is kept as written apart from invisible characters, suggestion
+ * fences and secrets, and dropped whole if it names a home path.
+ */
+export function scrubTextWhy(
+  input: string,
+  kind: TextKind,
+): { ok: true; value: Scrubbed } | { ok: false; why: ScrubFailure } {
+  const clean = (text: string): Scrubbed | null =>
+    kind === 'code' ? cleanCode(text) : cleanProse(text, kind === 'line')
+  const once = clean(input)
+  if (once === null) return { ok: false, why: 'unsafe' }
+  const again = clean(once.text)
+  if (again === null) return { ok: false, why: 'unsafe' }
+  return again.text === once.text ? { ok: true, value: once } : { ok: false, why: 'unstable' }
+}
+
+/** `scrubTextWhy` without the reason: null when the text cannot be kept. */
+export function scrubText(input: string, kind: TextKind): Scrubbed | null {
+  const done = scrubTextWhy(input, kind)
+  return done.ok ? done.value : null
+}
+
+function reject(
+  reason: RejectionReason,
+  detail: string,
+): { ok: false; rejection: FindingsRejection } {
+  return { ok: false, rejection: { reason, detail } }
+}
+
+type Text = { ok: true; value: string | null } | { ok: false; rejection: FindingsRejection }
+
+function readText(
+  item: Record<string, unknown>,
+  field: 'title' | 'body' | 'evidence' | 'suggestion',
+  position: string,
+  required: boolean,
+): Text {
+  const value = item[field]
+  if (value === undefined || value === null) {
+    return required
+      ? reject('missing-field', `${position}: "${field}" is missing`)
+      : { ok: true, value: null }
+  }
+  if (typeof value !== 'string') return reject('bad-field', `${position}: "${field}" is not text`)
+  if (value.length > LIMITS[field]) {
+    return reject('text-too-long', `${position}: "${field}" is over ${LIMITS[field]} characters`)
+  }
+  return { ok: true, value }
+}
+
+function readLine(
+  item: Record<string, unknown>,
+  field: 'line' | 'endLine',
+  position: string,
+): { ok: true; value: number | null } | { ok: false; rejection: FindingsRejection } {
+  const value = item[field]
+  if (value === undefined || value === null) return { ok: true, value: null }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_LINE) {
+    return reject('bad-line', `${position}: "${field}" is not a line number`)
+  }
+  return { ok: true, value }
+}
+
+/** Where a finding sits, and the path as the diff writes it; null when the diff does not show the file. */
+function anchorOf(
+  diff: ParsedDiff,
+  path: string,
+  line: number | null,
+  endLine: number | null,
+): { anchor: 'inline' | 'general'; path: string } | null {
+  const file = findDiffFile(diff, path)
+  if (file === undefined) {
+    const old = findRenamedAway(diff, path)
+    return old === undefined ? null : { anchor: 'general', path: old.oldPath ?? path }
+  }
+  if (line === null || file.binary || file.hunks.length === 0) {
+    return { anchor: 'general', path: file.path }
+  }
+  return {
+    anchor: rangeInDiff(file, line, endLine ?? line) ? 'inline' : 'general',
+    path: file.path,
+  }
+}
+
+/**
+ * Turns the parsed JSON of a reviewer answer, `{ "findings": [...] }`, into findings. The answer is
+ * rejected as a whole on the first thing that is wrong.
+ */
+export function validateFindings(
+  raw: unknown,
+  diff: ParsedDiff,
+  source: FindingSource,
+): FindingsResult {
+  if (!isRecord(raw)) return reject('not-an-object', 'the answer is not a JSON object')
+  const list = raw.findings
+  if (!Array.isArray(list)) return reject('no-findings-list', 'the answer has no "findings" list')
+  if (list.length > LIMITS.findings) {
+    return reject('too-many-findings', `more than ${LIMITS.findings} findings`)
+  }
+  const seen = new Set<string>()
+  const findings: Finding[] = []
+  let total = NO_SIGNALS
+  for (const [index, item] of list.entries()) {
+    const position = `finding ${index + 1}`
+    if (!isRecord(item)) return reject('bad-finding', `${position} is not an object`)
+
+    const id = item.id
+    if (typeof id !== 'string' || id === '')
+      return reject('missing-field', `${position}: "id" is missing`)
+    if (id.length > LIMITS.id || !ID.test(id))
+      return reject('bad-field', `${position}: "id" is not a plain id`)
+    if (seen.has(id)) return reject('duplicate-id', `${position}: its id is used twice`)
+    seen.add(id)
+
+    const severity = item.severity
+    if (severity === undefined) return reject('missing-field', `${position}: "severity" is missing`)
+    if (typeof severity !== 'string' || !(SEVERITIES as readonly string[]).includes(severity)) {
+      return reject(
+        'unknown-severity',
+        `${position}: "severity" is not one of ${SEVERITIES.join(', ')}`,
+      )
+    }
+    const category = item.category
+    if (category === undefined) return reject('missing-field', `${position}: "category" is missing`)
+    if (typeof category !== 'string' || !(CATEGORIES as readonly string[]).includes(category)) {
+      return reject(
+        'unknown-category',
+        `${position}: "category" is not one of ${CATEGORIES.join(', ')}`,
+      )
+    }
+
+    const path = item.path
+    if (path === undefined) return reject('missing-field', `${position}: "path" is missing`)
+    if (typeof path !== 'string' || path === '' || path.length > LIMITS.path) {
+      return reject('bad-field', `${position}: "path" is not a file path`)
+    }
+
+    const line = readLine(item, 'line', position)
+    if (!line.ok) return line
+    const endLine = readLine(item, 'endLine', position)
+    if (!endLine.ok) return endLine
+    if (endLine.value !== null && (line.value === null || endLine.value < line.value)) {
+      return reject('bad-line', `${position}: "endLine" is without a "line" or before it`)
+    }
+
+    const title = readText(item, 'title', position, true)
+    if (!title.ok) return title
+    const body = readText(item, 'body', position, true)
+    if (!body.ok) return body
+    const evidence = readText(item, 'evidence', position, false)
+    if (!evidence.ok) return evidence
+    const suggestion = readText(item, 'suggestion', position, false)
+    if (!suggestion.ok) return suggestion
+
+    const where = anchorOf(diff, path, line.value, endLine.value)
+    if (where === null) {
+      return reject('path-not-in-diff', `${position}: its "path" is not a file in the diff`)
+    }
+
+    const scrub = (
+      field: string,
+      value: string | null,
+      kind: TextKind,
+    ): { ok: true; value: Scrubbed | null } | { ok: false; rejection: FindingsRejection } => {
+      if (value === null) return { ok: true, value: null }
+      const done = scrubTextWhy(value, kind)
+      if (done.ok) return { ok: true, value: done.value }
+      return done.why === 'unsafe'
+        ? reject(
+            'unsafe-text',
+            `${position}: "${field}" still holds a secret, path, address, mention or command once cleaned`,
+          )
+        : reject('unstable-text', `${position}: "${field}" would change if cleaned again`)
+    }
+    const titleDone = scrub('title', title.value, 'line')
+    if (!titleDone.ok) return titleDone
+    const bodyDone = scrub('body', body.value, 'prose')
+    if (!bodyDone.ok) return bodyDone
+    const evidenceDone = scrub('evidence', evidence.value, 'code')
+    if (!evidenceDone.ok) return evidenceDone
+    const suggestionDone = scrub('suggestion', suggestion.value, 'code')
+    if (!suggestionDone.ok) return suggestionDone
+    const cleanTitle = titleDone.value
+    const cleanBody = bodyDone.value
+    const cleanEvidence = evidenceDone.value
+    const cleanSuggestion = suggestionDone.value
+    if (cleanTitle === null || cleanBody === null) {
+      return reject('empty-text', `${position}: its title or body is empty once cleaned`)
+    }
+    if (cleanTitle.text === '' || cleanBody.text === '') {
+      return reject('empty-text', `${position}: its title or body is empty once cleaned`)
+    }
+    // Cleaning can make text longer (a marker for a short secret, a code span round a mention, an
+    // escape). The limits hold for what is kept, and the answer is rejected rather than cut: a cut
+    // could split an escape or the end of a code span.
+    for (const [field, part] of [
+      ['title', cleanTitle],
+      ['body', cleanBody],
+      ['evidence', cleanEvidence],
+      ['suggestion', cleanSuggestion],
+    ] as const) {
+      if (part !== null && part.text.length > LIMITS[field]) {
+        return reject(
+          'text-too-long',
+          `${position}: "${field}" is over ${LIMITS[field]} characters once cleaned`,
+        )
+      }
+    }
+    const signals = [cleanTitle, cleanBody, cleanEvidence, cleanSuggestion].reduce<TextSignals>(
+      (sum, part) => (part === null ? sum : addSignals(sum, part.signals)),
+      NO_SIGNALS,
+    )
+    total = addSignals(total, signals)
+    findings.push({
+      id,
+      severity: severity as Severity,
+      category: category as Category,
+      path: where.path,
+      line: line.value,
+      endLine: endLine.value,
+      title: cleanTitle.text,
+      body: cleanBody.text,
+      evidence: cleanEvidence === null || cleanEvidence.text === '' ? null : cleanEvidence.text,
+      suggestion:
+        cleanSuggestion === null || cleanSuggestion.text === '' ? null : cleanSuggestion.text,
+      anchor: where.anchor,
+      source,
+      signals,
+    })
+  }
+  return { ok: true, value: { findings, signals: total } }
+}
+
+/** The findings that could not be anchored inline: the ones for the one combined comment. */
+export function generalFindings(findings: readonly Finding[]): Finding[] {
+  return findings.filter((finding) => finding.anchor === 'general')
+}

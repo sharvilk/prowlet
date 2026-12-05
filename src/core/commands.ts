@@ -1,0 +1,151 @@
+// The command table. The help, the router and the "not built yet" answer are all made from it, so
+// nothing can name a command the router does not know. A command joins the table with a
+// `handler` when it is built; until then it is listed and answers that it is not built.
+
+import { doctorCommand } from './command-doctor.js'
+import { initCommand } from './command-init.js'
+import { logCommand } from './command-log.js'
+import { pauseCommand, resumeCommand } from './command-pause.js'
+import { queueCommand } from './command-queue.js'
+import { reviewCommand } from './command-review.js'
+import { runCommand } from './command-run.js'
+import { startCommand } from './command-start.js'
+import { serviceCommand } from './command-service.js'
+import { statusCommand } from './command-status.js'
+import type { Ports } from './ports.js'
+
+export type Io = {
+  out(text: string): void
+  err(text: string): void
+}
+
+export type CommandContext = {
+  /** The arguments after the command name. */
+  args: readonly string[]
+  io: Io
+  ports: Ports
+}
+
+/** Runs a command and returns its exit code. */
+export type Handler = (context: CommandContext) => number | Promise<number>
+
+export type Command = {
+  name: string
+  /** How it is typed after `prowlet `, for the help. */
+  synopsis: string
+  /** One sentence: what it does. */
+  summary: string
+  /** Its flags, shown on a line under it. */
+  options?: { synopsis: string; summary: string }
+  /** The first argument must be one of these. */
+  choices?: readonly string[]
+  /** Absent until the command is built. */
+  handler?: Handler
+}
+
+export const COMMANDS: readonly Command[] = [
+  {
+    name: 'init',
+    synopsis: 'init',
+    summary: 'set up GitHub, Claude and the repositories, then run in the background',
+    options: {
+      synopsis: '--no-service | --yes | --repos <l> | --webhook <url>|-',
+      summary:
+        'configure only · ask nothing · the allow-list · the webhook, without the question (`-` reads it from standard input, as does PROWLET_WEBHOOK; `<url>` shows it to other programs)',
+    },
+    handler: initCommand,
+  },
+  {
+    name: 'start',
+    synopsis: 'start',
+    summary: 'run in this terminal: the same process the service runs',
+    options: {
+      synopsis: '--dry',
+      summary: 'review and record, post nothing',
+    },
+    handler: startCommand,
+  },
+  {
+    name: 'service',
+    synopsis: 'service install|remove',
+    summary: 'repair or remove the background service (setup does the install)',
+    choices: ['install', 'remove'],
+    handler: serviceCommand,
+  },
+  {
+    name: 'run',
+    synopsis: 'run --once',
+    summary: 'one check-and-review pass, then exit (cron, CI, a quick test)',
+    options: {
+      synopsis: '--dry',
+      summary: 'review and record, post nothing',
+    },
+    handler: runCommand,
+  },
+  {
+    name: 'status',
+    synopsis: 'status',
+    summary: 'running? last check, queue, reviews today, what is next',
+    handler: statusCommand,
+  },
+  {
+    name: 'queue',
+    synopsis: 'queue',
+    summary: 'list the pull requests by state: reviewing, queued, backlog, failed',
+    handler: queueCommand,
+  },
+  {
+    name: 'review',
+    synopsis: 'review <owner/repo#N>',
+    summary: 'queue one pull request for review (a backlog, failed or dropped one too)',
+    handler: reviewCommand,
+  },
+  {
+    name: 'replies',
+    synopsis: 'replies',
+    summary: 'list author replies waiting for you',
+  },
+  {
+    name: 'pause',
+    synopsis: 'pause',
+    summary: 'stop starting reviews (requests are still found and queued)',
+    handler: pauseCommand,
+  },
+  {
+    name: 'resume',
+    synopsis: 'resume',
+    summary: 'start reviewing again',
+    handler: resumeCommand,
+  },
+  {
+    name: 'log',
+    synopsis: 'log [--last <n> | --failure]',
+    summary: 'what it did, in order',
+    handler: logCommand,
+  },
+  {
+    name: 'stats',
+    synopsis: 'stats',
+    summary: 'how it went, and what it cost',
+  },
+  {
+    name: 'doctor',
+    synopsis: 'doctor',
+    summary: 'check the logins, token scopes, service and Claude Code version',
+    options: {
+      synopsis: '--json',
+      summary: 'print the results as JSON',
+    },
+    handler: doctorCommand,
+  },
+  {
+    name: 'eval',
+    synopsis: 'eval <repo> [--last <n>]',
+    summary: 'replay merged pull requests and score the reviews',
+  },
+  {
+    name: 'self-review',
+    synopsis: 'self-review',
+    summary: 'review your own branch with the same rules, before you ask',
+  },
+]

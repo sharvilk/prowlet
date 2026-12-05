@@ -1,0 +1,426 @@
+// The CI and release workflows, read as text. ci.yml runs on GitHub-hosted runners only (a pull request from a fork
+// must never run on a machine of ours) and covers Node 22 and 24 on Linux and Node 24 on macOS. release.yml is
+// split so that the job that can publish runs nothing from the repository and the job that runs the repository's
+// code can publish nothing; the checks below pin that split, because it is a safety property and nothing else
+// notices when an edit moves a step into the wrong job.
+
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+
+const ROOT = join(import.meta.dirname, '..', '..', '..')
+const WORKFLOWS = join(ROOT, '.github', 'workflows')
+const read = (name: string): string => readFileSync(join(WORKFLOWS, name), 'utf8')
+const CI = read('ci.yml')
+const RELEASE = read('release.yml')
+const PR_TEXT = read('pr-text.yml')
+const CODEQL = read('codeql.yml')
+
+/** The text of one top-level job, from its key to the next job or the end. */
+function job(text: string, key: string): string {
+  const start = text.search(new RegExp(`^  ${key}:$`, 'm'))
+  assert.ok(start >= 0, `a job named ${key}`)
+  const rest = text.slice(start + 1)
+  const next = rest.search(/^ {2}[a-z][\w-]*:$/m)
+  return next < 0 ? rest : rest.slice(0, next)
+}
+
+/** The job keys in file order. */
+const jobKeys = (text: string): string[] => {
+  const jobs = text.slice(text.search(/^jobs:$/m))
+  return [...jobs.matchAll(/^ {2}([a-z][\w-]*):$/gm)].map((m) => m[1] ?? '')
+}
+
+/** The `on:` block, up to the next top-level key. */
+const triggers = (text: string): string => /^on:\n((?: {2}.*\n|\n)*)/m.exec(text)?.[1] ?? ''
+
+/**
+ * Every `permissions:` key written at `indent` spaces in the text, each as its entries: the block under it, read
+ * through blank and comment lines until a line that is indented no deeper than the key (YAML keeps reading a block
+ * past a blank line), comments dropped; or `inline: <value>` when the value is on the key's own line
+ * (`permissions: write-all`).
+ */
+function permissionBlocks(text: string, indent: number): string[][] {
+  const lines = text.split('\n')
+  const key = `${' '.repeat(indent)}permissions:`
+  const blocks: string[][] = []
+  lines.forEach((line, at) => {
+    if (!line.startsWith(key)) return
+    const inline = line
+      .slice(key.length)
+      .replace(/\s+#.*$/, '')
+      .trim()
+    if (inline !== '') {
+      blocks.push([`inline: ${inline}`])
+      return
+    }
+    const entries: string[] = []
+    for (const next of lines.slice(at + 1)) {
+      const bare = next.trim()
+      if (bare === '' || bare.startsWith('#')) continue
+      if (next.length - next.trimStart().length <= indent) break
+      entries.push(bare.replace(/\s+#.*$/, ''))
+    }
+    blocks.push(entries)
+  })
+  return blocks
+}
+
+/** The entries of a job's own `permissions:` block; [] when it has none. Two blocks are an error. */
+const permissions = (jobText: string): string[] => {
+  const blocks = permissionBlocks(jobText, 4)
+  assert.ok(blocks.length <= 1, 'one permissions key per job')
+  return blocks[0] ?? []
+}
+
+/** A job that must keep the workflow's permissions has no `permissions:` key of its own, block or inline. */
+const hasNoPermissionsKey = (jobText: string, name: string): void =>
+  assert.deepEqual(permissionBlocks(jobText, 4), [], `${name} has no permissions key of its own`)
+
+/**
+ * The whole top-level `permissions:` block, one entry per line, comments dropped, blank lines skipped. Exactly one
+ * block must exist; an inline value (`permissions: read-all`) comes back as `inline: read-all`, so a test that
+ * expects exact entries fails on it.
+ */
+const topPermissions = (text: string): string[] => {
+  const blocks = permissionBlocks(text, 0)
+  assert.equal(blocks.length, 1, 'one top-level permissions key')
+  return blocks[0] ?? []
+}
+
+/** Comment lines removed, so a sentence about a step is never read as the step. */
+const code = (text: string): string =>
+  text
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('#'))
+    .join('\n')
+
+describe('ci.yml', () => {
+  it('runs on push to main and on pull_request, nothing else', () => {
+    assert.equal(triggers(CI).trim(), 'push:\n    branches: [main]\n  pull_request:')
+    assert.doesNotMatch(code(CI), /pull_request_target|workflow_run|workflow_dispatch|schedule:/)
+  })
+
+  it('has the two build jobs and the leak scan, on GitHub-hosted runners only', () => {
+    assert.deepEqual(jobKeys(CI), ['build-test', 'build-test-macos', 'leak-scan'])
+    const linux = job(CI, 'build-test')
+    assert.match(linux, /^ {4}name: build & test \(node \$\{\{ matrix\.node \}\}\)$/m)
+    assert.match(linux, /^ {4}runs-on: ubuntu-latest$/m)
+    assert.match(linux, /^ {8}node: \[22, 24\]$/m)
+    const mac = job(CI, 'build-test-macos')
+    assert.match(mac, /^ {4}name: build & test \(macOS\)$/m)
+    assert.match(mac, /^ {4}runs-on: macos-latest$/m)
+    assert.match(mac, /^ {10}node-version: 24$/m)
+    assert.doesNotMatch(CI, /self-hosted|CI_RUNNER|vars\./)
+    for (const [name, text] of [
+      ['linux', linux],
+      ['macOS', mac],
+    ] as const) {
+      assert.match(text, /^ {4}timeout-minutes: \d+$/m, name)
+      assert.match(text, /persist-credentials: false/, name)
+      assert.match(text, /pnpm install --frozen-lockfile/, name)
+    }
+  })
+
+  it('runs the same gate everywhere: lint, format, typecheck, test, build (macOS runs pnpm check)', () => {
+    const linux = job(CI, 'build-test')
+    for (const step of ['lint', 'format:check', 'typecheck', 'test', 'build']) {
+      assert.match(linux, new RegExp(`^ {6}- run: pnpm ${step}$`, 'm'), step)
+    }
+    assert.match(job(CI, 'build-test-macos'), /^ {6}- run: pnpm check$/m)
+  })
+
+  it('has read-only permissions, cancels superseded pull request runs and builds every commit on main', () => {
+    assert.deepEqual(topPermissions(CI), ['contents: read'])
+    for (const key of jobKeys(CI)) hasNoPermissionsKey(job(CI, key), key)
+    assert.match(
+      CI,
+      /^concurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m,
+    )
+  })
+
+  it('scans the tracked files for private needles, requiring them on a push and on a pull request from this repository', () => {
+    const scan = job(CI, 'leak-scan')
+    assert.match(scan, /^ {4}runs-on: ubuntu-latest$/m)
+    assert.match(scan, /^ {4}timeout-minutes: \d+$/m)
+    assert.match(scan, /persist-credentials: false/)
+    assert.match(scan, /^ {10}LEAK_SCAN_EXTRA: \$\{\{ secrets\.LEAK_SCAN_EXTRA \}\}$/m)
+    assert.match(
+      scan,
+      /^ {10}REQUIRE_NEEDLES: \$\{\{ github\.event_name == 'push' \|\| \(github\.event\.pull_request\.head\.repo\.full_name == github\.repository && github\.actor != 'dependabot\[bot\]'\) \}\}$/m,
+    )
+    assert.match(scan, /^ {8}run: node scripts\/leak-scan\.mjs$/m)
+    assert.doesNotMatch(
+      scan,
+      /pnpm|npm /,
+      'it installs nothing: one script, no dependencies to run',
+    )
+  })
+
+  it('has no job for the documentation checks, which are not in this repository', () => {
+    assert.doesNotMatch(CI, /scripts\/checks|python3/)
+  })
+})
+
+describe('release.yml', () => {
+  it('runs on a pushed version tag only, with read-only permissions and one run per ref', () => {
+    assert.equal(triggers(RELEASE).trim(), "push:\n    tags: ['v*.*.*']")
+    assert.doesNotMatch(code(RELEASE), /pull_request|workflow_dispatch|schedule:|branches:/)
+    assert.deepEqual(topPermissions(RELEASE), ['contents: read'])
+    assert.match(
+      RELEASE,
+      /^concurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: false$/m,
+    )
+  })
+
+  it('has the jobs verify, publish and github-release, in that order, each needing the one before', () => {
+    assert.deepEqual(jobKeys(RELEASE), ['verify', 'publish', 'github-release'])
+    assert.doesNotMatch(job(RELEASE, 'verify'), /^ {4}needs:/m)
+    assert.match(job(RELEASE, 'publish'), /^ {4}needs: verify$/m)
+    assert.match(job(RELEASE, 'github-release'), /^ {4}needs: publish$/m)
+    for (const key of jobKeys(RELEASE)) {
+      assert.match(job(RELEASE, key), /^ {4}runs-on: ubuntu-latest/m, key)
+    }
+  })
+
+  it('gives the publishing identity to publish alone, behind the release environment', () => {
+    for (const key of jobKeys(RELEASE)) {
+      const text = job(RELEASE, key)
+      const identity = /id-token: write/.test(code(text))
+      const environment = /^ {4}environment: release$/m.test(text)
+      assert.equal(identity, key === 'publish', `${key}: id-token`)
+      assert.equal(environment, key === 'publish', `${key}: environment`)
+    }
+    assert.deepEqual(permissions(job(RELEASE, 'publish')), ['id-token: write', 'contents: read'])
+    hasNoPermissionsKey(job(RELEASE, 'verify'), 'verify')
+    assert.equal(
+      code(RELEASE).match(/id-token/g)?.length,
+      1,
+      'the publishing identity is named once in the whole workflow, and that is in publish',
+    )
+    assert.match(code(job(RELEASE, 'publish')), /id-token: write/)
+  })
+
+  it('keeps verify from restoring a package cache: it runs the repository code and then packs the release', () => {
+    assert.match(job(RELEASE, 'verify'), /^ {10}package-manager-cache: false$/m)
+  })
+
+  it('keeps publish free of the repository: no checkout, no install, no repository script', () => {
+    const publish = code(job(RELEASE, 'publish'))
+    assert.doesNotMatch(
+      publish,
+      /actions\/checkout|pnpm|node scripts\/|npm (ci|install) (?!-g npm@)/,
+    )
+    assert.match(publish, /actions\/download-artifact@/)
+    assert.match(publish, /sha256sum --check --strict SHA256SUMS/)
+    assert.match(publish, /npm install -g npm@\d+\.\d+\.\d+$/m, 'an exact npm, not a range')
+    const [, major, minor, patch] = /npm install -g npm@(\d+)\.(\d+)\.(\d+)$/m.exec(publish) ?? []
+    const [a, b, c] = [major, minor, patch].map(Number) as [number, number, number]
+    assert.ok(
+      a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))),
+      'trusted publishing needs npm 11.5.1 or later',
+    )
+  })
+
+  it('reads the tarball manifest and refuses anything but this package at the tag, from this repository', () => {
+    const publish = job(RELEASE, 'publish')
+    assert.match(publish, /m\.name !== 'prowlet'/)
+    assert.match(publish, /m\.private/)
+    assert.match(publish, /tag !== `v\$\{m\.version\}`/)
+    assert.match(publish, /git\+https:\/\/github\.com\/sharvilk\/prowlet\.git/)
+    assert.match(publish, /404 Not Found/, 'the registry probe passes only on a clean 404')
+  })
+
+  it('publishes the verified tarball with provenance and an explicit dist-tag, never latest for a suffixed version', () => {
+    const publish = job(RELEASE, 'publish')
+    const command = publish.split('\n').filter((line) => line.includes('npm publish "'))
+    assert.equal(command.length, 1, 'one publish command')
+    assert.match(command[0] ?? '', /--provenance --access public --tag "\$DIST_TAG"/)
+    assert.match(publish, /m\.version\.includes\('-'\) \? 'beta' : 'latest'/)
+    assert.match(publish, /a suffixed version must not go to latest/)
+    assert.doesNotMatch(code(publish), /NODE_AUTH_TOKEN|NPM_TOKEN/, 'no stored token')
+    assert.match(publish, /NPM_CONFIG_PROVENANCE: true/)
+  })
+
+  it('has verify check the tag, the gate with the needles required, the notes, and hand over one artifact', () => {
+    const verify = job(RELEASE, 'verify')
+    assert.match(verify, /\$GITHUB_REF_NAME" != "v\$version"/)
+    assert.match(verify, /merge-base --is-ancestor "\$GITHUB_SHA" origin\/main/)
+    assert.match(verify, /^ {6}- run: pnpm install --frozen-lockfile$/m)
+    assert.match(verify, /^ {10}LEAK_SCAN_EXTRA: \$\{\{ secrets\.LEAK_SCAN_EXTRA \}\}$/m)
+    assert.match(
+      verify,
+      /run: pnpm stage$/m,
+      'pnpm stage passes --require-needles, so an empty secret fails closed',
+    )
+    assert.match(
+      verify,
+      /- name: Scan the tracked files for private needles\n {8}env:\n {10}LEAK_SCAN_EXTRA: \$\{\{ secrets\.LEAK_SCAN_EXTRA \}\}\n {8}run: node scripts\/leak-scan\.mjs --require-needles$/m,
+      'the tracked-tree scan runs in the release too, with the needles required',
+    )
+    assert.match(verify, /npm pack \.stage --ignore-scripts --offline --pack-destination/)
+    assert.match(verify, /sha256sum -- "prowlet-\$version\.tgz" > SHA256SUMS/)
+    assert.match(verify, /node scripts\/changelog-section\.mjs "\$GITHUB_REF_NAME"/)
+    assert.match(verify, /retention-days: 7/)
+    assert.doesNotMatch(code(verify), /npm publish/)
+  })
+
+  it('hands the tarball hash to publish as a job output, and publish refuses a file that hashes otherwise', () => {
+    const verify = job(RELEASE, 'verify')
+    assert.match(
+      verify,
+      /^ {4}outputs:\n {6}tarball_sha256: \$\{\{ steps\.pack\.outputs\.sha256 \}\}$/m,
+      'the hash leaves verify as a job output, which does not travel with the artifact',
+    )
+    assert.match(verify, /^ {8}id: pack$/m)
+    assert.match(verify, /echo "sha256=\$\(cut -d ' ' -f 1 SHA256SUMS\)" >> "\$GITHUB_OUTPUT"/)
+    const publish = job(RELEASE, 'publish')
+    assert.match(
+      publish,
+      /^ {10}EXPECTED_SHA256: \$\{\{ needs\.verify\.outputs\.tarball_sha256 \}\}$/m,
+    )
+    assert.match(publish, /grep -qE '\^\[0-9a-f\]\{64\}\$'/, 'an empty or malformed hash fails')
+    assert.match(publish, /\[ "\$actual" != "\$EXPECTED_SHA256" \]/)
+    assert.match(
+      RELEASE,
+      /the job output is what ties the published file to the run that scanned it/,
+    )
+  })
+
+  it('runs the package gate on the unpacked tarball in verify, with the needles required, before the artifact is uploaded', () => {
+    const verify = job(RELEASE, 'verify')
+    const gate = verify.indexOf(
+      'tar -xzf "$RUNNER_TEMP/release/prowlet-$version.tgz" -C "$RUNNER_TEMP/unpacked"',
+    )
+    assert.ok(gate > 0, 'the tarball is unpacked')
+    assert.match(
+      verify,
+      /node scripts\/package-gate\.mjs --require-needles "\$RUNNER_TEMP\/unpacked\/package"/,
+    )
+    assert.ok(verify.indexOf('id: pack') < gate && gate < verify.indexOf('actions/upload-artifact'))
+    assert.match(
+      verify.slice(gate - 200, gate),
+      /LEAK_SCAN_EXTRA: \$\{\{ secrets\.LEAK_SCAN_EXTRA \}\}/,
+      'the step that unpacks it has the needles',
+    )
+  })
+
+  it('creates the GitHub release in its own job, the only one that can write contents', () => {
+    for (const key of jobKeys(RELEASE)) {
+      const writes = /contents: write/.test(code(job(RELEASE, key)))
+      assert.equal(writes, key === 'github-release', key)
+    }
+    const release = job(RELEASE, 'github-release')
+    assert.deepEqual(permissions(release), ['contents: write'])
+    assert.doesNotMatch(code(release), /actions\/checkout/)
+    assert.match(release, /gh release create "\$GITHUB_REF_NAME"/)
+    assert.match(release, /--verify-tag/)
+    assert.match(release, /--prerelease/)
+    assert.match(release, /--notes-file "\$RUNNER_TEMP\/release\/NOTES\.md"/)
+  })
+})
+
+describe('pr-text.yml', () => {
+  it('runs on pull_request only, with the edited type, and never on pull_request_target', () => {
+    assert.equal(
+      triggers(PR_TEXT).trim(),
+      'pull_request:\n    types: [opened, edited, synchronize, reopened]',
+    )
+    assert.doesNotMatch(
+      code(PR_TEXT),
+      /pull_request_target|workflow_run|workflow_dispatch|schedule:/,
+    )
+  })
+
+  it('has read-only permissions and one job that reads the text through env', () => {
+    assert.deepEqual(topPermissions(PR_TEXT), ['contents: read'])
+    assert.deepEqual(jobKeys(PR_TEXT), ['pr-text'])
+    const scan = job(PR_TEXT, 'pr-text')
+    hasNoPermissionsKey(scan, 'pr-text')
+    assert.match(scan, /^ {10}PR_TITLE: \$\{\{ github\.event\.pull_request\.title \}\}$/m)
+    assert.match(scan, /^ {10}PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}$/m)
+    assert.match(scan, /^ {10}LEAK_SCAN_EXTRA: \$\{\{ secrets\.LEAK_SCAN_EXTRA \}\}$/m)
+    assert.match(scan, /^ {8}run: node scripts\/pr-text-scan\.mjs$/m)
+    assert.match(scan, /persist-credentials: false/)
+  })
+
+  it('requires the needles for a pull request from this repository, so the value cannot be a constant false', () => {
+    assert.match(
+      PR_TEXT,
+      /^ {10}REQUIRE_NEEDLES: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name == github\.repository && github\.actor != 'dependabot\[bot\]' \}\}$/m,
+    )
+    assert.doesNotMatch(code(PR_TEXT), /REQUIRE_NEEDLES: ['"]?(false|0)/i)
+  })
+})
+
+describe('codeql.yml', () => {
+  it('runs on push to main, pull_request and a weekly schedule, nothing else', () => {
+    assert.equal(
+      triggers(CODEQL)
+        .trim()
+        .replace(/\n\s*#.*$/gm, ''),
+      "push:\n    branches: [main]\n  pull_request:\n  schedule:\n    - cron: '23 4 * * 1'",
+    )
+    assert.doesNotMatch(code(CODEQL), /pull_request_target|workflow_run|workflow_dispatch/)
+  })
+
+  it('keeps the top level read-only and gives security-events: write to the analyze job alone', () => {
+    assert.deepEqual(topPermissions(CODEQL), ['contents: read'])
+    assert.deepEqual(jobKeys(CODEQL), ['analyze'])
+    assert.deepEqual(permissions(job(CODEQL, 'analyze')), [
+      'contents: read',
+      'security-events: write',
+      'actions: read',
+    ])
+    assert.doesNotMatch(code(CODEQL), /id-token|contents: write|self-hosted/)
+    assert.match(job(CODEQL, 'analyze'), /persist-credentials: false/)
+  })
+})
+
+describe('every workflow', () => {
+  const files = readdirSync(WORKFLOWS).filter((name) => name.endsWith('.yml'))
+
+  it('pins every action by a full commit SHA', () => {
+    assert.ok(files.length >= 4, 'control: the workflows are there')
+    for (const name of files) {
+      const uses = [...code(read(name)).matchAll(/^\s*- uses: (\S+)|^\s+uses: (\S+)/gm)].map(
+        (m) => m[1] ?? m[2] ?? '',
+      )
+      assert.ok(uses.length > 0, name)
+      for (const action of uses)
+        assert.match(action, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${name}: ${action}`)
+    }
+  })
+
+  it('never uses a self-hosted runner or the runner toggle', () => {
+    for (const name of files) assert.doesNotMatch(read(name), /self-hosted|CI_RUNNER/, name)
+  })
+
+  it('never uses the pull_request_target trigger, which would run with the base repository secrets', () => {
+    for (const name of files) assert.doesNotMatch(code(read(name)), /pull_request_target/, name)
+  })
+
+  it('has read-only top-level permissions in every workflow, and nothing else at the top', () => {
+    for (const name of files) assert.deepEqual(topPermissions(read(name)), ['contents: read'], name)
+  })
+
+  it('never reads the pull request title or body into a run script directly', () => {
+    const lines = PR_TEXT.split('\n')
+    assert.ok(
+      lines.some((line) => /\$\{\{\s*github\.event\.pull_request\.title/.test(line)),
+      'control: pr-text.yml reads the title',
+    )
+    for (const name of files) {
+      const lines = read(name).split('\n')
+      lines.forEach((line, i) => {
+        if (!/\$\{\{\s*github\.event\.pull_request\.(title|body)/.test(line)) return
+        assert.match(
+          lines[i - 1] ?? '',
+          /env:$|PR_(TITLE|BODY|BRANCH): /,
+          `${name}:${i + 1} is passed through env`,
+        )
+      })
+    }
+  })
+})

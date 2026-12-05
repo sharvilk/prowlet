@@ -1,0 +1,68 @@
+// `prowlet queue`: the jobs by state, newest information first within a state. Only ids, ages and
+// fixed sentences are printed: a pull request's title never is.
+//
+//   reviewing (1)
+//     acme/api#412  1a2b3c4  3 min
+//   queued (2)  ...
+//   backlog (5)   found at the first start; `prowlet review <repo>#<number>` asks for one
+//   failed (1)
+//     acme/api#9    9f8e7d6  2 h   the review ran out of time
+//   done, dropped, superseded: only those from today (your time zone)
+
+import type { CommandContext } from './commands.js'
+import { failureSentence, formatAge, shortSha } from './history.js'
+import type { QueuedJob, QueueState } from './watch-types.js'
+import { localDay } from './zonedTime.js'
+import { EXIT_OK, usage, withState } from './command-common.js'
+
+/** At most this many rows per state; the rest are counted. */
+export const ROWS_PER_STATE = 50
+
+const SECTIONS: readonly { state: QueueState; title: string; note?: string; today?: true }[] = [
+  { state: 'reviewing', title: 'reviewing' },
+  { state: 'queued', title: 'queued' },
+  {
+    state: 'backlog',
+    title: 'backlog',
+    note: 'open at the first start, not reviewed unless asked: `prowlet review <owner/repo#N>`',
+  },
+  { state: 'failed', title: 'failed', note: '`prowlet review <owner/repo#N>` tries again' },
+  { state: 'done', title: 'done today', today: true },
+  { state: 'dropped', title: 'dropped today', today: true },
+  { state: 'superseded', title: 'superseded today (a newer commit replaced them)', today: true },
+]
+
+export async function queueCommand(context: CommandContext): Promise<number> {
+  if (context.args.length > 0) return usage(context, 'queue')
+  return withState(context, async ({ config, store }) => {
+    const now = context.ports.clock.now()
+    const zone = config.schedule.timeZone
+    const today = localDay(now, zone)
+    const jobs = store.listJobs()
+    const out: string[] = []
+    for (const section of SECTIONS) {
+      let rows = jobs.filter((j) => j.state === section.state)
+      if (section.today === true) rows = rows.filter((j) => localDay(j.updatedAt, zone) === today)
+      if (rows.length === 0) continue
+      rows.sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id)
+      out.push(
+        `${section.title} (${rows.length})${section.note === undefined ? '' : `  ${section.note}`}`,
+      )
+      for (const job of rows.slice(0, ROWS_PER_STATE)) out.push(`  ${describe(job, now)}`)
+      if (rows.length > ROWS_PER_STATE) out.push(`  ... and ${rows.length - ROWS_PER_STATE} more`)
+    }
+    context.io.out(out.length === 0 ? 'nothing in the queue\n' : `${out.join('\n')}\n`)
+    return EXIT_OK
+  })
+}
+
+function describe(job: QueuedJob, now: number): string {
+  const base = `${`${job.repo}#${job.number}`.padEnd(24)}  ${shortSha(job.headSha)}  ${formatAge(now - job.updatedAt).padStart(6)}`
+  if (job.state === 'failed' || job.state === 'dropped') {
+    return `${base}  ${failureSentence(job.failure)}`
+  }
+  if (job.state === 'done' && job.findings !== null) {
+    return `${base}  ${job.findings} ${job.findings === 1 ? 'finding' : 'findings'}`
+  }
+  return base
+}

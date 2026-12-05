@@ -1,0 +1,190 @@
+// What `init` verifies before it writes anything: `git`, `gh` and `claude` are on PATH, `gh` is
+// signed in with the `repo` scope, and `claude` is signed in. The programs are asked only for
+// their sign-in status; their output is read for a few fixed facts and never printed or stored
+// (no token is ever requested), and nothing from it is repeated except a login name or an email
+// address that passes a strict shape check.
+//
+// The checks run with the environment the background service will have: its PATH (the folders of
+// these exact programs first), the user name (Claude Code finds a subscription login in the macOS
+// Keychain under it) and the configuration-location variables the service file carries.
+// A GitHub login that exists only as GH_TOKEN or GITHUB_TOKEN is the one exception: it is tried
+// last, passes (a foreground PRowlet can use it), and is flagged `tokenOnly`, because a service
+// file never holds a token.
+
+import { USER_LOGIN } from './github-parse.js'
+import type { Ports } from './ports.js'
+import { TOKEN_ENV_NAMES, serviceEnvironment, serviceRuntime } from './service.js'
+
+const CHECK_TIMEOUT_MS = 20_000
+const GITHUB_HOST = 'github.com'
+const EMAIL = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,255}$/
+
+export type Checks = {
+  passed: string[]
+  failed: string[]
+  /** The GitHub login was seen only through a token in the environment, which the service cannot use. */
+  tokenOnly: boolean
+}
+
+export type Ran = { ok: boolean; text: string; timedOut: boolean }
+
+const timedOutLine = (who: string): string =>
+  `${who}: the sign-in check did not answer within ${CHECK_TIMEOUT_MS / 1000} s; run it again`
+
+export async function ask(
+  ports: Pick<Ports, 'processes' | 'setup'>,
+  file: string,
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<Ran> {
+  try {
+    const ran = await ports.processes.run(file, args, {
+      cwd: ports.setup.home,
+      env,
+      timeoutMs: CHECK_TIMEOUT_MS,
+    })
+    return {
+      ok: !ran.timedOut && ran.exit.code === 0,
+      text: `${ran.stdout}\n${ran.stderr}`,
+      timedOut: ran.timedOut,
+    }
+  } catch {
+    return { ok: false, text: '', timedOut: false }
+  }
+}
+
+/** One sign-in check: the line `init` and `doctor` show, whether it passed, and the tool's status text. */
+export type SignIn = { ok: boolean; line: string; text: string; tokenOnly: boolean }
+
+/** The programs the checks run and the environment they run in (the background service's). */
+export type CheckContext = {
+  git: string | undefined
+  gh: string | undefined
+  claude: string | undefined
+  serviceEnv: Record<string, string | undefined>
+}
+
+export async function checkContext(
+  ports: Pick<Ports, 'processes' | 'setup'>,
+): Promise<CheckContext> {
+  const { setup } = ports
+  const search = setup.env['PATH'] ?? ''
+  const git = await setup.programs.find('git', search)
+  const gh = await setup.programs.find('gh', search)
+  const claude = await setup.programs.find('claude', search)
+  const runtime =
+    git !== undefined && gh !== undefined && claude !== undefined
+      ? await serviceRuntime(setup, { git, gh, claude })
+      : undefined
+  const serviceEnv = {
+    PATH: runtime?.path ?? search,
+    HOME: setup.home,
+    ...Object.fromEntries(serviceEnvironment(setup.env, setup.user)),
+  }
+  return { git, gh, claude, serviceEnv }
+}
+
+export async function checkGitHub(
+  ports: Pick<Ports, 'processes' | 'setup'>,
+  context?: CheckContext,
+): Promise<SignIn> {
+  const { setup } = ports
+  const { gh, serviceEnv } = context ?? (await checkContext(ports))
+  if (gh === undefined) {
+    return {
+      ok: false,
+      text: '',
+      tokenOnly: false,
+      line: 'GitHub: `gh` was not found; install it (https://cli.github.com), then run `gh auth login`',
+    }
+  }
+  let tokenOnly = false
+  const args = ['auth', 'status', '--hostname', GITHUB_HOST]
+  let status = await ask(ports, gh, args, serviceEnv)
+  if (!status.ok && !status.timedOut) {
+    const tokens = TOKEN_ENV_NAMES.flatMap((name) => {
+      const value = setup.env[name]
+      return value === undefined || value === '' ? [] : [[name, value] as const]
+    })
+    if (tokens.length > 0) {
+      const withToken = await ask(ports, gh, args, {
+        ...serviceEnv,
+        ...Object.fromEntries(tokens),
+      })
+      if (withToken.ok) {
+        status = withToken
+        tokenOnly = true
+      }
+    }
+  }
+  const fail = (line: string): SignIn => ({ ok: false, text: status.text, tokenOnly, line })
+  const scopes = /Token scopes:\s*(.*)/.exec(status.text)?.[1]
+  if (status.timedOut) return fail(timedOutLine('GitHub'))
+  if (!status.ok) return fail('GitHub: not signed in; run `gh auth login`')
+  if (scopes !== undefined && !/(^|[\s,'"])repo([\s,'"]|$)/.test(scopes)) {
+    return fail('GitHub: the token has no `repo` scope; run `gh auth refresh --scopes repo`')
+  }
+  const login = /account\s+(\S+)/.exec(status.text)?.[1]
+  return {
+    ok: true,
+    text: status.text,
+    tokenOnly,
+    line: `GitHub: signed in${login !== undefined && USER_LOGIN.test(login) ? ` as @${login}` : ''}${tokenOnly ? ' (through a token in the environment)' : ''}`,
+  }
+}
+
+export async function checkClaude(
+  ports: Pick<Ports, 'processes' | 'setup'>,
+  context?: CheckContext,
+): Promise<SignIn> {
+  const { claude, serviceEnv } = context ?? (await checkContext(ports))
+  if (claude === undefined) {
+    return {
+      ok: false,
+      text: '',
+      tokenOnly: false,
+      line: 'Claude: `claude` was not found; install Claude Code, then run `claude auth login`',
+    }
+  }
+  const status = await ask(ports, claude, ['auth', 'status'], serviceEnv)
+  let loggedIn = status.ok
+  let email: string | undefined
+  try {
+    const parsed: unknown = JSON.parse(status.text)
+    if (typeof parsed === 'object' && parsed !== null) {
+      const fields = parsed as Record<string, unknown>
+      if (fields['loggedIn'] === false) loggedIn = false
+      if (typeof fields['email'] === 'string' && EMAIL.test(fields['email']))
+        email = fields['email']
+    }
+  } catch {
+    // the status is not JSON: the exit code alone decides
+  }
+  if (status.timedOut) {
+    return { ok: false, text: status.text, tokenOnly: false, line: timedOutLine('Claude') }
+  }
+  return loggedIn
+    ? {
+        ok: true,
+        text: status.text,
+        tokenOnly: false,
+        line: `Claude: signed in${email === undefined ? '' : ` as ${email}`}`,
+      }
+    : {
+        ok: false,
+        text: status.text,
+        tokenOnly: false,
+        line: 'Claude: not signed in; run `claude auth login`',
+      }
+}
+
+export async function runChecks(ports: Pick<Ports, 'processes' | 'setup'>): Promise<Checks> {
+  const context = await checkContext(ports)
+  const passed: string[] = []
+  const failed: string[] = []
+  if (context.git === undefined) failed.push('git: `git` was not found; install it')
+  const github = await checkGitHub(ports, context)
+  const claude = await checkClaude(ports, context)
+  for (const check of [github, claude]) (check.ok ? passed : failed).push(check.line)
+  return { passed, failed, tokenOnly: github.tokenOnly }
+}

@@ -1,0 +1,359 @@
+// The scheduler's working parts behind one small API, for the command that runs reviews:
+//
+//   nextAction() ──► run? ──► [a usage-limit wait just ended: one small check first] ──► claim a job
+//                      │                                                                      │
+//                      └─ wait / idle                                        recordStart() ──► the panel (.., panelOptions())
+//                                                                                              │
+//                                                                      ok ──► recordSuccess()
+//                                                          failed ──► onFailure(job, ticket, failure)
+//                                                                       │ a `usage-limit` failure: pause the queue,
+//                                                                       │ job back to queued, no attempt counted,
+//                                                                       │ not counted against the cap; the limit
+//                                                                       │ coming back five times in a row (the
+//                                                                       │ sixth limit) pauses PRowlet itself
+//                                                                       ├ a `throttle` (rate-limit signal, no limit):
+//                                                                       │ job back, no attempt, reviews held 2, 4, 8
+//                                                                       │ minutes; a fourth in a row is ordinary
+//                                                                       ├ an `admin-pause`: ordinary, plus one notice
+//                                                                       ├ an ordinary failure that trips the circuit
+//                                                                       │ breaker: 'tripped', job back, no attempt (from
+//                                                                       │ its second give-back in a row, if some review
+//                                                                       │ succeeded since its last one, and from its third
+//                                                                       │ when the failed run used the seat: an attempt, and
+//                                                                       │ 'given-up' once its attempts are spent),
+//                                                                       │ reviews held for a while (breaker.ts)
+//                                                                       └ anything else: 'ordinary', the
+//                                                                         caller releases the claim as usual
+//
+// It reads what it needs from the state database and the clock and asks the session detector
+// (the one effect) only when everything else would let a review start.
+
+import { breakerFailure, breakerHold, readBreaker, INITIAL_BREAKER } from './breaker.js'
+import type { Clock, Rng } from './ports.js'
+import type { EngineFailure } from './engineTypes.js'
+import type { InteractiveState } from './interactive.js'
+import type { PanelOptions } from './panel.js'
+import type { ClearCheck } from './runner.js'
+import { engineReason } from './history.js'
+import { decide, panelOptionsFor } from './scheduler.js'
+import type { NextAction, ScheduleConfig } from './scheduler.js'
+import { MAX_CLAIM_ATTEMPTS } from './watcher.js'
+import type { NewNotification } from './notifications.js'
+import {
+  MAX_RELIMITS,
+  afterCheckFailed,
+  pauseAfterLimit,
+  readThrottle,
+  readUsagePause,
+  throttleFailure,
+} from './usageLimit.js'
+import type { UsagePause } from './usageLimit.js'
+import type { WatchStore } from './watch-ports.js'
+import { localDay } from './zonedTime.js'
+
+/** Failures that can only come after the model ran and was billed. The others (a signed-out `claude`, an outage, a refused checkout) cost nothing unless their envelope reported a cost. */
+const SEAT_KINDS: ReadonlySet<string> = new Set([
+  'timeout',
+  'truncated',
+  'killed-by-signal',
+  'not-json',
+  'bad-envelope',
+  'forbidden-tool',
+  'budget',
+  'bad-findings',
+  'bad-verdicts',
+  'bad-cross',
+])
+
+/** Looks for the owner's open Claude Code sessions. It never throws: a failure is `unknown`. */
+export type SessionDetector = {
+  detect(): Promise<InteractiveState>
+}
+
+export type SchedulingStore = Pick<
+  WatchStore,
+  | 'getState'
+  | 'patchState'
+  | 'listJobs'
+  | 'holdForUsageLimit'
+  | 'reviewsOn'
+  | 'addReviews'
+  | 'abandonClaim'
+>
+
+/** Something worth logging that the scheduler cannot log itself (it has no logger). */
+export type SchedulingCondition =
+  | { kind: 'usage-limit-state-malformed' }
+  /** The limit came back `MAX_RELIMITS` times in a row: PRowlet paused itself and keeps the queue. Raised once, when it happens. */
+  | { kind: 'usage-limit-gave-up'; scope: string; relimits: number }
+  /** A run showed that an administrator switched Claude off for the account. Raised once per episode. */
+  | { kind: 'admin-pause' }
+  /** A rate-limit signal without a usage limit: the job went back and reviews are held until `until`. */
+  | { kind: 'throttle'; streak: number; until: number }
+  /** What the check at the end of a usage-limit wait found; `until` is the next try or the new pause's end. */
+  | {
+      kind: 'usage-limit-check'
+      outcome: 'answered' | 'limited' | 'failed' | 'resumed-anyway'
+      until: number | null
+    }
+
+/** Which local day a started review was counted on, so a limit can take exactly that count back. */
+export type StartTicket = { day: string }
+
+export type Scheduling = {
+  nextAction(): Promise<NextAction>
+  /** Counts a review against today's cap; call it when a job has been claimed and is about to run. */
+  recordStart(): StartTicket
+  /** A review worked: the seat is evidently available, so the back-off count and the circuit breaker start again. */
+  recordSuccess(): void
+  /**
+   * A review failed. A `usage-limit` failure pauses the whole queue until its reset (or a back-off),
+   * puts the job back as queued with its attempts unchanged, and takes the review back off today's
+   * count: returns `paused` (the waits back off up to 3 hours); the limit coming back five times in a row (the sixth limit), with no review that worked between, also pauses
+   * PRowlet as `prowlet pause` would and returns `gave-up`. Any other
+   * failure goes to the circuit breaker: when it trips (three in a row from at least two jobs) the job
+   * goes back as queued (an attempt is counted from its third give-back in a row when the failed run used the Claude seat), the review is taken back off today's count, and
+   * `tripped` (or `given-up` when its attempts ran out) is returned; otherwise nothing changes and it returns `ordinary`. Stops, a pull
+   * request that moved, a diff too big for one review and a REVIEW.md scan hit are not failures: the caller never
+   * passes them here.
+   */
+  onFailure(
+    jobId: number,
+    ticket: StartTicket,
+    failure: EngineFailure,
+    /** Written in the same transaction when the breaker gives the job up (its attempts ran out). */
+    giveUp?: NewNotification,
+  ): 'paused' | 'gave-up' | 'throttled' | 'tripped' | 'given-up' | 'ordinary'
+  /** When reviews are held by the circuit breaker, until when; else null. */
+  breakerHold(): number | null
+  /** True once per episode, right after the breaker first trips; the caller writes it to the history. */
+  takeBreakerAlert(): boolean
+  /** The pause in force now, or null. */
+  activePause(): UsagePause | null
+  /** The panel's options for the configured per-review budget. */
+  panelOptions(): PanelOptions
+}
+
+export function createScheduling(deps: {
+  clock: Clock
+  store: SchedulingStore
+  sessions: SessionDetector
+  config: ScheduleConfig
+  /** Draws the random part of the wait after a stated reset. */
+  rng: Rng
+  /**
+   * The small check at the end of a usage-limit wait. Without it (the `status` command) the scheduler
+   * only says the check is due and never runs one.
+   */
+  clearCheck?: (signal?: AbortSignal) => Promise<ClearCheck>
+  /** A stop request: it ends a running check, and a check it ended changes nothing. */
+  stop?: AbortSignal
+  /** Told when the stored pause is not a whole pause and was ignored. */
+  onCondition?: (condition: SchedulingCondition) => void
+}): Scheduling {
+  const { clock, store, sessions, config, rng } = deps
+
+  let reportedMalformed = false
+  const storedPause = (): UsagePause | null => {
+    const { pause, malformed } = readUsagePause(store.getState().usageLimit, clock.now())
+    if (malformed && !reportedMalformed) {
+      reportedMalformed = true
+      deps.onCondition?.({ kind: 'usage-limit-state-malformed' })
+    }
+    return pause
+  }
+
+  const activePause = (): UsagePause | null => {
+    const pause = storedPause()
+    return pause !== null && pause.until > clock.now() ? pause : null
+  }
+
+  const heldUntil = (now: number): number | null => {
+    const stored = readBreaker(store.getState().breaker)
+    const hold = breakerHold(stored, now)
+    if (hold !== null && stored.until !== null && hold < stored.until)
+      store.patchState({ breaker: { ...stored, until: hold } })
+    return hold
+  }
+
+  const input = (interactive: InteractiveState) => {
+    const now = clock.now()
+    const jobs = store.listJobs(['queued', 'reviewing'])
+    return {
+      now,
+      config,
+      queued: jobs.filter((j) => j.state === 'queued').length,
+      running: jobs.some((j) => j.state === 'reviewing'),
+      paused: store.getState().paused,
+      pausedFor: store.getState().pausedFor,
+      reviewsToday: store.reviewsOn(localDay(now, config.timeZone)),
+      usagePause: storedPause(),
+      breakerUntil: heldUntil(now),
+      throttleUntil: readThrottle(store.getState().throttle, now)?.until ?? null,
+      interactive,
+    }
+  }
+
+  let alert = false
+
+  const giveUpNow = (pause: UsagePause, now: number): void => {
+    store.patchState({ paused: true, pausedAt: now, pausedFor: 'usage-limit' })
+    deps.onCondition?.({
+      kind: 'usage-limit-gave-up',
+      scope: pause.scope,
+      relimits: pause.relimits,
+    })
+  }
+
+  /** What the check at the end of a wait found, applied to the stored pause. */
+  const settleCheck = async (
+    pause: UsagePause,
+    check: (signal?: AbortSignal) => Promise<ClearCheck>,
+  ): Promise<void> => {
+    let result: ClearCheck
+    try {
+      result = await check(deps.stop)
+    } catch {
+      result = { kind: 'failed' }
+    }
+    // A stop request ended the check: it says nothing about the seat, so nothing is recorded.
+    if (deps.stop?.aborted === true) return
+    const now = clock.now()
+    if (result.kind === 'answered') {
+      store.patchState({ usageLimit: { ...pause, cleared: true, failedChecks: 0 } })
+      deps.onCondition?.({ kind: 'usage-limit-check', outcome: 'answered', until: null })
+    } else if (result.kind === 'limited') {
+      const again = pauseAfterLimit({
+        hit: result.hit,
+        now,
+        ownerTimeZone: config.timeZone,
+        previous: pause,
+        rng,
+      })
+      store.patchState({ usageLimit: again })
+      deps.onCondition?.({ kind: 'usage-limit-check', outcome: 'limited', until: again.until })
+      if (again.relimits >= MAX_RELIMITS) giveUpNow(again, now)
+    } else {
+      const next = afterCheckFailed(pause, now)
+      if (next.resume) {
+        store.patchState({
+          usageLimit: { ...pause, cleared: true, failedChecks: pause.failedChecks + 1 },
+        })
+        deps.onCondition?.({ kind: 'usage-limit-check', outcome: 'resumed-anyway', until: null })
+      } else {
+        store.patchState({
+          usageLimit: { ...pause, until: next.until, failedChecks: next.failedChecks },
+        })
+        deps.onCondition?.({ kind: 'usage-limit-check', outcome: 'failed', until: next.until })
+      }
+    }
+  }
+
+  return {
+    async nextAction() {
+      let interactive: InteractiveState = 'closed'
+      let decision = decide(input(interactive))
+      if (decision.action === 'run' && config.waitForInteractive) {
+        try {
+          interactive = await sessions.detect()
+        } catch {
+          interactive = 'unknown'
+        }
+        decision = decide(input(interactive))
+      }
+      if (decision.action !== 'run') return decision
+      const pause = storedPause()
+      if (pause === null || pause.cleared || pause.until > clock.now()) return decision
+      if (deps.clearCheck === undefined) {
+        return {
+          action: 'wait',
+          until: null,
+          reason: 'usage-limit-check',
+          scope: pause.scope,
+          resetText: pause.resetText,
+        }
+      }
+      await settleCheck(pause, deps.clearCheck)
+      return decide(input(interactive))
+    },
+
+    recordStart() {
+      const day = localDay(clock.now(), config.timeZone)
+      store.addReviews(day, 1)
+      return { day }
+    },
+
+    recordSuccess() {
+      const state = store.getState()
+      if (state.usageLimit !== null) store.patchState({ usageLimit: null })
+      if (state.throttle !== null) store.patchState({ throttle: null })
+      if (state.adminPause !== null) store.patchState({ adminPause: null })
+      if (JSON.stringify(state.breaker) !== JSON.stringify(INITIAL_BREAKER)) {
+        store.patchState({ breaker: INITIAL_BREAKER })
+      }
+    },
+
+    onFailure(jobId, ticket, failure, giveUp) {
+      const now = clock.now()
+      const hit = failure.limit
+      if (failure.kind === 'throttle') {
+        const next = throttleFailure(readThrottle(store.getState().throttle, now), now)
+        if (next.hold) {
+          store.abandonClaim(jobId, now, ticket.day)
+          store.patchState({ throttle: next.throttle })
+          deps.onCondition?.({ kind: 'throttle', ...next.throttle })
+          return 'throttled'
+        }
+        store.patchState({ throttle: { streak: next.streak, until: now } })
+      }
+      if (failure.kind === 'admin-pause' && store.getState().adminPause === null) {
+        store.patchState({ adminPause: { at: now } })
+        deps.onCondition?.({ kind: 'admin-pause' })
+      }
+      if (failure.kind === 'usage-limit' && hit === undefined) return 'ordinary'
+      if (failure.kind !== 'usage-limit' || hit === undefined) {
+        const result = breakerFailure(readBreaker(store.getState().breaker), jobId, now)
+        store.patchState({ breaker: result.state })
+        if (!result.tripped) return 'ordinary'
+        const ended = store.abandonClaim(jobId, now, ticket.day, true, {
+          maxAttempts: MAX_CLAIM_ATTEMPTS,
+          reason: engineReason(failure.kind),
+          seatSpent: SEAT_KINDS.has(failure.kind) || (failure.spentUsd ?? 0) > 0,
+          ...(giveUp === undefined ? {} : { notification: giveUp }),
+        })
+        alert ||= result.newEpisode
+        return ended === 'failed' ? 'given-up' : 'tripped'
+      }
+      const previous = storedPause()
+      const pause = pauseAfterLimit({
+        hit,
+        now,
+        ownerTimeZone: config.timeZone,
+        previous,
+        rng,
+      })
+      store.holdForUsageLimit(jobId, pause, now, ticket.day)
+      if (pause.relimits >= MAX_RELIMITS) {
+        giveUpNow(pause, now)
+        return 'gave-up'
+      }
+      return 'paused'
+    },
+
+    activePause,
+
+    breakerHold() {
+      return breakerHold(readBreaker(store.getState().breaker), clock.now())
+    },
+
+    takeBreakerAlert() {
+      const was = alert
+      alert = false
+      return was
+    },
+
+    panelOptions() {
+      return panelOptionsFor(config)
+    },
+  }
+}

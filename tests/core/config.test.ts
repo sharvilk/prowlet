@@ -1,0 +1,210 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { describeIssue, resolveConfig } from '../../src/core/config.js'
+import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
+import { DEFAULT_WATCH_CONFIG } from '../../src/core/watch-scope.js'
+
+const LA = 'America/Los_Angeles'
+
+// The example config.toml the product documents, every key it shows.
+const EXAMPLE_CONFIG = `[watch]
+allow = "list"                       # "list": only the [repos] below; "all": every repository where your review is requested
+safety_net_search_minutes = 5        # review-requested:@me, for anything the notifications missed
+
+[schedule]                           # when a review may start (built: the strict reader accepts exactly these)
+quiet_hours = "22:00-07:00"
+# max_reviews_per_day = 20           # no cap unless set
+time_zone = "America/Los_Angeles"
+wait_for_interactive = false
+interactive_unknown = "run"
+# review_budget_usd = 1.5            # no budget unless set
+
+[clones]                             # built: PRowlet's own clone store under ~/.prowlet/clones
+max_gib = 20                         # a new clone is refused once the store is this big
+
+[notify]
+macos = true
+webhook = ""                         # on a server: an ntfy, Slack or Discord URL
+
+[repos."sharvilk/*"]
+teams = true                         # also review when one of your teams is asked
+
+[repos."acme/api"]
+approve = true                       # this repository may be approved (a switch; no path or size gates)
+
+[skip]
+labels = ["no-ai-review"]
+authors = ["dependabot[bot]"]
+
+`
+
+function load(text: string) {
+  const r = resolveConfig(text, LA)
+  assert.ok(r.ok, r.ok ? '' : r.issues.map(describeIssue).join('; '))
+  return r.config
+}
+function problems(text: string): string[] {
+  const r = resolveConfig(text, LA)
+  assert.ok(!r.ok, 'expected the configuration to be refused')
+  return r.issues.map(describeIssue)
+}
+
+describe('the configuration file', () => {
+  it('gives the defaults for an empty file: nothing watched, notifications off', () => {
+    const config = load('')
+    assert.deepEqual(config.watch, DEFAULT_WATCH_CONFIG)
+    assert.deepEqual(config.schedule, { ...DEFAULT_SCHEDULE, timeZone: LA })
+    assert.deepEqual(config.notify, { macos: false, webhook: '' })
+    assert.deepEqual(config.clones, { maxGib: 20 })
+    assert.equal(config.schedule.waitForInteractive, false, 'reviews do not wait for his sessions')
+  })
+
+  it('reads a whole file into the settings the watcher, the scheduler and the notifier take', () => {
+    const config = load(`
+[watch]
+allow = "list"
+safety_net_search_minutes = 10
+
+[repos."Acme/API"]
+teams = false
+
+[skip]
+labels = ["wip"]
+authors = ["renovate[bot]"]
+
+[schedule]
+max_reviews_per_day = 5
+quiet_hours = "22:00-07:00"
+time_zone = "Europe/London"
+wait_for_interactive = false
+interactive_unknown = "wait"
+review_budget_usd = 3
+
+[notify]
+macos = true
+webhook = "https://hooks.example.com/abc"
+
+[clones]
+max_gib = 5
+`)
+    assert.equal(config.watch.safetyNetMinutes, 10)
+    assert.deepEqual(config.watch.repos, [{ pattern: 'acme/api', settings: { teams: false } }])
+    assert.deepEqual(config.watch.skipAuthors, ['renovate[bot]'])
+    assert.equal(config.schedule.dailyCap, 5)
+    assert.equal(config.schedule.timeZone, 'Europe/London')
+    assert.equal(config.schedule.waitForInteractive, false)
+    assert.equal(config.schedule.whenInteractiveUnknown, 'wait')
+    assert.equal(config.schedule.reviewBudgetUsd, 3)
+    assert.deepEqual(config.notify, { macos: true, webhook: 'https://hooks.example.com/abc' })
+    assert.deepEqual(config.clones, { maxGib: 5 })
+  })
+
+  it('does not change the interactive-session default', () => {
+    assert.equal(load('').schedule.waitForInteractive, DEFAULT_SCHEDULE.waitForInteractive)
+  })
+
+  it('refuses a string where a switch belongs, naming the key and its line', () => {
+    assert.deepEqual(problems('[notify]\nmacos = "true"\n'), [
+      "line 2: 'notify.macos': must be true or false (without quotes)",
+    ])
+    assert.deepEqual(problems('[schedule]\nwait_for_interactive = "false"\n'), [
+      "line 2: 'schedule.wait_for_interactive': must be true or false",
+    ])
+  })
+
+  it('refuses an unknown key anywhere, so a misspelling is never a silent default', () => {
+    assert.deepEqual(problems('quiet = 1\n'), ["line 1: 'quiet': unknown setting"])
+    assert.deepEqual(problems('[schedule]\nquiet_hour = "22:00-07:00"\n'), [
+      "line 2: 'schedule.quiet_hour': unknown setting",
+    ])
+    assert.deepEqual(problems('[notify]\nslack = "x"\n'), [
+      "line 2: 'notify.slack': unknown setting",
+    ])
+    assert.match(problems('[watch]\nquiet_hours = "22:00-07:00"\n').join(), /watch\.quiet_hours/)
+    assert.match(problems('[repos."acme/api"]\nlane = "draft"\n').join(), /lane/)
+  })
+
+  it('refuses a tables-where-values and values-where-tables mix', () => {
+    assert.match(problems('schedule = 3\n').join(), /'schedule' must be a table/)
+    assert.match(problems('notify = true\n').join(), /'notify' must be a table/)
+    assert.match(problems('clones = "x"\n').join(), /'clones' must be a table/)
+  })
+
+  it('reports every schedule value that is out of range, with its line', () => {
+    const got = problems(
+      '[schedule]\nmax_reviews_per_day = -1\nquiet_hours = "late"\nreview_budget_usd = 500\ntime_zone = "Mars/Base"\n',
+    )
+    assert.equal(got.length, 4)
+    assert.ok(got.some((p) => p.startsWith("line 2: 'schedule.max_reviews_per_day'")))
+    assert.ok(got.some((p) => p.startsWith("line 3: 'schedule.quiet_hours'")))
+    assert.ok(got.some((p) => p.startsWith("line 4: 'schedule.review_budget_usd'")))
+    assert.ok(got.some((p) => p.startsWith("line 5: 'schedule.time_zone'")))
+  })
+
+  it('checks the webhook and never repeats it', () => {
+    const got = problems('[notify]\nwebhook = "http://hooks.example.com/SECRET"\n')
+    assert.equal(got.length, 1)
+    assert.ok(!got[0]?.includes('SECRET'))
+    assert.match(got[0] ?? '', /webhook/)
+    assert.equal(load('[notify]\nwebhook = ""\n').notify.webhook, '')
+    assert.match(problems('[notify]\nwebhook = 5\n').join(), /must be text/)
+  })
+
+  it('wants max_gib to be a whole number of GiB', () => {
+    for (const bad of ['0', '-1', '2.5', '"20"', 'true', '100001']) {
+      assert.match(
+        problems(`[clones]\nmax_gib = ${bad}\n`).join(),
+        /line 2: 'clones.max_gib': must be a whole number of GiB from 1 to 100000/,
+        bad,
+      )
+    }
+    assert.equal(load('[clones]\nmax_gib = 1\n').clones.maxGib, 1)
+  })
+
+  it('refuses the old [clones] repository entries as unknown settings, naming the line', () => {
+    assert.deepEqual(problems('[clones]\n"acme/api" = "/Users/me/src/api"\n'), [
+      "line 2: 'clones.acme/api': unknown setting",
+    ])
+    assert.deepEqual(problems('[clones]\nmax_gib = 3\n"A/B" = "/x"\n'), [
+      "line 3: 'clones.A/B': unknown setting",
+    ])
+  })
+
+  it('names the line of a syntax error and nothing else', () => {
+    assert.deepEqual(problems('[watch]\nallow = all\n'), [
+      "line 2: 'watch.allow': the value is not understood: write true or false, a number, text in quotes or a list of text in quotes",
+    ])
+  })
+
+  it('finds the line of a key the watcher reads', () => {
+    assert.match(problems('[watch]\nallow = "some"\n').join(), /^line 2: 'watch\.allow'/)
+  })
+  it('never prints text from the file in a syntax error unless it is a setting PRowlet knows', () => {
+    for (const text of [
+      '"https://hook.example/T0KEN"\n',
+      'supersecrettoken123\n',
+      '"T0KEN" = 3 4\n',
+    ]) {
+      for (const line of problems(text)) {
+        assert.ok(!line.includes('T0KEN') && !line.includes('supersecret'), line)
+      }
+    }
+    assert.deepEqual(problems('"https://hook.example/T0KEN"\n'), [
+      'line 1: a line that is not `key = value`',
+    ])
+    assert.deepEqual(problems('[watch]\nallow = "all" "x"\n'), [
+      "line 2: 'watch.allow': unexpected text after the value",
+    ])
+  })
+
+  it('puts a line number on an error about a repository table', () => {
+    assert.match(problems('[watch]\nallow = "list"\n[repos."not a repo"]\n')[0] ?? '', /^line 3: /)
+    assert.match(problems('[repos."acme/api"]\nlane = "x"\n')[0] ?? '', /^line 2: /)
+  })
+
+  it('accepts the documented example configuration', () => {
+    const config = load(EXAMPLE_CONFIG)
+    assert.equal(config.watch.repos.find((r) => r.pattern === 'acme/api')?.settings.approve, true)
+  })
+})

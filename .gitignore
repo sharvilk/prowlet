@@ -1,0 +1,12 @@
+.DS_Store
+.worktrees/
+.stage/
+.scratch/
+node_modules/
+.env
+.env.*
+!.env.example
+
+dist/
+.test-dist/
+.leak-needles

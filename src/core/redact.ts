@@ -1,0 +1,221 @@
+// Takes secrets and the owner's home folder out of text before anything could be posted. A review is
+// written by a model that can read files, and the checkout's checks only stop reads outside it while
+// the owner's own Claude settings allow nothing wider, so this runs on every piece of text a finding
+// carries whatever the model was shown.
+//
+//   text ─► private key blocks ─► known token shapes ─► credentials in a URL ─► key = value pairs
+//   text ─► home-folder paths                each hit becomes REDACTED-kind and is counted
+//
+// Secrets and home paths are separate steps with separate counts: a secret in a finding means the model
+// had something it should never have had, while a home path is often only a route such as `/users/42`.
+// A marker holds no bracket, parenthesis or backtick, so it cannot help build a link or a code span.
+//
+// Known limits: a bare 40-character AWS secret with no `aws` word and no access key id near it passes
+// (matching every 40-character base64 string would hide ordinary hashes and ids); a raw `@` inside a
+// URL password ends it early; a generic `sk-` key directly after a letter or digit passes.
+//
+// It is a list of shapes, not a proof: a secret in a shape not listed here passes. A count above zero
+// is itself a signal worth acting on, because the model should never have had a secret to quote.
+
+export type Redacted = { text: string; count: number }
+
+const mark = (kind: string): string => `REDACTED-${kind}`
+
+type Rule = { kind: string; pattern: RegExp }
+
+// The body of a `gh?_` token stops before the next `gh?_` prefix, so two tokens written back to back are two hits.
+// A token may be split by one line break, and its prefix may be URL-encoded (`ghp%5F`, `sk%2Dant`).
+const NL = String.raw`(?:[ \t]*\r?\n[ \t]*)?`
+const UNDERSCORE = String.raw`(?:_|%5[Ff])`
+const DASH = String.raw`(?:-|%2[Dd])`
+
+// The distinctive prefixes carry no left boundary on purpose: hidden-character stripping can glue a
+// letter in front of a token (`a<zero-width>ghp_...`), and a prefix this specific has almost no look-alikes.
+// The generic `sk-` key is the exception: it needs a non-alphanumeric before it, or `task-queue-...` would match.
+const RULES: readonly Rule[] = [
+  {
+    kind: 'private-key',
+    // An unterminated block runs to the end of the text: the rest of it is key material or unknown.
+    pattern:
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
+  },
+  {
+    // The body of a key whose BEGIN line was cut off: base64 lines running into an END line.
+    kind: 'private-key',
+    pattern:
+      /(?:^[ \t]*[A-Za-z0-9+/=]{16,}[ \t]*\r?\n){1,200}[ \t]*-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/gm,
+  },
+  {
+    kind: 'github-token',
+    pattern: new RegExp(
+      `gh[pousr]${UNDERSCORE}${NL}(?:(?!gh[pousr]${UNDERSCORE})[A-Za-z0-9]){16,255}|github_pat${UNDERSCORE}${NL}[A-Za-z0-9_]{16,255}`,
+      'g',
+    ),
+  },
+  {
+    kind: 'aws-access-key',
+    pattern: new RegExp(
+      `(?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA)${NL}[A-Z0-9]{16}(?![A-Za-z0-9])`,
+      'g',
+    ),
+  },
+  {
+    kind: 'aws-secret-key',
+    pattern:
+      /(?<![A-Za-z0-9])(?:aws)[\w\s.-]{0,24}(?:secret|key)[\w\s.-]{0,24}["']?\s*[:=]\s*["']?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])/gi,
+  },
+  {
+    kind: 'slack-token',
+    pattern: new RegExp(`xox[abeprs]${DASH}[A-Za-z0-9-]{10,}|xapp${DASH}[A-Za-z0-9-]{10,}`, 'g'),
+  },
+  {
+    kind: 'anthropic-key',
+    pattern: new RegExp(`sk${DASH}ant${DASH}${NL}[A-Za-z0-9_-]{16,}`, 'g'),
+  },
+  {
+    kind: 'openai-key',
+    pattern: new RegExp(
+      `sk${DASH}(?:proj|svcacct|admin)${DASH}${NL}[A-Za-z0-9_-]{32,}|(?<![A-Za-z0-9])sk${DASH}[A-Za-z0-9_-]{32,}`,
+      'g',
+    ),
+  },
+  { kind: 'jwt', pattern: /eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g },
+  {
+    kind: 'bearer-token',
+    pattern: /(?<![A-Za-z0-9])(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]{16,}=*/g,
+  },
+  {
+    // user:password@host. The password may hold a "/" or "%xx"; "host:8080/path@x" is not one (a port
+    // and a path), so a password that is only digits up to a "/" is left alone. A raw "@" in a password
+    // is not covered: the first "@" ends it.
+    kind: 'url-credentials',
+    pattern: /(?<=:\/\/)[^\s/:@]+:(?!\d{1,5}(?:\/|$))[^\s@]+(?=@)/g,
+  },
+]
+
+// A 40-character secret that follows an AWS access key id within a short distance.
+const AWS_PAIR = new RegExp(
+  `((?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9])[^A-Za-z0-9/+=]{1,100}?)([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])`,
+  'g',
+)
+
+// name = value, name: value, "name": "value" where the name says it is a secret. A quoted value of any
+// length counts for a name that ends in password, passwd or secret (`password: "abcde"`); for the other
+// names a quoted value needs six characters, an unquoted one eight and a digit.
+const ASSIGNMENT =
+  /\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
+const SHORT_QUOTED_NAME = /(?:password|passwd|secret)$/i
+
+// Where the home folder is named. Each pattern takes the path to the end of its word; a name in
+// /Users/<name> or /home/<name> may hold up to three words with spaces when a "/" follows them.
+const TAIL = String.raw`[^\s'"\x60<>)\]]`
+const POSIX_WORD = String.raw`[^\s/\\'"\x60<>)\]]+`
+const WIN_WORD = String.raw`[^\s\\/'"\x60<>)\]]+`
+const POSIX_NAME = String.raw`(?:${POSIX_WORD}(?: ${POSIX_WORD}){1,2}(?=/)|${POSIX_WORD})`
+const WIN_NAME = String.raw`(?:${WIN_WORD}(?: ${WIN_WORD}){1,2}(?=[\\/])|${WIN_WORD})`
+// A doubled leading slash (`//Users/name`) is the same path as `/Users/name`; only a slash glued to a
+// word (`a//Users`) is a folder of something else.
+const POSIX_START = String.raw`(?:file://(?:localhost)?|(?<![\w.~-])(?<![\w.~-]/)(?:/(?=/))?)`
+
+const HOME_PATHS: readonly RegExp[] = [
+  // C:\Users\name, C:/Users/name, file:///C:/Users/name
+  new RegExp(String.raw`(?:file:///)?[A-Za-z]:[\\/]Users[\\/]${WIN_NAME}(?:[\\/]${TAIL}*)?`, 'gi'),
+  // /Users/name, /home/name (also with extra slashes before the name), also as file:///Users/name, in any letter case
+  new RegExp(String.raw`${POSIX_START}/(?:users|home)/+${POSIX_NAME}(?:/${TAIL}*)?`, 'gi'),
+  new RegExp(String.raw`${POSIX_START}/root/${TAIL}+`, 'gi'),
+  // ~/anything and ~name/anything
+  new RegExp(String.raw`(?<![\w.~/\\-])~(?:[A-Za-z_][\w.-]*)?/${TAIL}+`, 'g'),
+  // $HOME/x, ${HOME}/x, %USERPROFILE%, %HOMEDRIVE%%HOMEPATH%
+  new RegExp(String.raw`(?<![\w$])\$(?:HOME\b|\{HOME\})[\\/]${TAIL}+`, 'gi'),
+  new RegExp(
+    String.raw`%(?:USERPROFILE|HOMEDRIVE|HOMEPATH)%(?:%HOMEPATH%)?(?:[\\/]${TAIL}*)?`,
+    'gi',
+  ),
+]
+
+const HOME_MARK = mark('home-path')
+const MARKERS: ReadonlySet<string> = new Set([
+  ...RULES.map((rule) => mark(rule.kind)),
+  mark('aws-secret-key'),
+  mark('secret'),
+])
+
+function replaceAll(text: string, pattern: RegExp, kind: string): Redacted {
+  let count = 0
+  const out = text.replace(pattern, () => {
+    count++
+    return mark(kind)
+  })
+  return { text: out, count }
+}
+
+function redactSecretsOnce(input: string): Redacted {
+  let text = input
+  let count = 0
+  const add = (done: Redacted) => {
+    text = done.text
+    count += done.count
+  }
+  // First, while the key id that locates the secret is still in the text.
+  text = text.replace(AWS_PAIR, (_all, key: string) => {
+    count++
+    return key + mark('aws-secret-key')
+  })
+  for (const rule of RULES) add(replaceAll(text, rule.pattern, rule.kind))
+  text = text.replace(
+    ASSIGNMENT,
+    (all, name: string, glue: string, quote?: string, quoted?: string, bare?: string) => {
+      const value = quoted ?? bare ?? ''
+      if (MARKERS.has(value)) return all
+      if (quote !== undefined && value.length < 6 && !SHORT_QUOTED_NAME.test(name)) return all
+      // An unquoted value is only taken as a secret when it looks like one: it holds a digit.
+      if (quote === undefined && !/\d/.test(value)) return all
+      count++
+      return `${name}${glue}${quote ?? ''}${mark('secret')}${quote ?? ''}`
+    },
+  )
+  return { text, count }
+}
+
+/**
+ * Removes secret shapes and credentials; the text keeps its shape around each marker. A marker can leave
+ * the pieces of another secret next to each other (`aws_key=<40>=<40>`), so it repeats until the text
+ * stops changing.
+ */
+export function redactSecrets(input: string): Redacted {
+  let text = input
+  let count = 0
+  for (let round = 0; round < 5; round++) {
+    const done = redactSecretsOnce(text)
+    count += done.count
+    if (done.text === text) break
+    text = done.text
+  }
+  return { text, count }
+}
+
+/** True when the text names a path in a home folder. */
+export function hasHomePath(text: string): boolean {
+  return HOME_PATHS.some((pattern) =>
+    new RegExp(pattern.source, pattern.flags.replace('g', '')).test(text),
+  )
+}
+
+/** Replaces home-folder paths (`/Users/name/...`, `/home/name/...`, `~/...`, `$HOME/...`) with a marker. */
+export function redactHomePaths(input: string): Redacted {
+  let text = input
+  let count = 0
+  for (const pattern of HOME_PATHS) {
+    text = text.replace(pattern, () => {
+      count++
+      return HOME_MARK
+    })
+  }
+  return { text, count }
+}
+
+/** What stands in for a quoted piece of code that came from the owner's home folder. */
+export const HOME_EVIDENCE_REMOVED = mark('home-file-contents')
+
+/** What stands in for a quoted piece of code whose secret only shows once its references and escapes are decoded. */
+export const SECRET_EVIDENCE_REMOVED = mark('secret-contents')

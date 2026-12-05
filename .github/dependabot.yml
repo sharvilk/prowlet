@@ -1,0 +1,38 @@
+# Keep dependencies current: monthly and grouped (weekly is too noisy), with a short cooldown so a brand-new
+# release settles before it is picked up. Minor and patch updates batch into one pull request a month; a major
+# update arrives in a pull request of its own, so its title names it and the diff is the only thing to review.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
+    groups:
+      npm-dependencies:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+      github-actions-major:
+        group-by: dependency-name
+        update-types:
+          - major

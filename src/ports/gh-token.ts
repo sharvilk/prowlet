@@ -1,0 +1,86 @@
+// The owner's GitHub token, asked of the GitHub CLI (`gh auth token`) through the process port.
+// It lives in this object's memory for a few minutes and nowhere else: never written to disk or
+// the database, never in a log, and never in an error message.
+
+import type { Clock, ProcessPort } from '../core/ports.js'
+import { TokenUnavailableError } from '../core/github-errors.js'
+import type { TokenSource } from '../core/watch-ports.js'
+
+const TOKEN_TTL_MS = 10 * 60_000
+const GH_TIMEOUT_MS = 15_000
+/** The only host PRowlet talks to; the token asked of `gh` is the one for it. */
+const GITHUB_HOST = 'github.com'
+/** Printable ASCII with no space: nothing that could end a header line. */
+const TOKEN_SHAPE = /^[\x21-\x7e]{1,255}$/
+
+/**
+ * The variables `gh` needs to find its login or a token given by the environment; nothing else is
+ * passed on. `GH_HOST` is left out on purpose: it could point `gh` at an Enterprise host whose
+ * token would then be sent to api.github.com.
+ */
+const GH_ENV = ['PATH', 'HOME', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_CONFIG_DIR', 'XDG_CONFIG_HOME']
+
+export function ghEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+  return Object.fromEntries(GH_ENV.map((k) => [k, env[k]]))
+}
+
+export function ghTokenSource(options: {
+  processes: ProcessPort
+  clock: Clock
+  env: Readonly<Record<string, string | undefined>>
+  cwd: string
+}): TokenSource {
+  let cached: { token: string; at: number } | undefined
+  let inFlight: Promise<string> | undefined
+
+  async function ask(): Promise<string> {
+    let ran
+    try {
+      ran = await options.processes.run('gh', ['auth', 'token', '--hostname', GITHUB_HOST], {
+        cwd: options.cwd,
+        env: ghEnv(options.env),
+        timeoutMs: GH_TIMEOUT_MS,
+      })
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      throw new TokenUnavailableError(
+        code === 'ENOENT'
+          ? 'the GitHub CLI (`gh`) was not found; install it and run `gh auth login`'
+          : 'the GitHub CLI (`gh`) could not be started',
+      )
+    }
+    if (ran.timedOut) throw new TokenUnavailableError('`gh auth token` took too long')
+    const token = ran.stdout.trim()
+    if (ran.exit.code !== 0 || token === '') {
+      const line = (ran.stderr.split('\n')[0] ?? '').replaceAll(token, '').trim().slice(0, 200)
+      throw new TokenUnavailableError(
+        `\`gh auth token\` gave no token${line === '' ? '' : `: ${line}`}; run \`gh auth login\``,
+      )
+    }
+    if (!TOKEN_SHAPE.test(token)) {
+      throw new TokenUnavailableError('`gh auth token` printed something that is not a token')
+    }
+    return token
+  }
+
+  return {
+    async get() {
+      const now = options.clock.now()
+      if (cached !== undefined && now - cached.at < TOKEN_TTL_MS) return cached.token
+      inFlight ??= ask()
+        .then((token) => {
+          cached = { token, at: options.clock.now() }
+          return token
+        })
+        .finally(() => {
+          inFlight = undefined
+        })
+      return inFlight
+    },
+    invalidate() {
+      cached = undefined
+    },
+  }
+}

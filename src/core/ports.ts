@@ -1,0 +1,218 @@
+// What the core needs from the outside world, as types. The implementations live in the ports folder and
+// are handed in by the shell (the index module); tests hand in fakes.
+
+import type { NotifySettings, ProwletConfig } from './config.js'
+import type { NotifyEvent, NotifyResult } from './notifyEvent.js'
+import type { LockPort } from './lockfile.js'
+import type { ReviewRunner } from './reviewRecord.js'
+import type { ClearCheck } from './runner.js'
+import type { DraftWriter } from './review-writer-types.js'
+import type { SessionDetector } from './scheduling.js'
+import type { GithubHttp, TokenSource, WatchStore } from './watch-ports.js'
+
+/** The current time, in milliseconds since the Unix epoch. */
+export type Clock = {
+  now(): number
+}
+
+/** Waiting for the long-running command; a stop request ends it early. */
+export type Sleeper = {
+  /** Resolves after `ms` milliseconds, or at once when `signal` is (or becomes) aborted. */
+  sleep(ms: number, signal: AbortSignal): Promise<void>
+}
+
+/** The notifier behind the settings: one event down every channel they turn on. It never rejects. */
+export type NotifierPort = {
+  send(event: NotifyEvent): Promise<NotifyResult[]>
+}
+
+/** A random number in [0, 1). */
+export type Rng = {
+  next(): number
+}
+
+export type StartOptions = {
+  /** The folder the program runs in. */
+  cwd: string
+  /** Its whole environment; nothing is added, and a variable set to `undefined` is left out. */
+  env: Readonly<Record<string, string | undefined>>
+  /** After this long it is asked to end (SIGTERM); if it ignores that for a grace period it is killed (SIGKILL). */
+  timeoutMs: number
+  /** How long a program may ignore SIGTERM before it is killed; the port's default when omitted. */
+  graceMs?: number
+  /** Text written to the program's standard input, then closed; without it the program gets no input. */
+  stdin?: string
+  /**
+   * Run the program in its own process group and, at the timeout, on abort and once it has ended,
+   * signal the whole group, so grandchildren cannot outlive it.
+   */
+  group?: boolean
+  /** Aborting ends the program the way the timeout does, and `aborted` is set on the result. */
+  signal?: AbortSignal
+  /** End the program the way the timeout does as soon as an output stream passes the cap (`truncated` is set). */
+  endAtCap?: boolean
+  /**
+   * The most bytes of each output stream kept, the rest dropped with `truncated` set. The port's own
+   * default (1 MiB) when omitted. A run that streams file text through standard output names a larger one.
+   */
+  outputCap?: number
+}
+
+/** How a program ended: with an exit code, or by a signal. */
+export type Exit =
+  | { readonly code: number; readonly signal: null }
+  | { readonly code: null; readonly signal: string }
+
+export type Ran = {
+  exit: Exit
+  stdout: string
+  stderr: string
+  timedOut: boolean
+  /** True when the run was ended because `signal` was aborted. */
+  aborted: boolean
+  /** True when the program ignored SIGTERM for the whole grace period and was sent SIGKILL. */
+  killed: boolean
+  /** True when either output stream hit the size cap and the rest was dropped. */
+  truncated: boolean
+  /** True when it was the standard output that hit the cap; absent from fakes that do not say. */
+  stdoutTruncated?: boolean
+}
+
+/**
+ * The one way PRowlet starts another program (`gh`, `claude`, `git`): a file and an argument
+ * vector, never a command line, so no argument is ever read as shell syntax.
+ */
+export type ProcessPort = {
+  run(file: string, args: readonly string[], options: StartOptions): Promise<Ran>
+}
+
+/** Finds a program the way a shell would, but only in absolute folders. */
+export type ProgramFinder = {
+  /**
+   * The absolute path of the first regular, executable file called `name` in an absolute entry of
+   * `pathValue`, or `undefined`. A file inside `excludeRoot` is never returned.
+   */
+  find(name: string, pathValue: string, excludeRoot?: string): Promise<string | undefined>
+}
+
+/** The configuration file as found on disk. */
+export type ConfigFile =
+  { kind: 'missing' } | { kind: 'unreadable' } | { kind: 'text'; text: string }
+
+/** The files and services the stateful commands use; the shell builds the real ones (ports/app.ts). */
+export type AppPorts = {
+  /** Where things live, for messages. */
+  paths: {
+    /** The state folder itself. */
+    folder: string
+    config: string
+    state: string
+    lock: string
+    clones: string
+    /** Where the background service writes its output. */
+    log: string
+  }
+  readConfig(): Promise<ConfigFile>
+  /** The machine's IANA time zone name. */
+  systemTimeZone(): string
+  /** Opens the state database. Rejects with an error named `StoreError` when it cannot be opened. */
+  openStore(): Promise<WatchStore>
+  /** Opens an existing state database to read its values only: nothing is created, changed or migrated. Rejects like `openStore`. */
+  openStateReadOnly(): Promise<Pick<WatchStore, 'getState' | 'listJobs' | 'listPins' | 'close'>>
+  lock: LockPort
+  /**
+   * The program's one GitHub login: the owner's `gh` account, with its short token cache. The same
+   * instance every time. `github()` reads with it and `writer()` writes with it: a pending review is
+   * visible only to its author, so a 404 can mean "deleted" only for the account that made it.
+   */
+  tokens(): TokenSource
+  /** GitHub, read-only; signs in with `tokens()`. */
+  github(): GithubHttp
+  /** The review writer (private drafts); signs in with the same `tokens()` object as `github()`. Built on first use, then the same instance. */
+  writer(): DraftWriter
+  /** Looks for the owner's open Claude Code sessions. */
+  sessions(): SessionDetector
+  /** Disk space PRowlet's own clones use, in bytes (0 when there are none). */
+  cloneStoreBytes(): Promise<number>
+  /** The `run-*` review and `check-*` limit-check workspaces left in PRowlet's temp folder: how many, and their disk space in bytes; null when they cannot be measured. */
+  workspaceLeftovers(): Promise<{ count: number; bytes: number } | null>
+  /** The engine behind one call, for these settings. */
+  reviewer(config: ProwletConfig): ReviewRunner
+  /** The small `claude -p` check that ends a usage-limit wait (runner.ts `runClearCheck`), run in a fresh empty folder that is removed afterwards. It never rejects. */
+  clearCheck(maxBudgetUsd: number | null): (signal?: AbortSignal) => Promise<ClearCheck>
+}
+
+/** The files `init` and `service` write and read; the real one is ports/files.ts. */
+export type FilePort = {
+  /** The text of a file, or `undefined` when there is none; any other failure rejects. */
+  read(path: string): Promise<string | undefined>
+  /**
+   * Writes the whole file or none of it: to a temporary file beside it, then renamed over it, with
+   * `mode` as its permissions. Missing parent folders are made (readable by the owner only when
+   * `privateFolder` is set).
+   */
+  writeAtomic(path: string, text: string, mode: number, privateFolder?: boolean): Promise<void>
+  /** Removes one file; a file that is not there is not an error. */
+  remove(path: string): Promise<void>
+  exists(path: string): Promise<boolean>
+  /** What a path is and its permission bits, without following a link; `undefined` when there is nothing there. */
+  stat(path: string): Promise<{ kind: 'file' | 'dir' | 'other'; mode: number } | undefined>
+  /** The path with every link resolved; `undefined` when it does not exist or cannot be resolved. */
+  realpath(path: string): Promise<string | undefined>
+}
+
+/** Questions to the person at the terminal. */
+export type Terminal = {
+  /** True when both standard input and standard output are a terminal. */
+  interactive: boolean
+  /** Prints `question` and reads one line; `null` when the input ended. */
+  ask(question: string): Promise<string | null>
+}
+
+/** What `init` and `service` need to know about this machine and to change on it. */
+export type SetupPorts = {
+  /** Node's `process.platform`. */
+  platform: string
+  uid: number
+  /** The login name, for the one command that needs it. */
+  user: string
+  home: string
+  env: Readonly<Record<string, string | undefined>>
+  /** The absolute path of the Node that is running PRowlet. */
+  nodePath: string
+  /** That Node's version, as `process.versions.node` ("22.15.0"). */
+  nodeVersion: string
+  /** The absolute path of the `prowlet` command file the service runs. */
+  cliPath: string
+  /** The version of the PRowlet that is running (from its package.json). */
+  version: string
+  files: FilePort
+  programs: ProgramFinder
+  terminal: Terminal
+  /** After starting the background service: how long to wait for it to show life, and how often to look. */
+  heartbeat: { waitMs: number; pollMs: number }
+}
+
+/** The signals a long command stops on. */
+export type StopSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP'
+
+/** Where a stop request (Ctrl-C, `kill`) comes from. */
+export type SignalSource = {
+  /** Calls `handler` for each stop signal until the returned function is called, which removes it. */
+  subscribe(handler: (signal: StopSignal) => void): () => void
+}
+
+/** Everything a command may use from outside the process. */
+export type Ports = {
+  clock: Clock
+  sleeper: Sleeper
+  rng: Rng
+  /** Times out a notification send; kept apart from `sleeper` so the loop's pacing and the sender never share a clock. */
+  deadlines: Sleeper
+  /** The notifier for the `[notify]` settings. */
+  notifier(settings: NotifySettings): NotifierPort
+  processes: ProcessPort
+  signals: SignalSource
+  app: AppPorts
+  setup: SetupPorts
+}

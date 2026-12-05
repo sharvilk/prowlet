@@ -1,0 +1,96 @@
+#!/usr/bin/env sh
+# Runs before each commit. The checks run on the files on disk, so the hook first proves that the files on disk
+# are the commit, and then a pass means CI's lint, format check and typecheck pass on the commit too:
+#   every commit              the repository's own doc checks, where it has a scripts/checks/ folder
+#   staged formatted files    prettier --check --ignore-unknown, so prettier itself decides what it covers. Every
+#                             staged file is passed except the ones that are never formatted: docs/, *.md,
+#                             *.py, *.sh, *.txt, LICENSE, NOTICE, pnpm-lock.yaml, .gitignore, .nvmrc and
+#                             .githooks/. A new file type (.mts, .tsx, .scss) is therefore checked, not skipped
+#   staged ts/tsx/mts/cts/    eslint, no warnings allowed
+#   js/jsx/mjs/cjs
+#   staged code               pnpm typecheck. Code is one of those files (a deletion counts), a tsconfig*.json,
+#                             package.json, pnpm-lock.yaml, or a lint or format setting (eslint.config.js,
+#                             .prettierrc.json, .prettierignore, .editorconfig)
+#   staged lint or format     the full `pnpm lint` and `pnpm format:check` instead of the staged-file checks, because
+#   setting, package.json or  a change to how every file is judged, or to a tool's version, can fail files this
+#   pnpm-lock.yaml            commit does not touch
+# A commit that stages none of those (docs, markdown, LICENSE, NOTICE, scripts in other languages) needs no
+# node_modules and runs no tool but the doc checks, where there are any.
+# It refuses, with the reason, a commit where the disk differs from the commit: a staged file with unstaged
+# changes, or, when code is staged, unstaged or untracked changes (markdown aside) under src/, tests/, bin/,
+# scripts/ or the root config files (a new file that is imported but never added would otherwise typecheck here
+# and fail in CI).
+# The tests, the build and the package gate stay in CI and in `pnpm check`; they are too slow for a hook.
+# The hook never installs anything: a check without node_modules fails and says to run pnpm install.
+set -ef
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+# Everything that reads the index runs before the unset below, because a commit with -a or a path gives this
+# hook a temporary index through GIT_INDEX_FILE.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+list="$tmp/format"
+lint="$tmp/lint"
+code="$tmp/code"
+full="$tmp/full"
+SRC_GLOBS="*.ts *.tsx *.mts *.cts *.js *.jsx *.mjs *.cjs"
+SETTINGS="eslint.config.js .prettierrc.json .prettierignore .editorconfig package.json pnpm-lock.yaml"
+git diff --cached --name-only --diff-filter=ACMR -z -- . ':(exclude)docs' ':(exclude)*.md' ':(exclude)*.py' \
+  ':(exclude)*.sh' ':(exclude)*.txt' ':(exclude)LICENSE' ':(exclude)NOTICE' ':(exclude)pnpm-lock.yaml' \
+  ':(exclude).gitignore' ':(exclude).nvmrc' ':(exclude).githooks' >"$list"
+# shellcheck disable=SC2046,SC2086
+git diff --cached --name-only --diff-filter=ACMR -z -- $SRC_GLOBS >"$lint"
+# shellcheck disable=SC2046,SC2086
+git diff --cached --name-only --diff-filter=ACMRD -z -- $SRC_GLOBS 'tsconfig*.json' $SETTINGS >"$code"
+# shellcheck disable=SC2086
+git diff --cached --name-only --diff-filter=ACMRD -z -- $SETTINGS >"$full"
+
+# The disk must be the commit, or the tools below would judge something else.
+CODE_PATHS="src tests bin scripts tsconfig*.json $SETTINGS"
+if [ -s "$list" ] || [ -s "$code" ]; then
+  cat "$list" "$code" >"$tmp/staged"
+  if ! xargs -0 git diff --quiet -- <"$tmp/staged"; then
+    echo "pre-commit: a staged file also has unstaged changes, so the checks would judge the disk and not the commit; stage the rest (git add) or restore it" >&2
+    exit 1
+  fi
+fi
+if [ -s "$code" ]; then
+  # shellcheck disable=SC2086 (the paths are a fixed list of words and globs for git)
+  if ! git diff --quiet -- $CODE_PATHS ':(exclude)*.md' ||
+    [ -n "$(git ls-files --others --exclude-standard -- $CODE_PATHS ':(exclude)*.md')" ]; then
+    echo "pre-commit: code is staged and src/, tests/, bin/, scripts/ or a config file has unstaged or untracked changes (markdown aside), so the typecheck would not see the commit; git add or move them" >&2
+    exit 1
+  fi
+fi
+
+# git exports GIT_DIR, GIT_INDEX_FILE and the like to a hook; from here on nothing may act on the
+# repository through them.
+for name in $(git rev-parse --local-env-vars); do unset "$name"; done
+
+if [ -d "$root/scripts/checks" ]; then
+  python3 "$root/scripts/checks/links.py"
+  python3 "$root/scripts/checks/decisions.py"
+fi
+
+if [ ! -s "$list" ] && [ ! -s "$lint" ] && [ ! -s "$code" ]; then
+  exit 0
+fi
+if [ ! -d node_modules ]; then
+  echo "pre-commit: node_modules is missing, so prettier, eslint and typecheck cannot run; run pnpm install" >&2
+  exit 1
+fi
+if [ -s "$full" ]; then
+  pnpm lint
+  pnpm format:check
+else
+  if [ -s "$list" ]; then
+    xargs -0 pnpm exec prettier --check --ignore-unknown <"$list"
+  fi
+  if [ -s "$lint" ]; then
+    xargs -0 pnpm exec eslint --max-warnings 0 --no-warn-ignored <"$lint"
+  fi
+fi
+if [ -s "$code" ]; then
+  pnpm typecheck
+fi

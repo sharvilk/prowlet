@@ -1,0 +1,11 @@
+diff --git a/lib/a.jar b/lib/b.jar
+similarity index 100%
+rename from lib/a.jar
+rename to lib/b.jar
+diff --git a/src/a.ts b/src/a.ts
+index 4171549..a853d87 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1 +1 @@
+-export const a = 1
++export const a = 2

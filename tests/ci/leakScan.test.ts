@@ -1,0 +1,169 @@
+// The tracked-tree leak scan (scripts/leak-scan.mjs): every tracked text file is searched for the private needles
+// with the package gate's own loader and matcher. The report names a path and a line, never a needle; it fails
+// closed when the needles are required and absent, and passes with a notice when a fork gets none.
+
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import { nodeProcesses } from '../../src/ports/process.js'
+
+const SCRIPT = join(import.meta.dirname, '..', '..', '..', 'scripts', 'leak-scan.mjs')
+
+// Invented needles: the real private ones are never committed.
+const NEEDLES = '# a comment\n\nzz-needle\n=ExactCase\nzz two words\n'
+
+describe('the tracked-tree leak scan', () => {
+  let tree: string
+
+  const write = (path: string, text: string) => {
+    mkdirSync(dirname(join(tree, path)), { recursive: true })
+    writeFileSync(join(tree, path), text)
+  }
+  /** Tracks the files in a real repository, so `git ls-files` decides what is scanned. */
+  const track = async () => {
+    const git = (...args: string[]) =>
+      nodeProcesses.run('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+        cwd: tree,
+        env: { PATH: process.env.PATH ?? '', GIT_CONFIG_GLOBAL: '/dev/null' },
+        timeoutMs: 30_000,
+      })
+    await git('init', '-q')
+    await git('add', '-A')
+  }
+  const scan = async (env: Record<string, string>, ...args: string[]) => {
+    const out = await nodeProcesses.run('node', [SCRIPT, ...args, tree], {
+      cwd: tree,
+      env: { PATH: process.env.PATH ?? '', ...env },
+      timeoutMs: 30_000,
+    })
+    return { code: out.exit.code, report: `${out.stdout}${out.stderr}` }
+  }
+
+  beforeEach(() => {
+    tree = mkdtempSync(join(tmpdir(), 'prowlet-leak-scan-'))
+  })
+  afterEach(() => rmSync(tree, { recursive: true, force: true }))
+
+  it('passes a tree that holds no needle', async () => {
+    write('src/a.ts', 'export const a = 1\n')
+    write('README.md', 'The exact case is not a needle, nor is exactcase.\n')
+    await track()
+    const out = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.equal(out.code, 0, out.report)
+    assert.match(out.report, /leak-scan: ok, 2 files/)
+  })
+
+  it('fails on a needle in a tracked file, naming the path and line, never the needle', async () => {
+    write('src/a.ts', 'line one\nthe ZZ-Needle is here\n')
+    write('src/b.ts', 'clean\n')
+    await track()
+    const out = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.equal(out.code, 1)
+    assert.match(out.report, /src\/a\.ts:2 matches a private needle/)
+    assert.doesNotMatch(out.report, /zz-needle|src\/b\.ts/i)
+  })
+
+  it('matches a `=` needle case-sensitively and a phrase wrapped over comment lines', async () => {
+    write('a.txt', 'an exactcase word\n')
+    await track()
+    assert.equal((await scan({ LEAK_SCAN_EXTRA: NEEDLES })).code, 0)
+    write('b.ts', '// zz\n//   two\n// words\n')
+    write('c.txt', 'an ExactCase word\n')
+    await track()
+    const out = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.equal(out.code, 1)
+    assert.match(out.report, /b\.ts:1 matches/)
+    assert.match(out.report, /c\.txt:1 matches/)
+  })
+
+  it('does not print a path that holds a needle', async () => {
+    write('notes/zz-needle.md', 'plain\n')
+    await track()
+    const out = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.equal(out.code, 1)
+    assert.doesNotMatch(out.report, /zz-needle/i)
+  })
+
+  it('skips an untracked file and a binary file, and counts a tracked file and a link inside the tree once each', async () => {
+    write('src/a.ts', 'clean\n')
+    writeFileSync(
+      join(tree, 'image.bin'),
+      Buffer.from([0, 1, 2, 122, 122, 45, 110, 101, 101, 100, 108, 101]),
+    )
+    symlinkSync('src/a.ts', join(tree, 'link.ts'))
+    await track()
+    write('untracked.txt', 'zz-needle\n')
+    const out = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.equal(out.code, 0, out.report)
+    assert.match(out.report, /ok, 2 files/)
+  })
+
+  it('walks a folder that is not a repository, skipping node_modules, dist and the needle file', async () => {
+    write('src/a.ts', 'clean\n')
+    write('node_modules/x/index.js', 'zz-needle\n')
+    write('dist/a.js', 'zz-needle\n')
+    write('.leak-needles', NEEDLES)
+    const out = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.equal(out.code, 0, out.report)
+    write('src/b.ts', 'zz-needle\n')
+    assert.equal((await scan({ LEAK_SCAN_EXTRA: NEEDLES })).code, 1)
+  })
+
+  it('reads a symlink as its target text and path, and refuses one that is absolute or leaves the tree', async () => {
+    write('src/a.ts', 'clean\n')
+    symlinkSync('a.ts', join(tree, 'src', 'ok-link'))
+    await track()
+    const ok = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.equal(ok.code, 0, ok.report)
+    assert.match(ok.report, /ok, 2 files/)
+
+    rmSync(join(tree, 'src', 'ok-link'))
+    symlinkSync('zz-needle.ts', join(tree, 'src', 'needle-link'))
+    await track()
+    const text = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+    assert.equal(text.code, 1, 'the target text is scanned')
+    assert.equal(text.report.includes('zz-needle'), false, 'and never printed')
+
+    rmSync(join(tree, 'src', 'needle-link'))
+    for (const target of ['/etc/hosts', '../../outside']) {
+      symlinkSync(target, join(tree, 'src', 'bad-link'))
+      await track()
+      const out = await scan({ LEAK_SCAN_EXTRA: NEEDLES })
+      assert.equal(out.code, 1, target)
+      assert.match(
+        out.report,
+        /src\/bad-link is a symlink to (an absolute path|a path outside the tree)/,
+      )
+      rmSync(join(tree, 'src', 'bad-link'))
+    }
+  })
+
+  it('fails closed: required needles that are absent, an empty tree, and an unknown option', async () => {
+    write('a.txt', 'clean\n')
+    await track()
+    const flag = await scan({}, '--require-needles')
+    assert.equal(flag.code, 2)
+    assert.match(flag.report, /no private needles/)
+    const env = await scan({ REQUIRE_NEEDLES: 'true' })
+    assert.equal(env.code, 2)
+    assert.equal((await scan({ LEAK_SCAN_EXTRA: NEEDLES }, '--nope')).code, 2)
+    rmSync(join(tree, 'a.txt'))
+    await track()
+    assert.equal(
+      (await scan({ LEAK_SCAN_EXTRA: NEEDLES })).code,
+      2,
+      'a scan of no files proves nothing',
+    )
+  })
+
+  it('passes with a notice when there are no needles and none are required (a fork)', async () => {
+    write('a.txt', 'zz-needle\n')
+    await track()
+    const out = await scan({ REQUIRE_NEEDLES: 'false' })
+    assert.equal(out.code, 0, out.report)
+    assert.match(out.report, /::notice::leak-scan: no private needles available/)
+  })
+})

@@ -1,0 +1,252 @@
+// The reads the publish step makes on GitHub, all through the read-only port. Each one answers with
+// what it found or with "could not tell"; none throws for GitHub's sake and none is ever read as
+// "nothing there" when it simply failed.
+//
+//   pull JSON ───────────► readPullDetails      author, labels, head, association, fork, repository id, raw title and body
+//   /pulls/N/commits ────► readCommitMessages   at most 250 messages; a failed read or a count that does not match says it is incomplete
+//   /pulls/N (again) ────► readLivePull         the fresh read the publisher checks before it writes
+//   /pulls/N/reviews ────► findPendingReview    the viewer's own pending review that carries this head's marker
+
+import { readApprovalFacts } from './approvalFacts.js'
+import type { ApprovalFacts } from './approvalFacts.js'
+import { rateLimitWait } from './github-api.js'
+import { parsePull, splitRepoKey } from './github-parse.js'
+import { asciiLower, readMarker } from './marker.js'
+import type { LivePull } from './publisher.js'
+import type { GithubHttp } from './watch-ports.js'
+import type { PullFacts, RepoKey } from './watch-types.js'
+
+/** The most commit messages scanned; the pull-request commits endpoint itself lists no more than 250. */
+export const MAX_COMMIT_MESSAGES = 250
+const PAGE_SIZE = 100
+const COMMIT_PAGES = 3
+const REVIEW_PAGES = 5
+
+type Obj = Record<string, unknown>
+
+const asObj = (value: unknown): Obj | null =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Obj) : null
+
+/** What the reads below wait before their one retry of a transient failure. */
+export const RETRY_AFTER_MS = 2000
+
+export type Sleep = (ms: number) => Promise<void>
+
+/** `access`: GitHub refused the login or its permission (401, a 403 that is not a rate limit); `gone`: 404 or 410; `failed`: anything else that is not a 2xx. */
+type Got = { ok: true; body: unknown } | { ok: false; why: 'access' | 'gone' | 'failed' }
+
+/**
+ * The body of a 2xx answer, or why there is none. A network error, a 5xx, a 429 or a rate-limit 403 is tried
+ * once more after `RETRY_AFTER_MS` when `sleep` is given; a 401, another 403, a 404 or a 410 never is.
+ */
+async function getBody(http: GithubHttp, path: string, sleep?: Sleep): Promise<Got> {
+  for (let attempt = 0; ; attempt++) {
+    let transient: boolean
+    try {
+      const res = await http.get(path)
+      if (res.status >= 200 && res.status < 300) return { ok: true, body: res.body }
+      if (res.status === 401) return { ok: false, why: 'access' }
+      if (res.status === 404 || res.status === 410) return { ok: false, why: 'gone' }
+      // A 403 is a refusal of the login or its permission unless GitHub says it is a rate limit.
+      if (res.status === 403 && rateLimitWait(res) === null) return { ok: false, why: 'access' }
+      transient = res.status >= 500 || res.status === 429 || res.status === 403
+    } catch {
+      transient = true
+    }
+    if (!transient || sleep === undefined || attempt > 0) return { ok: false, why: 'failed' }
+    await sleep(RETRY_AFTER_MS)
+  }
+}
+
+function pullPath(repo: RepoKey, number: number): string {
+  const { owner, name } = splitRepoKey(repo)
+  return `/repos/${owner}/${name}/pulls/${number}`
+}
+
+export type PullDetails = {
+  pull: PullFacts
+  approval: ApprovalFacts
+  /** The title and description exactly as GitHub gave them, for the pre-trust scan (the parsed title is cleaned). */
+  rawTitle: string
+  rawBody: string
+  /** The pull request's own count of its commits; null when it is missing or not a whole number. */
+  commitCount: number | null
+}
+
+export type PullRead =
+  { ok: true; details: PullDetails } | { ok: false; reason: 'unreadable' | 'access' }
+
+/** The pull request as the policy needs it, or why it could not be read. */
+export async function readPullDetails(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  sleep?: Sleep,
+): Promise<PullRead> {
+  const got = await getBody(http, pullPath(repo, number), sleep)
+  if (!got.ok) return { ok: false, reason: got.why === 'access' ? 'access' : 'unreadable' }
+  const json = got.body
+  const root = asObj(json)
+  if (root === null) return { ok: false, reason: 'unreadable' }
+  try {
+    const pull = parsePull(json)
+    const approval = readApprovalFacts(json)
+    const { title, body, commits } = root
+    if (!approval.ok || typeof title !== 'string') return { ok: false, reason: 'unreadable' }
+    if (body !== null && typeof body !== 'string') return { ok: false, reason: 'unreadable' }
+    return {
+      ok: true,
+      details: {
+        pull,
+        approval: approval.facts,
+        rawTitle: title,
+        rawBody: body ?? '',
+        commitCount:
+          typeof commits === 'number' && Number.isSafeInteger(commits) && commits >= 0
+            ? commits
+            : null,
+      },
+    }
+  } catch {
+    return { ok: false, reason: 'unreadable' }
+  }
+}
+
+export type CommitRead = {
+  messages: string[]
+  /** True only when every message was read and their number equals the pull request's own commit count. */
+  complete: boolean
+}
+
+/**
+ * The first commit messages of the pull request (the endpoint lists no more than 250). The read is complete
+ * only when `expected`, the pull request's own commit count, is a whole number and that many messages came back.
+ */
+export async function readCommitMessages(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  expected: number | null,
+  sleep?: Sleep,
+): Promise<CommitRead> {
+  const messages: string[] = []
+  for (let page = 1; page <= COMMIT_PAGES; page++) {
+    const got = await getBody(
+      http,
+      `${pullPath(repo, number)}/commits?per_page=${PAGE_SIZE}&page=${page}`,
+      sleep,
+    )
+    if (!got.ok || !Array.isArray(got.body)) return { messages, complete: false }
+    const body = got.body as unknown[]
+    for (const entry of body) {
+      const message = asObj(asObj(entry)?.['commit'])?.['message']
+      if (typeof message !== 'string') return { messages, complete: false }
+      messages.push(message)
+    }
+    if (body.length < PAGE_SIZE) break
+  }
+  const kept = messages.slice(0, MAX_COMMIT_MESSAGES)
+  return { messages: kept, complete: expected !== null && kept.length === expected }
+}
+
+/**
+ * The pull request again, right before the publisher writes. Null when it no longer exists; any
+ * other failure throws, which the publisher reports as "could not be read again".
+ */
+export async function readLivePull(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  sleep?: Sleep,
+): Promise<LivePull | null> {
+  const got = await getBody(http, pullPath(repo, number), sleep)
+  if (!got.ok) {
+    if (got.why === 'gone') return null
+    throw new Error('the pull request could not be read')
+  }
+  const p = parsePull(got.body)
+  return {
+    repo: p.repo,
+    number: p.number,
+    state: p.state,
+    merged: p.merged,
+    draft: p.draft,
+    headSha: p.headSha,
+    labels: p.labels,
+    author: p.author,
+  }
+}
+
+export type PendingFound =
+  /** PRowlet's own pending review for this head. */
+  | { kind: 'own'; id: number }
+  /** The viewer's pending review carrying a PRowlet marker for another head. */
+  | { kind: 'earlier' }
+  /** The viewer's pending review with no PRowlet marker. */
+  | { kind: 'foreign' }
+  | { kind: 'none' }
+  /** The list could not be read. */
+  | { kind: 'unreadable' }
+
+/** What one read of a pull request's reviews says about the viewer. */
+export type ViewerReviews = {
+  pending: PendingFound
+  /** The viewer has a submitted review (any state but pending) on the pull request. Not read once their own pending review for the head is found. */
+  submitted: boolean
+}
+
+/**
+ * Looks at the viewer's pending reviews on the pull request. A pending review is visible only to its author,
+ * so the list holds none of anyone else's; `readMarker` still insists the author is the viewer. PRowlet's own
+ * review for `head` wins over any other that is listed. The same read also says whether the viewer has
+ * submitted a review of their own.
+ */
+export async function findViewerReviews(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  viewer: string,
+  head: string,
+): Promise<ViewerReviews> {
+  let seen: 'earlier' | 'foreign' | 'none' = 'none'
+  let submitted = false
+  for (let page = 1; page <= REVIEW_PAGES; page++) {
+    const got = await getBody(
+      http,
+      `${pullPath(repo, number)}/reviews?per_page=${PAGE_SIZE}&page=${page}`,
+    )
+    if (!got.ok || !Array.isArray(got.body)) return { pending: { kind: 'unreadable' }, submitted }
+    const body = got.body as unknown[]
+    for (const entry of body) {
+      const review = asObj(entry)
+      if (review === null) continue
+      const id = review['id']
+      const text = review['body']
+      const login = asObj(review['user'])?.['login']
+      if (typeof login !== 'string' || asciiLower(login) !== asciiLower(viewer)) continue
+      if (review['state'] !== 'PENDING') {
+        submitted = true
+        continue
+      }
+      const marked = typeof text === 'string' ? readMarker(text, login, viewer) : null
+      if (marked === head && typeof id === 'number' && Number.isSafeInteger(id) && id > 0) {
+        return { pending: { kind: 'own', id }, submitted }
+      }
+      if (marked !== null && marked !== head) seen = 'earlier'
+      else if (marked === null && seen !== 'earlier') seen = 'foreign'
+    }
+    if (body.length < PAGE_SIZE) break
+  }
+  return { pending: { kind: seen }, submitted }
+}
+
+/** `findViewerReviews` for a caller that only needs the viewer's pending review. */
+export async function findPendingReview(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  viewer: string,
+  head: string,
+): Promise<PendingFound> {
+  return (await findViewerReviews(http, repo, number, viewer, head)).pending
+}

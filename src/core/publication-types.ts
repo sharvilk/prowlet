@@ -1,0 +1,133 @@
+// The types of the publication policy: what it is given and what it decides. No behaviour here.
+
+import type { PreTrustResult } from './pretrust.js'
+
+export type ReviewVerdict = {
+  /** Compared exactly; anything but PASS, REVISE or STOP is treated as unknown. */
+  gate: string
+  /**
+   * Why the review could not be fully confident apart from its findings (coverage, a cut diff, a
+   * severity split, a forbidden tool call); never the surviving finding that makes a REVISE, which
+   * is `blocking`. A PASS is only clean when this is empty.
+   */
+  reasons: string[]
+  /** The commit the review read. */
+  reviewedHead: string
+  /** Findings that block. */
+  blocking: number
+  /** Findings above a nit that the verifier dropped. */
+  dropped: number
+  nits: number
+  /** Files the review did not open (binary files, hashes-only lockfiles). */
+  notOpened: string[]
+  riskFiles: string[]
+  lensesRan: string[]
+  /** Secrets or paths the redaction step removed from the review's own text. */
+  redactions: number
+  /** The diff was too big for the prompt. */
+  tooBig: boolean
+}
+
+export type PullFacts = {
+  /** null when GitHub did not say. */
+  authorLogin: string | null
+  /** The signed-in account; null when it could not be read. */
+  viewerLogin: string | null
+  /** GitHub's author association (MEMBER, OWNER, COLLABORATOR, CONTRIBUTOR, NONE, ...); null when unknown. */
+  authorAssociation: string | null
+  /** The head lives in a fork. */
+  fork: boolean
+  /** The request reached the viewer only through a team. */
+  requestedOnlyViaTeam: boolean
+  /** The viewer's teams could be listed, so a team request could be told from a direct one. */
+  teamsListable: boolean
+  /** GitHub's stable repository id, as a string; null when unknown. */
+  repositoryId: string | null
+}
+
+export type OptIn = {
+  /** The per-repository `approve = true` line. */
+  approve: boolean
+  /** The repository id the opt-in was recorded for; null when none was recorded. */
+  repositoryId: string | null
+}
+
+/**
+ * One changed file. `changedLines` are the diff's added and removed lines of that file, each still
+ * starting with `+` or `-`; null when they are not known (which makes a lockfile not hashes-only).
+ */
+export type ChangedFile = {
+  path: string
+  /** The path before a rename, otherwise null. */
+  oldPath: string | null
+  changedLines: string[] | null
+}
+
+export type PolicyInput = {
+  verdict: ReviewVerdict
+  /** The pull request's head commit now. */
+  currentHead: string
+  facts: PullFacts
+  optIn: OptIn
+  labels: string[]
+  paused: boolean
+  files: ChangedFile[]
+  preTrust: PreTrustResult
+}
+
+export type SilentReason = 'own_pull_request' | 'clean_pass_not_approved'
+
+export type NeedsYouReason =
+  | 'malformed_facts'
+  | 'malformed_verdict'
+  | 'no_lenses'
+  | 'files_unknown'
+  | 'unknown_gate'
+  | 'unknown_author'
+  | 'unknown_viewer'
+  | 'untrusted_author'
+  | 'fork'
+  | 'team_request_only'
+  | 'teams_not_listable'
+  | 'repository_mismatch'
+  | 'head_moved'
+  | 'pretrust_hit'
+  | 'too_big'
+  | 'gate_reasons'
+  | 'inconsistent_verdict'
+  | 'gate_stop'
+  | 'steered_tool_call'
+  | 'sensitive_files'
+  | 'files_not_ordinary'
+  | 'redactions'
+
+export type DraftReason = 'gate_revise' | 'dropped_findings' | 'nits'
+
+export type ApproveReason = 'clean_pass_opted_in'
+
+export type Decision =
+  | {
+      kind: 'silent'
+      reason: SilentReason
+      /** True after a clean PASS that is not approved: the owner is told there were no findings. */
+      noFindingsDue: boolean
+    }
+  | {
+      kind: 'needs-you'
+      reason: NeedsYouReason
+      summary: string
+      /** True when the review is still worth posting as a private draft beside the notice. */
+      draftAllowed: boolean
+    }
+  | { kind: 'draft'; reason: DraftReason }
+  | { kind: 'approve'; reason: ApproveReason }
+
+export type SensitiveKind =
+  | 'ci-workflow'
+  | 'dependency-manifest'
+  | 'lockfile'
+  | 'repository-settings'
+  | 'review-instructions'
+  | 'migration'
+  | 'secrets'
+  | 'infrastructure'

@@ -1,0 +1,19 @@
+diff --git a/logo.png b/logo.png
+deleted file mode 120000
+index 9b40195..0000000
+--- a/logo.png
++++ /dev/null
+@@ -1 +0,0 @@
+-../../etc/passwd
+\ No newline at end of file
+diff --git a/logo.png b/logo.png
+new file mode 100644
+index 0000000..7eb2051
+Binary files /dev/null and b/logo.png differ
+diff --git a/src/a.ts b/src/a.ts
+index 4171549..a853d87 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -1 +1 @@
+-export const a = 1
++export const a = 2
