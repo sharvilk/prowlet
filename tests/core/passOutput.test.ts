@@ -184,6 +184,63 @@ describe('readJson', () => {
     })
   })
 
+  describe('an answer surrounded by prose is read only when it is the only JSON object', () => {
+    const empty = '{"findings": []}'
+    const realFindings = '{"findings": [{"file": "a.ts", "line": 3, "title": "real bug"}]}'
+    const notJson = { ok: false }
+
+    it('fails closed when a quoted example is valid and the real answer is cut off', () => {
+      const text = `Shape: ${empty}\n{"findings": [{"file": "a.ts", "line": 3, "title": "real`
+      assert.deepEqual(readJson(text, hasList('findings')), notJson)
+    })
+
+    it('fails closed when a quoted example is valid and the real answer has an unescaped quote', () => {
+      const text = `If nothing were wrong: ${empty}\n{"findings": [{"file": "a.ts", "line": 3, "title": "a "quoted" word"}]}`
+      assert.deepEqual(readJson(text, hasList('findings')), notJson)
+    })
+
+    it('fails closed when a quoted example is valid and the real answer has the wrong key', () => {
+      const text = `Shape: ${empty}\n{"finding": [{"file": "a.ts", "line": 3}]}`
+      assert.deepEqual(readJson(text, hasList('findings')), notJson)
+    })
+
+    it('fails closed for verdicts the same way', () => {
+      const text = `Empty would be {"verdicts": []}.\n{"verdicts": [{"id": "f1", "verdict": "confirmed", "reason": "it "spins""}]}`
+      const r = parseVerdicts(text, [])
+      assert.ok(!r.ok)
+      if (!r.ok) assert.equal(r.failure.detail, 'the disprove answer is not JSON')
+    })
+
+    it('fails closed when the real answer sits inside a value that fails the shape check', () => {
+      const text = `Format: ${empty}.\nMy answer: {"answer": ${realFindings}}`
+      assert.deepEqual(readJson(text, hasList('findings')), notJson)
+    })
+
+    it('fails closed when an accepted value hides inside an unparsed span', () => {
+      const text = '{ "unclosed":  {"findings": [{"id":"F1"}]} }{ {"findings": []}'
+      assert.deepEqual(readJson(text, hasList('findings')), notJson)
+    })
+
+    it('fails closed when a JSON-looking example of another shape comes before the real answer', () => {
+      const text = `Each finding looks like e.g. {"id": "F1"}. Here is my answer: ${realFindings}`
+      assert.deepEqual(readJson(text, hasList('findings')), notJson)
+    })
+
+    it('still reads a multi-paragraph answer with code braces in the prose', () => {
+      const text = `The loop does if (x) { y } and then { name } is used.\n\nAlso f() { g }.\n\n${realFindings}\n\nDone, see { z }.`
+      assert.deepEqual(value2(text, hasList('findings')), {
+        findings: [{ file: 'a.ts', line: 3, title: 'real bug' }],
+      })
+    })
+
+    it('still reads an answer with escaped braces in its strings, and the same answer fenced and repeated', () => {
+      const withEscapes = '{"findings": [{"title": "uses {\\"a\\": 1} here"}]}'
+      assert.equal(readJson(`Here: ${withEscapes}`, hasList('findings')).ok, true)
+      const fencedThenBare = `${fence}json\n${realFindings}\n${fence}\nAgain: {"findings": [{"title": "real bug", "line": 3, "file": "a.ts"}]}`
+      assert.equal(readJson(fencedThenBare, hasList('findings')).ok, true)
+    })
+  })
+
   it('fails closed, without throwing, on a value nested too deeply', () => {
     for (const depth of [65, 3000, 20000]) {
       const text = `Here: {"findings":${'['.repeat(depth)}${']'.repeat(depth)}}`

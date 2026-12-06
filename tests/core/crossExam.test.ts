@@ -20,6 +20,11 @@ const bad = (text: string, kind = 'bad-cross') => {
 }
 
 describe('parseCrossExam', () => {
+  it('fails as not JSON when a quoted example comes before an answer that cannot be parsed', () => {
+    const text = `Shape: {"assessments": []}\n{"assessments": [{"id": "F1", "stance": "agree", "reason": "it "spins""}]}`
+    assert.equal(bad(text), 'the cross-examination answer is not JSON')
+  })
+
   it('reads one assessment per finding, with its own severity and an optional same_as', () => {
     const r = parseCrossExam(
       answer(
