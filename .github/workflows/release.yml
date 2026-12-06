@@ -275,7 +275,7 @@ jobs:
               ;;
           esac
           if npm dist-tag add "prowlet@$VERSION" latest; then
-            npm dist-tag ls prowlet
+            echo "latest moved from $current to $VERSION"
           else
             echo "::warning::prowlet@$VERSION is published on beta, but latest still points at $current. Allow npm dist-tag on the trusted publisher, or run: npm dist-tag add prowlet@$VERSION latest"
           fi

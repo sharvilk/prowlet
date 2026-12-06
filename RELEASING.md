@@ -187,7 +187,10 @@ or commit it).
 A beta goes to the `beta` tag: the version has a suffix, the workflow derives the tag from it, and `publishConfig` names
 `beta` as well. Until the first stable version, the publish job also points `latest` at each new beta, so a plain
 `npm i -g prowlet` installs the newest beta, not an old one. Once a version without a suffix is published (it takes
-`latest` itself, which is how the first real `0.1.0` will go out), a beta never moves `latest` again.
+`latest` itself, which is how the first real `0.1.0` will go out), a beta never moves `latest` again. The step does
+not compare versions: re-running the release of an older beta would point `latest` back at it, which the release flow
+(versions only go up, one tag each) never does on its own. If a move fails, the version is still published and the
+step only warns.
 
 ## Break-glass: a laptop publish
 
