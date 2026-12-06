@@ -81,10 +81,14 @@ function closingIndex(text: string, start: number): number {
  * parses is kept and the scan jumps past its end, so the braces inside an answer cost nothing. Only FAILED attempts (a
  * start whose span never closes or does not parse) are counted, at most `MAX_FAILED_STARTS`. When that budget runs out
  * before the end of the text, the latest `MAX_FAILED_STARTS` starts are tried as well (outside the spans already
- * kept), so a long brace-heavy preamble cannot hide an answer at the end. The remaining limit: more than 100 failed
- * starts in the prose before the answer AND the answer in the middle of the text.
+ * kept), so a long brace-heavy preamble cannot hide an answer at the end. The result says whether the left-to-right
+ * scan reached the end of the text (`complete`) and which spans came from the from-the-end pass (`tail`). When the
+ * scan was cut short, a span found only before the gap cannot be trusted as the whole answer: the caller fails unless
+ * the tail pass found one. So two cases fail closed as not JSON: more than 100 failed starts in the prose before the
+ * answer AND the answer in the middle of the text, and the answer at the end holding 100 or more `{` of its own after
+ * more than 100 failed starts (the tail pass then tries only the answer's own inner starts).
  */
-function objectSpans(text: string): unknown[] {
+function objectSpans(text: string): { found: unknown[]; tail: unknown[]; complete: boolean } {
   const starts: number[] = []
   for (let i = 0; i < text.length; i += 1) if (text.charAt(i) === '{') starts.push(i)
   const found: unknown[] = []
@@ -108,7 +112,8 @@ function objectSpans(text: string): unknown[] {
       failed += 1
     }
   }
-  if (reachedEnd) return found
+  if (reachedEnd) return { found, tail: [], complete: true }
+  const tail: unknown[] = []
   skipTo = 0
   for (const start of starts.slice(-MAX_FAILED_STARTS)) {
     if (start < skipTo || kept.some(([from, to]) => start >= from && start < to)) continue
@@ -116,11 +121,11 @@ function objectSpans(text: string): unknown[] {
     if (end === -1) continue
     const span = parsed(text.slice(start, end))
     if (span.ok) {
-      found.push(span.value)
+      tail.push(span.value)
       skipTo = end
     }
   }
-  return found
+  return { found, tail, complete: false }
 }
 
 /** The value with object keys sorted, recursively, as JSON text: the same answer with keys in another order is the same. */
@@ -137,7 +142,9 @@ function canonical(value: unknown): string {
  * The JSON value in an answer. The whole text is tried first, then the whole text as one Markdown code fence; both
  * are returned as they are. Otherwise every candidate is collected, each closed fenced block and each balanced
  * top-level `{...}` span (string-aware; see `objectSpans` for the scan budget), and kept when it parses and `accepts` it (any
- * value when no `accepts` is given). Identical values count once, whatever the order of their keys. Exactly one distinct value is the answer; none is a
+ * value when no `accepts` is given). When the scan was cut short and the from-the-end pass found no accepted value,
+ * the read fails as not JSON (never `ambiguous`): a value found only before the gap may be an example, so it is not
+ * trusted. A value nested too deeply to compare (the canonical text overflows the stack) also fails as not JSON. Identical values count once, whatever the order of their keys. Exactly one distinct value is the answer; none is a
  * failure; two or more different ones are a failure too (`ambiguous`), because a model that quotes an example or an
  * empty answer after its real one must not have the quoted one win.
  */
@@ -151,14 +158,27 @@ export function readJson(text: string, accepts: Accepts = () => true): Read {
     if (inside.ok) return inside
   }
   const distinct = new Map<string, unknown>()
-  const consider = (value: unknown): void => {
-    if (accepts(value)) distinct.set(canonical(value), value)
+  let tailAccepted = false
+  const consider = (value: unknown, fromTail: boolean): void => {
+    if (!accepts(value)) return
+    distinct.set(canonical(value), value)
+    if (fromTail) tailAccepted = true
   }
-  for (const block of fenceContents(trimmed)) {
-    const inside = parsed(block.trim())
-    if (inside.ok) consider(inside.value)
+  let complete: boolean
+  try {
+    for (const block of fenceContents(trimmed)) {
+      const inside = parsed(block.trim())
+      if (inside.ok) consider(inside.value, false)
+    }
+    const spans = objectSpans(trimmed)
+    complete = spans.complete
+    for (const value of spans.found) consider(value, false)
+    for (const value of spans.tail) consider(value, true)
+  } catch (error) {
+    if (error instanceof RangeError) return { ok: false }
+    throw error
   }
-  for (const value of objectSpans(trimmed)) consider(value)
+  if (!complete && !tailAccepted) return { ok: false }
   if (distinct.size === 0) return { ok: false }
   if (distinct.size > 1) return { ok: false, ambiguous: true }
   return { ok: true, value: [...distinct.values()][0] }

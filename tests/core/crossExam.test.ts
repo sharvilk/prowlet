@@ -89,6 +89,12 @@ describe('parseCrossExam', () => {
     )
   })
 
+  it('fails closed when an example comes before more than 100 failed braces and a big answer', () => {
+    const big = answer(item({ reason: '{ a: 1 } '.repeat(150) }))
+    const text = `Empty form is {"assessments": []}. ${'if (x) { y } '.repeat(101)}${big}`
+    assert.equal(bad(text), 'the cross-examination answer is not JSON')
+  })
+
   it('needs a reason for a dispute, but not for an agreement', () => {
     bad(answer(item(), item({ id: 'F2', stance: 'dispute', reason: '' })))
     bad(answer(item(), item({ id: 'F2', stance: 'dispute', reason: '   ' })))
