@@ -19,7 +19,7 @@
 // passes and models are in `--json`.
 
 import type { CommandContext } from './commands.js'
-import { formatCount, formatDuration, formatUsd } from './usage.js'
+import { formatCount, formatDuration, formatUsd, orDash } from './usage.js'
 import type { UsageTotals } from './usage.js'
 import { attemptsOf, totalsOf } from './usageReport.js'
 import type { UsageAttempt } from './usageReport.js'
@@ -32,6 +32,12 @@ export const DEFAULT_USAGE_DAYS = 7
 export const MAX_USAGE_DAYS = 3650
 
 export const EMPTY_USAGE = 'no reviews have used Claude yet'
+/** Added under the table when a row includes passes that were cut off before `claude` reported anything. */
+export const UNREPORTED_NOTE =
+  '* includes passes that were cut off before claude reported figures: they show as - and are left out of the sums.'
+/** Says what the windows are: `today` is a calendar day, the others count back from now. */
+export const WINDOW_NOTE =
+  'today is the calendar day in your time zone; last 7 days and --days <n> are rolling windows counted back from now.'
 export const USAGE_NOTE =
   'API-equivalent is the cost claude reports for the same usage at API prices. On a subscription it measures usage and is not a bill. How much of the plan is left is not available to PRowlet.'
 
@@ -57,10 +63,10 @@ function parseArgs(args: readonly string[]): { window: Window; json: boolean } |
 
 const windowTitle = (w: Window): string =>
   w.kind === 'today'
-    ? 'today'
+    ? 'today (calendar day)'
     : w.kind === 'all'
       ? 'all time'
-      : `last ${w.days === 1 ? 'day' : `${w.days} days`}`
+      : `last ${w.days === 1 ? 'day' : `${w.days} days`} (rolling)`
 
 /** Column titles and which side each aligns to; a column is as wide as its widest cell, so nothing is padded for show. */
 const COLUMNS = [
@@ -93,13 +99,14 @@ function layout(rows: readonly (readonly string[])[]): string[] {
   )
 }
 
+/** The five figure cells; `-` for an unknown one, and a `*` after the cost when some passes reported nothing. */
 function numbers(t: UsageTotals): string[] {
   return [
-    formatCount(t.inputTokens),
-    formatCount(t.outputTokens),
-    formatCount(t.cacheReadTokens),
-    formatCount(t.cacheWriteTokens),
-    formatUsd(t.costUsd),
+    orDash(t.inputTokens, formatCount),
+    orDash(t.outputTokens, formatCount),
+    orDash(t.cacheReadTokens, formatCount),
+    orDash(t.cacheWriteTokens, formatCount),
+    `${orDash(t.costUsd, formatUsd)}${t.unreportedPasses > 0 ? '*' : ''}`,
   ]
 }
 
@@ -117,17 +124,17 @@ function attemptRow(a: UsageAttempt, zone: string): string[] {
     read as string,
     write as string,
     usd as string,
-    t.durationMs > 0 ? formatDuration(t.durationMs) : '-',
+    t.durationMs !== null && t.durationMs > 0 ? formatDuration(t.durationMs) : '-',
     t.models.join(', ') || '-',
   ]
 }
 
 function totalRow(label: string, t: ReturnType<typeof totalsOf>): string[] {
   const [input, output, read, write, usd] = numbers(t)
-  const reviews = `${t.attempts} ${t.attempts === 1 ? 'attempt' : 'attempts'}`
+  const attempts = `${t.attempts} ${t.attempts === 1 ? 'attempt' : 'attempts'}`
   return [
     label,
-    reviews,
+    attempts,
     '',
     '',
     String(t.passes),
@@ -136,7 +143,9 @@ function totalRow(label: string, t: ReturnType<typeof totalsOf>): string[] {
     read as string,
     write as string,
     usd as string,
-    t.attempts > 0 && t.durationMs > 0 ? `${formatDuration(t.durationMs / t.attempts)} each` : '',
+    t.attempts > 0 && t.durationMs !== null && t.durationMs > 0
+      ? `${formatDuration(t.durationMs / t.attempts)} each`
+      : '',
     '',
   ]
 }
@@ -185,7 +194,11 @@ export async function usageCommand(context: CommandContext): Promise<number> {
     const out: string[] = [`prowlet usage   ${windowTitle(window)}`, '']
     if (shown.length === 0) out.push('  no review attempts in this window')
     else out.push(...lines.slice(0, split))
-    out.push('', ...lines.slice(split), '', `  ${USAGE_NOTE}`)
+    out.push('', ...lines.slice(split), '')
+    const marked =
+      shown.some((a) => a.totals.unreportedPasses > 0) || totalsOf(all).unreportedPasses > 0
+    if (marked) out.push(`  ${UNREPORTED_NOTE}`)
+    out.push(`  ${WINDOW_NOTE}`, `  ${USAGE_NOTE}`)
     context.io.out(`${out.join('\n')}\n`)
     return EXIT_OK
   })

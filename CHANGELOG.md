@@ -14,10 +14,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - `prowlet usage` shows what each review attempt used of your Claude: the tokens (input, output, cache read, cache
   write), the API-equivalent dollars `claude` reports, the passes, the models and the time, newest first, with totals
-  for today, the last 7 days and all time. Attempts that failed are included, because they still spend usage.
+  for today, the last 7 days and all time. Attempts that failed are included, because they still spend usage, and so is
+  every pass that ran: one cut off before `claude` reported (a time limit, a stop, an over-long output, a failed
+  start) has no figures, shown as `-`, never as zero. Last 7 days and `--days N` are rolling windows; today is the
+  calendar day in your time zone. Tokens are the per-model sums, the same scope as the dollars.
   `--today`, `--days N`, `--all` and `--json` choose what is shown. PRowlet starts recording at this update.
 - `prowlet status` has a `usage` row (today's reviews, output tokens and API-equivalent dollars), and `prowlet log`
-  has a line after each review attempt with its totals.
+  has a line after each review attempt with its totals. Usage rows are kept and never pruned (about five per attempt).
 - `review_model` under `[schedule]` in `config.toml` runs every review pass on a model you choose, such as `sonnet`,
   instead of your default Claude model. `prowlet doctor` shows which model is in use.
 

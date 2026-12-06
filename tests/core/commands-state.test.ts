@@ -13,6 +13,7 @@ import type { PanelReviewResult } from '../../src/core/panel.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { InteractiveState } from '../../src/core/interactive.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
+import { NO_USAGE } from '../../src/core/usage.js'
 import type { PassUsage, RunUsage } from '../../src/core/usage.js'
 import type { AttemptOutcome, StoredCheck } from '../../src/core/watch-types.js'
 import { quietWriter } from '../../src/ports/terminalOutput.js'
@@ -319,7 +320,7 @@ describe('prowlet status', () => {
         '  last check   never',
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
-        '  usage        today 0 reviews · 0 output tokens · $0.00 API-equivalent; `prowlet usage` shows more',
+        '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  clones       0 B of 20 GiB',
         '  next         nothing is waiting for a review',
         '  watching     nothing: list repositories under [repos] in config.toml',
@@ -402,7 +403,7 @@ describe('prowlet status', () => {
         '  last check   40 s ago',
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',
-        '  usage        today 0 reviews · 0 output tokens · $0.00 API-equivalent; `prowlet usage` shows more',
+        '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
         '  clones       0 B of 20 GiB',
         '  next         ready to review the next pull request',
         '',
@@ -481,7 +482,7 @@ describe('prowlet queue', () => {
     const { code, out } = await h.run('queue')
     assert.equal(code, 0)
     const row = (n: number, age: string, tail = ''): string =>
-      `  ${`acme/api#${n}`.padEnd(24)}  0000000  ${tail === '' ? `changed ${age} ago` : `changed ${age} ago`.padEnd(18)}${tail}`
+      `  ${`acme/api#${n}`.padEnd(24)}  0000000  changed ${age} ago${tail}`
     assert.equal(
       out,
       [
@@ -588,7 +589,7 @@ describe('prowlet usage', () => {
     assert.equal(
       out,
       [
-        'prowlet usage   last 7 days',
+        'prowlet usage   last 7 days (rolling)',
         '',
         '  when              pull request  try  result  passes  input  output  cache read  cache write  API-equiv  time        model',
         '  2026-11-25 12:50  acme/api#7      2  done         3      9  30,000   3,000,000      210,000      $3.00  6 min       claude-opus-5-5',
@@ -598,6 +599,7 @@ describe('prowlet usage', () => {
         '  last 7 days       2 attempts                      6     18  60,000   6,000,000      420,000      $6.00  6 min each',
         '  all time          3 attempts                      9     27  90,000   9,000,000      630,000      $9.00  6 min each',
         '',
+        '  today is the calendar day in your time zone; last 7 days and --days <n> are rolling windows counted back from now.',
         '  API-equivalent is the cost claude reports for the same usage at API prices. On a subscription it measures usage and is not a bill. How much of the plan is left is not available to PRowlet.',
         '',
       ].join('\n'),
@@ -622,8 +624,14 @@ describe('prowlet usage', () => {
     assert.equal((await rows('--days', '1')).length, 1)
     assert.equal((await rows('--days', '30')).length, 3)
     assert.equal((await rows('--all')).length, 3)
-    assert.match((await h.run('usage', '--today')).out, /^prowlet usage {3}today\n/)
-    assert.match((await h.run('usage', '--days', '30')).out, /^prowlet usage {3}last 30 days\n/)
+    assert.match(
+      (await h.run('usage', '--today')).out,
+      /^prowlet usage {3}today \(calendar day\)\n/,
+    )
+    assert.match(
+      (await h.run('usage', '--days', '30')).out,
+      /^prowlet usage {3}last 30 days \(rolling\)\n/,
+    )
     assert.match((await h.run('usage', '--all')).out, /all time {10}3 attempts/)
     // a window with no attempts still shows the totals
     const none = (await h.run('usage', '--days', '1')).out
@@ -646,7 +654,7 @@ describe('prowlet usage', () => {
       }[]
       totals: { today: { attempts: number; costUsd: number }; allTime: { passes: number } }
     }
-    assert.equal(parsed.window, 'last 7 days')
+    assert.equal(parsed.window, 'last 7 days (rolling)')
     assert.deepEqual(
       parsed.attempts.map((a) => [
         a.repo,
@@ -660,6 +668,36 @@ describe('prowlet usage', () => {
       [['acme/api', 7, 1, 'failed', 30_000, 3, 3]],
     )
     assert.deepEqual([parsed.totals.today.attempts, parsed.totals.allTime.passes], [1, 3])
+  })
+
+  it('shows an unknown figure as a dash, not zero, marks the sums and says so; --json carries null', async () => {
+    const h = harness()
+    enqueue(7)
+    const id = store.claimNext(T0 - 60 * MIN)!.id
+    store.recordUsage(
+      { jobId: id, repo: 'acme/api', number: 7, outcome: 'failed' },
+      [
+        { pass: 'correctness', usage: NO_USAGE },
+        { pass: 'intent', usage: NO_USAGE },
+      ],
+      T0 - 30 * MIN,
+    )
+    const { out } = await h.run('usage')
+    assert.match(out, /acme\/api#7\s+1\s+failed\s+2\s+-\s+-\s+-\s+-\s+-\*\s+-\s+-\n/)
+    assert.ok(!out.includes('$0.00'))
+    assert.ok(out.includes('* includes passes that were cut off before claude reported figures'))
+    const json = JSON.parse((await h.run('usage', '--json')).out) as {
+      attempts: {
+        totals: { costUsd: number | null; outputTokens: number | null; unreportedPasses: number }
+      }[]
+    }
+    assert.deepEqual(json.attempts[0]?.totals.costUsd, null)
+    assert.deepEqual(json.attempts[0]?.totals.outputTokens, null)
+    assert.equal(json.attempts[0]?.totals.unreportedPasses, 2)
+    assert.match(
+      (await h.run('status')).out,
+      /usage {8}today 1 attempt · - output tokens · -\* API-equivalent/,
+    )
   })
 
   it('refuses a bad flag, a bad count and two windows with the usage line and exit 2', async () => {
@@ -683,7 +721,7 @@ describe('prowlet usage', () => {
     }
   })
 
-  it('shows a usage row in status: today’s reviews, output tokens and API-equivalent dollars', async () => {
+  it('shows a usage row in status: today’s attempts, output tokens and API-equivalent dollars', async () => {
     const h = harness()
     enqueue(7)
     const id = store.claimNext(T0 - 60 * MIN)!.id
@@ -693,7 +731,7 @@ describe('prowlet usage', () => {
     const { out } = await h.run('status')
     assert.match(
       out,
-      /\n {2}usage {8}today 2 reviews · 60,000 output tokens · \$6\.00 API-equivalent; `prowlet usage` shows more\n/,
+      /\n {2}usage {8}today 2 attempts · 60,000 output tokens · \$6\.00 API-equivalent; `prowlet usage` shows more\n/,
     )
   })
 })
@@ -758,6 +796,38 @@ describe('what a review turn records and logs', () => {
       [2, 'correctness', 'done'],
       [2, 'intent', 'done'],
     ])
+  })
+
+  it('numbers an attempt whose pass was cut off, with null figures, and the next try is 2', async () => {
+    const h = harness()
+    enqueue(1)
+    const cut: PassUsage[] = [{ pass: 'correctness', usage: NO_USAGE }]
+    const results: PanelReviewResult[] = [
+      { ...failResult('timeout', 'ran out of time'), passUsage: cut } as PanelReviewResult,
+      { ...okResult(2), passUsage: passes(0.5) },
+    ]
+    h.setReviewer(() => Promise.resolve(results.shift() as PanelReviewResult))
+    await h.run('run', '--once')
+    store.requestReview('acme/api', 1, T0)
+    h.clock.set(T0 + 30 * MIN)
+    await h.run('run', '--once')
+    assert.deepEqual(
+      store.listUsage(null).map((r) => [r.attempt, r.pass, r.outputTokens, r.costUsd]),
+      [
+        [1, 'correctness', null, null],
+        [2, 'correctness', 34_821, 0.5],
+        [2, 'intent', 1_000, 0.5],
+      ],
+    )
+    assert.ok(
+      store
+        .listEvents(20)
+        .some(
+          (e) =>
+            e.detail ===
+            'used Claude, attempt 1: 1 pass, - output tokens, - API-equivalent, 1 reported no figures',
+        ),
+    )
   })
 
   it('writes nothing when no pass ran', async () => {

@@ -86,7 +86,7 @@ export function parseQuietHours(text: string): QuietHours | null | string {
  *   wait_for_interactive  true | false
  *   interactive_unknown   "run" | "wait"
  *   review_budget_usd     a number from 0.05 to 50; absent means no budget
- *   review_model          a model alias or name (letters, digits, . _ -), up to 100 characters; absent means the default
+ *   review_model          a model alias or name (letters, digits, . _ : - [ ]), up to 100 characters; absent means the default
  */
 export function resolveScheduleConfig(
   input: Readonly<Record<string, unknown>>,
@@ -143,7 +143,7 @@ export function resolveScheduleConfig(
     else
       bad(
         'review_model',
-        'must be a model alias or name of up to 100 letters, digits, dots, dashes and underscores, such as "sonnet"',
+        'must be a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "sonnet" or "opus[1m]"',
       )
   }
 

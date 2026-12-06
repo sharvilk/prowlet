@@ -57,6 +57,7 @@ import type { ReviewDeps } from './runner.js'
 import { foldName } from './sanitize.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from './tripwire.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
+import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
 import type { ReviewMd } from './watch-types.js'
 
@@ -447,7 +448,8 @@ async function runPasses(
     // and the calls are removed before it goes any further.
     if (!ran.ok) {
       const { toolCalls, ...failure } = ran.failure
-      if (failure.usage !== undefined) passUsage.push({ pass, usage: failure.usage })
+      // Every pass that ran is recorded; one cut off before claude reported has no figures.
+      passUsage.push({ pass, usage: failure.usage ?? NO_USAGE })
       const charged = spentUsd + (failure.spentUsd ?? 0)
       if (failure.kind !== 'aborted' && outsideTouches(toolCalls ?? [], spellings).succeeded > 0) {
         const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)

@@ -128,10 +128,9 @@ export function settingsJson(readDeny: readonly string[]): string {
 /**
  * Print mode, nothing loaded from the project (only the user's own settings), one inline settings
  * argument that denies reads of his credential folders, no MCP servers, only the three read-only tools,
- * anything else denied instead of asked, a spending cap only when there is a budget, a `--model` only when the owner set
- * one, and a stream of
- * JSON lines on standard output (`--verbose` is what `-p` needs to stream): the tool calls as they
- * happen, then the final result line.
+ * anything else denied instead of asked, a spending cap only when there is a budget, and a `--model` only when the
+ * owner set one. Output is a stream of JSON lines on standard output (`--verbose` is what `-p` needs to stream): the
+ * tool calls as they happen, then the final result line.
  */
 export function buildClaudeArgs(limits: EngineLimits): string[] {
   const budget = limits.maxBudgetUsd
@@ -141,7 +140,7 @@ export function buildClaudeArgs(limits: EngineLimits): string[] {
   const model = limits.model ?? null
   if (model !== null && !REVIEW_MODEL.test(model)) {
     throw new Error(
-      'the engine needs a model name of letters, digits, dots, dashes and underscores',
+      'the engine needs a model name of letters, digits, dots, dashes, underscores, colons and square brackets',
     )
   }
   return [

@@ -76,13 +76,17 @@ reviewed again, so a busy repository costs more. There is no spending cap by def
 reviews in a day. `prowlet pause` stops starting reviews at any time.
 
 Reviews run on your default Claude model, which can be an expensive one. To choose another, set `review_model` under
-`[schedule]` in `config.toml`, to an alias such as `sonnet` or a full model name; PRowlet runs every pass on it, and `prowlet doctor` shows the model in use. It sits beside `review_budget_usd` because both are limits
-on what one review may spend.
+`[schedule]` in `config.toml`, to an alias such as `sonnet` or `opus[1m]`, or a full model name (up to 100 letters,
+digits and `. _ : - [ ]`, not starting with `-`); PRowlet runs every pass on it, and `prowlet doctor` shows the model
+in use. It sits beside `review_budget_usd` because both are limits on what one review may spend.
 
-PRowlet records what every review used, including attempts that failed (they still spend your Claude). `prowlet usage`
-lists each attempt with its tokens and its API-equivalent dollars, which is what `claude` reports for the same usage at
-API prices: on a subscription it is a measure of usage, not a bill. How much of your plan is left is not available to
-PRowlet. `prowlet status` shows today's total, and `prowlet log` has one line per attempt.
+PRowlet records what every review used, including attempts that failed (they still spend your Claude) and every pass
+that ran: a pass cut off before `claude` reported has no figures, shown as `-`. `prowlet usage` lists each attempt with
+its tokens and its API-equivalent dollars, which is what `claude` reports for the same usage at API prices: on a
+subscription it is a measure of usage, not a bill. How much of your plan is left is not available to PRowlet. Today is
+the calendar day in your time zone; the last 7 days and `--days N` are rolling windows counted back from now.
+`prowlet status` shows today's total, and `prowlet log` has one line per attempt. The records are kept and never pruned
+(about five small rows per attempt).
 
 ## Day to day
 

@@ -27,7 +27,7 @@ import { readUnrecognised } from './limitSignals.js'
 import { MAX_SEND_ATTEMPTS } from './notifySender.js'
 import { channelName } from './notifyEvent.js'
 import { serviceFacts } from './service.js'
-import { formatCount, formatUsd } from './usage.js'
+import { formatCount, formatUsd, orDash } from './usage.js'
 import { attemptsOf, totalsOf } from './usageReport.js'
 import { createScheduling } from './scheduling.js'
 import { describeNextAction } from './scheduler.js'
@@ -89,24 +89,19 @@ async function report({ config, store, context }: State): Promise<number> {
     row('today', cap === null ? `${today} reviews, no daily cap` : `${today} of ${cap} reviews`),
   )
 
-  let usedToday: ReturnType<typeof totalsOf> | null = null
-  try {
-    const since = now - 2 * 24 * 60 * 60 * 1000
-    const day = localDay(now, zone)
-    usedToday = totalsOf(
-      attemptsOf(store.listUsage(since)).filter((a) => localDay(a.at, zone) === day),
-    )
-  } catch {
-    // a file that predates the usage table has none to show
-  }
-  if (usedToday !== null) {
-    lines.push(
-      row(
-        'usage',
-        `today ${usedToday.attempts} ${usedToday.attempts === 1 ? 'review' : 'reviews'} · ${formatCount(usedToday.outputTokens)} output tokens · ${formatUsd(usedToday.costUsd)} API-equivalent; \`prowlet usage\` shows more`,
-      ),
-    )
-  }
+  // Counts attempts (a failed or stopped run is one too), so it can exceed the `today` row's finished reviews.
+  const day = localDay(now, zone)
+  const usedToday = totalsOf(
+    attemptsOf(store.listUsage(now - 2 * 24 * 60 * 60 * 1000)).filter(
+      (a) => localDay(a.at, zone) === day,
+    ),
+  )
+  lines.push(
+    row(
+      'usage',
+      `today ${usedToday.attempts} ${usedToday.attempts === 1 ? 'attempt' : 'attempts'} · ${orDash(usedToday.outputTokens, formatCount)} output tokens · ${orDash(usedToday.costUsd, formatUsd)}${usedToday.unreportedPasses > 0 ? '*' : ''} API-equivalent${usedToday.unreportedPasses > 0 ? ' (* some passes reported no figures)' : ''}; \`prowlet usage\` shows more`,
+    ),
+  )
 
   if (state.lastReview !== null) {
     const how = state.lastReview.dry ? ', a dry run: nothing was posted' : ''

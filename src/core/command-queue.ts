@@ -15,9 +15,6 @@ import type { QueuedJob, QueueState } from './watch-types.js'
 import { localDay } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
-/** The width of `changed 10 min ago`, so a sentence after it lines up. */
-const CHANGED_WIDTH = 18
-
 /** At most this many rows per state; the rest are counted. */
 export const ROWS_PER_STATE = 50
 
@@ -51,7 +48,10 @@ export async function queueCommand(context: CommandContext): Promise<number> {
       out.push(
         `${section.title} (${rows.length})${section.note === undefined ? '' : `  ${section.note}`}`,
       )
-      for (const job of rows.slice(0, ROWS_PER_STATE)) out.push(`  ${describe(job, now)}`)
+      const shown = rows.slice(0, ROWS_PER_STATE)
+      // The sentence after `changed <age> ago` lines up whatever the longest age is.
+      const width = Math.max(...shown.map((job) => changedText(job, now).length))
+      for (const job of shown) out.push(`  ${describe(job, now, width)}`)
       if (rows.length > ROWS_PER_STATE) out.push(`  ... and ${rows.length - ROWS_PER_STATE} more`)
     }
     context.io.out(out.length === 0 ? 'nothing in the queue\n' : `${out.join('\n')}\n`)
@@ -59,14 +59,18 @@ export async function queueCommand(context: CommandContext): Promise<number> {
   })
 }
 
-function describe(job: QueuedJob, now: number): string {
+function changedText(job: QueuedJob, now: number): string {
+  return `changed ${formatAge(now - job.updatedAt)} ago`
+}
+
+function describe(job: QueuedJob, now: number, width: number): string {
   const head = `${`${job.repo}#${job.number}`.padEnd(24)}  ${shortSha(job.headSha)}`
-  const changed = `changed ${formatAge(now - job.updatedAt)} ago`
+  const changed = changedText(job, now)
   if (job.state === 'failed' || job.state === 'dropped') {
-    return `${head}  ${changed.padEnd(CHANGED_WIDTH)}  ${failureSentence(job.failure)}`
+    return `${head}  ${changed.padEnd(width)}  ${failureSentence(job.failure)}`
   }
   if (job.state === 'done' && job.findings !== null) {
-    return `${head}  ${changed.padEnd(CHANGED_WIDTH)}  ${job.findings} ${job.findings === 1 ? 'finding' : 'findings'}`
+    return `${head}  ${changed.padEnd(width)}  ${job.findings} ${job.findings === 1 ? 'finding' : 'findings'}`
   }
   return `${head}  ${changed}`
 }

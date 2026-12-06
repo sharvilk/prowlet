@@ -21,6 +21,7 @@ import {
   formatUsd,
   isEmptyUsage,
   readUsage,
+  NO_USAGE,
   sumUsage,
 } from '../../src/core/usage.js'
 import { normal, request, scriptedPanel } from '../tripwireFixtures.js'
@@ -88,10 +89,10 @@ const USED = {
 describe('readUsage on the line claude really printed', () => {
   const line = JSON.parse(REAL) as unknown
 
-  it('keeps the tokens from `usage`, the cost, the turns and the times', () => {
+  it('takes all four token counts from `modelUsage` (every model), the same scope as the cost, not the main-thread `usage`', () => {
     const usage = readUsage(line)
-    assert.equal(usage.inputTokens, 2)
-    assert.equal(usage.outputTokens, 4)
+    assert.equal(usage.inputTokens, 1174)
+    assert.equal(usage.outputTokens, 19)
     assert.equal(usage.cacheWriteTokens, 207116)
     assert.equal(usage.cacheReadTokens, 0)
     assert.equal(usage.costUsd, 0.2072517)
@@ -123,7 +124,7 @@ describe('readUsage on the line claude really printed', () => {
     }
     const alone = parseEnvelope(ran(REAL))
     assert.ok(alone.ok)
-    if (alone.ok) assert.equal(alone.value.usage.outputTokens, 4)
+    if (alone.ok) assert.equal(alone.value.usage.outputTokens, 19)
     assert.ok(!/session|uuid/i.test(REAL), 'the fixture carries no session or request id')
   })
 })
@@ -155,8 +156,9 @@ describe('readUsage never trusts a shape', () => {
       },
     })
     assert.equal(usage.inputTokens, null)
-    // a bad `usage` count falls back to the per-model count, here 3
-    assert.equal(usage.outputTokens, 3)
+    // modelUsage is not well formed (an entry lacks counts and others were dropped), so `usage` is used whole: the bad
+    // counts stay unknown and are never filled from the per-model entry
+    assert.equal(usage.outputTokens, null)
     assert.equal(usage.cacheReadTokens, null)
     assert.equal(usage.cacheWriteTokens, 9)
     assert.equal(usage.costUsd, null)
@@ -189,6 +191,50 @@ describe('readUsage never trusts a shape', () => {
     assert.deepEqual(
       [usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens],
       [11, 22, 33, 44],
+    )
+  })
+
+  it('never mixes the two sources per column: a well formed modelUsage wins over a different usage', () => {
+    const usage = readUsage({
+      usage: {
+        input_tokens: 2,
+        output_tokens: 4,
+        cache_creation_input_tokens: 6,
+        cache_read_input_tokens: 8,
+      },
+      modelUsage: {
+        a: {
+          inputTokens: 100,
+          outputTokens: 200,
+          cacheReadInputTokens: 300,
+          cacheCreationInputTokens: 400,
+        },
+        b: {
+          inputTokens: 1,
+          outputTokens: 2,
+          cacheReadInputTokens: 3,
+          cacheCreationInputTokens: 4,
+        },
+      },
+    })
+    assert.deepEqual(
+      [usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens],
+      [101, 202, 303, 404],
+    )
+  })
+
+  it('falls back to usage, all four counts, only when modelUsage is absent', () => {
+    const usage = readUsage({
+      usage: {
+        input_tokens: 2,
+        output_tokens: 4,
+        cache_creation_input_tokens: 6,
+        cache_read_input_tokens: 8,
+      },
+    })
+    assert.deepEqual(
+      [usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens],
+      [2, 4, 8, 6],
     )
   })
 
@@ -230,12 +276,25 @@ describe('readUsage never trusts a shape', () => {
 })
 
 describe('sums and words', () => {
-  it('adds runs, counts a field nobody reported as zero, and lists each model once', () => {
+  it('adds runs, keeps a figure nobody reported unknown, and lists each model once', () => {
     const a = readUsage({ ...USED })
     const b = readUsage({
       ...USED,
       usage: undefined,
-      modelUsage: { 'claude-opus-x': { outputTokens: 5 }, 'claude-sonnet-x': { outputTokens: 1 } },
+      modelUsage: {
+        'claude-opus-x': {
+          inputTokens: 1,
+          outputTokens: 5,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+        },
+        'claude-sonnet-x': {
+          inputTokens: 1,
+          outputTokens: 1,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+        },
+      },
     })
     const total = sumUsage([a, b])
     assert.equal(total.passes, 2)
@@ -243,6 +302,20 @@ describe('sums and words', () => {
     assert.equal(total.costUsd, 1)
     assert.equal(total.durationMs, 180_000)
     assert.deepEqual(total.models, ['claude-sonnet-x', 'claude-opus-x'])
+  })
+
+  it('shows unknown, not zero: a run with no cost sums to null and the sentence prints a dash', () => {
+    const none = sumUsage([NO_USAGE, NO_USAGE])
+    assert.equal(none.costUsd, null)
+    assert.equal(none.outputTokens, null)
+    assert.equal(none.unreportedPasses, 2)
+    const some = sumUsage([readUsage(USED), NO_USAGE])
+    assert.equal(some.costUsd, 0.5)
+    assert.equal(some.unreportedPasses, 1)
+    assert.equal(
+      attemptSentence(1, none),
+      'used Claude, attempt 1: 2 passes, - output tokens, - API-equivalent, 2 reported no figures',
+    )
   })
 
   it('formats counts with separators, dollars to the cent (a third digit under a cent), and durations', () => {
@@ -264,7 +337,15 @@ describe('sums and words', () => {
 
 describe('the review model setting', () => {
   it('accepts an alias or a full name and refuses anything else', () => {
-    for (const ok of ['opus', 'sonnet', 'claude-sonnet-5-5', 'claude-opus-5.5_x']) {
+    for (const ok of [
+      'opus',
+      'sonnet',
+      'claude-sonnet-5-5',
+      'claude-opus-5.5_x',
+      'opus[1m]',
+      'anthropic.claude-x:0',
+      'a'.repeat(100),
+    ]) {
       assert.ok(REVIEW_MODEL.test(ok), ok)
     }
     for (const bad of [
@@ -278,6 +359,7 @@ describe('the review model setting', () => {
       'a\nb',
       '$(x)',
       'a/b',
+      'a]b c',
     ]) {
       assert.ok(!REVIEW_MODEL.test(bad), JSON.stringify(bad))
     }
@@ -325,7 +407,12 @@ describe('the review model setting', () => {
 describe('the panel and usage', () => {
   it('passes --model to every pass and collects what each pass used', async () => {
     const a = withUsage(normal, USED)
-    const b = withUsage(normal, { ...USED, total_cost_usd: 0.25, usage: { output_tokens: 50 } })
+    const b = withUsage(normal, {
+      ...USED,
+      total_cost_usd: 0.25,
+      usage: { output_tokens: 50 },
+      modelUsage: undefined,
+    })
     const { deps, calls } = scriptedPanel([a, b])
     const result = await runPanel(deps, request, {
       totalBudgetUsd: null,
@@ -375,5 +462,22 @@ describe('the panel and usage', () => {
     )
     assert.equal(result.passUsage?.[1]?.usage.costUsd, 0.75)
     if (!result.ok) assert.equal(result.failure.spentUsd, 1.25)
+  })
+
+  it('records a pass that ended with no result line, with null figures, so every attempt shows', async () => {
+    const good = withUsage(normal, USED)
+    const { deps } = scriptedPanel([
+      good,
+      { stdout: '{"type":"system","subtype":"init"}', over: { exit: { code: 1, signal: null } } },
+    ])
+    const result = await runPanel(deps, request)
+    assert.ok(!result.ok)
+    assert.deepEqual(
+      result.passUsage?.map((p) => [p.pass, p.usage.outputTokens, p.usage.costUsd]),
+      [
+        ['correctness', 200, 0.5],
+        ['intent', null, null],
+      ],
+    )
   })
 })
