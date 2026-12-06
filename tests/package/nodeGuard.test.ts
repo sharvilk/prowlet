@@ -1,5 +1,6 @@
 // The Node version guard at the start of the `prowlet` bin: the pure check in bin/node-version.mjs,
-// the bin calling it before dist/ is imported, and the three places that name the minimum agreeing.
+// the bin calling it before dist/ is imported, and the places that name the minimum agreeing, the Node
+// typings included.
 
 import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -60,6 +61,20 @@ describe('the Node version check', () => {
       engines: { node: string }
     }
     assert.equal(manifest.engines.node, `>=${NODE_MINIMUM.replace(/\.0$/, '')}`)
+  })
+
+  it('the Node typings are the minimum Node major, and Dependabot never proposes a newer major', () => {
+    const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+      devDependencies: Record<string, string>
+    }
+    const typings = manifest.devDependencies['@types/node']
+    assert.ok(typings, '@types/node is a dev dependency')
+    assert.equal(typings.replace(/^[~^]/, '').split('.')[0], NODE_MINIMUM.split('.')[0])
+    const dependabot = readFileSync(join(ROOT, '.github', 'dependabot.yml'), 'utf8')
+    assert.match(
+      dependabot,
+      /- dependency-name: '@types\/node'\n\s+update-types:\n\s+- version-update:semver-major/,
+    )
   })
 
   it('requireNode prints the line and exits 2 for an old Node, and does nothing for a new one', async () => {
