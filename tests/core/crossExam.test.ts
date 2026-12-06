@@ -77,7 +77,11 @@ describe('parseCrossExam', () => {
   })
 
   it('still rejects a wrong object found in prose, and text with no JSON or cut JSON', () => {
-    assert.match(bad('Note {x}. {"findings":[]}'), /no "assessments" list/)
+    assert.match(bad('Note {x}. {"findings":[]}'), /is not JSON/)
+    assert.match(
+      bad('{"assessments":[]} but also {"assessments":[{"id":"F1"}]}'),
+      /more than one JSON answer/,
+    )
     assert.equal(bad('I agree with everything.'), 'the cross-examination answer is not JSON')
     assert.equal(
       bad(answer(item(), item({ id: 'F2' })).slice(0, 30)),

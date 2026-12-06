@@ -97,6 +97,8 @@ export type FailureTail = {
   envelope: string | null
   /** The structured events seen in the run, raw. */
   events: string[]
+  /** `answer` when the run finished cleanly and `stdout` is its unusable answer, model prose that `status` must not print. */
+  kind?: 'answer'
 }
 
 /**
@@ -158,6 +160,7 @@ export function answerTail(text: string): FailureTail {
     exit: 'code 0',
     envelope: null,
     events: [],
+    kind: 'answer',
   }
 }
 
@@ -194,6 +197,8 @@ export function readUnrecognised(value: unknown): UnrecognisedFailure | null {
       exit: cleanHead(stored.tail.exit, FIELD_CHARS),
       envelope: stored.tail.envelope === null ? null : cleanHead(stored.tail.envelope, 1000),
       events: stored.tail.events.slice(0, MAX_EVENTS).map((e) => cleanHead(e, EVENT_CHARS)),
+      ...(stored.tail.kind === 'answer' ? { kind: 'answer' as const } : {}),
     },
+    ...(typeof stored.detail === 'string' ? { detail: cleanHead(stored.detail, FIELD_CHARS) } : {}),
   }
 }

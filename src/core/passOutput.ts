@@ -13,10 +13,19 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** The most `{` or `[` starts tried while looking for the answer, so a long text never costs more than a bounded number of scans. */
+/** The most `{` starts tried while looking for the answer; the latest ones are kept, so a long preamble never hides an answer at the end. */
 const MAX_JSON_STARTS = 100
 
-type Read = { ok: true; value: unknown } | { ok: false }
+/** A read that found no JSON answer, or more than one different one. */
+export type Read = { ok: true; value: unknown } | { ok: false; ambiguous?: true }
+
+/** What a caller accepts as its answer: the shape it can go on to check. */
+export type Accepts = (value: unknown) => boolean
+
+/** The fixed failure words for an answer that held more than one JSON answer; `who` is the caller's name for the answer. */
+export function ambiguousDetail(who: string): string {
+  return `the ${who} answer holds more than one JSON answer`
+}
 
 function parsed(text: string): Read {
   try {
@@ -26,22 +35,22 @@ function parsed(text: string): Read {
   }
 }
 
-/** The content of the last closed fenced block (three backticks on a line of their own, with an optional language word). */
-function lastFenceContent(text: string): string | null {
-  let last: string | null = null
+/** The content of every closed fenced block (three backticks on a line of their own, with an optional language word). */
+function fenceContents(text: string): string[] {
+  const found: string[] = []
   let open: string[] | null = null
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
     if (open === null) {
       if (/^```[a-zA-Z]*$/.test(trimmed)) open = []
     } else if (trimmed === '```') {
-      last = open.join('\n')
+      found.push(open.join('\n'))
       open = null
     } else {
       open.push(line)
     }
   }
-  return last
+  return found
 }
 
 /** The index just after the bracket that closes the one at `start`, or -1 when it never closes. Quotes and escapes inside it are respected, so a brace in a JSON string does not count. */
@@ -67,41 +76,34 @@ function closingIndex(text: string, start: number): number {
   return -1
 }
 
-/** The last balanced top-level JSON object in the text that parses, else the last such array. */
-function lastJsonSpan(text: string): Read {
-  let object: Read = { ok: false }
-  let array: Read = { ok: false }
-  let starts = 0
-  let i = 0
-  while (i < text.length && starts < MAX_JSON_STARTS) {
-    const char = text.charAt(i)
-    if (char === '{' || char === '[') {
-      starts += 1
-      const end = closingIndex(text, i)
-      const span = end === -1 ? ({ ok: false } as const) : parsed(text.slice(i, end))
-      if (span.ok) {
-        if (char === '{') object = span
-        else array = span
-        i = end
-        continue
-      }
+/** The balanced top-level `{...}` spans of the text that parse, from the latest `MAX_JSON_STARTS` starts. */
+function objectSpans(text: string): unknown[] {
+  const starts: number[] = []
+  for (let i = 0; i < text.length; i += 1) if (text.charAt(i) === '{') starts.push(i)
+  const found: unknown[] = []
+  let skipTo = 0
+  for (const start of starts.slice(-MAX_JSON_STARTS)) {
+    if (start < skipTo) continue
+    const end = closingIndex(text, start)
+    if (end === -1) continue
+    const span = parsed(text.slice(start, end))
+    if (span.ok) {
+      found.push(span.value)
+      skipTo = end
     }
-    i += 1
   }
-  return object.ok ? object : array
+  return found
 }
 
 /**
- * The JSON value in an answer. The whole text is tried first, then the whole text as one Markdown code fence, then
- * the last fenced block anywhere in it, and last the balanced `{...}` spans (and `[...]` spans, only when no object
- * is found) of the text: the last one that parses wins, and a brace in prose that does not start valid JSON is
- * skipped. This lets a model that writes a sentence before or after its answer still be read.
- *
- * Taking the last value is no weaker than before: every caller still checks the shape of what it gets, and a model
- * that is talked into printing a fake object could already have printed only that object, which the callers read
- * just the same.
+ * The JSON value in an answer. The whole text is tried first, then the whole text as one Markdown code fence; both
+ * are returned as they are. Otherwise every candidate is collected, each closed fenced block and each balanced
+ * top-level `{...}` span (string-aware; the latest 100 `{` starts), and kept when it parses and `accepts` it (any
+ * value when no `accepts` is given). Identical values count once. Exactly one distinct value is the answer; none is a
+ * failure; two or more different ones are a failure too (`ambiguous`), because a model that quotes an example or an
+ * empty answer after its real one must not have the quoted one win.
  */
-export function readJson(text: string): Read {
+export function readJson(text: string, accepts: Accepts = () => true): Read {
   const trimmed = text.trim()
   const whole = parsed(trimmed)
   if (whole.ok) return whole
@@ -110,21 +112,37 @@ export function readJson(text: string): Read {
     const inside = parsed(fenced[1])
     if (inside.ok) return inside
   }
-  const block = lastFenceContent(trimmed)
-  if (block !== null) {
-    const inside = parsed(block.trim())
-    if (inside.ok) return inside
+  const distinct = new Map<string, unknown>()
+  const consider = (value: unknown): void => {
+    if (accepts(value)) distinct.set(JSON.stringify(value), value)
   }
-  return lastJsonSpan(trimmed)
+  for (const block of fenceContents(trimmed)) {
+    const inside = parsed(block.trim())
+    if (inside.ok) consider(inside.value)
+  }
+  for (const value of objectSpans(trimmed)) consider(value)
+  if (distinct.size === 0) return { ok: false }
+  if (distinct.size > 1) return { ok: false, ambiguous: true }
+  return { ok: true, value: [...distinct.values()][0] }
 }
+
+const hasList =
+  (key: string): Accepts =>
+  (value) =>
+    isRecord(value) && Array.isArray(value[key])
 
 export function parseFindings(
   text: string,
   diff: ParsedDiff,
   source: FindingSource,
 ): Result<ValidatedFindings> {
-  const json = readJson(text)
-  if (!json.ok) return fail('bad-findings', 'the reviewer answer is not JSON')
+  const json = readJson(text, hasList('findings'))
+  if (!json.ok) {
+    return fail(
+      'bad-findings',
+      json.ambiguous ? ambiguousDetail('reviewer') : 'the reviewer answer is not JSON',
+    )
+  }
   const checked = validateFindings(json.value, diff, source)
   if (!checked.ok) {
     return fail('bad-findings', `${checked.rejection.reason}: ${checked.rejection.detail}`)
@@ -141,8 +159,13 @@ const VERDICTS: readonly string[] = ['confirmed', 'refuted', 'unsure']
 export type ParsedVerdicts = { verdicts: FindingVerdict[]; signals: TextSignals }
 
 export function parseVerdicts(text: string, findings: readonly Finding[]): Result<ParsedVerdicts> {
-  const json = readJson(text)
-  if (!json.ok) return fail('bad-verdicts', 'the disprove answer is not JSON')
+  const json = readJson(text, hasList('verdicts'))
+  if (!json.ok) {
+    return fail(
+      'bad-verdicts',
+      json.ambiguous ? ambiguousDetail('disprove') : 'the disprove answer is not JSON',
+    )
+  }
   if (!isRecord(json.value) || !Array.isArray(json.value.verdicts)) {
     return fail('bad-verdicts', 'the disprove answer has no "verdicts" list')
   }
