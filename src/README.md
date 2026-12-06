@@ -104,11 +104,12 @@ Worked example: `prowlet service` exits 2 with `prowlet: usage: prowlet service 
 
 ```text
  prowlet status ─┐                                       ┌─ config.toml       (core/config.ts)
- prowlet queue  ─┤                                       ├─ state.db          jobs, history, pause switch
+ prowlet queue  ─┤                                       ├─ state.db          jobs, history, usage, pause switch
  prowlet review ─┼─► command-*.ts ─► withState ─────────►├─ prowlet.lock      run --once only
  prowlet pause  ─┤   (pure, over    config + database    ├─ GitHub, read-only run --once and start
  prowlet resume ─┤    AppPorts)                          └─ clones/<owner>/<name>.git  run --once only (git, then claude)
  prowlet log    ─┤
+ prowlet usage  ─┤
  prowlet run --once ─┤
  prowlet start  ─────┘   (the same lock, pass and review step as run --once, in a loop)
 ```
@@ -143,6 +144,7 @@ prowlet status
   last check   40 s ago
   queue        0 reviewing · 2 queued · 1 backlog · 0 failed
   today        3 reviews, no daily cap
+  usage        today 3 reviews · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
   last review  12 min ago, a dry run: nothing was posted
   notify       2 notifications not sent yet; `prowlet start` sends them
   notify       1 notification could not be sent and was given up on; check the notify settings in config.toml
@@ -175,7 +177,7 @@ small check runs before the next review; `status` runs no check itself. `last er
 was not recognised has been kept (see `prowlet log --failure`): when, the job and the first line of what Claude printed
 (standard error first, else the final message; for a pass whose answer could not be used, never the answer: the engine's own fixed sentence, such as `the reviewer answer is not JSON`, because the answer is model prose that can echo pull-request text), with carriage returns turned into line breaks, invisible and control characters removed (tab and line feed stay) and secrets redacted; it is the one row that shows
 text from Claude, and only at your terminal. `paused` says who paused: you, or PRowlet itself after the usage limit
-came back five times in a row. The `condition` row for an administrator's switch-off shows until a review works. `today` counts reviews started on the local day. `clones` is the disk space PRowlet's own clones use
+came back five times in a row. The `condition` row for an administrator's switch-off shows until a review works. `today` counts reviews started on the local day. `usage` is what the review attempts that ended today used of your Claude: how many attempts (a failed or stopped one counts, so this can exceed the `today` row's reviews), their output tokens and the API-equivalent dollars `claude` reported (see `usage` below); a figure no pass reported is `-` and the dollars carry a `*` when some pass reported nothing; it reads `today 0 attempts` when none ran. The usage table is created when the state file is opened, so the row is always there. `clones` is the disk space PRowlet's own clones use
 (`<state folder>/clones`, as `du` counts it, the temporary folder of a crashed clone included) against `[clones] max_gib`;
 past the limit it adds `; no new clone is made until the store is under the limit`, and when the folder cannot be measured
 it says `the clone store could not be measured; limit 20 GiB`. `pinned` has one row per watched repository: its name and the
@@ -195,6 +197,69 @@ it last changed, and for `failed` and `dropped` the reason as a fixed sentence (
 draft`); a reason the sentence tables do not know is `it could not be prepared for review (see `prowlet log`)`. A
 `done` row shows how many findings the review kept. A pull request's title is never printed. At most 50 rows per state,
 then `... and N more`. Exit 0; `nothing in the queue` when empty.
+
+The time on a row is labelled, because it is the time since the job last changed state (claimed, failed, finished), not
+how long it has waited or been running:
+
+```text
+queued (1)
+  acme/api#5                0000000  changed 5 min ago
+failed (1)  `prowlet review <owner/repo#N>` tries again
+  acme/api#1                0000000  changed 2 h ago    the review ran out of time
+```
+
+### usage `[--today | --days <n> | --all] [--json]`
+
+What each review attempt used of your Claude, from the `pass_usage` table (below), newest first, with the sums for
+today, the last 7 days and all time. An attempt is one run of the panel on a job: the first, the second after a
+failure, and so on; failed and stopped attempts are in it, because their passes spent usage. A pull request's title is
+never printed.
+
+```text
+$ prowlet usage
+prowlet usage   last 7 days (rolling)
+
+  when              pull request  try  result  passes  input   output  cache read  cache write  API-equiv  time    model
+  2026-12-05 20:37  acme/api#7      2  failed       3      3   30,358   2,684,057      193,852      $2.70  6 min   claude-opus-5-5
+  2026-12-05 20:30  acme/api#7      1  failed       3      3   34,821   3,024,299      208,561      $2.97  6 min   claude-opus-5-5
+
+  today             2 attempts                      6      6   65,179   5,708,356      402,413      $5.67  6 min each
+  last 7 days       2 attempts                      6      6   65,179   5,708,356      402,413      $5.67  6 min each
+  all time          2 attempts                      6      6   65,179   5,708,356      402,413      $5.67  6 min each
+
+  today is the calendar day in your time zone; last 7 days and --days <n> are rolling windows counted back from now.
+  API-equivalent is the cost claude reports for the same usage at API prices. On a subscription it measures usage and is not a bill. How much of the plan is left is not available to PRowlet.
+```
+
+`today` is the calendar day in your time zone; `last 7 days` and `--days N` are rolling windows counted back from now,
+and the table header and the JSON `window` value say which (`today (calendar day)`, `last 7 days (rolling)`,
+`all time`). A pass that was cut off before `claude` printed its result (a time limit, a stop, an over-long output, a
+failed start) is a row with no figures: its cells are `-`, never zero, the sums add only what was reported, and a `*`
+after the dollars marks a row that includes such passes, with a note under the table. The `*` also marks a row with a
+pass that reported tokens but no cost, or whose tokens came from the top-level `usage` (main thread only) because
+`modelUsage` was missing or incomplete: its dollars or tokens are understated. In `--json` those figures are `null`,
+`unreportedPasses` counts the passes with none and `partialPasses` the passes with partial figures.
+
+(Figures in this example are illustrative, not measured.) Each column is as wide as its widest cell and rows are not
+wrapped, so a narrow terminal wraps or scrolls them; the model comes last because it has no fixed width. `time` is the
+sum of the passes' own `duration_ms`. The three flags choose the rows (today in your zone, the last N days from now, or
+all; the default is 7 days); at most one of them. The three totals are always shown. `--json` prints one object:
+`{ window, attempts: [{ at, repo, number, attempt, outcome, totals }], totals: { today, last7Days, allTime } }`, for
+programs and agents; each `totals` has `attempts`, `passes`, the four token counts, `costUsd`, `durationMs` and `models`.
+
+What it can say and what it cannot: tokens and the dollar figure are what `claude` printed on each pass's `result`
+line, never an estimate made here. The dollar figure is the same usage at API prices; on a subscription it is a
+measure of usage, not a bill. How much of the plan's allowance is used or left is not something `claude -p` reports,
+so PRowlet cannot show it. Passes recorded before this existed are not there: recording starts at the upgrade.
+
+| What went wrong | What the person sees | Exit |
+| --- | --- | --- |
+| nothing has been recorded | `no reviews have used Claude yet` | 0 |
+| no attempt falls in the window | the table's note and totals, with `no review attempts in this window` | 0 |
+| an unknown flag, a count that is not 1 to 3650, two windows, a repeated flag | `prowlet: usage: prowlet usage [--today \| --days <n> \| --all] [--json]` | 2 |
+| the configuration or state database problems every command has | as in the table at the top of this section | 1 |
+
+No alert watches it. The review log line and the `status` row are the same totals.
 
 ### review `<owner/repo#N>`
 
@@ -241,9 +306,16 @@ pull request and head when there is one, and a fixed sentence:
 $ prowlet log --last 4
 2026-11-25 13:00  found: 1 queued
 2026-11-25 13:00  acme/api#412  1a2b3c4  review started
+2026-11-25 13:04  acme/api#412  1a2b3c4  used Claude, attempt 1: 3 passes, 34,821 output tokens, $2.97 API-equivalent
 2026-11-25 13:04  acme/api#412  1a2b3c4  review done: 2 findings
 2026-11-25 13:05  you paused reviewing
 ```
+
+A review attempt that ran at least one pass also writes one `used Claude, attempt N: P passes, X output tokens, $Y
+API-equivalent` row (kind `review_usage`) as soon as the passes end, before the `review done` or `review failed` row,
+whatever the outcome. On the first start the pass that lists the open requests writes `N open requests seen at the first
+start; the ones that qualify are kept as backlog, not to be reviewed unless asked`; N counts everything the first search
+listed, including requests that are then skipped (drafts, your own, ...), which the `found:` row counts separately.
 
 Stored in the `events` table (newest 1,000 kept): what a pass found as counts and what it reported once (first start,
 notifications unavailable, ...), why a pass failed (`the check failed: GitHub is rate-limiting requests`), a review
@@ -806,6 +878,7 @@ The state database is probed once up front and read again by the service and ver
 | `state.database` (only when it applies) | | | `The state database does not read.` (an empty file, random bytes or a damaged file; fix: move `state.db` aside and run `prowlet start` to make a new one; no SQLite text is printed); `The state database was written by a newer PRowlet.` (fix: update PRowlet) |
 | `config.mode` | `` `config.toml` is readable by you only.`` | | `` `config.toml` does not exist.``; `` `config.toml` is a link to something that is not there.``; `` `config.toml` can be read by other users, and it may hold the webhook address.`` (`chmod 600`; the mode checked is the link's target) |
 | `config.link` (only when it applies) | | `` `config.toml` is a link to a file outside the state folder (<path>); the permissions of that file's folder decide who can reach it.`` | |
+| `review.model` (only when `config.toml` reads) | `Reviews run on your default Claude model (`review_model` is not set).` or `Reviews run on the model `<name>` (`review_model` in `config.toml`).` | | |
 | `config.read` | `` `config.toml` reads with the strict reader.`` | | `` `config.toml` could not be read (it is not a file, or it is too large).``; `` `config.toml` has problems.`` with one line per problem, as `init` prints them |
 | `state.mode` | `The state folder is yours only.` | `The state folder does not exist yet.` | `The state folder is not a folder.` (the path is a file; move it aside and run `prowlet init`); `The state folder can be entered by other users.` (`chmod 700`; the mode checked is the link's target); `The state folder is a link to something that is not there.` |
 | `shims` | `` `claude` and `node` do not resolve into a version manager's folder.`` | `` `claude` resolves into <asdf, nvm, volta, fnm, mise, rtx, pyenv, nodenv, rbenv, proto or n>'s folder; ...: a version manager's launcher reads version files from the working folder, which in a review is the untrusted checkout.`` | |
@@ -1258,9 +1331,26 @@ first live run); whether the installed `claude` still needs `--verbose` is not v
                                       │                          is_error that is neither true nor false ─► not-json
                                       ├─ exactly one `result` line, and it is the last line   no ─► not-json (exit 0) | exit-code / usage-limit (failed exit)
                                       ├─ every forbidden call has an error result?            no ─► forbidden-tool
-                                      └─ the `result` line   ─► the envelope checks ─► { text, costUsd }
+                                      └─ the `result` line   ─► the envelope checks ─► { text, costUsd, usage }
  StreamRun = envelope + toolCalls[] + forbiddenRefused   (file text from tool results is dropped: only the call records are kept)
 ```
+
+**Usage.** From the `result` line (and only from it, never an assistant or user line) `readUsage` (`core/usage.ts`) keeps,
+when present and well typed: per model in `modelUsage` (keyed by name; `inputTokens`, `outputTokens`,
+`cacheReadInputTokens`, `cacheCreationInputTokens` (shown as cache write), `costUSD`); `total_cost_usd`, `num_turns`,
+`duration_ms` and `duration_api_ms`; and the top-level `usage` object (`input_tokens`, `output_tokens`,
+`cache_creation_input_tokens`, `cache_read_input_tokens`). The line's `usage` covers the main thread only, while
+`modelUsage` covers every model the run used and is the scope `total_cost_usd` matches (in the real fixture
+`usage.input_tokens` is 2 and the `modelUsage` `inputTokens` is 1,174), so all four token counts are the sums over
+`modelUsage` when it is well formed (at least one model, every entry kept, all four counts present), and come from
+`usage` only when it is absent or not well formed: the sources are never mixed per column. A field that is missing or
+of the wrong type is absent (null), never a failure. A failed run's result line is read the same way and rides on
+the failure (`failure.usage`), because a failed pass was still billed. The panel gathers one `{ pass, usage }` per pass
+that ran, failed ones included, on `PanelReviewResult.passUsage`; a pass that ended with no result line (a time limit,
+a stop, an over-long output, a failed start) is recorded with all-null figures, so every attempt appears and the try
+numbers do not skip; the command's turn stores them (below). Status of the
+shape: the fixture `tests/fixtures/stream/result-line-real.json` is one real line from `claude` 2.1.331 (a `haiku` run
+with no tools; session and request ids removed), and the readers are tested against it.
 
 A call record is `{ tool, path, pathTooLong?, pattern?, patternTooLong?, offset, limit, ok, forbidden?, invalidWindow? }`: `path` is a Read's `file_path` or a Grep
 or Glob's `path` (kept up to 512 characters; a longer one is recorded as `path: null` with `pathTooLong: true` and covers nothing), `offset` and `limit` are a Read's window when it gave a usable one, and `ok` is `null` when the stream
@@ -1539,7 +1629,25 @@ the queue pauses until the reset and the job goes back to `queued` with no attem
 
 No alerts exist yet; there is no running service.
 
+### The model and what it costs
+
+`PanelOptions.model` (from `[schedule] review_model`, null for the owner's default) is passed as `--model <value>` to every
+pass of a review, in `engineArgs.ts`; unset leaves the argument out and the owner's own default model runs, as before.
+The value must be 1 to 100 characters of letters, digits, `.`, `_`, `:`, `-`, `[` and `]` (so `opus[1m]` and ids with a
+`:` work; the same set a reported model name may hold) and not start with `-` (so it cannot read as a flag); it is its own
+argument, never passed through a shell; the config reader refuses anything else as `'schedule.review_model': ...`, and the argument builder throws on it.
+The usage-limit clear check runs on the same `review_model` as the passes (the default model when unset), because a plan limit can be specific to a model. Each pass's usage
+is stored in `pass_usage`, one row per job, attempt and pass (below).
+
 ### What it stores
+
+`pass_usage` (state database, version 11): `job_id`, `attempt` (1, 2, 3 for the job's attempts, counting failed ones),
+`pass` (`correctness`, `intent`, `scrutiny`, `cross`, `verifier`), `at`, `outcome` (`done`, `failed`, `stopped`), `repo`,
+`number`, the four token counts, `cost_usd`, `turns`, `duration_ms`, `api_duration_ms` (all null when `claude` did not
+say) and `models` (JSON, per model). Unique on job, attempt and pass. Written once per review attempt by `recordUsage`,
+in the same turn as the outcome, even when the attempt failed, one row for every pass that ran (all figures null for a
+pass cut off before `claude` reported). Rows are kept and never pruned (about five per attempt). An older database gets the empty
+table when it is opened (see ports/README.md).
 
 The temp folder `<os temp folder>/prowlet-workspaces/run-XXXX/` (the `tree` it checked out, git's private repository
 `scratch/.git` and its index), created 0700 and removed when the run ends, including after a failure. A crash leaves the

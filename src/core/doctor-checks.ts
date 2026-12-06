@@ -275,6 +275,18 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
               resolved.issues.map(describeIssue),
             ),
       )
+      if (resolved.ok) {
+        const model = resolved.config.schedule.reviewModel
+        out.push(
+          result(
+            'review.model',
+            'ok',
+            model === null
+              ? 'Reviews run on your default Claude model (`review_model` is not set).'
+              : `Reviews run on the model \`${model}\` (\`review_model\` in \`config.toml\`).`,
+          ),
+        )
+      }
     }
   }
 

@@ -2,11 +2,11 @@
 // fixed sentences are printed: a pull request's title never is.
 //
 //   reviewing (1)
-//     acme/api#412  1a2b3c4  3 min
+//     acme/api#412  1a2b3c4  changed 3 min ago   (since the job last changed state)
 //   queued (2)  ...
 //   backlog (5)   found at the first start; `prowlet review <repo>#<number>` asks for one
 //   failed (1)
-//     acme/api#9    9f8e7d6  2 h   the review ran out of time
+//     acme/api#9    9f8e7d6  changed 2 h ago  the review ran out of time
 //   done, dropped, superseded: only those from today (your time zone)
 
 import type { CommandContext } from './commands.js'
@@ -48,7 +48,10 @@ export async function queueCommand(context: CommandContext): Promise<number> {
       out.push(
         `${section.title} (${rows.length})${section.note === undefined ? '' : `  ${section.note}`}`,
       )
-      for (const job of rows.slice(0, ROWS_PER_STATE)) out.push(`  ${describe(job, now)}`)
+      const shown = rows.slice(0, ROWS_PER_STATE)
+      // The sentence after `changed <age> ago` lines up whatever the longest age is.
+      const width = Math.max(...shown.map((job) => changedText(job, now).length))
+      for (const job of shown) out.push(`  ${describe(job, now, width)}`)
       if (rows.length > ROWS_PER_STATE) out.push(`  ... and ${rows.length - ROWS_PER_STATE} more`)
     }
     context.io.out(out.length === 0 ? 'nothing in the queue\n' : `${out.join('\n')}\n`)
@@ -56,13 +59,18 @@ export async function queueCommand(context: CommandContext): Promise<number> {
   })
 }
 
-function describe(job: QueuedJob, now: number): string {
-  const base = `${`${job.repo}#${job.number}`.padEnd(24)}  ${shortSha(job.headSha)}  ${formatAge(now - job.updatedAt).padStart(6)}`
+function changedText(job: QueuedJob, now: number): string {
+  return `changed ${formatAge(now - job.updatedAt)} ago`
+}
+
+function describe(job: QueuedJob, now: number, width: number): string {
+  const head = `${`${job.repo}#${job.number}`.padEnd(24)}  ${shortSha(job.headSha)}`
+  const changed = changedText(job, now)
   if (job.state === 'failed' || job.state === 'dropped') {
-    return `${base}  ${failureSentence(job.failure)}`
+    return `${head}  ${changed.padEnd(width)}  ${failureSentence(job.failure)}`
   }
   if (job.state === 'done' && job.findings !== null) {
-    return `${base}  ${job.findings} ${job.findings === 1 ? 'finding' : 'findings'}`
+    return `${head}  ${changed.padEnd(width)}  ${job.findings} ${job.findings === 1 ? 'finding' : 'findings'}`
   }
-  return base
+  return `${head}  ${changed}`
 }

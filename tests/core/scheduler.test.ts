@@ -80,6 +80,7 @@ describe('the settings', () => {
         wait_for_interactive: false,
         interactive_unknown: 'wait',
         review_budget_usd: 3,
+        review_model: 'sonnet',
       },
       LA,
     )
@@ -92,6 +93,7 @@ describe('the settings', () => {
         waitForInteractive: false,
         whenInteractiveUnknown: 'wait',
         reviewBudgetUsd: 3,
+        reviewModel: 'sonnet',
       },
     })
   })
@@ -105,6 +107,7 @@ describe('the settings', () => {
         wait_for_interactive: 'true',
         interactive_unknown: 'maybe',
         review_budget_usd: 0,
+        review_model: 'bad model; rm',
       },
       LA,
     )
@@ -115,6 +118,7 @@ describe('the settings', () => {
         'max_reviews_per_day',
         'quiet_hours',
         'review_budget_usd',
+        'review_model',
         'time_zone',
         'wait_for_interactive',
       ])

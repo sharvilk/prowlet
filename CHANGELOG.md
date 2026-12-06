@@ -10,6 +10,33 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet usage` shows what each review attempt used of your Claude: the tokens (input, output, cache read, cache
+  write), the API-equivalent dollars `claude` reports, the passes, the models and the time, newest first, with totals
+  for today, the last 7 days and all time. Attempts that failed are included, because they still spend usage, and so is
+  every pass that ran: one cut off before `claude` reported (a time limit, a stop, an over-long output, a failed
+  start) has no figures, shown as `-`, never as zero. Last 7 days and `--days N` are rolling windows; today is the
+  calendar day in your time zone. Tokens are the per-model sums, the same scope as the dollars.
+  A `*` after the dollars means some figures were not reported or are partial: a pass without a cost, or without a
+  per-model split (its tokens then cover the main thread only), leaves the sums understated.
+  `--today`, `--days N`, `--all` and `--json` choose what is shown. PRowlet starts recording at this update.
+- `prowlet status` has a `usage` row (today's attempts, output tokens and API-equivalent dollars), and `prowlet log`
+  has a line after each review attempt with its totals. Usage rows are kept and never pruned (up to five per attempt).
+- `review_model` under `[schedule]` in `config.toml` runs every review pass on a model you choose, such as `sonnet`,
+  instead of your default Claude model. `prowlet doctor` shows which model is in use.
+
+### Changed
+
+- `prowlet queue` now says `changed 3 min ago` instead of a bare `3 min`: the time is since the pull request's job
+  last changed state, not how long it has waited.
+- The state database moves to schema 11 for the usage records. An install of an earlier version (such as 0.1.0-beta.2)
+  refuses this state database: "the state database is from a newer PRowlet (schema 11; this one knows 10); update
+  PRowlet". Going back to an earlier version means starting from a new state database.
+- On the first start, `prowlet log` no longer says every open request was listed in the backlog: it says how many
+  were seen, and that the ones that qualify are kept as backlog (the line above it counts the backlog and the
+  skipped ones).
+
 ### Fixed
 
 - Reviews no longer fail with "the cross-examination answer is not JSON" (or "the reviewer answer is not JSON") when

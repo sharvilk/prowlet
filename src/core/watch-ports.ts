@@ -5,13 +5,16 @@
 import type {
   PendingCheck,
   PendingInput,
+  AttemptOutcome,
   HistoryEvent,
   QueueState,
   QueuedJob,
   StoredCheck,
   StoredEvent,
+  StoredPassUsage,
   WatchState,
 } from './watch-types.js'
+import type { PassUsage } from './usage.js'
 import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
 import type { UsagePause } from './usageLimit.js'
 
@@ -244,6 +247,19 @@ export type WatchStore = NotificationStore & {
     number: number,
     now: number,
   ): 'queued' | 'moved-up' | 'reviewing' | 'done' | 'none'
+  /**
+   * Keeps what each claude run of one review attempt used, under the job, the next attempt number (1 more than the
+   * job's highest so far, whether the earlier attempts ended or failed) and the pass name, in one transaction. A
+   * failed or stopped attempt is recorded the same way: its passes still used the owner's Claude. Returns the
+   * attempt number; with no passes nothing is written and it returns 0. Nothing prunes these rows.
+   */
+  recordUsage(
+    attempt: { jobId: number; repo: string; number: number; outcome: AttemptOutcome },
+    passes: readonly PassUsage[],
+    now: number,
+  ): number
+  /** Every stored pass of every attempt that ended at or after `since` (ms; null for all time), oldest first. */
+  listUsage(since: number | null): StoredPassUsage[]
   /** Adds one row to the history `prowlet log` shows; only the newest `MAX_EVENTS` rows are kept. */
   addEvent(event: HistoryEvent, now: number): void
   /** The newest `limit` rows, oldest first. */

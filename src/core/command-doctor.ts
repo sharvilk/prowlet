@@ -8,8 +8,8 @@
 // Each check ends ok, warn or fail with one fixed sentence and, for a warning or a failure, what
 // to do. Warnings do not fail the run. The security choices that are the owner's (refusing to run
 // with hooks, failing on a broad token, the read sandbox) are listed at the end
-// as information with their options. Nothing is changed, deleted or run as a review; no token,
-// address or setting value is printed.
+// as information with their options. Nothing is changed, deleted or run as a review; no token
+// or address is printed (the review model's name is, since it is a short plain value).
 //
 // Exit codes: 0 nothing failed; 1 something failed; 2 a usage error.
 

@@ -139,7 +139,10 @@ export type AppPorts = {
   /** The engine behind one call, for these settings. */
   reviewer(config: ProwletConfig): ReviewRunner
   /** The small `claude -p` check that ends a usage-limit wait (runner.ts `runClearCheck`), run in a fresh empty folder that is removed afterwards. It never rejects. */
-  clearCheck(maxBudgetUsd: number | null): (signal?: AbortSignal) => Promise<ClearCheck>
+  clearCheck(
+    maxBudgetUsd: number | null,
+    model: string | null,
+  ): (signal?: AbortSignal) => Promise<ClearCheck>
 }
 
 /** The files `init` and `service` write and read; the real one is ports/files.ts. */

@@ -11,6 +11,7 @@ import {
 } from '../../src/core/notifications.js'
 import { failedNotification } from '../../src/core/notifications.js'
 import type { NewNotification } from '../../src/core/notifications.js'
+import type { RunUsage } from '../../src/core/usage.js'
 import type { NewJob, NewOutcome, OutcomeKind } from '../../src/core/watch-ports.js'
 import type { PendingInput, StoredCheck } from '../../src/core/watch-types.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
@@ -46,6 +47,26 @@ const check = (over: Partial<StoredCheck> = {}): StoredCheck => ({
   fingerprint: null,
   detail: null,
   ...over,
+})
+const usageOf = (outputTokens: number, costUsd = 0.1): RunUsage => ({
+  inputTokens: 3,
+  outputTokens,
+  cacheReadTokens: 2_000,
+  cacheWriteTokens: 500,
+  costUsd,
+  turns: 4,
+  durationMs: 60_000,
+  apiDurationMs: 50_000,
+  models: [
+    {
+      model: 'claude-opus-5-5',
+      inputTokens: 3,
+      outputTokens,
+      cacheReadTokens: 2_000,
+      cacheWriteTokens: 500,
+      costUsd,
+    },
+  ],
 })
 const job = (over: Partial<NewJob> = {}): NewJob => ({
   repo: 'acme/api',
@@ -1370,25 +1391,103 @@ describe('the outcome columns', () => {
     assert.deepEqual(row, before)
   })
 
-  it('reaches version 10 on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 10)
+  it('reaches version 11 on a fresh file, and a file from a newer version is still refused', async () => {
+    assert.equal(MIGRATIONS.length, 11)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      10,
+      11,
     )
     raw.close()
-    const newer = join(dir, 'newer11.db')
+    const newer = join(dir, 'newer12.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 11')
+    other.exec('PRAGMA user_version = 12')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
       (e: unknown) => e instanceof StoreError && /newer PRowlet/.test(e.message),
     )
+  })
+
+  it('upgrades a version 10 database that holds jobs to 11 with an empty usage table and keeps every job', async () => {
+    const path = join(dir, 'v10.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 10)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 10')
+    raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, findings, dry, created_at, updated_at)
+              VALUES ('acme/api', 2, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'done', 'search', 1, 3, 0, 5, 6)`)
+    raw.close()
+
+    const store = await openWatchStore(path)
+    assert.deepEqual(store.listUsage(null), [])
+    assert.equal(store.listJobs().length, 1)
+    const attempt = store.recordUsage(
+      { jobId: 1, repo: 'acme/api', number: 2, outcome: 'done' },
+      [{ pass: 'correctness', usage: usageOf(10) }],
+      700,
+    )
+    assert.equal(attempt, 1)
+    store.close()
+    const after = new DatabaseSync(path)
+    assert.equal(
+      (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      11,
+    )
+    after.close()
+    // opening again is a no-op and keeps the row
+    const again = await openWatchStore(path)
+    assert.equal(again.listUsage(null).length, 1)
+    again.close()
+  })
+
+  it('stores the usage of an attempt that failed, numbers attempts of one job 1, 2, 3 and keeps each pass', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = claim(store, 1, 200)
+    const meta = { jobId: id, repo: 'acme/api', number: 1 }
+    const passes = [
+      { pass: 'correctness' as const, usage: usageOf(100, 1.5) },
+      { pass: 'intent' as const, usage: usageOf(50, 0.5) },
+    ]
+    assert.equal(store.recordUsage({ ...meta, outcome: 'failed' }, passes, 1000), 1)
+    assert.equal(store.recordUsage({ ...meta, outcome: 'stopped' }, passes.slice(0, 1), 2000), 2)
+    assert.equal(store.recordUsage({ ...meta, outcome: 'done' }, passes, 3000), 3)
+    assert.equal(store.recordUsage({ ...meta, outcome: 'done' }, [], 4000), 0, 'no passes, no row')
+
+    const rows = store.listUsage(null)
+    assert.deepEqual(
+      rows.map((r) => [r.attempt, r.pass, r.outcome, r.outputTokens, r.costUsd, r.at]),
+      [
+        [1, 'correctness', 'failed', 100, 1.5, 1000],
+        [1, 'intent', 'failed', 50, 0.5, 1000],
+        [2, 'correctness', 'stopped', 100, 1.5, 2000],
+        [3, 'correctness', 'done', 100, 1.5, 3000],
+        [3, 'intent', 'done', 50, 0.5, 3000],
+      ],
+    )
+    assert.deepEqual(rows[0]?.models, usageOf(100, 1.5).models)
+    assert.deepEqual(
+      store.listUsage(2000).map((r) => r.attempt),
+      [2, 3, 3],
+    )
+    // another job counts from 1
+    const other = claim(store, 2, 300)
+    assert.equal(
+      store.recordUsage(
+        { jobId: other, repo: 'acme/api', number: 2, outcome: 'failed' },
+        passes,
+        5000,
+      ),
+      1,
+    )
+    assert.throws(
+      () => store.recordUsage({ ...meta, jobId: 0, outcome: 'done' }, passes, 1),
+      StoreError,
+    )
+    store.close()
   })
 
   it('finish writes the outcome with the state, and writes neither when the job was not being reviewed', async () => {
@@ -2027,7 +2126,7 @@ describe('the repository pins', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      10,
+      MIGRATIONS.length,
     )
     after.close()
   })

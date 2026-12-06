@@ -4,6 +4,7 @@
 import type { BreakerState } from './breaker.js'
 import { INITIAL_BREAKER } from './breaker.js'
 import type { FailureTail } from './limitSignals.js'
+import type { ModelUsage } from './usage.js'
 import type { UsagePause } from './usageLimit.js'
 
 export type RepoRef = {
@@ -248,6 +249,7 @@ export type EventKind =
   | 'review_started'
   | 'review_done'
   | 'review_failed'
+  | 'review_usage'
   | 'review_requeued'
   | 'unannounced_failures'
   | 'usage_limit'
@@ -272,6 +274,31 @@ export type HistoryEvent = {
 export const MAX_EVENTS = 1000
 
 export type StoredEvent = HistoryEvent & { id: number; at: number }
+
+/** How a review attempt ended, as the usage record keeps it: it ran to its end, it failed, or the owner stopped it. */
+export type AttemptOutcome = 'done' | 'failed' | 'stopped'
+
+/** One claude run of one review attempt, as stored. Fields `claude` did not report are null. */
+export type StoredPassUsage = {
+  jobId: number
+  /** 1 for the first attempt at a job, counting every attempt, failed ones included. */
+  attempt: number
+  pass: string
+  at: number
+  outcome: AttemptOutcome
+  repo: string
+  number: number
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
+  costUsd: number | null
+  turns: number | null
+  durationMs: number | null
+  apiDurationMs: number | null
+  /** Per model: name, tokens and cost, as read from the result line. */
+  models: ModelUsage[]
+}
 
 export type ReviewMd = { text: string; truncated: boolean }
 
