@@ -148,12 +148,42 @@ export function isEmptyUsage(usage: RunUsage): boolean {
 }
 
 /**
+ * True when a run reported something but its dollars may not match its tokens: it has no `total_cost_usd`, or its
+ * tokens came from the top-level `usage` (main thread only) because `modelUsage` was missing or not well formed,
+ * which shows as no model, or a model with a missing count. Read from the stored fields, so a model dropped for its
+ * name from an otherwise complete `modelUsage` is the one case it cannot see.
+ */
+export function isPartialUsage(
+  usage: Pick<
+    RunUsage,
+    'models' | 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens' | 'costUsd'
+  > &
+    Partial<RunUsage>,
+): boolean {
+  if (isEmptyUsage({ ...NO_USAGE, ...usage })) return false
+  return (
+    usage.costUsd === null ||
+    usage.models.length === 0 ||
+    usage.models.some(
+      (m) =>
+        m.inputTokens === null ||
+        m.outputTokens === null ||
+        m.cacheReadTokens === null ||
+        m.cacheWriteTokens === null,
+    )
+  )
+}
+
+/**
  * Sums of runs. A figure is the sum of the runs that reported it, and null (unknown, shown as `-`) when none did, so
- * a run that reported no cost never shows as `$0.00`. `unreportedPasses` counts the runs that reported nothing at all.
+ * a run that reported no cost never shows as `$0.00`. `unreportedPasses` counts the runs that reported nothing at all;
+ * `partialPasses` counts the runs that reported something partial (see `isPartialUsage`), whose figures understate or
+ * mismatch.
  */
 export type UsageTotals = {
   passes: number
   unreportedPasses: number
+  partialPasses: number
   inputTokens: number | null
   outputTokens: number | null
   cacheReadTokens: number | null
@@ -167,6 +197,7 @@ export type UsageTotals = {
 export const NO_TOTALS: UsageTotals = {
   passes: 0,
   unreportedPasses: 0,
+  partialPasses: 0,
   inputTokens: null,
   outputTokens: null,
   cacheReadTokens: null,
@@ -190,6 +221,7 @@ export function sumUsage(runs: readonly RunUsage[]): UsageTotals {
   return {
     passes: runs.length,
     unreportedPasses: runs.filter(isEmptyUsage).length,
+    partialPasses: runs.filter(isPartialUsage).length,
     inputTokens: sumOf(runs.map((u) => u.inputTokens)),
     outputTokens: sumOf(runs.map((u) => u.outputTokens)),
     cacheReadTokens: sumOf(runs.map((u) => u.cacheReadTokens)),
@@ -206,6 +238,11 @@ export function sumUsage(runs: readonly RunUsage[]): UsageTotals {
  * as a flag. It is passed as its own argument, never through a shell.
  */
 export const REVIEW_MODEL = /^[A-Za-z0-9._:[\]][A-Za-z0-9._:[\]-]{0,99}$/
+
+/** True when some figure behind the totals was not reported or is partial: the dollar sum gets a `*`. */
+export function isMarked(totals: Pick<UsageTotals, 'unreportedPasses' | 'partialPasses'>): boolean {
+  return totals.unreportedPasses > 0 || totals.partialPasses > 0
+}
 
 /** A figure that may be unknown: `-` when it is. */
 export function orDash(value: number | null, format: (n: number) => string): string {

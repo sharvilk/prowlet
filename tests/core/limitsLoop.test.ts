@@ -346,7 +346,7 @@ describe('the clear check', () => {
     stdout: JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }),
   })
 
-  it('asks for one word in 60 seconds, with the review pass arguments and so the same model', async () => {
+  it('asks for one word in 60 seconds, with the review pass arguments, the review model included', async () => {
     const { calls, deps } = make(success)
     const readDeny = readDenyRules({ home: '/home/x', checkout: '/state' })
     assert.deepEqual(await runClearCheck(deps, '/state'), { kind: 'answered' })
@@ -362,10 +362,15 @@ describe('the clear check', () => {
     )
     assert.ok((budgeted.calls[0] as Call).args.includes('--max-budget-usd'))
     assert.ok(!call.args.includes('--max-budget-usd'), 'no budget configured: none passed')
-    assert.ok(
-      !call.args.includes('--model'),
-      'no model of its own: a limit can be specific to a model',
+    assert.ok(!call.args.includes('--model'), 'no review model set: none passed')
+    const modelled = make(success)
+    await runClearCheck(modelled.deps, '/state', undefined, null, 'opus[1m]')
+    assert.deepEqual(
+      (modelled.calls[0] as Call).args,
+      buildClaudeArgs({ maxBudgetUsd: null, model: 'opus[1m]', readDeny }),
     )
+    const args = (modelled.calls[0] as Call).args
+    assert.equal(args[args.indexOf('--model') + 1], 'opus[1m]')
     assert.equal(call.options.stdin, CLEAR_CHECK_PROMPT)
     assert.equal(CLEAR_CHECK_PROMPT, 'Reply with the single word: ok')
     assert.equal(call.options.timeoutMs, CLEAR_CHECK_TIMEOUT_MS)

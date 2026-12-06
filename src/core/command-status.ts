@@ -8,7 +8,7 @@
 //   queue        1 reviewing · 2 queued · 5 backlog · 0 failed
 //   today        3 reviews, no daily cap | 3 of 20 reviews (a cap set in config.toml)
 //   clones       1.2 GiB of 20 GiB   (PRowlet's own clone store, against `[clones] max_gib`)
-//   usage        today 3 reviews · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
+//   usage        today 3 attempts · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
 //   last review  12 min ago, a dry run: nothing was posted     (only after a review; "dry run" only when it was)
 //   notify       2 notifications not sent yet; `prowlet start` sends them     (only when some are waiting)
 //   notify       the webhook has not taken 3 notifications since …; check its settings   (only while a channel is failing)
@@ -27,7 +27,7 @@ import { readUnrecognised } from './limitSignals.js'
 import { MAX_SEND_ATTEMPTS } from './notifySender.js'
 import { channelName } from './notifyEvent.js'
 import { serviceFacts } from './service.js'
-import { formatCount, formatUsd, orDash } from './usage.js'
+import { formatCount, formatUsd, isMarked, orDash } from './usage.js'
 import { attemptsOf, totalsOf } from './usageReport.js'
 import { createScheduling } from './scheduling.js'
 import { describeNextAction } from './scheduler.js'
@@ -99,7 +99,7 @@ async function report({ config, store, context }: State): Promise<number> {
   lines.push(
     row(
       'usage',
-      `today ${usedToday.attempts} ${usedToday.attempts === 1 ? 'attempt' : 'attempts'} · ${orDash(usedToday.outputTokens, formatCount)} output tokens · ${orDash(usedToday.costUsd, formatUsd)}${usedToday.unreportedPasses > 0 ? '*' : ''} API-equivalent${usedToday.unreportedPasses > 0 ? ' (* some passes reported no figures)' : ''}; \`prowlet usage\` shows more`,
+      `today ${usedToday.attempts} ${usedToday.attempts === 1 ? 'attempt' : 'attempts'} · ${orDash(usedToday.outputTokens, formatCount)} output tokens · ${orDash(usedToday.costUsd, formatUsd)}${isMarked(usedToday) ? '*' : ''} API-equivalent${isMarked(usedToday) ? ' (* some figures were not reported or are partial)' : ''}; \`prowlet usage\` shows more`,
     ),
   )
 

@@ -19,7 +19,7 @@
 // passes and models are in `--json`.
 
 import type { CommandContext } from './commands.js'
-import { formatCount, formatDuration, formatUsd, orDash } from './usage.js'
+import { formatCount, formatDuration, formatUsd, isMarked, orDash } from './usage.js'
 import type { UsageTotals } from './usage.js'
 import { attemptsOf, totalsOf } from './usageReport.js'
 import type { UsageAttempt } from './usageReport.js'
@@ -32,9 +32,9 @@ export const DEFAULT_USAGE_DAYS = 7
 export const MAX_USAGE_DAYS = 3650
 
 export const EMPTY_USAGE = 'no reviews have used Claude yet'
-/** Added under the table when a row includes passes that were cut off before `claude` reported anything. */
+/** Added under the table when a row includes passes that reported nothing, or no cost, or tokens from the main thread only. */
 export const UNREPORTED_NOTE =
-  '* includes passes that were cut off before claude reported figures: they show as - and are left out of the sums.'
+  '* some figures were not reported or are partial: a pass cut off before claude reported shows as - and adds nothing to the sums; a pass with no cost or no per-model split leaves the dollars or tokens understated.'
 /** Says what the windows are: `today` is a calendar day, the others count back from now. */
 export const WINDOW_NOTE =
   'today is the calendar day in your time zone; last 7 days and --days <n> are rolling windows counted back from now.'
@@ -99,14 +99,14 @@ function layout(rows: readonly (readonly string[])[]): string[] {
   )
 }
 
-/** The five figure cells; `-` for an unknown one, and a `*` after the cost when some passes reported nothing. */
+/** The five figure cells; `-` for an unknown one, and a `*` after the cost when some passes reported nothing or only part. */
 function numbers(t: UsageTotals): string[] {
   return [
     orDash(t.inputTokens, formatCount),
     orDash(t.outputTokens, formatCount),
     orDash(t.cacheReadTokens, formatCount),
     orDash(t.cacheWriteTokens, formatCount),
-    `${orDash(t.costUsd, formatUsd)}${t.unreportedPasses > 0 ? '*' : ''}`,
+    `${orDash(t.costUsd, formatUsd)}${isMarked(t) ? '*' : ''}`,
   ]
 }
 
@@ -195,8 +195,7 @@ export async function usageCommand(context: CommandContext): Promise<number> {
     if (shown.length === 0) out.push('  no review attempts in this window')
     else out.push(...lines.slice(0, split))
     out.push('', ...lines.slice(split), '')
-    const marked =
-      shown.some((a) => a.totals.unreportedPasses > 0) || totalsOf(all).unreportedPasses > 0
+    const marked = shown.some((a) => isMarked(a.totals)) || isMarked(totalsOf(all))
     if (marked) out.push(`  ${UNREPORTED_NOTE}`)
     out.push(`  ${WINDOW_NOTE}`, `  ${USAGE_NOTE}`)
     context.io.out(`${out.join('\n')}\n`)

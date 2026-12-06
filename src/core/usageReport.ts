@@ -7,7 +7,7 @@
 
 import type { StoredPassUsage } from './watch-types.js'
 import type { AttemptOutcome } from './watch-types.js'
-import { NO_TOTALS, addKnown } from './usage.js'
+import { NO_TOTALS, addKnown, isPartialUsage } from './usage.js'
 import type { UsageTotals } from './usage.js'
 
 export type UsageAttempt = {
@@ -63,6 +63,7 @@ export function attemptsOf(rows: readonly StoredPassUsage[]): UsageAttempt[] {
       totals: {
         passes: list.length,
         unreportedPasses: list.filter(reportedNothing).length,
+        partialPasses: list.filter(isPartialUsage).length,
         inputTokens: sum((r) => r.inputTokens),
         outputTokens: sum((r) => r.outputTokens),
         cacheReadTokens: sum((r) => r.cacheReadTokens),
@@ -82,6 +83,7 @@ export function totalsOf(attempts: readonly UsageAttempt[]): UsageTotals & { att
     (sum, a) => ({
       passes: sum.passes + a.totals.passes,
       unreportedPasses: sum.unreportedPasses + a.totals.unreportedPasses,
+      partialPasses: sum.partialPasses + a.totals.partialPasses,
       inputTokens: addKnown(sum.inputTokens, a.totals.inputTokens),
       outputTokens: addKnown(sum.outputTokens, a.totals.outputTokens),
       cacheReadTokens: addKnown(sum.cacheReadTokens, a.totals.cacheReadTokens),

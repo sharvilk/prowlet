@@ -22,6 +22,8 @@ import {
   isEmptyUsage,
   readUsage,
   NO_USAGE,
+  isMarked,
+  isPartialUsage,
   sumUsage,
 } from '../../src/core/usage.js'
 import { normal, request, scriptedPanel } from '../tripwireFixtures.js'
@@ -302,6 +304,23 @@ describe('sums and words', () => {
     assert.equal(total.costUsd, 1)
     assert.equal(total.durationMs, 180_000)
     assert.deepEqual(total.models, ['claude-sonnet-x', 'claude-opus-x'])
+  })
+
+  it('counts a pass as partial when it has tokens but no cost, or tokens from the main thread only', () => {
+    const complete = readUsage(USED)
+    const noCost = readUsage({ ...USED, total_cost_usd: undefined })
+    const fallback = readUsage({ ...USED, modelUsage: undefined })
+    assert.equal(isPartialUsage(complete), false)
+    assert.equal(isPartialUsage(noCost), true)
+    assert.equal(isPartialUsage(fallback), true)
+    assert.equal(isPartialUsage(NO_USAGE), false)
+    assert.equal(sumUsage([complete]).partialPasses, 0)
+    const mixed = sumUsage([complete, noCost, fallback, NO_USAGE])
+    assert.equal(mixed.partialPasses, 2)
+    assert.equal(mixed.unreportedPasses, 1)
+    assert.equal(isMarked(sumUsage([complete])), false)
+    assert.equal(isMarked(sumUsage([complete, noCost])), true)
+    assert.equal(isMarked(sumUsage([complete, NO_USAGE])), true)
   })
 
   it('shows unknown, not zero: a run with no cost sums to null and the sentence prints a dash', () => {

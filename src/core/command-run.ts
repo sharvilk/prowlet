@@ -88,8 +88,11 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
     sessions: app.sessions(),
     config: config.schedule,
     rng: context.ports.rng,
-    // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none.
-    clearCheck: app.clearCheck(reviewOptionsFor(config.schedule).reviewerBudgetUsd),
+    // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, and the review model.
+    clearCheck: app.clearCheck(
+      reviewOptionsFor(config.schedule).reviewerBudgetUsd,
+      config.schedule.reviewModel ?? null,
+    ),
     stop,
     onCondition: (condition) => raiseCondition(state, condition, dry),
   })

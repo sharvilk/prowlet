@@ -46,6 +46,8 @@ type Harness = {
   reviewed: string[]
   /** The budget each `clearCheck` was asked for, in order. */
   checkBudgets: (number | null)[]
+  /** The model each `clearCheck` was asked for, in order. */
+  checkModels: (string | null)[]
   /** Delivers a stop signal to whoever is subscribed. */
   send(signal: StopSignal): void
   listeners(): number
@@ -97,10 +99,12 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
   const writerDouble = fakeWriter()
   const reviewed: string[] = []
   const checkBudgets: (number | null)[] = []
+  const checkModels: (string | null)[] = []
   const subscribers = new Set<(signal: StopSignal) => void>()
   const app: AppPorts = {
-    clearCheck: (budget) => {
+    clearCheck: (budget, model) => {
       checkBudgets.push(budget)
+      checkModels.push(model)
       return () => Promise.reject(new Error('no check was expected'))
     },
     paths: {
@@ -173,6 +177,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     gh,
     reviewed,
     checkBudgets,
+    checkModels,
     setConfig: (file) => void (state.config = file),
     failLock: (error) => void (state.lockError = error),
     failRelease: (error) => void (state.releaseError = error),
@@ -670,6 +675,35 @@ describe('prowlet usage', () => {
     assert.deepEqual([parsed.totals.today.attempts, parsed.totals.allTime.passes], [1, 3])
   })
 
+  it('marks the dollars with a star when a pass reported tokens but no cost, and --json counts it', async () => {
+    const h = harness()
+    enqueue(7)
+    const id = store.claimNext(T0 - 60 * MIN)!.id
+    const noCost: RunUsage = {
+      ...NO_USAGE,
+      inputTokens: 5,
+      outputTokens: 50,
+      cacheReadTokens: 1,
+      cacheWriteTokens: 2,
+    }
+    store.recordUsage(
+      { jobId: id, repo: 'acme/api', number: 7, outcome: 'done' },
+      [{ pass: 'correctness', usage: noCost }],
+      T0 - 30 * MIN,
+    )
+    const { out } = await h.run('usage')
+    assert.match(out, /acme\/api#7\s+1\s+\S+\s+1\s+5\s+50\s+1\s+2\s+-\*/)
+    assert.ok(out.includes('* some figures were not reported or are partial'))
+    const json = JSON.parse((await h.run('usage', '--json')).out) as {
+      attempts: {
+        totals: { costUsd: number | null; partialPasses: number; unreportedPasses: number }
+      }[]
+    }
+    assert.equal(json.attempts[0]?.totals.costUsd, null)
+    assert.equal(json.attempts[0]?.totals.partialPasses, 1)
+    assert.equal(json.attempts[0]?.totals.unreportedPasses, 0)
+  })
+
   it('shows an unknown figure as a dash, not zero, marks the sums and says so; --json carries null', async () => {
     const h = harness()
     enqueue(7)
@@ -685,7 +719,7 @@ describe('prowlet usage', () => {
     const { out } = await h.run('usage')
     assert.match(out, /acme\/api#7\s+1\s+failed\s+2\s+-\s+-\s+-\s+-\s+-\*\s+-\s+-\n/)
     assert.ok(!out.includes('$0.00'))
-    assert.ok(out.includes('* includes passes that were cut off before claude reported figures'))
+    assert.ok(out.includes('* some figures were not reported or are partial'))
     const json = JSON.parse((await h.run('usage', '--json')).out) as {
       attempts: {
         totals: { costUsd: number | null; outputTokens: number | null; unreportedPasses: number }
@@ -996,6 +1030,16 @@ describe('prowlet run --once', () => {
     const without = harness()
     await without.run('run', '--once')
     assert.deepEqual(without.checkBudgets, [null])
+  })
+
+  it('gives the usage-limit check the review model, or none', async () => {
+    const withModel = harness({ kind: 'text', text: `${WATCH_ALL}review_model = "opus"\n` })
+    await withModel.run('run', '--once')
+    assert.deepEqual(withModel.checkModels, ['opus'])
+
+    const without = harness()
+    await without.run('run', '--once')
+    assert.deepEqual(without.checkModels, [null])
   })
 
   it('puts interrupted reviews back before the scheduler is asked, then reviews one', async () => {

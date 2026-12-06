@@ -235,8 +235,10 @@ prowlet usage   last 7 days (rolling)
 and the table header and the JSON `window` value say which (`today (calendar day)`, `last 7 days (rolling)`,
 `all time`). A pass that was cut off before `claude` printed its result (a time limit, a stop, an over-long output, a
 failed start) is a row with no figures: its cells are `-`, never zero, the sums add only what was reported, and a `*`
-after the dollars marks a row that includes such passes, with a note under the table. In `--json` those figures are
-`null` and `unreportedPasses` counts the passes with none.
+after the dollars marks a row that includes such passes, with a note under the table. The `*` also marks a row with a
+pass that reported tokens but no cost, or whose tokens came from the top-level `usage` (main thread only) because
+`modelUsage` was missing or incomplete: its dollars or tokens are understated. In `--json` those figures are `null`,
+`unreportedPasses` counts the passes with none and `partialPasses` the passes with partial figures.
 
 (Figures in this example are illustrative, not measured.) Each column is as wide as its widest cell and rows are not
 wrapped, so a narrow terminal wraps or scrolls them; the model comes last because it has no fixed width. `time` is the
@@ -1634,7 +1636,7 @@ pass of a review, in `engineArgs.ts`; unset leaves the argument out and the owne
 The value must be 1 to 100 characters of letters, digits, `.`, `_`, `:`, `-`, `[` and `]` (so `opus[1m]` and ids with a
 `:` work; the same set a reported model name may hold) and not start with `-` (so it cannot read as a flag); it is its own
 argument, never passed through a shell; the config reader refuses anything else as `'schedule.review_model': ...`, and the argument builder throws on it.
-The usage-limit clear check still runs on the default model: it asks whether the seat answers at all. Each pass's usage
+The usage-limit clear check runs on the same `review_model` as the passes (the default model when unset), because a plan limit can be specific to a model. Each pass's usage
 is stored in `pass_usage`, one row per job, attempt and pass (below).
 
 ### What it stores

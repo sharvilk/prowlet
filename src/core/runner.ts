@@ -267,9 +267,9 @@ export const CLEAR_CHECK_PROMPT = 'Reply with the single word: ok'
 export const CLEAR_CHECK_TIMEOUT_MS = 60_000
 
 /**
- * One tiny `claude -p` call, started the way a review pass is, with the same model arguments (none: the
- * default model, because a limit can be specific to a model and a cheaper model could answer while reviews
- * are still refused) and a fixed prompt, to learn whether the seat answers again. `cwd` is a fresh empty folder the caller made for
+ * One tiny `claude -p` call, started the way a review pass is, with the same model argument (the configured
+ * review model, none when unset: a limit can be specific to a model, so the check must ask the model the
+ * reviews use) and a fixed prompt, to learn whether the seat answers again. `cwd` is a fresh empty folder the caller made for
  * this one check and removes afterwards. A success envelope is an answer whatever its text, and so is a
  * result that stopped on the spending cap (the seat answered; the budget was too small to finish); a usage
  * limit is `limited`; every other outcome, including a throttle or an admin switch-off, is `failed`.
@@ -286,12 +286,14 @@ export async function runClearCheck(
   signal?: AbortSignal,
   /** The budget the review passes run under (the reviewer pass's), null for none: the check passes the same argument. */
   maxBudgetUsd: number | null = null,
+  /** The review model the passes run on, null for the owner's default: the check passes the same argument. */
+  model: string | null = null,
 ): Promise<ClearCheck> {
   const claude = await locateClaude(deps, cwd)
   if (!claude.ok) return { kind: 'failed' }
   const result = await (async () => {
     try {
-      const ran = await deps.processes.run(claude.value, passArgs(deps, cwd, maxBudgetUsd), {
+      const ran = await deps.processes.run(claude.value, passArgs(deps, cwd, maxBudgetUsd, model), {
         cwd,
         env: engineEnv(deps.env),
         timeoutMs: CLEAR_CHECK_TIMEOUT_MS,
