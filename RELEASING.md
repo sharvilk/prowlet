@@ -137,14 +137,15 @@ Done once, by the owner, before the first CI release. Nothing here is stored in 
 1. Add the trusted publisher, on npmjs.com: the package's **Settings**, **Trusted publishing**, **GitHub Actions**, with
    user `sharvilk`, repository `prowlet`, workflow `release.yml` and environment `release`, and under the allowed
    actions both **npm publish** and **npm dist-tag** (the second lets the workflow point `latest` at a beta while
-   there is no stable version). The names must match exactly, case included. A trusted publisher cannot be edited: to
-   change one, delete it and add it again.
+   there is no stable version). The names must match exactly, case included. npm always allows **npm stage publish**
+   as well; the workflow does not use it. To change the permissions later, use the publisher's **Edit** button; a
+   different repository or workflow means deleting the publisher and adding it again.
 
    From the command line, `npm trust list prowlet` shows the publisher with its id and permissions, and
    `npm trust revoke prowlet --id=<trust-id>` removes one. `npm trust github ... --allow-publish` can add the
    publishing permission, but the dist-tag permission is set on the website.
-2. Package settings, **Publishing access**: choose "Require two-factor authentication and disallow tokens", so no token
-   can publish the package. Trusted publishing keeps working: it uses the workflow's identity, not a token.
+2. Package settings, **Publishing access**: choose "Require two-factor authentication and disallow bypass 2fa tokens",
+   so no token can publish the package. Trusted publishing keeps working: it uses the workflow's identity, not a token.
 
 **On GitHub** (the `sharvilk/prowlet` repository):
 
