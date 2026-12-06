@@ -6,6 +6,8 @@ import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 import { MAX_NOTIFICATIONS } from '../core/notifications.js'
+import { MODEL_NAME_MAX } from '../core/usage.js'
+import type { ModelUsage } from '../core/usage.js'
 import type {
   NewNotification,
   NotificationCondition,
@@ -30,6 +32,7 @@ import {
   UNDECIDED_SKIPS,
 } from '../core/watch-types.js'
 import type {
+  AttemptOutcome,
   EventKind,
   HistoryEvent,
   PendingCheck,
@@ -39,6 +42,7 @@ import type {
   Source,
   StoredCheck,
   StoredEvent,
+  StoredPassUsage,
   WatchState,
 } from '../core/watch-types.js'
 import { DIR_MODE, FILE_MODE } from './state.js'
@@ -224,7 +228,85 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE jobs ADD COLUMN rereview INTEGER NOT NULL DEFAULT 0;
   `,
+  // Version 11: what each claude run of a review attempt used (tokens, the cost claude reports, turns, time, and the
+  // per-model split as JSON), one row per job, attempt and pass. An attempt that failed or was stopped has rows too:
+  // it still used the owner's Claude. `outcome` is how the attempt ended. Nothing prunes these rows; a review adds a
+  // handful. Older databases get an empty table.
+  `
+  CREATE TABLE pass_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL,
+    attempt INTEGER NOT NULL CHECK (attempt >= 1),
+    pass TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('done', 'failed', 'stopped')),
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    cost_usd REAL,
+    turns INTEGER,
+    duration_ms REAL,
+    api_duration_ms REAL,
+    models TEXT NOT NULL DEFAULT '[]',
+    UNIQUE (job_id, attempt, pass)
+  );
+  CREATE INDEX pass_usage_by_time ON pass_usage (at, id);
+  `,
 ]
+
+function nullable(value: unknown): number | null {
+  return typeof value === 'number' ? value : null
+}
+
+/** The stored per-model JSON, read back defensively: an entry of the wrong shape is dropped. */
+function readModels(text: unknown): ModelUsage[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(typeof text === 'string' ? text : '[]')
+  } catch {
+    return []
+  }
+  if (!Array.isArray(parsed)) return []
+  const models: ModelUsage[] = []
+  for (const entry of parsed) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const m = entry as Record<string, unknown>
+    if (typeof m['model'] !== 'string' || m['model'].length > MODEL_NAME_MAX) continue
+    models.push({
+      model: m['model'],
+      inputTokens: nullable(m['inputTokens']),
+      outputTokens: nullable(m['outputTokens']),
+      cacheReadTokens: nullable(m['cacheReadTokens']),
+      cacheWriteTokens: nullable(m['cacheWriteTokens']),
+      costUsd: nullable(m['costUsd']),
+    })
+  }
+  return models
+}
+
+function toPassUsage(row: Row): StoredPassUsage {
+  return {
+    jobId: row['job_id'] as number,
+    attempt: row['attempt'] as number,
+    pass: row['pass'] as string,
+    at: row['at'] as number,
+    outcome: row['outcome'] as AttemptOutcome,
+    repo: row['repo'] as string,
+    number: row['number'] as number,
+    inputTokens: nullable(row['input_tokens']),
+    outputTokens: nullable(row['output_tokens']),
+    cacheReadTokens: nullable(row['cache_read_tokens']),
+    cacheWriteTokens: nullable(row['cache_write_tokens']),
+    costUsd: nullable(row['cost_usd']),
+    turns: nullable(row['turns']),
+    durationMs: nullable(row['duration_ms']),
+    apiDurationMs: nullable(row['api_duration_ms']),
+    models: readModels(row['models']),
+  }
+}
 
 /** The statements behind `listOutcomes` and `forgetOutcomes`; exported so a test can read their query plans. */
 export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, posted_head, repository_id, outcome_at FROM jobs
@@ -1169,6 +1251,49 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         )
         run(`DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`, MAX_EVENTS)
       })
+    },
+
+    recordUsage(attempt, passes, now) {
+      if (passes.length === 0) return 0
+      checkJobId(attempt.jobId)
+      checkNow(now)
+      return transaction(() => {
+        const last = get('SELECT MAX(attempt) AS n FROM pass_usage WHERE job_id = ?', attempt.jobId)
+        const next = Number(last?.['n'] ?? 0) + 1
+        for (const { pass, usage } of passes) {
+          run(
+            `INSERT INTO pass_usage (job_id, attempt, pass, at, outcome, repo, number, input_tokens, output_tokens,
+               cache_read_tokens, cache_write_tokens, cost_usd, turns, duration_ms, api_duration_ms, models)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (job_id, attempt, pass) DO NOTHING`,
+            attempt.jobId,
+            next,
+            pass,
+            now,
+            attempt.outcome,
+            attempt.repo,
+            attempt.number,
+            usage.inputTokens,
+            usage.outputTokens,
+            usage.cacheReadTokens,
+            usage.cacheWriteTokens,
+            usage.costUsd,
+            usage.turns,
+            usage.durationMs,
+            usage.apiDurationMs,
+            JSON.stringify(usage.models),
+          )
+        }
+        return next
+      })
+    },
+
+    listUsage(since: number | null): StoredPassUsage[] {
+      const rows =
+        since === null
+          ? all('SELECT * FROM pass_usage ORDER BY at, id')
+          : all('SELECT * FROM pass_usage WHERE at >= ? ORDER BY at, id', since)
+      return rows.map(toPassUsage)
     },
 
     listEvents(limit: number): StoredEvent[] {

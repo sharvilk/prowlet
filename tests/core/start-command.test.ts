@@ -109,10 +109,13 @@ function rig() {
   const reviewed: string[] = []
   /** The budget each `clearCheck` was asked for, in order. */
   const checkBudgets: (number | null)[] = []
+  /** The model each `clearCheck` was asked for, in order. */
+  const checkModels: (string | null)[] = []
   const subscribers = new Set<(signal: StopSignal) => void>()
   const app: AppPorts = {
-    clearCheck: (budget) => {
+    clearCheck: (budget, model) => {
       checkBudgets.push(budget)
+      checkModels.push(model)
       return state.clearCheck
     },
     paths: {
@@ -200,6 +203,7 @@ function rig() {
     writerDouble,
     reviewed,
     checkBudgets,
+    checkModels,
     sent,
     sentWith,
     listeners: () => subscribers.size,
@@ -358,6 +362,19 @@ describe('prowlet start', () => {
     stopOnSleep(without, 1)
     await without.run('start')
     assert.deepEqual(without.checkBudgets, [null])
+  })
+
+  it('gives the usage-limit check the review model, or none', async () => {
+    const withModel = rig()
+    withModel.state.config = `${CONFIG}review_model = "opus"\n`
+    stopOnSleep(withModel, 1)
+    await withModel.run('start')
+    assert.deepEqual(withModel.checkModels, ['opus'])
+
+    const without = rig()
+    stopOnSleep(without, 1)
+    await without.run('start')
+    assert.deepEqual(without.checkModels, [null])
   })
 
   it('a daily cap that ends far past the next poll sleeps to the poll and reviews nothing', async () => {
@@ -2847,6 +2864,10 @@ describe('the review panel in the run loop', () => {
     await run(`${CONFIG}review_budget_usd = 3\n`, 'run')
     await run(CONFIG, 'start')
     await run(`${CONFIG}review_budget_usd = 3\n`, 'start')
+    await run(`${CONFIG}review_model = "sonnet"\n`, 'run')
+    await run(`${CONFIG}review_model = "sonnet"\n`, 'start')
+    assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, model: 'sonnet' })
+    assert.deepEqual(seen[5], seen[4])
     assert.deepEqual(seen[0], DEFAULT_PANEL_OPTIONS)
     assert.equal(seen[0]?.totalBudgetUsd, null)
     assert.deepEqual(seen[1], { ...DEFAULT_PANEL_OPTIONS, totalBudgetUsd: 3 })

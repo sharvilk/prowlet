@@ -104,9 +104,11 @@ function passArgs(
   deps: Pick<ReviewDeps, 'env' | 'stateFolder' | 'stateFolderReal'>,
   checkout: string | readonly string[],
   maxBudgetUsd: number | null,
+  model: string | null = null,
 ): string[] {
   return buildClaudeArgs({
     maxBudgetUsd,
+    model,
     readDeny: readDenyRules({
       home: deps.env['HOME'],
       stateFolder: deps.stateFolder,
@@ -134,7 +136,13 @@ export async function locateClaude(
 
 const COMMIT = /^[0-9a-f]{40}$/
 
-export type Pass = { prompt: string; budgetUsd: number | null; timeoutMs: number }
+export type Pass = {
+  prompt: string
+  budgetUsd: number | null
+  timeoutMs: number
+  /** The model to run on; null or absent for the owner's default. */
+  model?: string | null
+}
 
 export async function runPass(
   deps: ReviewDeps,
@@ -146,17 +154,21 @@ export async function runPass(
 ) {
   try {
     const checkout = options.realRoot === undefined ? root : [root, options.realRoot]
-    const ran = await deps.processes.run(file, passArgs(deps, checkout, pass.budgetUsd), {
-      cwd: root,
-      env: engineEnv(deps.env),
-      timeoutMs: pass.timeoutMs,
-      outputCap: STREAM_OUTPUT_CAP,
-      endAtCap: true,
-      ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
-      stdin: pass.prompt,
-      group: true,
-      ...(signal === undefined ? {} : { signal }),
-    })
+    const ran = await deps.processes.run(
+      file,
+      passArgs(deps, checkout, pass.budgetUsd, pass.model ?? null),
+      {
+        cwd: root,
+        env: engineEnv(deps.env),
+        timeoutMs: pass.timeoutMs,
+        outputCap: STREAM_OUTPUT_CAP,
+        endAtCap: true,
+        ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
+        stdin: pass.prompt,
+        group: true,
+        ...(signal === undefined ? {} : { signal }),
+      },
+    )
     return parseStream(ran)
   } catch (error) {
     return fail('spawn-failed', `could not start claude (${errorCodeOf(error)})`)
@@ -255,9 +267,9 @@ export const CLEAR_CHECK_PROMPT = 'Reply with the single word: ok'
 export const CLEAR_CHECK_TIMEOUT_MS = 60_000
 
 /**
- * One tiny `claude -p` call, started the way a review pass is, with the same model arguments (none: the
- * default model, because a limit can be specific to a model and a cheaper model could answer while reviews
- * are still refused) and a fixed prompt, to learn whether the seat answers again. `cwd` is a fresh empty folder the caller made for
+ * One tiny `claude -p` call, started the way a review pass is, with the same model argument (the configured
+ * review model, none when unset: a limit can be specific to a model, so the check must ask the model the
+ * reviews use) and a fixed prompt, to learn whether the seat answers again. `cwd` is a fresh empty folder the caller made for
  * this one check and removes afterwards. A success envelope is an answer whatever its text, and so is a
  * result that stopped on the spending cap (the seat answered; the budget was too small to finish); a usage
  * limit is `limited`; every other outcome, including a throttle or an admin switch-off, is `failed`.
@@ -274,12 +286,14 @@ export async function runClearCheck(
   signal?: AbortSignal,
   /** The budget the review passes run under (the reviewer pass's), null for none: the check passes the same argument. */
   maxBudgetUsd: number | null = null,
+  /** The review model the passes run on, null for the owner's default: the check passes the same argument. */
+  model: string | null = null,
 ): Promise<ClearCheck> {
   const claude = await locateClaude(deps, cwd)
   if (!claude.ok) return { kind: 'failed' }
   const result = await (async () => {
     try {
-      const ran = await deps.processes.run(claude.value, passArgs(deps, cwd, maxBudgetUsd), {
+      const ran = await deps.processes.run(claude.value, passArgs(deps, cwd, maxBudgetUsd, model), {
         cwd,
         env: engineEnv(deps.env),
         timeoutMs: CLEAR_CHECK_TIMEOUT_MS,

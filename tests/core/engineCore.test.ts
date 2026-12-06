@@ -314,7 +314,24 @@ describe('rejectTempRoot', () => {
 describe('parseEnvelope', () => {
   it('reads a success envelope', () => {
     const r = parseEnvelope(ran({ stdout: envelope() }))
-    assert.deepEqual(r, { ok: true, value: { text: 'hi', costUsd: 0.12 } })
+    assert.deepEqual(r, {
+      ok: true,
+      value: {
+        text: 'hi',
+        costUsd: 0.12,
+        usage: {
+          inputTokens: null,
+          outputTokens: null,
+          cacheReadTokens: null,
+          cacheWriteTokens: null,
+          costUsd: 0.12,
+          turns: null,
+          durationMs: null,
+          apiDurationMs: null,
+          models: [],
+        },
+      },
+    })
   })
 
   const cases: [string, Partial<Ran>, string][] = [

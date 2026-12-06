@@ -681,6 +681,32 @@ describe('doctor: config.toml and the state folder', () => {
     assert.ok(!JSON.stringify(c).includes('SECRETPATH'))
   })
 
+  it('reports the effective review model as one ok line: the default, or the configured name', async () => {
+    const plain = await machine({
+      files: { [CONFIG]: '[schedule]\nquiet_hours = "22:00-07:00"\n' },
+    })
+    plain.files.files.get(CONFIG)!.mode = 0o600
+    const none = (await plain.checks()).by('review.model')
+    assert.equal(none.status, 'ok')
+    assert.match(none.message, /your default Claude model/)
+
+    const set = await machine({ files: { [CONFIG]: '[schedule]\nreview_model = "sonnet"\n' } })
+    set.files.files.get(CONFIG)!.mode = 0o600
+    const named = (await set.checks()).by('review.model')
+    assert.equal(named.status, 'ok')
+    assert.match(named.message, /model `sonnet`/)
+
+    const bad = await machine({ files: { [CONFIG]: '[schedule]\nreview_model = "a b"\n' } })
+    bad.files.files.get(CONFIG)!.mode = 0o600
+    const refused = await bad.checks()
+    assert.equal(refused.by('config.read').status, 'fail')
+    assert.ok(refused.by('config.read').details.some((d) => d.includes("'schedule.review_model'")))
+    assert.equal(
+      refused.parsed.checks.some((c) => c.id === 'review.model'),
+      false,
+    )
+  })
+
   it('a state folder others can enter fails; a missing one warns', async () => {
     const open = await machine({ modes: { [`${HOME}/.prowlet`]: 0o755 } })
     const s = (await open.checks()).by('state.mode')

@@ -103,7 +103,7 @@ describe('the app clear check', () => {
       const { app, calls, bin } = await setup(answer)
       try {
         const stop = new AbortController()
-        await app.clearCheck(null)(stop.signal)
+        await app.clearCheck(null, null)(stop.signal)
         assert.equal(calls.length, 1)
         const call = calls[0]
         assert.ok(call)
@@ -129,7 +129,7 @@ describe('the app clear check', () => {
   it("starts the check with a deny rule for the app's state folder", async () => {
     const { app, calls, bin } = await setup(() => Promise.resolve(success))
     try {
-      await app.clearCheck(null)()
+      await app.clearCheck(null, null)()
       const deny = denyOf(calls[0]?.args ?? [])
       assert.ok(deny.includes('Read(//state-folder-for-test/**)'))
       assert.ok(deny.includes('Read(~/.ssh/**)'))
@@ -144,7 +144,7 @@ describe('the app clear check', () => {
     await symlink(join(parent, 'real'), join(parent, 'link'))
     const { app, calls, bin } = await setup(() => Promise.resolve(success), join(parent, 'link'))
     try {
-      await app.clearCheck(null)()
+      await app.clearCheck(null, null)()
       const deny = denyOf(calls[0]?.args ?? [])
       assert.ok(deny.includes(`Read(/${join(parent, 'link')}/**)`))
       assert.ok(deny.includes(`Read(/${join(parent, 'real')}/**)`))
@@ -159,7 +159,7 @@ describe('the app clear check', () => {
     try {
       const share = reviewOptionsFor({ reviewBudgetUsd: 3 }).reviewerBudgetUsd
       assert.equal(share, 2)
-      await app.clearCheck(share)()
+      await app.clearCheck(share, null)()
       const args = calls[0]?.args ?? []
       assert.equal(args[args.indexOf('--max-budget-usd') + 1], '2')
     } finally {
@@ -170,11 +170,26 @@ describe('the app clear check', () => {
   it('passes no spending cap when no review budget is set', async () => {
     const { app, calls, bin } = await setup(() => Promise.resolve(success))
     try {
-      await app.clearCheck(reviewOptionsFor({ reviewBudgetUsd: null }).reviewerBudgetUsd)()
+      await app.clearCheck(reviewOptionsFor({ reviewBudgetUsd: null }).reviewerBudgetUsd, null)()
       assert.equal(calls.length, 1)
       assert.ok(!(calls[0]?.args ?? []).includes('--max-budget-usd'))
     } finally {
       await rm(bin, { recursive: true, force: true })
+    }
+  })
+
+  it('passes the review model on to the claude arguments, and none when unset', async () => {
+    const withModel = await setup(() => Promise.resolve(success))
+    const without = await setup(() => Promise.resolve(success))
+    try {
+      await withModel.app.clearCheck(null, 'opus')()
+      const args = withModel.calls[0]?.args ?? []
+      assert.equal(args[args.indexOf('--model') + 1], 'opus')
+      await without.app.clearCheck(null, null)()
+      assert.ok(!(without.calls[0]?.args ?? []).includes('--model'))
+    } finally {
+      await rm(withModel.bin, { recursive: true, force: true })
+      await rm(without.bin, { recursive: true, force: true })
     }
   })
 })

@@ -22,11 +22,15 @@ import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { buildTail, readSignals } from './limitSignals.js'
 import type { Signals } from './limitSignals.js'
 import { classifyUsageLimit, isAdminPause } from './usageLimit.js'
+import { isEmptyUsage, readUsage } from './usage.js'
+import type { RunUsage } from './usage.js'
 
 export type Envelope = {
   /** The model's final answer. */
   text: string
   costUsd: number | null
+  /** What the run reported using: tokens, cost, turns, time and models, each only when `claude` gave it. */
+  usage: RunUsage
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -139,6 +143,11 @@ export function parseResultObject(
       result.failure.spentUsd = cost
     }
   }
+  if (!result.ok && isRecord(parsed)) {
+    // A failed run's result line still says what it used.
+    const usage = readUsage(parsed)
+    if (!isEmptyUsage(usage)) result.failure.usage = usage
+  }
   return result
 }
 
@@ -189,6 +198,10 @@ function checkResultObject(
   const cost = parsed.total_cost_usd
   return {
     ok: true,
-    value: { text: parsed.result, costUsd: typeof cost === 'number' ? cost : null },
+    value: {
+      text: parsed.result,
+      costUsd: typeof cost === 'number' ? cost : null,
+      usage: readUsage(parsed),
+    },
   }
 }

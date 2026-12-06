@@ -9,7 +9,7 @@
 //   [repos."o/n"] teams, approve                      (watch-scope.ts)
 //   [skip]       labels, authors                      (watch-scope.ts)
 //   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
-//                interactive_unknown, review_budget_usd   (scheduler.ts)
+//                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)
 //   [notify]     macos (true or false), webhook ("" or an address)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused)
 //
@@ -64,6 +64,7 @@ const KNOWN_KEYS = new Set([
   'schedule.wait_for_interactive',
   'schedule.interactive_unknown',
   'schedule.review_budget_usd',
+  'schedule.review_model',
   'notify.macos',
   'notify.webhook',
   'clones.max_gib',
@@ -127,6 +128,7 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
       'wait_for_interactive',
       'interactive_unknown',
       'review_budget_usd',
+      'review_model',
     ]
     for (const key of Object.keys(scheduleTable ?? {})) {
       if (!known.includes(key)) add(`schedule.${key}`, 'unknown setting')

@@ -2,12 +2,15 @@
 // standard input, so a large diff never meets the argument-size limit.
 
 import { aliasesOf } from './pathAliases.js'
+import { REVIEW_MODEL } from './usage.js'
 
 export type EngineLimits = {
   /** Stop the pass once it has spent this much, in US dollars; null for no budget. */
   maxBudgetUsd: number | null
   /** The `Read(...)` deny rules of `readDenyRules`, sent as one inline `--settings` argument. */
   readDeny: readonly string[]
+  /** The model to run on, passed as `--model`; null or absent leaves the owner's default. */
+  model?: string | null
 }
 
 /** One home-folder path no review may read, and why it is on the list. A folder's path ends in a slash. */
@@ -125,14 +128,20 @@ export function settingsJson(readDeny: readonly string[]): string {
 /**
  * Print mode, nothing loaded from the project (only the user's own settings), one inline settings
  * argument that denies reads of his credential folders, no MCP servers, only the three read-only tools,
- * anything else denied instead of asked, a spending cap only when there is a budget, and a stream of
- * JSON lines on standard output (`--verbose` is what `-p` needs to stream): the tool calls as they
- * happen, then the final result line.
+ * anything else denied instead of asked, a spending cap only when there is a budget, and a `--model` only when the
+ * owner set one. Output is a stream of JSON lines on standard output (`--verbose` is what `-p` needs to stream): the
+ * tool calls as they happen, then the final result line.
  */
 export function buildClaudeArgs(limits: EngineLimits): string[] {
   const budget = limits.maxBudgetUsd
   if (budget !== null && (!Number.isFinite(budget) || budget <= 0)) {
     throw new Error('the engine needs a budget above zero')
+  }
+  const model = limits.model ?? null
+  if (model !== null && !REVIEW_MODEL.test(model)) {
+    throw new Error(
+      'the engine needs a model name of letters, digits, dots, dashes, underscores, colons and square brackets',
+    )
   }
   return [
     '-p',
@@ -148,6 +157,7 @@ export function buildClaudeArgs(limits: EngineLimits): string[] {
     '--permission-mode',
     'dontAsk',
     ...(budget === null ? [] : ['--max-budget-usd', String(budget)]),
+    ...(model === null ? [] : ['--model', model]),
     '--output-format',
     'stream-json',
     '--verbose',

@@ -26,6 +26,7 @@ carrying the marker `SECRET-BODY-MARKER`, which a test uses to prove no tool res
 | `stream-forbidden-tool.ndjson` | a `Bash` call whose tool result is not an error (the sandbox did not refuse it): the pass must fail (synthetic) |
 | `stream-forbidden-refused.ndjson` | a `Bash` call whose tool result is an error (the sandbox refused it): the pass succeeds and counts one refused attempt (synthetic) |
 | `stream-truncated.ndjson` | the output cap cut the stream mid-line (the test sets `truncated: true`, as the port does) |
+| `result-line-real.json` | one real `result` line, captured from `claude` 2.1.331 (Claude Code) with `claude -p "Reply with the word OK" --model haiku --output-format stream-json --verbose --max-turns 1 --tools ""` in an empty temporary folder, last line of the output; `session_id`, `uuid` and `credential_expires_at` removed, everything else as printed. It shows the shape the usage reader depends on: `usage` in snake_case, `modelUsage` in camelCase keyed by model name, `total_cost_usd`, `num_turns`, `duration_ms`, `duration_api_ms`. Re-capture it on a `claude` version bump |
 | `stream-usage-limit.ndjson` | the limit text the engine already recognises, in an assistant line and an error result, exit code 1 |
 
 The review panel tests (`tests/core/panel.test.ts`) reuse `stream-normal` (a clean answer that reads both changed

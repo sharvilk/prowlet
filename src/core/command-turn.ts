@@ -37,6 +37,7 @@ import type { NotifiedJob } from './notifications.js'
 import { publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { summarizeReview } from './reviewRecord.js'
+import { attemptSentence, sumUsage } from './usage.js'
 import type { SchedulingCondition } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
 import { MAX_CLAIM_ATTEMPTS, claimReviewJob, failedItsJob } from './watcher.js'
@@ -363,6 +364,30 @@ export async function claimAndReview(
   const result = await app.reviewer(config)(job, scheduling.panelOptions(), stop)
   const record = summarizeReview(result)
   const now = clock.now()
+  // The passes used the owner's Claude whatever became of the attempt, so they are recorded before anything else.
+  settle(() => {
+    const passes = result.passUsage ?? []
+    const attempt = store.recordUsage(
+      {
+        jobId: job.jobId,
+        repo: target.repo,
+        number: job.number,
+        outcome: record.ok
+          ? stop.aborted
+            ? 'stopped'
+            : 'done'
+          : record.failure.kind === 'aborted'
+            ? 'stopped'
+            : 'failed',
+      },
+      passes,
+      now,
+    )
+    if (attempt > 0) {
+      const totals = sumUsage(passes.map((p) => p.usage))
+      log({ kind: 'review_usage', ...target, detail: attemptSentence(attempt, totals) })
+    }
+  })
 
   if (record.ok) {
     if (stop.aborted) {

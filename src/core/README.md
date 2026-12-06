@@ -319,6 +319,12 @@ naming its key, never a silent default):
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
 | `review_budget_usd` | what one review may spend across all its passes, 0.05 to 50 | none |
+| `review_model` | the model every pass runs on (`--model`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
+
+`review_model` is under `[schedule]` rather than a new table because it travels the same way as `review_budget_usd`: through
+`ScheduleConfig` and `panelOptionsFor` into the panel's options. Both limit what one review costs, and a second table
+would need its own plumbing for one value. Unset passes no `--model`, so behaviour is as before. `prowlet doctor` shows the
+effective model.
 
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
@@ -573,7 +579,7 @@ Errors and what a person sees: a bad setting is a `ConfigIssue` (`max_reviews_pe
 (no cap) to 10000`) that `init` and `doctor` will show; the waits are shown by `describeNextAction`, one line each:
 "a review is already running", "paused until 2026-11-26 15:46: the Claude session limit was reached", "waiting until
 2026-11-26 07:00: quiet hours", "waiting until 2026-11-27 00:00: 20 of 20 reviews done today" (only when `max_reviews_per_day` is set), "waiting until ...: a
-Claude Code session is open (checked again soon)". No alerts exist.
+Claude Code session is open (checked again soon)". A `review_model` that is not a plain model name is the issue `'schedule.review_model': must be a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "sonnet" or "opus[1m]"`. No alerts exist.
 
 ## The loop behind `prowlet start` (`loop.ts`)
 
@@ -1749,6 +1755,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 
  command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line
  command-status.ts   command-queue.ts   command-review.ts   command-pause.ts   command-log.ts   command-run.ts   command-start.ts
+ command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
  history.ts          every sentence shown about the queue and the history (fixed text, a table per kind)
@@ -1763,6 +1770,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `config.ts` | `resolveConfig(text, systemTimeZone)`: the tree into `ProwletConfig`, or every problem as `{ key, line, message }`, sorted by line. An unknown key anywhere is an error; a string where a switch belongs (`macos = "true"`) is an error, never "off"; the webhook address goes through the notifier's own check and is never echoed. An empty file is the defaults: nothing watched. |
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one private draft and hands back the rows `finish` records. |
+| `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
 | `command-doctor.ts`, `doctor-checks.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. |
@@ -1790,6 +1798,7 @@ time_zone = "America/Los_Angeles"
 wait_for_interactive = false
 interactive_unknown = "run"
 # review_budget_usd = 1.5      # no budget unless set
+# review_model = "sonnet"      # your default Claude model unless set
 
 [notify]                       # read and checked; `prowlet start` sends through them
 macos = false
@@ -1808,7 +1817,7 @@ Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be 
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
 setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number from 0 (no cap) to 10000`),
 a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
-`max_gib` that is not a whole number from 1 to 100000. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
+`max_gib` that is not a whole number from 1 to 100000, or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file is not an error.
 
 ## The review panel files
