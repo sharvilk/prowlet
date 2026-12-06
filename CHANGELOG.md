@@ -10,7 +10,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
-## [0.1.0-beta.2] - 2026-12-04
+## [0.1.0-beta.2] - 2026-12-05
 
 ### Breaking
 
