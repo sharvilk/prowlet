@@ -19,6 +19,7 @@ time_zone = "America/Los_Angeles"
 wait_for_interactive = false
 interactive_unknown = "run"
 # review_budget_usd = 1.5            # no budget unless set
+# review_model = "sonnet"            # your default Claude model unless set
 
 [clones]                             # built: PRowlet's own clone store under ~/.prowlet/clones
 max_gib = 20                         # a new clone is refused once the store is this big

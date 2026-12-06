@@ -104,7 +104,7 @@ export function watchEventSentence(event: WatchEvent): string {
     case 'first_start':
       return 'first start: only requests that arrive from now on are reviewed'
     case 'baseline_listed':
-      return `${plural(event.count, 'open request')} listed in the backlog, not to be reviewed unless asked`
+      return `${plural(event.count, 'open request')} seen at the first start; the ones that qualify are kept as backlog, not to be reviewed unless asked`
     case 'notifications_unavailable':
       return 'GitHub notifications are unavailable: searching instead'
     case 'notifications_restored':

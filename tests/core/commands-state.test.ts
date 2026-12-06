@@ -13,7 +13,8 @@ import type { PanelReviewResult } from '../../src/core/panel.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { InteractiveState } from '../../src/core/interactive.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
-import type { StoredCheck } from '../../src/core/watch-types.js'
+import type { PassUsage, RunUsage } from '../../src/core/usage.js'
+import type { AttemptOutcome, StoredCheck } from '../../src/core/watch-types.js'
 import { quietWriter } from '../../src/ports/terminalOutput.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import { fakeSetup, fixedClock, idleDeadlines, scriptedRng } from '../fakes.js'
@@ -318,6 +319,7 @@ describe('prowlet status', () => {
         '  last check   never',
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
+        '  usage        today 0 reviews · 0 output tokens · $0.00 API-equivalent; `prowlet usage` shows more',
         '  clones       0 B of 20 GiB',
         '  next         nothing is waiting for a review',
         '  watching     nothing: list repositories under [repos] in config.toml',
@@ -400,6 +402,7 @@ describe('prowlet status', () => {
         '  last check   40 s ago',
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',
+        '  usage        today 0 reviews · 0 output tokens · $0.00 API-equivalent; `prowlet usage` shows more',
         '  clones       0 B of 20 GiB',
         '  next         ready to review the next pull request',
         '',
@@ -478,7 +481,7 @@ describe('prowlet queue', () => {
     const { code, out } = await h.run('queue')
     assert.equal(code, 0)
     const row = (n: number, age: string, tail = ''): string =>
-      `  ${`acme/api#${n}`.padEnd(24)}  0000000  ${age.padStart(6)}${tail}`
+      `  ${`acme/api#${n}`.padEnd(24)}  0000000  ${tail === '' ? `changed ${age} ago` : `changed ${age} ago`.padEnd(18)}${tail}`
     assert.equal(
       out,
       [
@@ -519,6 +522,251 @@ describe('prowlet queue', () => {
     assert.match(out, /^queued \(55\)\n/)
     assert.match(out, /\.\.\. and 5 more\n$/)
     assert.equal(out.split('\n').filter((l) => l.startsWith('  acme/')).length, 50)
+  })
+})
+
+const usedBy = (outputTokens: number, costUsd: number, model = 'claude-opus-5-5'): RunUsage => ({
+  inputTokens: 3,
+  outputTokens,
+  cacheReadTokens: 1_000_000,
+  cacheWriteTokens: 70_000,
+  costUsd,
+  turns: 5,
+  durationMs: 120_000,
+  apiDurationMs: 100_000,
+  models: [
+    {
+      model,
+      inputTokens: 3,
+      outputTokens,
+      cacheReadTokens: 1_000_000,
+      cacheWriteTokens: 70_000,
+      costUsd,
+    },
+  ],
+})
+
+/** Records one attempt of three passes (so the sums are the pass numbers times three). */
+function attempt(
+  jobId: number,
+  n: number,
+  outcome: AttemptOutcome,
+  at: number,
+  out = 10_000,
+): void {
+  const passes = (['correctness', 'intent', 'scrutiny'] as const).map((pass) => ({
+    pass,
+    usage: usedBy(out, 1),
+  }))
+  store.recordUsage({ jobId, repo: 'acme/api', number: n, outcome }, passes, at)
+}
+
+describe('prowlet usage', () => {
+  it('says so when no review has used Claude', async () => {
+    const h = harness()
+    assert.deepEqual(await h.run('usage'), {
+      code: 0,
+      out: 'no reviews have used Claude yet\n',
+      err: '',
+    })
+    const json = JSON.parse((await h.run('usage', '--json')).out) as {
+      attempts: unknown[]
+      totals: { allTime: { attempts: number } }
+    }
+    assert.deepEqual([json.attempts, json.totals.allTime.attempts], [[], 0])
+  })
+
+  it('prints one row per attempt, newest first, failed ones included, then today, 7 days and all time', async () => {
+    const h = harness()
+    enqueue(7)
+    const id = store.claimNext(T0 - 60 * MIN)!.id
+    attempt(id, 7, 'failed', T0 - 30 * MIN)
+    attempt(id, 7, 'done', T0 - 10 * MIN)
+    attempt(id, 7, 'stopped', T0 - 10 * 24 * 60 * MIN)
+    const { code, out } = await h.run('usage')
+    assert.equal(code, 0)
+    assert.equal(
+      out,
+      [
+        'prowlet usage   last 7 days',
+        '',
+        '  when              pull request  try  result  passes  input  output  cache read  cache write  API-equiv  time        model',
+        '  2026-11-25 12:50  acme/api#7      2  done         3      9  30,000   3,000,000      210,000      $3.00  6 min       claude-opus-5-5',
+        '  2026-11-25 12:30  acme/api#7      1  failed       3      9  30,000   3,000,000      210,000      $3.00  6 min       claude-opus-5-5',
+        '',
+        '  today             2 attempts                      6     18  60,000   6,000,000      420,000      $6.00  6 min each',
+        '  last 7 days       2 attempts                      6     18  60,000   6,000,000      420,000      $6.00  6 min each',
+        '  all time          3 attempts                      9     27  90,000   9,000,000      630,000      $9.00  6 min each',
+        '',
+        '  API-equivalent is the cost claude reports for the same usage at API prices. On a subscription it measures usage and is not a bill. How much of the plan is left is not available to PRowlet.',
+        '',
+      ].join('\n'),
+    )
+    assert.ok(!out.includes('IGNORE'), 'a pull request title is never printed')
+  })
+
+  it('--today, --days n and --all pick the window of rows; the totals are always the same three', async () => {
+    const h = harness()
+    enqueue(7)
+    const id = store.claimNext(T0 - 60 * MIN)!.id
+    attempt(id, 7, 'failed', T0 - 30 * MIN)
+    attempt(id, 7, 'done', T0 - 2 * 24 * 60 * MIN)
+    attempt(id, 7, 'stopped', T0 - 10 * 24 * 60 * MIN)
+    const rows = async (...flags: string[]): Promise<string[]> =>
+      (await h.run('usage', ...flags)).out
+        .split('\n')
+        .filter((l) => /^ {2}20\d\d-/.test(l))
+        .map((l) => l.slice(2, 18) + l.slice(l.indexOf('acme'), l.indexOf('acme') + 12).trimEnd())
+    assert.equal((await rows('--today')).length, 1)
+    assert.equal((await rows()).length, 2)
+    assert.equal((await rows('--days', '1')).length, 1)
+    assert.equal((await rows('--days', '30')).length, 3)
+    assert.equal((await rows('--all')).length, 3)
+    assert.match((await h.run('usage', '--today')).out, /^prowlet usage {3}today\n/)
+    assert.match((await h.run('usage', '--days', '30')).out, /^prowlet usage {3}last 30 days\n/)
+    assert.match((await h.run('usage', '--all')).out, /all time {10}3 attempts/)
+    // a window with no attempts still shows the totals
+    const none = (await h.run('usage', '--days', '1')).out
+    assert.ok(none.includes('all time'))
+  })
+
+  it('--json carries the attempts and the totals for programs, with no title', async () => {
+    const h = harness()
+    enqueue(7)
+    const id = store.claimNext(T0 - 60 * MIN)!.id
+    attempt(id, 7, 'failed', T0 - 30 * MIN)
+    const parsed = JSON.parse((await h.run('usage', '--json')).out) as {
+      window: string
+      attempts: {
+        repo: string
+        number: number
+        attempt: number
+        outcome: string
+        totals: { outputTokens: number; costUsd: number; passes: number }
+      }[]
+      totals: { today: { attempts: number; costUsd: number }; allTime: { passes: number } }
+    }
+    assert.equal(parsed.window, 'last 7 days')
+    assert.deepEqual(
+      parsed.attempts.map((a) => [
+        a.repo,
+        a.number,
+        a.attempt,
+        a.outcome,
+        a.totals.outputTokens,
+        a.totals.costUsd,
+        a.totals.passes,
+      ]),
+      [['acme/api', 7, 1, 'failed', 30_000, 3, 3]],
+    )
+    assert.deepEqual([parsed.totals.today.attempts, parsed.totals.allTime.passes], [1, 3])
+  })
+
+  it('refuses a bad flag, a bad count and two windows with the usage line and exit 2', async () => {
+    const h = harness()
+    for (const argv of [
+      ['x'],
+      ['--days'],
+      ['--days', '0'],
+      ['--days', 'x'],
+      ['--days', '4000'],
+      ['--today', '--all'],
+      ['--days', '3', '--today'],
+      ['--json', '--json'],
+    ]) {
+      const r = await h.run('usage', ...argv)
+      assert.deepEqual([r.code, r.out], [2, ''], argv.join(' '))
+      assert.match(
+        r.err,
+        /^prowlet: usage: prowlet usage \[--today \| --days <n> \| --all\] \[--json\]\n$/,
+      )
+    }
+  })
+
+  it('shows a usage row in status: today’s reviews, output tokens and API-equivalent dollars', async () => {
+    const h = harness()
+    enqueue(7)
+    const id = store.claimNext(T0 - 60 * MIN)!.id
+    attempt(id, 7, 'failed', T0 - 30 * MIN)
+    attempt(id, 7, 'done', T0 - 10 * MIN)
+    attempt(id, 7, 'done', T0 - 24 * 60 * MIN)
+    const { out } = await h.run('status')
+    assert.match(
+      out,
+      /\n {2}usage {8}today 2 reviews · 60,000 output tokens · \$6\.00 API-equivalent; `prowlet usage` shows more\n/,
+    )
+  })
+})
+
+describe('what a review turn records and logs', () => {
+  const passes = (cost: number): PassUsage[] => [
+    { pass: 'correctness', usage: usedBy(34_821, cost) },
+    { pass: 'intent', usage: usedBy(1_000, cost) },
+  ]
+
+  it('records the usage of an attempt that FAILED, and logs its totals', async () => {
+    const h = harness()
+    enqueue(1)
+    h.setReviewer(() =>
+      Promise.resolve({
+        ...failResult('engine-error', 'the engine reported an error'),
+        passUsage: passes(1.5),
+      } as PanelReviewResult),
+    )
+    await h.run('run', '--once')
+    assert.deepEqual(
+      store
+        .listUsage(null)
+        .map((r) => [r.jobId, r.attempt, r.pass, r.outcome, r.outputTokens, r.costUsd]),
+      [
+        [1, 1, 'correctness', 'failed', 34_821, 1.5],
+        [1, 1, 'intent', 'failed', 1_000, 1.5],
+      ],
+    )
+    const lines = store.listEvents(20).map((e) => [e.kind, e.detail])
+    assert.ok(
+      lines.some(
+        ([k, d]) =>
+          k === 'review_usage' &&
+          d === 'used Claude, attempt 1: 2 passes, 35,821 output tokens, $3.00 API-equivalent',
+      ),
+      JSON.stringify(lines),
+    )
+    const log = (await h.run('log')).out
+    assert.match(
+      log,
+      /acme\/api#1 {2}[0-9a-f]{7} {2}used Claude, attempt 1: 2 passes, 35,821 output tokens, \$3\.00 API-equivalent\n/,
+    )
+  })
+
+  it('numbers a second attempt 2 and records a finished one as done', async () => {
+    const h = harness()
+    enqueue(1)
+    const results: PanelReviewResult[] = [
+      { ...failResult('timeout', 'ran out of time'), passUsage: passes(1) } as PanelReviewResult,
+      { ...okResult(2), passUsage: passes(0.5) },
+    ]
+    h.setReviewer(() => Promise.resolve(results.shift() as PanelReviewResult))
+    await h.run('run', '--once')
+    store.requestReview('acme/api', 1, T0)
+    h.clock.set(T0 + 30 * MIN)
+    await h.run('run', '--once')
+    const attempts = store.listUsage(null).map((r) => [r.attempt, r.pass, r.outcome])
+    assert.deepEqual(attempts, [
+      [1, 'correctness', 'failed'],
+      [1, 'intent', 'failed'],
+      [2, 'correctness', 'done'],
+      [2, 'intent', 'done'],
+    ])
+  })
+
+  it('writes nothing when no pass ran', async () => {
+    const h = harness()
+    enqueue(1)
+    h.setReviewer(() => Promise.resolve(failResult('checkout-failed', 'no checkout')))
+    await h.run('run', '--once')
+    assert.deepEqual(store.listUsage(null), [])
+    assert.ok(!store.listEvents(20).some((e) => e.kind === 'review_usage'))
   })
 })
 
@@ -1086,7 +1334,7 @@ describe('prowlet run --once', () => {
       [
         'found: 2 in the backlog',
         'first start: only requests that arrive from now on are reviewed',
-        '2 open requests listed in the backlog, not to be reviewed unless asked',
+        '2 open requests seen at the first start; the ones that qualify are kept as backlog, not to be reviewed unless asked',
       ],
     )
   })

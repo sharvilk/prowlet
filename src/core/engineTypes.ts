@@ -4,6 +4,7 @@
 import type { Finding } from './findings.js'
 import type { FailureTail } from './limitSignals.js'
 import type { ToolCall } from './streamRun.js'
+import type { RunUsage } from './usage.js'
 import type { UsageLimitHit } from './usageLimit.js'
 
 export type Verdict = 'confirmed' | 'refuted' | 'unsure'
@@ -59,6 +60,8 @@ export type EngineFailure = {
   toolCalls?: ToolCall[]
   /** What the review had spent on the owner's Claude seat when it failed: the cost its envelope reported plus that of the passes before it. Unset when nothing is known to have been charged. */
   spentUsd?: number
+  /** What the failed run's own result line said it used, when it had one. */
+  usage?: RunUsage
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; failure: EngineFailure }

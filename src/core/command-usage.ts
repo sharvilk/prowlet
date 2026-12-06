@@ -1,0 +1,192 @@
+// `prowlet usage`: what each review attempt used of the owner's Claude, newest first, then the sums for today, the
+// last 7 days and all time. Only ids, numbers and fixed words are printed: a pull request's title never is.
+//
+//   prowlet usage   last 7 days
+//
+//     when              pull request  try  result  passes  input   output  cache read  cache write  API-equiv  time   model
+//     2026-12-05 20:37  acme/api#7      2  failed       3      3   30,358   2,684,057      193,852      $2.70  6 min  claude-opus-5-5
+//
+//     today         3 attempts        ...
+//     last 7 days   ...
+//     all time      ...
+//
+//   API-equivalent is the cost `claude` reports for the same usage at API prices. On a subscription it measures
+//   usage; it is not a bill. How much of the plan is left is not available to PRowlet.
+//
+// Flags: `--today`, `--days <n>` (1 to 3650; 7 when none is given), `--all`, and `--json` for programs. At most one
+// of the three windows. Every column is as wide as its widest cell and nothing is wrapped, so a narrow terminal
+// wraps or scrolls a row; the model name is last because it is the one field with no fixed width. The attempt's own
+// passes and models are in `--json`.
+
+import type { CommandContext } from './commands.js'
+import { formatCount, formatDuration, formatUsd } from './usage.js'
+import type { UsageTotals } from './usage.js'
+import { attemptsOf, totalsOf } from './usageReport.js'
+import type { UsageAttempt } from './usageReport.js'
+import { formatLocal, localDay } from './zonedTime.js'
+import { EXIT_OK, usage, withState } from './command-common.js'
+
+const SYNOPSIS = 'usage [--today | --days <n> | --all] [--json]'
+const DAY_MS = 24 * 60 * 60 * 1000
+export const DEFAULT_USAGE_DAYS = 7
+export const MAX_USAGE_DAYS = 3650
+
+export const EMPTY_USAGE = 'no reviews have used Claude yet'
+export const USAGE_NOTE =
+  'API-equivalent is the cost claude reports for the same usage at API prices. On a subscription it measures usage and is not a bill. How much of the plan is left is not available to PRowlet.'
+
+type Window = { kind: 'today' } | { kind: 'days'; days: number } | { kind: 'all' }
+
+function parseArgs(args: readonly string[]): { window: Window; json: boolean } | null {
+  let window: Window | null = null
+  let json = false
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '--json' && !json) json = true
+    else if (arg === '--today' && window === null) window = { kind: 'today' }
+    else if (arg === '--all' && window === null) window = { kind: 'all' }
+    else if (arg === '--days' && window === null) {
+      const text = args[++i] ?? ''
+      const days = /^\d{1,4}$/.test(text) ? Number(text) : NaN
+      if (!Number.isInteger(days) || days < 1 || days > MAX_USAGE_DAYS) return null
+      window = { kind: 'days', days }
+    } else return null
+  }
+  return { window: window ?? { kind: 'days', days: DEFAULT_USAGE_DAYS }, json }
+}
+
+const windowTitle = (w: Window): string =>
+  w.kind === 'today'
+    ? 'today'
+    : w.kind === 'all'
+      ? 'all time'
+      : `last ${w.days === 1 ? 'day' : `${w.days} days`}`
+
+/** Column titles and which side each aligns to; a column is as wide as its widest cell, so nothing is padded for show. */
+const COLUMNS = [
+  ['when', 'l'],
+  ['pull request', 'l'],
+  ['try', 'r'],
+  ['result', 'l'],
+  ['passes', 'r'],
+  ['input', 'r'],
+  ['output', 'r'],
+  ['cache read', 'r'],
+  ['cache write', 'r'],
+  ['API-equiv', 'r'],
+  ['time', 'l'],
+  ['model', 'l'],
+] as const
+
+function layout(rows: readonly (readonly string[])[]): string[] {
+  const widths = COLUMNS.map(([title], i) =>
+    Math.max(title.length, ...rows.map((row) => (row[i] ?? '').length)),
+  )
+  return rows.map(
+    (row) =>
+      `  ${COLUMNS.map(([, side], i) => {
+        const cell = row[i] ?? ''
+        return side === 'r' ? cell.padStart(widths[i] ?? 0) : cell.padEnd(widths[i] ?? 0)
+      })
+        .join('  ')
+        .trimEnd()}`,
+  )
+}
+
+function numbers(t: UsageTotals): string[] {
+  return [
+    formatCount(t.inputTokens),
+    formatCount(t.outputTokens),
+    formatCount(t.cacheReadTokens),
+    formatCount(t.cacheWriteTokens),
+    formatUsd(t.costUsd),
+  ]
+}
+
+function attemptRow(a: UsageAttempt, zone: string): string[] {
+  const t = a.totals
+  const [input, output, read, write, usd] = numbers(t)
+  return [
+    formatLocal(a.at, zone),
+    `${a.repo}#${a.number}`,
+    String(a.attempt),
+    a.outcome,
+    String(t.passes),
+    input as string,
+    output as string,
+    read as string,
+    write as string,
+    usd as string,
+    t.durationMs > 0 ? formatDuration(t.durationMs) : '-',
+    t.models.join(', ') || '-',
+  ]
+}
+
+function totalRow(label: string, t: ReturnType<typeof totalsOf>): string[] {
+  const [input, output, read, write, usd] = numbers(t)
+  const reviews = `${t.attempts} ${t.attempts === 1 ? 'attempt' : 'attempts'}`
+  return [
+    label,
+    reviews,
+    '',
+    '',
+    String(t.passes),
+    input as string,
+    output as string,
+    read as string,
+    write as string,
+    usd as string,
+    t.attempts > 0 && t.durationMs > 0 ? `${formatDuration(t.durationMs / t.attempts)} each` : '',
+    '',
+  ]
+}
+
+export async function usageCommand(context: CommandContext): Promise<number> {
+  const parsed = parseArgs(context.args)
+  if (parsed === null) return usage(context, SYNOPSIS)
+  const { window, json } = parsed
+  return withState(context, async ({ config, store }) => {
+    const now = context.ports.clock.now()
+    const zone = config.schedule.timeZone
+    const today = localDay(now, zone)
+    const all = attemptsOf(store.listUsage(null))
+    const inToday = all.filter((a) => localDay(a.at, zone) === today)
+    const inWeek = all.filter((a) => a.at >= now - DEFAULT_USAGE_DAYS * DAY_MS)
+    const shown =
+      window.kind === 'all'
+        ? all
+        : window.kind === 'today'
+          ? inToday
+          : all.filter((a) => a.at >= now - window.days * DAY_MS)
+
+    if (json) {
+      context.io.out(
+        `${JSON.stringify({
+          window: windowTitle(window),
+          attempts: shown.map((a) => ({ ...a, at: new Date(a.at).toISOString() })),
+          totals: { today: totalsOf(inToday), last7Days: totalsOf(inWeek), allTime: totalsOf(all) },
+        })}\n`,
+      )
+      return EXIT_OK
+    }
+    if (all.length === 0) {
+      context.io.out(`${EMPTY_USAGE}\n`)
+      return EXIT_OK
+    }
+    const table = [
+      COLUMNS.map(([title]) => title),
+      ...shown.map((a) => attemptRow(a, zone)),
+      totalRow('today', totalsOf(inToday)),
+      totalRow('last 7 days', totalsOf(inWeek)),
+      totalRow('all time', totalsOf(all)),
+    ]
+    const lines = layout(table)
+    const split = 1 + shown.length
+    const out: string[] = [`prowlet usage   ${windowTitle(window)}`, '']
+    if (shown.length === 0) out.push('  no review attempts in this window')
+    else out.push(...lines.slice(0, split))
+    out.push('', ...lines.slice(split), '', `  ${USAGE_NOTE}`)
+    context.io.out(`${out.join('\n')}\n`)
+    return EXIT_OK
+  })
+}

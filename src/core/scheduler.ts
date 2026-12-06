@@ -18,6 +18,7 @@ import type { PanelOptions } from './panel.js'
 import type { ReviewOptions } from './runner.js'
 import { DEFAULT_REVIEW_OPTIONS } from './runner.js'
 import type { InteractiveState } from './interactive.js'
+import { REVIEW_MODEL } from './usage.js'
 import type { UsagePause } from './usageLimit.js'
 import { formatLocal, isValidTimeZone, minuteOfDay, nextLocalTime } from './zonedTime.js'
 
@@ -39,6 +40,8 @@ export type ScheduleConfig = {
   whenInteractiveUnknown: 'run' | 'wait'
   /** What one review may spend in total, split across the panel's passes, in dollars; null for no budget. */
   reviewBudgetUsd: number | null
+  /** The model every review pass runs on (`--model`); null leaves the owner's own default. */
+  reviewModel: string | null
 }
 
 export const DEFAULT_SCHEDULE: Omit<ScheduleConfig, 'timeZone'> = {
@@ -47,6 +50,7 @@ export const DEFAULT_SCHEDULE: Omit<ScheduleConfig, 'timeZone'> = {
   waitForInteractive: false,
   whenInteractiveUnknown: 'run',
   reviewBudgetUsd: null,
+  reviewModel: null,
 }
 
 /** The reviewer pass's part of a budget; the disprove pass gets the rest. */
@@ -82,6 +86,7 @@ export function parseQuietHours(text: string): QuietHours | null | string {
  *   wait_for_interactive  true | false
  *   interactive_unknown   "run" | "wait"
  *   review_budget_usd     a number from 0.05 to 50; absent means no budget
+ *   review_model          a model alias or name (letters, digits, . _ -), up to 100 characters; absent means the default
  */
 export function resolveScheduleConfig(
   input: Readonly<Record<string, unknown>>,
@@ -132,6 +137,16 @@ export function resolveScheduleConfig(
     } else bad('review_budget_usd', 'must be a number of dollars from 0.05 to 50')
   }
 
+  const model = input['review_model']
+  if (model !== undefined) {
+    if (typeof model === 'string' && REVIEW_MODEL.test(model)) config.reviewModel = model
+    else
+      bad(
+        'review_model',
+        'must be a model alias or name of up to 100 letters, digits, dots, dashes and underscores, such as "sonnet"',
+      )
+  }
+
   return issues.length > 0 ? { ok: false, issues } : { ok: true, value: config }
 }
 
@@ -160,11 +175,11 @@ export function reviewOptionsFor(
  * is given a spending cap.
  */
 export function panelOptionsFor(
-  config: Pick<ScheduleConfig, 'reviewBudgetUsd'>,
+  config: Pick<ScheduleConfig, 'reviewBudgetUsd'> & Partial<Pick<ScheduleConfig, 'reviewModel'>>,
   base: PanelOptions = DEFAULT_PANEL_OPTIONS,
 ): PanelOptions {
   const budget = config.reviewBudgetUsd
-  return { ...base, totalBudgetUsd: budget }
+  return { ...base, totalBudgetUsd: budget, model: config.reviewModel ?? null }
 }
 
 export type WaitReason =

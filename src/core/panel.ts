@@ -57,6 +57,7 @@ import type { ReviewDeps } from './runner.js'
 import { foldName } from './sanitize.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from './tripwire.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
+import type { PassUsage } from './usage.js'
 import type { ReviewMd } from './watch-types.js'
 
 /** Findings above this many skip the verifier, and the gate is REVISE: no approval was possible anyway. */
@@ -79,6 +80,8 @@ export type PanelOptions = {
   graceMs?: number
   /** null means no cap. */
   diffCap: DiffCap | null
+  /** The model every pass runs on (`--model`), an alias or a full name; null for the owner's own default. */
+  model?: string | null
 }
 
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
@@ -87,6 +90,7 @@ export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
   crossTimeoutMs: 5 * 60_000,
   verifyTimeoutMs: 5 * 60_000,
   diffCap: null,
+  model: null,
 }
 
 export type PanelRequest = {
@@ -133,7 +137,11 @@ export type PanelReviewResult = (
       pullText?: { body: string; commitMessages: readonly string[] }
     }
   | { ok: false; failure: EngineFailure; stage: PanelStage }
-) & { cleanupWarning?: string }
+) & {
+  cleanupWarning?: string
+  /** What every pass that ran used, in order, failed passes included; empty when no pass ran. */
+  passUsage?: PassUsage[]
+}
 
 const LENSES: readonly LensName[] = ['correctness', 'intent', 'scrutiny']
 
@@ -327,9 +335,11 @@ export async function runPanel(
     }
   }
 
-  return withCheckout(deps, request, (root, realRoot) =>
-    runPasses(deps, request, options, root, realRoot, diff, risk, gateFacts),
+  const passUsage: PassUsage[] = []
+  const result = await withCheckout(deps, request, (root, realRoot) =>
+    runPasses(deps, request, options, root, realRoot, diff, risk, gateFacts, passUsage),
   )
+  return passUsage.length === 0 ? result : { ...result, passUsage }
 }
 
 type GateFacts = {
@@ -348,6 +358,7 @@ async function runPasses(
   diff: ParsedDiff,
   risk: ReturnType<typeof riskFiles>,
   gateFacts: GateFacts,
+  passUsage: PassUsage[],
 ): Promise<PanelReviewResult> {
   const located = await locateClaude(deps, root)
   if (!located.ok) return { ok: false, stage: 'correctness', failure: located.failure }
@@ -421,7 +432,7 @@ async function runPasses(
       deps,
       claudeFile,
       root,
-      { prompt, budgetUsd, timeoutMs },
+      { prompt, budgetUsd, timeoutMs, model: options.model ?? null },
       {
         ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
         ...(realRoot === undefined ? {} : { realRoot }),
@@ -436,6 +447,7 @@ async function runPasses(
     // and the calls are removed before it goes any further.
     if (!ran.ok) {
       const { toolCalls, ...failure } = ran.failure
+      if (failure.usage !== undefined) passUsage.push({ pass, usage: failure.usage })
       const charged = spentUsd + (failure.spentUsd ?? 0)
       if (failure.kind !== 'aborted' && outsideTouches(toolCalls ?? [], spellings).succeeded > 0) {
         const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)
@@ -449,6 +461,7 @@ async function runPasses(
     const reported = ran.value.costUsd
     const costUsd =
       reported !== null && Number.isFinite(reported) && reported >= 0 ? reported : (budgetUsd ?? 0)
+    passUsage.push({ pass, usage: ran.value.usage })
     const outside = outsideTouches(ran.value.toolCalls, spellings)
     if (outside.succeeded > 0) {
       const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)

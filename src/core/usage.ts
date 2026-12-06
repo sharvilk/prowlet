@@ -1,0 +1,198 @@
+// What one `claude -p` run says it used, read from the run's own `result` line. Every field is kept only when it is
+// there and of the right type; a missing or odd one is simply absent, never a failure of the review. Nothing here
+// reads an assistant or a user line.
+//
+//   result line ──readUsage──► RunUsage { tokens, costUsd, turns, durations, models[] }
+//   RunUsage[] of one attempt ──sumUsage──► the attempt's totals (what `usage`, `status` and `log` print)
+//
+// The token counts come from the line's `usage` object (`input_tokens`, `output_tokens`, `cache_creation_input_tokens`,
+// `cache_read_input_tokens`); without one they are the sums of the per-model counts, when those are there. `modelUsage`
+// is keyed by model name, each entry holding `inputTokens`, `outputTokens`, `cacheReadInputTokens`,
+// `cacheCreationInputTokens` and `costUSD`. The cost is `total_cost_usd`: what `claude` reports for the same usage at
+// API prices, a measure of usage on a subscription and not a bill.
+
+import type { PassName } from './budget.js'
+
+/** One model's share of a run. */
+export type ModelUsage = {
+  model: string
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
+  costUsd: number | null
+}
+
+/** What one run used; a field `claude` did not report (or reported in a shape nobody trusts) is null. */
+export type RunUsage = {
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
+  costUsd: number | null
+  turns: number | null
+  durationMs: number | null
+  apiDurationMs: number | null
+  models: ModelUsage[]
+}
+
+/** One pass of a review attempt and what it used. */
+export type PassUsage = { pass: PassName; usage: RunUsage }
+
+/** The most models kept for one run: a real run names one or two. */
+const MAX_MODELS = 8
+/** The longest model name kept; a longer one is not a model name. */
+export const MODEL_NAME_MAX = 100
+const MODEL_NAME = /^[A-Za-z0-9._:\-[\]]+$/
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** A count: a whole number, zero or more. Anything else is absent. */
+function count(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+/** A dollar amount or a duration: a finite number, zero or more. */
+function amount(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+}
+
+function modelsOf(value: unknown): ModelUsage[] {
+  if (!isRecord(value)) return []
+  const models: ModelUsage[] = []
+  for (const [model, entry] of Object.entries(value)) {
+    if (models.length >= MAX_MODELS) break
+    if (model.length > MODEL_NAME_MAX || !MODEL_NAME.test(model) || !isRecord(entry)) continue
+    models.push({
+      model,
+      inputTokens: count(entry['inputTokens']),
+      outputTokens: count(entry['outputTokens']),
+      cacheReadTokens: count(entry['cacheReadInputTokens']),
+      cacheWriteTokens: count(entry['cacheCreationInputTokens']),
+      costUsd: amount(entry['costUSD']),
+    })
+  }
+  return models
+}
+
+function sumOf(values: readonly (number | null)[]): number | null {
+  const known = values.filter((v): v is number => v !== null)
+  return known.length === 0 ? null : known.reduce((a, b) => a + b, 0)
+}
+
+/** The usage a parsed `result` line reports. Never throws; a line that says nothing gives all nulls. */
+export function readUsage(line: unknown): RunUsage {
+  const record = isRecord(line) ? line : {}
+  const usage = isRecord(record['usage']) ? record['usage'] : {}
+  const models = modelsOf(record['modelUsage'])
+  const tokens = (key: string, pick: (m: ModelUsage) => number | null): number | null =>
+    count(usage[key]) ?? sumOf(models.map(pick))
+  return {
+    inputTokens: tokens('input_tokens', (m) => m.inputTokens),
+    outputTokens: tokens('output_tokens', (m) => m.outputTokens),
+    cacheReadTokens: tokens('cache_read_input_tokens', (m) => m.cacheReadTokens),
+    cacheWriteTokens: tokens('cache_creation_input_tokens', (m) => m.cacheWriteTokens),
+    costUsd: amount(record['total_cost_usd']),
+    turns: count(record['num_turns']),
+    durationMs: amount(record['duration_ms']),
+    apiDurationMs: amount(record['duration_api_ms']),
+    models,
+  }
+}
+
+/** True when the run reported nothing worth keeping. */
+export function isEmptyUsage(usage: RunUsage): boolean {
+  return (
+    usage.models.length === 0 &&
+    [
+      usage.inputTokens,
+      usage.outputTokens,
+      usage.cacheReadTokens,
+      usage.cacheWriteTokens,
+      usage.costUsd,
+      usage.turns,
+      usage.durationMs,
+      usage.apiDurationMs,
+    ].every((v) => v === null)
+  )
+}
+
+/** A summed field is unknown (null) only when no run reported it. */
+export type UsageTotals = {
+  passes: number
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  costUsd: number
+  durationMs: number
+  /** Distinct model names, in the order first seen. */
+  models: string[]
+}
+
+export const NO_TOTALS: UsageTotals = {
+  passes: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  costUsd: 0,
+  durationMs: 0,
+  models: [],
+}
+
+/** Adds runs up; a field a run did not report counts as zero. */
+export function sumUsage(runs: readonly RunUsage[]): UsageTotals {
+  const total = (pick: (u: RunUsage) => number | null): number =>
+    runs.reduce((sum, u) => sum + (pick(u) ?? 0), 0)
+  const models: string[] = []
+  for (const run of runs) {
+    for (const m of run.models) if (!models.includes(m.model)) models.push(m.model)
+  }
+  return {
+    passes: runs.length,
+    inputTokens: total((u) => u.inputTokens),
+    outputTokens: total((u) => u.outputTokens),
+    cacheReadTokens: total((u) => u.cacheReadTokens),
+    cacheWriteTokens: total((u) => u.cacheWriteTokens),
+    costUsd: total((u) => u.costUsd),
+    durationMs: total((u) => u.durationMs),
+    models,
+  }
+}
+
+/**
+ * A review model setting: an alias (`opus`) or a full name, 1 to 100 characters of letters, digits, `.`, `_` and `-`,
+ * not starting with `-` so it can never be read as a flag.
+ */
+export const REVIEW_MODEL = /^[A-Za-z0-9._][A-Za-z0-9._-]{0,99}$/
+
+/** `34821` as `34,821`. */
+export function formatCount(n: number): string {
+  return Math.round(n).toLocaleString('en-US')
+}
+
+/** `2.97` as `$2.97`; amounts under a cent keep a third digit so a small pass is not shown as free. */
+export function formatUsd(usd: number): string {
+  if (usd > 0 && usd < 0.01) return `$${usd.toFixed(3)}`
+  return `$${usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+}
+
+/** `95 s`, `6 min`, `1 h 5 min`. */
+export function formatDuration(ms: number): string {
+  const s = Math.round(ms / 1000)
+  if (s < 90) return `${s} s`
+  const min = Math.round(s / 60)
+  if (min < 90) return `${min} min`
+  const h = Math.floor(min / 60)
+  const rest = min % 60
+  return rest === 0 ? `${h} h` : `${h} h ${rest} min`
+}
+
+/** The log line for one finished attempt: `used Claude, attempt 2: 3 passes, 30,358 output tokens, $2.70 API-equivalent`. */
+export function attemptSentence(attempt: number, totals: UsageTotals): string {
+  const passes = `${totals.passes} ${totals.passes === 1 ? 'pass' : 'passes'}`
+  return `used Claude, attempt ${attempt}: ${passes}, ${formatCount(totals.outputTokens)} output tokens, ${formatUsd(totals.costUsd)} API-equivalent`
+}

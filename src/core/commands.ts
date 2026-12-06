@@ -12,6 +12,7 @@ import { runCommand } from './command-run.js'
 import { startCommand } from './command-start.js'
 import { serviceCommand } from './command-service.js'
 import { statusCommand } from './command-status.js'
+import { usageCommand } from './command-usage.js'
 import type { Ports } from './ports.js'
 
 export type Io = {
@@ -93,6 +94,16 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'queue',
     summary: 'list the pull requests by state: reviewing, queued, backlog, failed',
     handler: queueCommand,
+  },
+  {
+    name: 'usage',
+    synopsis: 'usage',
+    summary: 'what each review used of your Claude: tokens and API-equivalent dollars',
+    options: {
+      synopsis: '--today | --days <n> | --all | --json',
+      summary: 'today only · the last n days (7 by default) · everything · print as JSON',
+    },
+    handler: usageCommand,
   },
   {
     name: 'review',

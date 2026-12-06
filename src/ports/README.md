@@ -317,8 +317,8 @@ the work done and does not fail with `duplicate column name`. A
 database from an earlier version is upgraded in place when it is opened; its rows keep their meaning (a version 1
 pending row was listed by the first-start search). Version 2 added the pending-check columns, the claim counters and
 the `dropped` job state (SQLite cannot change a CHECK, so the migration rebuilds the `jobs` table and copies its rows,
-ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`.
-The tables after version 10:
+ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table.
+The tables after version 11:
 
 ```text
 kv         key, value (JSON)            the watcher's small values, one key per field of the watcher's state, listed
@@ -365,7 +365,26 @@ review_days day (primary key, local      how many reviews were started on that l
            `YYYY-MM-DD`), started        a usage limit cut short is taken back off; one small row a day, never pruned
 repo_pins  repo (primary key),           the GitHub id of each watched repository, pinned the first time it is read
            repository_id, pinned_at      and never overwritten (below)
+pass_usage id, job_id, attempt, pass,    what each claude run of a review attempt used: attempt counts every attempt at
+           at, outcome done|failed|     the job from 1, failed and stopped ones included; the four token counts,
+           stopped, repo, number,       cost_usd (what claude reports at API prices), turns, duration_ms and
+           input_tokens, output_tokens, api_duration_ms are null when claude did not say; models is JSON, one entry per
+           cache_read_tokens,           model. UNIQUE (job_id, attempt, pass); never pruned (a review adds about five rows)
+           cache_write_tokens,
+           cost_usd, turns, duration_ms,
+           api_duration_ms, models
 ```
+
+### Usage (version 11)
+
+Migration 11 is one `CREATE TABLE pass_usage` and an index on `at`, so a file from version 10 keeps every row and gains
+an empty table; recording starts at the upgrade (older reviews have nothing). `recordUsage(attempt, passes, now)` runs in
+one transaction: it takes the job's highest stored attempt plus one, writes a row per pass (`ON CONFLICT DO NOTHING` on
+job, attempt and pass) and returns the attempt number; with no passes it writes nothing and returns 0, and a job id that
+is not a positive integer throws a `StoreError`. The command's turn calls it right after the panel returns, for a review
+that finished, failed or was stopped, so a failed attempt's passes are kept. `listUsage(since)` returns the stored rows
+at or after `since` (null for all), oldest first; the per-model JSON is read back defensively (an entry of the wrong shape
+is dropped). The read-only reader that `doctor` uses does not offer either.
 
 ### The outcome columns (version 8)
 

@@ -104,9 +104,11 @@ function passArgs(
   deps: Pick<ReviewDeps, 'env' | 'stateFolder' | 'stateFolderReal'>,
   checkout: string | readonly string[],
   maxBudgetUsd: number | null,
+  model: string | null = null,
 ): string[] {
   return buildClaudeArgs({
     maxBudgetUsd,
+    model,
     readDeny: readDenyRules({
       home: deps.env['HOME'],
       stateFolder: deps.stateFolder,
@@ -134,7 +136,13 @@ export async function locateClaude(
 
 const COMMIT = /^[0-9a-f]{40}$/
 
-export type Pass = { prompt: string; budgetUsd: number | null; timeoutMs: number }
+export type Pass = {
+  prompt: string
+  budgetUsd: number | null
+  timeoutMs: number
+  /** The model to run on; null or absent for the owner's default. */
+  model?: string | null
+}
 
 export async function runPass(
   deps: ReviewDeps,
@@ -146,17 +154,21 @@ export async function runPass(
 ) {
   try {
     const checkout = options.realRoot === undefined ? root : [root, options.realRoot]
-    const ran = await deps.processes.run(file, passArgs(deps, checkout, pass.budgetUsd), {
-      cwd: root,
-      env: engineEnv(deps.env),
-      timeoutMs: pass.timeoutMs,
-      outputCap: STREAM_OUTPUT_CAP,
-      endAtCap: true,
-      ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
-      stdin: pass.prompt,
-      group: true,
-      ...(signal === undefined ? {} : { signal }),
-    })
+    const ran = await deps.processes.run(
+      file,
+      passArgs(deps, checkout, pass.budgetUsd, pass.model ?? null),
+      {
+        cwd: root,
+        env: engineEnv(deps.env),
+        timeoutMs: pass.timeoutMs,
+        outputCap: STREAM_OUTPUT_CAP,
+        endAtCap: true,
+        ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
+        stdin: pass.prompt,
+        group: true,
+        ...(signal === undefined ? {} : { signal }),
+      },
+    )
     return parseStream(ran)
   } catch (error) {
     return fail('spawn-failed', `could not start claude (${errorCodeOf(error)})`)

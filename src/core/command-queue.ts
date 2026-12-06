@@ -2,11 +2,11 @@
 // fixed sentences are printed: a pull request's title never is.
 //
 //   reviewing (1)
-//     acme/api#412  1a2b3c4  3 min
+//     acme/api#412  1a2b3c4  changed 3 min ago   (since the job last changed state)
 //   queued (2)  ...
 //   backlog (5)   found at the first start; `prowlet review <repo>#<number>` asks for one
 //   failed (1)
-//     acme/api#9    9f8e7d6  2 h   the review ran out of time
+//     acme/api#9    9f8e7d6  changed 2 h ago  the review ran out of time
 //   done, dropped, superseded: only those from today (your time zone)
 
 import type { CommandContext } from './commands.js'
@@ -14,6 +14,9 @@ import { failureSentence, formatAge, shortSha } from './history.js'
 import type { QueuedJob, QueueState } from './watch-types.js'
 import { localDay } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
+
+/** The width of `changed 10 min ago`, so a sentence after it lines up. */
+const CHANGED_WIDTH = 18
 
 /** At most this many rows per state; the rest are counted. */
 export const ROWS_PER_STATE = 50
@@ -57,12 +60,13 @@ export async function queueCommand(context: CommandContext): Promise<number> {
 }
 
 function describe(job: QueuedJob, now: number): string {
-  const base = `${`${job.repo}#${job.number}`.padEnd(24)}  ${shortSha(job.headSha)}  ${formatAge(now - job.updatedAt).padStart(6)}`
+  const head = `${`${job.repo}#${job.number}`.padEnd(24)}  ${shortSha(job.headSha)}`
+  const changed = `changed ${formatAge(now - job.updatedAt)} ago`
   if (job.state === 'failed' || job.state === 'dropped') {
-    return `${base}  ${failureSentence(job.failure)}`
+    return `${head}  ${changed.padEnd(CHANGED_WIDTH)}  ${failureSentence(job.failure)}`
   }
   if (job.state === 'done' && job.findings !== null) {
-    return `${base}  ${job.findings} ${job.findings === 1 ? 'finding' : 'findings'}`
+    return `${head}  ${changed.padEnd(CHANGED_WIDTH)}  ${job.findings} ${job.findings === 1 ? 'finding' : 'findings'}`
   }
-  return base
+  return `${head}  ${changed}`
 }
