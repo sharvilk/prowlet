@@ -14,7 +14,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - Reviews no longer fail with "the cross-examination answer is not JSON" (or "the reviewer answer is not JSON") when
   Claude writes a sentence before or after its answer, or puts the answer in a code block at the end of its text.
-  PRowlet now finds the JSON in the answer. When the text holds two different JSON answers (an example, or an empty
+  PRowlet now finds the JSON in the answer when it is the only JSON object in the text. When the text holds two different JSON answers (an example, or an empty
   answer quoted after the real one), the pass fails with "holds more than one JSON answer" instead of guessing.
 - `prowlet log --failure` now shows what Claude answered when a pass's answer could not be used, instead of "no
   failure output has been kept". `prowlet status` shows the engine's own sentence for such a failure, never the
