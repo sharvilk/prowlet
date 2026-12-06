@@ -86,8 +86,13 @@ describe('readJson', () => {
     assert.deepEqual(value2(text, hasList('findings')), { findings: [{ id: 'F1' }] })
   })
 
-  it('finds an answer at the end after a long preamble full of braces', () => {
+  it('fails closed on an answer at the end after a preamble of 500 failing braces, whose middle no pass reads', () => {
     const text = `${'{x} '.repeat(500)} {"findings":[]}`
+    assert.deepEqual(readJson(text, hasList('findings')), { ok: false })
+  })
+
+  it('finds an answer at the end after a preamble of 150 failing braces', () => {
+    const text = `${'{x} '.repeat(150)} {"findings":[]}`
     assert.deepEqual(value2(text, hasList('findings')), { findings: [] })
   })
 
@@ -154,6 +159,23 @@ describe('readJson', () => {
     it('still passes for 150 stray braces and a small answer, with nothing before the gap', () => {
       const text = `${'{ '.repeat(150)} and then ${small}`
       assert.deepEqual(value2(text, hasList('findings')), { findings: [{ id: 'F1' }] })
+    })
+
+    it('fails closed when the scan leaves a stretch of starts that neither pass tries', () => {
+      const bigText = JSON.stringify(big)
+      const empty = '{"findings": []}'
+      for (const text of [
+        code + bigText + ' If none: ' + empty,
+        'Empty form is ' + empty + '. ' + code + bigText + ' e.g. ' + empty,
+        code + small + ' ' + 'call f() { g } then '.repeat(100) + empty,
+      ]) {
+        assert.deepEqual(readJson(text, hasList('findings')), notJson)
+      }
+    })
+
+    it('fails closed for an answer first and then more than 100 failing braces', () => {
+      const text = small + ' ' + 'z { w } '.repeat(101)
+      assert.deepEqual(readJson(text, hasList('findings')), notJson)
     })
 
     it('still counts a fenced example, which is complete wherever it is, with an answer from the tail', () => {
