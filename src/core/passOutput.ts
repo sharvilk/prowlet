@@ -13,8 +13,8 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** The most `{` starts tried while looking for the answer; the latest ones are kept, so a long preamble never hides an answer at the end. */
-const MAX_JSON_STARTS = 100
+/** The most failed `{` starts tried while looking for the answer, and the number of latest starts tried when that runs out. */
+const MAX_FAILED_STARTS = 100
 
 /** A read that found no JSON answer, or more than one different one. */
 export type Read = { ok: true; value: unknown } | { ok: false; ambiguous?: true }
@@ -76,14 +76,42 @@ function closingIndex(text: string, start: number): number {
   return -1
 }
 
-/** The balanced top-level `{...}` spans of the text that parse, from the latest `MAX_JSON_STARTS` starts. */
+/**
+ * The balanced top-level `{...}` spans of the text that parse. The `{` starts are tried left to right; a span that
+ * parses is kept and the scan jumps past its end, so the braces inside an answer cost nothing. Only FAILED attempts (a
+ * start whose span never closes or does not parse) are counted, at most `MAX_FAILED_STARTS`. When that budget runs out
+ * before the end of the text, the latest `MAX_FAILED_STARTS` starts are tried as well (outside the spans already
+ * kept), so a long brace-heavy preamble cannot hide an answer at the end. The remaining limit: more than 100 failed
+ * starts in the prose before the answer AND the answer in the middle of the text.
+ */
 function objectSpans(text: string): unknown[] {
   const starts: number[] = []
   for (let i = 0; i < text.length; i += 1) if (text.charAt(i) === '{') starts.push(i)
   const found: unknown[] = []
+  const kept: Array<[number, number]> = []
+  let failed = 0
+  let reachedEnd = true
   let skipTo = 0
-  for (const start of starts.slice(-MAX_JSON_STARTS)) {
+  for (const start of starts) {
     if (start < skipTo) continue
+    if (failed >= MAX_FAILED_STARTS) {
+      reachedEnd = false
+      break
+    }
+    const end = closingIndex(text, start)
+    const span = end === -1 ? null : parsed(text.slice(start, end))
+    if (span?.ok === true) {
+      found.push(span.value)
+      kept.push([start, end])
+      skipTo = end
+    } else {
+      failed += 1
+    }
+  }
+  if (reachedEnd) return found
+  skipTo = 0
+  for (const start of starts.slice(-MAX_FAILED_STARTS)) {
+    if (start < skipTo || kept.some(([from, to]) => start >= from && start < to)) continue
     const end = closingIndex(text, start)
     if (end === -1) continue
     const span = parsed(text.slice(start, end))
@@ -95,11 +123,21 @@ function objectSpans(text: string): unknown[] {
   return found
 }
 
+/** The value with object keys sorted, recursively, as JSON text: the same answer with keys in another order is the same. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (isRecord(value)) {
+    const keys = Object.keys(value).sort()
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
 /**
  * The JSON value in an answer. The whole text is tried first, then the whole text as one Markdown code fence; both
  * are returned as they are. Otherwise every candidate is collected, each closed fenced block and each balanced
- * top-level `{...}` span (string-aware; the latest 100 `{` starts), and kept when it parses and `accepts` it (any
- * value when no `accepts` is given). Identical values count once. Exactly one distinct value is the answer; none is a
+ * top-level `{...}` span (string-aware; see `objectSpans` for the scan budget), and kept when it parses and `accepts` it (any
+ * value when no `accepts` is given). Identical values count once, whatever the order of their keys. Exactly one distinct value is the answer; none is a
  * failure; two or more different ones are a failure too (`ambiguous`), because a model that quotes an example or an
  * empty answer after its real one must not have the quoted one win.
  */
@@ -114,7 +152,7 @@ export function readJson(text: string, accepts: Accepts = () => true): Read {
   }
   const distinct = new Map<string, unknown>()
   const consider = (value: unknown): void => {
-    if (accepts(value)) distinct.set(JSON.stringify(value), value)
+    if (accepts(value)) distinct.set(canonical(value), value)
   }
   for (const block of fenceContents(trimmed)) {
     const inside = parsed(block.trim())

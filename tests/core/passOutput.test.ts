@@ -91,6 +91,41 @@ describe('readJson', () => {
     assert.deepEqual(value2(text, hasList('findings')), { findings: [] })
   })
 
+  describe('a big bare answer full of braces', () => {
+    const big = {
+      findings: [{ id: 'F1', evidence: '{ a: 1 } '.repeat(150), suggestion: 'x' }],
+    }
+    const bigText = JSON.stringify(big)
+    const sentence = 'Here is my review of the change. '
+
+    it('is accepted after a sentence', () => {
+      assert.deepEqual(value2(sentence + bigText, hasList('findings')), big)
+    })
+
+    it('fails as ambiguous with a trailing quoted empty answer', () => {
+      const text = `${sentence}${bigText}\nFor reference the empty form is {"findings": []}`
+      assert.deepEqual(readJson(text, hasList('findings')), { ok: false, ambiguous: true })
+    })
+
+    it('fails as ambiguous, never silently empty, with an example fence before it', () => {
+      const text = `Example:\n${fence}json\n{"findings":[]}\n${fence}\n${sentence}${bigText}`
+      assert.deepEqual(readJson(text, hasList('findings')), { ok: false, ambiguous: true })
+    })
+
+    it('is accepted after a preamble with 150 stray braces and a small answer (from the end)', () => {
+      const text = `${'{ '.repeat(150)} and then {"findings":[]}`
+      assert.deepEqual(value2(text, hasList('findings')), { findings: [] })
+    })
+  })
+
+  it('counts the same answer with keys in another order once', () => {
+    const text = `${fence}json\n{"findings":[{"id":"F1","a":{"x":1,"y":2}}],"n":1}\n${fence}\nAgain: {"n":1,"findings":[{"a":{"y":2,"x":1},"id":"F1"}]}`
+    assert.deepEqual(value2(text, hasList('findings')), {
+      findings: [{ id: 'F1', a: { x: 1, y: 2 } }],
+      n: 1,
+    })
+  })
+
   it('fails on text with no JSON, and on truncated JSON', () => {
     for (const text of [
       '',
