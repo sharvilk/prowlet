@@ -20,6 +20,11 @@ const bad = (text: string, kind = 'bad-cross') => {
 }
 
 describe('parseCrossExam', () => {
+  it('fails as not JSON when a quoted example comes before an answer that cannot be parsed', () => {
+    const text = `Shape: {"assessments": []}\n{"assessments": [{"id": "F1", "stance": "agree", "reason": "it "spins""}]}`
+    assert.equal(bad(text), 'the cross-examination answer is not JSON')
+  })
+
   it('reads one assessment per finding, with its own severity and an optional same_as', () => {
     const r = parseCrossExam(
       answer(
@@ -57,6 +62,42 @@ describe('parseCrossExam', () => {
     bad(answer(item(), item({ id: 'F2', reason: 7 })))
     bad(answer(item(), { stance: 'agree', severity: 'nit' }))
     assert.ok(!bad(answer(item(), item({ id: 'SECRET-WORD' }))).includes('SECRET-WORD'))
+  })
+
+  it('reads the answer when the model wrote a sentence before it, or around it', () => {
+    const json = answer(
+      item(),
+      item({ id: 'F2', stance: 'dispute', reason: 'Checked {the caller}.' }),
+    )
+    const texts = [
+      `Checked the config loader behind the findings; here are the verdicts.\n\n${json}`,
+      `I checked both findings against the code. Each is real. ${json}`,
+      `Here is my answer.\n\n\`\`\`json\n${json}\n\`\`\`\n\nTell me if you need more.`,
+    ]
+    for (const text of texts) {
+      const r = parseCrossExam(text, ids)
+      assert.ok(r.ok, text)
+      if (r.ok) assert.deepEqual([...r.value.byId.keys()], ['F1', 'F2'])
+    }
+  })
+
+  it('still rejects a wrong object found in prose, and text with no JSON or cut JSON', () => {
+    assert.match(bad('Note {x}. {"findings":[]}'), /is not JSON/)
+    assert.match(
+      bad('{"assessments":[]} but also {"assessments":[{"id":"F1"}]}'),
+      /more than one JSON answer/,
+    )
+    assert.equal(bad('I agree with everything.'), 'the cross-examination answer is not JSON')
+    assert.equal(
+      bad(answer(item(), item({ id: 'F2' })).slice(0, 30)),
+      'the cross-examination answer is not JSON',
+    )
+  })
+
+  it('fails closed when an example comes before more than 100 failed braces and a big answer', () => {
+    const big = answer(item({ reason: '{ a: 1 } '.repeat(150) }))
+    const text = `Empty form is {"assessments": []}. ${'if (x) { y } '.repeat(101)}${big}`
+    assert.equal(bad(text), 'the cross-examination answer is not JSON')
   })
 
   it('needs a reason for a dispute, but not for an agreement', () => {
