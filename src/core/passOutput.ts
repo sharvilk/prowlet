@@ -113,13 +113,18 @@ function closingIndex(text: string, start: number): number {
  * start whose span never closes or does not parse) are counted, at most `MAX_FAILED_STARTS`. When that budget runs out
  * before the end of the text, the latest `MAX_FAILED_STARTS` starts are tried as well (outside the spans already
  * kept), so a long brace-heavy preamble cannot hide an answer at the end. The result says whether the left-to-right
- * scan reached the end of the text (`complete`) and which spans came from the from-the-end pass (`tail`). When the
- * scan was cut short, a span found only before the gap cannot be trusted as the whole answer: the caller fails unless
- * the tail pass found one. So two cases fail closed as not JSON: more than 100 failed starts in the prose before the
- * answer AND the answer in the middle of the text, and the answer at the end holding 100 or more `{` of its own after
- * more than 100 failed starts (the tail pass then tries only the answer's own inner starts).
+ * scan reached the end of the text (`complete`), which spans came from the from-the-end pass (`tail`), and whether any
+ * start was tried by neither pass (`untried`: more starts remain after the point where the left-to-right scan stopped
+ * than the from-the-end pass covers). When the scan was cut short, the caller fails closed unless the tail pass found
+ * an answer AND no start was left untried, because a value found while a start was never looked at (a quoted empty
+ * answer at the end, say) could hide the real answer in the stretch nobody read.
  */
-function objectSpans(text: string): { found: unknown[]; tail: unknown[]; complete: boolean } {
+function objectSpans(text: string): {
+  found: unknown[]
+  tail: unknown[]
+  complete: boolean
+  untried: boolean
+} {
   const starts: number[] = []
   for (let i = 0; i < text.length; i += 1) if (text.charAt(i) === '{') starts.push(i)
   const found: unknown[] = []
@@ -127,10 +132,12 @@ function objectSpans(text: string): { found: unknown[]; tail: unknown[]; complet
   let failed = 0
   let reachedEnd = true
   let skipTo = 0
-  for (const start of starts) {
+  let breakIndex = starts.length
+  for (const [index, start] of starts.entries()) {
     if (start < skipTo) continue
     if (failed >= MAX_FAILED_STARTS) {
       reachedEnd = false
+      breakIndex = index
       break
     }
     const end = closingIndex(text, start)
@@ -143,7 +150,7 @@ function objectSpans(text: string): { found: unknown[]; tail: unknown[]; complet
       failed += 1
     }
   }
-  if (reachedEnd) return { found, tail: [], complete: true }
+  if (reachedEnd) return { found, tail: [], complete: true, untried: false }
   const tail: unknown[] = []
   skipTo = 0
   for (const start of starts.slice(-MAX_FAILED_STARTS)) {
@@ -156,7 +163,7 @@ function objectSpans(text: string): { found: unknown[]; tail: unknown[]; complet
       skipTo = end
     }
   }
-  return { found, tail, complete: false }
+  return { found, tail, complete: false, untried: starts.length - MAX_FAILED_STARTS > breakIndex }
 }
 
 /** The value with object keys sorted, recursively, as JSON text: the same answer with keys in another order is the same. */
@@ -173,9 +180,11 @@ function canonical(value: unknown): string {
  * The JSON value in an answer. The whole text is tried first, then the whole text as one Markdown code fence; both
  * are returned as they are. Otherwise every candidate is collected, each closed fenced block and each balanced
  * top-level `{...}` span (string-aware; see `objectSpans` for the scan budget), and kept when it parses and `accepts` it (any
- * value when no `accepts` is given). When the scan was cut short and the from-the-end pass found no accepted value,
- * the read fails as not JSON (never `ambiguous`): a value found only before the gap may be an example, so it is not
- * trusted. Text nested deeper than `MAX_JSON_DEPTH` (64) is never a candidate, on any path, so it fails as not JSON; the `RangeError` catch below is only a last guard. Identical values count once, whatever the order of their keys. Exactly one distinct value is the answer; none is a
+ * value when no `accepts` is given). Three things fail closed as not JSON: (1) a scan cut short with any `{` start
+ * tried by neither pass (or with no accepted value from the from-the-end pass), never `ambiguous`, because a value
+ * found while part of the text went unread may be an example; (2) text nested deeper than `MAX_JSON_DEPTH` (64),
+ * which is never a candidate on any path (the `RangeError` catch below is only a last guard); and (3) two or more
+ * distinct accepted answers (`ambiguous`, below). Identical values count once, whatever the order of their keys. Exactly one distinct value is the answer; none is a
  * failure; two or more different ones are a failure too (`ambiguous`), because a model that quotes an example or an
  * empty answer after its real one must not have the quoted one win.
  */
@@ -196,6 +205,7 @@ export function readJson(text: string, accepts: Accepts = () => true): Read {
     if (fromTail) tailAccepted = true
   }
   let complete: boolean
+  let untried: boolean
   try {
     for (const block of fenceContents(trimmed)) {
       const inside = parsed(block.trim())
@@ -203,13 +213,14 @@ export function readJson(text: string, accepts: Accepts = () => true): Read {
     }
     const spans = objectSpans(trimmed)
     complete = spans.complete
+    untried = spans.untried
     for (const value of spans.found) consider(value, false)
     for (const value of spans.tail) consider(value, true)
   } catch (error) {
     if (error instanceof RangeError) return { ok: false }
     throw error
   }
-  if (!complete && !tailAccepted) return { ok: false }
+  if (!complete && (!tailAccepted || untried)) return { ok: false }
   if (distinct.size === 0) return { ok: false }
   if (distinct.size > 1) return { ok: false, ambiguous: true }
   return { ok: true, value: [...distinct.values()][0] }
