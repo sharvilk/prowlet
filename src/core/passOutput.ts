@@ -16,6 +16,13 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 /** The most failed `{` starts tried while looking for the answer, and the number of latest starts tried when that runs out. */
 const MAX_FAILED_STARTS = 100
 
+/**
+ * The deepest JSON nesting (objects and arrays inside each other) a candidate may have; a real answer nests about 5
+ * deep. Text nested deeper is never a candidate, on any path (the whole text, a fence, a span), so the answer does not
+ * depend on how deep this Node version's stack is. It is measured with a loop, never by recursion.
+ */
+export const MAX_JSON_DEPTH = 64
+
 /** A read that found no JSON answer, or more than one different one. */
 export type Read = { ok: true; value: unknown } | { ok: false; ambiguous?: true }
 
@@ -27,7 +34,29 @@ export function ambiguousDetail(who: string): string {
   return `the ${who} answer holds more than one JSON answer`
 }
 
+/** Whether the JSON text nests deeper than `MAX_JSON_DEPTH`. A string-aware loop: brackets inside strings do not count. */
+function tooDeep(text: string): boolean {
+  let depth = 0
+  let inString = false
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text.charAt(i)
+    if (inString) {
+      if (char === '\\') i += 1
+      else if (char === '"') inString = false
+    } else if (char === '"') {
+      inString = true
+    } else if (char === '{' || char === '[') {
+      depth += 1
+      if (depth > MAX_JSON_DEPTH) return true
+    } else if (char === '}' || char === ']') {
+      depth -= 1
+    }
+  }
+  return false
+}
+
 function parsed(text: string): Read {
+  if (tooDeep(text)) return { ok: false }
   try {
     return { ok: true, value: JSON.parse(text) as unknown }
   } catch {
@@ -66,8 +95,10 @@ function closingIndex(text: string, start: number): number {
       inString = true
     } else if (char === '{') {
       closers.push('}')
+      if (closers.length > MAX_JSON_DEPTH) return -1
     } else if (char === '[') {
       closers.push(']')
+      if (closers.length > MAX_JSON_DEPTH) return -1
     } else if (char === '}' || char === ']') {
       if (closers.pop() !== char) return -1
       if (closers.length === 0) return i + 1
@@ -144,7 +175,7 @@ function canonical(value: unknown): string {
  * top-level `{...}` span (string-aware; see `objectSpans` for the scan budget), and kept when it parses and `accepts` it (any
  * value when no `accepts` is given). When the scan was cut short and the from-the-end pass found no accepted value,
  * the read fails as not JSON (never `ambiguous`): a value found only before the gap may be an example, so it is not
- * trusted. A value nested too deeply to compare (the canonical text overflows the stack) also fails as not JSON. Identical values count once, whatever the order of their keys. Exactly one distinct value is the answer; none is a
+ * trusted. Text nested deeper than `MAX_JSON_DEPTH` (64) is never a candidate, on any path, so it fails as not JSON; the `RangeError` catch below is only a last guard. Identical values count once, whatever the order of their keys. Exactly one distinct value is the answer; none is a
  * failure; two or more different ones are a failure too (`ambiguous`), because a model that quotes an example or an
  * empty answer after its real one must not have the quoted one win.
  */

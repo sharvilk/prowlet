@@ -162,11 +162,25 @@ describe('readJson', () => {
     })
   })
 
-  it('fails closed, without throwing, on a value nested too deeply to compare', () => {
-    for (const depth of [3000, 8000, 20000]) {
+  it('fails closed, without throwing, on a value nested too deeply', () => {
+    for (const depth of [65, 3000, 20000]) {
       const text = `Here: {"findings":${'['.repeat(depth)}${']'.repeat(depth)}}`
-      assert.deepEqual(readJson(text, hasList('findings')), { ok: false })
+      // Only `ok` is asserted: a deep value in a failing assertion would overflow the test reporter.
+      assert.equal(readJson(text, hasList('findings')).ok, false, `depth ${depth}`)
+      const whole = `{"findings":${'['.repeat(depth)}${']'.repeat(depth)}}`
+      assert.equal(readJson(whole, hasList('findings')).ok, false, `whole ${depth}`)
+      assert.equal(readJson(`${fence}json\n${whole}\n${fence}`).ok, false, `fence ${depth}`)
     }
+  })
+
+  it('still reads an answer nested within the limit, and ignores brackets inside strings', () => {
+    const nested = `{"findings":[${'['.repeat(10)}${']'.repeat(10)}]}`
+    assert.equal(readJson(`Here: ${nested}`, hasList('findings')).ok, true)
+    assert.equal(readJson(nested, hasList('findings')).ok, true)
+    const noisy = `{"findings":[],"note":"${'['.repeat(200)}"}`
+    assert.equal(readJson(`Here: ${noisy}`, hasList('findings')).ok, true)
+    const edge = `{"findings":${'['.repeat(63)}${']'.repeat(63)}}`
+    assert.equal(readJson(edge).ok, true)
   })
 
   it('counts the same answer with keys in another order once', () => {
