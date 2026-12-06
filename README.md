@@ -75,12 +75,22 @@ reviewed again, so a busy repository costs more. There is no spending cap by def
 `[schedule]`, `review_budget_usd` (a number from 0.05 to 50) caps one review and `max_reviews_per_day` caps the
 reviews in a day. `prowlet pause` stops starting reviews at any time.
 
+Reviews run on your default Claude model, which can be an expensive one. To choose another, set `review_model` under
+`[schedule]` in `config.toml`, to an alias such as `sonnet` or a full model name; PRowlet runs every pass on it, and `prowlet doctor` shows the model in use. It sits beside `review_budget_usd` because both are limits
+on what one review may spend.
+
+PRowlet records what every review used, including attempts that failed (they still spend your Claude). `prowlet usage`
+lists each attempt with its tokens and its API-equivalent dollars, which is what `claude` reports for the same usage at
+API prices: on a subscription it is a measure of usage, not a bill. How much of your plan is left is not available to
+PRowlet. `prowlet status` shows today's total, and `prowlet log` has one line per attempt.
+
 ## Day to day
 
 | Command | What it does |
 | --- | --- |
 | `prowlet status` | running? last check, queue, reviews today, what is next |
 | `prowlet queue` | the pull requests by state: reviewing, queued, backlog, failed |
+| `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
 | `prowlet log` | what it did, in order |
 | `prowlet pause` | stop starting reviews (requests are still found and queued) |
 | `prowlet resume` | start reviewing again |

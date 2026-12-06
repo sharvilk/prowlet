@@ -10,6 +10,25 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet usage` shows what each review attempt used of your Claude: the tokens (input, output, cache read, cache
+  write), the API-equivalent dollars `claude` reports, the passes, the models and the time, newest first, with totals
+  for today, the last 7 days and all time. Attempts that failed are included, because they still spend usage.
+  `--today`, `--days N`, `--all` and `--json` choose what is shown. PRowlet starts recording at this update.
+- `prowlet status` has a `usage` row (today's reviews, output tokens and API-equivalent dollars), and `prowlet log`
+  has a line after each review attempt with its totals.
+- `review_model` under `[schedule]` in `config.toml` runs every review pass on a model you choose, such as `sonnet`,
+  instead of your default Claude model. `prowlet doctor` shows which model is in use.
+
+### Changed
+
+- `prowlet queue` now says `changed 3 min ago` instead of a bare `3 min`: the time is since the pull request's job
+  last changed state, not how long it has waited.
+- On the first start, `prowlet log` no longer says every open request was listed in the backlog: it says how many
+  were seen, and that the ones that qualify are kept as backlog (the line above it counts the backlog and the
+  skipped ones).
+
 ### Fixed
 
 - Reviews no longer fail with "the cross-examination answer is not JSON" (or "the reviewer answer is not JSON") when
