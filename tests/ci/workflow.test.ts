@@ -263,15 +263,20 @@ describe('release.yml', () => {
     assert.match(publish, /404 Not Found/, 'the registry probe passes only on a clean 404')
   })
 
-  it('stages the verified tarball with provenance and an explicit dist-tag, never latest for a suffixed version', () => {
+  it('publishes the verified tarball with provenance and an explicit dist-tag, never latest for a suffixed version', () => {
     const publish = job(RELEASE, 'publish')
     const command = code(publish)
       .split('\n')
-      .filter((line) => line.includes('npm stage publish'))
-    assert.equal(command.length, 1, 'one stage command')
+      .filter((line) => /\bnpm publish\b/.test(line))
+    assert.equal(command.length, 1, 'one publish command')
     assert.match(
       command[0] ?? '',
-      /npm stage publish "\$tarball" --provenance --access public --tag "\$DIST_TAG"$/,
+      /^ {10}npm publish "\$tarball" --provenance --access public --tag "\$DIST_TAG"$/,
+    )
+    assert.doesNotMatch(
+      code(RELEASE),
+      /\bnpm stage\b/,
+      'the release publishes directly; nothing waits in npm staging',
     )
     assert.match(
       code(publish),
@@ -286,6 +291,35 @@ describe('release.yml', () => {
     assert.match(publish, /a suffixed version must not go to latest/)
     assert.doesNotMatch(code(publish), /NODE_AUTH_TOKEN|NPM_TOKEN/, 'no stored token')
     assert.match(publish, /NPM_CONFIG_PROVENANCE: true/)
+  })
+
+  it('moves latest to a beta only while latest is itself a beta, and warns instead of failing a published release', () => {
+    const publish = code(job(RELEASE, 'publish'))
+    const after = publish.slice(publish.indexOf('npm publish "$tarball"'))
+    const tags = after
+      .split('\n')
+      .filter((line) => /npm dist-tag add/.test(line) && !/::warning::/.test(line))
+    assert.equal(tags.length, 1, 'one tag move, after the publish')
+    assert.match(tags[0] ?? '', /^ {10}if npm dist-tag add "prowlet@\$VERSION" latest; then$/)
+    assert.match(
+      after,
+      /if \[ "\$DIST_TAG" != beta \]; then\n[^\n]*\n {12}exit 0/,
+      'a stable version took latest itself',
+    )
+    assert.match(
+      after,
+      /current="\$\(npm view prowlet dist-tags\.latest 2>\/dev\/null\)" \|\| current=""/,
+    )
+    assert.match(after, /\*-\*\) ;;/, 'only a beta latest is replaced')
+    assert.match(after, /a beta never replaces it"\n {14}exit 0/, 'a stable latest is left alone')
+    const commands = publish.split('\n').filter((line) => !/::warning::/.test(line))
+    for (const line of commands) {
+      assert.doesNotMatch(
+        line,
+        /npm dist-tag (rm|add (?!"prowlet@\$VERSION" latest))/,
+        `no other tag change: ${line}`,
+      )
+    }
   })
 
   it('has verify check the tag, the gate with the needles required, the notes, and hand over one artifact', () => {
@@ -361,12 +395,12 @@ describe('release.yml', () => {
     assert.doesNotMatch(code(release), /actions\/checkout/)
     assert.match(release, /gh release create "\$GITHUB_REF_NAME"/)
     assert.match(release, /--verify-tag/)
-    assert.match(
-      release,
-      /flags=\(--draft\)/,
-      'a draft: the package is live only after npm approval',
+    assert.match(release, /^ {10}flags=\(\)$/m)
+    assert.doesNotMatch(
+      code(release),
+      /--draft/,
+      'the package is live when publish ends, so the release is public too',
     )
-    assert.doesNotMatch(code(release), /--draft=false/)
     assert.match(release, /--prerelease/)
     assert.match(release, /--notes-file "\$RUNNER_TEMP\/release\/NOTES\.md"/)
   })
@@ -444,15 +478,22 @@ describe('every workflow', () => {
     }
   })
 
-  it('never runs a bare publish: only a staged publish, or an explicit --dry-run', () => {
+  it('publishes only from the publish job of release.yml; anywhere else only with --dry-run', () => {
+    const publishJob = code(job(RELEASE, 'publish'))
     for (const name of files) {
       const lines = code(read(name)).split('\n')
       lines.forEach((line, at) => {
-        if (!/\b(npm|pnpm|yarn) publish\b/.test(line)) return
+        if (!/\b(npm|pnpm|yarn) (stage )?publish\b/.test(line)) return
+        if (
+          name === 'release.yml' &&
+          publishJob.includes(line) &&
+          /^ {10}npm publish "\$tarball" /.test(line)
+        )
+          return
         assert.match(line, /--dry-run/, `${name}:${at + 1} publishes without --dry-run`)
       })
     }
-    assert.match(code(RELEASE), /\bnpm stage publish\b/, 'control: the release stages')
+    assert.match(publishJob, /\bnpm publish "\$tarball"/, 'control: the release publishes')
   })
 
   it('never uses a self-hosted runner or the runner toggle', () => {

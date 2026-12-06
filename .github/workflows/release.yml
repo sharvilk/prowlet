@@ -1,8 +1,8 @@
 name: Release
 
-# Stages the prowlet package on npm, with provenance, when a version tag is pushed. Tokenless: npm trusts this
-# workflow's own identity (trusted publishing, allowed to stage only), so no npm token is stored anywhere. A staged
-# version is not live: the owner approves it on npm, after comparing its hash with the one this run printed.
+# Publishes the prowlet package to npm, with provenance, when a version tag is pushed and the owner approves the
+# `release` deployment. Tokenless: npm trusts this workflow's own identity (trusted publishing), so no npm token is
+# stored anywhere. Approving the deployment is the release: the version is live when the publish job ends.
 #
 #   tag vX.Y.Z-or-vX.Y.Z-beta.N
 #     |
@@ -10,8 +10,8 @@ name: Release
 #   release-gate     verify                      publish                          github-release
 #   contents: read   contents: read              environment: release             contents: write
 #   checks the       no id-token, no environment id-token: write, contents: read  needs publish
-#   release          runs the repo's code        no checkout, no install          DRAFT release, notes from
-#   environment        |                         npm stage publish                  the artifact
+#   release          runs the repo's code        no checkout, no install          release, notes from the
+#   environment        |                         npm publish                        artifact
 #     |                +--- artifact: tarball, SHA256SUMS, notes (7 days)
 #     |                         |
 #     +------------+------------+--> publish needs both
@@ -141,7 +141,7 @@ jobs:
           overwrite: true
 
   publish:
-    name: stage (tokenless, provenance)
+    name: publish (tokenless, provenance)
     needs: [verify, release-gate]
     runs-on: ubuntu-latest # provenance needs the identity of a GitHub-hosted runner
     timeout-minutes: 360 # the job waits on the environment's required reviewer first; too short kills a release half-done
@@ -234,11 +234,9 @@ jobs:
           fi
 
       # No NODE_AUTH_TOKEN: npm authenticates from this workflow's identity. A token here would be a long-lived
-      # secret that trusted publishing exists to avoid.
-      # `npm stage publish` uploads the tarball to npm's staging area with its provenance; nothing is live until the
-      # owner approves it (`npm stage approve`, or the Staged Packages tab). The hash is printed so the owner can
-      # compare it with the downloaded staged tarball.
-      - name: Stage the tarball
+      # secret that trusted publishing exists to avoid. The hash is printed so the log shows which bytes went out;
+      # the step above has already refused anything but the tarball verify scanned.
+      - name: Publish the tarball
         env:
           NPM_CONFIG_PROVENANCE: true
           VERSION: ${{ steps.manifest.outputs.version }}
@@ -249,13 +247,43 @@ jobs:
           esac
           tarball="$(ls "$RUNNER_TEMP"/release/prowlet-*.tgz)"
           echo "tarball sha256: $(sha256sum "$tarball" | cut -d ' ' -f 1)"
-          npm stage publish "$tarball" --provenance --access public --tag "$DIST_TAG"
+          npm publish "$tarball" --provenance --access public --tag "$DIST_TAG"
+
+      # While there is no stable version, `latest` follows the newest beta, so a plain `npm i -g prowlet` installs
+      # it. Once `latest` is a version without a suffix, a beta never takes it. Moving a tag needs "npm dist-tag"
+      # allowed on the trusted publisher; without it the version is still published, on `beta`, and the step warns
+      # with the fix instead of failing a release that already happened.
+      - name: Point latest at this beta while latest is still a beta
+        env:
+          VERSION: ${{ steps.manifest.outputs.version }}
+          DIST_TAG: ${{ steps.manifest.outputs.dist_tag }}
+        run: |
+          if [ "$DIST_TAG" != beta ]; then
+            echo "a version without a suffix took latest when it was published"
+            exit 0
+          fi
+          current="$(npm view prowlet dist-tags.latest 2>/dev/null)" || current=""
+          case "$current" in
+            '')
+              echo "::warning::could not read the latest tag, so it was left alone. To move it: npm dist-tag add prowlet@$VERSION latest"
+              exit 0
+              ;;
+            *-*) ;;
+            *)
+              echo "latest is $current, a stable version; a beta never replaces it"
+              exit 0
+              ;;
+          esac
+          if npm dist-tag add "prowlet@$VERSION" latest; then
+            npm dist-tag ls prowlet
+          else
+            echo "::warning::prowlet@$VERSION is published on beta, but latest still points at $current. Allow npm dist-tag on the trusted publisher, or run: npm dist-tag add prowlet@$VERSION latest"
+          fi
 
   # A separate job on purpose: creating a release needs `contents: write`, and the job that can publish never gets it.
-  # `needs: publish` means a release object only appears for a version that really staged. It is a draft because the
-  # package is not live until the owner approves the staged version on npm; the owner publishes the draft then.
+  # `needs: publish` means a release object only ever appears for a version that really published.
   github-release:
-    name: draft github release (notes from CHANGELOG)
+    name: github release (notes from CHANGELOG)
     needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -266,12 +294,12 @@ jobs:
         with:
           name: release
           path: ${{ runner.temp }}/release
-      - name: Create the draft release
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          flags=(--draft)
+          flags=()
           case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           gh release create "$GITHUB_REF_NAME" \
             --verify-tag \
