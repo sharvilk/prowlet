@@ -465,6 +465,7 @@ export async function claimAndReview(
       at: now,
       job: `${target.repo}#${target.number}`,
       kind: failure.kind,
+      detail: failure.detail,
       tail: failure.tail,
     }
     // A recognised usage limit keeps its raw text in its own entry, so it never overwrites an unrecognised failure.

@@ -393,6 +393,18 @@ describe('parseFindings and parseVerdicts', () => {
     }
   })
 
+  it('reads findings after prose, and from the last fenced block at the end', () => {
+    const body = JSON.stringify({ findings: [rawFinding('f1')] })
+    for (const text of [
+      `Here: ${body}`,
+      `No blocking problems.\n\nMore prose.\n\n\`\`\`json\n${body}\n\`\`\``,
+    ]) {
+      const r = parseFindings(text, diff, source)
+      assert.ok(r.ok, text)
+      if (r.ok) assert.deepEqual(r.value.findings, [finding('f1')])
+    }
+  })
+
   it('reads an empty list as no findings', () => {
     const r = parseFindings('{"findings":[]}', diff, source)
     assert.ok(r.ok && r.value.findings.length === 0)
@@ -404,7 +416,6 @@ describe('parseFindings and parseVerdicts', () => {
     '[]',
     '{"findings":[{"title":"x"}]}',
     '{"findings":[3]}',
-    'Here: {"findings":[]}',
   ]) {
     it(`rejects findings text ${JSON.stringify(text)}`, () => {
       const r = parseFindings(text, diff, source)
