@@ -32,6 +32,7 @@ import type { EngineFailure } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
 import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
+import { answerTail } from './limitSignals.js'
 import { parseFindings, parseVerdicts } from './passOutput.js'
 import { makePanelResult } from './panelResult.js'
 import type {
@@ -137,6 +138,11 @@ export type PanelReviewResult = (
 const LENSES: readonly LensName[] = ['correctness', 'intent', 'scrutiny']
 
 type Work = { finding: PanelFinding }
+
+/** An unusable answer keeps its last characters in the failure's tail, so `prowlet log --failure` can show what was written. */
+function withAnswerTail(failure: EngineFailure, answer: string): EngineFailure {
+  return { ...failure, tail: answerTail(answer) }
+}
 
 function highest(a: Severity, b: Severity): Severity {
   return SEVERITIES.indexOf(a) >= SEVERITIES.indexOf(b) ? a : b
@@ -482,7 +488,9 @@ async function runPasses(
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
     const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens })
-    if (!answer.ok) return { ok: false, stage: lens, failure: answer.failure }
+    if (!answer.ok) {
+      return { ok: false, stage: lens, failure: withAnswerTail(answer.failure, ran.value.text) }
+    }
     signals = addSignals(signals, answer.value.signals)
     lensCalls.push(...ran.value.toolCalls)
     found.push({ lens, findings: answer.value.findings })
@@ -513,7 +521,9 @@ async function runPasses(
       ran.value.text,
       work.map((item) => item.finding.id),
     )
-    if (!answer.ok) return { ok: false, stage: 'cross', failure: answer.failure }
+    if (!answer.ok) {
+      return { ok: false, stage: 'cross', failure: withAnswerTail(answer.failure, ran.value.text) }
+    }
     signals = addSignals(signals, answer.value.signals)
     for (const item of work) {
       const assessment = answer.value.byId.get(item.finding.id)
@@ -534,7 +544,13 @@ async function runPasses(
     ])
     if (!ran.ok) return { ok: false, stage: 'verifier', failure: ran.failure }
     const answer = parseVerdicts(ran.value.text, findings)
-    if (!answer.ok) return { ok: false, stage: 'verifier', failure: answer.failure }
+    if (!answer.ok) {
+      return {
+        ok: false,
+        stage: 'verifier',
+        failure: withAnswerTail(answer.failure, ran.value.text),
+      }
+    }
     signals = addSignals(signals, answer.value.signals)
     const opened = filesRead(ran.value.toolCalls, root)
     for (const [index, item] of toVerify.entries()) {

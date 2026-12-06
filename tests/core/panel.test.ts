@@ -789,6 +789,21 @@ describe('runPanel: a failed pass fails the whole review', () => {
     })
   }
 
+  for (const [stage, replies] of [
+    ['intent', [normal, built('nope intent answer', 0.1, [])]],
+    ['cross', [major, normal, built('nope cross answer', 0.1, [])]],
+    ['verifier', [major, normal, agree, built('nope verifier answer', 0.1, [])]],
+  ] as const) {
+    it(`keeps the unusable ${stage} answer in the failure's tail`, async () => {
+      const { deps } = setup([...replies])
+      const result = await runPanel(deps, request)
+      assert.ok(!result.ok)
+      if (result.ok) return
+      assert.equal(result.stage, stage)
+      assert.equal(result.failure.tail?.stdout, `nope ${stage} answer`)
+    })
+  }
+
   describe('what a failed review had spent', () => {
     const erroredAfterBilling = JSON.stringify({
       type: 'result',

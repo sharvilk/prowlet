@@ -13,15 +13,109 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/** The JSON value in an answer, allowing one Markdown code fence around it. */
-export function readJson(text: string): { ok: true; value: unknown } | { ok: false } {
-  const trimmed = text.trim()
-  const fenced = /^```[a-zA-Z]*\n([\s\S]*)\n```$/.exec(trimmed)
+/** The most `{` or `[` starts tried while looking for the answer, so a long text never costs more than a bounded number of scans. */
+const MAX_JSON_STARTS = 100
+
+type Read = { ok: true; value: unknown } | { ok: false }
+
+function parsed(text: string): Read {
   try {
-    return { ok: true, value: JSON.parse(fenced?.[1] ?? trimmed) as unknown }
+    return { ok: true, value: JSON.parse(text) as unknown }
   } catch {
     return { ok: false }
   }
+}
+
+/** The content of the last closed fenced block (three backticks on a line of their own, with an optional language word). */
+function lastFenceContent(text: string): string | null {
+  let last: string | null = null
+  let open: string[] | null = null
+  for (const line of text.split('\n')) {
+    const trimmed = line.trim()
+    if (open === null) {
+      if (/^```[a-zA-Z]*$/.test(trimmed)) open = []
+    } else if (trimmed === '```') {
+      last = open.join('\n')
+      open = null
+    } else {
+      open.push(line)
+    }
+  }
+  return last
+}
+
+/** The index just after the bracket that closes the one at `start`, or -1 when it never closes. Quotes and escapes inside it are respected, so a brace in a JSON string does not count. */
+function closingIndex(text: string, start: number): number {
+  const closers: string[] = []
+  let inString = false
+  for (let i = start; i < text.length; i += 1) {
+    const char = text.charAt(i)
+    if (inString) {
+      if (char === '\\') i += 1
+      else if (char === '"') inString = false
+    } else if (char === '"') {
+      inString = true
+    } else if (char === '{') {
+      closers.push('}')
+    } else if (char === '[') {
+      closers.push(']')
+    } else if (char === '}' || char === ']') {
+      if (closers.pop() !== char) return -1
+      if (closers.length === 0) return i + 1
+    }
+  }
+  return -1
+}
+
+/** The last balanced top-level JSON object in the text that parses, else the last such array. */
+function lastJsonSpan(text: string): Read {
+  let object: Read = { ok: false }
+  let array: Read = { ok: false }
+  let starts = 0
+  let i = 0
+  while (i < text.length && starts < MAX_JSON_STARTS) {
+    const char = text.charAt(i)
+    if (char === '{' || char === '[') {
+      starts += 1
+      const end = closingIndex(text, i)
+      const span = end === -1 ? ({ ok: false } as const) : parsed(text.slice(i, end))
+      if (span.ok) {
+        if (char === '{') object = span
+        else array = span
+        i = end
+        continue
+      }
+    }
+    i += 1
+  }
+  return object.ok ? object : array
+}
+
+/**
+ * The JSON value in an answer. The whole text is tried first, then the whole text as one Markdown code fence, then
+ * the last fenced block anywhere in it, and last the balanced `{...}` spans (and `[...]` spans, only when no object
+ * is found) of the text: the last one that parses wins, and a brace in prose that does not start valid JSON is
+ * skipped. This lets a model that writes a sentence before or after its answer still be read.
+ *
+ * Taking the last value is no weaker than before: every caller still checks the shape of what it gets, and a model
+ * that is talked into printing a fake object could already have printed only that object, which the callers read
+ * just the same.
+ */
+export function readJson(text: string): Read {
+  const trimmed = text.trim()
+  const whole = parsed(trimmed)
+  if (whole.ok) return whole
+  const fenced = /^```[a-zA-Z]*\n([\s\S]*)\n```$/.exec(trimmed)
+  if (fenced?.[1] !== undefined) {
+    const inside = parsed(fenced[1])
+    if (inside.ok) return inside
+  }
+  const block = lastFenceContent(trimmed)
+  if (block !== null) {
+    const inside = parsed(block.trim())
+    if (inside.ok) return inside
+  }
+  return lastJsonSpan(trimmed)
 }
 
 export function parseFindings(

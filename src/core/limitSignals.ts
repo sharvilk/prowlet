@@ -147,6 +147,20 @@ export function buildTail(
   }
 }
 
+/**
+ * The tail of a run that finished cleanly but whose final answer could not be used: the answer's last characters,
+ * cleaned like any tail, so `prowlet log --failure` can show what the model wrote.
+ */
+export function answerTail(text: string): FailureTail {
+  return {
+    stderr: '',
+    stdout: cleanTail(text, TAIL_CHARS),
+    exit: 'code 0',
+    envelope: null,
+    events: [],
+  }
+}
+
 /** The stored failure, or null when it is not a whole one (an edited database). */
 export function readUnrecognised(value: unknown): UnrecognisedFailure | null {
   if (typeof value !== 'object' || value === null) return null

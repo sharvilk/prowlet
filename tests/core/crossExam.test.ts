@@ -59,6 +59,32 @@ describe('parseCrossExam', () => {
     assert.ok(!bad(answer(item(), item({ id: 'SECRET-WORD' }))).includes('SECRET-WORD'))
   })
 
+  it('reads the answer when the model wrote a sentence before it, or around it', () => {
+    const json = answer(
+      item(),
+      item({ id: 'F2', stance: 'dispute', reason: 'Checked {the caller}.' }),
+    )
+    const texts = [
+      `Checked the config loader behind the findings; here are the verdicts.\n\n${json}`,
+      `I checked both findings against the code. Each is real. ${json}`,
+      `Here is my answer.\n\n\`\`\`json\n${json}\n\`\`\`\n\nTell me if you need more.`,
+    ]
+    for (const text of texts) {
+      const r = parseCrossExam(text, ids)
+      assert.ok(r.ok, text)
+      if (r.ok) assert.deepEqual([...r.value.byId.keys()], ['F1', 'F2'])
+    }
+  })
+
+  it('still rejects a wrong object found in prose, and text with no JSON or cut JSON', () => {
+    assert.match(bad('Note {x}. {"findings":[]}'), /no "assessments" list/)
+    assert.equal(bad('I agree with everything.'), 'the cross-examination answer is not JSON')
+    assert.equal(
+      bad(answer(item(), item({ id: 'F2' })).slice(0, 30)),
+      'the cross-examination answer is not JSON',
+    )
+  })
+
   it('needs a reason for a dispute, but not for an agreement', () => {
     bad(answer(item(), item({ id: 'F2', stance: 'dispute', reason: '' })))
     bad(answer(item(), item({ id: 'F2', stance: 'dispute', reason: '   ' })))

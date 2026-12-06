@@ -10,6 +10,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- Reviews no longer fail with "the cross-examination answer is not JSON" (or "the reviewer answer is not JSON") when
+  Claude writes a sentence before or after its answer, or puts the answer in a code block at the end of its text.
+  PRowlet now finds the JSON in the answer.
+- `prowlet log --failure` now shows what Claude answered when a pass's answer could not be used, instead of "no
+  failure output has been kept".
+
 ## [0.1.0-beta.2] - 2026-12-05
 
 ### Breaking
