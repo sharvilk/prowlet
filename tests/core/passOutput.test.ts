@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { readJson } from '../../src/core/passOutput.js'
+import { parseVerdicts, readJson } from '../../src/core/passOutput.js'
 
 const value = (text: string): unknown => {
   const r = readJson(text)
@@ -116,6 +116,57 @@ describe('readJson', () => {
       const text = `${'{ '.repeat(150)} and then {"findings":[]}`
       assert.deepEqual(value2(text, hasList('findings')), { findings: [] })
     })
+  })
+
+  describe('a scan cut short by more than 100 failed starts', () => {
+    const big = { findings: [{ id: 'F1', evidence: '{ a: 1 } '.repeat(150), suggestion: 'x' }] }
+    const small = '{"findings":[{"id":"F1"}]}'
+    const code = 'if (x) { y } '.repeat(101)
+    const example = 'Empty form is {"findings": []}. '
+    const notJson = { ok: false }
+
+    it('fails closed for an example, then the braces, then a big answer the tail cannot reach', () => {
+      assert.deepEqual(readJson(example + code + JSON.stringify(big), hasList('findings')), notJson)
+    })
+
+    it('fails closed for the same with a small answer followed by 100 trailing prose braces', () => {
+      const text = example + code + small + ' ' + 'z { w } '.repeat(100)
+      assert.deepEqual(readJson(text, hasList('findings')), notJson)
+    })
+
+    it('fails closed for a verdicts example before the braces and a big answer', () => {
+      const real = {
+        verdicts: [{ id: 'F1', verdict: 'confirmed', reason: '{ a: 1 } '.repeat(150) }],
+      }
+      const text = 'Empty form is {"verdicts": []}. ' + code + JSON.stringify(real)
+      const r = parseVerdicts(text, [])
+      assert.ok(!r.ok)
+      if (!r.ok) assert.equal(r.failure.detail, 'the disprove answer is not JSON')
+    })
+
+    it('stays ambiguous when the tail answer differs from the example in the head', () => {
+      assert.deepEqual(readJson(example + code + small, hasList('findings')), {
+        ok: false,
+        ambiguous: true,
+      })
+    })
+
+    it('still passes for 150 stray braces and a small answer, with nothing before the gap', () => {
+      const text = `${'{ '.repeat(150)} and then ${small}`
+      assert.deepEqual(value2(text, hasList('findings')), { findings: [{ id: 'F1' }] })
+    })
+
+    it('still counts a fenced example, which is complete wherever it is, with an answer from the tail', () => {
+      const text = `${fence}json\n{"findings":[]}\n${fence}\n${code}${small}`
+      assert.deepEqual(readJson(text, hasList('findings')), { ok: false, ambiguous: true })
+    })
+  })
+
+  it('fails closed, without throwing, on a value nested too deeply to compare', () => {
+    for (const depth of [3000, 8000, 20000]) {
+      const text = `Here: {"findings":${'['.repeat(depth)}${']'.repeat(depth)}}`
+      assert.deepEqual(readJson(text, hasList('findings')), { ok: false })
+    }
   })
 
   it('counts the same answer with keys in another order once', () => {
