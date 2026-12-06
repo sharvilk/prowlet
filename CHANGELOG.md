@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.3] - 2026-12-06
+
 ### Added
 
 - `prowlet usage` shows what each review attempt used of your Claude: the tokens (input, output, cache read, cache
