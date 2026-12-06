@@ -491,7 +491,7 @@ the envelope's other fields as raw short text (`result` left out), and the `api_
 raw, each cut to 1,000 characters (at most 20). Carriage returns become line breaks, invisible and control characters (zero-width, bidirectional and
 default-ignorable ones, the same set `markup.ts` strips from prose; tab and line feed stay) are dropped, secrets
 are redacted next (`redactSecrets`), and only then is the text cut, so a token at the cut is redacted whole. The stored
-value is cleaned again when `prowlet status` or `prowlet log --failure` reads it, so a hand-edited value prints safely. The turn stores the newest unrecognised one only, in the state key `lastUnrecognisedFailure` (an existing
+value is cleaned again when `prowlet status` or `prowlet log --failure` reads it, so a hand-edited value prints safely. A tail of an unusable answer is marked `kind: 'answer'` and the stored entry keeps the engine's fixed `detail` sentence beside it: `prowlet status` prints that sentence in its `last error` row, and only `prowlet log --failure` prints the answer. The turn stores the newest unrecognised one only, in the state key `lastUnrecognisedFailure` (an existing
 key-value table, so no migration), overwriting the previous; a failure with no tail leaves it alone. The tail of a
 recognised usage limit goes the same way, with the same cleaning, redaction and bounds, into its own key `lastLimitTail`,
 overwritten by each recognised limit and never touching `lastUnrecognisedFailure`. Nothing leaves the
@@ -1832,7 +1832,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS`: the rolling split of the total budget |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: the one code-owned list of risky changed files; a match triggers the scrutiny lens |
-| `passOutput.ts` | `readJson(text)`: the answer's JSON value: the whole text, the whole text in one code fence, the last fenced block, else the last balanced `{...}` span that parses (a string-aware scan, at most 100 starts; an array only when there is no object); `parseFindings`, `parseVerdicts` |
+| `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the latest 100 `{` starts) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value: one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts` |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
 | `prompts.ts` | the reviewer, intent, scrutiny, cross-examination and verifier (`disprovePrompt`) prompts |
 | `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |

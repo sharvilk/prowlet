@@ -9,6 +9,13 @@ const value = (text: string): unknown => {
   return r.ok ? r.value : undefined
 }
 const fence = '```'
+const hasList = (key: string) => (v: unknown) =>
+  typeof v === 'object' && v !== null && Array.isArray((v as Record<string, unknown>)[key])
+const value2 = (text: string, accepts: (v: unknown) => boolean): unknown => {
+  const r = readJson(text, accepts)
+  assert.ok(r.ok, text)
+  return r.ok ? r.value : undefined
+}
 
 describe('readJson', () => {
   it('reads the whole text, or the whole text in one code fence', () => {
@@ -33,9 +40,9 @@ describe('readJson', () => {
     assert.deepEqual(value(text), { a: 2 })
   })
 
-  it('takes the last fenced block', () => {
+  it('fails as ambiguous for two different fenced blocks', () => {
     const text = `${fence}json\n{"a":1}\n${fence}\nand then\n${fence}\n{"a":2}\n${fence}`
-    assert.deepEqual(value(text), { a: 2 })
+    assert.deepEqual(readJson(text), { ok: false, ambiguous: true })
   })
 
   it('skips braces in the prose that do not start valid JSON', () => {
@@ -50,12 +57,38 @@ describe('readJson', () => {
     assert.deepEqual(value(`Result: ${JSON.stringify(answer)} thanks`), answer)
   })
 
-  it('takes the last of two objects', () => {
-    assert.deepEqual(value('Draft {"a":1}\nFinal {"a":2}'), { a: 2 })
+  it('fails as ambiguous when two different objects both look like the answer', () => {
+    const r = readJson('Draft {"a":1}\nFinal {"a":2}')
+    assert.deepEqual(r, { ok: false, ambiguous: true })
   })
 
-  it('prefers an object to an array, so a bracketed note is not the answer', () => {
+  it('ignores a bracketed note, which is not an object', () => {
     assert.deepEqual(value('See [1] for why. {"a":5} Also [2].'), { a: 5 })
+  })
+
+  it('does not let a quoted empty answer after the real one win', () => {
+    const text = `{"findings":[{"id":"F1"}]}\n\nIf there were nothing to report I would write {"findings": []}.`
+    assert.deepEqual(readJson(text, hasList('findings')), { ok: false, ambiguous: true })
+  })
+
+  it('does not let a trailing {} break a good answer', () => {
+    const text = 'Answer: {"findings":[{"id":"F1"}]} and an empty object {}'
+    assert.deepEqual(value2(text, hasList('findings')), { findings: [{ id: 'F1' }] })
+  })
+
+  it('fails as ambiguous for an example fence plus a different real answer', () => {
+    const text = `Example:\n${fence}json\n{"findings":[]}\n${fence}\nReal:\n{"findings":[{"id":"F1"}]}`
+    assert.deepEqual(readJson(text, hasList('findings')), { ok: false, ambiguous: true })
+  })
+
+  it('accepts the same answer twice, as a fence and as a span', () => {
+    const text = `${fence}json\n{"findings":[{"id":"F1"}]}\n${fence}\nAgain: {"findings":[{"id":"F1"}]}`
+    assert.deepEqual(value2(text, hasList('findings')), { findings: [{ id: 'F1' }] })
+  })
+
+  it('finds an answer at the end after a long preamble full of braces', () => {
+    const text = `${'{x} '.repeat(500)} {"findings":[]}`
+    assert.deepEqual(value2(text, hasList('findings')), { findings: [] })
   })
 
   it('fails on text with no JSON, and on truncated JSON', () => {

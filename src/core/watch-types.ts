@@ -238,6 +238,8 @@ export type UnrecognisedFailure = {
   job: string
   /** The engine failure kind it was classified as. */
   kind: string
+  /** The engine's fixed sentence for the failure, kept beside an answer tail so `status` can show it instead of model prose. */
+  detail?: string
   tail: FailureTail
 }
 

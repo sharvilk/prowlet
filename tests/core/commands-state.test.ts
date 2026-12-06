@@ -1426,6 +1426,23 @@ describe('what the owner sees of a usage limit', () => {
     }
   })
 
+  it('status shows the fixed sentence, not the model prose, for an unusable answer; log --failure keeps the prose', async () => {
+    const h = harness()
+    const prose = 'Fix the login handler for "Secret Project X" before merging {oops'
+    store.patchState({
+      lastUnrecognisedFailure: {
+        ...kept,
+        kind: 'bad-findings',
+        detail: 'the reviewer answer is not JSON',
+        tail: { ...kept.tail, stderr: '', stdout: prose, kind: 'answer' },
+      },
+    })
+    const status = (await h.run('status')).out
+    assert.match(status, /last error .*acme\/api#12 {2}the reviewer answer is not JSON\n/)
+    assert.ok(!status.includes('Secret Project'))
+    assert.ok((await h.run('log', '--failure')).out.includes('Secret Project X'))
+  })
+
   it('log --failure prints the unrecognised failure and then the recognised limit, each labelled; status shows only the first', async () => {
     const h = harness()
     store.patchState({

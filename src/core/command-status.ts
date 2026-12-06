@@ -184,7 +184,11 @@ async function report({ config, store, context }: State): Promise<number> {
 
   const failure = readUnrecognised(state.lastUnrecognisedFailure)
   if (failure !== null) {
-    const first = (failure.tail.stderr.trim() || failure.tail.stdout.trim()).split('\n')[0] ?? ''
+    // An unusable answer is model prose, which can echo pull-request text: status shows the engine's own sentence.
+    const first =
+      failure.tail.kind === 'answer'
+        ? (failure.detail ?? 'the answer could not be used')
+        : ((failure.tail.stderr.trim() || failure.tail.stdout.trim()).split('\n')[0] ?? '')
     lines.push(
       row(
         'last error',
