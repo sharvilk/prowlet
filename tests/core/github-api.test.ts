@@ -99,6 +99,18 @@ describe('the requests', () => {
     assert.equal((await listNotificationsSince(short, 'x')).more, false)
   })
 
+  it('treats a next link it cannot follow as the end of the list', async () => {
+    const broken = { link: '<https://api.github.com/x>; rel="next"' }
+    const teams = new FakeGithub().on('/user/teams', json(200, teamsJson([5]), broken))
+    assert.deepEqual(await getTeamIds(teams), [5])
+    assert.equal(teams.calls.length, 1)
+    const notes = new FakeGithub().on('/notifications', json(200, [threadJson()], broken))
+    const result = await listNotificationsSince(notes, 'x')
+    assert.equal(result.more, false)
+    assert.equal(result.threads.length, 1)
+    assert.equal(notes.calls.length, 1)
+  })
+
   it('reads the viewer, the teams and a pull request', async () => {
     const gh = new FakeGithub()
       .on('/user', json(200, viewerJson('riley')))

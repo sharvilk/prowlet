@@ -5,7 +5,7 @@
 
 import { arr, bad, obj } from './github-parse.js'
 import { isRecord, optionalBool, optionalRecord, wholeNumber } from './jsonShape.js'
-import type { Json } from './jsonShape.js'
+import type { JsonObject } from './jsonShape.js'
 
 /** A required check: the context, and the app that must have made it (null: any run or status). */
 export type RequiredCheck = { context: string; appId: number | null }
@@ -78,7 +78,7 @@ export function parseRules(json: unknown): RulesFacts {
 }
 
 /** The `contexts` and `checks` of a classic `required_status_checks` object, as required checks; null when malformed. */
-function requiredFromClassic(checks: Json): RequiredCheck[] | null {
+function requiredFromClassic(checks: JsonObject): RequiredCheck[] | null {
   const out: RequiredCheck[] = []
   const contexts = checks['contexts']
   if (contexts !== undefined) {

@@ -8,7 +8,7 @@
 //   config.toml ─► repositories with approve = true ─► default branch ─► rules + classic protection
 //                                                    └─► on | off | unreadable ─► one result each
 
-import { readResolvedConfig } from './doctor-config.js'
+import { resolveConfigFile } from './doctor-config.js'
 import { getDefaultBranch, softRead } from './github-api.js'
 import { repoKey } from './github-parse.js'
 import { readStaleApprovalRule } from './prStateReader.js'
@@ -16,6 +16,7 @@ import type { StaleApprovalRule } from './prState.js'
 import { result } from './doctor-types.js'
 import type { CheckResult } from './doctor-types.js'
 import type { DoctorPorts } from './doctor-checks.js'
+import type { ConfigFile } from './ports.js'
 
 const ACKNOWLEDGE = 'approval will need your acknowledgement for this repository'
 
@@ -40,13 +41,14 @@ function staleApprovalResult(repo: string, rule: StaleApprovalRule): CheckResult
 
 export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]> {
   const { app } = ports
-  let resolved: Awaited<ReturnType<typeof readResolvedConfig>>
+  let file: ConfigFile
   try {
-    resolved = await readResolvedConfig(app)
+    file = await app.readConfig()
   } catch {
     // an unreadable file is the config check's to report
     return []
   }
+  const resolved = resolveConfigFile(app, file)
   if (resolved === null || !resolved.ok) return []
   const approving = resolved.config.watch.repos.filter((r) => r.settings.approve === true)
   if (approving.length === 0) return []

@@ -741,6 +741,10 @@ describe('the pull itself', () => {
       await assert.rejects(read({ pull: ok(pull) }), GithubError)
     }
   })
+  it('refuses a base ref longer than the cap instead of asking about a cut one', async () => {
+    const pull = ok(pullBody({ base: { ref: 'a'.repeat(256) } }))
+    await assert.rejects(read({ pull }), GithubError)
+  })
   it('refuses a base ref with a control character instead of asking about a cleaned name', async () => {
     const pull = ok(pullBody({ base: { ref: 'ma\u0001in' } }))
     await assert.rejects(read({ pull }), GithubError)

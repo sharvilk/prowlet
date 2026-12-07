@@ -8,10 +8,7 @@ import { fail } from './engineTypes.js'
 import type { FindingVerdict, Result, Verdict } from './engineTypes.js'
 import { NO_SIGNALS, addSignals, scrubText, validateFindings } from './findings.js'
 import type { Finding, FindingSource, TextSignals, ValidatedFindings } from './findings.js'
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+import { isRecord } from './jsonShape.js'
 
 /** The most failed `{` starts tried while looking for the answer, and the number of latest starts tried when that runs out. */
 const MAX_FAILED_STARTS = 100
