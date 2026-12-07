@@ -33,11 +33,12 @@ The module is two halves: the pure decisions in `src/core/` and the two channels
 
 ## Where it sits in the product
 
-`prowlet start` calls the notifier (the wiring is below). The pull request publisher is built and merged (`src/core/publishStep.ts`); it builds its `draft_ready` and
-`needs_you` rows with `publisherNotification` and shares the outcome's transaction; `approved` waits for approval to be
-switched on.
+`prowlet start` calls the notifier (the wiring is below). The pull request publisher is built and merged (`src/core/publishStep.ts`); it builds its `draft_ready`,
+`needs_you` and `posted` rows with `publisherNotification` and shares the outcome's transaction; `approved` waits for
+approval to be switched on. `posted` ("Review posted") is raised when a Comment review was posted on a repository that
+says `publish = "post"`; it is not reminded, because nothing waits on the owner.
 
-A draft being ready, a decision that needs the owner, and "no findings" on a clean pull request all end in a
+A draft being ready, a Comment posted, a decision that needs the owner, and "no findings" on a clean pull request all end in a
 notification (macOS on a laptop, the webhook on a server); a draft or a decision that nobody has touched four hours
 after its notification gets exactly one reminder. This module takes an event in and gives results out; the outbox,
 the sender and the touched check around it are described under "How it is wired".
@@ -79,7 +80,7 @@ table in `src/ports/watch-store.ts`.
 | `needs_you`, condition `breaker` | the circuit breaker first tripping in an episode | right after the state that tripped it is saved, in its own transaction (the state is patched inside the scheduler and the row is written by the turn; one transaction would need both moved into one store call, which this does not do. A crash between the two loses one notification and never sends a false one; a database error writing the row is swallowed and never reaches the failure path) |
 | `needs_you`, condition `usage_limit` | the usage limit coming back five times in a row (the sixth limit), so PRowlet paused itself ("The Claude usage limit keeps coming back; reviews are paused until you run prowlet resume") | right after the state is saved, in its own transaction for the same reason, with the same swallowed error; once per pause (the row's `episode` is unique) |
 | `needs_you`, condition `usage_limit`, episode `usage_limit:admin:...` | the first run of an episode whose output says an administrator switched Claude off for the account ("Claude reviews are switched off for this account") | written the same way; the state key `adminPause` marks the episode and a review that works clears it, so the next one raises again |
-| `draft_ready`, `needs_you`, `approved` | the publisher step (`src/core/publishStep.ts`), which builds the row with `publisherNotification` and hands it to `finish`, so it shares the outcome's transaction (`raisePublisherEvent` writes the same row on its own) | one row, with the review id |
+| `draft_ready`, `needs_you`, `posted`, `approved` | the publisher step (`src/core/publishStep.ts`), which builds the row with `publisherNotification` and hands it to `finish`, so it shares the outcome's transaction (`raisePublisherEvent` writes the same row on its own) | one row, with the review id |
 | `reminder` | the sender, four hours after a `draft_ready` or `needs_you` nobody touched | one row linked to the item, written with the item marked reminded |
 
 A review with findings raises nothing by itself: the draft it leads to is the publisher's event. `--dry` writes each row
@@ -149,6 +150,7 @@ The alerts that watch it: `prowlet status` (the unsent count, the given-up count
 | `draft_ready` | PRowlet: Draft ready | yes |
 | `needs_you` | PRowlet: Needs you | yes |
 | `no_findings` | PRowlet: No findings | no |
+| `posted` | PRowlet: Review posted | no |
 | `approved` | PRowlet: Approved | no |
 | `failed` | PRowlet: Review failed | no |
 | `reminder` | PRowlet: Still waiting | no (the reminder itself) |

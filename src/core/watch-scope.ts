@@ -5,14 +5,19 @@
 
 import type { RepoKey } from './watch-types.js'
 
-/** Per-repository settings. Approval stays off until a repository's own entry turns it on. */
+/** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
+export type PublishMode = 'post' | 'draft'
+
+/** Per-repository settings. Approval stays off until a repository's own entry turns it on; posting too. */
 export type RepoSettings = {
   /** Review requests made to one of the owner's teams count (the owner's own requests always do). */
   teams: boolean
   approve: boolean
+  /** `post` submits a Comment review under the owner's name; `draft` (the default) leaves a private draft. */
+  publish: PublishMode
 }
 
-export const DEFAULT_REPO_SETTINGS: RepoSettings = { teams: true, approve: false }
+export const DEFAULT_REPO_SETTINGS: RepoSettings = { teams: true, approve: false, publish: 'draft' }
 
 export const NO_AI_REVIEW_LABEL = 'no-ai-review'
 
@@ -38,7 +43,7 @@ export const PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?:\*|[A-Za-z0-9._-]
 const KNOWN = {
   top: ['watch', 'repos', 'skip'],
   watch: ['allow', 'safety_net_search_minutes'],
-  repo: ['teams', 'approve'],
+  repo: ['teams', 'approve', 'publish'],
   skip: ['labels', 'authors'],
 }
 
@@ -100,10 +105,16 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
   const rawRepos = raw['repos']
   if (rawRepos !== undefined) {
     if (!isObject(rawRepos)) return fail("'repos' must be a table")
+    const seen = new Set<string>()
     for (const [pattern, value] of Object.entries(rawRepos)) {
       if (!PATTERN.test(pattern)) {
         return fail(`'${pattern}' is not a repository: write owner/name or owner/*`)
       }
+      // Repository names ignore case, so two entries that differ only in case would name one repository twice.
+      if (seen.has(pattern.toLowerCase())) {
+        return fail(`'${pattern}' is listed twice: repository names ignore case`)
+      }
+      seen.add(pattern.toLowerCase())
       if (!isObject(value)) return fail(`'repos.${pattern}' must be a table`)
       const bad = unknownKey(value, KNOWN.repo)
       if (bad !== undefined) return fail(`unknown setting 'repos.${pattern}.${bad}'`)
@@ -113,6 +124,13 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         if (v === undefined) continue
         if (typeof v !== 'boolean') return fail(`'repos.${pattern}.${key}' must be true or false`)
         settings[key] = v
+      }
+      const publish = value['publish']
+      if (publish !== undefined) {
+        if (publish !== 'post' && publish !== 'draft') {
+          return fail(`'repos.${pattern}.publish' must be "post" or "draft"`)
+        }
+        settings.publish = publish
       }
       repos.push({ pattern: pattern.toLowerCase(), settings })
     }

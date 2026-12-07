@@ -207,6 +207,15 @@ export function dryDraftNotification(
   return { ...forJob('draft_ready', job), ...base(now), counts, dry: true }
 }
 
+/** What a dry run records for a review that would have been posted as a Comment: a `posted` row that is never sent and has no review id. */
+export function dryPostedNotification(
+  job: NotifiedJob,
+  counts: FindingCounts,
+  now: number,
+): NewNotification {
+  return { ...forJob('posted', job), ...base(now), counts, dry: true }
+}
+
 /** A job given up while it was being prepared for review, whatever the cause; no review ran. The sentence is fixed and never carries GitHub's text. */
 export function claimFailedNotification(
   job: NotifiedJob,
@@ -269,9 +278,9 @@ export function conditionNotification(
   }
 }
 
-/** What the publisher tells the notifier about a pending review it made, or an approval it posted. */
+/** What the publisher tells the notifier about a pending review it made, a Comment it posted, or an approval it posted. */
 export type PublisherEvent = {
-  kind: 'draft_ready' | 'needs_you' | 'approved'
+  kind: 'draft_ready' | 'needs_you' | 'posted' | 'approved'
   job: NotifiedJob
   /** The review's id on GitHub: 1 to 15 digits; anything else is refused. */
   reviewId: string

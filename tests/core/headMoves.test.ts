@@ -352,6 +352,27 @@ describe('head moves: re-review (rule 6)', () => {
     assert.deepEqual([d.kind, d.reason], ['none', 'draft_waits_for_re_request'])
   })
 
+  it('a posted Comment waits for a re-request, and needs a review id like a draft', () => {
+    const d = one([record({ kind: 'posted', reviewId: 301 })], [facts()])
+    assert.deepEqual([d.kind, d.reason], ['none', 'posted_waits_for_re_request'])
+    assert.equal(shape(run([record({ kind: 'posted', reviewId: null })], [facts()])).length, 1)
+    assert.match(
+      shape(run([record({ kind: 'posted', reviewId: null })], [facts()]))[0] ?? '',
+      /^needs_you:/,
+    )
+  })
+
+  it('a needs-you item and then a posted Comment: the newer posted record decides, so nothing is re-reviewed', () => {
+    const out = run(
+      [
+        record({ kind: 'needs_you', reviewId: null, postedAt: '2026-11-19T10:00:00Z' }),
+        record({ kind: 'posted', reviewId: 301, postedAt: '2026-11-21T10:00:00Z' }),
+      ],
+      [facts()],
+    )
+    assert.ok(!shape(out).some((x) => x.startsWith('re_review')), shape(out).join())
+  })
+
   it('a draft with findings and then a needs-you item re-reviews, once, from the newer record', () => {
     const out = run(
       [

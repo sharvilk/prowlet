@@ -10,5 +10,5 @@
 
 - [ ] `pnpm check` passes locally (lint, format, typecheck, test, build)
 - [ ] Docs updated in the same change (README, `CHANGELOG.md` under `[Unreleased]` for a user-visible change)
-- [ ] No runtime dependency added, and nothing weakens the rule that PRowlet never approves and leaves pending drafts only
+- [ ] No runtime dependency added, and nothing weakens the rules that PRowlet never approves, never requests changes, and posts only where its owner sets `publish = "post"` (private drafts everywhere else)
 - [ ] No secrets, tokens or personal data in the change or in this text

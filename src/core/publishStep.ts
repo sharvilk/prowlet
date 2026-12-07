@@ -1,5 +1,6 @@
 // The step between "the review ended" and "the job is recorded done": decide what the review is
-// worth on GitHub, write it if that is a private draft, and hand back what the store should record.
+// worth on GitHub, write it (a private draft, or a Comment where the repository posts), and hand back
+// what the store should record.
 // `claimAndReview` calls it from one place and is the only caller of `store.finish`; this module
 // never touches the store.
 //
@@ -7,44 +8,63 @@
 //   pull request ─ readPullDetails, readCommitMessages ─► facts, title, description, commits
 //   the panel's diff ─ changedFilesOf, scanPreTrust ─► files, pre-trust scan
 //        │
-//        ▼  decidePublication (approval off: optIn = { approve: false, repositoryId: null })
-//   silent │ draft │ needs-you(draft allowed) │ needs-you(no draft)
+//        ▼  decidePublication (approval off: optIn = { approve: false, repositoryId: null };
+//        │                     publish = the repository's `publish` setting)
+//   silent │ draft │ comment │ needs-you(draft allowed) │ needs-you(no draft)
 //        │
 //        ├─ dry ──► decide and record only: a dry notification row, a history sentence; no writer is built
 //        └─ live ─► draft / needs-you with draft: publish() ─► one createPendingReview
+//                   comment: what the owner already has for this head (a Comment, a pending review) ─► nothing is
+//                            posted beside it; else publish() ─► the last look (pull request, pause, setting, skip
+//                            lists, still requested) ─► one createCommentReview, or a draft when the look says no
 //                   everything else: no write, a notice (or nothing)
 //
 // The result is what `finish` records in one transaction: the notification row, the outcome row
-// and a few fixed words. Nothing here ever calls submit, dismiss or delete on the writer, and every
-// sentence is PRowlet's own: nothing from the model, the pull request or GitHub reaches one.
+// and a few fixed words. Nothing here asks the writer for an approval, a request for changes, a dismissal or a
+// deletion, and every sentence is PRowlet's own: nothing from the model, the pull request or GitHub reaches one.
 
 import { changedFilesOf } from './changedFiles.js'
 import { countFindings } from './notifyEvent.js'
+import type { FindingCounts } from './notifyEvent.js'
 import {
   needsYouNotification,
   noFindingsNotification,
   dryDraftNotification,
+  dryPostedNotification,
   publisherNotification,
 } from './notifications.js'
-import type { NewNotification, NotifiedJob } from './notifications.js'
+import type { NewNotification, NotifiedJob, PublisherEvent } from './notifications.js'
 import { panelVerdict } from './panelVerdict.js'
 import type { PanelResult } from './panelResult.js'
 import { scanPreTrust } from './pretrust.js'
 import type { PreTrustResult } from './pretrust.js'
 import { NEEDS_YOU_SUMMARIES, decidePublication } from './publication-policy.js'
 import type { Decision, PullFacts as PolicyFacts } from './publication-types.js'
-import { publish } from './publisher.js'
-import type { PublishFindings, PublishOutcome } from './publisher.js'
+import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
+import type { PrState, StateNote } from './prState.js'
+import { NOT_POSTED_SUMMARIES, SENTENCES, publish } from './publisher.js'
+import type { LivePull, NotPostedWhy, PublishFindings, PublishOutcome } from './publisher.js'
 import {
-  findPendingReview,
+  RETRY_AFTER_MS,
+  findViewerReviews,
   readCommitMessages,
   readLivePull,
   readPullDetails,
 } from './publishFacts.js'
-import type { Sleep } from './publishFacts.js'
-import type { DraftWriter } from './review-writer-types.js'
+import type { PendingFound, RequestedTeam, Sleep } from './publishFacts.js'
+import { stillRequested } from './gate.js'
+import { AMBIGUOUS } from './review-writer-types.js'
+import type { CommentWriter } from './review-writer-types.js'
 import type { GithubHttp, NewOutcome } from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
+import type { PublishMode } from './watch-scope.js'
+
+/** What the configuration says, as of right now, about posting on the repository being reviewed. */
+export type PostSettings = {
+  publish: PublishMode
+  skipLabels: readonly string[]
+  skipAuthors: readonly string[]
+}
 
 export type PublishStepInput = {
   job: ReviewJob
@@ -61,8 +81,16 @@ export type PublishStepInput = {
   now: number
   /** Read-only: every read the step makes goes through it. */
   http: GithubHttp
-  /** Builds the review writer. Called only when a draft is about to be written, never in a dry run. */
-  writer: () => DraftWriter
+  /** The repository's `publish` setting as of this turn. */
+  publish: PublishMode
+  /** Reads the pull request's state at its current head (`readPrState`); it may throw, which the body says in one line. */
+  readState: (repo: string, number: number) => Promise<PrState>
+  /** Whether PRowlet is paused right now; asked again right before a Comment is posted. */
+  pausedNow: () => boolean
+  /** The configuration file read afresh for this repository; null when it cannot be read. Asked right before a Comment is posted. */
+  readPostSettings: () => Promise<PostSettings | null>
+  /** Builds the review writer. Called only when a review is about to be written, never in a dry run. */
+  writer: () => CommentWriter
   /** Waits before the one retry of a transient read; tests pass one that does not wait. */
   sleep: Sleep
 }
@@ -82,10 +110,8 @@ export type PublishStepResult = {
 /** A review the policy cannot place goes to the owner in these words. */
 const UNEXPECTED_SUMMARY =
   'PRowlet could not decide what to post for this review, so it needs your own review.'
-const WRITE_FAILED_SUMMARY = 'The draft could not be written, so it needs your own review.'
-const TOO_LONG_SUMMARY = 'The review is too long to post as a draft, so it needs your own review.'
-/** Write failures after which GitHub may still have created the review. */
-const AMBIGUOUS: ReadonlySet<string> = new Set(['network', 'server', 'bad_response', 'internal'])
+const WRITE_FAILED_SUMMARY = 'The review could not be written, so it needs your own review.'
+const TOO_LONG_SUMMARY = 'The review is too long to post, so it needs your own review.'
 const ACCESS_SUMMARY =
   'GitHub refused PRowlet access to the pull request (a login or permission problem), so it needs your own review.'
 const EARLIER_DRAFT_SUMMARY =
@@ -100,7 +126,12 @@ const NOT_OURS_SUMMARY =
   'A pending review that PRowlet did not make is already on the pull request, so it needs your own review.'
 const BAD_INPUT_SUMMARY =
   'PRowlet could not post the draft (the publisher refused its input), so it needs your own review.'
-
+/** Said when a pending review of this very head is there (from before, or left by a lost answer), so the Comment was not posted. */
+const ADOPTED_DRAFT_SUMMARY =
+  'A private draft of this review is pending, so the Comment was not posted; the draft is yours to send.'
+/** Said when a Comment was sent, GitHub's answer was lost twice over and the review was not found. */
+export const MAYBE_POSTED_SUMMARY =
+  'The Comment may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.'
 const needsYou = (
   reason: 'malformed_facts' | 'malformed_verdict',
   summary: string = NEEDS_YOU_SUMMARIES[reason],
@@ -114,25 +145,39 @@ const needsYou = (
 type Plan = {
   decision: Decision
   findings: PublishFindings
-  /** The lenses that ran and the files the review did not open: the draft's footer says both. */
+  /** The lenses that ran and the files the review did not open: the footer says both. */
   lensesRan: readonly string[]
   notOpened: readonly string[]
+  /** Deleted files and exempt binary files, named as such in the footer. */
+  deleted: readonly string[]
+  binary: readonly string[]
+  /** Set when the request reached the owner only through a team. */
+  team: { slug: string | null } | undefined
   /** The base repository's id, null when the pull request could not be read. */
   repositoryId: string | null
   viewer: string | null
 }
 
-const total = (f: PublishFindings): number => f.blocking.length + f.dropped.length + f.nits.length
+const total = (f: PublishFindings): number =>
+  f.blocking.length + f.questions.length + f.dropped.length + f.nits.length
 
-const countsOf = (f: PublishFindings) => countFindings([...f.blocking, ...f.dropped, ...f.nits])
+/** Findings by severity, and the disputed ones as questions; a posted Comment never lists what the verifier dropped, so they are not counted for one. */
+function countsOf(f: PublishFindings, postedComment: boolean): FindingCounts {
+  const shown = postedComment ? [] : f.dropped
+  return {
+    ...countFindings([...f.blocking, ...shown, ...f.nits]),
+    ...(f.questions.length > 0 ? { question: f.questions.length } : {}),
+  }
+}
 
-/** Whether a decision would leave a draft: a draft decision, or a needs-you that allows one, with something to say. */
-function wouldDraft(decision: Decision, findings: PublishFindings): boolean {
+/** Whether a decision would write a review: a Comment always, a draft decision, or a needs-you that allows one, with something to say. */
+function wouldWrite(decision: Decision, findings: PublishFindings): boolean {
+  if (decision.kind === 'comment') return true
   if (total(findings) === 0) return false
   return decision.kind === 'draft' || (decision.kind === 'needs-you' && decision.draftAllowed)
 }
 
-const NO_FINDINGS: PublishFindings = { blocking: [], dropped: [], nits: [] }
+const NO_FINDINGS: PublishFindings = { blocking: [], questions: [], dropped: [], nits: [] }
 
 async function plan(input: PublishStepInput): Promise<Plan> {
   const { job, panel, state, http } = input
@@ -144,6 +189,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       findings: NO_FINDINGS,
       lensesRan: [],
       notOpened: [],
+      deleted: [],
+      binary: [],
+      team: undefined,
       repositoryId: null,
       viewer: null,
     }
@@ -157,7 +205,10 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       ),
       findings: verdict.findings,
       lensesRan: verdict.verdict.lensesRan,
-      notOpened: verdict.verdict.notOpened,
+      notOpened: verdict.notRead,
+      deleted: verdict.deleted,
+      binary: verdict.binary,
+      team: undefined,
       repositoryId: null,
       viewer: null,
     }
@@ -210,6 +261,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     paused: state.paused,
     files: changedFilesOf(input.diff),
     preTrust,
+    publish: input.publish,
   })
   // When only the commit list was unreadable, the hidden-characters sentence would misstate why.
   const decision: Decision =
@@ -224,10 +276,23 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     decision,
     findings: verdict.findings,
     lensesRan: verdict.verdict.lensesRan,
-    notOpened: verdict.verdict.notOpened,
+    notOpened: verdict.notRead,
+    deleted: verdict.deleted,
+    binary: verdict.binary,
+    team:
+      job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
     repositoryId: details.approval.baseRepositoryId,
     viewer: state.login,
   }
+}
+
+/** The slug of the first requested team the owner is on; null when none matches or it has no plain name. */
+function teamSlugOf(
+  requested: readonly RequestedTeam[],
+  mine: readonly number[] | null,
+): string | null {
+  const team = requested.find((t) => mine !== null && mine.includes(t.id))
+  return team?.slug ?? null
 }
 
 function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
@@ -245,13 +310,19 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
         : { ...done, note: `would stay silent (${decision.reason})` }
     case 'approve':
       return { ...done, note: 'approving is switched off, so nothing would be posted' }
+    case 'comment':
+      return {
+        ...done,
+        notification: dryPostedNotification(notified, countsOf(findings, true), now),
+        note: `would post a Comment review (${decision.reason})`,
+      }
     case 'draft':
     case 'needs-you': {
-      const drafts = wouldDraft(decision, findings)
+      const drafts = wouldWrite(decision, findings)
       if (decision.kind === 'draft') {
         return {
           ...done,
-          notification: dryDraftNotification(notified, countsOf(findings), now),
+          notification: dryDraftNotification(notified, countsOf(findings, false), now),
           note: `would leave a private draft (${decision.reason})`,
         }
       }
@@ -266,6 +337,18 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
   }
 }
 
+/** The outcome row for the review, when the repository id is known (without it the row would be refused). */
+function outcomeFor(
+  input: PublishStepInput,
+  p: Plan,
+  kind: NewOutcome['kind'],
+  reviewId: number | null,
+): { outcome?: NewOutcome } {
+  return p.repositoryId === null
+    ? {}
+    : { outcome: { kind, reviewId, postedHead: input.job.headSha, repositoryId: p.repositoryId } }
+}
+
 /** A needs-you notice with no review to point at, and its outcome row when the repository id is known. */
 function notice(
   input: PublishStepInput,
@@ -277,16 +360,7 @@ function notice(
 ): PublishStepResult {
   return {
     notification: needsYouNotification(input.notified, summary, input.now, false),
-    ...(p.repositoryId === null || !recordOutcome
-      ? {}
-      : {
-          outcome: {
-            kind: 'needs_you' as const,
-            reviewId: null,
-            postedHead: input.job.headSha,
-            repositoryId: p.repositoryId,
-          },
-        }),
+    ...(recordOutcome ? outcomeFor(input, p, 'needs_you', null) : {}),
     note,
     events,
     reviewId: null,
@@ -296,42 +370,46 @@ function notice(
 /** Nothing was written and nothing needs saying beyond the sentence. */
 const quiet = (note: string): PublishStepResult => ({ note, events: [], reviewId: null })
 
+/** The notification for a review that exists on GitHub; a review id that is not plain digits gives the unexpected notice instead. */
+function reviewNotification(
+  input: PublishStepInput,
+  reviewId: number,
+  event: Pick<PublisherEvent, 'kind' | 'counts' | 'summary'>,
+): NewNotification {
+  const id = String(reviewId)
+  return /^[0-9]{1,15}$/.test(id)
+    ? publisherNotification({ ...event, job: input.notified, reviewId: id, dry: false }, input.now)
+    : needsYouNotification(input.notified, UNEXPECTED_SUMMARY, input.now, false)
+}
+
 /** A pending review exists for this job: record it, and tell the owner in the decision's own terms. */
 function recorded(
   input: PublishStepInput,
   p: Plan,
   reviewId: number,
   note: string,
+  why?: NotPostedWhy,
 ): PublishStepResult {
   const { decision } = p
-  const draftOnly = decision.kind === 'draft'
-  const id = String(reviewId)
-  const counts = countsOf(p.findings)
-  const notification = /^[0-9]{1,15}$/.test(id)
-    ? publisherNotification(
-        {
-          kind: draftOnly ? 'draft_ready' : 'needs_you',
-          job: input.notified,
-          reviewId: id,
-          counts,
-          ...(decision.kind === 'needs-you' ? { summary: decision.summary } : {}),
-          dry: false,
-        },
-        input.now,
-      )
-    : needsYouNotification(input.notified, UNEXPECTED_SUMMARY, input.now, false)
+  const counts = countsOf(p.findings, false)
+  // A Comment that ends as a draft was not posted, and the owner is told why: the last look refused it
+  // (`why`), or a draft of the same head was already pending.
+  const summary =
+    decision.kind === 'needs-you'
+      ? decision.summary
+      : decision.kind === 'comment'
+        ? why === undefined
+          ? ADOPTED_DRAFT_SUMMARY
+          : NOT_POSTED_SUMMARIES[why]
+        : undefined
+  const heldForOwner = summary !== undefined
   return {
-    notification,
-    ...(p.repositoryId === null
-      ? {}
-      : {
-          outcome: {
-            kind: draftOnly ? ('draft' as const) : ('needs_you' as const),
-            reviewId,
-            postedHead: input.job.headSha,
-            repositoryId: p.repositoryId,
-          },
-        }),
+    notification: reviewNotification(input, reviewId, {
+      kind: heldForOwner ? 'needs_you' : 'draft_ready',
+      counts,
+      ...(summary === undefined ? {} : { summary }),
+    }),
+    ...outcomeFor(input, p, heldForOwner ? 'needs_you' : 'draft', reviewId),
     note: `${note} as review ${reviewId}`,
     events: [],
     reviewId,
@@ -339,6 +417,128 @@ function recorded(
 }
 
 const reasonOf = (decision: Decision): string => decision.reason
+
+/** The pull request's state as notes for the body; a failed read, or a head other than the reviewed one, is one fixed note. */
+async function stateNotesOf(input: PublishStepInput, repo: string): Promise<StateNote[]> {
+  try {
+    const state = await input.readState(repo, input.job.number)
+    if (state.headSha === input.job.headSha) return stateNotes(state)
+  } catch {
+    // an unreadable state never blocks a review: the body says so
+  }
+  return [STATE_UNREAD_NOTE]
+}
+
+const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+
+/**
+ * The last look before a Comment is posted: PRowlet is not paused (an unreadable switch is not an answer),
+ * the configuration (read again) still says `post` for the repository, neither the pull request's labels
+ * nor its author are now skipped, and the owner is still a requested reviewer.
+ */
+async function beforeSubmit(input: PublishStepInput, live: LivePull): Promise<NotPostedWhy | null> {
+  let paused: boolean
+  try {
+    paused = input.pausedNow()
+  } catch {
+    return 'unreadable'
+  }
+  if (paused) return 'paused'
+  const settings = await input.readPostSettings()
+  if (settings === null || input.state.login === null) return 'unreadable'
+  if (settings.publish !== 'post') return 'setting_changed'
+  const skippedLabel = live.labels.some((l) => settings.skipLabels.some((s) => sameName(s, l)))
+  const skippedAuthor = settings.skipAuthors.some((a) => sameName(a, live.author.login))
+  if (skippedLabel || skippedAuthor) return 'skipped'
+  const owner = { login: input.state.login, teamIds: input.state.teamIds }
+  return stillRequested(live, owner) ? null : 'not_requested'
+}
+
+/** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
+function posted(
+  input: PublishStepInput,
+  p: Plan,
+  reviewId: number,
+  note = 'posted a Comment review',
+): PublishStepResult {
+  return {
+    notification: reviewNotification(input, reviewId, {
+      kind: 'posted',
+      counts: countsOf(p.findings, true),
+    }),
+    ...outcomeFor(input, p, 'posted', reviewId),
+    note: `${note} as review ${reviewId}`,
+    events: [],
+    reviewId,
+  }
+}
+
+/** A Comment was decided but the review was left a pending draft: say why, and that it is the owner's to send. */
+function keptAsDraft(
+  input: PublishStepInput,
+  p: Plan,
+  reviewId: number,
+  why: NotPostedWhy,
+): PublishStepResult {
+  return {
+    notification: reviewNotification(input, reviewId, {
+      kind: 'needs_you',
+      counts: countsOf(p.findings, false),
+      summary: NOT_POSTED_SUMMARIES[why],
+    }),
+    ...outcomeFor(input, p, 'needs_you', reviewId),
+    note: `the Comment was not posted (${why}); left a private draft as review ${reviewId}`,
+    events: [],
+    reviewId,
+  }
+}
+
+/**
+ * What to do about the owner's pending review of the pull request: record the review that is this head's
+ * own (`why` says a Comment was turned into it), say so when it is an earlier head's draft or the owner's
+ * own review in progress, or say the list could not be read. Null when there is none to hold the write back.
+ */
+function heldPending(
+  input: PublishStepInput,
+  p: Plan,
+  found: PendingFound,
+  trace: { reviewId: number | null },
+  why?: NotPostedWhy,
+): PublishStepResult | null {
+  switch (found.kind) {
+    case 'own':
+      trace.reviewId = found.id
+      return recorded(
+        input,
+        p,
+        found.id,
+        'found its own pending review on the pull request and recorded it',
+        why,
+      )
+    case 'earlier':
+      // No outcome row: the earlier draft stays the newest record, so the head-move pass waits for the
+      // owner instead of re-reviewing at every push.
+      return notice(
+        input,
+        p,
+        EARLIER_DRAFT_SUMMARY,
+        'an earlier PRowlet draft is still pending on the pull request: nothing written',
+        [],
+        false,
+      )
+    case 'foreign':
+      return notice(input, p, NOT_OURS_SUMMARY, SENTENCES.pending_review_exists)
+    case 'unreadable':
+      return notice(
+        input,
+        p,
+        CHECK_FAILED_SUMMARY,
+        'the pending reviews could not be read: nothing written',
+      )
+    case 'none':
+      return null
+  }
+}
 
 async function liveEffect(
   input: PublishStepInput,
@@ -360,84 +560,97 @@ async function liveEffect(
         : quiet(`stayed silent (${decision.reason})`)
     case 'approve':
       return quiet('approving is switched off: nothing was written')
+    case 'comment':
     case 'draft':
     case 'needs-you':
       break
   }
-  if (!wouldDraft(decision, findings) || p.viewer === null) {
+  if (!wouldWrite(decision, findings) || p.viewer === null) {
     if (decision.kind === 'needs-you') {
       return notice(input, p, decision.summary, `needs you, no draft (${decision.reason})`)
     }
     return quiet(`nothing was written (${reasonOf(decision)})`)
   }
 
-  const result: PublishOutcome = await publish({
-    decision,
+  const shared = {
     reviewedHead: job.headSha,
     job: { repo, number: job.number, head: job.headSha },
     findings,
     lensesRan: p.lensesRan,
     notOpened: p.notOpened,
+    deleted: p.deleted,
+    binary: p.binary,
+    ...(p.team === undefined ? {} : { team: p.team }),
+    stateNotes: await stateNotesOf(input, repo),
     ownerLogin: p.viewer,
     viewerLogin: p.viewer,
-    readPull: (r, n) => readLivePull(http, r, n, input.sleep),
-    writer: input.writer(),
-  })
+    readPull: (r: string, n: number) => readLivePull(http, r, n, input.sleep),
+  }
+  const viewer = p.viewer
+  // What the owner already has on the pull request for this head: asked before writing and after a lost answer.
+  const owned = () => findViewerReviews(http, repo, job.number, viewer, job.headSha)
+  let result: PublishOutcome
+  if (decision.kind === 'comment') {
+    // Never post beside a review that is already there: a Comment a crash lost the record of, or a
+    // pending review (this head's own, an earlier head's, or the owner's own in progress).
+    const earlier = await owned()
+    if (earlier.postedForHead !== null) {
+      trace.reviewId = earlier.postedForHead
+      return posted(
+        input,
+        p,
+        earlier.postedForHead,
+        'found its Comment already posted and recorded it',
+      )
+    }
+    const held = heldPending(input, p, earlier.pending, trace)
+    if (held !== null) return held
+    result = await publish({
+      ...shared,
+      decision,
+      writer: input.writer(),
+      beforeSubmit: (live) => beforeSubmit(input, live),
+      lookUpPosted: async () => {
+        const first = (await owned()).postedForHead
+        if (first !== null) return first
+        // GitHub can be slow to list a review it just made: look once more before saying it is not there.
+        await input.sleep(RETRY_AFTER_MS)
+        return (await owned()).postedForHead
+      },
+    })
+  } else {
+    result = await publish({ ...shared, decision, writer: input.writer() })
+  }
   switch (result.kind) {
+    case 'posted':
+      trace.reviewId = result.reviewId
+      return posted(input, p, result.reviewId)
+    case 'kept_as_draft':
+      trace.reviewId = result.reviewId
+      return keptAsDraft(input, p, result.reviewId, result.why)
     case 'drafted': {
       trace.reviewId = result.reviewId
       const what =
-        decision.kind === 'draft'
-          ? `left a private draft (${decision.reason})`
-          : `left a private draft and it needs you (${decision.reason})`
+        decision.kind === 'needs-you'
+          ? `left a private draft and it needs you (${decision.reason})`
+          : `left a private draft (${decision.reason})`
       return recorded(input, p, result.reviewId, what)
     }
-    case 'pending_review_exists': {
+    case 'pending_review_exists':
       // A crash can leave PRowlet's own pending review on GitHub with no record of it: take it over.
-      const found = await findPendingReview(http, repo, job.number, p.viewer, job.headSha)
-      if (found.kind === 'own') {
-        trace.reviewId = found.id
-        return recorded(
-          input,
-          p,
-          found.id,
-          'found its own pending review on the pull request and recorded it',
-        )
-      }
-      if (found.kind === 'earlier') {
-        return notice(
-          input,
-          p,
-          EARLIER_DRAFT_SUMMARY,
-          'an earlier PRowlet draft is still pending on the pull request: nothing written',
-          [],
-          // No outcome row: the earlier draft stays the newest record, so the head-move pass waits
-          // for the owner instead of re-reviewing at every push.
-          false,
-        )
-      }
-      if (found.kind === 'unreadable') {
-        return notice(
-          input,
-          p,
-          CHECK_FAILED_SUMMARY,
-          'the pending reviews could not be read: nothing written',
-        )
-      }
-      if (found.kind === 'none') {
-        return notice(
+      return (
+        heldPending(input, p, (await owned()).pending, trace, result.why) ??
+        notice(
           input,
           p,
           NONE_FOUND_SUMMARY,
           'the pending review GitHub reported was not in the list: nothing written',
         )
-      }
-      return notice(input, p, NOT_OURS_SUMMARY, result.sentence)
-    }
+      )
     case 'write_failed': {
       // These may mean GitHub made the review and the answer was lost: look before declaring failure.
       if (AMBIGUOUS.has(result.failure)) {
-        const found = await findPendingReview(http, repo, job.number, p.viewer, job.headSha)
+        const found = (await owned()).pending
         if (found.kind === 'own') {
           trace.reviewId = found.id
           return recorded(
@@ -445,14 +658,23 @@ async function liveEffect(
             p,
             found.id,
             'the write was cut short, but its pending review is on the pull request: recorded it',
+            result.why,
           )
         }
+      }
+      if (result.maybePosted === true) {
+        return notice(
+          input,
+          p,
+          MAYBE_POSTED_SUMMARY,
+          `the Comment may have been posted (${result.failure}): check the pull request`,
+        )
       }
       return notice(
         input,
         p,
         WRITE_FAILED_SUMMARY,
-        `the draft could not be written (${result.failure})`,
+        `the review could not be written (${result.failure})`,
       )
     }
     case 'review_too_long':

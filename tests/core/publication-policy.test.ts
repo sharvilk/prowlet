@@ -32,6 +32,7 @@ const base = (): PolicyInput => ({
     reviewedHead: HEAD,
     blocking: 0,
     dropped: 0,
+    questions: 0,
     nits: 0,
     notOpened: [],
     riskFiles: [],
@@ -54,6 +55,7 @@ const base = (): PolicyInput => ({
   paused: false,
   files: [{ path: 'src/app.ts', oldPath: null, changedLines: ['+const a = 1'] }],
   preTrust: CLEAN_SCAN,
+  publish: 'draft',
 })
 
 const withVerdict = (
@@ -123,6 +125,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     assert.equal(reasonOf(on(withVerdict({ gate: '' }))), 'unknown_gate')
     assert.equal(reasonOf(on(withVerdict({ nits: -1 }))), 'malformed_verdict')
     assert.equal(reasonOf(on(withVerdict({ dropped: Number.NaN }))), 'malformed_verdict')
+    assert.equal(reasonOf(on(withVerdict({ questions: -1 }))), 'malformed_verdict')
     assert.equal(reasonOf(on(withVerdict({ blocking: 1.5 }))), 'malformed_verdict')
     assert.equal(
       reasonOf(on(withVerdict({ reviewedHead: '' }, { currentHead: '' }))),
@@ -130,12 +133,12 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     )
   })
 
-  it('outside contributors, forks, team-only requests, unlistable teams: needs-you', () => {
+  it('outside contributors, forks, unlistable teams: needs-you; a team-only request is treated like a direct one', () => {
     for (const association of ['CONTRIBUTOR', 'NONE', 'FIRST_TIME_CONTRIBUTOR', 'member', null]) {
       assert.equal(reasonOf(on(withFacts({ authorAssociation: association }))), 'untrusted_author')
     }
     assert.equal(reasonOf(on(withFacts({ fork: true }))), 'fork')
-    assert.equal(reasonOf(on(withFacts({ requestedOnlyViaTeam: true }))), 'team_request_only')
+    assert.notEqual(reasonOf(on(withFacts({ requestedOnlyViaTeam: true }))), 'team_request_only')
     assert.equal(reasonOf(on(withFacts({ teamsListable: false }))), 'teams_not_listable')
     for (const association of ['MEMBER', 'OWNER', 'COLLABORATOR']) {
       assert.equal(on(withFacts({ authorAssociation: association })).kind, 'approve')
@@ -203,6 +206,13 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
 
   it('REVISE: draft', () => {
     assert.deepEqual(on(withVerdict({ gate: 'REVISE' })), { kind: 'draft', reason: 'gate_revise' })
+  })
+
+  it('PASS with a question: draft, named like a dropped finding', () => {
+    assert.deepEqual(on(withVerdict({ questions: 1 })), {
+      kind: 'draft',
+      reason: 'dropped_findings',
+    })
   })
 
   it('PASS with dropped findings or nits: draft; dropped is named first', () => {
@@ -715,6 +725,7 @@ describe('property: approve only when every precondition holds', () => {
         reviewedHead: pick([HEAD, HEAD, HEAD, 'z']),
         blocking: pick([0, 0, 0, 1, -1]),
         dropped: pick([0, 0, 0, 2]),
+        questions: pick([0, 0, 0, 1]),
         nits: pick([0, 0, 0, 4]),
         redactions: pick([0, 0, 0, 1]),
         lensesRan: pick([['correctness', 'intent'], ['correctness', 'intent'], ['correctness']]),
@@ -744,6 +755,7 @@ describe('property: approve only when every precondition holds', () => {
         [file('pnpm-lock.yaml', { changedLines: ['-  version: 1', '+  version: 2'] })],
       ]),
       preTrust: pick([CLEAN_SCAN, CLEAN_SCAN, CLEAN_SCAN, { hit: true, signals: [] }]),
+      publish: 'draft',
     }
   }
 
@@ -752,6 +764,7 @@ describe('property: approve only when every precondition holds', () => {
     i.verdict.reasons.length === 0 &&
     i.verdict.blocking === 0 &&
     i.verdict.dropped === 0 &&
+    i.verdict.questions === 0 &&
     Number.isInteger(i.verdict.nits) &&
     i.verdict.nits >= 0 &&
     i.verdict.redactions === 0 &&
@@ -872,7 +885,6 @@ describe('whether a needs-you decision may carry a draft', () => {
       ['unknown_gate', withVerdict({ gate: 'x' })],
       ['untrusted_author', withFacts({ authorAssociation: 'NONE' })],
       ['fork', withFacts({ fork: true })],
-      ['team_request_only', withFacts({ requestedOnlyViaTeam: true })],
       ['teams_not_listable', withFacts({ teamsListable: false })],
       ['repository_mismatch', { ...base(), optIn: { approve: true, repositoryId: '9' } }],
       ['head_moved', { ...base(), currentHead: 'b'.repeat(40) }],
@@ -1864,7 +1876,6 @@ describe('needs-you for who asked or wrote carries a draft only when the review 
   const cases: [string, Partial<PolicyInput['facts']>][] = [
     ['untrusted_author', { authorAssociation: 'NONE' }],
     ['fork', { fork: true }],
-    ['team_request_only', { requestedOnlyViaTeam: true }],
     ['teams_not_listable', { teamsListable: false }],
   ]
   const flag = (i: PolicyInput): boolean | null => {
@@ -1912,7 +1923,6 @@ describe('a who-reason draft needs the review to be sound', () => {
   const who: [string, Partial<PolicyInput['facts']>][] = [
     ['untrusted_author', { authorAssociation: 'NONE' }],
     ['fork', { fork: true }],
-    ['team_request_only', { requestedOnlyViaTeam: true }],
     ['teams_not_listable', { teamsListable: false }],
   ]
   const flagFor = (

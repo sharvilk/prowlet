@@ -159,6 +159,37 @@ describe('the head-move pass: each decision, once', () => {
     assert.equal(rereviewJobs().length, 0)
   })
 
+  it('a posted Comment waits for someone to ask again: nothing is queued, nothing is posted', async () => {
+    const r = rig({ 4: { head: sha(0xee) } })
+    speak(4, 'posted', sha(0xa4))
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.queued, report.notified, report.forgotten], [0, 0, 0])
+    assert.equal(rereviewJobs().length, 0)
+  })
+
+  it('an older needs-you does not drive a re-review once a later head was posted: head A needs-you, head B posted, push C', async () => {
+    const r = rig({ 6: { head: sha(0xcc), users: [] } }, { 6: [] })
+    speak(6, 'needs_you', sha(0xaa), { at: T0 - 90_000 })
+    speak(6, 'posted', sha(0xbb), { at: T0 - 80_000 })
+    for (let i = 0; i < 3; i++) await headMovePass(r.deps)
+    assert.equal(rereviewJobs().length, 0)
+    assert.equal(notificationsOf().length, 0)
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 6).map((o) => [o.kind, o.postedHead]),
+      [
+        ['needs_you', sha(0xaa)],
+        ['posted', sha(0xbb)],
+      ],
+    )
+  })
+
+  it('the same push with only the older needs-you does queue a re-review (the control)', async () => {
+    const r = rig({ 6: { head: sha(0xcc) } })
+    speak(6, 'needs_you', sha(0xaa), { at: T0 - 90_000 })
+    await headMovePass(r.deps)
+    assert.equal(rereviewJobs().length, 1)
+  })
+
   it('a pull request that is a draft now waits, and a head that has not moved does nothing', async () => {
     const r = rig({ 5: { head: sha(0xee), draft: true }, 6: {} })
     speak(5, 'needs_you', sha(0xa5))

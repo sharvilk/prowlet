@@ -19,6 +19,14 @@ export type WriteFailureKind =
   | 'bad_response'
   | 'internal'
 
+/** Write failures after which GitHub may still have made the review, so the caller looks before it says it was not written. */
+export const AMBIGUOUS: ReadonlySet<WriteFailureKind> = new Set<WriteFailureKind>([
+  'network',
+  'server',
+  'bad_response',
+  'internal',
+])
+
 export type WriteFailure = {
   ok: false
   kind: WriteFailureKind
@@ -66,10 +74,18 @@ export type DeletePendingReview = PullRef & { reviewId: number }
 export type ReviewWriter = {
   /** Leaves a pending review: a draft, not submitted. */
   createPendingReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
+  /** Posts a review in one request, submitted as a Comment (the event is fixed): nothing is left pending. */
+  createCommentReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
   submitReview(input: SubmitReview): Promise<WriteResult<{ reviewId: number; state: string }>>
   dismissReview(input: DismissReview): Promise<WriteResult<{ reviewId: number; state: string }>>
   deletePendingReview(input: DeletePendingReview): Promise<WriteResult<Record<never, never>>>
 }
 
-/** The one call the publish step may make: it leaves drafts and nothing else. */
+/** The call that leaves a draft: it leaves drafts and nothing else. */
 export type DraftWriter = Pick<ReviewWriter, 'createPendingReview'>
+
+/**
+ * What the publish step may call: a draft, or one review submitted as a Comment in the same request.
+ * Neither takes an event, so nothing it offers can approve or request changes.
+ */
+export type CommentWriter = Pick<ReviewWriter, 'createPendingReview' | 'createCommentReview'>

@@ -29,7 +29,8 @@ Do not put a real token, a private repository's code or anyone else's data in a 
 ## What is in scope
 
 PRowlet is a command line and a background service that reviews pull requests with the owner's own `claude` and leaves
-a private pending draft review on GitHub. A report is in scope when it concerns:
+a private pending draft review on GitHub, or, only on a repository the owner names with `publish = "post"`, posts a
+Comment review. A report is in scope when it concerns:
 
 - **The command line**, `prowlet` and its files in `~/.prowlet`: a way to make a command read or write outside the
   folders it owns, run a command it should not, or print a secret.
@@ -38,8 +39,8 @@ a private pending draft review on GitHub. A report is in scope when it concerns:
 - **The pre-trust scan**: a pull request title, description, commit message, diff or `REVIEW.md` that steers the
   review, or hides text from it, and gets past the scan that sends such a pull request to its owner without a draft.
 - **The review sandbox**: a way for a review pass to read a credential folder or any path outside its checkout.
-- **The publisher**: any way PRowlet could approve a pull request, post anything but a pending draft, or write to
-  GitHub beyond its four review calls.
+- **The publisher**: any way PRowlet could approve a pull request, request changes, post a review on a repository whose
+  `publish` is not `post` (or while PRowlet is paused), or write to GitHub beyond its review calls.
 - **The published package**: a file in the npm tarball that holds a secret or a private path, or a release that does not
   match its source.
 

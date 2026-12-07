@@ -4,10 +4,12 @@
 //   verdict + pull request facts + opt-in + labels + pause + files + pre-trust scan
 //                                   │
 //                                   ▼
-//                      decidePublication ──► silent | needs-you | draft | approve
+//                      decidePublication ──► silent | needs-you | draft | comment | approve
 //
 // The rules run in order and the first that matches decides. Nothing here can approve while
 // APPROVAL_ENABLED is false. Reasons are fixed codes, never text from the model or the pull request.
+// A repository whose `publish` is "post" gets a `comment` (a submitted Comment review) where the same
+// review would otherwise be a draft or silent; every needs-you reason still holds a private draft.
 
 import { firstNotOrdinary, firstSensitiveKind } from './publication-files.js'
 import type { Decision, NeedsYouReason, PolicyInput, ReviewVerdict } from './publication-types.js'
@@ -43,7 +45,6 @@ export const NEEDS_YOU_SUMMARIES: Record<NeedsYouReason, string> = {
   untrusted_author:
     'The author is not a member, owner or collaborator of the repository, so it needs your own review.',
   fork: 'The pull request comes from a fork, so it needs your own review.',
-  team_request_only: 'You were asked only through a team, so it needs your own review.',
   teams_not_listable:
     'Your teams could not be listed, so a team-only request could not be ruled out and it needs your own review.',
   repository_mismatch:
@@ -82,7 +83,6 @@ export const DRAFT_ALLOWED: Record<NeedsYouReason, boolean> = {
   unknown_viewer: false,
   untrusted_author: false,
   fork: false,
-  team_request_only: false,
   teams_not_listable: false,
   repository_mismatch: false,
   head_moved: false,
@@ -98,14 +98,13 @@ export const DRAFT_ALLOWED: Record<NeedsYouReason, boolean> = {
 }
 
 /**
- * The reasons whose draft is useful only if the review found something: the four about who asked or
+ * The reasons whose draft is useful only if the review found something: the three about who asked or
  * wrote (where the draft also needs the review itself to be sound, see `decideWithSwitch`) and the files
  * outside the ordinary set.
  */
 const DRAFT_WHEN_FINDINGS: ReadonlySet<NeedsYouReason> = new Set([
   'untrusted_author',
   'fork',
-  'team_request_only',
   'teams_not_listable',
   'files_not_ordinary',
 ])
@@ -163,6 +162,7 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !isObject(v) ||
     !count(v.blocking) ||
     !count(v.dropped) ||
+    !count(v.questions) ||
     !count(v.nits) ||
     !count(v.redactions) ||
     !Array.isArray(v.reasons) ||
@@ -189,7 +189,6 @@ function untrustedReason(input: PolicyInput): NeedsYouReason | null {
     return 'untrusted_author'
   }
   if (facts.fork) return 'fork'
-  if (facts.requestedOnlyViaTeam) return 'team_request_only'
   if (!facts.teamsListable) return 'teams_not_listable'
   return null
 }
@@ -234,6 +233,7 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
     const restDrafts =
       rest.kind === 'draft' ||
       rest.kind === 'approve' ||
+      rest.kind === 'comment' ||
       (rest.kind === 'needs-you' && rest.draftAllowed)
     return needsYou(untrusted, hasFindings(verdict) && restDrafts)
   }
@@ -241,7 +241,8 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
 }
 
 /** The verdict is well-formed here, so its counts are whole numbers. */
-const hasFindings = (v: ReviewVerdict): boolean => v.blocking > 0 || v.dropped > 0 || v.nits > 0
+const hasFindings = (v: ReviewVerdict): boolean =>
+  v.blocking > 0 || v.dropped > 0 || v.questions > 0 || v.nits > 0
 
 /** Every rule after the author, fork and team checks; the input is already known to be well-formed. */
 function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision {
@@ -259,8 +260,20 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (firstNotOrdinary(input.files) !== null)
     return needsYou('files_not_ordinary', hasFindings(verdict))
 
-  if (verdict.gate === 'REVISE') return { kind: 'draft', reason: 'gate_revise' }
-  if (verdict.dropped > 0) return { kind: 'draft', reason: 'dropped_findings' }
+  // A paused queue still drafts: it does not post.
+  const posting = input.publish === 'post' && input.paused === false
+  const standing = verdict.blocking > 0 || verdict.questions > 0
+  const comment = (): Decision => ({
+    kind: 'comment',
+    reason: standing ? 'findings' : 'no_blocking',
+  })
+  // A REVISE with nothing above a nit to show is not posted as "no blocking findings": it stays a draft.
+  if (verdict.gate === 'REVISE') {
+    return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
+  }
+  if (verdict.dropped > 0 || verdict.questions > 0) {
+    return posting ? comment() : { kind: 'draft', reason: 'dropped_findings' }
+  }
 
   const blockedByLabel = input.labels.some((l) => l.toLowerCase() === NO_APPROVE_LABEL)
   // The pause blocks approval only; a draft or a notice still goes ahead.
@@ -277,6 +290,7 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (approvalEnabled && approvable) {
     return { kind: 'approve', reason: 'clean_pass_opted_in' }
   }
+  if (posting) return comment()
   // Nits do not block approval; the publisher posts every one with it.
   if (verdict.nits > 0) return { kind: 'draft', reason: 'nits' }
   return { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true }

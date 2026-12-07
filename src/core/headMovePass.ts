@@ -22,6 +22,7 @@
 // reaches a notification sentence or a history line: only fixed words, and the pull request's own
 // title in the notification's title field, as every other notification carries it.
 
+import { stillRequested } from './gate.js'
 import { getPull } from './github-api.js'
 import { GithubError } from './github-errors.js'
 import { decideHeadMoves } from './headMoves.js'
@@ -204,13 +205,8 @@ function jobIdOf(c: PullContext, record: unknown): number | null {
 }
 
 /** Whether GitHub still lists the owner as a requested reviewer, directly or through one of their teams. */
-function stillRequested(c: PullContext): boolean {
-  const me = asciiLower(c.login)
-  if (c.pull.requestedUsers.some((u) => asciiLower(u) === me)) return true
-  const teams = c.deps.store.getState().teamIds
-  // Teams that cannot be listed cannot prove he was removed from a team request: treated as still asked.
-  if (teams === null) return c.pull.requestedTeamIds.length > 0
-  return c.pull.requestedTeamIds.some((id) => teams.includes(id))
+function stillAsked(c: PullContext): boolean {
+  return stillRequested(c.pull, { login: c.login, teamIds: c.deps.store.getState().teamIds })
 }
 
 /**
@@ -230,7 +226,7 @@ async function reReviewAllowed(
   head: string,
 ): Promise<boolean> {
   if (record.kind !== 'needs_you') return true
-  const asked = stillRequested(c)
+  const asked = stillAsked(c)
   const key = `${c.repo}#${c.number}@${head}`
   const memory = c.deps.memory
   if (!asked && memory?.removed?.has(key) === true) return false

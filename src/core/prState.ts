@@ -211,46 +211,76 @@ export function classifyPrState(inputs: PrStateInputs): PrState {
   }
 }
 
-const CONFLICT_LINES: Readonly<Record<Exclude<Conflicts, 'clean'>, string>> = {
-  conflicting: 'Not approvable until the merge conflict is fixed.',
-  computing:
+/**
+ * One fixed sentence about the state for a review's summary. `blocks` says the condition stops an
+ * approval; the others only matter to the owner, so a posted Comment leaves them out. Nothing here
+ * comes from GitHub's text.
+ */
+export type StateNote = { text: string; blocks: boolean }
+
+const note = (text: string, blocks = true): StateNote => ({ text, blocks })
+
+/** What a review says when the state could not be read at all. */
+export const STATE_UNREAD_NOTE: StateNote = note("The pull request's state could not be read.")
+
+const CONFLICT_NOTES: Readonly<Record<Exclude<Conflicts, 'clean'>, StateNote>> = {
+  conflicting: note('Not approvable until the merge conflict is fixed.'),
+  computing: note(
     'GitHub is still working out whether there is a merge conflict; approval waits for it.',
-  unknown: 'Not approvable: whether there is a merge conflict could not be read.',
+  ),
+  unknown: note('Not approvable: whether there is a merge conflict could not be read.'),
 }
 
-const CHECK_LINES: Readonly<Record<Exclude<ChecksState, 'passing' | 'none_required'>, string>> = {
-  failing: 'Not approvable until the checks pass.',
-  pending: 'Checks are still running; approval waits for them.',
-  unreadable: 'Not approvable: the checks could not be read.',
-  unknown: 'Not approvable: a check result was not one PRowlet recognises.',
-}
+const CHECK_NOTES: Readonly<Record<Exclude<ChecksState, 'passing' | 'none_required'>, StateNote>> =
+  {
+    failing: note('Not approvable until the checks pass.'),
+    pending: note('Checks are still running; approval waits for them.'),
+    unreadable: note('Not approvable: the checks could not be read.'),
+    unknown: note('Not approvable: a check result was not one PRowlet recognises.'),
+  }
 
-const MERGE_GATE_LINE =
-  'Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.'
+const MERGE_GATE_NOTE = note(
+  'Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.',
+)
+
+/** The notes about a pull request's state, in the order a review lists them. */
+export function stateNotes(state: PrState): StateNote[] {
+  const notes: StateNote[] = []
+  if (state.state === 'closed') notes.push(note('Not approvable: this pull request is closed.'))
+  if (state.draft) notes.push(note('Not approvable until the pull request is ready for review.'))
+  if (state.conflicts !== 'clean') notes.push(CONFLICT_NOTES[state.conflicts])
+  if (state.checks === 'unknown') {
+    if (state.checkUnclassified || !state.mergeGates) notes.push(CHECK_NOTES.unknown)
+    if (state.mergeGates) notes.push(MERGE_GATE_NOTE)
+  } else if (state.checks !== 'passing' && state.checks !== 'none_required') {
+    notes.push(CHECK_NOTES[state.checks])
+  }
+  if (state.behind === true) {
+    // behind a base that does not require an up-to-date branch is only a note
+    notes.push(note('The branch is behind its base.', state.requiresUpToDate !== 'no'))
+    if (state.requiresUpToDate === 'yes') {
+      notes.push(note('The base requires an up-to-date branch; approval waits for it.'))
+    }
+  }
+  if (state.behind === 'unknown' && state.requiresUpToDate !== 'no') {
+    notes.push(note('Whether the branch is behind its base could not be read.'))
+  }
+  if (state.requiresUpToDate === 'unknown') {
+    notes.push(note('Whether the base requires an up-to-date branch could not be read.'))
+  }
+  if (state.staleApprovalRule === 'off') {
+    notes.push(
+      note('The base branch does not dismiss approvals when new commits are pushed.', false),
+    )
+  } else if (state.staleApprovalRule === 'unreadable') {
+    notes.push(
+      note('Whether the base branch dismisses approvals on new commits could not be read.', false),
+    )
+  }
+  return notes
+}
 
 /** The lines about a pull request's state for a review's summary: fixed sentences, nothing from GitHub. */
 export function renderPrStateLines(state: PrState): string[] {
-  const lines: string[] = []
-  if (state.state === 'closed') lines.push('Not approvable: this pull request is closed.')
-  if (state.draft) lines.push('Not approvable until the pull request is ready for review.')
-  if (state.conflicts !== 'clean') lines.push(CONFLICT_LINES[state.conflicts])
-  if (state.checks === 'unknown') {
-    if (state.checkUnclassified || !state.mergeGates) lines.push(CHECK_LINES.unknown)
-    if (state.mergeGates) lines.push(MERGE_GATE_LINE)
-  } else if (state.checks !== 'passing' && state.checks !== 'none_required')
-    lines.push(CHECK_LINES[state.checks])
-  if (state.behind === true) {
-    lines.push('The branch is behind its base.')
-    if (state.requiresUpToDate === 'yes')
-      lines.push('The base requires an up-to-date branch; approval waits for it.')
-  }
-  if (state.behind === 'unknown' && state.requiresUpToDate !== 'no')
-    lines.push('Whether the branch is behind its base could not be read.')
-  if (state.requiresUpToDate === 'unknown')
-    lines.push('Whether the base requires an up-to-date branch could not be read.')
-  if (state.staleApprovalRule === 'off')
-    lines.push('The base branch does not dismiss approvals when new commits are pushed.')
-  else if (state.staleApprovalRule === 'unreadable')
-    lines.push('Whether the base branch dismisses approvals on new commits could not be read.')
-  return lines
+  return stateNotes(state).map((n) => n.text)
 }

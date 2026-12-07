@@ -5,7 +5,7 @@
 import type { Severity } from './findings.js'
 
 export type NotifyKind =
-  'draft_ready' | 'needs_you' | 'no_findings' | 'approved' | 'failed' | 'reminder'
+  'draft_ready' | 'needs_you' | 'no_findings' | 'posted' | 'approved' | 'failed' | 'reminder'
 
 /** How many findings of each kind a review left. Missing or zero entries are not mentioned. */
 export type FindingCounts = {
@@ -17,9 +17,9 @@ export type FindingCounts = {
 }
 
 /**
- * The notifier's counts for a review's findings. The review format has the severities nit, minor,
- * major and blocker and no questions, so `question` is never set here and each severity counts under
- * its own name. This is the one place the two vocabularies meet.
+ * The notifier's counts for a review's findings, each severity under its own name. A question (a
+ * finding the verifier could not disprove after the cross-examination disputed it) is not a severity:
+ * the publish step adds its `question` count itself.
  */
 export function countFindings(findings: readonly { severity: Severity }[]): FindingCounts {
   const counts: FindingCounts = {}
@@ -169,6 +169,7 @@ const HEADLINES: Record<NotifyKind, string> = {
   draft_ready: 'Draft ready',
   needs_you: 'Needs you',
   no_findings: 'No findings',
+  posted: 'Review posted',
   approved: 'Approved',
   failed: 'Review failed',
   reminder: 'Still waiting',

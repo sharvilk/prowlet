@@ -7,7 +7,7 @@ implementations that touch the machine. The older ports (clock, random, process,
 ```text
  src/core/command-*.ts ──use──► AppPorts ◄─implements── app.ts ──► config.toml, state.db, lockfile.ts, reviewRunner.ts
  src/core/watcher.ts ──uses──► GithubHttp ◄─implements── github-http.ts ──► api.github.com   (GET only)
- (the publish step, drafts only) ──► DraftWriter ◄─implements── githubWriter.ts ──► api.github.com   (four review writes)
+ (the publish step: a draft, or a review posted as a Comment) ──► CommentWriter ◄─implements── githubWriter.ts ──► api.github.com   (four review writes)
         │                                                     │ asks for a token
         │                                                     ▼
         │                                  TokenSource ◄── gh-token.ts ──► `gh auth token` (process port)
@@ -27,8 +27,8 @@ contains the token. A caller may pass an abort signal with a read (the notificat
 ## githubWriter.ts: the review writer
 
 `githubWriter({ tokens })` is the only code that writes to GitHub. It is a separate port from `github-http.ts`, which
-stays GET only, and it takes a token source of the same kind: `app.writer()` (which hands out only `createPendingReview`, whatever the writer it wraps can do, so submit, dismiss and delete are out of reach at run time as well as in the type) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
-types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it, only for a private draft, and no `src/` file outside this one and the type file names the submit, dismiss and delete calls (`tests/lint/writer-calls.test.ts`).
+stays GET only, and it takes a token source of the same kind: `app.writer()` (which hands out only `createPendingReview` and `createCommentReview`, whatever the writer it wraps can do; neither takes an event, and `createCommentReview` sends `COMMENT`, so approval, a request for changes, submitting, dismissal and deletion are out of reach at run time as well as in the type) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
+types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft and, on a repository that posts, to post a Comment in one request; no `src/` file outside this one and the type file names the submit, dismiss and delete calls (`tests/lint/writer-calls.test.ts`), or the words APPROVE and REQUEST_CHANGES (`tests/lint/review-event-words.test.ts`).
 
 ```text
  caller ──► ReviewWriter ──validate──► one of four requests ──► https://api.github.com (fixed host, no redirects)
@@ -39,141 +39,7 @@ types it implements are in [../core/review-writer-types.ts](../core/review-write
 | Operation | Request | Sends | Result on success |
 | --- | --- | --- | --- |
 | `createPendingReview` | `POST /repos/{owner}/{name}/pulls/{n}/reviews` | `commit_id`, `body`, `comments` (each `path`, `line`, `side`, `body`, and `start_line` and `start_side` for a range); no `event` | `{ ok: true, reviewId }` |
-| `submitReview` | `POST .../reviews/{id}/events` | `event`: `COMMENT` or `APPROVE` | `{ ok: true, reviewId, state }` |
-| `dismissReview` | `PUT .../reviews/{id}/dismissals` | `message` | `{ ok: true, reviewId, state }` |
-| `deletePendingReview` | `DELETE .../reviews/{id}` | nothing | `{ ok: true }` |
-
-Why a pending review: GitHub's REST documentation says a review created without an `event` is left in the state
-`PENDING` (verified in the documentation). That a pending review is visible only to its author is GitHub's behaviour
-as its help describes it for the web interface; the REST page does not say it, so it is not yet confirmed here and is to be
-confirmed by a live probe before the writer is used for real. PRowlet posts as its owner, so the draft is meant to sit
-in his own review box on the pull request, for him to submit. `createPendingReview` checks that GitHub's reply says
-`PENDING` and that its `commit_id` is the commit that was sent (compared in lower case; a reply without one counts as a
-mismatch); anything else is a `bad_response` that carries the review's id, so the caller knows something was posted: a
-pending one can be deleted; one that came back submitted cannot (an `APPROVED` one can be dismissed, a `COMMENTED` one
-only edited by hand).
-`REQUEST_CHANGES` is not available: `submitReview` refuses it before sending anything. Whether to dismiss is the
-caller's call; `dismissReview` and `deletePendingReview` act on the id they are given and GitHub refuses a delete of a
-submitted review.
-
-Worked example: `createPendingReview({ repo: 'octo/hello-world', number: 12, commitId: <40 hex>, body: 'Looks fine.',
-comments: [{ path: 'src/a.ts', line: 20, side: 'RIGHT', body: 'Why?', startLine: 15 }] })` sends
-`POST https://api.github.com/repos/octo/hello-world/pulls/12/reviews` with `Authorization: Bearer <token>`,
-`Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: prowlet` and the JSON body
-`{"commit_id":"<40 hex>","body":"Looks fine.","comments":[{"path":"src/a.ts","line":20,"side":"RIGHT","body":"Why?","start_line":15,"start_side":"RIGHT"}]}`.
-
-Every URL is built from checked parts: the repository must pass the repository-name rules (`owner/name`, exactly one
-slash), numbers and review ids must be positive safe whole numbers, a comment `line` and `startLine` at most 10,000,000, a commit id is 40 hex digits (sent in lower case),
-a comment needs a path (no NUL), a positive `line`, `side` of `LEFT` or `RIGHT`, text, and a `startLine` below its
-`line` when it is a range; review and comment text is capped at 65,536 characters, and a review carries at most 100 comments. The host is fixed. The request has a
-30-second timeout, `redirect: 'manual'` (a redirect is never followed), and a reply over 1 MiB is refused: a
-`Content-Length` above the cap is refused without reading, otherwise reading stops at the cap. The token
-comes from the token source for each request, goes only into the `Authorization` header, and is never in a URL, a log,
-a sentence or a result; a 401 makes the token source forget it. No operation throws: input that is not the expected
-shape (a null request, a comment that is not an object, a repository that is not a string) is refused as `bad_request`,
-and anything unexpected thrown inside an operation, a getter that throws on the input for example, becomes the
-`internal` failure. `retryAfterMs` comes from `Retry-After` (whole seconds, or an HTTP date), else from
-`X-RateLimit-Reset`, else 60 seconds; an empty or unreadable `Retry-After` is never taken as 0, and a wait longer than one hour is cut to one hour (3,600,000 ms), whichever header it came from.
-
-What a caller sees when it fails (`kind`, then the sentence exactly; GitHub's own message text is read only to tell the
-three 422 cases of a create apart and is never repeated):
-
-| kind | When | Sentence |
-| --- | --- | --- |
-| `bad_request` | input refused, nothing sent | `the review request was not sent: <reason>`, the reason one of: `the request is not an object`, `the repository is not written owner/name`, `the pull request number is not a positive whole number`, `the review id is not a positive whole number`, `the commit id is not 40 hex digits`, `the review text is too long`, `the comments are not a list`, `there are more than 100 comments`, `a comment is not an object`, `a comment has no usable file path`, `a comment line is not a whole number from 1 to 10000000`, `a comment side is not LEFT or RIGHT`, `a comment is empty or too long`, `a comment start line is not a whole number from 1 to 10000000 below its line`, `a comment start side is not LEFT or RIGHT`, `a comment gives a start side without a start line`, `the review event is not COMMENT or APPROVE`, `the dismissal message is empty or too long` |
-| `token_unavailable` | the token source threw | `the GitHub token could not be had; run `gh auth login`` |
-| `auth` | 401 | `GitHub did not accept the token (401); run `gh auth login`` |
-| `forbidden` | 403 that is not a rate limit | `GitHub refused the request (403): the token may not review in this repository` |
-| `rate_limited` | 429, or 403 with `Retry-After` or `X-RateLimit-Remaining: 0`; `retryAfterMs` when GitHub said how long | `GitHub is limiting requests; try again later` |
-| `not_found` | 404 | `GitHub could not find the pull request or the review (404)` |
-| `pending_review_exists` | create, 422: this account already has a pending review on the pull request | `a pending review by this account already exists on the pull request` |
-| `line_not_in_diff` | create, 422: a comment line (or the start of a range) is not in the diff | `a comment is on a line that is not part of the pull request diff` |
-| `commit_not_in_pull_request` | create, 422: the commit is not one of the pull request's | `the commit is not part of the pull request` |
-| `rejected` | any other 422 or other 4xx | `GitHub rejected the request (<status>)`, with the status number |
-| `server` | 5xx | `GitHub had a problem; try again later` |
-| `network` | the request failed or timed out | `could not reach GitHub; will try again` |
-| `bad_response` | a redirect, an over-large reply, or a reply without a review id and state (or a created review that is not `PENDING`, or whose `commit_id` is not the one sent) | `GitHub sent a reply that was not what was expected` |
-| `internal` | something unexpected was thrown inside an operation | `the review writer hit an unexpected error; check the pull request for a review` |
-
-The three 422 wordings that tell `pending_review_exists`, `line_not_in_diff` and `commit_not_in_pull_request` apart
-are not published by GitHub and are unverified until a live probe of GitHub's 422 responses has been run. An unmatched wording falls to `rejected (422)`, so a
-wrong guess makes the failure less specific. The 65,536-character cap is also unverified.
-
-What it never does: send `REQUEST_CHANGES`, create a review with an `event`, post a comment outside a review, resolve a
-thread, touch a notification, merge, or send any other request; talk to any host but `api.github.com`; follow a
-redirect; read anything (no GET: reading reviews stays on `github-http.ts`); decide whether a write should happen.
-`tests/lint/github-read-only.test.ts` does not try to recognise a write by how it is spelled. It pins the
-capabilities a write needs, for every `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and `.cjs` file under `src`
-(comments ignored, and text inside single- and double-quoted strings, and inside template literals without `${}`,
-ignored when looking for `fetch`):
-
-- A file may use `fetch` (called, passed on or aliased), `new Request(`, import `node:http`, `node:https`, `node:http2`,
-  `node:net`, `node:tls`, `node:dgram` or one of these packages: `undici`, `axios`, `node-fetch`, `cross-fetch`,
-  `isomorphic-fetch`, `got`, `ky`, `superagent`, `needle`, `request`, `requests`, `phin`, `bent`, `ws`, `octokit`,
-  `@octokit/*`, or import `node:child_process`, only if
-  it is in the allow-list below, and only for the capability listed. The computed map of file to capabilities must
-  equal the allow-list exactly.
-- The program `gh` may be named (quoted, as a quoted path ending in `/gh`, or at the start of a shell string) only on
-  the lines listed below. Programs other than `gh`, and the arguments passed to any program, are not checked: any file
-  may start any program through the process port, so `processes.run('git', [..., 'push'])`, `curl -X POST`, `ssh`,
-  `node -e`, or `sh -c 'cd x && gh pr merge 1'` (`gh` not at the start of the string) pass this test. `git` runs in a
-  clone with the owner's own credential helper (or one built from `gh auth git-credential`), so a `git push` added there
-  would be a real write with his rights. No code in `src` passes `push` to git today; that was checked by hand, not by
-  this test. The fix, not built yet: an allow-list of the program names passed to `processes.run` and `programs.find`.
-- `github-http.ts` may name a `method` only as `method: 'GET',` and has no `body:` key.
-- `githubWriter.ts` has exactly the four review routes in its `ROUTES` table (compared whole, whitespace and trailing
-  commas ignored); outside the table it names no `method` (except the line that passes the table's method on and the
-  type that carries it) and no endpoint path.
-- `notifyWebhook.ts` has exactly one `method` line, `method: 'POST',`.
-- `GithubHttp` (the read port in `core/watch-ports.ts`) has the one method `get`.
-
-| File | Allowed | Why |
-| --- | --- | --- |
-| `ports/github-http.ts` | `fetch` | the read-only GitHub client, GET only |
-| `ports/githubWriter.ts` | `fetch` | the review writer's four routes |
-| `ports/notifyWebhook.ts` | `fetch` | the notifier's one POST, to the owner's own address, never to GitHub |
-| `ports/process.ts` | `child_process` | the one place programs are started; ESLint forbids it everywhere else |
-| `ports/gh-token.ts` | `gh` on its one `auth token` line | asks the owner's `gh` for the sign-in token |
-| `ports/reviewRunner.ts` | `gh` on a `programs.find('gh', ...)` line and on `auth git-credential` | finds `gh` to build git's credential helper for a clone (a read of the sign-in; the file may not exist on every branch, in which case nothing is checked) |
-
-Every write shape and every honest line in the test file is a regression sample: each write sample must fail in an
-ordinary file and each honest line must pass.
-
-Its limits: it reads text. A new file that legitimately needs the network, a process module or `gh` must be added to the
-allow-list on purpose, which is the point: the change then gets a human look. It cannot see a program name or an
-address built at run time (`'g' + 'h'`, a name read from the environment), a module loaded under a name it does not
-know, or code outside `src`. A write added inside an allowed file is caught only by the route-table, method and
-body checks above. A reviewer should still read any change that touches a request.
-
-The package list is a deny-list: a package not on it (`graphql-request`, `ofetch`, `@actions/github`, `simple-git`,
-`execa`, among others) is not seen. `src/core` cannot import any package (ESLint allows only relative imports there), so
-this applies to `src/ports` and `src/index.ts`. `package.json` has no runtime `dependencies` today; adding one is the
-moment to check what it can reach. The fix, not built yet: assert that `dependencies` stays empty.
-
-It fails some honest lines; rephrase the line rather than widen the allow-list. These are: the word `fetch` in a
-template literal with `${}` or in a regular-expression literal, or `fetch` as a property, method or destructured name
-(the failure says `capability fetch` without the line); and a string that is exactly `gh`, starts with `gh `
-(`'gh is not installed'`), or ends in `/gh` (`'https://github.com/cli/gh'`). A `' // '` inside a string hides the rest
-of its line.
-
-`tests/ports/githubWriter.test.ts` runs the writer against a fake `fetch` with synthetic replies: the statuses and
-fields follow GitHub's REST documentation, the 422 message texts are guesses.
-
-## githubWriter.ts: the review writer
-
-`githubWriter({ tokens })` is the only code that writes to GitHub. It is a separate port from `github-http.ts`, which
-stays GET only, and it takes the same token source, so the token is the owner's, asked of `gh` and held in memory. The
-types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it, only for a private draft.
-
-```text
- caller ──► ReviewWriter ──validate──► one of four requests ──► https://api.github.com (fixed host, no redirects)
-              │  bad input: refused here, nothing sent
-              └─ every reply (or none) becomes { ok: true, ... } or { ok: false, kind, message, status? }
-```
-
-| Operation | Request | Sends | Result on success |
-| --- | --- | --- | --- |
-| `createPendingReview` | `POST /repos/{owner}/{name}/pulls/{n}/reviews` | `commit_id`, `body`, `comments` (each `path`, `line`, `side`, `body`, and `start_line` and `start_side` for a range); no `event` | `{ ok: true, reviewId }` |
+| `createCommentReview` | the same request | the same fields and the fixed `event: "COMMENT"` (no input can change it); the reply must say `COMMENTED` for the commit sent, else it is a `bad_response` that carries the review's id | `{ ok: true, reviewId }` |
 | `submitReview` | `POST .../reviews/{id}/events` | `event`: `COMMENT` or `APPROVE` | `{ ok: true, reviewId, state }` |
 | `dismissReview` | `PUT .../reviews/{id}/dismissals` | `message` | `{ ok: true, reviewId, state }` |
 | `deletePendingReview` | `DELETE .../reviews/{id}` | nothing | `{ ok: true }` |
@@ -317,8 +183,8 @@ the work done and does not fail with `duplicate column name`. A
 database from an earlier version is upgraded in place when it is opened; its rows keep their meaning (a version 1
 pending row was listed by the first-start search). Version 2 added the pending-check columns, the claim counters and
 the `dropped` job state (SQLite cannot change a CHECK, so the migration rebuilds the `jobs` table and copies its rows,
-ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table.
-The tables after version 11:
+ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). A database at version 12 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
+The tables after version 12:
 
 ```text
 kv         key, value (JSON)            the watcher's small values, one key per field of the watcher's state, listed
@@ -350,7 +216,7 @@ events     id, at, kind, repo,          the history `prowlet log` shows: a kind,
            number, head_sha, detail     fixed sentence (never text from a pull request or from the model); only the
                                         newest 1,000 rows are kept: a row past that is removed as a new one is added
 notifications id, job_id, kind,       the notification outbox, one row per item the owner is to be told about (the wiring is in
-           repo, number, head_sha,    ../NOTIFIER.md): kind draft_ready|needs_you|no_findings|approved|failed|reminder,
+           repo, number, head_sha,    ../NOTIFIER.md): kind draft_ready|needs_you|no_findings|posted|approved|failed|reminder,
            title, summary, counts     the pull request (null for a condition), title and one-line summary (fixed text or
            (JSON), review_id,         the pull request's title), counts, review_id (digits; the pending review),
            condition, episode,        condition breaker|usage_limit (PRowlet itself needs the owner), episode (unique:
@@ -394,7 +260,7 @@ One outcome per reviewed head, because a job is one head. Rows from before versi
 
 ```text
 outcome               approved | needs_you | draft   an approval, a needs-you item that wrote nothing on GitHub,
-                                                     or a private (pending) draft
+                      | posted                       a private (pending) draft, or a Comment review posted for the owner
 review_id             integer, null only for         GitHub's id of the pending review PRowlet created for this head
                       needs_you                      (a needs_you outcome may carry one, or null)
 posted_head           40 lower-case hex              the head the review was posted against
@@ -445,7 +311,7 @@ listOutcomes('acme/api', 412)  -> []        the row is still in `jobs`, only hid
 ```
 
 Errors (`StoreError`), raised before anything is written, so the job stays `reviewing` and no column changes: "an outcome
-must be approved, needs_you or draft"; "only a needs_you outcome may have no review id"; "an outcome review id must be a
+must be approved, needs_you, draft or posted"; "only a needs_you outcome may have no review id"; "an outcome review id must be a
 positive integer" (zero, negative, fractional or beyond the safe integers); "an outcome posted head must be 40 lower-case
 hex characters"; "an outcome repository id must not be empty" (a blank one counts as empty); "an outcome must be an
 object"; "an outcome can only be recorded with the done state"; "a dry run cannot record an outcome"; "the time must be a

@@ -6,166 +6,26 @@ import { describe, it } from 'node:test'
 
 import { changedFilesOf } from '../../src/core/changedFiles.js'
 import { NO_SIGNALS } from '../../src/core/findings.js'
-import type { Finding } from '../../src/core/findings.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { MAX_COMMIT_MESSAGES } from '../../src/core/publishFacts.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
-import { publishStep } from '../../src/core/publishStep.js'
-import type { PublishStepInput, PublishStepResult } from '../../src/core/publishStep.js'
-import type { DraftWriter, WriteFailureKind } from '../../src/core/review-writer-types.js'
-import type { ReviewJob } from '../../src/core/watch-types.js'
-import { FakeGithub, json } from '../fake-github.js'
+import type { CommentWriter, WriteFailureKind } from '../../src/core/review-writer-types.js'
+import { json } from '../fake-github.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
-import { fakeWriter } from '../fakeWriter.js'
-import { panelRun } from '../panelFixtures.js'
-import type { PanelRun, PanelRunSpec } from '../panelFixtures.js'
+import {
+  DELETION_DIFF,
+  HEAD,
+  PULL,
+  WORKFLOW_DIFF,
+  blocker,
+  build,
+  major,
+  nit,
+  outcomeOf,
+  reasonOf,
+} from '../publishStepRig.js'
+import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE, pullJson, sha } from '../fixtures/github.js'
-import type { PullOptions } from '../fixtures/github.js'
-
-const HEAD = sha(0xa1)
-const NOW = 5_000_000
-const PULL = '/repos/acme/api/pulls/1$'
-const COMMITS = '/repos/acme/api/pulls/1/commits'
-const REVIEWS = '/repos/acme/api/pulls/1/reviews'
-
-const WORKFLOW_DIFF = [
-  'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml',
-  'index 111..222 100644',
-  '--- a/.github/workflows/ci.yml',
-  '+++ b/.github/workflows/ci.yml',
-  '@@ -1,2 +1,3 @@',
-  ' name: ci',
-  '+on: push',
-  ' jobs:',
-  '',
-].join('\n')
-
-const JOB: ReviewJob = {
-  jobId: 1,
-  repo: { owner: 'acme', name: 'api' },
-  number: 1,
-  headSha: HEAD,
-  baseSha: sha(0xb1),
-  baseRef: 'main',
-  title: 'a title',
-  author: 'sam-author',
-  via: 'user',
-  defaultBranch: 'main',
-}
-
-const outcomeOf = (o: PanelRunSpec = {}): PanelRun => panelRun({ ...o, head: HEAD })
-
-/** A failure to answer a read with: a thrown error, a status, or a status with headers. */
-type Flaky = 'throws' | number | { status: number; headers: Record<string, string> }
-
-type Setup = {
-  /** The pull request as first read, and as read again right before writing. */
-  pull?: PullOptions | 'throws' | 'missing' | 'junk'
-  after?: PullOptions | 'throws' | 'gone' | undefined
-  commits?: unknown
-  reviews?: unknown
-  /** The pull request's own commit count; default the number of messages given (1 when none). */
-  commitCount?: number | null
-  /** Answers given, in order, to the first reads of the pull request (a status, or 'throws') before it answers normally. */
-  pullFlaky?: Flaky[]
-  /** The same, for the re-read right before writing. */
-  afterFlaky?: Flaky[]
-  commitsFlaky?: Flaky[]
-  outcome?: PanelRun
-  /** The text the panel's reviewer read, when it differs from what the publish step reads. */
-  panelText?: { body: string; commitMessages: string[] }
-  /** The title the queued job carries, which is the title the panel read. */
-  jobTitle?: string
-  login?: string | null
-  teamIds?: number[] | null
-  paused?: boolean
-  via?: ReviewJob['via']
-  dry?: boolean
-}
-
-function build(over: Setup = {}) {
-  const gh = new FakeGithub()
-  const w = fakeWriter()
-  const built = { writers: 0 }
-  let reads = 0
-  const first = over.pull ?? { head: HEAD }
-  const sleeps: number[] = []
-  const flaky = (list: Flaky[] | undefined) => {
-    const next = list?.shift()
-    if (next === 'throws') throw new Error('boom')
-    if (next === undefined) return undefined
-    return typeof next === 'number'
-      ? json(next, { message: 'x' })
-      : json(next.status, { message: 'x' }, next.headers)
-  }
-  const given = Array.isArray(over.commits) ? over.commits.length : 1
-  const count = over.commitCount === undefined ? given : over.commitCount
-  gh.on(PULL, () => {
-    const failed = flaky(reads > 0 ? over.afterFlaky : over.pullFlaky)
-    if (failed !== undefined) return failed
-    const second = reads++ > 0
-    const wanted = second ? (over.after ?? first) : first
-    if (wanted === 'throws') throw new Error('boom')
-    if (wanted === 'missing' || wanted === 'gone') return json(404, { message: 'Not Found' })
-    if (wanted === 'junk') return json(200, { nothing: 'useful' })
-    const body = pullJson({ head: HEAD, ...wanted }) as Record<string, unknown>
-    if (count === null) delete body['commits']
-    else body['commits'] = count
-    return json(200, body)
-  })
-  gh.on(COMMITS, (path) => {
-    const failed = flaky(over.commitsFlaky)
-    if (failed !== undefined) return failed
-    const all = over.commits ?? [{ commit: { message: 'a change' } }]
-    if (!Array.isArray(all)) return json(200, all)
-    const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1)
-    return json(200, all.slice((page - 1) * 100, page * 100))
-  })
-  gh.on(REVIEWS, () => json(200, over.reviews ?? []))
-  const input: PublishStepInput = {
-    job: {
-      ...JOB,
-      via: over.via ?? 'user',
-      ...(over.jobTitle === undefined ? {} : { title: over.jobTitle }),
-    },
-    ...(over.outcome ?? outcomeOf()),
-    ...(over.panelText === undefined ? {} : { pullText: over.panelText }),
-    dry: over.dry ?? false,
-    state: {
-      login: over.login === undefined ? OWNER : over.login,
-      teamIds: over.teamIds === undefined ? [TEAM_CORE] : over.teamIds,
-      paused: over.paused ?? false,
-    },
-    notified: { jobId: 1, repo: 'acme/api', number: 1, headSha: HEAD, title: 'a title' },
-    now: NOW,
-    http: gh,
-    writer: () => {
-      built.writers++
-      return w.writer
-    },
-    sleep: (ms) => {
-      sleeps.push(ms)
-      return Promise.resolve()
-    },
-  }
-  return { input, gh, w, built, sleeps, step: () => publishStep(input) }
-}
-
-const reasonOf = (step: PublishStepResult): string | undefined =>
-  /\((\w+)\)(?: as review \d+)?$/.exec(step.note)?.[1]
-const blocker = (id = 'b1'): Finding => finding(id, { severity: 'blocker' })
-const nit = (id = 'n1'): Finding => finding(id, { severity: 'nit' })
-const major = (id = 'm1'): Finding => finding(id, { severity: 'major' })
-
-const DELETION_DIFF = [
-  'diff --git a/old.txt b/old.txt',
-  'deleted file mode 100644',
-  '--- a/old.txt',
-  '+++ /dev/null',
-  '@@ -1 +0,0 @@',
-  '-gone',
-  '',
-].join('\n')
 
 describe('the panel verdict', () => {
   const verdictFor = (o: Parameters<typeof outcomeOf>[0]) => {
@@ -338,7 +198,7 @@ describe('the panel verdict', () => {
     assert.equal(created.length, 1, 'a STOP with findings is still a private draft')
     const body = created[0]?.body ?? ''
     assert.ok(body.includes('Lenses that ran: `correctness`, `intent`.'), body)
-    assert.ok(body.includes('Files not opened: `src/b.ts`.'), body)
+    assert.ok(body.includes('Reviewed from the diff only: `src/b.ts`.'), body)
     assert.equal(step.notification?.kind, 'needs_you')
     assert.equal(step.outcome?.kind, 'needs_you')
   })
@@ -520,7 +380,6 @@ describe('publishing a review: each decision row', () => {
   it('each who-asked reason with no finding, and each reason about the review itself, writes nothing', async () => {
     const cases: [string, Setup, string][] = [
       ['a fork', { pull: { head: HEAD, headRepo: 'fork' } }, 'fork'],
-      ['a team-only request', { via: 'team' }, 'team_request_only'],
       ['teams that cannot be listed', { teamIds: null }, 'teams_not_listable'],
       [
         'a redaction',
@@ -548,7 +407,6 @@ describe('publishing a review: each decision row', () => {
   it('each who-asked reason with a kept blocker leaves one private draft and a needs-you notice with its id', async () => {
     const cases: [string, Setup, string][] = [
       ['a fork', { pull: { head: HEAD, headRepo: 'fork' } }, 'fork'],
-      ['a team-only request', { via: 'team' }, 'team_request_only'],
       ['teams that cannot be listed', { teamIds: null }, 'teams_not_listable'],
     ]
     for (const [name, setup, reason] of cases) {
@@ -833,7 +691,7 @@ describe('publishing a review: facts and failures', () => {
       assert.equal(step.notification?.reviewId, null)
       assert.equal(
         step.notification?.summary,
-        'The draft could not be written, so it needs your own review.',
+        'The review could not be written, so it needs your own review.',
       )
       assert.deepEqual(step.outcome, {
         kind: 'needs_you',
@@ -841,7 +699,7 @@ describe('publishing a review: facts and failures', () => {
         postedHead: HEAD,
         repositoryId: '5001',
       })
-      assert.equal(step.note, `the draft could not be written (${kind})`)
+      assert.equal(step.note, `the review could not be written (${kind})`)
       assert.equal(step.reviewId, null)
     })
   }
@@ -1182,8 +1040,10 @@ describe('publishing a review: rate-limit refusals and the other notes', () => {
 })
 
 describe('the writer the publish step is given', () => {
-  it('can only create a pending review: the type has no other call', () => {
-    const only: keyof DraftWriter extends 'createPendingReview' ? true : never = true
+  it('can only create a pending review or a Comment review: the type has no other call', () => {
+    const only: keyof CommentWriter extends 'createPendingReview' | 'createCommentReview'
+      ? true
+      : never = true
     assert.equal(only, true)
   })
 })
@@ -1259,7 +1119,7 @@ describe('publishing a review: it never submits, dismisses or deletes', () => {
       assert.deepEqual(forbidden, [], `run ${i}`)
       assert.ok(t.w.created().length <= 2, `run ${i}: at most the one retry the publisher makes`)
       assert.ok(
-        t.w.reads.every((r) => r === 'createPendingReview'),
+        t.w.reads.every((r) => r === 'createPendingReview' || r === 'createCommentReview'),
         `run ${i}: ${t.w.reads.join()}`,
       )
       if (t.input.dry) {

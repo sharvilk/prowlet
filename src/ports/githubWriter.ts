@@ -1,5 +1,6 @@
 // The one place PRowlet writes to GitHub: four review calls, over the owner's token. A review is
-// created pending (no `event`), so it is a draft until he submits it. Each operation returns a
+// created pending (no `event`), so it is a draft until he submits it, or, through `createCommentReview`,
+// created and submitted as a Comment in the one request (the event is fixed). Each operation returns a
 // result and never throws (an unexpected error becomes the `internal` failure); every failure is
 // one fixed sentence and a kind, so nothing GitHub sends back (its message text, its errors, a
 // response body) ends up in a sentence. The token is fetched for each request, sent only as a header, and never logged or returned.
@@ -307,37 +308,51 @@ export function githubWriter(options: {
 
   const notAnObject = (input: unknown): boolean => typeof input !== 'object' || input === null
 
+  /**
+   * One create request. No `event` leaves the review pending (a draft); `COMMENT` submits it in the
+   * same request, so nothing is left pending. The reply must say the state that was asked for and the
+   * commit that was sent.
+   */
+  function createReview(
+    input: CreatePendingReview,
+    event: 'COMMENT' | null,
+  ): Promise<WriteResult<{ reviewId: number }>> {
+    return guarded(async () => {
+      if (notAnObject(input)) return refuse('the request is not an object')
+      const ids = checkedIds(input)
+      if (isFailure(ids)) return ids
+      if (typeof input.commitId !== 'string' || !COMMIT.test(input.commitId))
+        return refuse('the commit id is not 40 hex digits')
+      if (!text(input.body, true)) return refuse('the review text is too long')
+      if (!Array.isArray(input.comments)) return refuse('the comments are not a list')
+      if (input.comments.length > MAX_COMMENTS) return refuse('there are more than 100 comments')
+      const comments: Record<string, unknown>[] = []
+      for (const c of input.comments as unknown[]) {
+        const made = commentJson(c)
+        if (typeof made === 'string') return refuse(made)
+        comments.push(made)
+      }
+      const commitId = input.commitId.toLowerCase()
+      const sent = await send(ROUTES.create, ids, {
+        commit_id: commitId,
+        body: input.body,
+        comments,
+        ...(event === null ? {} : { event }),
+      })
+      if (!sent.ok) return sent
+      const review = reviewOf(sent.body)
+      if (review === null) return fail('bad_response')
+      const state = event === null ? 'PENDING' : 'COMMENTED'
+      if (review.state !== state || review.commitId.toLowerCase() !== commitId)
+        return fail('bad_response', { reviewId: review.id })
+      return { ok: true, reviewId: review.id }
+    })
+  }
+
   return {
-    createPendingReview: (input: CreatePendingReview) =>
-      guarded(async () => {
-        if (notAnObject(input)) return refuse('the request is not an object')
-        const ids = checkedIds(input)
-        if (isFailure(ids)) return ids
-        if (typeof input.commitId !== 'string' || !COMMIT.test(input.commitId))
-          return refuse('the commit id is not 40 hex digits')
-        if (!text(input.body, true)) return refuse('the review text is too long')
-        if (!Array.isArray(input.comments)) return refuse('the comments are not a list')
-        if (input.comments.length > MAX_COMMENTS) return refuse('there are more than 100 comments')
-        const comments: Record<string, unknown>[] = []
-        for (const c of input.comments as unknown[]) {
-          const made = commentJson(c)
-          if (typeof made === 'string') return refuse(made)
-          comments.push(made)
-        }
-        const commitId = input.commitId.toLowerCase()
-        // No `event`: GitHub then leaves the review pending.
-        const sent = await send(ROUTES.create, ids, {
-          commit_id: commitId,
-          body: input.body,
-          comments,
-        })
-        if (!sent.ok) return sent
-        const review = reviewOf(sent.body)
-        if (review === null) return fail('bad_response')
-        if (review.state !== 'PENDING' || review.commitId.toLowerCase() !== commitId)
-          return fail('bad_response', { reviewId: review.id })
-        return { ok: true, reviewId: review.id }
-      }),
+    createPendingReview: (input) => createReview(input, null),
+
+    createCommentReview: (input) => createReview(input, 'COMMENT'),
 
     submitReview: (input: SubmitReview) =>
       guarded(async () => {

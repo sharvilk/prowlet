@@ -7,6 +7,20 @@ import type { GateVerdict, PullFacts, Viewer } from './watch-types.js'
 
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
+/**
+ * Whether GitHub still lists the viewer as a requested reviewer, directly or through one of their teams.
+ * Teams that cannot be listed cannot prove a team request is gone, so any requested team counts as asking.
+ */
+export function stillRequested(
+  pull: Pick<PullFacts, 'requestedUsers' | 'requestedTeamIds'>,
+  viewer: Viewer,
+): boolean {
+  if (pull.requestedUsers.some((u) => same(u, viewer.login))) return true
+  const teams = viewer.teamIds
+  if (teams === null) return pull.requestedTeamIds.length > 0
+  return pull.requestedTeamIds.some((id) => teams.includes(id))
+}
+
 export function gate(pull: PullFacts, viewer: Viewer, config: WatchConfig): GateVerdict {
   const { allowed, settings } = resolveRepo(config, pull.repo)
   if (!allowed) return { ok: false, reason: 'repo_not_allowed' }

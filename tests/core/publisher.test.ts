@@ -9,7 +9,12 @@ import type { Finding } from '../../src/core/findings.js'
 import { validateFindings } from '../../src/core/findings.js'
 import { markerFor, readMarker } from '../../src/core/marker.js'
 import { SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
-import type { LivePull, PublishFindings, PublishInput } from '../../src/core/publisher.js'
+import type {
+  DraftInput,
+  LivePull,
+  PublishFindings,
+  PublishInput,
+} from '../../src/core/publisher.js'
 import type { Decision } from '../../src/core/publication-types.js'
 import { MAX_COMMENTS } from '../../src/core/review-writer-types.js'
 import type {
@@ -58,6 +63,7 @@ function fakeWriter(
         }>,
       )
     },
+    createCommentReview: refuse('createCommentReview'),
     submitReview: refuse('submitReview'),
     dismissReview: refuse('dismissReview'),
     deletePendingReview: refuse('deletePendingReview'),
@@ -81,23 +87,29 @@ const open: LivePull = {
   headSha: HEAD,
   labels: [],
   author: { login: 'riley', isBot: false },
+  requestedUsers: [OWNER],
+  requestedTeamIds: [],
 }
 
-const DRAFT: Decision = { kind: 'draft', reason: 'gate_revise' }
+const DRAFT: DraftInput['decision'] = { kind: 'draft', reason: 'gate_revise' }
 
-function build(over: Partial<PublishInput> = {}, rec: Recording = fakeWriter()) {
+function build(over: Partial<DraftInput> = {}, rec: Recording = fakeWriter()) {
   const reads: [string, number][] = []
-  const input: PublishInput = {
+  const input: DraftInput = {
     decision: DRAFT,
     reviewedHead: HEAD,
     job: { repo: REPO, number: NUMBER, head: HEAD },
     findings: {
       blocking: [clean(finding('b1'))],
+      questions: [],
       dropped: [],
       nits: [],
     },
     lensesRan: ['correctness', 'security'],
     notOpened: ['logo.png', 'pnpm-lock.yaml'],
+    deleted: [],
+    binary: [],
+    stateNotes: [],
     ownerLogin: OWNER,
     viewerLogin: OWNER,
     readPull: (repo, number) => {
@@ -127,6 +139,7 @@ describe('publish: what each decision does', () => {
           ? rec.writer.createPendingReview
           : () => Promise.reject(new Error('a second read'))
       },
+      createCommentReview: rec.writer.createCommentReview,
       submitReview: rec.writer.submitReview,
       dismissReview: rec.writer.dismissReview,
       deletePendingReview: rec.writer.deletePendingReview,
@@ -165,8 +178,8 @@ describe('publish: what each decision does', () => {
       body.includes(`Drafted with PRowlet, checked and sent by @${OWNER} · reviewed at ${HEAD}`),
     )
     assert.ok(body.includes('Lenses that ran: `correctness`, `security`.'))
-    assert.ok(body.includes('Files not opened: `logo.png`, `pnpm-lock.yaml`.'))
-    assert.ok(body.includes('An approval given earlier stands until the next poll.'))
+    assert.ok(body.includes('Reviewed from the diff only: `logo.png`, `pnpm-lock.yaml`.'))
+    assert.ok(!body.includes('An approval given earlier'))
     assert.equal(lastNonBlank(body), markerFor(HEAD))
     assert.equal(body.split('<!--').length - 1, 1)
     assert.equal(readMarker(body, OWNER, OWNER), HEAD)
@@ -177,7 +190,7 @@ describe('publish: what each decision does', () => {
     await publish(input)
     const body = (rec.creates[0] as CreatePendingReview).body
     assert.ok(body.includes('Lenses that ran: none.'))
-    assert.ok(body.includes('Files not opened: none.'))
+    assert.ok(body.includes('Reviewed from the diff only: none.'))
   })
 
   it('drafts a needs-you review only when the draft is allowed', async () => {
@@ -217,7 +230,9 @@ describe('publish: what each decision does', () => {
   })
 
   it('refuses an unknown decision kind', async () => {
-    const { input, rec } = build({ decision: { kind: 'bogus' } as unknown as Decision })
+    const { input, rec } = build({
+      decision: { kind: 'bogus' } as unknown as DraftInput['decision'],
+    })
     assert.equal((await publish(input)).kind, 'bad_input')
     assert.equal(rec.creates.length, 0)
   })
@@ -291,7 +306,7 @@ describe('publish: input it does not accept', () => {
       { ownerLogin: '' },
       { viewerLogin: '' },
       { job: { repo: '', number: 1, head: HEAD } },
-    ] as Partial<PublishInput>[]) {
+    ] as Partial<DraftInput>[]) {
       const { input, rec } = build(over)
       assert.equal((await publish(input)).kind, 'bad_input', JSON.stringify(over))
       assert.equal(rec.creates.length, 0)
@@ -300,17 +315,19 @@ describe('publish: input it does not accept', () => {
 
   it('refuses findings that did not come from the cleaning guard, even when cast', async () => {
     const raw = finding('raw') as unknown as PublishFindings['blocking'][number]
-    const { input, rec } = build({ findings: { blocking: [raw], dropped: [], nits: [] } })
+    const { input, rec } = build({
+      findings: { blocking: [raw], questions: [], dropped: [], nits: [] },
+    })
     assert.equal((await publish(input)).kind, 'bad_input')
     assert.equal(rec.creates.length, 0)
   })
 
   it('refuses a finding in the wrong group by severity', async () => {
     const nit = clean(finding('n', { severity: 'nit' }))
-    const { input } = build({ findings: { blocking: [nit], dropped: [], nits: [] } })
+    const { input } = build({ findings: { blocking: [nit], questions: [], dropped: [], nits: [] } })
     assert.equal((await publish(input)).kind, 'bad_input')
     const major = clean(finding('m'))
-    const second = build({ findings: { blocking: [], dropped: [], nits: [major] } })
+    const second = build({ findings: { blocking: [], questions: [], dropped: [], nits: [major] } })
     assert.equal((await publish(second.input)).kind, 'bad_input')
   })
 })
@@ -389,7 +406,7 @@ describe('publish: every field is tested against its declared type before anythi
     reason: 'clean_pass_not_approved',
     noFindingsDue: true,
   }
-  const inputFields: [string[], Kind, Partial<PublishInput>?][] = [
+  const inputFields: [string[], Kind, Partial<DraftInput>?][] = [
     [['decision'], 'object'],
     [['reviewedHead'], 'head'],
     [['job'], 'object'],
@@ -454,7 +471,7 @@ describe('publish: every field is tested against its declared type before anythi
 
   it('refuses a list given as a string instead of splitting it into characters', async () => {
     for (const key of ['lensesRan', 'notOpened'] as const) {
-      const { input, rec } = build({ [key]: 'abc' } as unknown as Partial<PublishInput>)
+      const { input, rec } = build({ [key]: 'abc' } as unknown as Partial<DraftInput>)
       assert.equal((await publish(input)).kind, 'bad_input', key)
       assert.equal(rec.creates.length, 0)
     }
@@ -468,7 +485,7 @@ describe('publish: every field is tested against its declared type before anythi
           reason: 'fork',
           summary: 'x',
           draftAllowed,
-        } as unknown as Decision,
+        } as unknown as DraftInput['decision'],
       })
       assert.equal((await publish(input)).kind, 'bad_input')
       assert.equal(rec.creates.length, 0)
@@ -477,7 +494,7 @@ describe('publish: every field is tested against its declared type before anythi
 
   it('never lets a missing or non-string owner become a live mention in the footer', async () => {
     for (const ownerLogin of [null, undefined, true, 0, [1], {}]) {
-      const { input, rec } = build({ ownerLogin } as unknown as Partial<PublishInput>)
+      const { input, rec } = build({ ownerLogin } as unknown as Partial<DraftInput>)
       assert.equal((await publish(input)).kind, 'bad_input')
       assert.equal(rec.creates.length, 0)
     }
@@ -638,6 +655,7 @@ describe('publish: what is posted', () => {
         clean(finding('b1')),
         clean(finding('b2', { path: 'src/b.ts', line: null, anchor: 'general' })),
       ],
+      questions: [],
       dropped: [clean(finding('d1', { severity: 'minor' }))],
       nits: [
         clean(finding('n1', { severity: 'nit', line: 41 })),
@@ -666,6 +684,7 @@ describe('publish: what is posted', () => {
     const { input, rec } = build({
       findings: {
         blocking: [clean(finding('r', { line: 10, endLine: 12 }))],
+        questions: [],
         dropped: [],
         nits: [],
       },
@@ -687,7 +706,9 @@ describe('publish: what is posted', () => {
     const made = asCleanedFinding(tricky)
     assert.ok(made === null || made.title === 'T')
     if (made === null) return
-    const { input, rec } = build({ findings: { blocking: [made], dropped: [], nits: [] } })
+    const { input, rec } = build({
+      findings: { blocking: [made], questions: [], dropped: [], nits: [] },
+    })
     await publish(input)
     const sent = rec.creates[0] as CreatePendingReview
     const lines = [sent.body, ...sent.comments.map((c) => c.body)].flatMap((t) => t.split('\n'))
@@ -706,6 +727,7 @@ describe('publish: what is posted', () => {
             }),
           ),
         ],
+        questions: [],
         dropped: [],
         nits: [],
       },
@@ -722,6 +744,7 @@ describe('publish: what is posted', () => {
     const { input, rec } = build({
       findings: {
         blocking: [clean(finding('s', { path: `p${bad}`, line: null, anchor: 'general' }))],
+        questions: [],
         dropped: [],
         nits: [],
       },
@@ -741,12 +764,14 @@ describe('publish: what is posted', () => {
   it('reads every input field once, so a getter that turns dirty later posts nothing unsafe', async () => {
     const cleanFindings: PublishFindings = {
       blocking: [clean(finding('g1'))],
+      questions: [],
       dropped: [],
       nits: [],
     }
     const dirty = finding('g2', { title: 'x\n/approve' } as Partial<Finding>)
     const dirtyFindings = {
       blocking: [dirty as unknown as PublishFindings['blocking'][number]],
+      questions: [],
       dropped: [],
       nits: [],
     }
@@ -820,7 +845,7 @@ describe('publish: what is posted', () => {
       ...Object.keys(input.job).map((k) => `job.${k}`),
       ...Object.keys(input.findings).map((k) => `findings.${k}`),
     ]
-    assert.ok(expected.length === 20)
+    assert.ok(expected.length === 24)
     for (const name of expected)
       assert.equal(counts.get(name), 1, `${name} read ${counts.get(name)} times`)
     assert.equal(counts.size, expected.length)
@@ -829,7 +854,7 @@ describe('publish: what is posted', () => {
   it('refuses a list entry that is not a string, with no write and no throw', async () => {
     for (const key of ['lensesRan', 'notOpened'] as const) {
       for (const bad of [null, 7, { x: 1 }]) {
-        const { input, rec } = build({ [key]: ['fine', bad] } as unknown as Partial<PublishInput>)
+        const { input, rec } = build({ [key]: ['fine', bad] } as unknown as Partial<DraftInput>)
         const result = await publish(input)
         assert.equal(result.kind, 'bad_input', `${key} ${JSON.stringify(bad)}`)
         assert.equal(rec.creates.length, 0)
@@ -844,6 +869,7 @@ describe('publish: what is posted', () => {
         blocking: [
           clean(finding('b2', { path: 'a`b\n@evil/<!--x', line: null, anchor: 'general' })),
         ],
+        questions: [],
         dropped: [],
         nits: [],
       },
@@ -864,6 +890,7 @@ describe('publish: what is posted', () => {
         blocking: [
           clean(finding('e', { evidence: 'EVIDENCE_TEXT', suggestion: 'SUGGESTION_TEXT' })),
         ],
+        questions: [],
         dropped: [],
         nits: [],
       },
@@ -881,9 +908,9 @@ describe('publish: what is posted', () => {
     }
   })
 
-  it('shows every dropped finding in full and the rest by title, with a count, when the review is long', async () => {
+  it('shows every question in full and the rest by title, with a count, when the review is long', async () => {
     const long = 'word '.repeat(1100).trim()
-    const dropped = Array.from({ length: 3 }, (_, i) =>
+    const questions = Array.from({ length: 3 }, (_, i) =>
       clean(
         finding(`d${i}`, {
           severity: 'minor',
@@ -902,7 +929,9 @@ describe('publish: what is posted', () => {
         }),
       ),
     )
-    const { input, rec } = build({ findings: { blocking: general, dropped, nits: [] } })
+    const { input, rec } = build({
+      findings: { blocking: general, questions, dropped: [], nits: [] },
+    })
     assert.equal((await publish(input)).kind, 'drafted')
     const body = (rec.creates[0] as CreatePendingReview).body
     assert.ok(body.length <= 60_000)
@@ -929,7 +958,9 @@ describe('publish: what is posted', () => {
     const items = Array.from({ length: 3 }, (_, i) =>
       clean(finding(`h${i}`, { title: `${i} ${huge}`, anchor: 'general', line: null })),
     )
-    const { input, rec } = build({ findings: { blocking: items, dropped: [], nits: [] } })
+    const { input, rec } = build({
+      findings: { blocking: items, questions: [], dropped: [], nits: [] },
+    })
     const r = await publish(input)
     assert.equal(r.kind, 'review_too_long')
     assert.equal(r.sentence, SENTENCES.review_too_long)
@@ -939,7 +970,9 @@ describe('publish: what is posted', () => {
   it('removes soft hyphens, word joiners, Arabic marks, Mongolian vowel separators and tag characters from paths', async () => {
     const path = 'src/a\u00ad\u2060\u061c\u180e\u{e0041}\u{e0000}\u{e007f}b.ts'
     const f = clean(finding('p1', { path, anchor: 'general', line: null }))
-    const { input, rec } = build({ findings: { blocking: [f], dropped: [], nits: [] } })
+    const { input, rec } = build({
+      findings: { blocking: [f], questions: [], dropped: [], nits: [] },
+    })
     await publish(input)
     const body = (rec.creates[0] as CreatePendingReview).body
     assert.ok(/`src\/a {7}b\.ts`/.test(body))
@@ -950,7 +983,7 @@ describe('publish: what is posted', () => {
     const path = 'src/a\u{2062}\u{3164}\u{fe0f}\u{34f}\u{fffa}\u{2028}b.ts'
     const f = clean(finding('p2', { path, anchor: 'general', line: null }))
     const { input, rec } = build({
-      findings: { blocking: [f], dropped: [], nits: [] },
+      findings: { blocking: [f], questions: [], dropped: [], nits: [] },
       lensesRan: ['x\u{2062}\u{3164}y'],
       notOpened: ['z\u{fe0f}\u{34f}w'],
     })
@@ -971,7 +1004,9 @@ describe('publish: what is posted', () => {
     const items = Array.from({ length: 50 }, (_, i) =>
       clean(finding(`d${i}`, { severity: 'minor', title: `t${i}`, body: long })),
     )
-    const { input, rec } = build({ findings: { blocking: [], dropped: items, nits: [] } })
+    const { input, rec } = build({
+      findings: { blocking: [], questions: [], dropped: items, nits: [] },
+    })
     assert.equal((await publish(input)).kind, 'drafted')
     const body = (rec.creates[0] as CreatePendingReview).body
     assert.ok(body.length < 65_536)
@@ -987,6 +1022,7 @@ describe('publish: line_not_in_diff and the comment cap', () => {
       {
         findings: {
           blocking: [clean(finding('b1'))],
+          questions: [],
           dropped: [],
           nits: [clean(finding('n1', { severity: 'nit', line: 41 }))],
         },
@@ -1020,6 +1056,7 @@ describe('publish: line_not_in_diff and the comment cap', () => {
       {
         findings: {
           blocking: [clean(finding('g', { line: null, anchor: 'general' }))],
+          questions: [],
           dropped: [],
           nits: [],
         },
@@ -1034,7 +1071,7 @@ describe('publish: line_not_in_diff and the comment cap', () => {
     const nits = Array.from({ length: MAX_COMMENTS + 5 }, (_, i) =>
       clean(finding(`n${i}`, { severity: 'nit', title: `nitty ${i}` })),
     )
-    const { input, rec } = build({ findings: { blocking: [], dropped: [], nits } })
+    const { input, rec } = build({ findings: { blocking: [], questions: [], dropped: [], nits } })
     const r = await publish(input)
     const sent = rec.creates[0] as CreatePendingReview
     assert.equal(sent.comments.length, MAX_COMMENTS)
@@ -1050,7 +1087,7 @@ describe('publish: line_not_in_diff and the comment cap', () => {
       clean(finding(`n${i}`, { severity: 'nit', title: `nitty ${i}` })),
     )
     const { input, rec } = build({
-      findings: { blocking: [clean(finding('b1'))], dropped: [], nits },
+      findings: { blocking: [clean(finding('b1'))], questions: [], dropped: [], nits },
     })
     await publish(input)
     const sent = rec.creates[0] as CreatePendingReview
@@ -1199,6 +1236,7 @@ describe('publish: properties over many shapes', () => {
       }
       const findings: PublishFindings = {
         blocking: make('major', 1),
+        questions: [],
         dropped: make('minor', 2),
         nits: [...make('nit', 3), ...make('nit', 4)],
       }
@@ -1239,7 +1277,10 @@ describe('publish: properties over many shapes', () => {
       assert.equal(asCleanedFinding(forged), null, severity)
       const rec = fakeWriter()
       const cast = forged as unknown as PublishFindings['blocking'][number]
-      const { input } = build({ findings: { blocking: [cast], dropped: [], nits: [] } }, rec)
+      const { input } = build(
+        { findings: { blocking: [cast], questions: [], dropped: [], nits: [] } },
+        rec,
+      )
       assert.equal((await publish(input)).kind, 'bad_input')
       assert.equal(rec.creates.length, 0)
     }

@@ -255,6 +255,55 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX pass_usage_by_time ON pass_usage (at, id);
   `,
+  // Version 12: the `posted` kind, for a notification and for a job's outcome (a Comment review submitted for
+  // the owner). A CHECK cannot be widened in place. The notifications table is rebuilt with the same columns
+  // and rows (its id counter carried over); the outcome column is replaced by one with the wider CHECK, the
+  // values copied across, because it sits in an index that has to be dropped and made again.
+  `
+  ALTER TABLE jobs RENAME COLUMN outcome TO outcome_before_posted;
+  DROP INDEX jobs_by_outcome;
+  ALTER TABLE jobs ADD COLUMN outcome TEXT CHECK (outcome IN ('approved', 'needs_you', 'draft', 'posted'));
+  UPDATE jobs SET outcome = outcome_before_posted;
+  ALTER TABLE jobs DROP COLUMN outcome_before_posted;
+  CREATE INDEX jobs_by_outcome ON jobs (repo, number, outcome_at, id)
+    WHERE outcome IS NOT NULL AND outcome_forgotten_at IS NULL;
+
+  CREATE TABLE notifications_next (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER,
+    kind TEXT NOT NULL CHECK (kind IN ('draft_ready', 'needs_you', 'no_findings', 'posted', 'approved', 'failed', 'reminder')),
+    repo TEXT,
+    number INTEGER,
+    head_sha TEXT,
+    title TEXT NOT NULL,
+    summary TEXT,
+    counts TEXT,
+    review_id TEXT,
+    condition TEXT CHECK (condition IN ('breaker', 'usage_limit')),
+    episode TEXT UNIQUE,
+    dry INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    notified_at INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    retry_at INTEGER,
+    last_touched_at INTEGER,
+    reminded INTEGER NOT NULL DEFAULT 0,
+    reminder_of INTEGER,
+    touch_retry_at INTEGER
+  );
+  INSERT INTO notifications_next (
+    id, job_id, kind, repo, number, head_sha, title, summary, counts, review_id, condition, episode, dry,
+    created_at, notified_at, attempts, retry_at, last_touched_at, reminded, reminder_of, touch_retry_at
+  ) SELECT
+    id, job_id, kind, repo, number, head_sha, title, summary, counts, review_id, condition, episode, dry,
+    created_at, notified_at, attempts, retry_at, last_touched_at, reminded, reminder_of, touch_retry_at
+  FROM notifications;
+  DELETE FROM sqlite_sequence WHERE name = 'notifications_next';
+  INSERT INTO sqlite_sequence (name, seq) SELECT 'notifications_next', seq FROM sqlite_sequence WHERE name = 'notifications';
+  DROP TABLE notifications;
+  ALTER TABLE notifications_next RENAME TO notifications;
+  CREATE INDEX notifications_unsent ON notifications (notified_at, id);
+  `,
 ]
 
 function nullable(value: unknown): number | null {
@@ -318,7 +367,7 @@ export const FORGET_OUTCOMES_SQL = `UPDATE jobs SET outcome_forgotten_at = ?
 
 type Row = Record<string, unknown>
 
-const OUTCOME_KINDS: readonly OutcomeKind[] = ['approved', 'needs_you', 'draft']
+const OUTCOME_KINDS: readonly OutcomeKind[] = ['approved', 'needs_you', 'draft', 'posted']
 const HEAD_PATTERN = /^[0-9a-f]{40}$/
 
 function checkRepo(repo: unknown): void {
@@ -351,6 +400,7 @@ const NOTIFY_KINDS: Record<NotifyKind, true> = {
   draft_ready: true,
   needs_you: true,
   no_findings: true,
+  posted: true,
   approved: true,
   failed: true,
   reminder: true,
@@ -417,7 +467,7 @@ function checkOutcome(outcome: NewOutcome): void {
     throw new StoreError('an outcome must be an object')
   }
   if (!OUTCOME_KINDS.includes(outcome.kind)) {
-    throw new StoreError('an outcome must be approved, needs_you or draft')
+    throw new StoreError('an outcome must be approved, needs_you, draft or posted')
   }
   if (outcome.reviewId === null) {
     if (outcome.kind !== 'needs_you')

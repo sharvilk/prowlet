@@ -100,6 +100,20 @@ describe('webhookPayload', () => {
     })
   })
 
+  it('a posted review says Review posted and carries the pull request link', () => {
+    const payload = webhookPayload({
+      ...event,
+      kind: 'posted',
+      summary: undefined,
+      counts: { minor: 2, question: 1 },
+    })
+    assert.equal(
+      payload.text,
+      'PRowlet: Review posted: acme/api#412 · 2 minor, 1 question\n\u201cAdd rate limiting\u201d\nhttps://github.com/acme/api/pull/412',
+    )
+    assert.equal(payload.event.kind, 'posted')
+  })
+
   it('neutralises a hostile title in the chat text and cleans it in the structured field', () => {
     const payload = webhookPayload({
       ...event,

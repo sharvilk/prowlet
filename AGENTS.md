@@ -53,8 +53,9 @@ what makes that safe, each has tests that fail when it is loosened, and a change
 
 - **It never approves a pull request.** Approval is switched off in code (`src/core/publication-policy.ts` and the
   publisher), not by a setting. No path may produce an approving review.
-- **It leaves pending drafts only.** One private pending draft review per pull request, visible only to its owner until
-  they send it. The GitHub writer makes the four review calls and nothing else.
+- **It posts only where its owner says so.** A repository gets a posted Comment review only with `publish = "post"` in
+  its `[repos]` entry; everywhere else, and for every reason that needs its owner, it leaves one private pending draft
+  only its owner sees. It never requests changes. The GitHub writer makes its review calls and nothing else.
 - **The pre-trust scan runs on every review** (`src/core/pretrust.ts`): hidden characters and phrases aimed at an AI
   reviewer in the title, description, commit messages, added lines, file names and `REVIEW.md`. A hit means the pull
   request goes to its owner with no draft, and a scan that throws counts as a hit, never a pass.
