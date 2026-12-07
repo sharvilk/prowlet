@@ -27,7 +27,7 @@ export type CheckEntry = {
   waiting: boolean
 }
 
-/** The statuses a check run reports while it has not finished (the reader's tests walk this list). */
+/** The statuses a check run reports while it has not finished (exported so the tests can run each one through the reader). */
 export const RUNNING_WORDS: readonly string[] = [
   'queued',
   'in_progress',

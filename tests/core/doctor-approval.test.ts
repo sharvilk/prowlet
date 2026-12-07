@@ -130,6 +130,34 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     assert.equal(gh.calls.length, 0)
   })
 
+  it('is unreadable, with no request, for a repository name that is not a repository', async () => {
+    for (const name of ['acme/..', 'acme/.']) {
+      const gh = new FakeGithub()
+      const [r] = await checks(`[repos."${name}"]\napprove = true\n`, gh)
+      assert.equal(r?.id, `approval.stale.${name}`)
+      assert.equal(r?.status, 'warn')
+      assert.ok(r?.message.includes('could not be read'))
+      assert.equal(gh.calls.length, 0)
+    }
+  })
+
+  it('catches only a failure to read the file; a failure of the strict reader propagates', async () => {
+    const base = fakePorts()
+    const withApp = (app: Partial<typeof base.app>): Promise<CheckResult[]> =>
+      approvalChecks({ ...base, app: { ...base.app, ...app } })
+    const text = () => Promise.resolve({ kind: 'text' as const, text: ONE })
+    assert.deepEqual(await withApp({ readConfig: () => Promise.reject(new Error('disk')) }), [])
+    await assert.rejects(
+      withApp({
+        readConfig: text,
+        systemTimeZone: () => {
+          throw new Error('no zone')
+        },
+      }),
+      /no zone/,
+    )
+  })
+
   it('adds nothing without a readable config or an approving repository', async () => {
     const gh = new FakeGithub()
     assert.deepEqual(await checks(null, gh), [])
