@@ -59,8 +59,8 @@ type PageRead<T> = { items: T[]; total: number | null }
 
 /**
  * Every page of a paged list, up to the limit. `complete` is false when a read failed, the list is
- * longer than the limit, or fewer items came back than the list's own `total_count`; the items read
- * so far are kept, because a failure among them still counts. Without a total, a full last page with
+ * longer than the limit, or the items that came back do not match the list's own `total_count`;
+ * the items read so far are kept, because a failure among them still counts. Without a total, a full last page with
  * no next link is also treated as cut short.
  */
 async function readPages<T>(
@@ -80,7 +80,7 @@ async function readPages<T>(
       // a next link that cannot be followed is not the last page
       if (link !== undefined && /rel="next"/.test(link)) return { items: all, complete: false }
       if (!checkCount) return { items: all, complete: true }
-      if (got.total !== null) return { items: all, complete: all.length >= got.total }
+      if (got.total !== null) return { items: all, complete: all.length === got.total }
       return { items: all, complete: got.items.length < PAGE_SIZE }
     }
   } catch (error) {

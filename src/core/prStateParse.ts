@@ -330,8 +330,10 @@ export function parseClassicProtection(json: unknown): ClassicFacts {
   }
   const checks = protection['required_status_checks']
   if (checks !== undefined && checks !== null) {
-    if (typeof checks !== 'object' || Array.isArray(checks)) facts.requiredMalformed = true
-    else {
+    if (typeof checks !== 'object' || Array.isArray(checks)) {
+      facts.requiredMalformed = true
+      facts.strict = null
+    } else {
       const c = checks as Record<string, unknown>
       facts.strict = typeof c['strict'] === 'boolean' ? c['strict'] : null
       const required = requiredFromClassic(c)

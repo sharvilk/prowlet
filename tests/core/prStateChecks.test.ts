@@ -389,6 +389,10 @@ describe('paging and counts', () => {
     const check_runs = [run('a', 'completed', 'failure', 1)]
     assert.equal(await checksOf({ runs: ok({ total_count: 5, check_runs }) }), 'failing')
   })
+  it('more items than total_count is unreadable too, so duplicates cannot hide a gap', async () => {
+    const statuses = [status('a', 'success', 1), status('b', 'success', 2)]
+    assert.equal(await checksOf({ status: ok({ total_count: 1, statuses }) }), 'unreadable')
+  })
   it('fewer statuses than total_count is unreadable', async () => {
     assert.equal(
       await checksOf({ status: ok({ total_count: 30, statuses: [status('a', 'success', 1)] }) }),
@@ -699,6 +703,10 @@ describe('a strict flag that is missing or not a boolean', () => {
     assert.equal((await read({ rules: ok([]), classic: classic('x') })).requiresUpToDate, 'unknown')
     assert.equal((await read({ rules: ok([]), classic: classic(true) })).requiresUpToDate, 'yes')
     assert.equal((await read({ rules: ok([]), classic: classic(false) })).requiresUpToDate, 'no')
+  })
+  it('is unknown when classic required_status_checks is not an object', async () => {
+    const classic = ok({ required_status_checks: 'yes' })
+    assert.equal((await read({ rules: ok([]), classic })).requiresUpToDate, 'unknown')
   })
 })
 
