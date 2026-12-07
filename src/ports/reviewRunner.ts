@@ -293,6 +293,13 @@ export function gitReviewRunner(deps: {
         "the pull request's commit messages are larger than PRowlet can scan for hidden or steering text; review it yourself",
       ),
     })
+    const tooManyFiles = () => ({
+      stage: 'workspace' as const,
+      ...fail(
+        'too-big',
+        'the pull request changes more files than PRowlet can list for one review; review it yourself',
+      ),
+    })
     const tooManyCommits = (count: number) => ({
       stage: 'workspace' as const,
       ...fail(
@@ -504,7 +511,9 @@ export function gitReviewRunner(deps: {
       { ...(signal ? { signal } : {}) },
     )
     if (names.aborted || signal?.aborted) return cancelled()
-    if (names.truncated || names.stdoutTruncated || names.code !== 0) {
+    // A name list cut at the output cap means thousands of changed files, more than one review can take.
+    if (names.stdoutTruncated) return tooManyFiles()
+    if (names.truncated || names.code !== 0) {
       return refuse('git could not list the changed files')
     }
     const changedFiles = names.stdout.split('\0').filter((path) => path !== '')

@@ -2,12 +2,13 @@
 //
 //   [limits] key ──resolveLimits──► Limits.field      absent or 0 is no limit (null), a whole number is the limit
 //
-// PRowlet adds no limit of its own: every key here is off until the owner sets it. A limit that
-// GitHub or the operating system forces (the review body size, the page size) is not a setting.
+// Every key here is off until the owner sets it. What is not a setting: a limit GitHub or the
+// operating system forces (the review body size, the page size), the pre-trust scan's fixed sizes
+// and a review that asks for a prompt file, which each end a pull request as needs-you.
 // A key says what it holds back:
 //
 //   max_diff_chars               a diff longer than this is not reviewed: it ends as "too big" and asks the owner
-//   max_verified_findings        more findings than this skip the verifier, and the review asks the owner
+//   max_verified_findings        more findings than this skip the verifier; they stay blocking and unverified, and are published the usual way
 //   max_commits                  a pull request with more commits than this is not reviewed ("too big")
 //   prompt_body_chars            the description is cut to this many characters in the intent lens's prompt
 //   prompt_commit_chars          each commit message is cut to this many characters in the prompt

@@ -215,7 +215,7 @@ jobs       id, repo, number, head_sha,  one review to do: base_sha, base_ref, ti
                                         below (all null until a finished review records one)
 events     id, at, kind, repo,          the history `prowlet log` shows: a kind, the pull request when there is one, and a
            number, head_sha, detail     fixed sentence (never text from a pull request or from the model); only the
-                                        newest 1,000 rows are kept: a row past that is removed as a new one is added
+                                        newest `history_rows_kept` rows are kept when that is set (none is removed otherwise): a row past that is removed as a new one is added
 notifications id, job_id, kind,       the notification outbox, one row per item the owner is to be told about (the wiring is in
            repo, number, head_sha,    ../NOTIFIER.md): kind draft_ready|needs_you|no_findings|posted|approved|failed|reminder,
            title, summary, counts     the pull request (null for a condition), title and one-line summary (fixed text or
@@ -226,8 +226,8 @@ notifications id, job_id, kind,       the notification outbox, one row per item 
            retry_at,                  attempts and retry_at (failed sends), last_touched_at, reminded, reminder_of (the
            last_touched_at,           item a `reminder` row is about), touch_retry_at (a failed read of GitHub is
            reminded, reminder_of,     tried again after it); written in the transaction of the outcome that caused it
-           touch_retry_at             (`finish`, `releaseClaim`, `abandonClaim` take the row); the newest 1,000 rows are
-                                      kept, removing only handled ones
+           touch_retry_at             (`finish`, `releaseClaim`, `abandonClaim` take the row); the newest `notifications_kept` rows are
+                                      kept when that is set (none is removed otherwise), removing only handled ones
 review_days day (primary key, local      how many reviews were started on that local day, for the daily cap; a review
            `YYYY-MM-DD`), started        a usage limit cut short is taken back off; one small row a day, never pruned
 repo_pins  repo (primary key),           the GitHub id of each watched repository, pinned the first time it is read
@@ -408,7 +408,7 @@ a job the head-move pass queued (`rereview = 1`) is spared when the reason is `n
 refusals it passes at claim; a dropped or superseded job whose head is accepted again is waiting again.
 
 Repository names are stored lower-case. The token is not stored. PRowlet deletes no job or decision (a job moves to
-`superseded`, `dropped`, `done` or `failed`); the one removal is the history's oldest rows past 1,000. Pull request
+`superseded`, `dropped`, `done` or `failed`); the one removal is the history's oldest rows past `history_rows_kept`, when that is set. Pull request
 titles are stored as data and never printed by a command.
 
 The command line's writes: `requestReview(repo, number, now)` acts on the pull request's newest job that is not

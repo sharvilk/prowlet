@@ -120,7 +120,7 @@ export type NotificationStore = {
   listRecent(limit: number): StoredNotification[]
   /** Rows not yet sent and not a dry run, whatever their retry time. */
   countUnsent(): number
-  /** Rows given up on after `maxAttempts` failed sends and still stored (the table keeps the newest 1,000). */
+  /** Rows given up on after `maxAttempts` failed sends and still stored (the table keeps only the newest `notifications_kept`, when that is set). */
   countGivenUp(maxAttempts: number): number
   markSent(id: number, now: number): void
   /** The row will never be sent (no channel to send to): recorded as handled and never reminded about. */

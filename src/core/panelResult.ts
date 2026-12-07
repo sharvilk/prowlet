@@ -11,7 +11,7 @@
 //           (every changed file is deleted or an exempt media or font file), or none was opened by a
 //           successful Read, a changed file not fully read, a severity split (a finding's lens and its
 //           examiner, or two lenses on overlapping lines, on both sides of the nit line), a forbidden-tool attempt
-//   REVISE  a finding above a nit survived the verifier (or was never put to it: more than 20, or the
+//   REVISE  a finding above a nit survived the verifier (or was never put to it: more than `max_verified_findings`, when set, or the
 //           verifier would have dropped it without reading the file it names or without a reason)
 //   PASS    anything else
 

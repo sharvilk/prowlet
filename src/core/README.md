@@ -328,7 +328,7 @@ naming its key, never a silent default):
 | `time_zone` | IANA name; "today" and quiet hours are read in it | the system's zone |
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
-| `review_budget_usd` | what one review may spend across all its passes, 0.05 to 50 | none |
+| `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
 | `review_model` | the model every pass runs on (`--model`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
 
 `review_model` is under `[schedule]` rather than a new table because it travels the same way as `review_budget_usd`: through
@@ -585,8 +585,8 @@ that outlives a run, one pull request's files within reach of the next, and a pl
 directories and not files (Claude Code writes one session file per run into the folder either way, so the diff and the
 answers on disk are the same). Cleaning `~/.claude` is the owner's, and PRowlet never writes there.
 
-Errors and what a person sees: a bad setting is a `ConfigIssue` (`max_reviews_per_day: must be a whole number from 0
-(no cap) to 10000`) that `init` and `doctor` will show; the waits are shown by `describeNextAction`, one line each:
+Errors and what a person sees: a bad setting is a `ConfigIssue` (`max_reviews_per_day: must be a whole number, or 0
+for no cap`) that `init` and `doctor` will show; the waits are shown by `describeNextAction`, one line each:
 "a review is already running", "paused until 2026-11-26 15:46: the Claude session limit was reached", "waiting until
 2026-11-26 07:00: quiet hours", "waiting until 2026-11-27 00:00: 20 of 20 reviews done today" (only when `max_reviews_per_day` is set), "waiting until ...: a
 Claude Code session is open (checked again soon)". A `review_model` that is not a plain model name is the issue `'schedule.review_model': must be a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "sonnet" or "opus[1m]"`. No alerts exist.

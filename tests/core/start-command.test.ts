@@ -115,6 +115,10 @@ function rig() {
   /** The settings the notifier was built with for each send. */
   const sentWith: NotifySettings[] = []
   const reviewed: string[] = []
+  /** The panel options each review was handed, in order. */
+  const optionsSeen: PanelOptions[] = []
+  /** What the store was told to keep, in order. */
+  const retention: Parameters<WatchStore['setRetention']>[0][] = []
   /** The budget each `clearCheck` was asked for, in order. */
   const checkBudgets: (number | null)[] = []
   /** The model each `clearCheck` was asked for, in order. */
@@ -146,6 +150,10 @@ function rig() {
     openStore: () =>
       Promise.resolve({
         ...store,
+        setRetention: (limits) => {
+          retention.push(limits)
+          store.setRetention(limits)
+        },
         getState: () => {
           if (state.stateThrows) throw new Error('the state cannot be read')
           return store.getState()
@@ -178,6 +186,7 @@ function rig() {
     cloneStoreBytes: () => Promise.resolve(0),
     reviewer: () => async (job, options, signal) => {
       reviewed.push(`${job.repo.owner}/${job.repo.name}#${job.number}`)
+      optionsSeen.push(options)
       return atHead(job.headSha, await state.reviewer(job, options, signal))
     },
   }
@@ -223,6 +232,8 @@ function rig() {
     state,
     writerDouble,
     reviewed,
+    optionsSeen,
+    retention,
     checkBudgets,
     checkModels,
     sent,
@@ -609,6 +620,46 @@ describe('prowlet start re-reads config.toml every turn', () => {
     stopOnSleep(r, 1)
     await r.run('start')
     assert.deepEqual(r.reviewed, ['acme/api#1'], 'the cap of one is reached by the first review')
+  })
+
+  describe('limits, timeouts and retention changed while it runs', () => {
+    /** Reviews job 1, rewrites config.toml during it, and reviews job 2: the settings job 2 ran under are the new ones. */
+    const changeDuring = async (extra: string) => {
+      const r = rig()
+      enqueue(1)
+      enqueue(2)
+      r.state.reviewer = () => {
+        r.state.config = `${CONFIG}${extra}`
+        return Promise.resolve(ok(0))
+      }
+      stopOnSleep(r, 1)
+      await r.run('start')
+      assert.deepEqual(r.reviewed, ['acme/api#1', 'acme/api#2'])
+      return r
+    }
+
+    it('hands the store the new retention without a restart', async () => {
+      const r = await changeDuring('[limits]\nhistory_rows_kept = 500\nnotifications_kept = 40\n')
+      const last = r.retention.at(-1)
+      assert.deepEqual([last?.historyRowsKept, last?.notificationsKept], [500, 40])
+      assert.equal(r.retention[0]?.historyRowsKept, null, 'it began with no limit')
+    })
+
+    it('hands the next review the new limits without a restart', async () => {
+      const r = await changeDuring('[limits]\nmax_verified_findings = 7\n')
+      assert.deepEqual(
+        r.optionsSeen.map((options) => options.maxVerifiedFindings),
+        [null, 7],
+      )
+    })
+
+    it('hands the next review the new timeouts without a restart', async () => {
+      const r = await changeDuring('[timeouts]\nlens_minutes = 3\n')
+      assert.deepEqual(
+        r.optionsSeen.map((options) => options.lensTimeoutMs),
+        [10 * MIN, 3 * MIN],
+      )
+    })
   })
 
   it('records what it started with, for init and service install to compare', async () => {

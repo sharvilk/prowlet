@@ -3,7 +3,7 @@
 // printed, cleaned and cut), so real wordings, and where a limit's fields appear, can be learned.
 //
 // `prowlet log [--last <n>]`: what PRowlet did, oldest first, from the history in the state
-// database (the newest 1,000 rows are kept). Each row is a time in your zone, the pull request
+// database (the newest `history_rows_kept` rows are kept, when that is set). Each row is a time in your zone, the pull request
 // when there is one, and a fixed sentence: nothing a pull request or the model wrote.
 //
 //   2026-11-25 14:03  acme/api#412  1a2b3c4  review done: 2 findings

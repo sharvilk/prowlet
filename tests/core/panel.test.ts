@@ -248,6 +248,26 @@ describe('runPanel: the gate', () => {
     assert.equal(left(), 1)
   })
 
+  it('ends the panel on a cross-examination pass that saw prompt_as_file, with no verifier after it', async () => {
+    const { deps, calls, left } = setup([major, normal, fixture('prompt-as-file'), confirmed])
+    const result = await runPanel(deps, request)
+    assert.ok(!result.ok)
+    if (result.ok) return
+    assert.equal(result.failure.kind, 'prompt-too-large')
+    assert.equal(calls.length, 3, 'the verifier was not started')
+    assert.equal(left(), 1)
+  })
+
+  it('ends the panel on a verifier pass that saw prompt_as_file', async () => {
+    const { deps, calls, left } = setup([major, normal, agree, fixture('prompt-as-file')])
+    const result = await runPanel(deps, request)
+    assert.ok(!result.ok)
+    if (result.ok) return
+    assert.equal(result.failure.kind, 'prompt-too-large')
+    assert.equal(calls.length, 4)
+    assert.equal(left(), 0)
+  })
+
   it('is STOP no_read_call when the answer is no findings and no Read call was made', async () => {
     const { deps } = setup([fixture('no-read'), fixture('no-read')])
     const panel = panelOf(await runPanel(deps, request))

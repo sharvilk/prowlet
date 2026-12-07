@@ -110,7 +110,7 @@ description up to 200,000, the title up to 2,000 and the repository's `REVIEW.md
 text counts as a hit, and a hit is never posted. So a pull request past the diff or commit sizes goes to you as
 needs-you ("too big for one review"; a private notice and no draft) **before any paid pass**, instead of spending your
 seat on a review that could never be posted. The output of every program PRowlet starts other than git's diff is cut at
-1 MiB (the review passes' own output at 32 MiB), and `config.toml` may be at most 256 KiB.
+1 MiB, except the review passes' own output (32 MiB) and `git log`, which is allowed 4 bytes for each character of the scan's commit size plus 2 for each commit. The local `git diff` and `git log` keep a fixed 2-minute timeout that is not in `[timeouts]`. `config.toml` may be at most 256 KiB.
 
 A diff that fits the scan can still be too large for the model's context. PRowlet does not know where that line is
 (Claude Code 2.1.331 was measured taking a 4 MB prompt without failing). When `claude` cannot send a prompt whole it
@@ -128,7 +128,8 @@ remove clones you no longer need yourself.
 With `pulls_per_pass` unset, the head-move pass re-reads every open pull request that has a recorded outcome: about 2
 GitHub requests for each, on every pass, every 5 minutes, so roughly 24 requests an hour for each such pull request
 (24N for N of them) against the 5,000 an hour GitHub gives a token. PRowlet adds no limit of its own; set
-`pulls_per_pass` if N gets large.
+`pulls_per_pass` if N gets large. Likewise, with `confirmations_per_pass` unset, a first start with a long backlog can spend the
+hourly GitHub budget in one pass; a setting that reserves part of the budget is planned.
 
 Reviews run on your default Claude model, which can be an expensive one. To choose another, set `review_model` under
 `[schedule]` in `config.toml`, to an alias such as `sonnet` or `opus[1m]`, or a full model name (up to 100 letters,

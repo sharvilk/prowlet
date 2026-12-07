@@ -825,6 +825,20 @@ describe('running the engine on a queued job', () => {
       await assert.rejects(readFile(w.record), 'the engine never ran')
     })
 
+    it('ends too-big before any pass when the list of changed file names is cut at the output cap', async () => {
+      const w = await world('names-cut')
+      const cut = recording((call) =>
+        call.args.includes('--name-only')
+          ? ran(0, { stdout: 'a\0', truncated: true, stdoutTruncated: true })
+          : undefined,
+      )
+      const result = await w.runner({ processes: cut.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
+      assert.ok(!result.ok)
+      assert.equal(result.failure.kind, 'too-big')
+      assert.match(result.failure.detail, /changes more files than PRowlet can list/)
+      await assert.rejects(readFile(w.record), 'the engine never ran')
+    })
+
     it('still reviews a diff of exactly the size the scan reads', async () => {
       const w = await world('scan-at')
       const rec = recording(diffOf(SCAN.diffChars))

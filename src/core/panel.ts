@@ -592,7 +592,7 @@ async function runPasses(
   const aboveNit = all.filter((finding) => isAboveNit(finding.severity))
   // A confirmed verdict keeps a finding; "unsure" and a missing verdict leave `blocking`, but only
   // when the verifier's word was founded (see above). A finding the verifier was never asked about (more
-  // than 20) stays, since it was not refuted.
+  // than `max_verified_findings`, when that is set) stays, since it was not refuted.
   const blocking = aboveNit.filter(
     (finding) => finding.verdict === 'confirmed' || finding.verdict === 'unverified',
   )

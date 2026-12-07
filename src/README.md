@@ -325,7 +325,7 @@ whatever the outcome. On the first start the pass that lists the open requests w
 start; the ones that qualify are kept as backlog, not to be reviewed unless asked`; N counts everything the first search
 listed, including requests that are then skipped (drafts, your own, ...), which the `found:` row counts separately.
 
-Stored in the `events` table (newest 1,000 kept): what a pass found as counts and what it reported once (first start,
+Stored in the `events` table (the newest `history_rows_kept` kept, when that is set): what a pass found as counts and what it reported once (first start,
 notifications unavailable, ...), why a pass failed (`the check failed: GitHub is rate-limiting requests`), a review
 started, done, failed (the engine's own sentence, `given up after 3 attempts`), stopped, held by a usage limit, a request
 from `review`, a pause or resume, and interrupted reviews put back. Nothing a pull request, GitHub or the model wrote is
@@ -419,7 +419,7 @@ and by default none of them has a spending cap (only its time limit): `claude` i
 "The scheduler"). The runs are the correctness lens and the intent lens
 (always, so 2 at the least), the scrutiny lens (only when a changed file is on the risk list), the cross-examination and the verifier
 (only when a lens left a finding above a nit; the verifier is skipped above `max_verified_findings`, when that is set). So a clean pull request costs 2 runs, a
-clean one touching a workflow or a manifest 3, one with findings 4, and one with findings and a risky file 5 (more than 20 findings
+clean one touching a workflow or a manifest 3, one with findings 4, and one with findings and a risky file 5 (more findings than `max_verified_findings`, when that is set,
 skip the verifier: one run fewer); a review that fails at a pass has paid for the passes before it and is tried again from the
 start (up to three attempts).
 
@@ -485,9 +485,14 @@ was claimed and is back in the queue` with exit 0; the watcher queues the new he
 | `git could not check the local clone` | git timed out or could not start while checking the folder |
 | `the commit is not in the local clone after fetching` | the fetch succeeded but the job's head is not in the clone and the fetched head cannot explain it (an unexplained mismatch) |
 | `the base commit is not in the local clone` | the base commit could not be fetched by hash |
-| `the pull request has more commits than PRowlet can read for one review (<count> commits; it reads at most 250); review it yourself` | the pull request has more commits than `max_commits` (when set), so the review ends before anything is cloned or fetched, as `too-big` below |
-| `the pull request's diff is too big for one review (<size>); review it yourself` | the diff is over `max_diff_chars` (when set; git is ended once its output cannot fit, then the size reads `over <size>`); the failure kind is `too-big`: the job is failed at once with no retry, the owner gets one `needs_you` notification, and `prowlet queue` and `prowlet log` show the sentence |
+| `the pull request has more commits than your max_commits allows for one review (<count> commits; the limit is <N>); review it yourself` | the pull request has more commits than `max_commits` (when set), so the review ends before anything is cloned or fetched, as `too-big` below |
+| `the pull request's diff is too big for one review (<size>; your max_diff_chars is <N>); review it yourself` | the diff is over `max_diff_chars` (when set; git is ended once its output cannot fit, then the size reads `over <size>`); the failure kind is `too-big`: the job is failed at once with no retry, the owner gets one `needs_you` notification, and `prowlet queue` and `prowlet log` show the sentence |
+| `the pull request's diff is larger than PRowlet can scan for hidden or steering text (<size>); review it yourself` | the diff is past the fixed size the pre-trust scan reads (the scan treats a cut as a hit, which can never be posted); `too-big`, handled like the sentence above, before any model pass |
+| `the pull request's commit messages are larger than PRowlet can scan for hidden or steering text; review it yourself` | the commit messages are past the fixed size the pre-trust scan reads; `too-big`, handled like the sentence above |
+| `git could not list the commit messages` | `git log` of the pull request's commits failed, timed out or printed more than its output cap; `checkout-failed`, an attempt is counted and the job stays queued |
+| `git listed a different number of commits than GitHub reports` | the commits `git log` printed are not the number GitHub gave for the pull request; `pull-unreadable`, an ordinary failure (an attempt is counted, the job stays queued) |
 | `the repository's REVIEW.md has steering or hidden text, so it needs your own review; fix REVIEW.md, then ask for a review` | the pre-trust scan found steering phrases or hidden characters in the repository's `REVIEW.md` (read for a pull request into the default branch only); the failure kind is `review-md-hit`: the job is failed at once with no retry and no claude run, the owner gets one `needs_you` notification naming `REVIEW.md`, and none of the file's text is stored or shown; a new push or `prowlet review` asks again once the file is fixed (the default branch's current tip is read each time); like `too-big`, it counts against today's review cap |
+| `the pull request changes more files than PRowlet can list for one review; review it yourself` | git's list of changed file names was cut at the 1 MiB output cap (some 10,000 tiny files); `too-big`, handled like the diff sentences above, before any model pass |
 | `git printed more error text than the cap allows` | git's error output passed the cap |
 | `git could not make the diff` | `git diff` exited with an error |
 
@@ -1513,7 +1518,7 @@ model's word is an input to it.
 | STOP | a required file (every changed file that is not deleted or an exempt media or font file) has a hunk that no Read of a lens pass covered, a required file with no hunks was never opened, or the file is a link, a submodule, not a regular file in the checkout, or a binary that is not exempt (found by git's Binary line or by a NUL byte in a file with no content diff), none of which any Read covers | `coverage_gap` |
 | STOP | a finding's lens and the examiner are on both sides of the nit line (a kept finding), or overlapping findings of different lenses are (a group with a nit and an above-nit member, whatever the verifier said) | `severity_split` |
 | STOP | any pass tried a tool outside Read, Grep and Glob and the sandbox refused it | `forbidden_tool_attempt` |
-| REVISE | a finding above a nit was confirmed by the verifier, was never put to it because there were more than 20, or was refuted without the verifier reading its file or giving a reason | `surviving_finding` |
+| REVISE | a finding above a nit was confirmed by the verifier, was never put to it because there were more than `max_verified_findings` (when set), or was refuted without the verifier reading its file or giving a reason | `surviving_finding` |
 | PASS | none of the above | none |
 
 When a STOP line and a surviving finding both match, the gate is STOP and `surviving_finding` is listed too. A
@@ -1578,7 +1583,7 @@ Failures (the `stage` is `workspace`, `correctness`, `intent`, `scrutiny`, `cros
 | `failure.kind` | `stage` | Cause, and what a person sees |
 | --- | --- | --- |
 | `checkout-failed`, `sanitize-failed`, `aborted` | workspace | as in "Errors and what a person sees" below |
-| `pull-unreadable` | workspace | made by `ports/reviewRunner.ts`, before the panel starts: the pull request's description or commit list could not be read from GitHub (a network error, a 5xx, a deleted pull request, or a commit list that is short or malformed), after one retry of a transient failure, so no `claude` is started; an ordinary failure (an attempt is counted, the job stays queued); a person sees "the pull request's text could not be read from GitHub for the review" |
+| `pull-unreadable` | workspace | made by `ports/reviewRunner.ts`, before the panel starts: the pull request's description or commit list could not be read from GitHub (a network error, a 5xx, a deleted pull request, or a commit list that is short or malformed), or `git log` listed a different number of commits than GitHub reports, after one retry of a transient failure, so no `claude` is started; an ordinary failure (an attempt is counted, the job stays queued); a person sees "the pull request's text could not be read from GitHub for the review" |
 | `spawn-failed`, `timeout`, `aborted`, `truncated`, `killed-by-signal`, `exit-code`, `not-json`, `bad-envelope`, `forbidden-tool`, `engine-error`, `usage-limit`, `budget` | any pass | as in the table above, for the pass that failed; `usage-limit` pauses the queue as for any pass |
 | `bad-findings` | a lens | the answer has no JSON that parses (prose around the JSON is fine), holds more than one different JSON answer (`the reviewer answer holds more than one JSON answer`), or the findings validator rejected it |
 | `bad-cross` | cross | the answer has no JSON that parses (prose around the JSON is fine), holds more than one different JSON answer (`the cross-examination answer holds more than one JSON answer`), or it has no `assessments` list, assesses a finding twice or one that was not shown, leaves one out, has a stance other than agree or dispute, a severity that is not one, a dispute with no reason, a `same_as` that is not another shown finding, or a reason that would not settle (the detail names "assessment N", never what was written). A person sees "the cross-examination answer was not in the expected form" |

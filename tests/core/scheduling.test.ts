@@ -12,6 +12,7 @@ import type { ScheduleConfig } from '../../src/core/scheduler.js'
 import { DEFAULT_RETRIES, DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
 import type { Retries, Timeouts } from '../../src/core/giveUp.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
+import type { Limits } from '../../src/core/limits.js'
 import { createScheduling } from '../../src/core/scheduling.js'
 import type { Scheduling, SchedulingCondition, SessionDetector } from '../../src/core/scheduling.js'
 import { RESET_MARGIN_MIN_MS } from '../../src/core/usageLimit.js'
@@ -72,7 +73,7 @@ const enqueue = (number: number): void => {
 function setup(
   over: Partial<ScheduleConfig> = {},
   detected: () => ReturnType<SessionDetector['detect']> = async () => 'closed',
-  tune: { retries?: Retries; timeouts?: Timeouts } = {},
+  tune: { retries?: Retries; timeouts?: Timeouts; limits?: Limits } = {},
 ) {
   const conditions: SchedulingCondition[] = []
   const clock = fixedClock(NOON)
@@ -90,7 +91,7 @@ function setup(
     store,
     sessions,
     config: { ...DEFAULT_SCHEDULE, timeZone: LA, waitForInteractive: true, ...over },
-    limits: NO_LIMITS,
+    limits: tune.limits ?? NO_LIMITS,
     timeouts: tune.timeouts ?? DEFAULT_TIMEOUTS,
     retries: tune.retries ?? DEFAULT_RETRIES,
     rng: { next: () => 0 },
@@ -303,6 +304,14 @@ describe('a usage limit', () => {
       [options.lensTimeoutMs, options.crossTimeoutMs, options.verifyTimeoutMs],
       [111, 222, 333],
     )
+  })
+
+  it('hands max_verified_findings to the panel, and none when it is not set', () => {
+    const capped = setup({}, async () => 'closed', {
+      limits: { ...NO_LIMITS, maxVerifiedFindings: 7 },
+    })
+    assert.equal(capped.scheduling.panelOptions().maxVerifiedFindings, 7)
+    assert.equal(setup().scheduling.panelOptions().maxVerifiedFindings, null)
   })
 
   it('backs off 15, 30, 60, 120, 180 minutes, and the limit coming back five times in a row (the sixth limit) pauses PRowlet itself, keeping the queue', async () => {

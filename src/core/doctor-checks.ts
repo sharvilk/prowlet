@@ -293,7 +293,7 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
             'limits.set',
             'ok',
             set.length === 0
-              ? 'No limit is set in `config.toml`: PRowlet holds nothing back, and its timeouts and tries are the built-in ones.'
+              ? 'No limit is set in `config.toml`: only the fixed protections apply (the injection scan sizes, and a review that asks for a prompt file), and the timeouts and tries are the built-in ones.'
               : `Set in \`config.toml\`: ${set.join(', ')}. Every other limit is off, and every other timeout and try count is the built-in one.`,
           ),
         )
