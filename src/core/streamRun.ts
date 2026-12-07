@@ -222,7 +222,8 @@ function lenientCalls(stdout: string): ToolCall[] {
  */
 export function parseStream(ran: Ran): Result<StreamRun> {
   // A prompt the model could not take whole is deterministic: whatever else the run did, the review is
-  // partial and is sent to the owner, never retried.
+  // partial and is sent to the owner, never retried. The panel turns it into `forbidden-tool` instead when the
+  // stream also holds a forbidden call the sandbox did not refuse.
   const parsed = promptSavedToFile(ran.stdout)
     ? fail(
         'prompt-too-large',

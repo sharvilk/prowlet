@@ -12,6 +12,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A review pass that used a tool the sandbox did not refuse and then timed out or was cut off is now reported as a
+  forbidden tool, not as a time-out.
 - Reviews no longer all end as needs-you with "The review could not cover everything". Only the risky-files lens had
   been told to open the changed files, so the other lenses answered from the diff and the coverage proof found every
   file unread. The correctness and intent lenses are now told to open each changed file and are given the list. If any

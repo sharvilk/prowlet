@@ -761,7 +761,7 @@ or `!` followed by a letter, digit or underscore. `breakCommands` puts a backsla
 becomes `\/approve`, `!merge` becomes `\!merge`; Markdown still shows the mark) and the validator rejects the
 answer if one is left. A mark in mid-line or in a code span is left alone.
 
-The engine reads each pass as a stream (`streamRun.ts`): first, a top-level `system` event tagged `prompt_as_file` fails the pass as `prompt-too-large` on the tag alone (`claude` prints it when a prompt was too long to send and saved it to a file for the model to read in parts, which makes a partial review look whole; recorded in `tests/fixtures/stream/stream-prompt-as-file.ndjson`, measured on Claude Code 2.1.331); never a retry, and the review ends as needs-you; then every line must be a JSON object, the stream must hold exactly
+The engine reads each pass as a stream (`streamRun.ts`): first, a top-level `system` event tagged `prompt_as_file` fails the pass as `prompt-too-large` on the tag alone (`claude` prints it when a prompt was too long to send and saved it to a file for the model to read in parts, which makes a partial review look whole; recorded in `tests/fixtures/stream/stream-prompt-as-file.ndjson`, measured on Claude Code 2.1.331); never a retry, and the review ends as needs-you (unless the stream also holds a forbidden call the sandbox did not refuse: the panel then ends it as `forbidden-tool`, which is retried through the circuit breaker); then every line must be a JSON object, the stream must hold exactly
 one `result` line and end on it, a tool outside Read, Grep and Glob fails the pass as `forbidden-tool` (a person sees
 "Claude used a tool the review sandbox does not allow") only when the sandbox did not refuse it (a refused call is
 recorded and counted in `forbiddenRefused`), the `result` line is checked as the envelope always was, and one record per
@@ -2164,11 +2164,14 @@ a webhook that is not `https://`, has a login, or is a GitHub address, a `[clone
   budget it is charged nothing), recorded as a pass, and a forbidden call it made and was refused
   still counts toward `forbidden_tool_attempt`.
 - These still end the review, as for any pass, and what happens to the job differs by kind:
-  - an abort or cancel, and the limits that pause the service (`usage-limit`, `throttle`, `admin-pause`), put the job
-    back in the queue;
+  - an abort or cancel, a usage limit and a throttle (unless it is the fourth in a row) put the job back in the queue
+    without counting an attempt;
+  - `admin-pause` (an administrator's switch-off) counts an attempt and goes to the circuit breaker, like
+    `forbidden-tool`; a lone job can end failed after its three attempts;
   - `forbidden-tool` (a call outside the sandbox's tools that was not refused, also when the pass then failed another
     way: a time-out, a cut stream, a kill) counts an attempt and goes to the circuit breaker, so it is retried;
-  - the outside-read tripwire and `prompt-too-large` end the job and notify the owner: they are never retried.
+  - the outside-read tripwire and `prompt-too-large` end the job and notify the owner: they are never retried (a
+    `prompt_as_file` stream that also holds an unrefused forbidden call ends as `forbidden-tool` instead).
 - Its budget is its weight's share of what the lenses left; it is not reserved ahead of them.
 
 ## The review panel files
