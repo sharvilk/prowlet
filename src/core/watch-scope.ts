@@ -15,7 +15,7 @@ export type RepoSettings = {
   approve: boolean
   /**
    * The owner accepts an approval on a base branch that does not dismiss approvals on new commits (or whose
-   * rule could not be read). On unless the entry says `false`, which requires the branch to dismiss them.
+   * rule could not be read). Without it, such a repository never gets an approval.
    */
   acceptStaleApproval: boolean
   /** `post` submits a Comment review under the owner's name; `draft` (the default) leaves a private draft. */
@@ -27,7 +27,7 @@ export type PostSettings = {
   publish: PublishMode
   /** The repository's `approve = true`. */
   approve: boolean
-  /** The repository's `accept_stale_approval` (true unless the entry says false). */
+  /** The repository's `accept_stale_approval = true`. */
   acceptStaleApproval: boolean
   skipLabels: readonly string[]
   skipAuthors: readonly string[]
@@ -36,7 +36,7 @@ export type PostSettings = {
 export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   teams: true,
   approve: false,
-  acceptStaleApproval: true,
+  acceptStaleApproval: false,
   publish: 'draft',
 }
 

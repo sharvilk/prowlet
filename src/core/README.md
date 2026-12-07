@@ -123,7 +123,7 @@ safety_net_search_minutes = 5        # 1 or more
 [repos."acme/api"]                   # owner/name, or owner/* for a whole owner (teams and publish only); an exact entry beats a wildcard
 teams = false                        # requests made to the owner's teams do not count here (default true)
 approve = false                      # true: PRowlet may approve here, behind every gate (needs publish = "post"; off in code until the owner switches it on)
-accept_stale_approval = true         # the default; false requires the base branch to dismiss approvals on a new push (an unreadable rule then blocks too)
+accept_stale_approval = false        # true: approve even where a new push does not dismiss an approval (or the rule cannot be read)
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 
@@ -2071,7 +2071,7 @@ safety_net_search_minutes = 5  # 1 or more
 [repos."acme/api"]             # owner/name or owner/*; per-repository settings
 teams = true                   # review requests made to your teams count
 approve = false                # approving needs publish = "post", the owner's switch (`prowlet approvals`) and the switch in code
-accept_stale_approval = true   # the default: accepts a base branch that keeps an approval after a push, and one whose rule cannot be read; false requires the branch rule
+accept_stale_approval = false  # true accepts a base branch that keeps an approval after a push, and one whose rule cannot be read
 publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 
 [skip]

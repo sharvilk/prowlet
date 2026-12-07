@@ -27,9 +27,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - `prowlet status` and `prowlet doctor` list the limits, timeouts and tries you have set.
 - Ceilings on existing settings are gone: `max_reviews_per_day` (was at most 10000), `review_budget_usd` (was 0.05 to
   50, now any number above 0), `clones.max_gib` (was 1 to 100000) and `watch.safety_net_search_minutes` (was 1 to 1440).
-- `accept_stale_approval` now defaults to true on every repository entry: approval works on a repository you opt in
-  even where the base branch does not dismiss stale approvals. Set `accept_stale_approval = false` to require the
-  branch rule. `prowlet doctor` and `prowlet approvals` say "accepted by default" when the key is absent.
 
 ## [0.1.0-beta.4] - 2026-12-07
 

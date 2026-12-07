@@ -31,11 +31,9 @@ function status({ config, store, context }: State): void {
   for (const { pattern, settings } of opted) {
     const posts = settings.publish === 'post' ? 'posts' : 'leaves drafts (needs publish = "post")'
     const stale =
-      settings.acceptStaleApproval === undefined
-        ? 'stale-approval rule accepted by default'
-        : settings.acceptStaleApproval
-          ? 'stale-approval rule accepted (accept_stale_approval = true)'
-          : 'needs the base branch to dismiss approvals on new commits (`prowlet doctor` reads it; accept_stale_approval = false)'
+      settings.acceptStaleApproval === true
+        ? 'stale-approval rule accepted'
+        : 'approves only where its base branch dismisses approvals on new commits (`prowlet doctor` reads whether it does); accept_stale_approval = true in this entry accepts the rule instead'
     lines.push(`repository ${pattern}: ${posts}; ${stale}`)
   }
   context.io.out(`prowlet approvals\n${lines.map((l) => `  ${l}\n`).join('')}`)
