@@ -1982,8 +1982,8 @@ fails closed). An entry with a missing or malformed id is `unknown` and is never
    `unreadable`, in place of `passing` or `none_required`;
 8. no required check: `none_required`; else `passing`.
 
-A required context that is both a run and a status counts as running if either is. A list is complete when its
-`total_count` is reached; without one, a full last page with no `next` link counts as cut short, and so does a `next`
+A required context that is both a run and a status counts as running if either is. A list is complete when its items
+match its `total_count` exactly (more items than the total also counts as cut short); without one, a full last page with no `next` link counts as cut short, and so does a `next`
 link that cannot be parsed. The `Link` header is
 read whatever the case of its name. The rules list is paged the same way (100 per page, up to 10 pages; longer is
 `unreadable`).
@@ -2043,7 +2043,7 @@ on new commits could not be read.`
 | the pull body lacks a head sha, base ref or boolean `draft` | `GithubError` `bad_response`, thrown |
 | rules, classic protection, the branch endpoint, check runs or statuses fail or are malformed | the matching field becomes `unreadable`; no error is thrown |
 | the compare read fails or is malformed | `behind` is `unknown` (unless `mergeable_state` is `behind`) |
-| a paged list is longer than 10 pages, or shorter than its `total_count` | `checks: unreadable` (rules: the rules count as unreadable), unless a failure was already seen |
+| a paged list is longer than 10 pages, or its items do not match its `total_count` | `checks: unreadable` (rules: the rules count as unreadable), unless a failure was already seen |
 
 The `prowlet doctor` check built on this reader is described in [../README.md](../README.md#doctor---json).
 
