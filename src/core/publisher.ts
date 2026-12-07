@@ -12,6 +12,7 @@
 import type { Finding } from './findings.js'
 import { CATEGORIES, SEVERITIES, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
+import { isRecord } from './jsonShape.js'
 import { markerFor } from './marker.js'
 import type { Decision } from './publication-types.js'
 import type { StateNote } from './prState.js'
@@ -27,8 +28,6 @@ import type { PullFacts as LivePullFacts } from './watch-types.js'
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
 
 declare const cleanedBrand: unique symbol
 

@@ -23,7 +23,7 @@
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
 import type { CommandContext } from './commands.js'
-import { readResolvedConfig } from './doctor-config.js'
+import { resolveConfigFile } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
 import { engineReason, failureSentence, shortSha, watchFailureSentence } from './history.js'
@@ -242,7 +242,8 @@ function pausedNow(store: State['store']): boolean {
 /** What `config.toml` says now about posting on the repository; null when the file is missing or cannot be read, or is no longer valid. */
 async function postSettingsNow({ context }: State, repo: string): Promise<PostSettings | null> {
   try {
-    const resolved = await readResolvedConfig(context.ports.app)
+    const { app } = context.ports
+    const resolved = resolveConfigFile(app, await app.readConfig())
     if (resolved === null || !resolved.ok) return null
     const { watch } = resolved.config
     return {
