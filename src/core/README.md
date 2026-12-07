@@ -287,7 +287,7 @@ over ordinary review failures, below).
                                                                                      │ job back, no attempt, today's count taken back, reviews held
                                                                                      └ anything else: 'ordinary'; the caller releases the claim
 
- a `too-big` failure (the diff is over `max_diff_chars`, or the pull request has more commits than `max_commits`, when those are set) never reaches onFailure: the
+ a `too-big` failure (the diff is over `max_diff_chars` or past the size the pre-trust scan reads, the commit text is past the scan's sizes, or the pull request has more commits than `max_commits`, when that is set) never reaches onFailure: a `prompt-too-large` failure (the stream carried a `prompt_as_file` event) is handled the same way, with its own fixed notification sentence; the
  turn ends the job at once as `failed` (one attempt, no retry), raises a `needs_you` notification in the same transaction
  and leaves the circuit breaker's streak and hold as they were; so do an `unreadable-tree` failure (git cannot write the commit's tree out, as for a file name past the file system's limit) and a `sanitize-failed` failure, each with a fixed sentence ending `review it yourself`, and so does a `review-md-hit` failure (steering or hidden text
  in the repository's `REVIEW.md`), whose notification carries a fixed sentence naming `REVIEW.md`, and so does an `outside-read` failure (the tripwire: a pass opened a path outside its checkout), whose notification carries a fixed sentence with no path in it
@@ -761,7 +761,7 @@ or `!` followed by a letter, digit or underscore. `breakCommands` puts a backsla
 becomes `\/approve`, `!merge` becomes `\!merge`; Markdown still shows the mark) and the validator rejects the
 answer if one is left. A mark in mid-line or in a code span is left alone.
 
-The engine reads each pass as a stream (`streamRun.ts`): every line must be a JSON object, the stream must hold exactly
+The engine reads each pass as a stream (`streamRun.ts`): first, a top-level `system` event tagged `prompt_as_file` fails the pass as `prompt-too-large` on the tag alone (`claude` prints it when a prompt was too long to send and saved it to a file for the model to read in parts, which makes a partial review look whole; recorded in `tests/fixtures/stream/stream-prompt-as-file.ndjson`, measured on Claude Code 2.1.331); never a retry, and the review ends as needs-you; then every line must be a JSON object, the stream must hold exactly
 one `result` line and end on it, a tool outside Read, Grep and Glob fails the pass as `forbidden-tool` (a person sees
 "Claude used a tool the review sandbox does not allow") only when the sandbox did not refuse it (a refused call is
 recorded and counted in `forbiddenRefused`), the `result` line is checked as the envelope always was, and one record per
@@ -892,7 +892,12 @@ hit sends the pull request to its owner as needs-you with no draft, and a hit in
 Each source is read up to a cap and a longer one raises `scan-truncated`, which counts as a hit, so a large pull
 request cannot hide text past the cap. Defaults (`DEFAULT_LIMITS`): title 2,000 characters; body 200,000; each commit
 message 20,000 and all commit messages together 500,000; the diff text 4,000,000 (counted on the whole diff, context
-and removed lines included). A result keeps 100 signals, then adds `signal-limit` and records nothing more.
+and removed lines included). These are protective bounds against hostile input, not limits on a review, and no setting
+raises them. Because a cut is a hit that can never be posted, the review runner applies the same sizes earlier: a diff
+over 4,000,000 characters, or commit text over 500,000 in all or 20,000 for one message, ends as `too-big` before any
+paid pass (`commitsPastScan` in `pretrust.ts` is the commit rule; the diff rule is a length compare against
+`DEFAULT_LIMITS.diffChars`). Git is ended at four bytes a character of the smaller of `max_diff_chars` and the scan's
+diff size, and `git log` at the scan's commit size, so the reads have an end. A result keeps 100 signals, then adds `signal-limit` and records nothing more.
 
 NFKC can expand a character many times (U+FDFA becomes 18), so text is normalised in chunks of 64 Ki characters
 against a budget of `normalisedChars` (10,000,000) for the whole scan;
@@ -1234,7 +1239,7 @@ only: a hash line moved from one package to another passes. It is a test that no
 proof that the hashes are honest. Makefile, justfile and `scripts/` are deliberately not on the list.
 
 The publish step (`publishStep.ts`) is the adapter that builds the input: it removes the review's own `surviving_finding`
-reason from `reasons` (the findings are counted separately), maps the review's `diff_over_cap` and `diff_truncated` to `tooBig`, and
+reason from `reasons` (the findings are counted separately), maps the review's `diff_truncated` to `tooBig`, and
 nothing is posted for a dry job: `publish` has no dry flag, and the step never calls it for one.
 
 ### A worked example
@@ -1893,9 +1898,9 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
 
 ```text
  start: watch pass worked and ~5 minutes passed ──► headMovePass
-   store.listOutcomePulls(50)        pull requests with a kept approved or needs_you outcome: a pull request with an approval that has
+   store.listOutcomePulls(pulls_per_pass)  pull requests with a kept approved or needs_you outcome: a pull request with an approval that has
                                      not been withdrawn first (so a busy queue cannot starve a withdrawal), then the newest outcome first
-   store.listApprovalHolds(10, now)  + pull requests with a hold that is due (at most 10 holds per pass, in due order; a draft outcome is not listed)
+   store.listApprovalHolds(holds_per_pass, now)  + pull requests with a hold that is due (at most `holds_per_pass` when set, in due order; a draft outcome is not listed)
         │
         ▼  for each pull request
    store.listOutcomes ─► records            a due hold stopped by a local gate (switch, pause, config approve/publish, pin) ─► deferred, nothing read
@@ -1939,7 +1944,7 @@ is dismissed (`stopped_approval_proven`; both label and skip-list tests are the 
 the owner is still asked; it waits for the state to change. Posting PRowlet's Comment removes the owner from the requested reviewers (GitHub does that when a reviewer submits), so "still asked" means the owner
 is in the list directly or through a team PRowlet can list, or his latest submitted review is PRowlet's own marked Comment for the held head (the one reviews read also finds a review of his own newer than the hold, which settles it).
 A team request counts as his only when his teams can be listed. The live pull request is read for the author's association and the fork flag each time, as the publish step reads them. *Backoff:* a hold is looked at every pass for its first hour and every 30 minutes after that (`next_check_at`); a hold stopped by a local gate costs no GitHub read at all.
-*Cap:* at most 10 holds per pass, in due order, so every hold gets its turn; of the 50 outcome pull requests, pull requests with an unsettled approval come first but 20 places are kept for the others (`NON_APPROVAL_RESERVE`), so approvals never starve a needs-you pull request of its re-review; the pass as a whole looks at up to 50 pull requests with an outcome and up to 10 with a due hold (so up to 60 pull request reads). A hold on a pull request that closed while a local
+*Cap:* none unless set. With `holds_per_pass` set, at most that many holds per pass, in due order, so every hold gets its turn; with `pulls_per_pass` set, at most that many outcome pull requests, pull requests with an unsettled approval first but `reserved_non_approval_pulls` places kept for the others (it needs `pulls_per_pass`), so approvals never starve a needs-you pull request of its re-review. With neither set the pass reads every open pull request with an outcome and every due hold: about 2 GitHub requests each, every 5 minutes, so about 24 requests an hour per pull request against the token's 5,000 an hour; the number of reads one pass makes, and so how long a stop request waits, grows with them. A hold on a pull request that closed while a local
 gate stopped it stays open until that gate lifts (it costs nothing but a local look every 30 minutes). Only when every gate holds, the text is clean and the owner has not reviewed it himself does the pass write the approval record (`logApproval`) and post.
 No model pass runs and no job is queued; the review that was posted for this head stands, and the approval is added. A head that already has a record is never approved again: `already` means an earlier attempt, so the pass only looks for the approval on GitHub. The writer is built before the record is written, so a failure there leaves no record.
 PRowlet claims only an `APPROVED` review of the owner that has this head's marker, the approval headline in its body and an id other than the review the job's outcome names (the private draft kept after an ambiguous write, which the owner may send by hand as an Approve); a store refuses to promote an outcome to the review it already names.
@@ -2001,11 +2006,11 @@ It writes one line of fixed words, with counts and reason codes only, when what 
 
 Known limits:
 
-- A stop request waits for the pass's reads to finish (the pass takes no stop signal): at most 50 pull request reads, plus up to five pages of reviews for each needs-you item it checks for PRowlet's earlier draft.
+- A stop request waits for the pass's reads to finish (the pass takes no stop signal): as many pull request reads as `pulls_per_pass` and `holds_per_pass` allow (every open one when unset), plus up to five pages of reviews for each needs-you item it checks for PRowlet's earlier draft.
 - A re-review that records no outcome (a clean pass, which stays silent with a "no findings" notice; a pull request that cannot be read after the review; a head that moved during the review) leaves the earlier needs-you record the newest one, so the next push is re-reviewed again, once per head, until a review records a draft, a posted Comment or a needs-you item or the pull request closes; `prowlet status` counts them.
-- The pass looks at no more than 50 pull requests with an outcome (a pull request with an approval that has not been withdrawn first,
+- The pass looks at no more than `pulls_per_pass` pull requests with an outcome, when that is set (a pull request with an approval that has not been withdrawn first,
   then the newest outcome first, so a standing approval is never starved of its withdrawal by newer records, though older needs-you
-  records can wait until newer ones are forgotten or get no outcome), and at no more than 10 pull requests with a due hold.
+  records can wait until newer ones are forgotten or get no outcome), and at no more than `holds_per_pass` pull requests with a due hold, when that is set.
 - A re-review keeps the earlier job's `via` (`user`, `team` or `both`), not what GitHub lists now.
 - A head that comes back to an earlier job's head (a force-push undone) is not reviewed again, because a job for it exists.
 - The five-minute timer uses the wall clock: a clock set back delays the next pass by about the amount it was set back.
@@ -2108,7 +2113,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # history_rows_kept = 1000
 # notifications_kept = 1000
 
-[timeouts]                     # giveUp.ts: minutes above 0; the built-in value shown
+[timeouts]                     # giveUp.ts: minutes above 0, at most 35791 (Node's timer limit); the built-in value shown
 # lens_minutes = 10
 # cross_minutes = 5
 # verify_minutes = 5
@@ -2128,7 +2133,7 @@ nothing is never silently accepted.
 
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
-setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
+setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
 a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file is not an error.
@@ -2140,7 +2145,7 @@ its files in this folder. All are pure: the passes run through the process port 
 
 | File | What it holds |
 | --- | --- |
-| `panel.ts` | `runPanel(deps, request, options)`: checks the diff against the cap and git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, the cross-examination and the verifier one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]`, `diffCap`, default none and set by no key, `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
+| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, the cross-examination and the verifier one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS`: the rolling split of the total budget |
