@@ -94,6 +94,7 @@ Build by these:
   in CI.
 - **Pull request text is public**: the title and description are scanned for private strings, so keep them to the
   change.
+- **Before a pull request merges, parallel reviewers each take one lens**: correctness end to end, bugs, security, scale, code quality (the Principles above, and naming), tests, and docs against the code; a verdict confirms what survives, and every real fix lands with a test.
 
 ## Commands
 

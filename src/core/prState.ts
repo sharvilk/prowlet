@@ -10,16 +10,10 @@
 //   commit status ┴───► checks   (against the required contexts of the rules and of classic protection)
 //   rules, classic ───► requires_up_to_date, stale-approval rule
 
-import { latestByName } from './prStateParse.js'
-import type {
-  CheckEntry,
-  ClassicFacts,
-  Listing,
-  Outcome,
-  PullMergeFacts,
-  RequiredCheck,
-  RulesFacts,
-} from './prStateParse.js'
+import { latestByName } from './prStateChecks.js'
+import type { CheckEntry, Listing, Outcome } from './prStateChecks.js'
+import type { ApprovalFlags, ClassicFacts, RequiredCheck, RulesFacts } from './prStateBranch.js'
+import type { PullHead, PullMergeFacts } from './prStatePull.js'
 
 export type Conflicts = 'clean' | 'conflicting' | 'computing' | 'unknown'
 export type ChecksState =
@@ -27,11 +21,7 @@ export type ChecksState =
 export type StaleApprovalRule = 'on' | 'off' | 'unreadable'
 export type RequiresUpToDate = 'yes' | 'no' | 'unknown'
 
-export type PrState = {
-  headSha: string
-  baseRef: string
-  state: 'open' | 'closed'
-  draft: boolean
+export type PrState = PullHead & {
   conflicts: Conflicts
   /**
    * Whether the base has commits the head lacks. A note only when `requiresUpToDate` is `no`; a caller
@@ -40,19 +30,25 @@ export type PrState = {
   behind: boolean | 'unknown'
   requiresUpToDate: RequiresUpToDate
   checks: ChecksState
-  /** The base branch has rules that gate a merge without naming a check (workflows, code scanning, deployments). */
+  /**
+   * The base branch has rules that gate a merge without naming a check (workflows, code scanning,
+   * deployments). False when the rules could not be read: then they are not known, and `checks`
+   * says so (`unreadable`) unless a result already failed or was not recognised.
+   */
   mergeGates: boolean
   /** A check run, status or required check could not be classified (an unrecognised word, an unnamed app). */
   checkUnclassified: boolean
   staleApprovalRule: StaleApprovalRule
 }
 
+/** Classic branch protection as read: its facts, `none` when the branch has none, `unreadable` when not an admin or the read failed. */
+export type ClassicProtection = ClassicFacts | 'none' | 'unreadable'
+
 /** What was read. Each read that may have failed is `null` or `unreadable`. */
 export type PrStateInputs = {
   pull: PullMergeFacts
   rules: RulesFacts | null
-  /** `none`: the branch has no classic protection; `unreadable`: not an admin, or the read failed. */
-  classic: ClassicFacts | 'none' | 'unreadable'
+  classic: ClassicProtection
   /** The required checks the branch endpoint shows a non-admin; read only when classic is unreadable, null when that failed too. */
   branchRequired: RequiredCheck[] | null
   /** Commits the base is ahead of the head, from the compare read; null when that read failed. */
@@ -62,7 +58,7 @@ export type PrStateInputs = {
   statuses: Listing
 }
 
-export function classifyConflicts(pull: PullMergeFacts): Conflicts {
+function classifyConflicts(pull: PullMergeFacts): Conflicts {
   const known = pull.mergeableState
   if (known === null || pull.mergeable === 'invalid') return 'unknown'
   if (known === 'dirty' || pull.mergeable === false) return 'conflicting'
@@ -105,7 +101,7 @@ function standing(
 }
 
 /** The `checks` set, and whether any result could not be classified (the cause of an `unknown`). */
-export function evaluateChecks(inputs: PrStateInputs): {
+function evaluateChecks(inputs: PrStateInputs): {
   state: ChecksState
   unclassified: boolean
 } {
@@ -142,21 +138,15 @@ export function evaluateChecks(inputs: PrStateInputs): {
   return done(required.length === 0 ? 'none_required' : 'passing')
 }
 
-export function classifyChecks(inputs: PrStateInputs): ChecksState {
-  return evaluateChecks(inputs).state
-}
-
-type Say = 'on' | 'off' | 'unreadable'
-
 /** What one set of flags says: on when either is true, off when both are false, else unreadable. */
-function flagsSay(flags: { dismissStale: boolean | null; lastPush: boolean | null }): Say {
+function ruleOfFlags(flags: ApprovalFlags): StaleApprovalRule {
   if (flags.dismissStale === true || flags.lastPush === true) return 'on'
   return flags.dismissStale === false && flags.lastPush === false ? 'off' : 'unreadable'
 }
 
-function combine(says: readonly Say[]): Say {
-  if (says.includes('on')) return 'on'
-  return says.includes('unreadable') ? 'unreadable' : 'off'
+function combineRules(rules: readonly StaleApprovalRule[]): StaleApprovalRule {
+  if (rules.includes('on')) return 'on'
+  return rules.includes('unreadable') ? 'unreadable' : 'off'
 }
 
 /**
@@ -166,19 +156,19 @@ function combine(says: readonly Say[]): Say {
  */
 export function classifyStaleApprovalRule(
   rules: RulesFacts | null,
-  classic: PrStateInputs['classic'],
+  classic: ClassicProtection,
 ): StaleApprovalRule {
-  const fromRules: Say =
-    rules === null ? 'unreadable' : combine(rules.pullRequestRules.map(flagsSay))
-  const fromClassic: Say =
+  const fromRules: StaleApprovalRule =
+    rules === null ? 'unreadable' : combineRules(rules.pullRequestRules.map(ruleOfFlags))
+  const fromClassic: StaleApprovalRule =
     classic === 'none'
       ? 'off'
       : classic === 'unreadable'
         ? 'unreadable'
         : classic.reviews === null
           ? 'off'
-          : flagsSay(classic.reviews)
-  return combine([fromRules, fromClassic])
+          : ruleOfFlags(classic.reviews)
+  return combineRules([fromRules, fromClassic])
 }
 
 /**
@@ -186,9 +176,9 @@ export function classifyStaleApprovalRule(
  * both were read and neither does: the branch endpoint a non-admin can read has no such flag, so
  * with classic protection unreadable the answer is `unknown`.
  */
-export function classifyRequiresUpToDate(
+function classifyRequiresUpToDate(
   rules: RulesFacts | null,
-  classic: PrStateInputs['classic'],
+  classic: ClassicProtection,
 ): RequiresUpToDate {
   const classicStrict = typeof classic === 'object' ? classic.strict : false
   if (rules?.strictPolicy === true || classicStrict === true) return 'yes'
@@ -196,7 +186,7 @@ export function classifyRequiresUpToDate(
   return classic === 'unreadable' || classicStrict === null ? 'unknown' : 'no'
 }
 
-export function classifyBehind(pull: PullMergeFacts, behindBy: number | null): boolean | 'unknown' {
+function classifyBehind(pull: PullMergeFacts, behindBy: number | null): boolean | 'unknown' {
   if (pull.mergeableState === 'behind') return true
   return behindBy === null ? 'unknown' : behindBy > 0
 }
@@ -204,15 +194,17 @@ export function classifyBehind(pull: PullMergeFacts, behindBy: number | null): b
 export function classifyPrState(inputs: PrStateInputs): PrState {
   const { pull, rules, classic } = inputs
   const checks = evaluateChecks(inputs)
+  const { headSha, baseRef, state, draft } = pull
   return {
-    headSha: pull.headSha,
-    baseRef: pull.baseRef,
-    state: pull.state,
-    draft: pull.draft,
+    headSha,
+    baseRef,
+    state,
+    draft,
     conflicts: classifyConflicts(pull),
     behind: classifyBehind(pull, inputs.behindBy),
     requiresUpToDate: classifyRequiresUpToDate(rules, classic),
     checks: checks.state,
+    // the rules' merge-gate types are not known when the rules could not be read
     mergeGates: rules?.mergeGates ?? false,
     checkUnclassified: checks.unclassified,
     staleApprovalRule: classifyStaleApprovalRule(rules, classic),

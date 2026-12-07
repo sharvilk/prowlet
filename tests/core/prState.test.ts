@@ -8,7 +8,7 @@ import { describe, it } from 'node:test'
 import { GithubError } from '../../src/core/github-errors.js'
 import { blockingStateLines, renderPrStateLines } from '../../src/core/prState.js'
 import type { PrState } from '../../src/core/prState.js'
-import { MAX_CHECK_PAGES, readPrState } from '../../src/core/prStateReader.js'
+import { MAX_LIST_PAGES, readPrState } from '../../src/core/prStateReader.js'
 import { json } from '../fake-github.js'
 import {
   HEAD,
@@ -371,7 +371,7 @@ describe('checks', () => {
         ),
     })
     assert.equal((await read(gh)).checks, 'unreadable')
-    assert.equal(gh.paths(`/repos/${REPO}/commits/${HEAD}/check-runs`).length, MAX_CHECK_PAGES)
+    assert.equal(gh.paths(`/repos/${REPO}/commits/${HEAD}/check-runs`).length, MAX_LIST_PAGES)
   })
 
   it('treats the observed run list as complete: 5 successes and 3 skips alone fail nothing', async () => {

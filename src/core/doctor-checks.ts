@@ -9,7 +9,8 @@
 //
 // A broad token is reported as a warning (`BROAD_TOKEN_RESULT` below).
 
-import { describeIssue, resolveConfig } from './config.js'
+import { describeIssue } from './config.js'
+import { readResolvedConfig } from './doctor-config.js'
 import { approvalChecks } from './doctor-approval.js'
 import { settingsChecks } from './doctor-settings.js'
 import { serviceChecks } from './doctor-service.js'
@@ -253,8 +254,8 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
   }
 
   if (config.kind === 'found') {
-    const file = await app.readConfig()
-    if (file.kind !== 'text') {
+    const resolved = await readResolvedConfig(app)
+    if (resolved === null) {
       out.push(
         result(
           'config.read',
@@ -264,7 +265,6 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
         ),
       )
     } else {
-      const resolved = resolveConfig(file.text, app.systemTimeZone())
       out.push(
         resolved.ok
           ? result('config.read', 'ok', '`config.toml` reads with the strict reader.')
