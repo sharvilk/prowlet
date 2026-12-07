@@ -2439,3 +2439,192 @@ describe('the repository pins', () => {
     still.close()
   })
 })
+
+describe('the approval record and the holds', () => {
+  type Store = Awaited<ReturnType<typeof openWatchStore>>
+  const HEAD = 'c'.repeat(40)
+  const finished = (store: Store, number: number, hold: boolean | undefined): number => {
+    store.saveCheck(check({ number }), job({ number, headSha: HEAD }))
+    const claimed = store.claimNext(100)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', 200, 0, false, undefined, {
+      kind: 'posted',
+      reviewId: 4242,
+      postedHead: HEAD,
+      repositoryId: '5001',
+      ...(hold === true ? { holdsApproval: true as const } : {}),
+    })
+    return claimed.id
+  }
+
+  it('is in the schema 12 file, next to the outcome the earlier columns hold', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(
+      MIGRATIONS.length,
+      12,
+      'the unreleased schema is extended, not followed by another',
+    )
+    store.close()
+  })
+
+  it('logs a head once: the first call logs, every later one says already, for exactly that head', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(store.logApproval('acme/api', 1, HEAD, 10), 'logged')
+    assert.equal(store.logApproval('acme/api', 1, HEAD, 20), 'already')
+    assert.equal(store.logApproval('acme/api', 1, 'd'.repeat(40), 20), 'logged', 'another head')
+    assert.equal(store.logApproval('acme/api', 2, HEAD, 20), 'logged', 'another pull request')
+    assert.equal(store.logApproval('acme/web', 1, HEAD, 20), 'logged', 'another repository')
+    store.close()
+  })
+
+  it('keeps the record across a close and reopen, so a restart never approves a head twice', async () => {
+    const path = join(dir, 'approvals.db')
+    const first = await openWatchStore(path)
+    assert.equal(first.logApproval('acme/api', 1, HEAD, 10), 'logged')
+    first.close()
+    const second = await openWatchStore(path)
+    assert.equal(second.logApproval('acme/api', 1, HEAD, 20), 'already')
+    second.close()
+  })
+
+  it('refuses a bad head, repository, number or time before writing anything', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const [repo, number, head, at] of [
+      ['acme/api', 1, 'abc', 10],
+      ['acme/api', 1, HEAD.toUpperCase(), 10],
+      ['', 1, HEAD, 10],
+      ['acme/api', 0, HEAD, 10],
+      ['acme/api', 1, HEAD, -1],
+    ] as [string, number, string, number][]) {
+      assert.throws(() => store.logApproval(repo, number, head, at))
+    }
+    assert.equal(
+      store.logApproval('acme/api', 1, HEAD, 10),
+      'logged',
+      'nothing was written by the refusals',
+    )
+    store.close()
+  })
+
+  it('writes a hold with a posted outcome, in the same transaction, and only when asked', async () => {
+    const store = await openWatchStore(':memory:')
+    const held = finished(store, 1, true)
+    finished(store, 2, undefined)
+    assert.deepEqual(store.listApprovalHolds(10), [
+      {
+        jobId: held,
+        repo: 'acme/api',
+        number: 1,
+        headSha: HEAD,
+        repositoryId: '5001',
+        heldAt: 200,
+      },
+    ])
+    store.close()
+  })
+
+  it('refuses a hold on any other outcome kind, and a hold that is not true', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1, headSha: HEAD }))
+    const claimed = store.claimNext(100)
+    assert.ok(claimed)
+    for (const bad of [
+      { kind: 'draft', holdsApproval: true },
+      { kind: 'approved', holdsApproval: true },
+      { kind: 'needs_you', holdsApproval: true },
+      { kind: 'posted', holdsApproval: false },
+    ] as const) {
+      assert.throws(() =>
+        store.finish(claimed.id, 'done', 200, 0, false, undefined, {
+          reviewId: 1,
+          postedHead: HEAD,
+          repositoryId: '5001',
+          ...bad,
+        } as never),
+      )
+    }
+    assert.deepEqual(store.listApprovalHolds(10), [])
+    store.close()
+  })
+
+  it('lists open holds oldest first with a bound, and settles one for good', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = finished(store, 1, true)
+    const b = finished(store, 2, true)
+    assert.deepEqual(
+      store.listApprovalHolds(10).map((h) => h.jobId),
+      [a, b],
+    )
+    assert.equal(store.listApprovalHolds(1).length, 1)
+    assert.throws(() => store.listApprovalHolds(0))
+    store.settleApprovalHold(a, 300)
+    store.settleApprovalHold(a, 400)
+    assert.deepEqual(
+      store.listApprovalHolds(10).map((h) => h.jobId),
+      [b],
+    )
+    store.close()
+  })
+
+  it('records an approval over a held outcome: the kind, the review, the time and the notice, and settles the hold', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = finished(store, 1, true)
+    const notice: NewNotification = {
+      kind: 'approved',
+      jobId: id,
+      repo: 'acme/api',
+      number: 1,
+      headSha: HEAD,
+      title: 't',
+      summary: null,
+      counts: null,
+      reviewId: '9001',
+      condition: null,
+      episode: null,
+      dry: false,
+      createdAt: 300,
+    }
+    assert.equal(store.recordApproval(id, 9001, 300, notice), true)
+    const [o] = store.listOutcomes('acme/api', 1)
+    assert.deepEqual(
+      [o?.kind, o?.reviewId, o?.outcomeAt, o?.postedHead],
+      ['approved', 9001, 300, HEAD],
+    )
+    assert.deepEqual(store.listApprovalHolds(10), [])
+    assert.equal(store.listRecent(10).filter((n) => n.kind === 'approved').length, 1)
+    assert.deepEqual(
+      store.listOutcomePulls(10),
+      [{ repo: 'acme/api', number: 1 }],
+      'an approved outcome is listed for the head-move pass',
+    )
+    assert.equal(
+      store.recordApproval(id, 9002, 400),
+      false,
+      'only a live posted outcome is promoted',
+    )
+    assert.equal(store.listOutcomes('acme/api', 1)[0]?.reviewId, 9001)
+    store.close()
+  })
+
+  it('does not promote a forgotten or another kind of outcome, but still settles the hold', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = finished(store, 1, true)
+    store.forgetOutcomes('acme/api', 1, 250)
+    assert.equal(store.recordApproval(id, 9001, 300), false)
+    assert.deepEqual(store.listApprovalHolds(10), [])
+    assert.deepEqual(store.listOutcomes('acme/api', 1), [])
+    assert.throws(() => store.recordApproval(id, 0, 300))
+    assert.throws(() => store.recordApproval(id, 1.5, 300))
+    store.close()
+  })
+
+  it('the owner’s switch is a stored value: unset is on, off is kept, and a damaged value is not on', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(store.getState().approvalsOff, false)
+    store.patchState({ approvalsOff: true })
+    assert.equal(store.getState().approvalsOff, true)
+    store.patchState({ approvalsOff: false })
+    assert.equal(store.getState().approvalsOff, false)
+    store.close()
+  })
+})

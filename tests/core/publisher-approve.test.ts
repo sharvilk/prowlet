@@ -1,0 +1,325 @@
+// Writing an approval: the publisher's approval branch with a recording writer and no network. One approval
+// request after the last look and the record; a held-back approval goes out as the Comment the policy would have
+// chosen; a lost answer is looked for; and the approval call is read from the writer only for an approval.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { markerFor } from '../../src/core/marker.js'
+import { SENTENCES, asCleanedFinding, postHeldApproval, publish } from '../../src/core/publisher.js'
+import type { ApproveInput, LivePull } from '../../src/core/publisher.js'
+import type { NotApprovedWhy } from '../../src/core/approvalGates.js'
+import type { StateNote } from '../../src/core/prState.js'
+import { finding } from '../findingFixtures.js'
+import { fakeWriter } from '../fakeWriter.js'
+
+const HEAD = '0123456789abcdef0123456789abcdef01234567'
+const OWNER = 'sharvilk'
+const REPO = 'octo/hello-world'
+const MARKER = markerFor(HEAD) ?? ''
+
+const OPEN: LivePull = {
+  repo: REPO,
+  number: 12,
+  state: 'open',
+  merged: false,
+  draft: false,
+  headSha: HEAD,
+  labels: [],
+  author: { login: 'riley', isBot: false },
+  requestedUsers: [OWNER],
+  requestedTeamIds: [],
+  repositoryId: '5001',
+}
+
+const nit = () => {
+  const made = asCleanedFinding(finding('n', { severity: 'nit', line: 20 }))
+  assert.ok(made !== null)
+  return made
+}
+
+type Fake = ReturnType<typeof fakeWriter>
+
+function approval(
+  over: Partial<ApproveInput> = {},
+  w: Fake = fakeWriter(),
+  order: string[] = [],
+  live: LivePull = OPEN,
+) {
+  const input: ApproveInput = {
+    reviewedHead: HEAD,
+    job: { repo: REPO, number: 12, head: HEAD },
+    findings: { blocking: [], questions: [], dropped: [], nits: [nit()] },
+    lensesRan: ['correctness', 'intent'],
+    notOpened: [],
+    deleted: [],
+    binary: [],
+    stateNotes: [] as StateNote[],
+    ownerLogin: OWNER,
+    viewerLogin: OWNER,
+    readPull: () => {
+      order.push('read')
+      return Promise.resolve(live)
+    },
+    decision: { kind: 'approve', reason: 'clean_pass_opted_in' },
+    writer: w.writer,
+    beforeApprove: () => {
+      order.push('look')
+      return Promise.resolve(null)
+    },
+    logApproval: () => {
+      order.push('log')
+      return Promise.resolve('logged')
+    },
+    beforeSubmit: () => {
+      order.push('commentLook')
+      return Promise.resolve(null)
+    },
+    lookUpPosted: () => Promise.resolve(null),
+    ...over,
+  }
+  return { input, w, order }
+}
+
+describe('an approval', () => {
+  it('is read, looked at, recorded and then posted, in that order, as one request', async () => {
+    const { input, w, order } = approval()
+    w.approveWith((i) => {
+      order.push('post')
+      assert.equal(i.commitId, HEAD)
+      return { ok: true, reviewId: 4242 }
+    })
+    const r = await publish(input)
+    assert.deepEqual(order, ['read', 'look', 'log', 'post'])
+    assert.equal(r.kind, 'approved')
+    assert.equal(r.sentence, SENTENCES.approved)
+    assert.deepEqual([w.created(), w.commented(), w.submitted(), w.dismissed()], [[], [], [], []])
+    const body = w.approved()[0]?.body ?? ''
+    assert.ok(body.startsWith('Approved by PRowlet: no blocking findings.'), body)
+    assert.ok(body.includes('1 nit;'))
+    assert.ok(body.includes(`Posted by PRowlet for @${OWNER} · reviewed at ${HEAD}`))
+    assert.ok(body.trimEnd().endsWith(MARKER), 'the marker is last')
+    assert.equal(w.approved()[0]?.comments.length, 1, 'the nit is an inline comment')
+  })
+
+  it('is not tried for a pull request that moved, closed, is a draft or is the owner’s own: the look is never asked', async () => {
+    for (const live of [
+      { ...OPEN, headSha: 'f'.repeat(40) },
+      { ...OPEN, state: 'closed' as const },
+      { ...OPEN, merged: true },
+      { ...OPEN, draft: true },
+      { ...OPEN, author: { login: 'SharvilK', isBot: false } },
+    ]) {
+      const { input, w, order } = approval({}, fakeWriter(), [], live)
+      const r = await publish(input)
+      assert.notEqual(r.kind, 'approved')
+      assert.deepEqual(order, ['read'])
+      assert.deepEqual(w.calls, [])
+    }
+  })
+
+  it('is held back by the look: the review goes out as a Comment that says why, and no record is written', async () => {
+    const holds: NotApprovedWhy[] = ['owner_switch_off', 'label', 'paused', 'state', 'unreadable']
+    for (const why of holds) {
+      const { input, w, order } = approval({ beforeApprove: () => Promise.resolve({ why }) })
+      const r = await publish(input)
+      assert.deepEqual(r, {
+        kind: 'posted',
+        reviewId: 4242,
+        inline: 1,
+        inBody: 0,
+        sentence: SENTENCES.posted,
+        notApproved: why,
+      })
+      assert.deepEqual(order, ['read', 'commentLook'], why)
+      assert.deepEqual(w.approved(), [])
+      assert.ok((w.commented()[0]?.body ?? '').includes('Not approved because:'), why)
+    }
+  })
+
+  it('uses the state notes the look read, so the Comment names the blocker as it is now', async () => {
+    const notes: StateNote[] = [
+      {
+        text: 'Not approvable until the checks pass.',
+        blocks: true,
+        because: 'the checks have not passed',
+      },
+    ]
+    const { input, w } = approval({
+      beforeApprove: () => Promise.resolve({ why: 'state', notes }),
+    })
+    await publish(input)
+    const body = w.commented()[0]?.body ?? ''
+    assert.ok(body.includes('Not approved because: the checks have not passed.'), body)
+  })
+
+  it('is a private draft when the Comment’s own look says no too', async () => {
+    const { input, w } = approval({
+      beforeApprove: () => Promise.resolve({ why: 'paused' }),
+      beforeSubmit: () => Promise.resolve('paused'),
+    })
+    const r = await publish(input)
+    assert.equal(r.kind, 'kept_as_draft')
+    assert.deepEqual([w.approved(), w.commented()], [[], []])
+    assert.equal(w.created().length, 1)
+  })
+
+  it('a look that throws holds the approval back as unreadable', async () => {
+    const { input, w } = approval({
+      beforeApprove: () => Promise.reject(new Error('boom')),
+    })
+    const r = await publish(input)
+    assert.equal(r.kind, 'posted')
+    assert.deepEqual(w.approved(), [])
+  })
+
+  it('a record that cannot be written holds it back, as does one an earlier attempt wrote', async () => {
+    const { input, w } = approval({ logApproval: () => Promise.reject(new Error('disk')) })
+    const r = await publish(input)
+    assert.equal(r.kind, 'posted')
+    assert.equal(r.kind === 'posted' ? r.notApproved : '', 'not_logged')
+    assert.deepEqual(w.approved(), [])
+
+    const again = approval({ logApproval: () => Promise.resolve('already') })
+    const second = await publish(again.input)
+    assert.deepEqual(second, {
+      kind: 'approval_unconfirmed',
+      sentence: SENTENCES.approval_unconfirmed,
+    })
+    assert.deepEqual(again.w.calls, [], 'nothing at all is written for a head that has a record')
+  })
+
+  it('a lost answer is looked for among the approvals; found, it is the approval, not found it may be on the pull request', async () => {
+    const asked: boolean[] = []
+    const lost = approval({
+      lookUpPosted: (approved) => {
+        asked.push(approved)
+        return Promise.resolve(77)
+      },
+    })
+    lost.w.approveWith(() => ({ ok: false, kind: 'network', message: 'x' }))
+    const found = await publish(lost.input)
+    assert.deepEqual(found, {
+      kind: 'approved',
+      reviewId: 77,
+      inline: null,
+      inBody: null,
+      sentence: SENTENCES.approved,
+    })
+    assert.deepEqual(asked, [true])
+
+    const gone = approval()
+    gone.w.approveWith(() => ({ ok: false, kind: 'server', message: 'x' }))
+    const unknown = await publish(gone.input)
+    assert.equal(unknown.kind, 'write_failed')
+    assert.equal(unknown.kind === 'write_failed' ? unknown.maybePosted : false, true)
+    assert.equal(unknown.kind === 'write_failed' ? unknown.approving : false, true)
+
+    const refused = approval()
+    refused.w.approveWith(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
+    const no = await publish(refused.input)
+    assert.equal(no.kind === 'write_failed' ? no.maybePosted : 'x', undefined)
+  })
+
+  it('a head that is not the reviewed one is refused before the look', async () => {
+    const { input, w, order } = approval({ job: { repo: REPO, number: 12, head: 'e'.repeat(40) } })
+    const r = await publish(input)
+    assert.equal(r.kind, 're_review_needed')
+    assert.deepEqual(order, ['read'])
+    assert.deepEqual(w.calls, [])
+  })
+
+  it('refuses a reason it does not know, and an approval missing a piece writes nothing', async () => {
+    const odd = approval({
+      decision: { kind: 'approve', reason: 'clean_pass_opted_in', notApproved: 'because' } as never,
+    })
+    assert.equal((await publish(odd.input)).kind, 'bad_input')
+    const pieces = ['beforeApprove', 'logApproval', 'beforeSubmit', 'lookUpPosted'] as const
+    for (const missing of pieces) {
+      const { input, w } = approval({ [missing]: undefined } as never)
+      const r = await publish(input)
+      assert.equal(r.kind, 'approval_not_enabled', missing)
+      assert.deepEqual(w.calls, [], missing)
+    }
+    const noCall = approval()
+    const bare = {
+      ...noCall.input,
+      writer: { createPendingReview: noCall.w.writer.createPendingReview },
+    }
+    const r = await publish(bare as never)
+    assert.equal(r.kind, 'approval_not_enabled')
+  })
+
+  it('the approval call is read from the writer for an approval and for nothing else', async () => {
+    for (const decision of [
+      { kind: 'draft', reason: 'gate_revise' },
+      { kind: 'comment', reason: 'findings' },
+      { kind: 'comment', reason: 'no_blocking' },
+      { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true },
+    ] as const) {
+      const { input, w } = approval({ decision: decision as never })
+      await publish(input)
+      assert.ok(!w.reads.includes('createApprovalReview'), decision.kind)
+    }
+    const { input, w } = approval()
+    await publish(input)
+    assert.ok(w.reads.includes('createApprovalReview'))
+    assert.ok(!w.reads.includes('submitReview') && !w.reads.includes('dismissReview'))
+  })
+})
+
+describe('a held approval, once the state allows it', () => {
+  const held = (w: Fake) => ({
+    repo: REPO,
+    number: 12,
+    head: HEAD,
+    ownerLogin: OWNER,
+    writer: w.writer,
+  })
+
+  it('is one approval pinned to the reviewed commit with no inline comments and the head’s marker last', async () => {
+    const w = fakeWriter()
+    const r = await postHeldApproval(held(w))
+    assert.deepEqual(r, { ok: true, reviewId: 4242 })
+    assert.equal(w.approved().length, 1)
+    const sent = w.approved()[0]
+    assert.deepEqual(
+      [sent?.repo, sent?.number, sent?.commitId, sent?.comments],
+      [REPO, 12, HEAD, []],
+    )
+    assert.ok(sent?.body.startsWith('Approved by PRowlet: no blocking findings.'))
+    assert.ok(sent?.body.trimEnd().endsWith(MARKER))
+    assert.ok(!(sent?.body ?? '').includes('<!--') || (sent?.body ?? '').split('<!--').length === 2)
+  })
+
+  it('refuses a head that is not a full lower-case commit and a login that is not one, before writing', async () => {
+    const w = fakeWriter()
+    for (const bad of [
+      { head: 'abc' },
+      { head: HEAD.toUpperCase() },
+      { ownerLogin: 'not a login' },
+      { ownerLogin: '' },
+    ]) {
+      assert.deepEqual(await postHeldApproval({ ...held(w), ...bad }), {
+        ok: false,
+        kind: 'bad_input',
+      })
+    }
+    assert.deepEqual(w.calls, [])
+  })
+
+  it('hands back the writer’s failure kind, and a throw is internal', async () => {
+    const w = fakeWriter()
+    w.approveWith(() => ({ ok: false, kind: 'rate_limited', message: 'x' }))
+    assert.deepEqual(await postHeldApproval(held(w)), { ok: false, kind: 'rate_limited' })
+    const thrown = {
+      ...held(w),
+      writer: {
+        createApprovalReview: () => {
+          throw new Error('boom')
+        },
+      },
+    }
+    assert.deepEqual(await postHeldApproval(thrown), { ok: false, kind: 'internal' })
+  })
+})

@@ -135,6 +135,168 @@ describe('createCommentReview', () => {
   })
 })
 
+const approvedBody = { ...pendingBody, state: 'APPROVED' }
+
+describe('createApprovalReview', () => {
+  it('posts one request to the reviews path whose event is APPROVE, with the commit, the text and the comments', async () => {
+    const { writer, seen } = setup(reply(200, approvedBody))
+    const r = await writer.createApprovalReview({
+      ...create,
+      comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'a nit' }],
+    })
+    assert.deepEqual(r, { ok: true, reviewId: 80 })
+    assert.equal(seen.length, 1)
+    const { url, init } = seen[0] as Seen
+    assert.equal(url, 'https://api.github.com/repos/octo/hello-world/pulls/12/reviews')
+    assert.equal(init.method, 'POST')
+    assert.equal(headersOf(init)['authorization'], `Bearer ${SECRET}`)
+    assert.deepEqual(JSON.parse(init.body as string), {
+      commit_id: SHA,
+      body: 'Looks fine.',
+      comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'a nit' }],
+      event: 'APPROVE',
+    })
+  })
+
+  it('takes no event from its input: whatever an input says, APPROVE is what is sent, and never REQUEST_CHANGES', async () => {
+    for (const event of [
+      'COMMENT',
+      'REQUEST_CHANGES',
+      'APPROVE',
+      undefined,
+      7,
+      null,
+      ['APPROVE'],
+    ]) {
+      const { writer, seen } = setup(reply(200, approvedBody))
+      await writer.createApprovalReview({ ...create, event } as never)
+      const sent = JSON.parse((seen[0] as Seen).init.body as string) as { event: string }
+      assert.equal(sent.event, 'APPROVE', String(event))
+    }
+  })
+
+  it('succeeds only when GitHub says the review is APPROVED and names the commit that was sent', async () => {
+    for (const state of [
+      'PENDING',
+      'COMMENTED',
+      'CHANGES_REQUESTED',
+      'DISMISSED',
+      'approved',
+      '',
+    ]) {
+      const odd = setup(reply(200, { ...approvedBody, state }))
+      const f = assertFailure(await odd.writer.createApprovalReview(create), 'bad_response')
+      assert.equal(f.reviewId, 80, 'the caller is told a review exists')
+    }
+    const moved = setup(reply(200, { ...approvedBody, commit_id: 'b'.repeat(40) }))
+    assertFailure(await moved.writer.createApprovalReview(create), 'bad_response')
+    const noCommit = setup(reply(200, { id: 80, state: 'APPROVED' }))
+    assertFailure(await noCommit.writer.createApprovalReview(create), 'bad_response')
+    // a commit id in another case is the same commit
+    const upper = setup(reply(200, { ...approvedBody, commit_id: SHA.toUpperCase() }))
+    assert.deepEqual(await upper.writer.createApprovalReview(create), { ok: true, reviewId: 80 })
+  })
+
+  it('refuses the same bad input as a draft, before sending anything', async () => {
+    const { writer, seen } = setup(reply(200, approvedBody))
+    for (const input of [
+      { ...create, commitId: 'abc' },
+      { ...create, repo: 'nope' },
+      { ...create, number: 0 },
+      { ...create, comments: 'x' },
+      { ...create, body: 'x'.repeat(65_537) },
+    ]) {
+      assertFailure(await writer.createApprovalReview(input as never), 'bad_request')
+    }
+    assert.equal(seen.length, 0)
+  })
+
+  it('maps GitHub’s refusals like the other creates, and never throws', async () => {
+    assertFailure(await setup(reply(403, {})).writer.createApprovalReview(create), 'forbidden')
+    assertFailure(await setup(reply(401, {})).writer.createApprovalReview(create), 'auth')
+    assertFailure(await setup(reply(404, {})).writer.createApprovalReview(create), 'not_found')
+    assertFailure(await setup(reply(500, {})).writer.createApprovalReview(create), 'server')
+    assertFailure(
+      await setup(reply(422, { message: 'x' })).writer.createApprovalReview(create),
+      'rejected',
+    )
+    const down = githubWriter({
+      tokens: tokens(),
+      fetchImpl: () => Promise.reject(new Error('no route')),
+    })
+    assertFailure(await down.createApprovalReview(create), 'network')
+    const noToken = setup(reply(200, approvedBody), tokens(true))
+    assertFailure(await noToken.writer.createApprovalReview(create), 'token_unavailable')
+  })
+})
+
+describe('no input produces REQUEST_CHANGES', () => {
+  it('whatever any call is given, the only events ever sent are COMMENT and APPROVE', async () => {
+    let seed = 7
+    const rnd = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff
+      return seed % n
+    }
+    const junk: unknown[] = [
+      'REQUEST_CHANGES',
+      'APPROVE',
+      'COMMENT',
+      'request_changes',
+      '',
+      null,
+      undefined,
+      7,
+      {},
+      [],
+      ['REQUEST_CHANGES'],
+      { toString: () => 'REQUEST_CHANGES' },
+    ]
+    const pick = (): unknown => junk[rnd(junk.length)]
+    const bodies: string[] = []
+    const fetchImpl: FetchLike = (_url, init) => {
+      bodies.push(typeof init.body === 'string' ? init.body : '')
+      return Promise.resolve(
+        new Response(JSON.stringify({ id: 80, state: 'APPROVED', commit_id: SHA }), {
+          status: 200,
+        }),
+      )
+    }
+    const writer = githubWriter({ tokens: tokens(), fetchImpl })
+    for (let n = 0; n < 1500; n++) {
+      const input = {
+        ...create,
+        event: pick(),
+        state: pick(),
+        review_event: pick(),
+        comments:
+          rnd(4) === 0 ? [{ path: 'a', line: 1, side: 'RIGHT', body: 'x', event: pick() }] : [],
+        reviewId: 80,
+        message: 'm',
+      } as never
+      await writer.createPendingReview(input)
+      await writer.createCommentReview(input)
+      await writer.createApprovalReview(input)
+      await writer.submitReview({ ...create, reviewId: 80, event: pick() } as never)
+      await writer.dismissReview(input)
+      await writer.deletePendingReview(input)
+    }
+    assert.ok(bodies.length > 1000, 'requests were really made')
+    for (const body of bodies) {
+      assert.ok(!body.includes('REQUEST_CHANGES'), body)
+      if (body === '') continue
+      const sent = JSON.parse(body) as { event?: string }
+      assert.ok(
+        sent.event === undefined || sent.event === 'COMMENT' || sent.event === 'APPROVE',
+        body,
+      )
+    }
+    const events = new Set(
+      bodies.filter((b) => b !== '').map((b) => (JSON.parse(b) as { event?: string }).event),
+    )
+    assert.ok(events.has('APPROVE') && events.has('COMMENT') && events.has(undefined))
+  })
+})
+
 describe('createPendingReview', () => {
   it('posts to the reviews path with the commit, the text, the comments and no event', async () => {
     const { writer, seen } = setup(reply(200, pendingBody))

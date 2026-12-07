@@ -90,6 +90,45 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     )
   })
 
+  it('off with accept_stale_approval = true: ok, saying the acknowledgement allows it', async () => {
+    const config = `${ONE}accept_stale_approval = true\n`
+    const [r] = await checks(config, github('acme/api', ok(observedRules), notProtected))
+    assert.deepEqual(r, {
+      id: 'approval.stale.acme/api',
+      status: 'ok',
+      message:
+        'acme/api: its default branch does not dismiss approvals on new commits; accept_stale_approval = true accepts that, so approval is allowed there.',
+      fix: null,
+      details: [],
+    })
+  })
+
+  it('unreadable with accept_stale_approval = true: ok too, and without it the fix says how to accept', async () => {
+    const config = `${ONE}accept_stale_approval = true\n`
+    const [accepted] = await checks(config, github('acme/api', ok(copilotOnlyRules), notAdmin))
+    assert.equal(accepted?.status, 'ok')
+    assert.ok(accepted?.message.includes('accept_stale_approval = true accepts that'))
+    const [open] = await checks(ONE, github('acme/api', ok(copilotOnlyRules), notAdmin))
+    assert.equal(open?.status, 'warn')
+    assert.ok(open?.fix?.includes('accept_stale_approval = true'), open?.fix ?? '')
+    const [off] = await checks(ONE, github('acme/api', ok(observedRules), notProtected))
+    assert.ok(off?.fix?.includes('accept_stale_approval = true'), off?.fix ?? '')
+  })
+
+  it('on needs no acknowledgement and says nothing about one', async () => {
+    const config = `${ONE}accept_stale_approval = true\n`
+    const [r] = await checks(config, github('acme/api', ok(dismiss), notProtected))
+    assert.equal(r?.message, 'acme/api: its default branch dismisses approvals on new commits.')
+  })
+
+  it('a wildcard with the acknowledgement still cannot be listed: a warning that says it is accepted', async () => {
+    const gh = new FakeGithub()
+    const [r] = await checks('[repos."acme/*"]\napprove = true\naccept_stale_approval = true\n', gh)
+    assert.equal(r?.status, 'warn')
+    assert.ok(r?.message.includes('accept_stale_approval = true accepts that'))
+    assert.equal(gh.calls.length, 0)
+  })
+
   it('unreadable: classic protection cannot be read by a non-admin', async () => {
     const [r] = await checks(ONE, github('acme/api', ok(copilotOnlyRules), notAdmin))
     assert.equal(r?.status, 'warn')

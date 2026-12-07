@@ -33,6 +33,8 @@ teams = true                         # also review when one of your teams is ask
 
 [repos."acme/api"]
 approve = true                       # this repository may be approved (a switch; no path or size gates)
+publish = "post"                     # approving needs the repository to post
+accept_stale_approval = true         # approve even where a new push does not dismiss an approval
 
 [skip]
 labels = ["no-ai-review"]
@@ -206,6 +208,16 @@ max_gib = 5
 
   it('accepts the documented example configuration', () => {
     const config = load(EXAMPLE_CONFIG)
-    assert.equal(config.watch.repos.find((r) => r.pattern === 'acme/api')?.settings.approve, true)
+    const api = config.watch.repos.find((r) => r.pattern === 'acme/api')?.settings
+    assert.equal(api?.approve, true)
+    assert.equal(api?.acceptStaleApproval, true)
+  })
+
+  it('reads accept_stale_approval with its line number, and refuses anything but true or false', () => {
+    const config = load('[repos."acme/api"]\naccept_stale_approval = false\n')
+    assert.equal(config.watch.repos[0]?.settings.acceptStaleApproval, false)
+    const bad = problems('[repos."acme/api"]\naccept_stale_approval = "yes"\n')
+    assert.equal(bad.length, 1)
+    assert.match(bad[0] ?? '', /^line 2: .*accept_stale_approval' must be true or false/)
   })
 })

@@ -87,6 +87,27 @@ describe('the GitHub reader and the review writer', () => {
       'a fuller writer is cut down',
     )
     assert.equal(a.writer(), a.writer())
+    a.approvalWriter()
+    assert.equal(
+      seen.writer.length,
+      1,
+      'the approval writer is cut from the same writer, built once',
+    )
+    assert.equal(seen.writer[0], tokens)
+  })
+
+  it('hand out the approval path’s writer with exactly its four calls, one instance', () => {
+    const a = app()
+    assert.deepEqual(Object.keys(a.approvalWriter()), [
+      'createPendingReview',
+      'createCommentReview',
+      'createApprovalReview',
+      'dismissReview',
+    ])
+    assert.equal(a.approvalWriter(), a.approvalWriter())
+    assert.notEqual(a.approvalWriter(), a.writer())
+    assert.equal('submitReview' in a.approvalWriter(), false)
+    assert.equal('deletePendingReview' in a.approvalWriter(), false)
   })
 
   it('give the real writer a token source it asks for each request, never a copy of the token', () => {
