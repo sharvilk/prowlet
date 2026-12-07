@@ -54,9 +54,47 @@ describe('the allow-list', () => {
     const config = ok({
       repos: { 'acme/*': { teams: false }, 'acme/api': { teams: true, approve: true } },
     })
-    assert.deepEqual(resolveRepo(config, 'acme/api').settings, { teams: true, approve: true })
-    assert.deepEqual(resolveRepo(config, 'acme/web').settings, { teams: false, approve: false })
+    assert.deepEqual(resolveRepo(config, 'acme/api').settings, {
+      teams: true,
+      approve: true,
+      publish: 'draft',
+    })
+    assert.deepEqual(resolveRepo(config, 'acme/web').settings, {
+      teams: false,
+      approve: false,
+      publish: 'draft',
+    })
     assert.equal(DEFAULT_REPO_SETTINGS.approve, false)
+  })
+
+  it('posts only where a repository says publish = "post"; absent means draft', () => {
+    assert.equal(DEFAULT_REPO_SETTINGS.publish, 'draft')
+    const config = ok({
+      repos: {
+        'acme/*': { publish: 'post' },
+        'acme/api': { publish: 'draft' },
+        'acme/web': { teams: false },
+        'globex/docs': { publish: 'post' },
+        'initech/x': {},
+      },
+    })
+    // the wildcard sets it for the owner's other repositories
+    assert.equal(resolveRepo(config, 'acme/cli').settings.publish, 'post')
+    // the exact entry wins, even when it says draft
+    assert.equal(resolveRepo(config, 'acme/api').settings.publish, 'draft')
+    // an exact entry that does not name the key does not inherit it from the wildcard
+    assert.equal(resolveRepo(config, 'acme/web').settings.publish, 'draft')
+    assert.equal(resolveRepo(config, 'globex/docs').settings.publish, 'post')
+    assert.equal(resolveRepo(config, 'initech/x').settings.publish, 'draft')
+    // all mode with no entry for the repository: draft
+    const all = ok({ watch: { allow: 'all' }, repos: { 'acme/api': { publish: 'post' } } })
+    assert.equal(resolveRepo(all, 'acme/api').settings.publish, 'post')
+    assert.equal(resolveRepo(all, 'other/thing').settings.publish, 'draft')
+  })
+
+  it('has no top-level default for publish', () => {
+    assert.match(error({ publish: 'post' }), /unknown setting 'publish'/)
+    assert.match(error({ watch: { publish: 'post' } }), /watch\.publish/)
   })
 
   it('always skips the no-ai-review label, whatever labels are added', () => {
@@ -86,6 +124,13 @@ describe('the allow-list', () => {
     assert.match(error({ repos: { acme: {} } }), /not a repository/)
     assert.match(error({ repos: { 'acme/api': { approve: 'yes' } } }), /true or false/)
     assert.match(error({ repos: { 'acme/api': { lane: 'draft' } } }), /repos\.acme\/api\.lane/)
+    for (const bad of ['approve', 'POST', 'Draft', '', true, false, 1, null, ['post']]) {
+      assert.match(
+        error({ repos: { 'acme/api': { publish: bad } } }),
+        /repos\.acme\/api\.publish' must be "post" or "draft"/,
+        String(bad),
+      )
+    }
     assert.match(error({ skip: { labels: 'wip' } }), /list/)
   })
 })

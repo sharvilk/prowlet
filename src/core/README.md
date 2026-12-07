@@ -123,6 +123,8 @@ safety_net_search_minutes = 5        # 1 to 1440
 [repos."acme/api"]                   # owner/name, or owner/* for a whole owner; an exact entry beats a wildcard
 teams = false                        # requests made to the owner's teams do not count here (default true)
 approve = false                      # not used by the watcher; kept in the shape so later features extend it
+publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
+                                     # is submitted under the owner's name (see the publication policy). No top-level default.
 
 [skip]
 labels = ["wip"]                     # added to the always-on "no-ai-review"
@@ -133,6 +135,12 @@ authors = ["renovate[bot]"]
 range) with one line naming the setting; it never guesses. `resolveRepo(config, 'acme/api')` returns whether the
 repository is watched and its settings (defaults, then the matching entry). In `all` mode the `[repos.*]` entries
 only adjust settings.
+
+`publish` is `"post"` or `"draft"`; anything else (a boolean, another word, a different case) is refused with a line
+naming the setting. Absent means `"draft"`, so an upgrade never starts posting under the owner's name on its own, and
+there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. The exact
+entry wins over the wildcard as a whole entry, like `teams`: an exact entry that does not name `publish` does not
+inherit it from the wildcard, it reads `"draft"`.
 
 ## The first start and the backlog
 
@@ -1786,6 +1794,7 @@ safety_net_search_minutes = 5  # 1 to 1440
 [repos."acme/api"]             # owner/name or owner/*; per-repository settings
 teams = true                   # review requests made to your teams count
 approve = false
+publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 
 [skip]
 labels = ["wip"]               # added to the built-in no-ai-review
