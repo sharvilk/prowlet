@@ -8,13 +8,18 @@
 
 import type { WithdrawWriter, WriteFailureKind } from './review-writer-types.js'
 
-export type WithdrawWhy = 'head_moved' | 'stopped' | 'closed'
+/** Why PRowlet takes its own approval back; the head-move decision carries it and the message follows it. */
+export type WithdrawReason =
+  'head_moved_approval_proven' | 'stopped_approval_proven' | 'closed_approval_proven'
 
 /** The message GitHub shows beside the dismissed review; one fixed sentence per reason, nothing from the pull request. */
-export const WITHDRAW_MESSAGES: Readonly<Record<WithdrawWhy, string>> = {
-  head_moved: 'PRowlet withdrew its approval because the pull request changed after the approval.',
-  stopped: 'PRowlet withdrew its approval because you told it to stop approving this pull request.',
-  closed: 'PRowlet withdrew its approval because the pull request was closed without merging.',
+export const WITHDRAW_MESSAGES: Readonly<Record<WithdrawReason, string>> = {
+  head_moved_approval_proven:
+    'PRowlet withdrew its approval because the pull request changed after the approval.',
+  stopped_approval_proven:
+    'PRowlet withdrew its approval because you told it to stop approving this pull request.',
+  closed_approval_proven:
+    'PRowlet withdrew its approval because the pull request was closed without merging.',
 }
 
 export type WithdrawResult =
@@ -24,7 +29,7 @@ export type WithdrawResult =
 
 export async function withdrawApproval(
   writer: WithdrawWriter,
-  target: { repo: string; number: number; reviewId: number; why: WithdrawWhy },
+  target: { repo: string; number: number; reviewId: number; why: WithdrawReason },
 ): Promise<WithdrawResult> {
   try {
     const result = await writer.dismissReview({

@@ -6,29 +6,23 @@
 //                                   ▼
 //                      decidePublication ──► silent | needs-you | draft | comment | approve
 //
-// The rules run in order and the first that matches decides. Nothing here can approve while
-// APPROVAL_ENABLED is false; the approval gates themselves are in approvalGates.ts. Reasons are fixed codes, never text from the model or the pull request.
+// The rules run in order and the first that matches decides. Nothing here can approve while the switch in code
+// is off (approvalSwitch.ts); the approval gates themselves are in approvalGates.ts. Reasons are fixed codes,
+// never text from the model or the pull request.
 // A repository whose `publish` is "post" gets a `comment` (a submitted Comment review) where the same
 // review would otherwise be a draft or silent; every needs-you reason still holds a private draft.
 
-import { NO_APPROVE_LABEL, approvalBlock } from './approvalGates.js'
+import { approvalBlock, approvalFactsNow } from './approvalGates.js'
+import { codeSwitch } from './approvalSwitch.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from './approvalGates.js'
 import { firstNotOrdinary, firstSensitiveKind } from './publication-files.js'
 import type { Decision, NeedsYouReason, PolicyInput, ReviewVerdict } from './publication-types.js'
-
-/**
- * Whether the policy may ever return 'approve'. It stays false until the owner has proved the approval path
- * on a throwaway repository and flips it in a change of its own.
- */
-export const APPROVAL_ENABLED = false
 
 /** Author associations GitHub gives to people the repository already trusts. */
 const TRUSTED_ASSOCIATIONS = new Set(['MEMBER', 'OWNER', 'COLLABORATOR'])
 
 /** The lens whose run a fully confident review needs. */
 const INTENT_LENS = 'intent'
-
-export { NO_APPROVE_LABEL }
 
 /** The gate reason that says the model attempted a tool call it was forbidden. */
 const FORBIDDEN_TOOL_REASON = 'forbidden_tool_attempt'
@@ -199,7 +193,7 @@ function untrustedReason(input: PolicyInput): NeedsYouReason | null {
  * only entry point callers use.
  */
 export function decidePublication(input: PolicyInput): Decision {
-  return decideWithSwitch(input, APPROVAL_ENABLED)
+  return decideWithSwitch(input, codeSwitch())
 }
 
 /**
@@ -263,24 +257,31 @@ function gatesOf(
   approvalEnabled: boolean,
 ): ApprovalGateFacts {
   const { verdict, facts, optIn } = input
-  return {
+  return approvalFactsNow({
     codeSwitch: approvalEnabled,
     ownerSwitch: approvalInput?.ownerSwitch === true,
-    optedIn:
-      optIn.approve === true &&
-      text(optIn.repositoryId) &&
-      optIn.repositoryId === facts.repositoryId,
-    posting: input.publish === 'post',
+    // the skip lists and the request were checked when the review was claimed
+    settings: {
+      approve: optIn.approve === true,
+      publish: input.publish,
+      acceptStaleApproval: approvalInput?.acceptStaleApproval === true,
+      skipLabels: [],
+      skipAuthors: [],
+    },
+    pin: text(optIn.repositoryId) ? optIn.repositoryId : null,
     paused: input.paused,
-    skipped: false,
-    requested: true,
-    labelBlocks: input.labels.some((l) => l.toLowerCase() === NO_APPROVE_LABEL),
-    intentRan: verdict.lensesRan.includes(INTENT_LENS),
+    pull: {
+      headSha: input.currentHead,
+      labels: input.labels,
+      authorLogin: '',
+      repositoryId: facts.repositoryId,
+      closed: false,
+    },
     reviewedHead: verdict.reviewedHead,
-    currentHead: input.currentHead,
+    reviewedBaseRef: approvalInput?.reviewedBaseRef ?? '',
+    intentRan: verdict.lensesRan.includes(INTENT_LENS),
     state: approvalInput?.state ?? null,
-    staleAcknowledged: approvalInput?.acceptStaleApproval === true,
-  }
+  })
 }
 
 /** Every rule after the author, fork and team checks; the input is already known to be well-formed. */

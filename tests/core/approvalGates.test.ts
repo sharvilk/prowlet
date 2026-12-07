@@ -27,6 +27,8 @@ const open = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts => ({
   requested: true,
   labelBlocks: false,
   intentRan: true,
+  closed: false,
+  reviewedBaseRef: 'main',
   reviewedHead: HEAD,
   currentHead: HEAD,
   state: clearState(HEAD),
@@ -53,6 +55,12 @@ describe('the approval gates', () => {
     ['the owner is no longer asked', { requested: false }, 'not_requested'],
     ['the no-approve label', { labelBlocks: true }, 'label'],
     ['the intent lens did not run', { intentRan: false }, 'lens'],
+    ['the pull request is closed', { closed: true }, 'closed'],
+    [
+      'the pull request targets another base now',
+      { state: clearState(HEAD, { baseRef: 'release' }) },
+      'base_moved',
+    ],
     ['the head moved', { currentHead: 'b'.repeat(40) }, 'head_moved'],
     ['the state was read for another head', { state: clearState('b'.repeat(40)) }, 'head_moved'],
     ['the state could not be read', { state: null }, 'unreadable'],
@@ -147,6 +155,7 @@ describe('the approval gates', () => {
       requested: false,
       labelBlocks: true,
       intentRan: false,
+      closed: true,
       currentHead: 'b'.repeat(40),
       state: null,
     })
@@ -159,7 +168,8 @@ describe('the approval gates', () => {
       [{ skipped: false }, 'not_requested'],
       [{ requested: true }, 'label'],
       [{ labelBlocks: false }, 'lens'],
-      [{ intentRan: true }, 'head_moved'],
+      [{ intentRan: true }, 'closed'],
+      [{ closed: false }, 'head_moved'],
       [{ currentHead: HEAD }, 'unreadable'],
     ]
     let facts = every

@@ -30,10 +30,12 @@
 // reaches a notification sentence or a history line: only fixed words, and the pull request's own
 // title in the notification's title field, as every other notification carries it.
 
-import { NO_APPROVE_LABEL, approvalBlock } from './approvalGates.js'
-import { approvalsOn } from './approvalSwitch.js'
+import { NO_APPROVE_LABEL, hasLabel, onSkipList } from './approvalGates.js'
+import { HOLDS_PER_PASS, holdNeedsRead, nextHoldCheck, reDecideHold } from './approvalHolds.js'
+import type { ApprovalPassDeps, HoldEnv } from './approvalHolds.js'
 import { stillRequested } from './gate.js'
-import { getPull } from './github-api.js'
+import { getPullWithText } from './github-api.js'
+import type { PullWithText } from './github-api.js'
 import { GithubError } from './github-errors.js'
 import { decideHeadMoves } from './headMoves.js'
 import type {
@@ -42,40 +44,23 @@ import type {
   HeadMoveMalformedReason,
   HeadMoveNeedsYouReason,
   HeadMoveRecord,
+  HeadMoveReview,
 } from './headMoves.js'
 import { asciiLower } from './marker.js'
 import { findViewerReviews, listReviews } from './publishFacts.js'
-import { needsYouNotification, publisherNotification } from './notifications.js'
+import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
-import { APPROVAL_ENABLED } from './publication-policy.js'
-import type { PrState } from './prState.js'
-import { postHeldApproval } from './publisher.js'
-import type { PostSettings } from './publishStep.js'
-import type { PassWriter } from './review-writer-types.js'
+import type { PostSettings } from './watch-scope.js'
 import { withdrawApproval } from './withdraw.js'
-import type { WithdrawWhy } from './withdraw.js'
+import type { WithdrawReason } from './withdraw.js'
 import type { GithubHttp, StoredApprovalHold, StoredOutcome, WatchStore } from './watch-ports.js'
 import type { HistoryEvent, PullFacts, QueuedJob } from './watch-types.js'
-import type { HeadMoveReview, WithdrawReason } from './headMoves.js'
-import type { NotApprovedWhy } from './approvalGates.js'
-import { AMBIGUOUS } from './review-writer-types.js'
-import type { WriteFailureKind } from './review-writer-types.js'
 
 /** The most pull requests one pass looks at. */
 export const MAX_PULLS_PER_PASS = 50
 
 /** How often `start` runs the pass. */
 export const HEAD_MOVE_EVERY_MS = 5 * 60_000
-
-/** What the pass needs to withdraw an approval and to approve a held review; without it the pass changes nothing on GitHub. */
-export type ApprovalPassDeps = {
-  /** Built only when a write is about to happen: a dry pass, or one with nothing to write, never builds it. */
-  writer: () => PassWriter
-  /** The pull request's state at its current head (`readPrState`); it may throw, which holds the approval back. */
-  readState: (repo: string, number: number) => Promise<PrState>
-  /** config.toml read afresh for the repository; null when it cannot be read. */
-  readSettings: (repo: string) => Promise<PostSettings | null>
-}
 
 export type HeadMovePassDeps = {
   /**
@@ -91,8 +76,12 @@ export type HeadMovePassDeps = {
     | 'forgetOutcomes'
     | 'listApprovalHolds'
     | 'settleApprovalHold'
+    | 'deferApprovalHold'
+    | 'leaveApprovalUnconfirmed'
+    | 'markApprovalSettled'
     | 'recordApproval'
     | 'logApproval'
+    | 'approvalLogged'
     | 'getPin'
     | 'getCheck'
     | 'saveCheck'
@@ -103,8 +92,8 @@ export type HeadMovePassDeps = {
   clock: Clock
   approval?: ApprovalPassDeps
   /**
-   * Replaces `APPROVAL_ENABLED` for the re-decision of a held approval. Only tests pass it; no file under `src`
-   * other than this one and the publish step may name it (`tests/lint/policy-switch-override.test.ts`).
+   * Replaces the switch in code (`codeSwitch`) for the re-decision of a held approval. Only tests pass it, through
+   * `Ports.approvalSwitchOverride` (`tests/lint/policy-switch-override.test.ts` pins where it may be named).
    */
   approvalSwitchOverride?: boolean
   /** A dry run queues nothing and raises nothing: it writes one history line saying what it would have done. */
@@ -118,8 +107,6 @@ export type HeadMovePassDeps = {
     dry: string
     wait: string
     removed?: Set<string>
-    /** Jobs whose approval this process already dismissed: not asked of GitHub again. */
-    dismissed?: Set<number>
   }
 }
 
@@ -183,10 +170,12 @@ const WAIT_LINE = (n: number): string =>
   `head moves: ${n} ${n === 1 ? 're-review waits' : 're-reviews wait'} because PRowlet's earlier draft is still pending`
 const UNREAD_LINE = (n: number): string =>
   `head moves: ${n} ${n === 1 ? 'pull request' : 'pull requests'} could not be checked; tried again at the next pass`
-const WITHDRAWN_LINES: Readonly<Record<WithdrawWhy, string>> = {
-  head_moved: 'the head moved after PRowlet approved: its approval was dismissed',
-  stopped: 'you told PRowlet to stop approving this pull request: its approval was dismissed',
-  closed: 'the pull request was closed without merging: PRowlet dismissed its approval',
+const WITHDRAWN_LINES: Readonly<Record<WithdrawReason, string>> = {
+  head_moved_approval_proven: 'the head moved after PRowlet approved: its approval was dismissed',
+  stopped_approval_proven:
+    'you told PRowlet to stop approving this pull request: its approval was dismissed',
+  closed_approval_proven:
+    'the pull request was closed without merging: PRowlet dismissed its approval',
 }
 const WITHDRAW_FAILED_LINE =
   'PRowlet could not dismiss its approval on this pull request; it tries again at the next pass'
@@ -194,12 +183,6 @@ const WITHDRAW_FAILED_SENTENCE =
   'PRowlet could not take back its approval of this pull request, so check it yourself; it tries again at the next pass.'
 const NO_WRITER_LINE =
   'head moves: a withdrawal was asked for, and this run has no writer to carry it out'
-const APPROVED_LINE = 'the pull request state now allows it: PRowlet approved the reviewed commit'
-const APPROVAL_FAILED_LINE = 'the approval of a held review could not be posted'
-const APPROVAL_FAILED_SENTENCE =
-  'PRowlet could not post its approval of this pull request, so it needs your own review.'
-const APPROVAL_UNCONFIRMED_SENTENCE =
-  'PRowlet may already have approved this pull request but could not confirm it, so check the pull request.'
 const QUEUED_LINE = 'the head moved after PRowlet spoke: a fresh review is queued'
 const NEEDS_YOU_LINE = 'the head moved and PRowlet could not act on its own: it needs you'
 const FORGOT_LINE = 'the pull request is closed or merged: PRowlet stopped watching its outcome'
@@ -240,12 +223,12 @@ const SHARED_FAULT: ReadonlySet<string> = new Set([
   'rate_limited',
 ])
 
-type Read = { ok: true; pull: PullFacts } | { ok: false; stopPass: boolean }
+type Read = ({ ok: true } & PullWithText) | { ok: false; stopPass: boolean }
 
 async function read(http: GithubHttp, repo: string, number: number): Promise<Read> {
   try {
-    const pull = await getPull(http, repo, number)
-    return pull === null ? { ok: false, stopPass: false } : { ok: true, pull }
+    const got = await getPullWithText(http, repo, number)
+    return got === null ? { ok: false, stopPass: false } : { ok: true, ...got }
   } catch (error) {
     return { ok: false, stopPass: error instanceof GithubError && SHARED_FAULT.has(error.kind) }
   }
@@ -422,19 +405,44 @@ async function apply(c: PullContext, decision: HeadMoveDecision): Promise<void> 
     case 'needs_you':
       raiseNeedsYou(c, decision)
       return
-    case 'withdraw':
-      await applyWithdraw(c, decision)
-      return
-    case 'wait':
     case 'none':
+      // an approval found already dismissed needs no more reads
+      if (decision.reason === 'already_dismissed') settledApproval(c, decision.record)
+      return
+    case 'withdraw':
+    case 'wait':
       return
   }
 }
 
-const WITHDRAW_WHY: Readonly<Record<WithdrawReason, WithdrawWhy>> = {
-  head_moved_approval_proven: 'head_moved',
-  stopped_approval_proven: 'stopped',
-  closed_approval_proven: 'closed',
+/** Remembers, in the state database, that this record's approval is gone, so its reviews are not read again. */
+function settledApproval(c: PullContext, record: HeadMoveRecord): void {
+  const jobId = jobIdOf(c, record)
+  if (jobId !== null) c.deps.store.markApprovalSettled(jobId, c.deps.clock.now())
+}
+
+/**
+ * Applies one pull request's decisions in this order: every withdrawal first, then the rest. A pull request is not
+ * forgotten while a proven withdrawal for it is unresolved (the dismissal failed), so the next pass tries again; once
+ * every withdrawal is done, a pull request closed without merging is forgotten.
+ */
+async function applyAll(c: PullContext, decisions: HeadMoveDecision[]): Promise<void> {
+  let unresolved = false
+  let closedWithdrawn = false
+  for (const decision of decisions) {
+    if (decision.kind !== 'withdraw') continue
+    const done = await applyWithdraw(c, decision)
+    if (!done) unresolved = true
+    else if (decision.reason === 'closed_approval_proven' && !c.deps.dry) closedWithdrawn = true
+  }
+  for (const decision of decisions) {
+    if (decision.kind === 'withdraw') continue
+    if (decision.kind === 'forget' && unresolved) continue
+    await apply(c, decision)
+  }
+  if (closedWithdrawn && !unresolved) {
+    c.deps.store.forgetOutcomes(c.repo, c.number, c.deps.clock.now())
+  }
 }
 
 /** A notification for a job with a fixed sentence; one episode, so a later pass that fails the same way raises nothing more. */
@@ -463,23 +471,22 @@ function raiseNotice(
 async function applyWithdraw(
   c: PullContext,
   decision: Extract<HeadMoveDecision, { kind: 'withdraw' }>,
-): Promise<void> {
+): Promise<boolean> {
   const { repo, number } = c
   const approval = c.deps.approval
-  const why = WITHDRAW_WHY[decision.reason]
   if (approval === undefined) {
     c.log({ repo, number, headSha: null, detail: NO_WRITER_LINE })
-    return
+    return false
   }
   if (c.deps.dry) {
     c.report.wouldWithdraw++
-    return
+    return true
   }
   const done = await withdrawApproval(approval.writer(), {
     repo,
     number,
     reviewId: decision.reviewId,
-    why,
+    why: decision.reason,
   })
   const jobId = jobIdOf(c, decision.record)
   if (!done.ok) {
@@ -493,174 +500,28 @@ async function applyWithdraw(
         `withdraw_failed:${jobId}`,
       )
     }
-    return
+    return false
   }
   c.report.withdrawn++
-  if (jobId !== null && c.deps.memory !== undefined) {
-    ;(c.deps.memory.dismissed ??= new Set()).add(jobId)
-  }
-  c.log({ repo, number, headSha: null, detail: WITHDRAWN_LINES[why] })
-  if (why === 'closed') c.deps.store.forgetOutcomes(repo, number, c.deps.clock.now())
+  settledApproval(c, decision.record)
+  c.log({ repo, number, headSha: null, detail: WITHDRAWN_LINES[decision.reason] })
+  return true
 }
 
 /** Whether the owner told PRowlet to stop approving here: a no-approve or skip label, a skipped author, or a repository that no longer approves. */
 function toldToStop(pull: PullFacts, settings: PostSettings): boolean {
-  const same = (a: string, b: string): boolean => asciiLower(a) === asciiLower(b)
   return (
     !settings.approve ||
     settings.publish !== 'post' ||
-    pull.labels.some(
-      (l) => same(l, NO_APPROVE_LABEL) || settings.skipLabels.some((s) => same(s, l)),
-    ) ||
-    settings.skipAuthors.some((a) => same(a, pull.author.login))
+    hasLabel(pull.labels, [NO_APPROVE_LABEL]) ||
+    onSkipList(settings, { labels: pull.labels, authorLogin: pull.author.login })
   )
-}
-
-/** The approval gates over facts read fresh, for one hold: the reason it does not hold yet, or null when every gate does. */
-async function holdBlock(c: PullContext, hold: StoredApprovalHold): Promise<NotApprovedWhy | null> {
-  const { approval, store, http } = c.deps
-  if (approval === undefined) return 'unreadable'
-  const fresh = await read(http, c.repo, c.number)
-  if (!fresh.ok) return 'unreadable'
-  const { pull } = fresh
-  let state: PrState | null = null
-  try {
-    state = await approval.readState(c.repo, c.number)
-  } catch {
-    // an unreadable state is a gate that does not hold
-  }
-  const settings = await approval.readSettings(c.repo)
-  let ownerSwitch: boolean
-  let paused: boolean
-  let pin: string | null
-  try {
-    const watcher = store.getState()
-    ownerSwitch = approvalsOn(watcher)
-    paused = watcher.paused
-    pin = store.getPin(c.repo)
-  } catch {
-    return 'unreadable'
-  }
-  if (settings === null) return 'unreadable'
-  const same = (a: string, b: string): boolean => asciiLower(a) === asciiLower(b)
-  const closed = pull.state !== 'open' || pull.merged
-  if (closed) return 'head_moved'
-  return approvalBlock({
-    codeSwitch: c.deps.approvalSwitchOverride ?? APPROVAL_ENABLED,
-    ownerSwitch,
-    optedIn:
-      settings.approve &&
-      pin !== null &&
-      pin === hold.repositoryId &&
-      pull.repositoryId === hold.repositoryId,
-    posting: settings.publish === 'post',
-    paused,
-    skipped:
-      pull.labels.some((l) => settings.skipLabels.some((s) => same(s, l))) ||
-      settings.skipAuthors.some((a) => same(a, pull.author.login)),
-    requested: stillRequested(pull, { login: c.login, teamIds: store.getState().teamIds }),
-    labelBlocks: pull.labels.some((l) => same(l, NO_APPROVE_LABEL)),
-    // the review that was held had its intent lens: only such a review is held
-    intentRan: true,
-    reviewedHead: hold.headSha,
-    currentHead: pull.headSha,
-    state,
-    staleAcknowledged: settings.acceptStaleApproval,
-  })
-}
-
-/** An approval of the held head exists on GitHub: record it as the job's outcome and tell the owner. */
-function recordHeldApproval(c: PullContext, hold: StoredApprovalHold, reviewId: number): void {
-  const { store, clock } = c.deps
-  const now = clock.now()
-  const id = String(reviewId)
-  const notification = /^[0-9]{1,15}$/.test(id)
-    ? publisherNotification(
-        {
-          kind: 'approved',
-          job: {
-            jobId: hold.jobId,
-            repo: c.repo,
-            number: c.number,
-            headSha: hold.headSha,
-            title: c.pull.title,
-          },
-          reviewId: id,
-          dry: false,
-        },
-        now,
-      )
-    : undefined
-  store.recordApproval(hold.jobId, reviewId, now, notification)
-  c.report.approved++
-  c.log({ repo: c.repo, number: c.number, headSha: hold.headSha, detail: APPROVED_LINE })
-}
-
-/** The review GitHub holds as PRowlet's approval of the head, or null. */
-async function approvalOnGithub(c: PullContext, hold: StoredApprovalHold): Promise<number | null> {
-  const found = await findViewerReviews(c.deps.http, c.repo, c.number, c.login, hold.headSha)
-  return found.postedState === 'APPROVED' ? found.postedForHead : null
-}
-
-/**
- * One held approval, every pass until it ends. It ends when the pull request closed, its head moved or the owner is no
- * longer asked; otherwise it waits until every approval gate holds over facts read right now, then writes the record
- * and the approval. One attempt per head: a head that has a record is never approved again, only looked for.
- */
-async function reDecide(c: PullContext, hold: StoredApprovalHold): Promise<void> {
-  const { store, clock } = c.deps
-  if (c.deps.approval === undefined) return
-  const open = c.pull.state === 'open' && !c.pull.merged
-  if (!open || asciiLower(c.pull.headSha) !== asciiLower(hold.headSha) || !stillAsked(c)) {
-    if (!c.deps.dry) store.settleApprovalHold(hold.jobId, clock.now())
-    return
-  }
-  if ((await holdBlock(c, hold)) !== null) return
-  if (c.deps.dry) {
-    c.report.wouldApprove++
-    return
-  }
-  const settle = (): void => store.settleApprovalHold(hold.jobId, clock.now())
-  const notice = (sentence: string, why: string): void => {
-    raiseNotice(c, hold.jobId, hold.headSha, sentence, `approval:${hold.jobId}`)
-    c.log({ repo: c.repo, number: c.number, headSha: hold.headSha, detail: why })
-    settle()
-  }
-  const logged = store.logApproval(c.repo, c.number, hold.headSha, clock.now())
-  if (logged === 'already') {
-    const existing = await approvalOnGithub(c, hold)
-    if (existing === null) notice(APPROVAL_UNCONFIRMED_SENTENCE, APPROVAL_FAILED_LINE)
-    else recordHeldApproval(c, hold, existing)
-    return
-  }
-  const posted = await postHeldApproval({
-    repo: c.repo,
-    number: c.number,
-    head: hold.headSha,
-    ownerLogin: c.login,
-    writer: c.deps.approval.writer(),
-  })
-  if (posted.ok) {
-    recordHeldApproval(c, hold, posted.reviewId)
-    return
-  }
-  // A failure that may have approved anyway: look before saying it did not.
-  if (AMBIGUOUS.has(posted.kind as WriteFailureKind)) {
-    const existing = await approvalOnGithub(c, hold)
-    if (existing !== null) {
-      recordHeldApproval(c, hold, existing)
-      return
-    }
-    notice(APPROVAL_UNCONFIRMED_SENTENCE, APPROVAL_FAILED_LINE)
-    return
-  }
-  notice(APPROVAL_FAILED_SENTENCE, APPROVAL_FAILED_LINE)
 }
 
 /**
  * The facts for the rules, with what an approved record needs: the viewer's reviews (read only when the head moved,
- * the pull request closed or the owner told PRowlet to stop, and an approval of this process's has not already been
- * dismissed) and the stop signal. Null when a read the rules need failed, so the pull request waits for the next pass.
+ * the pull request closed or the owner told PRowlet to stop, and the approval is not already recorded as withdrawn)
+ * and the stop signal. Null when a read the rules need failed, so the pull request waits for the next pass.
  * Without approval dependencies the facts carry no reviews, as before.
  */
 async function withApprovalFacts(
@@ -680,10 +541,9 @@ async function withApprovalFacts(
     const settings = await approval.readSettings(pull.repo)
     stop = settings !== null && toldToStop(pull, settings)
   }
-  const dismissed = deps.memory?.dismissed
-  const pending = approved.filter((o) => dismissed?.has(o.jobId) !== true)
+  const pending = approved.filter((o) => !o.approvalSettled)
   const synthetic: HeadMoveReview[] = approved
-    .filter((o) => dismissed?.has(o.jobId) === true && o.reviewId !== null)
+    .filter((o) => o.approvalSettled && o.reviewId !== null)
     .map((o) => ({ id: o.reviewId as number, authorLogin: login, state: 'DISMISSED', body: null }))
   if (pending.length === 0 || !(moved || stop || facts.state === 'closed')) {
     return { ...facts, reviews: synthetic, stop }
@@ -724,7 +584,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
     login = store.getState().login
     pulls = store.listOutcomePulls(MAX_PULLS_PER_PASS)
     if (deps.approval !== undefined) {
-      holds = store.listApprovalHolds(MAX_PULLS_PER_PASS)
+      holds = store.listApprovalHolds(HOLDS_PER_PASS, clock.now())
       // a pull request with a hold but no approved or needs-you outcome is looked at too
       const seen = new Set(pulls.map((p) => `${asciiLower(p.repo)}#${p.number}`))
       for (const hold of holds) {
@@ -752,6 +612,21 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   const reasons = new Set<string>()
   const waiting = { count: 0 }
 
+  const holdEnv: HoldEnv | null =
+    deps.approval === undefined
+      ? null
+      : {
+          http: deps.http,
+          store,
+          clock,
+          approval: deps.approval,
+          switchOverride: deps.approvalSwitchOverride,
+          dry: deps.dry,
+          login,
+          report,
+          log,
+        }
+
   for (const [at, { repo, number }] of pulls.entries()) {
     report.pulls++
     try {
@@ -764,6 +639,14 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         for (const hold of pullHolds) store.settleApprovalHold(hold.jobId, clock.now())
         continue
       }
+      // A held approval that a local gate stops (a switch, the pause, the repository's settings) costs no read: it waits.
+      const readHolds: StoredApprovalHold[] = []
+      for (const hold of pullHolds) {
+        if (holdEnv !== null && (await holdNeedsRead(holdEnv, hold))) readHolds.push(hold)
+        else if (!deps.dry) store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, clock.now()))
+      }
+      const decidesOutcomes = outcomes.some((o) => o.kind === 'approved' || o.kind === 'needs_you')
+      if (!decidesOutcomes && readHolds.length === 0) continue
       const got = await read(deps.http, repo, number)
       const facts = got.ok ? toFacts(got.pull) : null
       if (!got.ok || facts === null || asciiLower(got.pull.repo) !== asciiLower(repo)) {
@@ -796,11 +679,20 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         allJobs,
         log,
       }
-      for (const decision of decideHeadMoves({ records, facts: [enriched], viewerLogin: login })) {
-        await apply(c, decision)
+      await applyAll(c, decideHeadMoves({ records, facts: [enriched], viewerLogin: login }))
+      let limited = false
+      for (const hold of readHolds) {
+        if (holdEnv !== null && (await reDecideHold(holdEnv, hold, got)) === 'stop') {
+          limited = true
+          break
+        }
       }
-      for (const hold of pullHolds) await reDecide(c, hold)
       jobs = undefined
+      if (limited) {
+        // GitHub is rate limiting: the rest would fail the same way
+        for (const rest of pulls.slice(at + 1)) unread.push(`${rest.repo}#${rest.number}`)
+        break
+      }
     } catch {
       unread.push(`${repo}#${number}`)
     }

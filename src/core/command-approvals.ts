@@ -5,9 +5,8 @@
 // opts in with its `publish` setting and whether the stale-approval rule is accepted in config.toml (`doctor`
 // reads the rule itself).
 
-import { approvalsOn } from './approvalSwitch.js'
+import { approvalsOn, codeSwitch } from './approvalSwitch.js'
 import type { CommandContext } from './commands.js'
-import { APPROVAL_ENABLED } from './publication-policy.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 import type { State } from './command-common.js'
 
@@ -24,7 +23,8 @@ function status({ config, store, context }: State): void {
   const off = !approvalsOn(store.getState())
   const lines = [
     `switch: ${off ? 'off: every would-be approval is a Comment; `prowlet approvals on` turns it on' : 'on: approving is up to the other gates; `prowlet approvals off` turns it off'}`,
-    `in code: ${APPROVAL_ENABLED ? 'on' : 'off: this PRowlet does not approve whatever is set here'}`,
+    'standing approvals: not taken back by a switch, a pause or this setting; a moved head, a stop signal on the pull request or a close takes them back',
+    `in code: ${codeSwitch() ? 'on' : 'off: this PRowlet does not approve whatever is set here'}`,
   ]
   const opted = config.watch.repos.filter((r) => r.settings.approve === true)
   if (opted.length === 0) lines.push('repositories: none has approve = true in config.toml')

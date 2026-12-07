@@ -141,7 +141,6 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
     github: () => gh,
-    writer: () => writerDouble.writer,
     approvalWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),

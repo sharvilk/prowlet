@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { markerFor } from '../../src/core/marker.js'
-import { SENTENCES, asCleanedFinding, postHeldApproval, publish } from '../../src/core/publisher.js'
+import { postHeldApproval } from '../../src/core/approvalHolds.js'
+import { SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type { ApproveInput, LivePull } from '../../src/core/publisher.js'
 import type { NotApprovedWhy } from '../../src/core/approvalGates.js'
 import type { StateNote } from '../../src/core/prState.js'
@@ -93,7 +94,7 @@ describe('an approval', () => {
     assert.deepEqual(order, ['read', 'look', 'log', 'post'])
     assert.equal(r.kind, 'approved')
     assert.equal(r.sentence, SENTENCES.approved)
-    assert.deepEqual([w.created(), w.commented(), w.submitted(), w.dismissed()], [[], [], [], []])
+    assert.deepEqual([w.created(), w.commented(), w.dismissed()], [[], [], []])
     const body = w.approved()[0]?.body ?? ''
     assert.ok(body.startsWith('Approved by PRowlet: no blocking findings.'), body)
     assert.ok(body.includes('1 nit;'))
@@ -208,17 +209,37 @@ describe('an approval', () => {
     })
     assert.deepEqual(asked, [true])
 
+    // not found: the review is kept as a private draft (the record exists, so no second approval), and it may be posted
     const gone = approval()
     gone.w.approveWith(() => ({ ok: false, kind: 'server', message: 'x' }))
     const unknown = await publish(gone.input)
-    assert.equal(unknown.kind, 'write_failed')
-    assert.equal(unknown.kind === 'write_failed' ? unknown.maybePosted : false, true)
-    assert.equal(unknown.kind === 'write_failed' ? unknown.approving : false, true)
+    assert.equal(unknown.kind, 'approval_failed')
+    assert.equal(unknown.kind === 'approval_failed' ? unknown.maybePosted : null, true)
+    assert.equal(gone.w.approved().length, 1, 'one approval attempt only')
+    assert.equal(gone.w.created().length, 1, 'the review is kept as a draft')
+    assert.ok(
+      (gone.w.created()[0]?.body ?? '').includes(
+        'Not approved because: the approval could not be posted.',
+      ),
+    )
+    assert.ok((gone.w.created()[0]?.body ?? '').includes('Drafted with PRowlet'))
 
+    // a refusal that surely made no review: the same draft, not maybe posted
     const refused = approval()
     refused.w.approveWith(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
     const no = await publish(refused.input)
-    assert.equal(no.kind === 'write_failed' ? no.maybePosted : 'x', undefined)
+    assert.equal(no.kind, 'approval_failed')
+    assert.equal(no.kind === 'approval_failed' ? no.maybePosted : null, false)
+    assert.equal(refused.w.created().length, 1)
+
+    // and when even the draft cannot be written, the failure is reported as a failed write
+    const worse = approval()
+    worse.w.approveWith(() => ({ ok: false, kind: 'network', message: 'x' }))
+    worse.w.createWith(() => ({ ok: false, kind: 'server', message: 'x' }))
+    const none = await publish(worse.input)
+    assert.equal(none.kind, 'write_failed')
+    assert.equal(none.kind === 'write_failed' ? none.maybePosted : null, true)
+    assert.equal(none.kind === 'write_failed' ? none.approving : null, true)
   })
 
   it('a head that is not the reviewed one is refused before the look', async () => {
@@ -238,7 +259,7 @@ describe('an approval', () => {
     for (const missing of pieces) {
       const { input, w } = approval({ [missing]: undefined } as never)
       const r = await publish(input)
-      assert.equal(r.kind, 'approval_not_enabled', missing)
+      assert.equal(r.kind, 'bad_input', missing)
       assert.deepEqual(w.calls, [], missing)
     }
     const noCall = approval()
@@ -247,7 +268,7 @@ describe('an approval', () => {
       writer: { createPendingReview: noCall.w.writer.createPendingReview },
     }
     const r = await publish(bare as never)
-    assert.equal(r.kind, 'approval_not_enabled')
+    assert.equal(r.kind, 'bad_input')
   })
 
   it('the approval call is read from the writer for an approval and for nothing else', async () => {
@@ -264,7 +285,7 @@ describe('an approval', () => {
     const { input, w } = approval()
     await publish(input)
     assert.ok(w.reads.includes('createApprovalReview'))
-    assert.ok(!w.reads.includes('submitReview') && !w.reads.includes('dismissReview'))
+    assert.ok(!w.reads.includes('deletePendingReview') && !w.reads.includes('dismissReview'))
   })
 })
 

@@ -38,8 +38,11 @@ const POST: Setup = { publish: 'post' }
 const activeIn = (markdown: string): string[] =>
   renderingProblems(markdown).filter((p) => p !== 'the element strong')
 
-const submittedEvents = (t: ReturnType<typeof build>): string[] =>
-  t.w.submitted().map((s) => s.event)
+/** The writer calls that are neither a draft nor a Comment: a Comment step makes none. */
+const otherCalls = (t: ReturnType<typeof build>): string[] =>
+  t.w.calls
+    .map((c) => c.method)
+    .filter((m) => m !== 'createPendingReview' && m !== 'createCommentReview')
 
 /** The Comment was not posted: the review is a private draft, the owner is told why, and the pull waits. */
 function assertKeptAsDraft(t: ReturnType<typeof build>, step: PublishStepResult, summary: string) {
@@ -64,7 +67,7 @@ describe('a repository that posts', () => {
     const step = await t.step()
     assert.equal(t.w.commented().length, 1)
     assert.equal(t.w.created().length, 0, 'nothing is left pending')
-    assert.deepEqual(t.w.submitted(), [])
+    assert.deepEqual(otherCalls(t), [])
     assert.equal(step.notification?.kind, 'posted')
     assert.equal(step.notification?.reviewId, '4242')
     assert.deepEqual(step.notification?.counts, { blocker: 1, nit: 1, question: 1 })
@@ -579,7 +582,7 @@ describe('no input produces an approval or a request for changes', () => {
       for (const publish of ['post', 'draft'] as const) {
         const t = build({ ...setup, publish })
         await t.step()
-        assert.deepEqual(submittedEvents(t), [], `setup ${i}`)
+        assert.deepEqual(otherCalls(t), [], `setup ${i}`)
         assert.ok(
           t.w.calls.every(
             (c) => c.method === 'createPendingReview' || c.method === 'createCommentReview',

@@ -1,4 +1,4 @@
-// PRowlet writes to GitHub only through the review writer's four routes, and sends one webhook POST to
+// PRowlet writes to GitHub only through the review writer's three routes, and sends one webhook POST to
 // the owner's own address. This gate does not try to recognise a write by how it is spelled. It
 // pins the capabilities: a file may make a network call, import an HTTP or process module, or start
 // `gh` only if it is named below, so a new request site fails by being new, whatever it looks like.
@@ -95,7 +95,6 @@ export const WRITER_FILE = join('ports', 'githubWriter.ts')
 const squash = (text: string): string => text.replace(/\s+/g, '').replace(/,(?=[})])/g, '')
 export const WRITER_TABLE = squash(`{
   create: { method: 'POST', path: (i: Ids) => \`/repos/\${i.repo}/pulls/\${i.number}/reviews\` },
-  submit: { method: 'POST', path: (i: Ids) => \`/repos/\${i.repo}/pulls/\${i.number}/reviews/\${i.reviewId}/events\` },
   dismiss: { method: 'PUT', path: (i: Ids) => \`/repos/\${i.repo}/pulls/\${i.number}/reviews/\${i.reviewId}/dismissals\` },
   remove: { method: 'DELETE', path: (i: Ids) => \`/repos/\${i.repo}/pulls/\${i.number}/reviews/\${i.reviewId}\` },
 }`)
@@ -175,7 +174,7 @@ export const HONEST = [
   'const { method, url } = req',
   "if (init.method === 'GET') return",
   'writer.createPendingReview(args)',
-  'this.writer.submitReview(id)',
+  'this.writer.dismissReview(id)',
   "const GITHUB_API = 'https://api.github.com'",
   'const fetchImpl = options.fetchImpl',
   'type FetchLike = (url: string) => Promise<Response>',
@@ -221,9 +220,9 @@ describe('GitHub access is read-only, except the review writer', () => {
     )
   })
 
-  it('gives the writer exactly the four review routes and no other method or path', () => {
+  it('gives the writer exactly the three review routes and no other method or path', () => {
     const real = readFileSync(join(SRC, WRITER_FILE), 'utf8')
-    assert.equal(writerTable(real).table, WRITER_TABLE, 'exactly the four review routes')
+    assert.equal(writerTable(real).table, WRITER_TABLE, 'exactly the three review routes')
     assert.deepEqual(writerStrays(real), [])
     for (const c of ["  method: 'POST',", 'const p = `/repos/a/b/issues`', 'init.method = verb']) {
       const mutated = real.replace('\nconst SENTENCES', `\n${c}\nconst SENTENCES`)

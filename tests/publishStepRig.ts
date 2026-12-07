@@ -105,6 +105,8 @@ export type Setup = {
   prStateLater?: PrState | 'throws'
   /** What the approval record answers: the first time, or an earlier attempt's record; `throws` cannot be written. */
   logged?: 'logged' | 'already' | 'throws'
+  /** Whether an approval record exists for the head when a found APPROVED review is claimed; default: only when `logged` is `already`. */
+  approvalLogged?: boolean
   /** Replaces the code switch for the decision and the last look; default untouched, so approving is off. */
   approvalSwitch?: boolean
   /** The slug GitHub gives for the owner's requested team (a made-up value, to prove it is cleaned). */
@@ -203,17 +205,18 @@ export function build(over: Setup = {}) {
       repositoryPin: over.pin === undefined ? '5001' : over.pin,
       acceptStaleApproval: over.acceptStale ?? false,
       ownerSwitch: over.ownerSwitch ?? true,
+      ownerSwitchNow: () => {
+        if (over.ownerSwitchLater === 'throws') throw new Error('the state cannot be read')
+        return over.ownerSwitchLater ?? over.ownerSwitch ?? true
+      },
+      logApproval: () => {
+        if (over.logged === 'throws') throw new Error('the state cannot be written')
+        logs.push('logged')
+        return over.logged ?? 'logged'
+      },
+      approvalLogged: () => over.approvalLogged ?? over.logged === 'already',
+      ...(over.approvalSwitch === undefined ? {} : { switchOverride: over.approvalSwitch }),
     },
-    approvalsOnNow: () => {
-      if (over.ownerSwitchLater === 'throws') throw new Error('the state cannot be read')
-      return over.ownerSwitchLater ?? over.ownerSwitch ?? true
-    },
-    logApproval: () => {
-      if (over.logged === 'throws') throw new Error('the state cannot be written')
-      logs.push('logged')
-      return over.logged ?? 'logged'
-    },
-    ...(over.approvalSwitch === undefined ? {} : { approvalSwitchOverride: over.approvalSwitch }),
     pausedNow: () => {
       if (over.pausedLater === 'throws') throw new Error('the state cannot be read')
       return over.pausedLater ?? false

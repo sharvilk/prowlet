@@ -1,9 +1,9 @@
-// `decideWithSwitch` takes the approval switch as an argument so tests can see the approve row. If any
-// other source file called it, that file could approve while the real switch is off. Only the policy file
-// and the publish step (which passes through a test-only override and otherwise lets the real switch
-// decide) may mention it. The override itself, `approvalSwitchOverride`, and the constant `APPROVAL_ENABLED`
-// are named only in the files that decide or re-decide an approval: the policy, the publish step, the
-// head-move pass (which re-decides a held approval) and the status command (which shows the switch).
+// The switch in code has one definition, `APPROVAL_ENABLED` in approvalSwitch.ts, and one way to read it,
+// `codeSwitch(override?)`. `decideWithSwitch` takes the switch as an argument so tests can see the approve row; if
+// any other source file called it, that file could approve while the real switch is off, so only the policy and the
+// publish step name it. The test-only override a run can carry, `approvalSwitchOverride`, is named only where it is
+// declared and handed on (the ports type, the two commands and the head-move pass), and never in the production wiring
+// (`src/index.ts` and `src/ports/`), which is what builds a real run.
 
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -11,9 +11,10 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 const SRC = join(import.meta.dirname, '..', '..', '..', 'src')
+const SWITCH = join('core', 'approvalSwitch.ts')
 const POLICY = join('core', 'publication-policy.ts')
 const STEP = join('core', 'publishStep.ts')
-const PASS = join('core', 'headMovePass.ts')
+const HOLDS = join('core', 'approvalHolds.ts')
 const STATUS = join('core', 'command-approvals.ts')
 
 function files(dir: string): string[] {
@@ -31,29 +32,42 @@ function naming(word: string): string[] {
     .sort()
 }
 
-describe('the approval switch override stays where an approval is decided', () => {
+describe('the switch in code and its override stay where an approval is decided', () => {
+  it('only approvalSwitch.ts names APPROVAL_ENABLED', () => {
+    assert.deepEqual(naming('APPROVAL_ENABLED'), [SWITCH])
+  })
+
+  it('only the files that decide, re-decide or show an approval read the switch', () => {
+    assert.deepEqual(naming('codeSwitch('), [HOLDS, STATUS, POLICY, STEP, SWITCH].sort())
+  })
+
   it('only the policy file and the publish step name decideWithSwitch', () => {
     assert.deepEqual(naming('decideWithSwitch'), [POLICY, STEP].sort())
   })
 
-  it('only the publish step and the head-move pass name the test-only override', () => {
-    assert.deepEqual(naming('approvalSwitchOverride'), [PASS, STEP].sort())
+  it('the override is named only where it is declared and handed on', () => {
+    assert.deepEqual(
+      naming('approvalSwitchOverride'),
+      [
+        join('core', 'command-start.ts'),
+        join('core', 'command-turn.ts'),
+        join('core', 'headMovePass.ts'),
+        join('core', 'ports.ts'),
+      ].sort(),
+    )
   })
 
-  it('only the files that decide, re-decide or show an approval name the real switch', () => {
-    assert.deepEqual(
-      naming('APPROVAL_ENABLED').filter((f) => f !== join('core', 'README.md')),
-      [STATUS, PASS, POLICY, STEP].sort(),
-    )
+  it('the production wiring never sets it', () => {
+    const wiring = files(SRC)
+      .map((f) => f.slice(SRC.length + 1))
+      .filter((f) => f === 'index.ts' || f.startsWith('ports'))
+    assert.ok(wiring.length > 5, 'control: the wiring was found')
+    for (const file of wiring) {
+      assert.ok(!readFileSync(join(SRC, file), 'utf8').includes('approvalSwitchOverride'), file)
+    }
   })
 
   it('the policy file itself does define it (the scan is looking at the right place)', () => {
     assert.ok(readFileSync(join(SRC, POLICY), 'utf8').includes('decideWithSwitch('))
-  })
-
-  it('the production callers never set the override', () => {
-    for (const file of ['command-turn.ts', 'command-start.ts', 'command-run.ts']) {
-      assert.ok(!readFileSync(join(SRC, 'core', file), 'utf8').includes('approvalSwitchOverride'))
-    }
   })
 })

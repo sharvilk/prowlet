@@ -121,6 +121,19 @@ export async function readGithub(
   throw new GithubError('bad_response', `GitHub answered with status ${status}`, { status })
 }
 
+/**
+ * `softRead`, except that a rate limit is not softened: it is thrown, so a caller that stops on a shared fault
+ * (the head-move pass) sees it instead of an answer degraded to "unknown".
+ */
+export async function softReadUnlessLimited<T>(fallback: T, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (error) {
+    if (error instanceof GithubError && error.kind !== 'rate_limited') return fallback
+    throw error
+  }
+}
+
 /** A read that may fail without failing the caller: a `GithubError` gives `fallback`, anything else is a bug and is thrown. */
 export async function softRead<T>(fallback: T, read: () => Promise<T>): Promise<T> {
   try {
@@ -269,10 +282,27 @@ export async function getPull(
   repo: RepoKey,
   number: number,
 ): Promise<PullFacts | null> {
+  return (await getPullWithText(http, repo, number))?.pull ?? null
+}
+
+/** A pull request with its title and description exactly as GitHub gave them, for the pre-trust scan (the parsed title is cleaned). */
+export type PullWithText = { pull: PullFacts; rawTitle: string; rawBody: string }
+
+/** `getPull`, keeping the raw title and description; a title or description of the wrong type is a malformed answer. */
+export async function getPullWithText(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+): Promise<PullWithText | null> {
   const { owner, name } = splitRepoKey(repo)
   try {
     const res = await readGithub(http, `/repos/${owner}/${name}/pulls/${number}`)
-    return parsePull(res.body)
+    const pull = parsePull(res.body)
+    const root = res.body as { title?: unknown; body?: unknown }
+    if (typeof root.title !== 'string' || (root.body !== null && typeof root.body !== 'string')) {
+      throw new GithubError('bad_response', 'GitHub sent a pull request with no readable text')
+    }
+    return { pull, rawTitle: root.title, rawBody: root.body ?? '' }
   } catch (error) {
     if (error instanceof GithubError && (error.status === 404 || error.status === 410)) return null
     throw error

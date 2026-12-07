@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { APPROVAL_ENABLED } from '../../src/core/publication-policy.js'
+import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
 import type { PreTrustResult } from '../../src/core/pretrust.js'
 import type { Decision } from '../../src/core/publication-types.js'
 import { finding } from '../findingFixtures.js'

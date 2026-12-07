@@ -22,6 +22,17 @@ export type RepoSettings = {
   publish: PublishMode
 }
 
+/** What `config.toml` says now about one repository, for the last look before a write and for the head-move pass. */
+export type PostSettings = {
+  publish: PublishMode
+  /** The repository's `approve = true`. */
+  approve: boolean
+  /** The repository's `accept_stale_approval = true`. */
+  acceptStaleApproval: boolean
+  skipLabels: readonly string[]
+  skipAuthors: readonly string[]
+}
+
 export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   teams: true,
   approve: false,
@@ -137,6 +148,15 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
       for (const [key, field] of switches) {
         const v = value[key]
         if (v === undefined) continue
+        // Approval is an explicit choice for one repository, never for everything an owner has.
+        if (
+          pattern.endsWith('/*') &&
+          (key === 'accept_stale_approval' || (key === 'approve' && v === true))
+        ) {
+          return fail(
+            `'repos.${pattern}.${key}' is not allowed on an owner/* entry: approval is a choice for one named repository`,
+          )
+        }
         if (typeof v !== 'boolean') return fail(`'repos.${pattern}.${key}' must be true or false`)
         settings[field] = v
       }

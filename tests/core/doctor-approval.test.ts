@@ -121,14 +121,6 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     assert.equal(r?.message, 'acme/api: its default branch dismisses approvals on new commits.')
   })
 
-  it('a wildcard with the acknowledgement still cannot be listed: a warning that says it is accepted', async () => {
-    const gh = new FakeGithub()
-    const [r] = await checks('[repos."acme/*"]\napprove = true\naccept_stale_approval = true\n', gh)
-    assert.equal(r?.status, 'warn')
-    assert.ok(r?.message.includes('accept_stale_approval = true accepts that'))
-    assert.equal(gh.calls.length, 0)
-  })
-
   it('unreadable: classic protection cannot be read by a non-admin', async () => {
     const [r] = await checks(ONE, github('acme/api', ok(copilotOnlyRules), notAdmin))
     assert.equal(r?.status, 'warn')
@@ -159,14 +151,6 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
       ['approval.stale.acme/api'],
     )
     assert.ok(!gh.paths().some((p) => p.includes('acme/web') || p.includes('acme/docs')))
-  })
-
-  it('says a wildcard cannot be listed, without reading anything', async () => {
-    const gh = new FakeGithub()
-    const [r] = await checks('[repos."acme/*"]\napprove = true\n', gh)
-    assert.equal(r?.status, 'warn')
-    assert.ok(r?.message.endsWith(`${ACK}.`))
-    assert.equal(gh.calls.length, 0)
   })
 
   it('is unreadable, with no request, for a repository name that is not a repository', async () => {

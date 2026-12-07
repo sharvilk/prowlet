@@ -11,6 +11,7 @@
 // decisions.
 
 import { asciiLower, readMarker } from './marker.js'
+import type { WithdrawReason } from './withdraw.js'
 
 export type HeadMoveRecordKind = 'approved' | 'needs_you' | 'draft' | 'posted'
 
@@ -55,10 +56,6 @@ export type HeadMoveInput = {
   facts: HeadMoveFacts[]
   viewerLogin: string
 }
-
-/** Why PRowlet takes its own approval back: the head moved, it was told to stop, or the pull request closed unmerged. */
-export type WithdrawReason =
-  'head_moved_approval_proven' | 'stopped_approval_proven' | 'closed_approval_proven'
 
 export type HeadMoveNoneReason =
   | 'head_unchanged'

@@ -82,6 +82,8 @@ export type ApprovalInput = {
   acceptStaleApproval: boolean
   /** The owner's `prowlet approvals` switch. */
   ownerSwitch: boolean
+  /** The branch the pull request targeted when the review read it; the state must still say so. */
+  reviewedBaseRef: string
 }
 
 export type PolicyInput = {

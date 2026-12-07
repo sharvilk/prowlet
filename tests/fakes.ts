@@ -141,9 +141,6 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       approvalWriter: () => {
         throw new Error('no review writer in this test')
       },
-      writer: () => {
-        throw new Error('no review writer in this test')
-      },
       sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
       cloneStoreBytes: () => Promise.resolve(0),
       workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),

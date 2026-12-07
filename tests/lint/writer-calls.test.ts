@@ -1,12 +1,20 @@
-// PRowlet writes a private draft, a Comment where the owner says so, and (behind every gate) an approval,
-// and takes its own approval back; nothing else. Each of the writer's calls that does more than leave a
-// draft or a Comment is named only where it must be: the writer itself, the file that declares its type,
-// and the one file of the path that uses it. It reads code, not comments, so a sentence that explains why
-// is fine.
+// PRowlet writes a private draft, a Comment where the owner says so, and (behind every gate) an approval, and
+// takes its own approval back; nothing else. Each guarded name is written only where it must be, and the test
+// reads code, not comments, so a sentence that explains why is fine.
 //
-//   submitReview, deletePendingReview   the writer and its type only
-//   createApprovalReview                + the publisher (the approval, and a held approval), + the port that hands it out
+//   submitReview                        nowhere: the call no longer exists
+//   deletePendingReview                 the writer and its type only
+//   createApprovalReview                + the publisher (the approval), approvalHolds.ts (a held approval), and the port that hands it out
 //   dismissReview                       + the withdrawal (core/withdraw.ts),                 + the port that hands it out
+//   postHeldApproval                    approvalHolds.ts only (it defines it and its pass uses it)
+//   approvalWriter                      the port type, the port, and the two commands that give it to the publish step and the pass
+//
+// Lexical limits, stated so nobody mistakes this for a proof: it matches the plain word on a line of code. It does
+// not see a name built from pieces (`writer['create' + 'ApprovalReview']`), `Reflect.get(writer, name)`, a name read
+// from `Object.keys` or `Object.values`, or a call reached through a function that was handed in under another name.
+// A re-export that names the original (`export { postHeldApproval as ok }`), a destructuring rename and an alias of the
+// writer (`const w = writer; w.dismissReview`) do show the name and are caught. The real guards for those are the
+// narrow types (`ApprovalWriter`, `PassWriter`) the code is given and the review of a change that adds a writer call.
 
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -28,18 +36,23 @@ const WRITER_FILES = [join('ports', 'githubWriter.ts'), join('core', 'review-wri
 
 /** Each guarded call and the files that may name it. */
 export const GUARDED: Record<string, ReadonlySet<string>> = {
-  submitReview: new Set(WRITER_FILES),
+  submitReview: new Set(),
   deletePendingReview: new Set(WRITER_FILES),
   createApprovalReview: new Set([
     ...WRITER_FILES,
     join('core', 'publisher.ts'),
+    join('core', 'approvalHolds.ts'),
     join('ports', 'app.ts'),
   ]),
   dismissReview: new Set([...WRITER_FILES, join('core', 'withdraw.ts'), join('ports', 'app.ts')]),
+  postHeldApproval: new Set([join('core', 'approvalHolds.ts')]),
+  approvalWriter: new Set([
+    join('core', 'ports.ts'),
+    join('ports', 'app.ts'),
+    join('core', 'command-turn.ts'),
+    join('core', 'command-start.ts'),
+  ]),
 }
-
-const FORBIDDEN = new RegExp(`\\b(${Object.keys(GUARDED).join('|')})\\b`)
-const ALLOWED = new Set(WRITER_FILES)
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
@@ -73,7 +86,9 @@ describe('no code but the writer and its one user each names submit, dismiss, de
 
   it('catches every way of naming one in an ordinary file', () => {
     for (const bad of [
-      'await writer.submitReview({ reviewId: 1, event: "APPROVE" })',
+      'await writer.submitReview({ reviewId: 1, event: "COMMENT" })',
+      'await postHeldApproval(input)',
+      'const w = deps.approvalWriter()',
       'const f = writer.dismissReview',
       "writer['deletePendingReview'](x)",
       'const { submitReview } = writer',
@@ -102,6 +117,14 @@ describe('no code but the writer and its one user each names submit, dismiss, de
         .length,
       1,
     )
+    assert.equal(
+      namesForbiddenCall(join('core', 'headMovePass.ts'), 'await postHeldApproval(x)').length,
+      1,
+    )
+    assert.deepEqual(
+      namesForbiddenCall(join('core', 'approvalHolds.ts'), 'await postHeldApproval(x)'),
+      [],
+    )
     for (const file of [join('core', 'headMovePass.ts'), join('core', 'publishStep.ts')]) {
       assert.equal(namesForbiddenCall(file, 'writer.createApprovalReview(x)').length, 1, file)
       assert.equal(namesForbiddenCall(file, 'writer.dismissReview(x)').length, 1, file)
@@ -119,11 +142,11 @@ describe('no code but the writer and its one user each names submit, dismiss, de
       assert.deepEqual(namesForbiddenCall('core/other.ts', fine), [], fine)
     }
     assert.deepEqual(
-      namesForbiddenCall(join('ports', 'githubWriter.ts'), 'submitReview(input) {}'),
+      namesForbiddenCall(join('ports', 'githubWriter.ts'), 'deletePendingReview(input) {}'),
       [],
     )
     assert.deepEqual(
-      namesForbiddenCall(join('core', 'review-writer-types.ts'), 'submitReview(i): X'),
+      namesForbiddenCall(join('core', 'review-writer-types.ts'), 'deletePendingReview(i): X'),
       [],
     )
   })
@@ -136,9 +159,6 @@ describe('no code but the writer and its one user each names submit, dismiss, de
           `${name} names ${call}`,
         )
       }
-    }
-    for (const name of ALLOWED) {
-      assert.ok(FORBIDDEN.test(readFileSync(join(SRC, name), 'utf8')), name)
     }
   })
 })

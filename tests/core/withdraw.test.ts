@@ -5,10 +5,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { WITHDRAW_MESSAGES, withdrawApproval } from '../../src/core/withdraw.js'
-import type { WithdrawWhy } from '../../src/core/withdraw.js'
+import type { WithdrawReason } from '../../src/core/withdraw.js'
 import type { DismissReview, WithdrawWriter } from '../../src/core/review-writer-types.js'
 
-const target = (why: WithdrawWhy) => ({ repo: 'acme/api', number: 3, reviewId: 55, why })
+const target = (why: WithdrawReason) => ({ repo: 'acme/api', number: 3, reviewId: 55, why })
 
 function writerOf(answer: ReturnType<WithdrawWriter['dismissReview']> | (() => never)) {
   const calls: DismissReview[] = []
@@ -23,7 +23,11 @@ function writerOf(answer: ReturnType<WithdrawWriter['dismissReview']> | (() => n
 
 describe('withdrawing an approval', () => {
   it('sends one dismissal naming the review and a fixed message for each reason', async () => {
-    for (const why of ['head_moved', 'stopped', 'closed'] as const) {
+    for (const why of [
+      'head_moved_approval_proven',
+      'stopped_approval_proven',
+      'closed_approval_proven',
+    ] as const) {
       const { writer, calls } = writerOf(
         Promise.resolve({ ok: true, reviewId: 55, state: 'DISMISSED' }),
       )
@@ -43,7 +47,7 @@ describe('withdrawing an approval', () => {
   it('is only ok when GitHub says DISMISSED', async () => {
     for (const state of ['APPROVED', 'COMMENTED', '', 'dismissed']) {
       const { writer } = writerOf(Promise.resolve({ ok: true, reviewId: 55, state }))
-      assert.deepEqual(await withdrawApproval(writer, target('head_moved')), {
+      assert.deepEqual(await withdrawApproval(writer, target('head_moved_approval_proven')), {
         ok: false,
         kind: 'not_dismissed',
       })
@@ -52,19 +56,19 @@ describe('withdrawing an approval', () => {
 
   it('hands back the writer’s failure kind, and turns a throw into one', async () => {
     const failed = writerOf(Promise.resolve({ ok: false, kind: 'forbidden', message: 'refused' }))
-    assert.deepEqual(await withdrawApproval(failed.writer, target('stopped')), {
+    assert.deepEqual(await withdrawApproval(failed.writer, target('stopped_approval_proven')), {
       ok: false,
       kind: 'forbidden',
     })
     const thrown = writerOf(() => {
       throw new Error('boom')
     })
-    assert.deepEqual(await withdrawApproval(thrown.writer, target('closed')), {
+    assert.deepEqual(await withdrawApproval(thrown.writer, target('closed_approval_proven')), {
       ok: false,
       kind: 'internal',
     })
     const rejected = writerOf(Promise.reject(new Error('boom')))
-    assert.deepEqual(await withdrawApproval(rejected.writer, target('closed')), {
+    assert.deepEqual(await withdrawApproval(rejected.writer, target('closed_approval_proven')), {
       ok: false,
       kind: 'internal',
     })

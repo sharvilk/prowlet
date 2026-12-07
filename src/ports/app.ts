@@ -11,12 +11,7 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
-import type {
-  ApprovalWriter,
-  CommentWriter,
-  ReviewWriter,
-  WithdrawWriter,
-} from '../core/review-writer-types.js'
+import type { ApprovalWriter, ReviewWriter, WithdrawWriter } from '../core/review-writer-types.js'
 import type { TokenSource } from '../core/watch-ports.js'
 import { CLONES_FOLDER, folderBytes } from './cloneStore.js'
 import { psSessionDetector } from './claudeSessions.js'
@@ -101,7 +96,6 @@ export function nodeApp(deps: {
     log: join(folder, LOG_NAME),
   }
   let http: ReturnType<typeof githubHttp> | undefined
-  let reviewWriter: CommentWriter | undefined
   let approvalWriter: (ApprovalWriter & WithdrawWriter) | undefined
   let fullWriter: ReviewWriter | undefined
   const builtWriter = (): ReviewWriter => {
@@ -154,18 +148,6 @@ export function nodeApp(deps: {
         ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
       })
       return http
-    },
-
-    writer() {
-      if (reviewWriter === undefined) {
-        const full = builtWriter()
-        // Only the two create calls leave this function (a draft, and a review submitted as a Comment); the approval, submit, dismiss and delete calls stay out of reach at run time too.
-        reviewWriter = {
-          createPendingReview: (...args) => full.createPendingReview(...args),
-          createCommentReview: (...args) => full.createCommentReview(...args),
-        }
-      }
-      return reviewWriter
     },
 
     approvalWriter() {

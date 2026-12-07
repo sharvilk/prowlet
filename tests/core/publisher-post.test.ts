@@ -125,7 +125,6 @@ describe('the body and footer of a posted review', () => {
     const result = await publish(input)
     assert.equal(result.kind, 'posted')
     assert.equal(w.created().length, 0, 'nothing is left pending')
-    assert.deepEqual(w.submitted(), [], 'and nothing is submitted separately')
     assert.equal(
       bodyOf(w.commented()[0]),
       [
@@ -585,7 +584,6 @@ describe('no input can produce an approval or a request for changes', () => {
         )
         assert.ok(!('event' in (call.input as object)), `run ${i}`)
       }
-      assert.deepEqual(w.submitted(), [])
       assert.ok(!JSON.stringify(w.calls).match(/APPROVE|REQUEST_CHANGES/))
     }
     assert.ok(posted > 20, 'the random runs reach the post often enough to mean something')

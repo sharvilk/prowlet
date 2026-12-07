@@ -73,17 +73,6 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
   const http = app.github()
   for (const { pattern, settings } of approving) {
     const acknowledged = settings.acceptStaleApproval === true
-    if (pattern.endsWith('/*')) {
-      out.push(
-        result(
-          `approval.stale.${pattern}`,
-          'warn',
-          `${pattern}: approval is on for every repository it covers, which doctor cannot list; ${acknowledgement(acknowledged)}.`,
-          'Name a repository in config.toml to have doctor check it.',
-        ),
-      )
-      continue
-    }
     const [owner, name] = pattern.split('/')
     const repo = repoKey(owner ?? '', name ?? '')
     const rule =

@@ -8,7 +8,8 @@ import { BREAKER_PAUSES_MS } from '../../src/core/breaker.js'
 import { main } from '../../src/core/cli.js'
 import { computeCoverage } from '../../src/core/coverage.js'
 import { parseDiff } from '../../src/core/diffParse.js'
-import { APPROVAL_ENABLED, NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
+import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
+import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelOptions } from '../../src/core/panel.js'
 import { failedNotification } from '../../src/core/notifications.js'
@@ -166,10 +167,6 @@ function rig() {
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
     github: () => gh,
     approvalWriter: () => {
-      state.writerBuilt++
-      return writerDouble.writer
-    },
-    writer: () => {
       state.writerBuilt++
       return writerDouble.writer
     },
@@ -2424,7 +2421,6 @@ describe('publishing a review', () => {
     Object.assign(r.app, {
       tokens: real.tokens,
       github: real.github,
-      writer: real.writer,
       approvalWriter: real.approvalWriter,
     })
     enqueue(1)

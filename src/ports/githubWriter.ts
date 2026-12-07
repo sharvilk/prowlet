@@ -15,7 +15,6 @@ import type {
   DismissReview,
   ReviewComment,
   ReviewWriter,
-  SubmitReview,
   WriteFailure,
   WriteFailureKind,
   WriteResult,
@@ -43,10 +42,6 @@ type Ids = { repo: string; number: number; reviewId: number }
 /** The four routes. The read-only check matches each of these lines exactly. */
 const ROUTES = {
   create: { method: 'POST', path: (i: Ids) => `/repos/${i.repo}/pulls/${i.number}/reviews` },
-  submit: {
-    method: 'POST',
-    path: (i: Ids) => `/repos/${i.repo}/pulls/${i.number}/reviews/${i.reviewId}/events`,
-  },
   dismiss: {
     method: 'PUT',
     path: (i: Ids) => `/repos/${i.repo}/pulls/${i.number}/reviews/${i.reviewId}/dismissals`,
@@ -356,19 +351,6 @@ export function githubWriter(options: {
     createCommentReview: (input) => createReview(input, 'COMMENT'),
 
     createApprovalReview: (input) => createReview(input, 'APPROVE'),
-
-    submitReview: (input: SubmitReview) =>
-      guarded(async () => {
-        if (notAnObject(input)) return refuse('the request is not an object')
-        const ids = checkedIds(input)
-        if (isFailure(ids)) return ids
-        if ((input.event as string) !== 'COMMENT') return refuse('the review event is not COMMENT')
-        const sent = await send(ROUTES.submit, ids, { event: input.event })
-        if (!sent.ok) return sent
-        const review = reviewOf(sent.body)
-        if (review === null) return fail('bad_response')
-        return { ok: true, reviewId: review.id, state: review.state }
-      }),
 
     dismissReview: (input: DismissReview) =>
       guarded(async () => {

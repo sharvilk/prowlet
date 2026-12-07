@@ -41,7 +41,7 @@ describe('an approval', () => {
     const step = await t.step()
     assert.deepEqual(t.logs, ['logged', 'posted'], 'the record is written before the post')
     assert.equal(t.w.approved().length, 1)
-    assert.deepEqual([t.w.created(), t.w.commented(), t.w.submitted()], [[], [], []])
+    assert.deepEqual([t.w.created(), t.w.commented()], [[], []])
     const sent = t.w.approved()[0]
     assert.equal(sent?.commitId, HEAD)
     assert.equal(sent?.repo, 'acme/api')
@@ -479,17 +479,20 @@ describe('the approval record, written before the approval', () => {
 })
 
 describe('what a Comment found already posted for the head is', () => {
-  it('an approval found for the head is recorded as an approval so a later push takes it back', async () => {
-    const t = build({
-      ...APPROVE,
-      reviews: [
-        { id: 55, state: 'APPROVED', user: { login: OWNER }, body: `ok\n\n${markerFor(HEAD)}` },
-      ],
-    })
-    const step = await t.step()
+  it('an approval found for the head is recorded as an approval only with an approval record for that head', async () => {
+    const found = [
+      { id: 55, state: 'APPROVED', user: { login: OWNER }, body: `ok\n\n${markerFor(HEAD)}` },
+    ]
+    const own = build({ ...APPROVE, reviews: found, approvalLogged: true })
+    const step = await own.step()
     assert.equal(step.outcome?.kind, 'approved')
     assert.equal(step.outcome?.reviewId, 55)
-    assert.deepEqual(t.w.approved(), [])
+    assert.deepEqual(own.w.approved(), [])
+    // the owner sent PRowlet's draft as an approval by hand: no record, so it is not PRowlet's to take back
+    const byHand = build({ ...APPROVE, reviews: found, approvalLogged: false })
+    const hand = await byHand.step()
+    assert.equal(hand.outcome?.kind, 'posted')
+    assert.deepEqual(byHand.w.approved(), [])
   })
 
   it('a Comment found for the head is recorded as posted, even when an approval was decided', async () => {

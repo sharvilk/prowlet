@@ -115,7 +115,7 @@ const done = await built.withdraw.withdrawApproval(writer, {
   repo,
   number,
   reviewId: approved.reviewId,
-  why: 'head_moved',
+  why: 'head_moved_approval_proven',
 })
 if (!done.ok) fail(`the withdrawal failed: ${done.kind}`)
 const after = await reviewState(approved.reviewId)

@@ -308,6 +308,39 @@ export async function listReviews(
   return reviews
 }
 
+/**
+ * Whether the viewer has submitted a review of their own (one without a PRowlet marker: by hand, Request changes, Approve or
+ * Comment) since `sinceMs`, from one read of the reviews. `unreadable` when a page could not be read.
+ */
+export async function viewerReviewedSince(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  viewer: string,
+  sinceMs: number,
+): Promise<'none' | 'newer' | 'unreadable'> {
+  for (let page = 1; page <= REVIEW_PAGES; page++) {
+    const got = await getBody(
+      http,
+      `${pullPath(repo, number)}/reviews?per_page=${PAGE_SIZE}&page=${page}`,
+    )
+    if (!got.ok || !Array.isArray(got.body)) return 'unreadable'
+    const body = got.body as unknown[]
+    for (const entry of body) {
+      if (!isRecord(entry) || entry['state'] === 'PENDING') continue
+      const login = optionalRecord(entry, 'user')?.['login']
+      if (typeof login !== 'string' || asciiLower(login) !== asciiLower(viewer)) continue
+      const text = entry['body']
+      if (typeof text === 'string' && readMarker(text, login, viewer) !== null) continue
+      const at = typeof entry['submitted_at'] === 'string' ? Date.parse(entry['submitted_at']) : NaN
+      // a review whose time cannot be read counts as newer: the approval does not go over it
+      if (Number.isNaN(at) || at > sinceMs) return 'newer'
+    }
+    if (body.length < PAGE_SIZE) break
+  }
+  return 'none'
+}
+
 /** `findViewerReviews` for a caller that only needs the viewer's pending review. */
 export async function findPendingReview(
   http: GithubHttp,

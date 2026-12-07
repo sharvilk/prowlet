@@ -67,7 +67,6 @@ export type CreatePendingReview = PullRef & {
   comments: readonly ReviewComment[]
 }
 
-export type SubmitReview = PullRef & { reviewId: number; event: 'COMMENT' }
 export type DismissReview = PullRef & { reviewId: number; message: string }
 export type DeletePendingReview = PullRef & { reviewId: number }
 
@@ -81,7 +80,6 @@ export type ReviewWriter = {
    * answers that the review is approved and names the commit that was sent.
    */
   createApprovalReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
-  submitReview(input: SubmitReview): Promise<WriteResult<{ reviewId: number; state: string }>>
   dismissReview(input: DismissReview): Promise<WriteResult<{ reviewId: number; state: string }>>
   deletePendingReview(input: DeletePendingReview): Promise<WriteResult<Record<never, never>>>
 }

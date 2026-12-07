@@ -14,12 +14,12 @@ import {
   sensitiveKind,
 } from '../../src/core/publication-files.js'
 import {
-  APPROVAL_ENABLED,
   NEEDS_YOU_SUMMARIES,
   decidePublication,
   decideWithSwitch,
 } from '../../src/core/publication-policy.js'
 import type { ChangedFile, Decision, PolicyInput } from '../../src/core/publication-types.js'
+import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
 import { scanPreTrust } from '../../src/core/pretrust.js'
 import { clearState, openApproval } from '../approvalFixtures.js'
 
@@ -773,6 +773,7 @@ describe('property: approve only when every precondition holds', () => {
         ]),
         acceptStaleApproval: pick([false, true]),
         ownerSwitch: pick([true, true, true, false]),
+        reviewedBaseRef: 'main',
       },
     }
   }

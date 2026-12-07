@@ -27,6 +27,7 @@ export function openApproval(head: string, over: Partial<ApprovalInput> = {}): A
     state: clearState(head),
     acceptStaleApproval: false,
     ownerSwitch: true,
+    reviewedBaseRef: 'main',
     ...over,
   }
 }

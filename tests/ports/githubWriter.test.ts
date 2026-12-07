@@ -276,7 +276,6 @@ describe('no input produces REQUEST_CHANGES', () => {
       await writer.createPendingReview(input)
       await writer.createCommentReview(input)
       await writer.createApprovalReview(input)
-      await writer.submitReview({ ...create, reviewId: 80, event: pick() } as never)
       await writer.dismissReview(input)
       await writer.deletePendingReview(input)
     }
@@ -518,66 +517,6 @@ describe('createPendingReview', () => {
   })
 })
 
-describe('submitReview', () => {
-  it('posts the event to the review’s events path', async () => {
-    for (const event of ['COMMENT'] as const) {
-      const { writer, seen } = setup(reply(200, { id: 80, state: 'COMMENTED' }))
-      const r = await writer.submitReview({
-        repo: 'octo/hello-world',
-        number: 12,
-        reviewId: 80,
-        event,
-      })
-      assert.deepEqual(r, { ok: true, reviewId: 80, state: 'COMMENTED' })
-      const { url, init } = seen[0] as Seen
-      assert.equal(url, 'https://api.github.com/repos/octo/hello-world/pulls/12/reviews/80/events')
-      assert.equal(init.method, 'POST')
-      assert.equal(headersOf(init)['authorization'], `Bearer ${SECRET}`)
-      assert.deepEqual(JSON.parse(init.body as string), { event })
-    }
-  })
-
-  it('refuses REQUEST_CHANGES and anything else, and a bad review id, before any request', async () => {
-    const { writer, seen } = setup(reply(200, { id: 80, state: 'APPROVED' }))
-    for (const event of ['REQUEST_CHANGES', 'APPROVE', 'PENDING', '', 'approve'] as const) {
-      assertFailure(
-        await writer.submitReview({
-          repo: 'octo/hello-world',
-          number: 12,
-          reviewId: 80,
-          event: event as 'COMMENT',
-        }),
-        'bad_request',
-      )
-    }
-    for (const reviewId of [0, -1, 2.5, Number.NaN]) {
-      assertFailure(
-        await writer.submitReview({
-          repo: 'octo/hello-world',
-          number: 12,
-          reviewId,
-          event: 'COMMENT',
-        }),
-        'bad_request',
-      )
-    }
-    assert.equal(seen.length, 0)
-  })
-
-  it('maps an unexpected reply to bad_response', async () => {
-    const { writer } = setup(reply(200, { state: 'APPROVED' }))
-    assertFailure(
-      await writer.submitReview({
-        repo: 'octo/hello-world',
-        number: 12,
-        reviewId: 80,
-        event: 'COMMENT',
-      }),
-      'bad_response',
-    )
-  })
-})
-
 describe('dismissReview', () => {
   it('puts the message to the dismissals path', async () => {
     const { writer, seen } = setup(reply(200, { id: 80, state: 'DISMISSED' }))
@@ -801,7 +740,6 @@ describe('failures common to every operation', () => {
       await writer.createPendingReview(bad(null)),
       await writer.createPendingReview(bad(undefined)),
       await writer.createPendingReview(bad('x')),
-      await writer.submitReview(bad(null)),
       await writer.dismissReview(bad(null)),
       await writer.deletePendingReview(bad(null)),
       await writer.deletePendingReview(bad({ repo: {}, number: 1, reviewId: 2 })),

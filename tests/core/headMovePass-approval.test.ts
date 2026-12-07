@@ -10,7 +10,7 @@ import { markerFor } from '../../src/core/marker.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import type { PrState } from '../../src/core/prState.js'
-import type { PostSettings } from '../../src/core/publishStep.js'
+import type { PostSettings } from '../../src/core/watch-scope.js'
 import { WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
 import type { NewJob, OutcomeKind, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
@@ -157,7 +157,12 @@ describe('withdrawing an approval', () => {
     speak(1, 'approved', OLD)
     const report = await headMovePass(r.deps)
     assert.deepEqual(r.w.dismissed(), [
-      { repo: REPO, number: 1, reviewId: 4242, message: WITHDRAW_MESSAGES.head_moved },
+      {
+        repo: REPO,
+        number: 1,
+        reviewId: 4242,
+        message: WITHDRAW_MESSAGES.head_moved_approval_proven,
+      },
     ])
     assert.deepEqual([report.withdrawn, report.queued, report.notified], [1, 1, 0])
     assert.ok(store.listEvents(20).some((e) => e.detail.includes('its approval was dismissed')))
@@ -270,7 +275,12 @@ describe('told to stop', () => {
       speak(1, 'approved', OLD)
       const report = await headMovePass(r.deps)
       assert.deepEqual(r.w.dismissed(), [
-        { repo: REPO, number: 1, reviewId: 4242, message: WITHDRAW_MESSAGES.stopped },
+        {
+          repo: REPO,
+          number: 1,
+          reviewId: 4242,
+          message: WITHDRAW_MESSAGES.stopped_approval_proven,
+        },
       ])
       assert.equal(report.withdrawn, 1)
       assert.equal(report.queued, 0, 'the head did not move: no re-review')
@@ -299,7 +309,7 @@ describe('a pull request that closed', () => {
     speak(1, 'approved', OLD)
     const report = await headMovePass(r.deps)
     assert.deepEqual(r.w.dismissed(), [
-      { repo: REPO, number: 1, reviewId: 4242, message: WITHDRAW_MESSAGES.closed },
+      { repo: REPO, number: 1, reviewId: 4242, message: WITHDRAW_MESSAGES.closed_approval_proven },
     ])
     assert.deepEqual([report.withdrawn, store.listOutcomes(REPO, 1).length], [1, 0])
     r.gh.clear()
@@ -361,7 +371,10 @@ describe('a dry pass', () => {
     const report = await headMovePass(r.deps)
     assert.deepEqual([report.wouldWithdraw, report.wouldApprove], [1, 1])
     assert.equal(r.mutable.writerBuilds, 0)
-    assert.deepEqual([r.w.calls.length, store.listApprovalHolds(10).length], [0, 1])
+    assert.deepEqual(
+      [r.w.calls.length, store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length],
+      [0, 1],
+    )
     assert.ok(
       store
         .listEvents(10)
@@ -384,7 +397,11 @@ describe('re-deciding a review held back by the state alone', () => {
       assert.deepEqual([wait.approved, wait.queued], [0, 0])
     }
     assert.deepEqual(r.w.approved(), [])
-    assert.equal(store.listApprovalHolds(10).length, 1, 'never dropped while open and requested')
+    assert.equal(
+      store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length,
+      1,
+      'never dropped while open and requested',
+    )
     r.mutable.state = clearState(OLD)
     const done = await headMovePass(r.deps)
     assert.equal(done.approved, 1)
@@ -398,7 +415,7 @@ describe('re-deciding a review held back by the state alone', () => {
       store.listOutcomes(REPO, 2).map((o) => [o.kind, o.reviewId, o.jobId]),
       [['approved', 4242, job]],
     )
-    assert.equal(store.listApprovalHolds(10).length, 0)
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 0)
     assert.equal(store.logApproval(REPO, 2, OLD, T0), 'already', 'the record was written')
     assert.deepEqual(notices(), [])
     const approvedRow = store.listRecent(10).find((x) => x.kind === 'approved')
@@ -432,9 +449,10 @@ describe('re-deciding a review held back by the state alone', () => {
       hold(next++)
       await headMovePass(r.deps)
       assert.deepEqual(r.w.approved(), [], JSON.stringify(blocked))
-      assert.equal(store.listApprovalHolds(10).length > 0, true)
+      assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length > 0, true)
       // clear the hold so the next case starts clean
-      for (const h of store.listApprovalHolds(10)) store.settleApprovalHold(h.jobId, T0)
+      for (const h of store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER))
+        store.settleApprovalHold(h.jobId, T0)
     }
   })
 
@@ -483,16 +501,6 @@ describe('re-deciding a review held back by the state alone', () => {
     })
   }
 
-  it('a pull request whose label appears between the pass’s read and the last look is not approved', async () => {
-    const r = rig({ switchOverride: true })
-    hold()
-    // the first read (the pass's own) is clean, the next (the last look) has the label
-    r.pulls.set(2, (nth) => ({ head: OLD, labels: nth === 0 ? [] : ['no-ai-approve'] }))
-    await headMovePass(r.deps)
-    assert.deepEqual(r.w.approved(), [])
-    assert.ok((r.reads.get(2) ?? 0) >= 2)
-  })
-
   it('an accepted stale-approval rule lets the approval through', async () => {
     const r = rig({ switchOverride: true })
     hold()
@@ -510,7 +518,8 @@ describe('re-deciding a review held back by the state alone', () => {
       await headMovePass(r.deps)
       assert.deepEqual(r.w.approved(), [])
       assert.equal(r.mutable.writerBuilds, 0)
-      for (const h of store.listApprovalHolds(10)) store.settleApprovalHold(h.jobId, T0)
+      for (const h of store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER))
+        store.settleApprovalHold(h.jobId, T0)
     }
   })
 
@@ -528,7 +537,7 @@ describe('re-deciding a review held back by the state alone', () => {
       hold(n)
       await headMovePass(r.deps)
       assert.deepEqual(r.w.approved(), [], name)
-      assert.equal(store.listApprovalHolds(10).length, 0, name)
+      assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 0, name)
     }
   })
 
@@ -554,14 +563,18 @@ describe('re-deciding a review held back by the state alone', () => {
     // a crash between the record and the post: the record exists, the review does not
     const crashed = rig({ switchOverride: true })
     store.forgetOutcomes(REPO, 2, T0)
-    speak(3, 'posted', OLD, { hold: true })
+    const crashedJob = speak(3, 'posted', OLD, { hold: true })
     crashed.pulls.set(3, { head: OLD })
     assert.equal(store.logApproval(REPO, 3, OLD, T0), 'logged')
     const report = await headMovePass(crashed.deps)
     assert.deepEqual(crashed.w.approved(), [])
     assert.equal(report.approved, 0)
     assert.match(notices().at(-1)?.summary ?? '', /may already have approved/)
-    assert.equal(store.listApprovalHolds(10).length, 0, 'the hold ends: one attempt per head')
+    // one attempt per head: no second approval, and the hold stays as an unconfirmed approval later passes reconcile
+    assert.deepEqual(
+      store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).map((h) => [h.jobId, h.kind]),
+      [[crashedJob, 'unconfirmed']],
+    )
   })
 
   it('a crash after the post: the approval is found on GitHub and recorded, not posted again', async () => {
@@ -583,7 +596,7 @@ describe('re-deciding a review held back by the state alone', () => {
     hold()
     refused.w.approveWith(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
     await headMovePass(refused.deps)
-    assert.equal(store.listApprovalHolds(10).length, 0)
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 0)
     assert.match(notices().at(-1)?.summary ?? '', /could not post its approval/)
 
     store.forgetOutcomes(REPO, 2, T0)
@@ -609,7 +622,7 @@ describe('re-deciding a review held back by the state alone', () => {
     void _approval
     const report = await headMovePass(without)
     assert.deepEqual([report.approved, r.w.calls.length], [0, 0])
-    assert.equal(store.listApprovalHolds(10).length, 1)
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
   })
 
   it('an approval that was withdrawn on a moved head is not re-approved: its outcome is not a held one', async () => {

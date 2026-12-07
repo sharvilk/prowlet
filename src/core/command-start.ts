@@ -187,7 +187,11 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
             writer: () => app.approvalWriter(),
             readState: (repo, number) => readPrState(deps.http, repo, number),
             readSettings: (repo) => postSettingsNow(state, repo),
+            sleep: (ms) => sleeper.sleep(ms, stop),
           },
+          ...(context.ports.approvalSwitchOverride === undefined
+            ? {}
+            : { approvalSwitchOverride: context.ports.approvalSwitchOverride }),
         })
       }
       for (const event of passEvents(report)) logEvent(state, event)

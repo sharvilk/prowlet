@@ -3,7 +3,6 @@ import type {
   CreatePendingReview,
   DismissReview,
   ReviewWriter,
-  SubmitReview,
   WriteResult,
 } from '../src/core/review-writer-types.js'
 
@@ -31,8 +30,6 @@ export type FakeWriter = {
   approved: () => CreatePendingReview[]
   /** The calls to `dismissReview` only. */
   dismissed: () => DismissReview[]
-  /** The calls to `submitReview` only; the publish step never makes one, so this is always empty. */
-  submitted: () => SubmitReview[]
 }
 
 /**
@@ -55,7 +52,6 @@ export function fakeWriter(): FakeWriter {
     createPendingReview: (input) => record('createPendingReview', input, pendingAnswer(input)),
     createCommentReview: (input) => record('createCommentReview', input, commentAnswer(input)),
     createApprovalReview: (input) => record('createApprovalReview', input, approvalAnswer(input)),
-    submitReview: (input) => record('submitReview', input, { ok: true, reviewId: 1, state: 'X' }),
     dismissReview: (input) =>
       record('dismissReview', input, { ok: true, reviewId: input.reviewId, state: 'DISMISSED' }),
     deletePendingReview: (input) => record('deletePendingReview', input, { ok: true }),
@@ -79,6 +75,5 @@ export function fakeWriter(): FakeWriter {
     commented: () => inputsOf<CreatePendingReview>('createCommentReview'),
     approved: () => inputsOf<CreatePendingReview>('createApprovalReview'),
     dismissed: () => inputsOf<DismissReview>('dismissReview'),
-    submitted: () => inputsOf<SubmitReview>('submitReview'),
   }
 }

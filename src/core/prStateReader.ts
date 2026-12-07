@@ -15,7 +15,7 @@
 // GitHub is read once and not retried here: `mergeable` is null while GitHub works it out, which is
 // reported as `computing`, and the caller reads again later.
 
-import { eachPage, messageOf, readGithub, softRead } from './github-api.js'
+import { eachPage, messageOf, readGithub, softReadUnlessLimited } from './github-api.js'
 import { arr, splitRepoKey } from './github-parse.js'
 import { classifyPrState, classifyStaleApprovalRule } from './prState.js'
 import type { ClassicProtection, PrState, PrStateInputs, StaleApprovalRule } from './prState.js'
@@ -54,7 +54,7 @@ async function readList<T>(
   checkCount: boolean,
 ): Promise<{ items: T[]; complete: boolean }> {
   const read = { items: [] as T[], total: null as number | null, lastPageSize: 0 }
-  return softRead({ items: read.items, complete: false }, async () => {
+  return softReadUnlessLimited({ items: read.items, complete: false }, async () => {
     const end = await eachPage(
       http,
       (page) => `${path}?per_page=${PAGE_SIZE}&page=${page}`,
@@ -76,7 +76,7 @@ async function readList<T>(
 
 function readRules(http: GithubHttp, repo: RepoKey, branch: string): Promise<RulesFacts | null> {
   const { owner, name } = splitRepoKey(repo)
-  return softRead(null, async () => {
+  return softReadUnlessLimited(null, async () => {
     const read = await readList(
       http,
       `/repos/${owner}/${name}/rules/branches/${branchPath(branch)}`,
@@ -94,7 +94,7 @@ function readBranchRequired(
   branch: string,
 ): Promise<RequiredCheck[] | 'not_enabled' | null> {
   const { owner, name } = splitRepoKey(repo)
-  return softRead(null, async () =>
+  return softReadUnlessLimited(null, async () =>
     parseBranchRequired(
       (await readGithub(http, `/repos/${owner}/${name}/branches/${branchPath(branch)}`)).body,
     ),
@@ -103,7 +103,7 @@ function readBranchRequired(
 
 function readClassic(http: GithubHttp, repo: RepoKey, branch: string): Promise<ClassicProtection> {
   const { owner, name } = splitRepoKey(repo)
-  return softRead<ClassicProtection>('unreadable', async () => {
+  return softReadUnlessLimited<ClassicProtection>('unreadable', async () => {
     const res = await readGithub(
       http,
       `/repos/${owner}/${name}/branches/${branchPath(branch)}/protection`,
@@ -135,7 +135,7 @@ async function readChecks(
 
 /** How many commits the base is ahead of the head; null when the compare read failed or is not a number. */
 const readBehindBy = (http: GithubHttp, path: string): Promise<number | null> =>
-  softRead(null, async () => parseBehindBy((await readGithub(http, path)).body))
+  softReadUnlessLimited(null, async () => parseBehindBy((await readGithub(http, path)).body))
 
 /**
  * Classic protection as far as it can be known. When it cannot be read (not an admin), the branch

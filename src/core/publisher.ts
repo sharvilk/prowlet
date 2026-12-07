@@ -30,6 +30,9 @@ import type {
 import { AMBIGUOUS, MAX_COMMENTS } from './review-writer-types.js'
 import type { PullFacts as LivePullFacts } from './watch-types.js'
 
+/** Whether a value read from an untrusted record is a function; the type says which one the caller expects of it. */
+const callable = <T>(value: unknown): value is T => typeof value === 'function'
+
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
@@ -193,9 +196,17 @@ export type PublishOutcome =
       sentence: string
     }
   | { kind: 'approval_unconfirmed'; sentence: string }
+  | {
+      kind: 'approval_failed'
+      /** The review kept as a private draft in place of the approval. */
+      reviewId: number
+      failure: WriteFailureKind
+      /** GitHub's answer was lost and no approval was found: it may be on the pull request. */
+      maybePosted: boolean
+      sentence: string
+    }
   | { kind: 'silent'; sentence: string }
   | { kind: 'needs_you_no_write'; sentence: string }
-  | { kind: 'approval_not_enabled'; sentence: string }
   | { kind: 'own_pull_request'; sentence: string }
   | { kind: 're_review_needed'; sentence: string }
   | { kind: 'closed'; sentence: string }
@@ -238,8 +249,8 @@ export const SENTENCES = {
   silent: 'nothing was written: the policy decided to stay silent',
   needs_you_no_write:
     'nothing was written: this pull request needs the owner, and no draft is allowed',
-  approval_not_enabled: 'nothing was written: approving is not switched on',
   approved: 'an approval was posted for the owner',
+  approval_failed: 'the approval could not be posted, so the review was left as a private draft',
   approval_unconfirmed:
     'nothing was written: an earlier attempt recorded an approval for this head and no review was found, so a second one is not made',
   own_pull_request: "nothing was written: the pull request is the owner's own",
@@ -262,7 +273,8 @@ const MAX_BODY_CHARS = 60_000
 const MAX_LISTED_FILES = 50
 const MAX_SHOWN_CHARS = 200
 
-type Fixed = 'drafted' | 'posted' | 'approved' | 'kept_as_draft' | 'write_failed'
+type Fixed =
+  'drafted' | 'posted' | 'approved' | 'approval_failed' | 'kept_as_draft' | 'write_failed'
 
 function outcome<K extends Exclude<PublishOutcome['kind'], Fixed>>(
   kind: K,
@@ -385,6 +397,16 @@ export function countLine(findings: PublishFindings): string {
   return parts.length === 0 ? last : `${parts.join(', ')} and ${last}`
 }
 
+/** The summary's first line of an approval. */
+export const APPROVED_HEADLINE = 'Approved by PRowlet: no blocking findings.'
+
+/** The footer's first line: who the review was for and the commit it read. */
+export function footerFirstLine(ownerLogin: string, head: string, posted: boolean): string {
+  return posted
+    ? `Posted by PRowlet for @${ownerLogin} · reviewed at ${head}`
+    : `Drafted with PRowlet, checked and sent by @${ownerLogin} · reviewed at ${head}`
+}
+
 function footerLines(input: ReadInput, posted: boolean): string[] {
   const lenses =
     input.lensesRan.length === 0 ? 'none' : input.lensesRan.map((lens) => shown(lens)).join(', ')
@@ -397,10 +419,11 @@ function footerLines(input: ReadInput, posted: boolean): string[] {
   const more = all.length - listed.length
   const files =
     all.length === 0 ? 'none' : `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
-  const first = posted
-    ? `Posted by PRowlet for @${input.ownerLogin} · reviewed at ${input.reviewedHead}`
-    : `Drafted with PRowlet, checked and sent by @${input.ownerLogin} · reviewed at ${input.reviewedHead}`
-  return [first, `Lenses that ran: ${lenses}.`, `Reviewed from the diff only: ${files}.`]
+  return [
+    footerFirstLine(input.ownerLogin, input.reviewedHead, posted),
+    `Lenses that ran: ${lenses}.`,
+    `Reviewed from the diff only: ${files}.`,
+  ]
 }
 
 const TITLES_ONLY_NOTICE = (n: number): string =>
@@ -419,7 +442,7 @@ function firstLines(input: ReadInput, sections: Sections): string[] {
     const sentence = notApprovedSentence(input.notApproved, input.stateNotes)
     const lines =
       input.headline === 'approved'
-        ? ['Approved by PRowlet: no blocking findings.']
+        ? [APPROVED_HEADLINE]
         : [`No blocking findings. Not approved because: ${sentence}.`]
     const { nits } = input.findings
     if (nits.length > 0) lines.push(`${plural(nits.length, 'nit', 'nits')}; ${where}`)
@@ -625,20 +648,24 @@ function readInput(given: PublishInput): ReadInput | null {
     const create = writer.createPendingReview
     if (typeof readPull !== 'function' || typeof create !== 'function') return null
     const post = kind === 'comment' || kind === 'approve' ? writer.createCommentReview : null
-    const piecesGiven =
-      typeof post === 'function' &&
-      typeof beforeSubmit === 'function' &&
-      typeof lookUpPosted === 'function'
+    const lookUp = callable<ApproveInput['lookUpPosted']>(lookUpPosted) ? lookUpPosted : null
+    const submitLook = callable<CommentInput['beforeSubmit']>(beforeSubmit) ? beforeSubmit : null
+    const piecesGiven = typeof post === 'function' && submitLook !== null && lookUp !== null
     if (kind === 'comment' && !piecesGiven) return null
-    // An approval without everything it needs is not made: `publish` answers that approving is not switched on.
     // The approval call is read only for an approval decision, like the Comment call is for a Comment.
     const approve = kind === 'approve' ? writer.createApprovalReview : undefined
+    const approveLook = callable<ApproveInput['beforeApprove']>(beforeApprove)
+      ? beforeApprove
+      : null
+    const logger = callable<ApproveInput['logApproval']>(logApproval) ? logApproval : null
     const approvable =
       kind === 'approve' &&
       piecesGiven &&
       typeof approve === 'function' &&
-      typeof beforeApprove === 'function' &&
-      typeof logApproval === 'function'
+      approveLook !== null &&
+      logger !== null
+    // An approval without everything it needs is refused, like any input of the wrong shape.
+    if (kind === 'approve' && !approvable) return null
     if (notApproved !== undefined && !NOT_APPROVED_WHY.includes(notApproved as NotApprovedWhy)) {
       return null
     }
@@ -706,14 +733,14 @@ function readInput(given: PublishInput): ReadInput | null {
           ? null
           : {
               post: (post as CommentWriter['createCommentReview']).bind(writer),
-              beforeSubmit: beforeSubmit as CommentInput['beforeSubmit'],
-              lookUpPosted: lookUpPosted as ApproveInput['lookUpPosted'],
+              beforeSubmit: submitLook,
+              lookUpPosted: lookUp,
             },
       approval: approvable
         ? {
             post: (approve as ApprovalWriter['createApprovalReview']).bind(writer),
-            before: beforeApprove as ApproveInput['beforeApprove'],
-            log: logApproval as ApproveInput['logApproval'],
+            before: approveLook,
+            log: logger,
           }
         : null,
       headline:
@@ -774,9 +801,6 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   switch (input.decision.kind) {
     case 'silent':
       return outcome('silent')
-    case 'approve':
-      if (input.approval === null || input.comment === null) return outcome('approval_not_enabled')
-      break
     case 'needs-you':
       if (!input.decision.draftAllowed) return outcome('needs_you_no_write')
       break
@@ -906,6 +930,20 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     }
     maybePosted = true
   }
+  if (approving) {
+    // The record is written, so the approval is not tried again; the review is kept as a private draft so nothing is lost.
+    const kept: ReadInput = { ...input, headline: 'short', notApproved: 'approval_failed' }
+    const drafted = await write(kept, plan(kept, false), marker, null)
+    if (drafted.ok) {
+      return {
+        kind: 'approval_failed',
+        reviewId: drafted.reviewId,
+        failure: result.kind,
+        maybePosted,
+        sentence: SENTENCES.approval_failed,
+      }
+    }
+  }
   return {
     kind: 'write_failed',
     failure: result.kind,
@@ -952,50 +990,6 @@ async function write(
       kind: res.kind,
       ...(res.retryAfterMs === undefined ? {} : { retryAfterMs: res.retryAfterMs }),
     }
-  } catch {
-    return { ok: false, kind: 'internal' }
-  }
-}
-
-/** What `postHeldApproval` needs: the commit that was reviewed and the pull request it is on. */
-export type HeldApproval = {
-  repo: string
-  number: number
-  /** The commit the review read: 40 lower-case hex digits. */
-  head: string
-  ownerLogin: string
-  writer: Pick<ApprovalWriter, 'createApprovalReview'>
-}
-
-export type HeldApprovalResult =
-  { ok: true; reviewId: number } | { ok: false; kind: WriteFailureKind | 'bad_input' }
-
-/**
- * The approval of a review whose approval was held back by the pull request's state alone and is now allowed
- * (the head-move pass decides that, over facts read fresh). One approval, no inline comments, pinned to the
- * reviewed commit and carrying the head's marker so a later push can prove it is PRowlet's own.
- */
-export async function postHeldApproval(input: HeldApproval): Promise<HeldApprovalResult> {
-  const marker = markerFor(input.head)
-  if (marker === null || !USER_LOGIN.test(input.ownerLogin)) return { ok: false, kind: 'bad_input' }
-  const body = [
-    'Approved by PRowlet: no blocking findings.',
-    '',
-    'What held the approval back (the checks, a merge conflict or a branch that was behind) no longer does.',
-    '',
-    `Posted by PRowlet for @${input.ownerLogin} · reviewed at ${input.head}`,
-    '',
-    marker,
-  ].join('\n')
-  try {
-    const res = await input.writer.createApprovalReview({
-      repo: input.repo,
-      number: input.number,
-      commitId: input.head,
-      body,
-      comments: [],
-    })
-    return res.ok ? { ok: true, reviewId: res.reviewId } : { ok: false, kind: res.kind }
   } catch {
     return { ok: false, kind: 'internal' }
   }

@@ -76,24 +76,32 @@ export type NewOutcome = {
   repositoryId: string
   /** A `posted` outcome whose approval was held back by the pull request's state alone: the head-move pass re-decides it. */
   holdsApproval?: true
+  /** A `needs_you` outcome whose approval may have been posted without being confirmed: the head-move pass reconciles it. */
+  unconfirmedApproval?: true
 }
 
-/** An approval waiting for the pull request's state to allow it. */
+/** An approval waiting for the pull request's state to allow it (`held`), or one whose write was not confirmed (`unconfirmed`). */
 export type StoredApprovalHold = {
   jobId: number
+  kind: 'held' | 'unconfirmed'
   repo: string
   number: number
   headSha: string
+  /** The branch the review was made against. */
+  baseRef: string
   repositoryId: string
   heldAt: number
+  nextCheckAt: number
 }
 
-export type StoredOutcome = NewOutcome & {
+export type StoredOutcome = Omit<NewOutcome, 'holdsApproval' | 'unconfirmedApproval'> & {
   jobId: number
   repo: string
   number: number
   /** Milliseconds since 1970, when the outcome was recorded. */
   outcomeAt: number
+  /** An approved outcome whose approval was withdrawn or found already dismissed: its reviews are not read again. */
+  approvalSettled: boolean
 }
 
 /** The outbox in the state database (see notifications.ts). Every method is one transaction. */
@@ -225,13 +233,21 @@ export type WatchStore = NotificationStore & {
    * when this head has a record (an earlier attempt, so a second approval is never made). Never removed.
    */
   logApproval(repo: string, number: number, headSha: string, now: number): 'logged' | 'already'
-  /** The approvals held back by the pull request's state that are still waiting, oldest first; `limit` is a positive integer. */
-  listApprovalHolds(limit: number): StoredApprovalHold[]
+  /** Whether an approval record exists for this head: PRowlet counts an `APPROVED` review as its own only then. */
+  approvalLogged(repo: string, number: number, headSha: string): boolean
+  /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
+  listApprovalHolds(limit: number, now: number): StoredApprovalHold[]
+  /** Postpones a hold's next check; it stays open. */
+  deferApprovalHold(jobId: number, nextCheckAt: number): void
+  /** An approval was posted and not confirmed: the hold becomes `unconfirmed` and is reconciled by later passes. */
+  leaveApprovalUnconfirmed(jobId: number, now: number): void
   /** The hold no longer applies (head moved, closed, or approved elsewhere): it is not listed again. */
   settleApprovalHold(jobId: number, now: number): void
+  /** The job's approval was withdrawn or found already dismissed: the head-move pass stops reading its reviews. */
+  markApprovalSettled(jobId: number, now: number): void
   /**
-   * The held review was approved: its job's outcome becomes `approved` with the review id, its hold is settled and
-   * the notification (if any) is written, in one transaction. False when the job's outcome was no longer a live `posted` one.
+   * The review was approved: its job's outcome becomes `approved` with the review id, its hold is settled and
+   * the notification (if any) is written, in one transaction. False when the job's outcome was no longer a live `posted` or `needs_you` one.
    */
   recordApproval(
     jobId: number,

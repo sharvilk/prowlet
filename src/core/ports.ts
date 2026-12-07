@@ -6,7 +6,7 @@ import type { NotifyEvent, NotifyResult } from './notifyEvent.js'
 import type { LockPort } from './lockfile.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
-import type { ApprovalWriter, CommentWriter, WithdrawWriter } from './review-writer-types.js'
+import type { ApprovalWriter, WithdrawWriter } from './review-writer-types.js'
 import type { SessionDetector } from './scheduling.js'
 import type { GithubHttp, TokenSource, WatchStore } from './watch-ports.js'
 
@@ -122,17 +122,15 @@ export type AppPorts = {
   lock: LockPort
   /**
    * The program's one GitHub login: the owner's `gh` account, with its short token cache. The same
-   * instance every time. `github()` reads with it and `writer()` writes with it: a pending review is
+   * instance every time. `github()` reads with it and `approvalWriter()` writes with it: a pending review is
    * visible only to its author, so a 404 can mean "deleted" only for the account that made it.
    */
   tokens(): TokenSource
   /** GitHub, read-only; signs in with `tokens()`. */
   github(): GithubHttp
-  /** The review writer (private drafts, and submitting one as a Comment); signs in with the same `tokens()` object as `github()`. Built on first use, then the same instance. */
-  writer(): CommentWriter
   /**
-   * The approval path's writer: the drafts and Comments of `writer()`, the fixed-event approval, and the dismissal of
-   * PRowlet's own approval. Held only by the publish step's approval branch and the head-move pass; same token source.
+   * The approval path's writer: the drafts and Comments, the fixed-event approval, and the dismissal of
+   * PRowlet's own approval; built on first use, then the same instance. Held only by the publish step's approval branch and the head-move pass; same token source.
    */
   approvalWriter(): ApprovalWriter & WithdrawWriter
   /** Looks for the owner's open Claude Code sessions. */
@@ -223,4 +221,6 @@ export type Ports = {
   signals: SignalSource
   app: AppPorts
   setup: SetupPorts
+  /** Replaces the switch in code (`codeSwitch`) for a whole run; only tests set it, and `src/index.ts` and `src/ports/` never do. */
+  approvalSwitchOverride?: boolean
 }

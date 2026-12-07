@@ -65,7 +65,6 @@ describe('the GitHub reader and the review writer', () => {
           createPendingReview: () => Promise.reject(new Error('no request in this test')),
           createCommentReview: () => Promise.reject(new Error('no request in this test')),
           createApprovalReview: () => Promise.reject(new Error('no request in this test')),
-          submitReview: () => Promise.reject(new Error('no request in this test')),
           dismissReview: () => Promise.reject(new Error('no request in this test')),
           deletePendingReview: () => Promise.reject(new Error('no request in this test')),
         }
@@ -74,26 +73,14 @@ describe('the GitHub reader and the review writer', () => {
     const tokens = a.tokens()
     assert.equal(a.tokens(), tokens)
     a.github()
-    a.writer()
-    a.writer()
+    a.approvalWriter()
+    a.approvalWriter()
     a.github()
     assert.equal(seen.http.length, 1)
     assert.equal(seen.writer.length, 1)
     assert.equal(seen.http[0], tokens)
     assert.equal(seen.writer[0], tokens)
-    assert.deepEqual(
-      Object.keys(a.writer()),
-      ['createPendingReview', 'createCommentReview'],
-      'a fuller writer is cut down',
-    )
-    assert.equal(a.writer(), a.writer())
-    a.approvalWriter()
-    assert.equal(
-      seen.writer.length,
-      1,
-      'the approval writer is cut from the same writer, built once',
-    )
-    assert.equal(seen.writer[0], tokens)
+    assert.equal(a.approvalWriter(), a.approvalWriter())
   })
 
   it('hand out the approval path’s writer with exactly its four calls, one instance', () => {
@@ -105,16 +92,13 @@ describe('the GitHub reader and the review writer', () => {
       'dismissReview',
     ])
     assert.equal(a.approvalWriter(), a.approvalWriter())
-    assert.notEqual(a.approvalWriter(), a.writer())
-    assert.equal('submitReview' in a.approvalWriter(), false)
     assert.equal('deletePendingReview' in a.approvalWriter(), false)
   })
 
   it('give the real writer a token source it asks for each request, never a copy of the token', () => {
     const a = app()
-    assert.equal(typeof a.writer().createPendingReview, 'function')
-    assert.deepEqual(Object.keys(a.writer()), ['createPendingReview', 'createCommentReview'])
-    assert.equal(a.writer(), a.writer())
+    assert.equal(typeof a.approvalWriter().createPendingReview, 'function')
+    assert.equal(a.approvalWriter(), a.approvalWriter())
   })
 })
 

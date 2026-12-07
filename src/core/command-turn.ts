@@ -39,7 +39,7 @@ import type { NotifiedJob } from './notifications.js'
 import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
 import { publishStep, stepEvents } from './publishStep.js'
-import type { PostSettings, PublishStepInput, PublishStepResult } from './publishStep.js'
+import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
 import type { SchedulingCondition } from './scheduling.js'
@@ -48,6 +48,7 @@ import { MAX_CLAIM_ATTEMPTS, claimReviewJob, failedItsJob } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
 import type { StopSignal } from './ports.js'
 import { resolveRepo } from './watch-scope.js'
+import type { PostSettings } from './watch-scope.js'
 import { MAX_EVENTS } from './watch-types.js'
 import type { FailureKind, HistoryEvent } from './watch-types.js'
 import { formatLocal, localDay } from './zonedTime.js'
@@ -272,8 +273,11 @@ function approvalsOnAtStart(store: State['store']): boolean {
 function approvalStepInput(
   store: State['store'],
   config: WatchDeps['config'],
-  repo: string,
+  target: { repo: string; number: number; headSha: string },
+  now: () => number,
+  switchOverride: boolean | undefined,
 ): PublishStepInput['approval'] {
+  const { repo } = target
   const { settings } = resolveRepo(config, repo)
   let pin: string | null = null
   try {
@@ -286,6 +290,10 @@ function approvalStepInput(
     repositoryPin: pin,
     acceptStaleApproval: settings.acceptStaleApproval,
     ownerSwitch: approvalsOnAtStart(store),
+    ownerSwitchNow: () => approvalsOn(store.getState()),
+    logApproval: () => store.logApproval(repo, target.number, target.headSha, now()),
+    approvalLogged: () => store.approvalLogged(repo, target.number, target.headSha),
+    ...(switchOverride === undefined ? {} : { switchOverride }),
   }
 }
 
@@ -472,9 +480,13 @@ export async function claimAndReview(
       dry,
       state: watcherState(store),
       publish: resolveRepo(deps.config, target.repo).settings.publish,
-      approval: approvalStepInput(store, deps.config, target.repo),
-      approvalsOnNow: () => approvalsOn(store.getState()),
-      logApproval: () => store.logApproval(target.repo, target.number, target.headSha, clock.now()),
+      approval: approvalStepInput(
+        store,
+        deps.config,
+        target,
+        () => clock.now(),
+        context.ports.approvalSwitchOverride,
+      ),
       readState: (repo, number) => readPrState(deps.http, repo, number),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
