@@ -1,6 +1,6 @@
 // The publication policy where a repository posts: each outcome in both directions (a repository
 // that says publish = "post", and one that says "draft" or nothing), every needs-you reason still
-// drafting, team requests treated like direct ones, and disputed findings counted as questions.
+// drafting, team requests treated like direct ones, and unsure findings counted as questions.
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -86,7 +86,7 @@ describe('the outcomes, on a repository that posts and on one that drafts', () =
       { kind: 'draft', reason: 'dropped_findings' },
     ],
     [
-      'a pass with a disputed finding the verifier could not disprove: a question',
+      'a pass with an unsure finding the verifier could not disprove: a question',
       verdict({ questions: 2 }),
       { kind: 'comment', reason: 'findings' },
       { kind: 'draft', reason: 'dropped_findings' },

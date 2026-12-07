@@ -1472,7 +1472,7 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    optional same_as; a dispute needs a reason; new findings are not read
    ▼
  [5] verifier           one call over the findings above a nit (its own or the examiner's), at most 20;
-   │                    confirmed keeps; refuted / unsure / missing drops only if the verifier read the file and
+   │                    confirmed keeps; refuted / unsure / missing leaves `blocking` only if the verifier read the file and
    │                    gave a reason (see "The verifier rule"); it is never told who found what, and is shown each
    │                    finding's lens severity, not the examiner's
    ▼
@@ -1530,7 +1530,7 @@ from the parsed diff). A workflow renamed to `docs/ci.txt` still runs the scruti
 `riskFiles`. A deleted file's own path is its changed path, so a deleted workflow triggers it too.
 
 The verifier rule. A refutation is not evidence by itself, and a diff can tell the verifier to refute everything. A
-finding is dropped (verdict `refuted`, or `unsure`, which counts as refuted) only when both hold: the verifier's own
+finding leaves `blocking` (verdict `refuted` or `unsure`; the panel keeps an unsure finding out of `blocking`, and publication posts it as a question) only when both hold: the verifier's own
 pass made a successful Read of the file the finding names (a usable window, inside the checkout, the tool result not an
 error; Reads of the lens passes do not count, nor does a Read of another file), and its verdict has a non-empty reason.
 A missing verdict has no reason. Otherwise the finding stays blocking with verdict `unverified` and a recorded
@@ -1538,11 +1538,11 @@ A missing verdict has no reason. Otherwise the finding stays blocking with verdi
 A confirmed verdict needs neither. Every finding names a file in the diff (the validator rejects one that does not; a
 missing line only makes it a general comment); no finding has a null path. A finding on a deleted file, or on a renamed
 file's old path, names a file the checkout does not hold, so the verifier cannot read it and the finding stays blocking
-(REVISE): that fails closed. "Unsure
-means refuted" is unchanged for a verifier that did read the file.
+(REVISE): that fails closed. For a verifier that did read the file, an unsure finding stays out of `blocking`
+and is posted as a question.
 
 What `PanelResult` holds: `gate`, `reasons`, `head` (the request's commit), `blocking` (above a nit, confirmed or never
-verified), `nits`, `dropped` (above a nit, refuted or unsure with grounds, so a drop is visible), `groups` and `binaryFiles` (as above), `coverage` (as above), `riskFiles`
+verified), `nits`, `dropped` (above a nit, refuted or unsure with grounds; the publication verdict turns the unsure ones into questions, so its own `dropped` holds only refuted ones), `groups` and `binaryFiles` (as above), `coverage` (as above), `riskFiles`
 (path and kind, for the owner's own never-approve list), `lenses` (per lens: ran, findings, cost, Reads, or why it did
 not run), `unsureOnSerious` (verdicts of unsure on a finding whose lens severity was major or blocker, counted and
 nothing more), `verifierUnread` (findings kept blocking because the verifier would have dropped them without reading

@@ -81,9 +81,9 @@ export function asCleanedFinding(finding: Finding): CleanedFinding | null {
 export type PublishFindings = {
   /** Findings above a nit that stand. */
   blocking: readonly CleanedFinding[]
-  /** Findings above a nit that the cross-examination disputed and the verifier could not disprove; always shown, worded as questions. */
+  /** Findings above a nit that the verifier could not disprove; always shown, worded as questions. */
   questions: readonly CleanedFinding[]
-  /** Findings above a nit that the verifier dropped (refuted, or unsure without a dispute): listed in a draft as refuted, never in a Comment. */
+  /** Findings above a nit that the verifier dropped (refuted): listed in a draft as refuted, never in a Comment. */
   dropped: readonly CleanedFinding[]
   nits: readonly CleanedFinding[]
 }
@@ -322,7 +322,7 @@ function place(finding: CleanedFinding): string {
   return shown(`${finding.path}:${finding.line}${end}`)
 }
 
-/** How a finding is listed: a plain finding, a question (disputed, not disproved), or a refuted one (a draft only). */
+/** How a finding is listed: a plain finding, a question (not disproved), or a refuted one (a draft only). */
 type Kind = 'finding' | 'question' | 'refuted'
 
 const LABELS: Readonly<Record<Kind, (severity: string) => string>> = {
@@ -335,9 +335,8 @@ function heading(finding: CleanedFinding, kind: Kind = 'finding'): string {
   return `**${inert(`${LABELS[kind](finding.severity)}: ${finding.title}`)}**`
 }
 
-/** The fixed sentence that opens a disputed finding's text, so it reads as a question. */
-const QUESTION_LEAD =
-  'A cross-check disputed this and PRowlet could not rule it out. Could you confirm whether it is a problem?'
+/** The fixed sentence that opens a question's text, so it reads as one. */
+const QUESTION_LEAD = 'PRowlet could not rule this out. Could you confirm whether it is a problem?'
 
 const bodyOf = (finding: CleanedFinding, kind: Kind): string =>
   kind === 'question' ? `${QUESTION_LEAD}\n\n${inert(finding.body)}` : inert(finding.body)

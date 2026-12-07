@@ -576,7 +576,7 @@ async function runPasses(
           stage: 'verifier',
           failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
         }
-      // A refutation (or "unsure", which counts as one) only drops a finding when the verifier read
+      // A refutation (or "unsure", which also leaves `blocking`) only drops a finding when the verifier read
       // the file it names and said why. Without both it stays blocking: the verifier's word alone
       // is not evidence, and a hostile diff can tell it to refute everything. Every finding names a
       // file in the diff. A finding on a deleted file, or on a renamed file's old path, names a file
@@ -603,8 +603,8 @@ async function runPasses(
 
   const all = work.map((item) => item.finding)
   const aboveNit = all.filter((finding) => isAboveNit(finding.severity))
-  // A confirmed verdict keeps a finding; "unsure" and a missing verdict are refuted, but a refutation
-  // only counts when it was founded (see above). A finding the verifier was never asked about (more
+  // A confirmed verdict keeps a finding; "unsure" and a missing verdict leave `blocking`, but only
+  // when the verifier's word was founded (see above). A finding the verifier was never asked about (more
   // than 20) stays, since it was not refuted.
   const blocking = aboveNit.filter(
     (finding) => finding.verdict === 'confirmed' || finding.verdict === 'unverified',

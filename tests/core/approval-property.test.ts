@@ -137,7 +137,10 @@ describe('property: an approval is written exactly when every gate holds, at bot
             : outcomeKind === 'blocker'
               ? outcomeOf({ ...spec, kept: [blocker()] })
               : outcomeKind === 'question'
-                ? outcomeOf({ ...spec, disputed: [major('q')] })
+                ? outcomeOf({
+                    ...spec,
+                    [pick(['agreed', 'unexamined', 'disputed'] as const)]: [major('q')],
+                  })
                 : outcomeOf({ ...spec, dropped: [major('d')] })
       const association = mostly('MEMBER', ['CONTRIBUTOR', 'NONE', 'COLLABORATOR'], 0.95)
       const fork = flip(0.03)

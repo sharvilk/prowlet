@@ -11,9 +11,9 @@
 //                               in full
 //                   riskFiles   the changed files on the risk list
 //                   blocking / questions / dropped / nits   the verified findings, as cleaned findings. A
-//                   question is a dropped finding whose verdict is `unsure` and which the examiner disputed: it
-//                   is posted as a question. Every other dropped finding (refuted, or unsure with no dispute)
-//                   stays `dropped`: a draft lists it, a Comment never does
+//                   question is a dropped finding whose verdict is `unsure`, whatever the examiner said or
+//                   whether it examined the finding: it is posted as a question. A refuted finding stays
+//                   `dropped`: a draft lists it, a Comment never does
 //                   redactions  secrets and home paths the cleaning removed from the model's text
 //                   tooBig      false: a diff too big for a review ends before the panel runs
 //
@@ -59,9 +59,8 @@ function plain(finding: PanelFinding): Finding {
   return copy as unknown as Finding
 }
 
-/** The cross-examination disputed it and the verifier could not disprove it. */
-const isQuestion = (finding: PanelFinding): boolean =>
-  finding.verdict === 'unsure' && finding.examiner?.stance === 'dispute'
+/** The verifier could not disprove it; the cross-examination's stance and the finding's group do not matter. */
+const isQuestion = (finding: PanelFinding): boolean => finding.verdict === 'unsure'
 
 function cleaned(list: readonly PanelFinding[]): CleanedFinding[] | null {
   const out: CleanedFinding[] = []

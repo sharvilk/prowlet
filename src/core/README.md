@@ -1006,7 +1006,7 @@ The code decides that by running rows 13 onward on the same input (`decideAfterW
 pre-trust hit, a redaction, a forbidden tool call, a moved head, a repository mismatch, too big a diff or a PASS with a
 blocking finding gets no draft, while a fork with a nit and a clean PASS, a REVISE, a STOP, gate reasons or a
 sensitive file does (those rows allow a draft for a trusted requester too). Files outside the ordinary set (row 22a)
-use the findings rule too. Row 24 is settled: a dropped finding leaves a draft whether or not approval is turned on. Where the repository posts, a refuted finding is never posted (only a disputed one the verifier could not disprove is, as a question).
+use the findings rule too. Row 24 is settled: a dropped finding leaves a draft whether or not approval is turned on. Where the repository posts, a refuted finding is never posted (every finding the verifier could not disprove is, as a question).
 Migrations, secrets and infrastructure on the fixed list still matter, and for exactly this reason: written as
 ordinary code (`app/migrations/0002_auto.py`, `src/secrets.ts`, `infra/app.ts`) they pass the allow-list, so only the
 fixed list sends them to the owner.
@@ -1036,8 +1036,8 @@ fixed list sends them to the owner.
 | 21 | The gate is STOP | needs-you | `gate_stop` | yes |
 | 22 | A changed file is on the fixed list (below) | needs-you | `sensitive_files` | yes |
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
-| 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or is disputed | `gate_revise` | - |
-| 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
+| 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
+| 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 25 | PASS with no blocking or dropped findings, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
@@ -1047,8 +1047,8 @@ fixed list sends them to the owner.
 allow-list section) and is `post` only when it is exactly that string; anything else, or nothing, is a draft, so the
 rows above run as they always did. With `post`, rows 23, 24, 25a and 26 and 27 give a `comment` decision instead of a draft or
 silence: `findings` when a finding above a nit stands or a question is open, `no_blocking` otherwise. A question is a
-finding the cross-examination disputed and the verifier was unsure about, so could not disprove: the verdict counts them
-apart (`questions`, beside `dropped`, which holds the refuted ones and the unsure ones nobody disputed), they are posted
+finding the verifier was unsure about, so could not disprove, whatever the cross-examination said or whether it examined
+the finding: the verdict counts them apart (`questions`, beside `dropped`, which holds the refuted ones), they are posted
 as questions, and a later approval step can refuse to approve while one is open. A refuted finding is never posted. A
 paused queue behaves exactly as a repository that says `draft` (the policy reads `paused` as a plain boolean, strictly
 `false`, before it lets a repository post). A REVISE with nothing above a nit to show stays a draft even where the repository posts, so a
@@ -1474,7 +1474,7 @@ which). A reply to the Comment that is not a submitted review (`COMMENTED`, for 
 Comment whose answer may have been lost is looked up before it is called a failure: `lookUpPosted` lists the owner's
 reviews for one that carries this head's marker, and one found is the posted Comment.
 Findings above a nit and nits that sit on a changed line go inline, highest first, up to the
-writer's `MAX_COMMENTS`; the rest, every question (a finding the verifier could not disprove after the cross-examination disputed it; always shown, worded
+writer's `MAX_COMMENTS`; the rest, every question (a finding the verifier could not disprove; always shown, worded
 as a question: its heading is `Question (<severity>): <title>` and its text opens with a fixed sentence asking whether it
 is a problem) and every finding that cannot be anchored go in the body. A draft also lists the findings the verifier
 dropped, under `Refuted by the verifier, shown so none is lost`, each headed `Refuted (<severity>): <title>`; a Comment
@@ -1551,7 +1551,7 @@ Comment refusals: GitHub's refusal for a line outside the diff does not name the
 is reported as `write_failed`. Over `MAX_COMMENTS` (in `review-writer-types.ts`, shared with the writer) the
 first ones stay inline and the rest join the body.
 
-Example: a revise verdict on a repository that posts, with one finding on `src/a.ts:11`, one disputed finding and one nit that
+Example: a revise verdict on a repository that posts, with one finding on `src/a.ts:11`, one question and one nit that
 cannot be anchored becomes one inline comment (`**major: <title>**`, a blank line, then the finding's body) plus the body.
 Each listed item shows its body indented beneath it, until the review is too long and the rest are listed by title only:
 
@@ -1564,9 +1564,9 @@ PRowlet found 1 major finding, 1 question and 1 nit; comments on the changed lin
 
 - `src/b.ts:3` **Question (minor): <title>**
 
-  A cross-check disputed this and PRowlet could not rule it out. Could you confirm whether it is a problem?
+  PRowlet could not rule this out. Could you confirm whether it is a problem?
 
-  <body of the disputed finding>
+  <body of the question>
 
 **Nits, listed here**
 
@@ -1601,7 +1601,7 @@ It never throws: a fault inside it ends as a needs-you notice.
         ▼
  panelVerdict(panel)             gate: the chair's PASS, REVISE or STOP, as the panel decided it; a result that contradicts itself (a PASS with an unread file, a blocking nit, fewer than two passes) gives no verdict
         │                         reasons: the panel's own reasons without `surviving_finding` (that is the blocking count); a refused tool call is `forbidden_tool_attempt`, so the policy sends the pull request to its owner (steered_tool_call) and writes no draft
-        │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about and the examiner disputed, dropped = the rest the verifier dropped after reading the file (refuted, or unsure with no dispute)
+        │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about, dropped = the refuted ones the verifier dropped after reading the file
         │                         lenses: the lenses that ran   notOpened: deleted and exempt media files, plus required files no Read opened in full
         │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths removed from the model's text
         ▼
