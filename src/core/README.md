@@ -1850,11 +1850,11 @@ approvable".
    GET pulls/{n}                     ───────────────► conflicts, behind, draft, state
    GET rules/branches/{base} (paged) ──┐
    GET branches/{base}/protection ─────┤
-   GET branches/{base}  (only when     ├────────────► checks, requiresUpToDate,           fixed sentences,
+   GET branches/{base}  (only when     ├────────────► checks, behind, requiresUpToDate,   fixed sentences,
        protection is unreadable) ──────┤               mergeGates, staleApprovalRule       nothing from GitHub
    GET commits/{head}/check-runs ──────┤
-   GET commits/{head}/status ──────────┘
-   GET pulls/{n}/requested_reviewers ───────────────► teamReviewRequested
+   GET commits/{head}/status ──────────┤
+   GET compare/{base}...{head} ────────┘  (behind_by)
 ```
 
 Every read is a `GET` through the read-only port. The pull read fails loudly (a typed `GithubError`: without it there is
@@ -1870,34 +1870,38 @@ reported as `computing` and the caller reads it again later.
 - **Use the pull's own `staleApprovalRule`.** `prowlet doctor` reads the repository's default branch; the reader reads the
   branch the pull request targets. They can differ, so an approval decision uses the reader's result, never the doctor
   result, which is advice to the owner.
-- **`behind` with `requiresUpToDate: unknown` is not approvable.** A non-admin cannot read classic protection's strict flag
-  and the branch endpoint does not show it, so on such a repository an out-of-date branch cannot be shown to be allowed.
+- **`behind` with `requiresUpToDate: unknown` is not approvable, and neither is `behind: unknown` when `requiresUpToDate` is `yes` or `unknown`.**
+  A non-admin cannot read classic protection's strict flag and the branch endpoint does not show it, so on such a
+  repository an out-of-date branch cannot be shown to be allowed.
 
 ### The closed sets
 
 | Field | Members | How it is decided |
 | --- | --- | --- |
 | `conflicts` | `clean`, `conflicting`, `computing`, `unknown` | `mergeable_state` outside GitHub's known words (`clean`, `dirty`, `blocked`, `behind`, `unstable`, `has_hooks`, `draft`, `unknown`), or a `mergeable` that is not true, false or null: `unknown`. Then `dirty` or `mergeable` false: `conflicting`; `mergeable` null, or `mergeable_state` `unknown` (GitHub's word while it is still working it out): `computing`; else `clean`. `blocked`, `unstable` and `draft` never make a conflict-free pull request conflicting or unknown: `blocked` usually means only that a required review is missing |
-| `behind` | true, false | true only when `mergeable_state` is `behind`. A note, unless `requiresUpToDate` is `yes` |
-| `requiresUpToDate` | `yes`, `no`, `unknown` | `yes` when a rule's `strict_required_status_checks_policy` or classic protection's `strict` is true. `no` only when the rules and classic protection were both read and neither is strict. Otherwise `unknown` (classic protection unreadable, or the rules unreadable) |
+| `behind` | true, false, `unknown` | true when `mergeable_state` is `behind`, or when the compare read (`behind_by`) is above 0; false when it is 0; `unknown` when that read failed or is not a whole number. `mergeable_state` alone is not used to say false: `blocked` hides it. A note when `requiresUpToDate` is `no` |
+| `requiresUpToDate` | `yes`, `no`, `unknown` | `yes` when a rule's `strict_required_status_checks_policy` or classic protection's `strict` is true. `no` only when the rules and classic protection were both read and each flag is a boolean and false. Otherwise `unknown`: classic protection unreadable (and not shown to be not enabled), the rules unreadable, or a strict flag that is missing or not a boolean |
 | `checks` | `passing`, `failing`, `pending`, `none_required`, `unreadable`, `unknown` | below |
-| `mergeGates` | true, false | the rules hold a type that gates a merge without naming a check: `workflows`, `code_scanning`, `required_deployments` or `merge_queue` |
+| `mergeGates` | true, false | the rules hold a type that gates a merge without naming a check: `workflows`, `code_scanning` or `required_deployments`. A merge queue is not one: it runs its checks on the merge group after approval, so nothing on the head is hidden |
 | `staleApprovalRule` | `on`, `off`, `unreadable` | below |
 | `draft` | true, false | the pull's `draft` (a missing or non-boolean value is a malformed pull, a `bad_response`) |
-| `state` | `open`, `closed`, `unknown` | the pull's `state` |
-| `teamReviewRequested` | true, false, null | whether any requested reviewer is a team (only that a slug is present; null when unreadable) |
+| `state` | `open`, `closed` | the pull's `state`; any other word is a `bad_response` (the pull is read by the shared pull parser, which also refuses a base ref it would have to clean) |
+| `checkUnclassified` | true, false | a check run, status or required check could not be classified: an unrecognised word, an unnamed app. The cause of an `unknown` the summary reports |
 
 **Required checks.** A required check is a context, with an app when the rule names one (a ruleset's `integration_id`, a
 classic `checks[].app_id`; `-1` and null mean any). They come from every `required_status_checks` rule, from classic
 protection's `contexts` and `checks`, and, when classic protection is unreadable, from the branch endpoint
 (`GET .../branches/{branch}`, which shows `protection.required_status_checks` to a caller who is not an admin; an
 `enforcement_level` of `off` means none). Where no app is named, a check run or a commit status with that name satisfies
-it. Where an app is named, only a check run from that app (`app.id`) does: a status, or another app's run, does not, and a
-same-named run that names no app cannot be told apart, so it is `unknown`.
+it. Where an app is named, only a check run from that app (`app.id`) does. Another app's run does not. A same-named commit
+status, or run that names no app, cannot be told apart (statuses carry no app id), so that context is `unknown`: it fails
+closed instead of waiting for something that will never match.
 
-**Checks.** The latest entry per name and app wins (the highest id; the later in the list on a tie), so one app's newer
-success never hides another app's failure. An entry with a missing or malformed id is `unknown` and is never merged
-away. The order:
+**Checks.** The latest entry per job wins (the highest id; the later in the list on a tie). A job is a check run's
+`check_suite.id`, name and app (a re-run of a job stays in its suite), or a status context. Every GitHub Actions run has
+the same app, so the same job name in two workflows, or in a push run and a pull request run, is two suites and both
+count: any failure fails. A run with no suite id is never merged with another (a re-run of it can stay failing; that
+fails closed). An entry with a missing or malformed id is `unknown` and is never merged away. The order:
 
 1. any check run or status that failed, required or optional: `failing` (failure, timed_out, cancelled, action_required
    for runs; failure and error for statuses). Skipped and neutral are not failures. A failure already seen wins even
@@ -1910,13 +1914,16 @@ away. The order:
    that could not be read: `unreadable`;
 5. a rule type in `mergeGates` is present: `unknown`;
 6. a required check that stands `unknown` (above): `unknown`; one that is missing, or whose run or status is still running
-   (`queued`, `in_progress`, `pending`, `waiting` or `requested` for runs, `pending` for statuses): `pending`;
+   (`queued`, `in_progress`, `pending`, `waiting` or `requested` for runs, `pending` for statuses): `pending`. An optional
+   run or status still running also gives `pending`, because a later failure could land after an approval; the one
+   exception is an optional run whose status is `waiting` (a deployment waiting for a person), which does not block;
 7. classic protection and the branch endpoint both unreadable, so classic's required checks are not known:
    `unreadable`, in place of `passing` or `none_required`;
 8. no required check: `none_required`; else `passing`.
 
 A required context that is both a run and a status counts as running if either is. A list is complete when its
-`total_count` is reached; without one, a full last page with no `next` link counts as cut short. The `Link` header is
+`total_count` is reached; without one, a full last page with no `next` link counts as cut short, and so does a `next`
+link that cannot be parsed. The `Link` header is
 read whatever the case of its name. The rules list is paged the same way (100 per page, up to 10 pages; longer is
 `unreadable`).
 
@@ -1929,9 +1936,16 @@ admin; rulesets do not), and then the result is `unreadable` unless something al
 or not booleans are `unreadable` unless the other flag is true (`on`); a classic `required_pull_request_reviews` with
 neither flag, and a classic 200 body that is not an object, are `unreadable`.
 
-Known limit: the branch endpoint shows a non-admin the required checks but neither `strict` nor the review flags, so on
-a repository whose only protection is classic, a non-admin gets `requiresUpToDate: unknown` and
-`staleApprovalRule: unreadable`.
+When classic protection cannot be read, the branch endpoint tells whether classic protection is enabled. A branch with it
+not enabled (`protection.enabled` false: protected by rulesets only) counts as having no classic protection, so the
+rulesets alone decide the stale-approval rule and `requiresUpToDate`. With it enabled, the endpoint shows the required
+checks but neither `strict` nor the review flags, so a non-admin gets `requiresUpToDate: unknown` and
+`staleApprovalRule: unreadable` (unless a ruleset says `on`). A branch endpoint shape the reader does not expect (an
+enabled protection with no required-checks object, a level that is not text, neither list at a level other than `off`)
+is unreadable, never an empty list.
+
+Known limits: an app-pinned required check met only by a commit status is `unknown`; a non-admin on a repository with
+enabled classic protection cannot see its strict flag or review flags.
 
 ### The summary lines
 
@@ -1941,12 +1955,13 @@ name, branch name or other text from GitHub is ever put in a sentence.
 
 | Condition | Sentence |
 | --- | --- |
-| closed / state unknown | `Not approvable: this pull request is closed.` / `Not approvable: whether this pull request is open could not be read.` |
+| closed | `Not approvable: this pull request is closed.` |
 | draft | `Not approvable until the pull request is ready for review.` |
 | `conflicting` / `computing` / `unknown` | `Not approvable until the merge conflict is fixed.` / `GitHub is still working out whether there is a merge conflict; approval waits for it.` / `Not approvable: whether there is a merge conflict could not be read.` |
 | `failing` / `pending` / `unreadable` / `unknown` | `Not approvable until the checks pass.` / `Checks are still running; approval waits for them.` / `Not approvable: the checks could not be read.` / `Not approvable: a check result was not one PRowlet recognises.` |
-| `checks` unknown with `mergeGates` | `Not approvable: the base branch has merge rules (workflows, code scanning, deployments or a merge queue) that PRowlet cannot check.` |
+| `checks` unknown with `mergeGates` | `Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.`, after the unrecognised-result sentence when `checkUnclassified` is also set |
 | behind | `The branch is behind its base.`, then `The base requires an up-to-date branch; approval waits for it.` when required |
+| `behind` unknown, unless `requiresUpToDate` is `no` | `Whether the branch is behind its base could not be read.` |
 | `requiresUpToDate` unknown | `Whether the base requires an up-to-date branch could not be read.` |
 | `staleApprovalRule` `off` / `unreadable` | `The base branch does not dismiss approvals when new commits are pushed.` / `Whether the base branch dismisses approvals on new commits could not be read.` |
 
@@ -1965,7 +1980,8 @@ on new commits could not be read.`
 | --- | --- |
 | the pull read fails (401, 403, 404, 5xx, network) | `GithubError` of the usual kind, thrown |
 | the pull body lacks a head sha, base ref or boolean `draft` | `GithubError` `bad_response`, thrown |
-| rules, classic protection, the branch endpoint, check runs, statuses or requested reviewers fail or are malformed | the matching field becomes `unreadable` (or null for requested reviewers); no error is thrown |
+| rules, classic protection, the branch endpoint, check runs or statuses fail or are malformed | the matching field becomes `unreadable`; no error is thrown |
+| the compare read fails or is malformed | `behind` is `unknown` (unless `mergeable_state` is `behind`) |
 | a paged list is longer than 10 pages, or shorter than its `total_count` | `checks: unreadable` (rules: the rules count as unreadable), unless a failure was already seen |
 
 The `prowlet doctor` check built on this reader is described in [../README.md](../README.md#doctor---json).
