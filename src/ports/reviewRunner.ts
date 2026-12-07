@@ -7,7 +7,7 @@
 // written here, so the caller handles it like any other failed review.
 //
 //   job ──► GET pull request, GET its commits  (description and commit messages, untrusted data for the intent lens;
-//        │     a failed or short commit list fails the review; more than `max_commit_messages` (when set) ─► too-big;
+//        │     a failed or short commit list fails the review; more than `max_commits` (when set) ─► too-big;
 //        │     over 250 commits ─► git log base..head after the clone; cut only by the owner's limits, see pullTextCap.ts)
 //        └► <state>/clones/<owner>/<name>.git exists?
 //        │     no ─► store over its cap? ─► failure "the clone store is at its size limit ..."
@@ -248,7 +248,7 @@ export function gitReviewRunner(deps: {
       const read = await readPullDetails(http, repo, job.number, sleep)
       if (!read.ok) return unreadable
       const count = read.details.commitCount
-      const max = deps.limits.maxCommitMessages
+      const max = deps.limits.maxCommits
       if (count !== null && max !== null && count > max) return { ...unreadable, commits: count }
       const body = read.details.rawBody
       // Past the 250 messages the endpoint lists, the list is read from the clone, once it has the commits.
@@ -286,7 +286,7 @@ export function gitReviewRunner(deps: {
       stage: 'workspace' as const,
       ...fail(
         'too-big',
-        `the pull request has more commits than your max_commit_messages allows for one review (${count} commits; the limit is ${deps.limits.maxCommitMessages}); review it yourself`,
+        `the pull request has more commits than your max_commits allows for one review (${count} commits; the limit is ${deps.limits.maxCommits}); review it yourself`,
       ),
     })
     const refuse = (detail: string) => ({
@@ -540,7 +540,7 @@ export function gitReviewRunner(deps: {
         if (body.code !== 0 && !body.stdoutTruncated) {
           return refuse("git could not read the default branch's REVIEW.md")
         }
-        reviewMd = reviewMdFrom(body.stdout, body.stdoutTruncated, deps.limits.reviewMdChars)
+        reviewMd = reviewMdFrom(body.stdout, body.stdoutTruncated, deps.limits.promptReviewMdChars)
         // Steering or hidden text in the file ends the review here, before any paid pass.
         if (reviewMd !== null && scanPreTrust(reviewMdInput(body.stdout)).hit) {
           return {

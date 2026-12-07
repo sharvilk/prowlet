@@ -651,7 +651,7 @@ describe('the head-move pass: its limits', () => {
   it('looks at no more than pulls_per_pass pull requests in one pass', async () => {
     const r = rig()
     for (let n = 100; n < 160; n++) speak(n, 'needs_you', undefined, { at: T0 - 100_000 + n })
-    const limits = { ...NO_LIMITS, pullsPerPass: 50, nonApprovalReserve: 20 }
+    const limits = { ...NO_LIMITS, pullsPerPass: 50, reservedNonApprovalPulls: 20 }
     const report = await headMovePass({ ...r.deps, limits })
     assert.equal(report.pulls, 50)
     assert.equal(pullReads(r.gh).length, 50)

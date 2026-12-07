@@ -95,8 +95,8 @@ export type HeadMovePassDeps = {
    * `Ports.approvalSwitchOverride` (`tests/lint/policy-switch-override.test.ts` pins where it may be named).
    */
   approvalSwitchOverride?: boolean
-  /** `pulls_per_pass`, `non_approval_reserve` and `holds_per_pass`: how many one pass looks at; null looks at all. The built-in is no limit. */
-  limits?: Pick<Limits, 'pullsPerPass' | 'nonApprovalReserve' | 'holdsPerPass'>
+  /** `pulls_per_pass`, `reserved_non_approval_pulls` and `holds_per_pass`: how many one pass looks at; null looks at all. The built-in is no limit. */
+  limits?: Pick<Limits, 'pullsPerPass' | 'reservedNonApprovalPulls' | 'holdsPerPass'>
   /** A dry run queues nothing and raises nothing: it writes one history line saying what it would have done. */
   dry: boolean
   /**
@@ -583,8 +583,8 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   let holds: StoredApprovalHold[] = []
   try {
     login = store.getState().login
-    const { pullsPerPass, nonApprovalReserve, holdsPerPass } = deps.limits ?? NO_LIMITS
-    pulls = store.listOutcomePulls(pullsPerPass, nonApprovalReserve ?? 0)
+    const { pullsPerPass, reservedNonApprovalPulls, holdsPerPass } = deps.limits ?? NO_LIMITS
+    pulls = store.listOutcomePulls(pullsPerPass, reservedNonApprovalPulls ?? 0)
     if (deps.approval !== undefined) {
       holds = store.listApprovalHolds(holdsPerPass, clock.now())
       // a pull request with a hold but no approved or needs-you outcome is looked at too

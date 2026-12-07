@@ -287,7 +287,7 @@ over ordinary review failures, below).
                                                                                      │ job back, no attempt, today's count taken back, reviews held
                                                                                      └ anything else: 'ordinary'; the caller releases the claim
 
- a `too-big` failure (the diff is over `max_diff_chars`, or the pull request has more commits than `max_commit_messages`, when those are set) never reaches onFailure: the
+ a `too-big` failure (the diff is over `max_diff_chars`, or the pull request has more commits than `max_commits`, when those are set) never reaches onFailure: the
  turn ends the job at once as `failed` (one attempt, no retry), raises a `needs_you` notification in the same transaction
  and leaves the circuit breaker's streak and hold as they were; so do an `unreadable-tree` failure (git cannot write the commit's tree out, as for a file name past the file system's limit) and a `sanitize-failed` failure, each with a fixed sentence ending `review it yourself`, and so does a `review-md-hit` failure (steering or hidden text
  in the repository's `REVIEW.md`), whose notification carries a fixed sentence naming `REVIEW.md`, and so does an `outside-read` failure (the tripwire: a pass opened a path outside its checkout), whose notification carries a fixed sentence with no path in it
@@ -2097,15 +2097,15 @@ max_gib = 20                   # a new clone is refused once the store is this b
 [limits]                       # limits.ts: every key off until set, 0 is none (a whole number)
 # max_diff_chars = 500000      # a longer diff ends as too big
 # max_verified_findings = 20   # more findings skip the verifier
-# max_commit_messages = 250    # more commits: not reviewed
-# pr_body_chars, commit_message_chars, commit_messages_chars, review_md_chars   cut the prompt's text
+# max_commits = 250    # more commits: not reviewed
+# prompt_body_chars, prompt_commit_chars, prompt_commits_total_chars, prompt_review_md_chars   cut the prompt's text
 # footer_files = 50
 # pulls_per_pass = 50          # head-move pass
-# non_approval_reserve = 20    # needs pulls_per_pass
+# reserved_non_approval_pulls = 20    # needs pulls_per_pass
 # holds_per_pass = 10
 # confirmations_per_pass = 200
-# claim_sweep = 10
-# history_events = 1000
+# claim_sweep_jobs = 10
+# history_rows_kept = 1000
 # notifications_kept = 1000
 
 [timeouts]                     # giveUp.ts: minutes above 0; the built-in value shown
@@ -2128,7 +2128,7 @@ nothing is never silently accepted.
 
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
-setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`; `retries.*`: `must be a whole number, 1 or more`; `limits.non_approval_reserve` without or above `pulls_per_pass`),
+setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
 a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file is not an error.

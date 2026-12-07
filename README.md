@@ -88,12 +88,12 @@ request, whose messages PRowlet reads with `git log` when there are more).
 | --- | --- | --- |
 | `[limits]` | `max_diff_chars` | a longer diff is not reviewed; it ends as too big and asks you |
 | | `max_verified_findings` | more findings above a nit than this skip the verifier |
-| | `max_commit_messages` | a pull request with more commits is not reviewed |
-| | `pr_body_chars`, `commit_message_chars`, `commit_messages_chars`, `review_md_chars` | cut the description, each commit message, all of them, and the repository's `REVIEW.md` in the prompt (the pre-trust scan still reads them whole) |
+| | `max_commits` | a pull request with more commits is not reviewed |
+| | `prompt_body_chars`, `prompt_commit_chars`, `prompt_commits_total_chars`, `prompt_review_md_chars` | cut the description, each commit message, all of them, and the repository's `REVIEW.md` in the prompt (the pre-trust scan still reads them whole) |
 | | `footer_files` | files named in a review's footer before "and N more" |
-| | `pulls_per_pass`, `non_approval_reserve`, `holds_per_pass` | how many pull requests and held approvals the head-move pass looks at each time; the reserve is places kept for pull requests with no unsettled approval and needs `pulls_per_pass` |
-| | `confirmations_per_pass`, `claim_sweep` | pending pull requests confirmed per watch pass; stale jobs retired per claim |
-| | `history_events`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
+| | `pulls_per_pass`, `reserved_non_approval_pulls`, `holds_per_pass` | how many pull requests and held approvals the head-move pass looks at each time; the reserve is places kept for pull requests with no unsettled approval and needs `pulls_per_pass` |
+| | `confirmations_per_pass`, `claim_sweep_jobs` | pending pull requests confirmed per watch pass; stale jobs retired per claim |
+| | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
 | `[timeouts]` | `lens_minutes` (10), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |

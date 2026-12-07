@@ -56,8 +56,8 @@ export type WatchDeps = {
   config: WatchConfig
   /** When to give up on a job or a read; the built-in tries when left out. */
   retries?: Pick<Retries, 'claimAttempts' | 'readAttempts'>
-  /** `confirmations_per_pass` and `claim_sweep`; null for no limit, which is also the built-in. */
-  limits?: Pick<Limits, 'confirmationsPerPass' | 'claimSweep'>
+  /** `confirmations_per_pass` and `claim_sweep_jobs`; null for no limit, which is also the built-in. */
+  limits?: Pick<Limits, 'confirmationsPerPass' | 'claimSweepJobs'>
 }
 
 /** Things that happened which the person may want to read about, once. */
@@ -565,7 +565,7 @@ export const SERVER_ATTEMPT_WINDOW_MS = 15 * 60_000
  *                                                           by the next pass, which queues the new head
  *                                        ─► read the default branch's REVIEW.md ─► the job
  *
- * A stale job is retired and the next one is tried (`claim_sweep` at most per call, when that is set). A read that fails
+ * A stale job is retired and the next one is tried (`claim_sweep_jobs` at most per call, when that is set). A read that fails
  * throws: for the network, the token or a rate limit the job goes back to the queue with no attempt
  * counted (the watcher's back-off paces the retry); for a failure about this job alone (403, 404,
  * 422, a malformed answer, a 5xx) an attempt is counted, and the third marks it `failed` with the
@@ -575,7 +575,7 @@ export const SERVER_ATTEMPT_WINDOW_MS = 15 * 60_000
  * sent.
  */
 export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<ReviewJob | undefined> {
-  const sweep = (deps.limits ?? NO_LIMITS).claimSweep ?? Infinity
+  const sweep = (deps.limits ?? NO_LIMITS).claimSweepJobs ?? Infinity
   for (let tried = 0; tried < sweep; tried++) {
     const job = deps.store.claimNext(deps.clock.now())
     if (job === undefined) return undefined

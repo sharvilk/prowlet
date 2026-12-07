@@ -142,7 +142,7 @@ export const MIGRATIONS: readonly string[] = [
   `,
   // Version 4: how many findings a finished review kept, whether the owner asked for a job (so it
   // stays asked-for if its head moves), and the history that `prowlet log` shows (the newest
-  // `history_events` rows when that is set, all of them otherwise). The pause switch lives in `kv` with the other small values.
+  // `history_rows_kept` rows when that is set, all of them otherwise). The pause switch lives in `kv` with the other small values.
   `
   ALTER TABLE jobs ADD COLUMN findings INTEGER;
   ALTER TABLE jobs ADD COLUMN promoted INTEGER NOT NULL DEFAULT 0;
@@ -791,14 +791,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
   }
 
   /** What the store keeps of its history and its notifications: all of it until `setRetention` says otherwise. */
-  const keep: { historyEvents: number | null; notificationsKept: number | null } = {
-    historyEvents: null,
+  const keep: { historyRowsKept: number | null; notificationsKept: number | null } = {
+    historyRowsKept: null,
     notificationsKept: null,
   }
 
   return {
     setRetention(limits) {
-      keep.historyEvents = limits.historyEvents
+      keep.historyRowsKept = limits.historyRowsKept
       keep.notificationsKept = limits.notificationsKept
     },
 
@@ -1531,8 +1531,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           event.headSha,
           event.detail,
         )
-        if (keep.historyEvents !== null) {
-          run(`DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`, keep.historyEvents)
+        if (keep.historyRowsKept !== null) {
+          run(
+            `DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`,
+            keep.historyRowsKept,
+          )
         }
       })
     },

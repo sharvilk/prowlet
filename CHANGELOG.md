@@ -14,11 +14,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - PRowlet no longer limits a review on its own: every limit that stopped or shrank one is now a setting in `config.toml`
   and is off until you set it (a whole number, or `0` for none). New `[limits]` keys: `max_diff_chars` (was 500,000
-  characters, and git's diff output was cut at 1 MiB), `max_verified_findings` (was 20), `max_commit_messages` (was 250),
-  `pr_body_chars` (was 20,000), `commit_message_chars` (was 2,000), `commit_messages_chars` (was 60,000),
-  `review_md_chars` (was 64 KiB), `footer_files` (was 50), `pulls_per_pass` (was 50), `non_approval_reserve` (was 20;
-  it needs `pulls_per_pass`), `holds_per_pass` (was 10), `confirmations_per_pass` (was 200), `claim_sweep` (was 10),
-  `history_events` (was 1000) and `notifications_kept` (was 1000). `[clones] max_gib` (was 20) is now no limit unless set.
+  characters, and git's diff output was cut at 1 MiB), `max_verified_findings` (was 20), `max_commits` (was 250),
+  `prompt_body_chars` (was 20,000), `prompt_commit_chars` (was 2,000), `prompt_commits_total_chars` (was 60,000),
+  `prompt_review_md_chars` (was 64 KiB), `footer_files` (was 50), `pulls_per_pass` (was 50), `reserved_non_approval_pulls` (was 20;
+  it needs `pulls_per_pass`), `holds_per_pass` (was 10), `confirmations_per_pass` (was 200), `claim_sweep_jobs` (was 10),
+  `history_rows_kept` (was 1000) and `notifications_kept` (was 1000). `[clones] max_gib` (was 20) is now no limit unless set.
   A pull request of more than 250 commits is reviewed: GitHub lists only 250, so the rest of the messages are read with
   `git log` from the clone.
 - The give-up rules are settings that keep today's values: `[timeouts]` `lens_minutes` (10), `cross_minutes` (5),

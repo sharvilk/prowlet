@@ -5,7 +5,7 @@
 //
 //   git ls-tree -z <tip> -- REVIEW.md    ─► a regular file (mode 100644 or 100755)? no ─► no block
 //   git cat-file blob <id>               ─► text: no NUL character in its first 8,000 characters, no
-//                                           replacement character (invalid UTF-8) ─► cut at `review_md_chars`
+//                                           replacement character (invalid UTF-8) ─► cut at `prompt_review_md_chars`
 //                                           characters when the owner set that limit, else kept whole
 //                                           (a file past git's 1 MiB output cap arrives cut and is cut the same)
 //

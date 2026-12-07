@@ -1,11 +1,11 @@
 // The owner's optional caps on the pull request's own text before the intent lens reads it
-// (`[limits]` `pr_body_chars`, `commit_message_chars`, `commit_messages_chars`); with none set, the lens
+// (`[limits]` `prompt_body_chars`, `prompt_commit_chars`, `prompt_commits_total_chars`); with none set, the lens
 // gets all of it. Each cut ends with one fixed line that says where the text stops and how much was left
 // out, so the lens never takes the text it was given for all of it.
 //
-//   description         ─► at most `pr_body_chars` characters, then a cut line
-//   each commit message ─► at most `commit_message_chars` characters, then a cut line
-//   all messages        ─► at most `commit_messages_chars` characters together; the message that crosses
+//   description         ─► at most `prompt_body_chars` characters, then a cut line
+//   each commit message ─► at most `prompt_commit_chars` characters, then a cut line
+//   all messages        ─► at most `prompt_commits_total_chars` characters together; the message that crosses
 //                          the line is cut there and the messages after it are replaced by one line counting them
 //
 // The pre-trust scan never sees the capped text: it is given the full text the caps were made from.
@@ -15,7 +15,7 @@ import type { Limits } from '../core/limits.js'
 /** The caps in force; null leaves that text whole. */
 export type PullTextCaps = Pick<
   Limits,
-  'prBodyChars' | 'commitMessageChars' | 'commitMessagesChars'
+  'promptBodyChars' | 'promptCommitChars' | 'promptCommitsTotalChars'
 >
 
 const cutLine = (left: number): string =>
@@ -43,7 +43,7 @@ export function capPullText(
   let commitsCut = false
   let used = 0
   for (const [index, message] of commitMessages.entries()) {
-    const room = (caps.commitMessagesChars ?? Infinity) - used
+    const room = (caps.promptCommitsTotalChars ?? Infinity) - used
     if (room <= 0) {
       const rest = commitMessages.slice(index)
       const chars = rest.reduce((sum, text) => sum + text.length, 0)
@@ -53,7 +53,7 @@ export function capPullText(
       )
       break
     }
-    const kept = headOf(headOf(message, caps.commitMessageChars ?? Infinity), room)
+    const kept = headOf(headOf(message, caps.promptCommitChars ?? Infinity), room)
     used += kept.length
     if (kept.length === message.length) {
       messages.push(message)
@@ -62,6 +62,6 @@ export function capPullText(
       messages.push(kept + cutLine(message.length - kept.length))
     }
   }
-  const capped = cut(body, caps.prBodyChars ?? Infinity)
+  const capped = cut(body, caps.promptBodyChars ?? Infinity)
   return { body: capped.text, commitMessages: messages, bodyCut: capped.cut, commitsCut }
 }

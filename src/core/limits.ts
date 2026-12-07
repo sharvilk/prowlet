@@ -6,25 +6,25 @@
 // GitHub or the operating system forces (the review body size, the page size) is not a setting.
 // A key says what it holds back:
 //
-//   max_diff_chars          a diff longer than this is not reviewed: it ends as "too big" and asks the owner
-//   max_verified_findings   more findings than this skip the verifier, and the review asks the owner
-//   max_commit_messages     a pull request with more commits than this is not reviewed ("too big")
-//   pr_body_chars           the description is cut to this many characters in the intent lens's prompt
-//   commit_message_chars    each commit message is cut to this many characters in the prompt
-//   commit_messages_chars   all commit messages together are cut to this many characters in the prompt
-//   review_md_chars         the repository's REVIEW.md is cut to this many characters in the prompt
-//   footer_files            the files a review's footer names; the rest are counted ("and N more")
+//   max_diff_chars               a diff longer than this is not reviewed: it ends as "too big" and asks the owner
+//   max_verified_findings        more findings than this skip the verifier, and the review asks the owner
+//   max_commits                  a pull request with more commits than this is not reviewed ("too big")
+//   prompt_body_chars            the description is cut to this many characters in the intent lens's prompt
+//   prompt_commit_chars          each commit message is cut to this many characters in the prompt
+//   prompt_commits_total_chars   all commit messages together are cut to this many characters in the prompt
+//   prompt_review_md_chars       the repository's REVIEW.md is cut to this many characters in the prompt
+//   footer_files                 the files a review's footer names; the rest are counted ("and N more")
 //
 // And the ones that pace the background work or bound what is kept:
 //
-//   pulls_per_pass          pull requests the head-move pass re-checks each time it runs
-//   non_approval_reserve    of those, places kept for pull requests with no unsettled approval, so approvals
-//                           cannot crowd the rest out; it needs pulls_per_pass and cannot exceed it
-//   holds_per_pass          held approvals re-checked each pass
-//   confirmations_per_pass  pending pull requests a watch pass confirms with GitHub (the rest wait for the next pass)
-//   claim_sweep             stale jobs one claim retires before it stops looking for a reviewable one
-//   history_events          rows of `prowlet log` kept; older ones are removed as new ones arrive
-//   notifications_kept      handled notifications kept; older ones are removed as new ones arrive
+//   pulls_per_pass               pull requests the head-move pass re-checks each time it runs
+//   reserved_non_approval_pulls  of those, places kept for pull requests with no unsettled approval, so approvals
+//                                  cannot crowd the rest out; it needs pulls_per_pass and cannot exceed it
+//   holds_per_pass               held approvals re-checked each pass
+//   confirmations_per_pass       pending pull requests a watch pass confirms with GitHub (the rest wait for the next pass)
+//   claim_sweep_jobs             stale jobs one claim retires before it stops looking for a reviewable one
+//   history_rows_kept            rows of `prowlet log` kept; older ones are removed as new ones arrive
+//   notifications_kept           handled notifications kept; older ones are removed as new ones arrive
 //
 // A text cut in a prompt is still scanned whole by the pre-trust scan, and the cut says so in the text.
 
@@ -34,36 +34,36 @@ import type { TomlTable } from './toml.js'
 export type Limits = {
   maxDiffChars: number | null
   maxVerifiedFindings: number | null
-  maxCommitMessages: number | null
-  prBodyChars: number | null
-  commitMessageChars: number | null
-  commitMessagesChars: number | null
-  reviewMdChars: number | null
+  maxCommits: number | null
+  promptBodyChars: number | null
+  promptCommitChars: number | null
+  promptCommitsTotalChars: number | null
+  promptReviewMdChars: number | null
   footerFiles: number | null
   pullsPerPass: number | null
-  nonApprovalReserve: number | null
+  reservedNonApprovalPulls: number | null
   holdsPerPass: number | null
   confirmationsPerPass: number | null
-  claimSweep: number | null
-  historyEvents: number | null
+  claimSweepJobs: number | null
+  historyRowsKept: number | null
   notificationsKept: number | null
 }
 
 export const NO_LIMITS: Limits = {
   maxDiffChars: null,
   maxVerifiedFindings: null,
-  maxCommitMessages: null,
-  prBodyChars: null,
-  commitMessageChars: null,
-  commitMessagesChars: null,
-  reviewMdChars: null,
+  maxCommits: null,
+  promptBodyChars: null,
+  promptCommitChars: null,
+  promptCommitsTotalChars: null,
+  promptReviewMdChars: null,
   footerFiles: null,
   pullsPerPass: null,
-  nonApprovalReserve: null,
+  reservedNonApprovalPulls: null,
   holdsPerPass: null,
   confirmationsPerPass: null,
-  claimSweep: null,
-  historyEvents: null,
+  claimSweepJobs: null,
+  historyRowsKept: null,
   notificationsKept: null,
 }
 
@@ -71,18 +71,18 @@ export const NO_LIMITS: Limits = {
 export const LIMIT_KEYS: Readonly<Record<keyof Limits, string>> = {
   maxDiffChars: 'max_diff_chars',
   maxVerifiedFindings: 'max_verified_findings',
-  maxCommitMessages: 'max_commit_messages',
-  prBodyChars: 'pr_body_chars',
-  commitMessageChars: 'commit_message_chars',
-  commitMessagesChars: 'commit_messages_chars',
-  reviewMdChars: 'review_md_chars',
+  maxCommits: 'max_commits',
+  promptBodyChars: 'prompt_body_chars',
+  promptCommitChars: 'prompt_commit_chars',
+  promptCommitsTotalChars: 'prompt_commits_total_chars',
+  promptReviewMdChars: 'prompt_review_md_chars',
   footerFiles: 'footer_files',
   pullsPerPass: 'pulls_per_pass',
-  nonApprovalReserve: 'non_approval_reserve',
+  reservedNonApprovalPulls: 'reserved_non_approval_pulls',
   holdsPerPass: 'holds_per_pass',
   confirmationsPerPass: 'confirmations_per_pass',
-  claimSweep: 'claim_sweep',
-  historyEvents: 'history_events',
+  claimSweepJobs: 'claim_sweep_jobs',
+  historyRowsKept: 'history_rows_kept',
   notificationsKept: 'notifications_kept',
 }
 
@@ -116,15 +116,18 @@ export function resolveLimits(table: TomlTable | undefined, say: Say): Limits {
     const read = readCount(table, LIMIT_KEYS[field], say, 'limits')
     if (read !== undefined) limits[field] = read
   }
-  const { pullsPerPass, nonApprovalReserve } = limits
-  if (nonApprovalReserve !== null && pullsPerPass === null) {
-    say('limits.non_approval_reserve', 'has no effect without pulls_per_pass; set both or neither')
+  const { pullsPerPass, reservedNonApprovalPulls } = limits
+  if (reservedNonApprovalPulls !== null && pullsPerPass === null) {
+    say(
+      'limits.reserved_non_approval_pulls',
+      'has no effect without pulls_per_pass; set both or neither',
+    )
   } else if (
-    nonApprovalReserve !== null &&
+    reservedNonApprovalPulls !== null &&
     pullsPerPass !== null &&
-    nonApprovalReserve > pullsPerPass
+    reservedNonApprovalPulls > pullsPerPass
   ) {
-    say('limits.non_approval_reserve', 'cannot be more than pulls_per_pass')
+    say('limits.reserved_non_approval_pulls', 'cannot be more than pulls_per_pass')
   }
   return limits
 }

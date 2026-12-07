@@ -10,9 +10,9 @@ const MAX_BODY_CHARS = 20_000
 const MAX_COMMIT_CHARS = 2_000
 const MAX_COMMITS_TOTAL_CHARS = 60_000
 const CAPS: PullTextCaps = {
-  prBodyChars: MAX_BODY_CHARS,
-  commitMessageChars: MAX_COMMIT_CHARS,
-  commitMessagesChars: MAX_COMMITS_TOTAL_CHARS,
+  promptBodyChars: MAX_BODY_CHARS,
+  promptCommitChars: MAX_COMMIT_CHARS,
+  promptCommitsTotalChars: MAX_COMMITS_TOTAL_CHARS,
 }
 
 describe('capPullText', () => {
@@ -29,12 +29,12 @@ describe('capPullText', () => {
   it('applies each cap alone: the others stay off', () => {
     const only = (caps: Partial<PullTextCaps>) =>
       capPullText('b'.repeat(100), ['c'.repeat(100), 'd'.repeat(100)], { ...NO_LIMITS, ...caps })
-    assert.equal(only({ prBodyChars: 10 }).bodyCut, true)
-    assert.equal(only({ prBodyChars: 10 }).commitsCut, false)
-    assert.equal(only({ commitMessageChars: 10 }).commitsCut, true)
-    assert.equal(only({ commitMessageChars: 10 }).bodyCut, false)
-    assert.equal(only({ commitMessagesChars: 150 }).commitsCut, true)
-    assert.equal(only({ commitMessagesChars: 150 }).bodyCut, false)
+    assert.equal(only({ promptBodyChars: 10 }).bodyCut, true)
+    assert.equal(only({ promptBodyChars: 10 }).commitsCut, false)
+    assert.equal(only({ promptCommitChars: 10 }).commitsCut, true)
+    assert.equal(only({ promptCommitChars: 10 }).bodyCut, false)
+    assert.equal(only({ promptCommitsTotalChars: 150 }).commitsCut, true)
+    assert.equal(only({ promptCommitsTotalChars: 150 }).bodyCut, false)
   })
 
   it('leaves text under the caps byte for byte', () => {

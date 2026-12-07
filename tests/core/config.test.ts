@@ -257,7 +257,7 @@ describe('the [limits] table', () => {
     })
   })
 
-  for (const [field, key] of KEYS.filter(([, key]) => key !== 'non_approval_reserve')) {
+  for (const [field, key] of KEYS.filter(([, key]) => key !== 'reserved_non_approval_pulls')) {
     it(`reads ${key}: a value is the limit, 0 is none, anything else is refused`, () => {
       assert.equal(load(`[limits]\n${key} = 12\n`).limits[field], 12)
       assert.equal(load(`[limits]\n${key} = 0\n`).limits[field], null)
@@ -270,29 +270,30 @@ describe('the [limits] table', () => {
     })
   }
 
-  it('reads non_approval_reserve with pulls_per_pass: a value, 0 for none, anything else refused', () => {
+  it('reads reserved_non_approval_pulls with pulls_per_pass: a value, 0 for none, anything else refused', () => {
     const read = (value: string) =>
-      load(`[limits]\npulls_per_pass = 100\nnon_approval_reserve = ${value}\n`).limits
-        .nonApprovalReserve
+      load(`[limits]\npulls_per_pass = 100\nreserved_non_approval_pulls = ${value}\n`).limits
+        .reservedNonApprovalPulls
     assert.equal(read('20'), 20)
     assert.equal(read('0'), null)
     for (const bad of ['-1', '1.5', '"5"', 'true']) {
       assert.deepEqual(
-        problems(`[limits]\npulls_per_pass = 100\nnon_approval_reserve = ${bad}\n`),
-        ["line 3: 'limits.non_approval_reserve': must be a whole number, or 0 for no limit"],
+        problems(`[limits]\npulls_per_pass = 100\nreserved_non_approval_pulls = ${bad}\n`),
+        ["line 3: 'limits.reserved_non_approval_pulls': must be a whole number, or 0 for no limit"],
       )
     }
   })
 
-  it('wants non_approval_reserve to go with pulls_per_pass and not exceed it', () => {
-    assert.deepEqual(problems('[limits]\nnon_approval_reserve = 5\n'), [
-      "line 2: 'limits.non_approval_reserve': has no effect without pulls_per_pass; set both or neither",
+  it('wants reserved_non_approval_pulls to go with pulls_per_pass and not exceed it', () => {
+    assert.deepEqual(problems('[limits]\nreserved_non_approval_pulls = 5\n'), [
+      "line 2: 'limits.reserved_non_approval_pulls': has no effect without pulls_per_pass; set both or neither",
     ])
-    assert.deepEqual(problems('[limits]\npulls_per_pass = 10\nnon_approval_reserve = 11\n'), [
-      "line 3: 'limits.non_approval_reserve': cannot be more than pulls_per_pass",
-    ])
-    const ok = load('[limits]\npulls_per_pass = 10\nnon_approval_reserve = 10\n').limits
-    assert.deepEqual([ok.pullsPerPass, ok.nonApprovalReserve], [10, 10])
+    assert.deepEqual(
+      problems('[limits]\npulls_per_pass = 10\nreserved_non_approval_pulls = 11\n'),
+      ["line 3: 'limits.reserved_non_approval_pulls': cannot be more than pulls_per_pass"],
+    )
+    const ok = load('[limits]\npulls_per_pass = 10\nreserved_non_approval_pulls = 10\n').limits
+    assert.deepEqual([ok.pullsPerPass, ok.reservedNonApprovalPulls], [10, 10])
   })
 
   it('refuses a key it does not know and a table of the wrong shape', () => {

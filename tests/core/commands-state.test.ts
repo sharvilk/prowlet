@@ -391,10 +391,10 @@ describe('prowlet status', () => {
     assert.match((await h.run('status')).out, /clone store could not be measured; limit 2 GiB/)
   })
 
-  it('keeps only the newest history_events rows once a command has read the setting', async () => {
+  it('keeps only the newest history_rows_kept rows once a command has read the setting', async () => {
     const h = harness({
       kind: 'text',
-      text: `${WATCH_ALL}[limits]\nhistory_events = 2\n`,
+      text: `${WATCH_ALL}[limits]\nhistory_rows_kept = 2\n`,
     })
     await h.run('status')
     for (let n = 1; n <= 5; n++) {

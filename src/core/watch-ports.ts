@@ -142,7 +142,7 @@ export type NotificationStore = {
 /** The database the watcher keeps its memory in (SQLite, in the ports folder). Every method is one transaction. */
 export type WatchStore = NotificationStore & {
   /** The `[limits]` that bound what the store keeps; until it is called nothing is removed. */
-  setRetention(limits: Pick<Limits, 'historyEvents' | 'notificationsKept'>): void
+  setRetention(limits: Pick<Limits, 'historyRowsKept' | 'notificationsKept'>): void
   getState(): WatchState
   patchState(patch: Partial<WatchState>): void
   getCheck(repo: string, number: number): StoredCheck | undefined
@@ -313,7 +313,7 @@ export type WatchStore = NotificationStore & {
   ): number
   /** Every stored pass of every attempt that ended at or after `since` (ms; null for all time), oldest first. */
   listUsage(since: number | null): StoredPassUsage[]
-  /** Adds one row to the history `prowlet log` shows; with `history_events` set, only the newest that many rows are kept. */
+  /** Adds one row to the history `prowlet log` shows; with `history_rows_kept` set, only the newest that many rows are kept. */
   addEvent(event: HistoryEvent, now: number): void
   /** The newest `limit` rows, oldest first. */
   listEvents(limit: number): StoredEvent[]

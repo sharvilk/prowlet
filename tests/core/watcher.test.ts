@@ -195,7 +195,7 @@ describe('the first start', () => {
 
   it('lists a backlog the size of the first pass limit across passes without queueing any of it', async () => {
     const e = env()
-    e.deps.limits = { confirmationsPerPass: CONFIRMATIONS, claimSweep: null }
+    e.deps.limits = { confirmationsPerPass: CONFIRMATIONS, claimSweepJobs: null }
     const total = CONFIRMATIONS + 5
     for (let n = 1; n <= total; n++) {
       e.hits.push({ number: n })
@@ -700,7 +700,7 @@ describe('a found request is never lost', () => {
 
   it('keeps every one of more than a pass can read, across passes', async () => {
     const e = env()
-    e.deps.limits = { confirmationsPerPass: CONFIRMATIONS, claimSweep: null }
+    e.deps.limits = { confirmationsPerPass: CONFIRMATIONS, claimSweepJobs: null }
     everyPull(e)
     await watchOnce(e.deps)
     const total = CONFIRMATIONS + 5
@@ -1205,7 +1205,7 @@ describe('a refusal recorded after queueing', () => {
     assert.equal(await claimReviewJob(e.deps), undefined)
   })
 
-  it('stops looking after claim_sweep stale jobs when it is set, and looks on without it', async () => {
+  it('stops looking after claim_sweep_jobs stale jobs when it is set, and looks on without it', async () => {
     for (const [sweep, found] of [
       [1, undefined],
       [null, 91],
@@ -1220,8 +1220,8 @@ describe('a refusal recorded after queueing', () => {
       e.clock.set(T0 + 2 * MIN)
       await watchOnce(e.deps)
       e.gh.on('/repos/acme/api/pulls/90', json(200, pullJson({ number: 90, draft: true })))
-      e.deps.limits = { confirmationsPerPass: null, claimSweep: sweep }
-      assert.equal((await claimReviewJob(e.deps))?.number, found, `claim_sweep ${sweep}`)
+      e.deps.limits = { confirmationsPerPass: null, claimSweepJobs: sweep }
+      assert.equal((await claimReviewJob(e.deps))?.number, found, `claim_sweep_jobs ${sweep}`)
     }
   })
 

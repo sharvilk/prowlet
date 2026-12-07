@@ -1079,7 +1079,7 @@ describe('asking for a review, the history and the pause switch', () => {
     store.close()
   })
 
-  it('keeps every history row when history_events is not set', async () => {
+  it('keeps every history row when history_rows_kept is not set', async () => {
     const store = await openWatchStore(':memory:')
     for (let n = 1; n <= 1005; n++) {
       store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: `${n}` }, n)
@@ -1090,7 +1090,7 @@ describe('asking for a review, the history and the pause switch', () => {
 
   it('keeps the newest history rows only, oldest first, and stores the pause switch', async () => {
     const store = await openWatchStore(':memory:')
-    store.setRetention({ historyEvents: 1000, notificationsKept: null })
+    store.setRetention({ historyRowsKept: 1000, notificationsKept: null })
     for (let n = 1; n <= 1005; n++) {
       store.addEvent(
         { kind: 'pass', repo: null, number: null, headSha: null, detail: `row ${n}` },
@@ -1311,7 +1311,7 @@ describe('the notification outbox', () => {
 
   it('keeps the newest rows past the limit by removing handled ones, never a row still waiting', async () => {
     const store = await openWatchStore(':memory:')
-    store.setRetention({ historyEvents: null, notificationsKept: 1000 })
+    store.setRetention({ historyRowsKept: null, notificationsKept: 1000 })
     const first = store.raiseNotification(note({ kind: 'needs_you', episode: 'waiting' }))
     assert.ok(first)
     for (let n = 0; n < 1005; n++) {

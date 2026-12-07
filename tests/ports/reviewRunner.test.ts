@@ -1037,18 +1037,18 @@ describe('what the panel is given besides the diff', () => {
   })
 
   for (const count of [251, 300]) {
-    it(`ends too-big, with no clone and no claude, when max_commit_messages is 250 and the pull request has ${count} commits`, async () => {
+    it(`ends too-big, with no clone and no claude, when max_commits is 250 and the pull request has ${count} commits`, async () => {
       const w = await world(`panel-commits-${count}`)
       const messages = Array.from({ length: count }, (_, i) => `commit ${i}`)
       const result = await w.runner({
         github: () => githubFor({ messages, count }),
-        limits: { ...NO_LIMITS, maxCommitMessages: 250 },
+        limits: { ...NO_LIMITS, maxCommits: 250 },
       })(w.job(), DEFAULT_PANEL_OPTIONS)
       assert.ok(!result.ok)
       assert.equal(result.failure.kind, 'too-big')
       assert.equal(
         result.failure.detail,
-        `the pull request has more commits than your max_commit_messages allows for one review (${count} commits; the limit is 250); review it yourself`,
+        `the pull request has more commits than your max_commits allows for one review (${count} commits; the limit is 250); review it yourself`,
       )
       await assert.rejects(readFile(w.record), 'the engine never ran')
       await assert.rejects(stat(w.bare), 'nothing was cloned')
@@ -1187,9 +1187,9 @@ describe('what the panel is given besides the diff', () => {
       github: () => githubFor({ body, messages }),
       limits: {
         ...NO_LIMITS,
-        prBodyChars: 20_000,
-        commitMessageChars: 2_000,
-        commitMessagesChars: 60_000,
+        promptBodyChars: 20_000,
+        promptCommitChars: 2_000,
+        promptCommitsTotalChars: 60_000,
       },
     })(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(result.ok, JSON.stringify(result))
@@ -1283,9 +1283,9 @@ describe('the repository REVIEW.md, read from the default branch', () => {
     assert.ok(prompts.every((prompt) => !prompt.includes('REVIEW.md from')))
   })
 
-  const RMD_LIMIT: Limits = { ...NO_LIMITS, reviewMdChars: 64 * 1024 }
+  const RMD_LIMIT: Limits = { ...NO_LIMITS, promptReviewMdChars: 64 * 1024 }
 
-  it('hands an over-long REVIEW.md on whole when review_md_chars is not set', async () => {
+  it('hands an over-long REVIEW.md on whole when prompt_review_md_chars is not set', async () => {
     const text = 'r'.repeat(64 * 1024 + 500)
     const prompts = await reviewed('rmd-whole', { base: { 'REVIEW.md': text } })
     const block = blockOf(prompts[0] as string)
@@ -1293,7 +1293,7 @@ describe('the repository REVIEW.md, read from the default branch', () => {
     assert.equal(block?.label, `${LABEL} ${USE}`)
   })
 
-  it('cuts an over-long REVIEW.md at review_md_chars and says so in the label', async () => {
+  it('cuts an over-long REVIEW.md at prompt_review_md_chars and says so in the label', async () => {
     const text = 'r'.repeat(64 * 1024 + 500)
     const prompts = await reviewed('rmd-long', { base: { 'REVIEW.md': text } }, RMD_LIMIT)
     const block = blockOf(prompts[0] as string)
@@ -1462,7 +1462,7 @@ describe('the repository REVIEW.md, read from the default branch', () => {
     assert.equal(blockOf(prompts[0] as string)?.text, rules)
   })
 
-  it('cuts a file past git’s own output cap at review_md_chars instead of failing the review', async () => {
+  it('cuts a file past git’s own output cap at prompt_review_md_chars instead of failing the review', async () => {
     const w = await world('rmd-over-cap', false, {
       base: { 'REVIEW.md': 'r'.repeat(3_000_000) },
     })
