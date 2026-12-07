@@ -39,13 +39,14 @@ function setup(limit: number | null) {
 
 describe('readRate', () => {
   it('reads the remaining count and the reset as an instant in milliseconds', () => {
-    assert.deepEqual(readRate(rate(321)), { remaining: 321, resetAt: RESET })
+    assert.deepEqual(readRate(rate(321)), { remaining: 321, resetAt: RESET, budget: null })
   })
   it('ignores a bucket other than core, and headers that are missing or not whole numbers', () => {
     assert.equal(readRate(rate(5, { 'x-ratelimit-resource': 'search' })), null)
     assert.deepEqual(readRate(rate(5, { 'x-ratelimit-resource': 'core' })), {
       remaining: 5,
       resetAt: RESET,
+      budget: null,
     })
     assert.equal(readRate({}), null)
     assert.equal(readRate({ 'x-ratelimit-remaining': '5' }), null)
@@ -54,7 +55,74 @@ describe('readRate', () => {
   })
 })
 
+describe('readRate edge cases', () => {
+  it('trims padded values and reads the hourly budget', () => {
+    assert.deepEqual(
+      readRate({
+        'x-ratelimit-remaining': ' 12 ',
+        'x-ratelimit-reset': ` ${RESET_S} `,
+        'x-ratelimit-limit': ' 5000 ',
+      }),
+      { remaining: 12, resetAt: RESET, budget: 5000 },
+    )
+  })
+  it('reads a reset already in the past as it is, and remaining 0', () => {
+    assert.deepEqual(readRate({ 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1000' }), {
+      remaining: 0,
+      resetAt: 1_000_000,
+      budget: null,
+    })
+  })
+  it('leaves the budget unknown when the limit header is not a whole number', () => {
+    assert.equal(readRate(rate(5, { 'x-ratelimit-limit': 'many' }))?.budget, null)
+  })
+})
+
 describe('when the reserve holds', () => {
+  it('holds with remaining 0, and not for a reset already in the past', async () => {
+    const s = setup(500)
+    s.answer(rate(0))
+    await s.observed.get('/x')
+    assert.equal(s.reserve.heldUntil(), RESET)
+    const past = setup(500)
+    past.answer({ 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(NOW / 1000 - 5) })
+    await past.observed.get('/x')
+    assert.equal(past.reserve.heldUntil(), null)
+  })
+  it("clamps a reset further ahead than GitHub's one-hour window", async () => {
+    const s = setup(500)
+    s.answer(rate(1, { 'x-ratelimit-reset': String(NOW / 1000 + 10 * 24 * 3600) }))
+    await s.observed.get('/x')
+    const held = s.reserve.heldUntil() ?? 0
+    assert.ok(held > NOW && held <= NOW + 62 * 60_000, 'at most an hour and a little slack')
+  })
+  it('keeps the lower count within one window, so an older answer arriving late cannot lift the hold', async () => {
+    const s = setup(500)
+    s.answer(rate(100))
+    await s.observed.get('/x')
+    s.answer(rate(900))
+    await s.observed.get('/x')
+    assert.equal(s.reserve.remaining(), 100)
+    assert.equal(s.reserve.heldUntil(), RESET)
+  })
+  it('takes a newer window at once, and ignores an older one', async () => {
+    const s = setup(500)
+    s.answer(rate(100))
+    await s.observed.get('/x')
+    s.answer(rate(4000, { 'x-ratelimit-reset': String(RESET_S + 3600) }))
+    await s.observed.get('/x')
+    assert.equal(s.reserve.remaining(), 4000)
+    assert.equal(s.reserve.heldUntil(), null)
+    s.answer(rate(10, { 'x-ratelimit-reset': String(RESET_S) }))
+    await s.observed.get('/x')
+    assert.equal(s.reserve.remaining(), 4000, 'an answer of the earlier window is out of date')
+  })
+  it('reports the budget GitHub gave', async () => {
+    const s = setup(500)
+    s.answer(rate(100, { 'x-ratelimit-limit': '5000' }))
+    await s.observed.get('/x')
+    assert.equal(s.reserve.budget(), 5000)
+  })
   it('holds until the reset when a response shows fewer requests left than the reserve', async () => {
     const s = setup(500)
     assert.equal(s.reserve.heldUntil(), null, 'nothing read yet')
@@ -78,7 +146,7 @@ describe('when the reserve holds', () => {
     assert.equal(s.reserve.heldUntil(), null)
     await s.guarded.get('/x')
   })
-  it('lets go at the reset, and when a later response shows enough again', async () => {
+  it('lets go at the reset, and when a response of a new window shows enough again', async () => {
     const s = setup(500)
     s.answer(rate(10))
     await s.observed.get('/x')
@@ -86,7 +154,7 @@ describe('when the reserve holds', () => {
     assert.equal(s.reserve.heldUntil(), null, 'the hour has reset')
     s.clock.set(NOW)
     assert.equal(s.reserve.heldUntil(), RESET)
-    s.answer(rate(4900))
+    s.answer(rate(4900, { 'x-ratelimit-reset': String(RESET_S + 3600) }))
     await s.observed.get('/x')
     assert.equal(s.reserve.heldUntil(), null)
   })
@@ -121,7 +189,8 @@ describe('the guard', () => {
       (error: unknown) =>
         error instanceof GithubError &&
         error.kind === 'rate_limited' &&
-        error.retryAfterMs === 20 * 60_000,
+        error.retryAfterMs === 20 * 60_000 &&
+        error.reserved,
     )
     assert.deepEqual(s.gh.calls, [])
   })
@@ -138,9 +207,10 @@ describe('the guard', () => {
 
 describe('the stored hold', () => {
   it('is read only while whole and ahead of now', () => {
-    const stored = { until: NOW + 1000, remaining: 12, limit: 500 }
+    const stored = { until: NOW + 1000, remaining: 12, limit: 500, budget: 5000 }
     assert.deepEqual(readStoredReserve(stored, NOW), stored)
     assert.equal(readStoredReserve({ ...stored, until: NOW }, NOW), null)
+    assert.equal(readStoredReserve({ ...stored, budget: undefined }, NOW)?.budget, null)
     assert.equal(readStoredReserve({ until: NOW + 1000 }, NOW), null)
     assert.equal(readStoredReserve(null, NOW), null)
     assert.equal(readStoredReserve('x', NOW), null)

@@ -135,10 +135,15 @@ hourly GitHub budget in one pass.
 To keep part of that hour for your other tools (`gh`, your editor), set `reserve_requests`, for example
 `reserve_requests = 500`. When a response from GitHub shows fewer than that many requests left, the pass in progress
 stops (what is left waits for the next pass, nothing is lost), and until GitHub's hourly reset the background checks do
-not run: the watch pass (the notifications poll included), the head-move pass, held approvals, and the start of a new
-review. `prowlet status` and `prowlet log` say so. Two things never wait: a review already paid for is still posted, and an approval
-of PRowlet's is still taken back when its pull request moves, because that is a safety action. Unset, or `0`, means no
-reserve. The reserve applies to `prowlet start` and the service, not to a `prowlet run --once` you type.
+not run: the watch pass (the notifications poll included), held approvals, and the start of a new review. `prowlet
+status` and `prowlet log` say so. Two things never wait: a review already paid for is still posted, and an approval of
+PRowlet's is still taken back when its pull request moves, because that is a safety action: during the wait the
+head-move pass still runs about every 5 minutes, but only for the pull requests PRowlet has approved (or may have
+approved, when a write was not confirmed); the others are left unread until the reset. Unset, or `0`, means no reserve.
+A reserve at or above the budget GitHub gives your token (5,000 an hour for a personal token) holds the background
+checks for the whole hour; PRowlet does not refuse that setting, and `prowlet status` warns when it sees it happen
+(`doctor` cannot know your budget, because it reads no live GitHub headers). The reserve applies to `prowlet start` and
+the service; a `prowlet run --once` you type is not held, and says so when the service is holding.
 
 Reviews run on your default Claude model, which can be an expensive one. To choose another, set `review_model` under
 `[schedule]` in `config.toml`, to an alias such as `sonnet` or `opus[1m]`, or a full model name (up to 100 letters,

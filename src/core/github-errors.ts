@@ -5,17 +5,20 @@ export class GithubError extends Error {
   readonly kind: FailureKind
   readonly status: number | null
   readonly retryAfterMs: number | undefined
+  /** True when PRowlet's own request reserve refused the call, not GitHub. */
+  readonly reserved: boolean
 
   constructor(
     kind: FailureKind,
     message: string,
-    extra: { status?: number; retryAfterMs?: number } = {},
+    extra: { status?: number; retryAfterMs?: number; reserved?: boolean } = {},
   ) {
     super(message)
     this.name = 'GithubError'
     this.kind = kind
     this.status = extra.status ?? null
     this.retryAfterMs = extra.retryAfterMs
+    this.reserved = extra.reserved === true
   }
 
   toFailure(): WatchFailure {
@@ -23,6 +26,7 @@ export class GithubError extends Error {
       kind: this.kind,
       message: this.message,
       ...(this.retryAfterMs === undefined ? {} : { retryAfterMs: this.retryAfterMs }),
+      ...(this.reserved ? { reserved: true } : {}),
     }
   }
 }

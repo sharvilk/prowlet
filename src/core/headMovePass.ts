@@ -48,6 +48,7 @@ import type {
 } from './headMoves.js'
 import type { Limits } from './limits.js'
 import { asciiLower } from './marker.js'
+import { readPrState } from './prStateReader.js'
 import { findViewerReviews, listReviews } from './publishFacts.js'
 import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
@@ -560,6 +561,22 @@ async function withApprovalFacts(
   return { ...facts, reviews: [...listed, ...synthetic.filter((r) => !known.has(r.id))], stop }
 }
 
+/** The deps of a pull request that stands approved: its reads, and the state read of a held approval, bypass the request reserve. */
+function withoutReserve(deps: HeadMovePassDeps, http: GithubHttp): HeadMovePassDeps {
+  return {
+    ...deps,
+    http,
+    ...(deps.approval === undefined
+      ? {}
+      : {
+          approval: {
+            ...deps.approval,
+            readState: (repo, number) => readPrState(http, repo, number),
+          },
+        }),
+  }
+}
+
 /** Runs one pass. It never throws: a fault ends as one fixed history line, and the pull request waits for the next pass. */
 export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePassReport> {
   const report: HeadMovePassReport = {
@@ -646,22 +663,32 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         for (const hold of pullHolds) store.settleApprovalHold(hold.jobId, clock.now())
         continue
       }
+      // An approval of PRowlet's own, or one whose write was not confirmed (it may be live), is a safety matter: its reads
+      // never wait for the request reserve. Every other pull request is left unread while the reserve holds.
+      const standing =
+        outcomes.some((o) => o.kind === 'approved') ||
+        pullHolds.some((h) => h.kind === 'unconfirmed')
+      const passDeps =
+        standing && deps.reserve !== undefined
+          ? withoutReserve(deps, deps.reserve.approvedHttp)
+          : deps
+      const pullEnv: HoldEnv | null =
+        holdEnv !== null && passDeps !== deps
+          ? { ...holdEnv, http: passDeps.http, approval: passDeps.approval ?? holdEnv.approval }
+          : holdEnv
       // A held approval that a local gate stops (a switch, the pause, the repository's settings) costs no read: it waits.
       const readHolds: StoredApprovalHold[] = []
       for (const hold of pullHolds) {
-        if (holdEnv !== null && (await holdNeedsRead(holdEnv, hold))) readHolds.push(hold)
+        if (pullEnv !== null && (await holdNeedsRead(pullEnv, hold))) readHolds.push(hold)
         else if (!deps.dry) store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, clock.now()))
       }
       const decidesOutcomes = outcomes.some((o) => o.kind === 'approved' || o.kind === 'needs_you')
       if (!decidesOutcomes && readHolds.length === 0) continue
-      const approved = outcomes.some((o) => o.kind === 'approved')
-      if (deps.reserve?.heldUntil() != null && !approved) {
+      if (deps.reserve !== undefined && !standing && deps.reserve.heldUntil() !== null) {
         unread.push(`${repo}#${number}`)
         continue
       }
-      const d =
-        approved && deps.reserve !== undefined ? { ...deps, http: deps.reserve.approvedHttp } : deps
-      const got = await read(d.http, repo, number)
+      const got = await read(passDeps.http, repo, number)
       const facts = got.ok ? toFacts(got.pull) : null
       if (!got.ok || facts === null || asciiLower(got.pull.repo) !== asciiLower(repo)) {
         unread.push(`${repo}#${number}`)
@@ -673,13 +700,13 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         continue
       }
       const records = outcomes.map(toRecord)
-      const enriched = await withApprovalFacts(d, got.pull, outcomes, facts, login)
+      const enriched = await withApprovalFacts(passDeps, got.pull, outcomes, facts, login)
       if (enriched === null) {
         unread.push(`${repo}#${number}`)
         continue
       }
       const c: PullContext = {
-        deps: d,
+        deps: passDeps,
         report,
         repo,
         number,
@@ -696,7 +723,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
       await applyAll(c, decideHeadMoves({ records, facts: [enriched], viewerLogin: login }))
       let limited = false
       for (const hold of readHolds) {
-        if (holdEnv !== null && (await reDecideHold(holdEnv, hold, got)) === 'stop') {
+        if (pullEnv !== null && (await reDecideHold(pullEnv, hold, got)) === 'stop') {
           limited = true
           break
         }

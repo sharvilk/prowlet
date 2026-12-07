@@ -233,10 +233,14 @@ async function report({ config, store, context }: State): Promise<number> {
   }
   const reserveHold = readStoredReserve(state.requestReserve, now)
   if (reserveHold !== null) {
+    const whole =
+      reserveHold.budget !== null && reserveHold.limit >= reserveHold.budget
+        ? `; your reserve is at or above the ${reserveHold.budget} requests an hour GitHub gives your token, so the background checks wait the whole hour`
+        : ''
     lines.push(
       row(
         'condition',
-        `background checks wait until ${formatLocal(reserveHold.until, zone)}: GitHub showed ${reserveHold.remaining} requests left, under your reserve_requests of ${reserveHold.limit}; a finished review is still posted and an approval is still withdrawn`,
+        `background checks wait until ${formatLocal(reserveHold.until, zone)}: GitHub showed ${reserveHold.remaining} requests left, under your reserve_requests of ${reserveHold.limit}; a finished review is still posted, and an approval is still withdrawn when its pull request moves (checked every few minutes)${whole}`,
       ),
     )
   }

@@ -487,3 +487,28 @@ describe('a pause the owner asked for', () => {
     assert.match(describeNextAction(decide(input({ paused: true })), LA), /prowlet resume/)
   })
 })
+
+describe('the request reserve', () => {
+  const now = at('2026-11-25T20:00:00Z')
+  const until = now + 10 * 60_000
+
+  it('waits until the reserve ends, then stops waiting', () => {
+    assert.deepEqual(decide(input({ now, reserveUntil: until })), {
+      action: 'wait',
+      until,
+      reason: 'request-reserve',
+    })
+    assert.equal(decide(input({ now: until, reserveUntil: until })).action, 'run')
+    assert.equal(decide(input({ now: until + 1, reserveUntil: until })).action, 'run')
+  })
+  it('does not wait for a null or absent reserve', () => {
+    assert.equal(decide(input({ now, reserveUntil: null })).action, 'run')
+    assert.equal(decide(input({ now })).action, 'run')
+  })
+  it('says what it waits for, in the owner’s time', () => {
+    assert.equal(
+      describeNextAction(decide(input({ now, reserveUntil: until })), LA),
+      'waiting until 2026-11-25 12:10: your `reserve_requests` setting keeps the GitHub requests that are left for your other tools',
+    )
+  })
+})

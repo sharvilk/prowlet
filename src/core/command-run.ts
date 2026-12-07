@@ -29,6 +29,7 @@
 
 import type { CommandContext } from './commands.js'
 import { passCounts, passEvents, watchFailureSentence } from './history.js'
+import { readStoredReserve } from './reserve.js'
 import { describeNextAction, reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import { watchOnce } from './watcher.js'
@@ -73,6 +74,12 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
     config: config.watch,
     retries: config.retries,
     limits: config.limits,
+  }
+  // This run is not guarded by the request reserve: it says so when a service's hold is still current.
+  if (readStoredReserve(store.getState().requestReserve, clock.now()) !== null) {
+    say(
+      'the service is holding background checks for your request reserve; this run will spend requests',
+    )
   }
   const report = await watchOnce(deps)
   for (const event of passEvents(report)) logEvent(state, event)

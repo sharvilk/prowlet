@@ -1220,4 +1220,39 @@ describe('the request reserve', () => {
     assert.equal(report.unread, 0)
     assert.ok(r.gh.paths('/repos/acme/api/pulls/2').length > 0)
   })
+
+  it('still reads a pull request whose approval write was not confirmed, and records the approval it finds', async () => {
+    const r = rig()
+    hold()
+    r.w.approveWith(() => ({ ok: false, kind: 'network', message: 'x' }))
+    await headMovePass(r.deps)
+    r.reviews.set(2, [approvedReview(777)])
+    await holding(r)
+    r.gh.on('/repos/acme/api/pulls/', (p) =>
+      p.includes('/reviews')
+        ? json(200, [approvedReview(777)])
+        : json(200, pullJson({ number: 2, head: OLD, users: [OWNER] })),
+    )
+    const found = await headMovePass(r.deps)
+    assert.equal(found.approved, 1, 'found despite the hold')
+    assert.equal(found.unread, 0)
+  })
+
+  it('reads the state of a held approval of an approved pull request through the port the reserve does not guard', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, [approvedReview()])
+    speak(1, 'approved', OLD)
+    await holding(r)
+    let guardedStateReads = 0
+    r.deps.approval = {
+      ...(r.deps.approval as NonNullable<typeof r.deps.approval>),
+      readState: () => {
+        guardedStateReads++
+        return Promise.reject(new GithubError('rate_limited', 'x', { reserved: true }))
+      },
+    }
+    await headMovePass(r.deps)
+    assert.equal(guardedStateReads, 0, 'the guarded state read is replaced for a standing approval')
+  })
 })

@@ -3542,16 +3542,20 @@ describe('the request reserve', () => {
     r.state.config = LIMITED
     budget(r, () => 120)
     const seen: { calls: number; searched: number }[] = []
-    r.state.onSleep = (n) => {
+    r.state.onSleep = () => {
       seen.push({ calls: r.gh.calls.length, searched: r.gh.paths('/search').length })
-      if (n === 2) r.send('SIGTERM')
+      if (r.clock.now() >= RESET + MIN) r.send('SIGTERM')
     }
     const { out } = await r.run('start')
     assert.deepEqual(r.gh.paths().slice(0, 1), ['/user'])
     assert.equal(seen[0]?.searched, 0, 'the first pass never reached the search')
     assert.equal(seen[0]?.calls, 1, 'one request was sent, and none while the reserve held')
-    assert.ok((r.state.sleeps[0] ?? 0) >= 10 * MIN, 'the next pass waits for the reset')
-    assert.ok((seen[1]?.calls ?? 0) > 1, 'after the reset the pass runs')
+    assert.ok(
+      (r.state.sleeps[0] ?? 0) <= 5 * MIN,
+      'it wakes for the head-move pass, which sends nothing for an unapproved pull request',
+    )
+    assert.equal(seen.at(-2)?.calls, 1, 'nothing was sent for the whole hold')
+    assert.ok((seen.at(-1)?.calls ?? 0) > 1, 'after the reset the pass runs')
     const rows = reserveRows().map((e) => e.detail)
     assert.equal(rows.length, 2)
     assert.match(
@@ -3609,14 +3613,17 @@ describe('the request reserve', () => {
 
   it('shows the hold in status while it lasts', async () => {
     const r = rig()
-    store.patchState({ requestReserve: { until: RESET, remaining: 42, limit: 500 } })
+    store.patchState({ requestReserve: { until: RESET, remaining: 42, limit: 500, budget: 5000 } })
     const { out } = await r.run('status')
     assert.match(
       out,
       /condition\s+background checks wait until .*: GitHub showed 42 requests left, under your reserve_requests of 500/,
     )
-    assert.match(out, /a finished review is still posted and an approval is still withdrawn/)
-    store.patchState({ requestReserve: { until: T0 - 1, remaining: 42, limit: 500 } })
+    assert.match(
+      out,
+      /a finished review is still posted, and an approval is still withdrawn when its pull request moves/,
+    )
+    store.patchState({ requestReserve: { until: T0 - 1, remaining: 42, limit: 500, budget: 5000 } })
     assert.doesNotMatch((await r.run('status')).out, /reserve_requests of/)
   })
 
@@ -3638,5 +3645,255 @@ describe('the request reserve', () => {
       /GitHub showed 120 requests left this hour, under your reserve_requests of 500/,
     )
     assert.doesNotMatch(log, /the check failed/)
+  })
+
+  /** PRowlet's approval of pull request `n` at `head`, recorded as a finished job. */
+  const approvedAt = (n: number, head: string): void => {
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: n,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - 4 * MIN,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job(n), headSha: head },
+    )
+    const claimed = store.claimNext(T0 - 3 * MIN)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', T0 - 2 * MIN, 1, false, undefined, {
+      kind: 'approved',
+      reviewId: 4242,
+      postedHead: head,
+      repositoryId: '5001',
+    })
+  }
+  const OLD_HEAD = sha(0x91)
+  const APPROVING = `${LIMITED}[repos."acme/api"]\napprove = true\npublish = "post"\n`
+
+  it('still withdraws an approval whose head moved while the reserve holds, and reads the other pull requests only after the reset', async () => {
+    const r = rig()
+    r.state.config = APPROVING
+    budget(r, () => 120)
+    // known from an earlier run: the first read of this one is what trips the reserve
+    store.patchState({ login: OWNER })
+    approvedAt(1, OLD_HEAD)
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 2,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - 4 * MIN,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job(2), headSha: sha(0x92) },
+    )
+    const claimed = store.claimNext(T0 - 3 * MIN)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', T0 - 2 * MIN, 1, false, undefined, {
+      kind: 'needs_you',
+      reviewId: null,
+      postedHead: sha(0x92),
+      repositoryId: '5001',
+    })
+    r.gh.on('/repos/acme/api/pulls/1/reviews', () =>
+      json(200, [
+        {
+          id: 4242,
+          state: 'APPROVED',
+          user: { login: OWNER },
+          body: `Approved by PRowlet: no blocking findings.\n\n${markerFor(OLD_HEAD)}`,
+        },
+      ]),
+    )
+    const during: { dismissed: number; readsOf2: number }[] = []
+    r.state.onSleep = () => {
+      if (r.clock.now() < RESET) {
+        during.push({
+          dismissed: r.writerDouble.dismissed().length,
+          readsOf2: r.gh.paths('/repos/acme/api/pulls/2').length,
+        })
+      }
+      if (r.clock.now() >= RESET + 6 * MIN) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.ok(during.length > 0)
+    assert.ok(
+      during.some((d) => d.dismissed === 1),
+      'withdrawn before the reset, during the hold',
+    )
+    assert.ok(
+      during.every((d) => d.readsOf2 === 0),
+      'the other pull request was left unread during the hold',
+    )
+    assert.equal(r.writerDouble.dismissed().length, 1)
+    assert.ok(r.gh.paths('/repos/acme/api/pulls/2').length > 0, 'and read again after the reset')
+    assert.ok(
+      store
+        .listEvents(100)
+        .some((e) => /could not be read this pass/.test(e.detail) || e.kind === 'head_move'),
+    )
+  })
+
+  it('wakes for the head-move cadence while it holds, not only at the reset', async () => {
+    const r = rig()
+    r.state.config = LIMITED
+    budget(r, () => 120)
+    r.state.onSleep = (n) => {
+      if (n === 2) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.ok(
+      (r.state.sleeps[0] ?? 0) <= 5 * MIN,
+      'the first sleep ends by the next head-move pass',
+    )
+    assert.ok((r.state.sleeps[0] ?? 0) < 10 * MIN)
+  })
+
+  it('a hold stored by an earlier run is cleared at boot: no rows, and the scheduler does not wait', async () => {
+    const r = rig()
+    store.patchState({
+      requestReserve: { until: T0 + 30 * MIN, remaining: 1, limit: 500, budget: 5000 },
+    })
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(0))
+    stopOnSleep(r, 3)
+    await r.run('start')
+    assert.deepEqual(r.reviewed, ['acme/api#1'], 'the review was not held back')
+    assert.deepEqual(
+      reserveRows().map((e) => e.detail),
+      ['the request reserve ended: the service restarted and counts the requests left afresh'],
+    )
+    assert.equal(store.getState().requestReserve, null)
+  })
+
+  it('status reports the wait while a review is held by the reserve', async () => {
+    const r = rig()
+    enqueue(1)
+    store.patchState({ requestReserve: { until: RESET, remaining: 42, limit: 500, budget: 5000 } })
+    const { out } = await r.run('status')
+    assert.match(out, /waiting until .*: your `reserve_requests` setting keeps the GitHub requests/)
+  })
+
+  it('status says a reserve at or above the budget holds the checks for the whole hour', async () => {
+    const r = rig()
+    store.patchState({ requestReserve: { until: RESET, remaining: 42, limit: 6000, budget: 5000 } })
+    assert.match(
+      (await r.run('status')).out,
+      /at or above the 5000 requests an hour GitHub gives your token/,
+    )
+  })
+
+  it('a claim the reserve refuses waits for the reset, says it is the reserve, and does not escalate the back-off', async () => {
+    const r = rig()
+    r.state.config = LIMITED
+    enqueue(1)
+    let low = false
+    budget(r, () => (low ? 100 : 5000))
+    // the first claim read answers, and shows the budget under the reserve: the next claim read is refused
+    r.gh.on('/repos/acme/api/pulls/1$', () => {
+      low = true
+      return json(200, pullJson({ number: 1, head: sha(0xa1) }))
+    })
+    let startedAt = 0
+    r.state.reviewer = () => {
+      startedAt = r.clock.now()
+      r.send('SIGTERM')
+      return Promise.resolve(ok(0))
+    }
+    const { out } = await r.run('start')
+    assert.match(
+      out,
+      /no review: your reserve_requests holds the background checks until the hourly reset/,
+    )
+    assert.doesNotMatch(out, /GitHub is rate-limiting/)
+    assert.ok(startedAt >= RESET, 'not before the reset')
+    assert.ok(startedAt <= RESET + MIN, 'and without an escalated back-off after it')
+    assert.deepEqual(r.reviewed, ['acme/api#1'], 'reviewed after the reset')
+  })
+
+  it('keeps the failed-check row for a real GitHub 429 that arrives while the reserve also holds', async () => {
+    const r = rig()
+    r.state.config = LIMITED
+    r.gh.on('/notifications?all=true&per_page=1', () =>
+      json(
+        429,
+        { message: 'API rate limit exceeded' },
+        {
+          'retry-after': '600',
+          'x-ratelimit-remaining': '0',
+          'x-ratelimit-reset': String(RESET / 1000),
+        },
+      ),
+    )
+    r.state.onSleep = () => r.send('SIGTERM')
+    const { out } = await r.run('start')
+    assert.match(out, /pass failed/)
+    assert.ok(store.listEvents(100).some((e) => /the check failed/.test(e.detail)))
+    assert.equal(reserveRows().length, 1, 'the reserve still reports its own hold')
+  })
+
+  it('does not hold back the approval of a review it already paid for', async () => {
+    const r = rig()
+    const APPROVE = `${LIMITED}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n`
+    r.state.config = APPROVE
+    store.pinRepository('acme/api', '5001', T0)
+    const HEAD1 = sha(0xa1)
+    let low = false
+    budget(r, () => (low ? 80 : 5000))
+    const commented = (): boolean => r.writerDouble.commented().length > 0
+    r.gh.on('/repos/acme/api/pulls/1$', () =>
+      json(200, {
+        ...(pullJson({ number: 1, head: HEAD1, users: commented() ? [] : [OWNER] }) as object),
+        mergeable: true,
+        mergeable_state: 'clean',
+      }),
+    )
+    r.gh.on('/repos/acme/api/pulls/1/reviews', () =>
+      json(
+        200,
+        commented()
+          ? [
+              {
+                id: 4141,
+                state: 'COMMENTED',
+                user: { login: OWNER },
+                body: `Posted by PRowlet\n\n${markerFor(HEAD1)}`,
+                submitted_at: new Date(T0).toISOString(),
+              },
+            ]
+          : [],
+      ),
+    )
+    r.gh.on('/repos/acme/api/rules/branches/main', json(200, []))
+    r.gh.on(
+      '/repos/acme/api/branches/main/protection',
+      json(404, { message: 'Branch not protected' }),
+    )
+    r.gh.on(
+      `/repos/acme/api/commits/${HEAD1}/check-runs`,
+      json(200, { total_count: 0, check_runs: [] }),
+    )
+    r.gh.on(
+      `/repos/acme/api/commits/${HEAD1}/status`,
+      json(200, { state: 'pending', statuses: [], total_count: 0 }),
+    )
+    r.gh.on('/repos/acme/api/compare/', json(200, { behind_by: 0, ahead_by: 1, status: 'ahead' }))
+    enqueue(1)
+    r.state.reviewer = () => {
+      low = true
+      return Promise.resolve(panelReview({}))
+    }
+    r.state.onSleep = () => r.send('SIGTERM')
+    await r.run('start')
+    assert.equal(r.writerDouble.approved().length, 1, 'the approval is not held by the reserve')
   })
 })

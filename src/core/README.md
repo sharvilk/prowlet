@@ -669,27 +669,47 @@ the claim and the head-move pass, and while the reserve holds it sends nothing a
 GitHub's own limit produces, with `retryAfterMs` set to the time to the reset. Everything that already handles
 `rate_limited` therefore stops the way it does for the real limit: a stage or confirmation ends the pass, a claim puts
 its job back with no attempt counted, the head-move pass leaves the rest of its pull requests unread and a held approval
-stays due. The loop's back-off never waits less than the retry hint, so the next watch pass starts after the reset. No
-second scheduler exists. `watch()` also looks before it starts: while the reserve holds it does not call GitHub at all
-and answers the loop with that wait, and `next()` (the scheduler) holds the start of a new review for the same time.
+stays due. The error carries `reserved: true` (and the `WatchFailure` it becomes carries `reserved`), so the reserve's own
+refusal is told apart from a genuine GitHub 429, which keeps its "the check failed" row even if the reserve also holds.
+No second scheduler exists. `watch()` looks before it starts: while the reserve holds it does not run the watch pass,
+and `next()` (the scheduler) holds the start of a new review until the reset. The pass that trips the reserve, and every
+pass during the hold, is not answered with a failure (a failure would sleep the loop to the reset): `watch()` still runs
+the head-move pass when it is due (every 5 minutes), and tells the loop to wake at the earlier of the reset and the next
+head-move pass. A claim the reserve refuses (the hold began between the scheduler's answer and the claim) says it is the
+reserve, passes the time to the reset to the loop as its back-off hint, and does not count toward the claim back-off.
+
+The readings are defended against disorder. A response of the same hourly window keeps the lower `remaining`, so a late
+older answer cannot lift a hold; a newer `x-ratelimit-reset` replaces the window and an older one is ignored; a reset more
+than an hour and a little ahead (a malformed header) is cut to that, so a bad header cannot hold PRowlet for days. The
+`x-ratelimit-limit` header (the hourly budget) is read too: a reserve at or above the budget GitHub gives your token
+(5,000 an hour for a personal token) holds the background checks for the whole hour, so the hold row and `prowlet status`
+say so. The setting is not refused, because no limit is set on the owner; `doctor` reads no live headers and cannot warn.
 
 *Not held back, on purpose.* (1) The publish step: a review that was claimed and paid for is posted (or approved) with the
-observed, unguarded port, and the approval writer is not guarded either. (2) Withdrawal: the head-move pass reads a pull
-request that has an approval of PRowlet's own through the unguarded port, so a moved head, a stop or a closed pull request
-still dismisses the approval at once; those reads still cost about 2 requests each every 5 minutes, and GitHub's own limit
-still applies to them. Every other pull request waits for the next pass and is listed as unread.
+observed, unguarded port, and the approval writer is not guarded either. (2) Withdrawal: while the reserve holds, the
+head-move pass still runs on its 5-minute cadence and reads a pull request that has an approval of PRowlet's own, or an
+unconfirmed one (a write that may have landed: the same predicate as `holdNeedsRead`), through the unguarded port, and its
+state read for a held approval goes through it too. A moved head, a stop or a closed pull request therefore still
+dismisses the approval during the hold; those reads still cost about 2 requests each every 5 minutes, and GitHub's own
+limit still applies to them. Every other pull request waits and is listed as unread, then read again after the reset.
+(3) Two reads feed no reading and are not guarded: the review runner's own read of the pull request (`reviewRunner.ts`, a
+raw `app.github()` call made for a review already claimed) and the notification sender (reminders).
 
 *Notifications polling.* A pass is one unit: the ETag probe, and then, if it is not a 304, page reads and the search
 stage. A 304 is free but the pass cannot know that beforehand, and a 200 leads to reads that the reserve exists to stop,
 so the whole watch pass waits, the probe included. Nothing is lost: the saved cursor and ETag let the first pass after the
 reset pick up everything that arrived meanwhile. `prowlet run --once` and the notification sender (reminders) do not use
-the reserve; a single pass you start yourself is yours to run.
+the reserve; a single pass you start yourself is yours to run, and `run --once` prints one line saying the service is
+holding the background checks, so you know it will spend requests.
 
 *What the owner sees.* One history row (`request_reserve`) when the hold begins, naming the requests left, the reserve and
-the end time, and one when it ends; a pass the reserve stopped is not logged as a failed check. While it holds, the state
-key `requestReserve` (`until`, `remaining`, `limit`) is what `prowlet status` reads for its `condition` row and what the
-scheduler reads for the `request-reserve` wait; `start` clears it at boot, and a stored hold whose time has passed is
-ignored. A mid-run edit of `reserve_requests` applies on the next check: removing it releases the hold.
+the end time, and one when it ends; a pass the reserve stopped is not logged as a failed check. A hold left by a stopped
+service is cleared at boot and gets its own end row ("ended: the service restarted"), so a start row never lacks an end.
+`start --dry` keeps the stored hold (the scheduler reads it) and adds no history rows. While it holds, the state key
+`requestReserve` (`until`, `remaining`, `limit`, `budget`) is what `prowlet status` reads for its `condition` row and what
+the scheduler reads for the `request-reserve` wait; a stored hold whose time has passed is ignored. The row says an
+approval is still withdrawn when its pull request moves, which is true while the hold lasts because of the head-move run
+above. A mid-run edit of `reserve_requests` applies on the next check: removing it releases the hold.
 
 ## What it stores
 

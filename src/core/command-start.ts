@@ -161,9 +161,23 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   }
 
   // The stored hold belongs to the process that wrote it; this one learns the budget from its own first response.
-  store.patchState({ requestReserve: null })
+  // A hold left by a stopped service gets its end row here, so a start row is never left without one.
+  if (store.getState().requestReserve !== null) {
+    store.patchState({ requestReserve: null })
+    if (!dry) {
+      logEvent(first, {
+        kind: 'request_reserve',
+        repo: null,
+        number: null,
+        headSha: null,
+        detail:
+          'the request reserve ended: the service restarted and counts the requests left afresh',
+      })
+    }
+  }
 
   // Keeps the stored hold (what `status` and the scheduler read) and the history in step with the reserve; returns the instant it holds until.
+  // A dry run keeps the stored hold (the scheduler reads it) but adds no history rows.
   const syncReserve = (): number | null => {
     const until = reserve.heldUntil()
     const now = clock.now()
@@ -171,22 +185,26 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     if (until === null) {
       if (store.getState().requestReserve !== null) {
         store.patchState({ requestReserve: null })
-        logEvent(state, {
-          kind: 'request_reserve',
-          repo: null,
-          number: null,
-          headSha: null,
-          detail: 'the request reserve is over: background checks run again',
-        })
+        if (!dry) {
+          logEvent(state, {
+            kind: 'request_reserve',
+            repo: null,
+            number: null,
+            headSha: null,
+            detail: 'the request reserve is over: background checks run again',
+          })
+        }
       }
       return null
     }
     if (stored?.until === until) return until
     const remaining = reserve.remaining() ?? 0
     const limit = state.config.limits.reserveRequests ?? 0
-    store.patchState({ requestReserve: { until, remaining, limit } })
-    const detail = `GitHub showed ${remaining} requests left this hour, under your reserve_requests of ${limit}: background checks wait until ${formatLocal(until, state.config.schedule.timeZone)}; a finished review is still posted and an approval is still withdrawn`
-    logEvent(state, { kind: 'request_reserve', repo: null, number: null, headSha: null, detail })
+    const budget = reserve.budget()
+    store.patchState({ requestReserve: { until, remaining, limit, budget } })
+    const detail = `GitHub showed ${remaining} requests left this hour, under your reserve_requests of ${limit}: background checks wait until ${formatLocal(until, state.config.schedule.timeZone)}; a finished review is still posted and an approval is still withdrawn${budget !== null && limit >= budget ? `; your reserve is at or above the ${budget} requests an hour GitHub gives your token, so this holds the background checks for the whole hour` : ''}`
+    if (!dry)
+      logEvent(state, { kind: 'request_reserve', repo: null, number: null, headSha: null, detail })
     say(`request reserve: ${detail}`)
     return until
   }
@@ -228,19 +246,12 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     beside: () => sender?.kick(),
     async watch() {
       await turn()
+      // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
+      const report = syncReserve() === null ? await watchOnce(deps) : null
       const holding = syncReserve()
-      if (holding !== null) {
-        return {
-          pollSeconds: DEFAULT_POLL_SECONDS,
-          failure: {
-            kind: 'rate_limited',
-            message: 'the request reserve holds',
-            retryAfterMs: holding - clock.now(),
-          },
-        }
-      }
-      const report = await watchOnce(deps)
-      if (report.failure === undefined && clock.now() >= nextHeadMoveAt) {
+      const reserveStopped =
+        holding !== null && (report === null || report.failure?.reserved === true)
+      if ((report?.failure === undefined || reserveStopped) && clock.now() >= nextHeadMoveAt) {
         nextHeadMoveAt = clock.now() + HEAD_MOVE_EVERY_MS
         await headMovePass({
           http: deps.http,
@@ -261,14 +272,17 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
             : { approvalSwitchOverride: context.ports.approvalSwitchOverride }),
         })
       }
-      // A read the reserve refused is told by the reserve's own line, not as GitHub's failure.
-      const reserved = syncReserve() !== null && report.failure?.kind === 'rate_limited'
-      for (const event of passEvents(report, { reserved })) logEvent(state, event)
+      if (reserveStopped) {
+        // Not a failure of the pass: it waits for the reset, but wakes for the next head-move pass on the way.
+        if (report !== null) for (const event of passEvents(report)) logEvent(state, event)
+        const wakeAt = Math.min(holding, nextHeadMoveAt)
+        return { pollSeconds: Math.max(1, Math.ceil((wakeAt - clock.now()) / 1000)) }
+      }
+      if (report === null) return { pollSeconds: DEFAULT_POLL_SECONDS }
+      for (const event of passEvents(report)) logEvent(state, event)
       const found = passCounts(report)
       prefix = `pass: ${found ?? (report.idle ? 'nothing is watched' : 'nothing new')}`
-      if (reserved) {
-        // said by syncReserve
-      } else if (report.failure !== undefined) {
+      if (report.failure !== undefined) {
         say(`pass failed: ${watchFailureSentence(report.failure.kind)}`)
       } else if (found !== null) say(prefix)
       return {

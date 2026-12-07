@@ -224,6 +224,10 @@ export type TurnResult = {
   ran: boolean
   /** Claiming failed on GitHub's side: the loop backs off by this kind of failure. */
   claimFailure?: FailureKind
+  /** The wait the claim's refusal named (the request reserve's time to the reset); the loop never backs off for less. */
+  claimRetryAfterMs?: number
+  /** The claim was refused by the request reserve, not by GitHub: the loop waits for the reset and does not escalate its back-off. */
+  claimReserved?: true
   /** The review ended because the pull request moved: the job went behind the queue and the loop sleeps until the next poll. */
   moved?: boolean
 }
@@ -423,6 +427,18 @@ export async function claimAndReview(
       return { code: STOPPED, ran: false }
     }
     const fate = failedItsJob(error) ? 'the job is now failed' : 'the job stays queued'
+    if (error instanceof GithubError && error.reserved) {
+      say(
+        `${prefix}; no review: your reserve_requests holds the background checks until the hourly reset; ${fate}`,
+      )
+      return {
+        code: EXIT_FAILED,
+        ran: false,
+        claimFailure: kind,
+        claimReserved: true,
+        ...(error.retryAfterMs === undefined ? {} : { claimRetryAfterMs: error.retryAfterMs }),
+      }
+    }
     say(`${prefix}; no review: ${watchFailureSentence(kind)}; ${fate}`)
     return { code: EXIT_FAILED, ran: false, claimFailure: kind }
   }
