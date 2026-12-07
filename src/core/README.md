@@ -3,7 +3,7 @@
 The pure core of the command line (router, help, port types) is described in [../README.md](../README.md). This
 file covers the files that find the pull requests asking for the owner's review and decide which of them to review:
 `watcher.ts`, `gate.ts`, `baseline.ts`, `recheck.ts`, `watch-scope.ts`, `pacing.ts`, `github-api.ts`, `github-parse.ts`,
-`github-errors.ts`, `watch-types.ts` and `watch-ports.ts`; the [pull request state reader](#the-pull-request-state-reader-prstatereaderts-prstatets-prstateparsets) (`prStateReader.ts`, `prState.ts`, `prStateParse.ts`); the scheduler is described [below](#the-scheduler). Everything here is pure: no network, database, clock, timer or process. It gets
+`github-errors.ts`, `watch-types.ts` and `watch-ports.ts`; the [pull request state reader](#the-pull-request-state-reader-prstatereaderts-prstatets-and-its-parsers) (`prStateReader.ts`, `prState.ts`, `prStatePull.ts`, `prStateChecks.ts`, `prStateBranch.ts`); the scheduler is described [below](#the-scheduler). Everything here is pure: no network, database, clock, timer or process. It gets
 GitHub, the database and the clock as parameters (types in `watch-ports.ts`, `ports.ts`), so every rule can be tested
 at any instant against scripted responses. The impure sides are in [../ports/README.md](../ports/README.md).
 
@@ -1773,7 +1773,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
-| `command-doctor.ts`, `doctor-checks.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. |
+| `command-doctor.ts`, `doctor-checks.ts`, `doctor-approval.ts`, `doctor-config.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. `doctor-config.ts` is the one place the checks read `config.toml` through the strict reader (`resolveConfigFile`); `doctor-approval.ts` is the stale-approval check built on the state reader. |
 | `lockfile.ts` | `lockHolder`: a lock is live only when the process exists, its program is `node` or `prowlet`, and it started when the lock says; anything else is stale. |
 
 ### The configuration file (`~/.prowlet/config.toml`)
@@ -1837,7 +1837,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `prompts.ts` | the reviewer, intent, scrutiny, cross-examination and verifier (`disprovePrompt`) prompts |
 | `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
-## The pull request state reader (`prStateReader.ts`, `prState.ts`, `prStateParse.ts`)
+## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)
 
 A read-only report on one pull request at its current head: can it merge, are its checks green, does its base branch
 dismiss an approval when more commits are pushed. It only reads and reports. Nothing here posts, approves or changes what
@@ -1857,8 +1857,19 @@ approvable".
    GET compare/{base}...{head} ────────┘  (behind_by)
 ```
 
+Files, from the reads to the sentences:
+
+```text
+ prStateReader.ts   the GETs, and what a failed or cut-short read becomes (`softRead`, `eachPage` from github-api.ts)
+   ├─ prStatePull.ts     parsePullMergeFacts: the pull's merge facts (over `parsePull`, refusing a base ref cleaning would change)
+   ├─ prStateBranch.ts   parseRules, parseClassicProtection, parseBranchRequired, parseBehindBy: the base branch side
+   └─ prStateChecks.ts   parseCheckRunsPage, parseStatusesPage, latestByName: check runs and statuses, newest per job
+ prState.ts         classifyPrState (the closed sets) and renderPrStateLines (the sentences); no reads
+ jsonShape.ts       isRecord, wholeNumber, optionalBool, optionalRecord: the shape checks shared by github-parse.ts, usage.ts and the parsers above
+```
+
 Every read is a `GET` through the read-only port. The pull read fails loudly (a typed `GithubError`: without it there is
-nothing to judge). Every other read is soft: when it fails, or a paged list is longer than `MAX_CHECK_PAGES` (10 pages of
+nothing to judge). Every other read is soft: when it fails, or a paged list is longer than `MAX_LIST_PAGES` (10 pages of
 100), the result says `unreadable` instead of guessing. GitHub is read once; a pull request whose `mergeable` is null is
 reported as `computing` and the caller reads it again later.
 
@@ -1923,8 +1934,7 @@ fails closed). An entry with a missing or malformed id is `unknown` and is never
 
 A required context that is both a run and a status counts as running if either is. A list is complete when its items
 match its `total_count` exactly (more items than the total also counts as cut short); without one, a full last page with no `next` link counts as cut short, and so does a `next`
-link that cannot be parsed. The `Link` header is
-read whatever the case of its name. The rules list is paged the same way (100 per page, up to 10 pages; longer is
+link that cannot be parsed. The `Link` header is read by its lower-case name, which the read port guarantees. The rules list is paged the same way (100 per page, up to 10 pages; longer is
 `unreadable`).
 
 **Stale-approval rule.** `on` when either source dismisses stale approvals on push or requires approval of the most

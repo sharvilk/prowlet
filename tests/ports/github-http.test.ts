@@ -47,6 +47,16 @@ describe('the GitHub HTTP port', () => {
     assert.deepEqual(res.body, { login: 'riley' })
   })
 
+  it('hands back header names in lower case, whatever case the server used', async () => {
+    const { fetchImpl } = recorder(
+      () =>
+        new Response('[]', { status: 200, headers: { Link: '<https://x?page=2>; rel="next"' } }),
+    )
+    const res = await githubHttp({ tokens: tokens(), fetchImpl }).get('/user/teams')
+    assert.equal(res.headers['link'], '<https://x?page=2>; rel="next"')
+    assert.equal(res.headers['Link'], undefined)
+  })
+
   it('sends If-None-Match when given an ETag, and returns a 304 with no body', async () => {
     const { fetchImpl, seen } = recorder(
       () => new Response(null, { status: 304, headers: { 'x-poll-interval': '60' } }),

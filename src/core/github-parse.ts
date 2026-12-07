@@ -4,6 +4,8 @@
 // followed: the watcher builds every request path itself from a validated owner, name and number.
 
 import { GithubError } from './github-errors.js'
+import { isRecord, wholeNumber } from './jsonShape.js'
+import type { JsonObject } from './jsonShape.js'
 import type { PullFacts, RepoKey } from './watch-types.js'
 
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
@@ -16,15 +18,13 @@ const MAX_TITLE = 500
 export const MAX_BASE_REF_CHARS = 255
 const MAX_NAME = 255
 
-type Obj = Record<string, unknown>
-
 export function bad(what: string): never {
   throw new GithubError('bad_response', `GitHub sent something unexpected (${what})`)
 }
 
-export function obj(value: unknown, what: string): Obj {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) bad(what)
-  return value as Obj
+export function obj(value: unknown, what: string): JsonObject {
+  if (!isRecord(value)) bad(what)
+  return value
 }
 
 export function arr(value: unknown, what: string): unknown[] {
@@ -32,25 +32,25 @@ export function arr(value: unknown, what: string): unknown[] {
   return value
 }
 
-export function str(o: Obj, key: string, what: string): string {
+export function str(o: JsonObject, key: string, what: string): string {
   const v = o[key]
   if (typeof v !== 'string' || v === '') bad(`${what}.${key}`)
   return v
 }
 
-export function bool(o: Obj, key: string, what: string): boolean {
+function bool(o: JsonObject, key: string, what: string): boolean {
   const v = o[key]
   if (typeof v !== 'boolean') bad(`${what}.${key}`)
   return v
 }
 
-function int(o: Obj, key: string, what: string): number {
-  const v = o[key]
-  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) bad(`${what}.${key}`)
+function int(o: JsonObject, key: string, what: string): number {
+  const v = wholeNumber(o[key])
+  if (v === null) bad(`${what}.${key}`)
   return v
 }
 
-function timestamp(o: Obj, key: string, what: string): string {
+function timestamp(o: JsonObject, key: string, what: string): string {
   const v = str(o, key, what)
   if (Number.isNaN(Date.parse(v))) bad(`${what}.${key}`)
   return v
@@ -188,8 +188,10 @@ export function parseSearch(json: unknown): SearchPage {
 /**
  * The pull request is keyed on the repository GitHub says it belongs to now (`base.repo.full_name`),
  * not on the name it was asked for: after a rename or transfer the old name still redirects.
+ * `exactBaseRef` refuses a base branch name that cleaning would change (a control character, or
+ * longer than the cap) instead of returning the cleaned one.
  */
-export function parsePull(json: unknown): PullFacts {
+export function parsePull(json: unknown, options: { exactBaseRef?: boolean } = {}): PullFacts {
   const o = obj(json, 'pull')
   const state = str(o, 'state', 'pull')
   if (state !== 'open' && state !== 'closed') bad('pull.state')
@@ -208,6 +210,9 @@ export function parsePull(json: unknown): PullFacts {
   if (!SHA.test(headSha)) bad('pull.head.sha')
   if (!SHA.test(baseSha)) bad('pull.base.sha')
   const merged = o['merged']
+  const rawBaseRef = str(base, 'ref', 'pull.base')
+  const baseRef = cleanText(rawBaseRef, MAX_BASE_REF_CHARS)
+  if (options.exactBaseRef === true && baseRef !== rawBaseRef) bad('pull.base.ref')
   return {
     repo,
     number: int(o, 'number', 'pull'),
@@ -231,12 +236,9 @@ export function parsePull(json: unknown): PullFacts {
     createdAt: timestamp(o, 'created_at', 'pull'),
     headSha,
     baseSha,
-    baseRef: cleanText(str(base, 'ref', 'pull.base'), MAX_BASE_REF_CHARS),
+    baseRef,
     // Read without failing the whole pull request: a missing id only means nothing is pinned for it.
-    repositoryId:
-      typeof repoId === 'number' && Number.isSafeInteger(repoId) && repoId > 0
-        ? String(repoId)
-        : null,
+    repositoryId: wholeNumber(repoId, 1) === null ? null : String(repoId),
   }
 }
 
