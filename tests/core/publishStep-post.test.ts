@@ -109,7 +109,7 @@ describe('a repository that posts', () => {
     assert.deepEqual(step.notification?.counts, { question: 3 })
   })
 
-  it('a finding the examiner agreed with, or never examined, and the verifier was unsure of is a question that blocks nothing else', async () => {
+  it('an agreed or unexamined unsure finding is posted as a question', async () => {
     for (const outcome of [
       outcomeOf({ agreed: [major('q')] }),
       outcomeOf({ unexamined: [major('q')] }),
@@ -136,6 +136,21 @@ describe('a repository that posts', () => {
     assert.ok(body.startsWith('No blocking findings. Not approved because:'), body)
     assert.ok(!body.includes('title ref'), body)
     assert.deepEqual(step.notification?.counts, {})
+  })
+
+  it('a draft shows an unsure finding as a question and a refuted one as refuted', async () => {
+    const t = build({
+      publish: 'draft',
+      outcome: outcomeOf({ agreed: [major('q')], dropped: [major('r')] }),
+    })
+    await t.step()
+    const body = t.w.created()[0]?.body ?? ''
+    assert.ok(body.includes('**Question (major): title q**'), body)
+    assert.ok(
+      body.includes('PRowlet could not rule this out. Could you confirm whether it is a problem?'),
+      body,
+    )
+    assert.ok(body.includes('**Refuted (major): title r**'), body)
   })
 
   it('the same refuted finding is listed in a draft, labelled as refuted', async () => {

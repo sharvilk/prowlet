@@ -1,6 +1,6 @@
 // Reads the model's answer text for each pass. The reviewer pass answers with a JSON object holding
 // a list of findings, checked by the findings validator; the disprove pass with a JSON object holding
-// one verdict per finding. A verdict that is missing or "unsure" counts as refuted; an answer that is
+// one verdict per finding. A missing verdict is read as "unsure"; an answer that is
 // not the expected shape is a failure.
 
 import type { ParsedDiff } from './diffParse.js'

@@ -12,7 +12,8 @@
 //                   riskFiles   the changed files on the risk list
 //                   blocking / questions / dropped / nits   the verified findings, as cleaned findings. A
 //                   question is a dropped finding whose verdict is `unsure`, whatever the examiner said or
-//                   whether it examined the finding: it is posted as a question. A refuted finding stays
+//                   whether it examined the finding: it is posted as a question, unless it overlaps a finding
+//                   that blocks (its group is blocking), when it stays `dropped`. A refuted finding stays
 //                   `dropped`: a draft lists it, a Comment never does
 //                   redactions  secrets and home paths the cleaning removed from the model's text
 //                   tooBig      false: a diff too big for a review ends before the panel runs
@@ -59,8 +60,16 @@ function plain(finding: PanelFinding): Finding {
   return copy as unknown as Finding
 }
 
-/** The verifier could not disprove it; the cross-examination's stance does not matter. */
-const isQuestion = (finding: PanelFinding): boolean => finding.verdict === 'unsure'
+/**
+ * The verifier could not disprove it; the cross-examination's stance does not matter. Not when it
+ * overlaps a finding that blocks (its group is blocking): the posted finding already covers the same
+ * lines, so the unsure one stays dropped and only a draft lists it.
+ */
+const isQuestionIn =
+  (panel: PanelResult) =>
+  (finding: PanelFinding): boolean =>
+    finding.verdict === 'unsure' &&
+    !panel.groups.some((group) => group.id === finding.group && group.status === 'blocking')
 
 function cleaned(list: readonly PanelFinding[]): CleanedFinding[] | null {
   const out: CleanedFinding[] = []
@@ -88,6 +97,7 @@ const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
 export function panelVerdict(panel: PanelResult): PanelVerdict {
   if (inconsistencies(panel).length > 0) return { ok: false }
   const blocking = cleaned(panel.blocking)
+  const isQuestion = isQuestionIn(panel)
   const questions = cleaned(panel.dropped.filter(isQuestion))
   const dropped = cleaned(panel.dropped.filter((finding) => !isQuestion(finding)))
   const nits = cleaned(panel.nits)

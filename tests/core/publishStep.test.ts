@@ -52,6 +52,30 @@ describe('the panel verdict', () => {
     }
   })
 
+  it('keeps an unsure finding in a blocking group out of the questions, in dropped', () => {
+    const { panel } = outcomeOf({ kept: [blocker('b')], agreed: [major('u')] })
+    const blockingFinding = panel.blocking[0]
+    const unsureFinding = panel.dropped[0]
+    assert.ok(blockingFinding && unsureFinding)
+    const group = (status: 'blocking' | 'clear') => ({
+      id: 'G1',
+      path: blockingFinding.path,
+      members: [blockingFinding.id, unsureFinding.id],
+      status,
+      split: false,
+    })
+    blockingFinding.group = 'G1'
+    unsureFinding.group = 'G1'
+    const grouped = panelVerdict({ ...panel, groups: [group('blocking')] })
+    assert.ok(grouped.ok)
+    assert.equal(grouped.verdict.questions, 0)
+    assert.equal(grouped.verdict.dropped, 1)
+    const ungrouped = panelVerdict({ ...panel, groups: [group('clear')] })
+    assert.ok(ungrouped.ok)
+    assert.equal(ungrouped.verdict.questions, 1)
+    assert.equal(ungrouped.verdict.dropped, 0)
+  })
+
   it("turns the panel's result into the chair's gate, the counts and the lenses that ran", () => {
     const table: [
       string,

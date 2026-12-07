@@ -1036,8 +1036,8 @@ fixed list sends them to the owner.
 | 21 | The gate is STOP | needs-you | `gate_stop` | yes |
 | 22 | A changed file is on the fixed list (below) | needs-you | `sensitive_files` | yes |
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
-| 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or is disputed | `gate_revise` | - |
-| 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
+| 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
+| 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 25 | PASS with no blocking or dropped findings, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
@@ -1049,7 +1049,7 @@ rows above run as they always did. With `post`, rows 23, 24, 25a and 26 and 27 g
 silence: `findings` when a finding above a nit stands or a question is open, `no_blocking` otherwise. A question is a
 finding the verifier was unsure about, so could not disprove, whatever the cross-examination said or whether it examined
 the finding: the verdict counts them apart (`questions`, beside `dropped`, which holds the refuted ones), they are posted
-as questions, and a later approval step can refuse to approve while one is open. A refuted finding is never posted. A
+as questions, and a later approval step can refuse to approve while one is open. An unsure finding that overlaps a finding that blocks (the panel put them in one group, and the group is blocking) is not a question: the posted finding already covers those lines, so it stays in `dropped` and only a draft lists it. A refuted finding is never posted. A
 paused queue behaves exactly as a repository that says `draft` (the policy reads `paused` as a plain boolean, strictly
 `false`, before it lets a repository post). A REVISE with nothing above a nit to show stays a draft even where the repository posts, so a
 review is never called "no blocking findings" when its gate said otherwise. Every needs-you row above is unchanged: it
@@ -1582,7 +1582,7 @@ It never throws: a fault inside it ends as a needs-you notice.
         ▼
  panelVerdict(panel)             gate: the chair's PASS, REVISE or STOP, as the panel decided it; a result that contradicts itself (a PASS with an unread file, a blocking nit, fewer than two passes) gives no verdict
         │                         reasons: the panel's own reasons without `surviving_finding` (that is the blocking count); a refused tool call is `forbidden_tool_attempt`, so the policy sends the pull request to its owner (steered_tool_call) and writes no draft
-        │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about, dropped = the refuted ones the verifier dropped after reading the file
+        │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about (unless it sits in a blocking group), dropped = the refuted ones the verifier dropped after reading the file
         │                         lenses: the lenses that ran   notOpened: deleted and exempt media files, plus required files no Read opened in full
         │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths removed from the model's text
         ▼

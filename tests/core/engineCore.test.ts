@@ -494,7 +494,7 @@ describe('prompts', () => {
 
   it('asks the disprove pass to count unsure as refuted and to answer for every finding', () => {
     const text = disprovePrompt(input, [finding('f1', { title: 'bad' })])
-    assert.match(text, /"unsure" counts as refuted/)
+    assert.match(text, /put to the author as a question/)
     assert.match(text, /"id": "f1"/)
   })
 })
