@@ -87,13 +87,20 @@ const approving = (i: PolicyInput): Decision => on({ ...i, publish: 'post' })
 const reasonOf = (d: Decision): string => d.reason
 
 describe('the approval switch', () => {
-  it('is off', () => {
-    assert.equal(APPROVAL_ENABLED, false)
+  it('is on', () => {
+    assert.equal(APPROVAL_ENABLED, true)
   })
 
-  it('never approves while off, for the best possible input', () => {
+  it('a draft repository never approves, even for the best possible input', () => {
     const d = decidePublication(base())
     assert.deepEqual(d, { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true })
+  })
+
+  it('approves the best possible input on a repository that posts and opts in, with the real switch', () => {
+    assert.deepEqual(decidePublication({ ...base(), publish: 'post' }), {
+      kind: 'approve',
+      reason: 'clean_pass_opted_in',
+    })
   })
 
   it('approves a clean opted-in pass when the switch is passed on (the row is live)', () => {
@@ -871,9 +878,17 @@ describe('property: approve only when every precondition holds', () => {
     }
   })
 
-  it('with the real switch, nothing ever approves', () => {
+  it('with the real switch, approve happens exactly when every precondition holds', () => {
     for (let n = 0; n < 5000; n++) {
-      assert.notEqual(decidePublication(n % 4 === 0 ? mangle(random()) : random()).kind, 'approve')
+      const i = n % 4 === 0 ? mangle(random()) : random()
+      assert.equal(decidePublication(i).kind === 'approve', holds(i), JSON.stringify(i))
+    }
+  })
+
+  it('with the switch passed off, nothing ever approves', () => {
+    for (let n = 0; n < 5000; n++) {
+      const i = n % 4 === 0 ? mangle(random()) : random()
+      assert.notEqual(decideWithSwitch(i, false).kind, 'approve')
     }
   })
 

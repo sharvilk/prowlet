@@ -535,17 +535,20 @@ describe('re-deciding a review held back by the state alone', () => {
     assert.equal(r.w.approved().length, 1)
   })
 
-  it('with the switch in code off (as it is), nothing is approved however good the state, and the hold waits', async () => {
-    for (const switchOverride of [undefined, false]) {
-      const r = rig({ switchOverride })
-      hold(next++)
-      await headMovePass(r.deps)
-      await headMovePass(r.deps)
-      assert.deepEqual(r.w.approved(), [])
-      assert.equal(r.mutable.writerBuilds, 0)
-      for (const h of store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER))
-        store.settleApprovalHold(h.jobId, T0)
-    }
+  it('with the switch in code overridden off, nothing is approved however good the state, and the hold waits', async () => {
+    const r = rig({ switchOverride: false })
+    hold(next++)
+    await headMovePass(r.deps)
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(r.mutable.writerBuilds, 0)
+  })
+
+  it('with the real switch in code (no override), a held review is approved once every gate holds', async () => {
+    const r = rig({ switchOverride: undefined })
+    hold(next++)
+    await headMovePass(r.deps)
+    assert.equal(r.w.approved().length, 1)
   })
 
   it('the hold ends when the head moved, the pull request closed or merged, or the owner is no longer asked', async () => {

@@ -64,10 +64,10 @@ describe('the owner’s switch', () => {
 })
 
 describe('the switch in code', () => {
-  it('is off, and a test’s override replaces it either way', () => {
-    assert.equal(APPROVAL_ENABLED, false)
-    assert.equal(codeSwitch(), false)
-    assert.equal(codeSwitch(undefined), false)
+  it('is on, and a test’s override replaces it either way', () => {
+    assert.equal(APPROVAL_ENABLED, true)
+    assert.equal(codeSwitch(), true)
+    assert.equal(codeSwitch(undefined), true)
     assert.equal(codeSwitch(true), true)
     assert.equal(codeSwitch(false), false)
   })

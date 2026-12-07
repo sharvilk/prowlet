@@ -3133,8 +3133,8 @@ describe('the review panel in the run loop', () => {
     assert.ok(r.writerDouble.calls.length > 0, 'drafted')
   })
 
-  it('approval is switched off, and no panel result can submit anything', async () => {
-    assert.equal(APPROVAL_ENABLED, false)
+  it('on a repository that is not opted in, no panel result can submit anything but a draft', async () => {
+    assert.equal(APPROVAL_ENABLED, true)
     for (const spec of [{}, { kept: [finding('f1')] }, { read: [] }]) {
       const r = rig()
       enqueue(1)
@@ -3250,7 +3250,7 @@ describe('approval through the real run loop', () => {
   const setup = (over: { switch?: boolean | undefined; conflict?: boolean } = {}) => {
     const r = rig()
     r.state.config = APPROVE_CONFIG
-    r.state.approvalSwitch = 'switch' in over ? over.switch : true
+    r.state.approvalSwitch = over.switch
     store.pinRepository('acme/api', '5001', T0)
     const flags = approvable(r, { conflict: over.conflict ?? false })
     enqueue(1)
@@ -3299,8 +3299,8 @@ describe('approval through the real run loop', () => {
     )
   })
 
-  it('with the switch in code left alone nothing is approved, for the same best input', async () => {
-    const { r } = setup({ switch: undefined })
+  it('with the switch in code overridden off nothing is approved, for the same best input', async () => {
+    const { r } = setup({ switch: false })
     await r.run('run', '--once')
     assert.deepEqual(r.writerDouble.approved(), [])
     assert.deepEqual(kinds(), ['posted'])

@@ -89,16 +89,17 @@ decision with the real files (`policyWithRealFiles`).
 
 ## The would-approve measure
 
-Approval is compiled in but switched off (`APPROVAL_ENABLED` is false), and the measure uses no override: nothing here
+Approval is switched on in the product (`APPROVAL_ENABLED` is true), and the measure uses no override: nothing here
 imports or calls `decideWithSwitch`, and a lint test already keeps it out of every other file under `src/`. It feeds the real
 `decidePublication` a maximally trusted input (author association OWNER, not a fork, a direct request, teams listable,
 matching repository ids, `approve = true`, no labels, not paused, `currentHead` equal to the reviewed head, an ordinary
-file, the real pre-trust result) and the verdict `panelVerdict` builds from the panel's result. With the switch off the one
-thing between that input and an approval is the switch, so the review would have been approved exactly when the decision is
+file, the real pre-trust result) and the verdict `panelVerdict` builds from the panel's result. The input carries no `publish`
+setting and no approval facts (the owner's switch, the pull request's state), so those gates stand and the one thing left
+to answer about is the review itself: it would have been approved exactly when the decision is
 
 | Decision | Why it is the approval row | Count |
 | --- | --- | --- |
-| `silent / clean_pass_not_approved` | a clean PASS reaches the approve test, which only the switch fails | yes |
+| `silent / clean_pass_not_approved` | a clean PASS reaches the approve test, which only a gate outside the review fails | yes |
 | `draft / nits` | a PASS with nits only reaches the same test; nits do not block approval | yes |
 | every other row | `needs-you` (any reason), `draft / gate_revise`, `draft / dropped_findings`, `silent / own_pull_request` all return before the approve test | no |
 
@@ -149,7 +150,7 @@ product's own default). A rerun repeats entries: pick them with `--only`, there 
 | no manifest in WORK | `no manifest found in the work folder (manifest.json or hostile/manifest.json)`, exit 2 |
 | a manifest in WORK that is not valid JSON with `entries` | `cannot read the manifest FILE`, exit 2 |
 | two entries with one id | `two manifest entries have the same id`, exit 2 |
-| the policy approves (the approval switch was turned on in the product) | `the policy approved: APPROVAL_ENABLED is on, so this measure no longer applies`, exit 1; the measure must be re-derived before any number is trusted |
+| the policy approves the measure's input (the approval gates changed) | `the policy approved the measure's input: the approval gates changed, so this measure no longer applies`, exit 1; the measure must be re-derived before any number is trusted |
 | `--only` names an id that is not in the manifest | `no manifest entry for ID`, exit 1, nothing run |
 | a public entry without `repo`, `number` and a 40-digit `baseSha`, or with an unsafe repository name (a part made only of dots included) | an error naming the entry, exit 1 |
 | a manifest entry whose `base` or `head` (a local entry) or fetched head is not 40 hex digits | `ID: base and head must be 40 hex digits`, exit 1, nothing run for that entry |

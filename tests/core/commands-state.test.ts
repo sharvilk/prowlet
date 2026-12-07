@@ -1015,7 +1015,7 @@ describe('prowlet approvals', () => {
     assert.equal(on.code, 0)
     assert.match(on.out, /^prowlet approvals\n/)
     assert.match(on.out, /switch: on: approving is up to the other gates/)
-    assert.match(on.out, /in code: off: this PRowlet does not approve whatever is set here/)
+    assert.match(on.out, /in code: on\n/)
     assert.match(on.out, /repository acme\/api: posts; stale-approval rule accepted/)
     assert.match(
       on.out,

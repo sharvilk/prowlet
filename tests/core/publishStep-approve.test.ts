@@ -82,8 +82,16 @@ describe('an approval', () => {
     )
   })
 
-  it('is never made while the switch in code is off, for the best possible input', async () => {
+  it('is made with the real switch in code, no override, for the best possible input', async () => {
     const t = build({ publish: 'post', approve: true })
+    const step = await t.step()
+    assert.equal(t.w.approved().length, 1)
+    assert.equal(t.logs.length, 1)
+    assert.equal(step.outcome?.kind, 'approved')
+  })
+
+  it('with the switch in code overridden off, the Comment says approving is not switched on', async () => {
+    const t = build({ ...APPROVE, approvalSwitch: false })
     const step = await t.step()
     assert.deepEqual(t.w.approved(), [])
     assert.equal(t.logs.length, 0, 'no record was written either')
@@ -191,11 +199,11 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     })
   }
 
-  it('with the switch on, an opt-in that is off gives its own sentence, and the same row with the switch off still says it is not switched on', async () => {
+  it('an opt-in that is off gives its own sentence, and the same row with the switch in code overridden off says it is not switched on', async () => {
     const on = build({ ...APPROVE, approve: false })
     await on.step()
     assert.ok((on.w.commented()[0]?.body ?? '').includes(NOT_APPROVED_SENTENCES.not_opted_in))
-    const off = build({ publish: 'post', approve: false })
+    const off = build({ publish: 'post', approve: false, approvalSwitch: false })
     await off.step()
     assert.ok((off.w.commented()[0]?.body ?? '').includes(NOT_APPROVED_SENTENCES.switch_off))
   })
