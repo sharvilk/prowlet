@@ -4,10 +4,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { main } from '../../src/core/cli.js'
 import { approvalChecks } from '../../src/core/doctor-approval.js'
 import type { CheckResult } from '../../src/core/doctor-types.js'
 import { json, FakeGithub } from '../fake-github.js'
 import { fakePorts } from '../fakes.js'
+import { CONFIG, rig } from '../setup-rig.js'
 import {
   classicBody,
   copilotOnlyRules,
@@ -66,7 +68,7 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     })
     assert.deepEqual(gh.paths(), [
       '/repos/acme/api',
-      '/repos/acme/api/rules/branches/trunk',
+      '/repos/acme/api/rules/branches/trunk?per_page=100&page=1',
       '/repos/acme/api/branches/trunk/protection',
     ])
   })
@@ -135,5 +137,39 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     )
     const text = JSON.stringify(await checks(ONE, gh))
     assert.ok(!text.includes('SECRET'))
+  })
+})
+
+describe('prowlet doctor with an approving repository', () => {
+  async function doctor(config: string, gh: FakeGithub) {
+    const r = await rig()
+    r.files.files.set(CONFIG, { text: config, mode: 0o600 })
+    const ports = { ...r.ports, app: { ...r.ports.app, github: () => gh } }
+    const out: string[] = []
+    const code = await main(
+      ['doctor', '--json'],
+      { out: (t) => out.push(t), err: () => undefined },
+      ports,
+      {
+        version: '0',
+      },
+    )
+    const report = JSON.parse(out.join('')) as { checks: CheckResult[] }
+    return { code, checks: report.checks }
+  }
+
+  it('lists the approval result, and its warning changes no other result or the exit code', async () => {
+    const without = await doctor('[repos."acme/api"]\n', new FakeGithub())
+    const gh = github('acme/api', ok(observedRules), notProtected)
+    const withApproval = await doctor(ONE, gh)
+    const found = withApproval.checks.find((c) => c.id === 'approval.stale.acme/api')
+    assert.equal(found?.status, 'warn')
+    assert.equal(
+      without.checks.some((c) => c.id.startsWith('approval.')),
+      false,
+    )
+    const others = withApproval.checks.filter((c) => c.id !== 'approval.stale.acme/api')
+    assert.deepEqual(others, without.checks)
+    assert.equal(withApproval.code, without.code)
   })
 })

@@ -31,12 +31,19 @@ export const conflictedPull = pullBody({
   rebaseable: false,
 })
 
-export const run = (name: string, status: string, conclusion: string | null, id: number) => ({
+export const run = (
+  name: string,
+  status: string,
+  conclusion: string | null,
+  id: number,
+  app?: number,
+) => ({
   id,
   name,
   status,
   conclusion,
   head_sha: HEAD,
+  ...(app === undefined ? {} : { app: { id: app, slug: 'some-app' } }),
 })
 
 /** Five successful and three skipped runs, none of them one of the required contexts. */
@@ -94,7 +101,10 @@ export const observedRules = [
 
 export const rulesWith = (
   pullRequest: Record<string, unknown> | null,
-  checks: { contexts: string[]; strict?: boolean } | null,
+  checks: {
+    contexts: (string | { context: string; integration_id: number })[]
+    strict?: boolean
+  } | null,
 ): unknown[] => [
   ...(pullRequest === null ? [] : [{ type: 'pull_request', parameters: pullRequest }]),
   ...(checks === null
@@ -103,7 +113,9 @@ export const rulesWith = (
         {
           type: 'required_status_checks',
           parameters: {
-            required_status_checks: checks.contexts.map((context) => ({ context })),
+            required_status_checks: checks.contexts.map((c) =>
+              typeof c === 'string' ? { context: c } : c,
+            ),
             strict_required_status_checks_policy: checks.strict ?? false,
           },
         },
@@ -137,6 +149,23 @@ export const classicBody = (
       }),
 })
 
+/** What `GET /branches/{branch}` shows a caller who is not an admin. */
+export const branchBody = (
+  level: string,
+  contexts: string[],
+  checks: { context: string; app_id: number | null }[] = contexts.map((context) => ({
+    context,
+    app_id: null,
+  })),
+): unknown => ({
+  name: 'main',
+  protected: true,
+  protection: {
+    enabled: true,
+    required_status_checks: { enforcement_level: level, contexts, checks },
+  },
+})
+
 export const reviewersWithTeam = {
   users: [],
   teams: [{ slug: 'platform-reviewers', name: 'Platform reviewers' }],
@@ -146,6 +175,7 @@ export type Scenario = {
   pull?: Reply
   rules?: Reply
   classic?: Reply
+  branch?: Reply
   runs?: Reply
   status?: Reply
   reviewers?: Reply
@@ -162,6 +192,7 @@ export function scenario(s: Scenario = {}): FakeGithub {
   gh.on(`/repos/${repo}/pulls/${NUMBER}$`, s.pull ?? ok(pullBody()))
   gh.on(`/repos/${repo}/rules/branches/main`, s.rules ?? ok(observedRules))
   gh.on(`/repos/${repo}/branches/main/protection`, s.classic ?? notAdmin)
+  gh.on(`/repos/${repo}/branches/main$`, s.branch ?? ok(branchBody('off', [])))
   gh.on(`/repos/${repo}/commits/${HEAD}/check-runs`, s.runs ?? ok(observedRuns))
   gh.on(`/repos/${repo}/commits/${HEAD}/status`, s.status ?? ok(observedStatus))
   gh.on(

@@ -50,8 +50,9 @@ describe('the pull request', () => {
       draft: false,
       conflicts: 'clean',
       behind: false,
-      requiresUpToDate: 'no',
+      requiresUpToDate: 'unknown',
       checks: 'passing',
+      mergeGates: false,
       staleApprovalRule: 'unreadable',
       teamReviewRequested: false,
     })
@@ -62,6 +63,8 @@ describe('the pull request', () => {
     ['mergeable true, blocked', { mergeable: true, mergeable_state: 'blocked' }, 'clean'],
     ['mergeable true, unstable', { mergeable: true, mergeable_state: 'unstable' }, 'clean'],
     ['mergeable true, behind', { mergeable: true, mergeable_state: 'behind' }, 'clean'],
+    ['mergeable true, draft', { mergeable: true, mergeable_state: 'draft' }, 'clean'],
+    ['mergeable true, state unknown', { mergeable: true, mergeable_state: 'unknown' }, 'computing'],
     ['mergeable true, has_hooks', { mergeable: true, mergeable_state: 'has_hooks' }, 'clean'],
     ['mergeable false, dirty', {}, 'conflicting'],
     [
@@ -147,8 +150,9 @@ describe('the pull request', () => {
     await read(gh)
     assert.deepEqual(gh.paths(), [
       `/repos/${REPO}/pulls/${NUMBER}`,
-      `/repos/${REPO}/rules/branches/main`,
+      `/repos/${REPO}/rules/branches/main?per_page=100&page=1`,
       `/repos/${REPO}/branches/main/protection`,
+      `/repos/${REPO}/branches/main`,
       `/repos/${REPO}/commits/${HEAD}/check-runs?per_page=100&page=1`,
       `/repos/${REPO}/commits/${HEAD}/status?per_page=100&page=1`,
       `/repos/${REPO}/pulls/${NUMBER}/requested_reviewers`,
@@ -473,7 +477,10 @@ describe('the base branch rules', () => {
   it('reports requires_up_to_date from the rules, and from classic when it can be read', async () => {
     const strict = rulesWith(null, { contexts: [], strict: true })
     assert.equal((await read(scenario({ rules: ok(strict) }))).requiresUpToDate, 'yes')
-    assert.equal((await read(scenario({ rules: ok(observedRules) }))).requiresUpToDate, 'no')
+    assert.equal(
+      (await read(scenario({ rules: ok(observedRules), classic: notProtected }))).requiresUpToDate,
+      'no',
+    )
     assert.equal(
       (
         await read(
@@ -496,6 +503,7 @@ describe('the summary lines', () => {
     behind: false,
     requiresUpToDate: 'no',
     checks: 'passing',
+    mergeGates: false,
     staleApprovalRule: 'on',
     teamReviewRequested: false,
   }

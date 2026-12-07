@@ -2,9 +2,10 @@
 // port, and nothing it learns is sent anywhere. For one pull request at its current head it reads
 //
 //   GET /repos/{o}/{r}/pulls/{n}                         mergeable, mergeable_state, draft, state, head, base ref
-//   GET /repos/{o}/{r}/rules/branches/{base}             required contexts, strict policy, pull request rule
+//   GET /repos/{o}/{r}/rules/branches/{base}             required checks, strict policy, pull request rule (paged)
 //   GET /repos/{o}/{r}/branches/{base}/protection        classic protection (needs admin; 404 or 403 = unreadable)
-//   GET /repos/{o}/{r}/commits/{head}/check-runs         paged
+//   GET /repos/{o}/{r}/branches/{base}                   only when classic protection is unreadable: the required checks a non-admin can see
+//   GET /repos/{o}/{r}/commits/{head}/check-runs         paged, compared with total_count
 //   GET /repos/{o}/{r}/commits/{head}/status             paged
 //   GET /repos/{o}/{r}/pulls/{n}/requested_reviewers     whether a team is asked
 //
@@ -14,20 +15,21 @@
 // GitHub is read once and not retried here: `mergeable` is null while GitHub works it out, which is
 // reported as `computing`, and the caller reads again later.
 
-import { messageOf, read } from './github-api.js'
+import { messageOf, readGithub } from './github-api.js'
 import { GithubError } from './github-errors.js'
-import { nextPage, splitRepoKey } from './github-parse.js'
+import { arr, nextPage, splitRepoKey } from './github-parse.js'
 import { classifyPrState, classifyStaleApprovalRule } from './prState.js'
 import type { PrState, PrStateInputs, StaleApprovalRule } from './prState.js'
 import {
   parseCheckRunsPage,
+  parseBranchRequired,
   parseClassicProtection,
   parsePullMergeFacts,
   parseRules,
   parseStatusesPage,
   parseTeamRequested,
 } from './prStateParse.js'
-import type { CheckEntry, ClassicFacts, RulesFacts } from './prStateParse.js'
+import type { ClassicFacts, Listing, Page, RequiredCheck, RulesFacts } from './prStateParse.js'
 import type { GithubHttp } from './watch-ports.js'
 import type { RepoKey } from './watch-types.js'
 
@@ -40,6 +42,43 @@ const NOT_PROTECTED = 'Branch not protected'
 
 const branchPath = (branch: string): string => branch.split('/').map(encodeURIComponent).join('/')
 
+/** The `Link` header whatever the case of its name (the port lower-cases names, but a fake or another port may not). */
+function linkOf(headers: Readonly<Record<string, string>>): string | undefined {
+  const key = Object.keys(headers).find((k) => k.toLowerCase() === 'link')
+  return key === undefined ? undefined : headers[key]
+}
+
+type PageRead<T> = { items: T[]; total: number | null }
+
+/**
+ * Every page of a paged list, up to the limit. `complete` is false when a read failed, the list is
+ * longer than the limit, or fewer items came back than the list's own `total_count`; the items read
+ * so far are kept, because a failure among them still counts. Without a total, a full last page with
+ * no next link is also treated as cut short.
+ */
+async function readPages<T>(
+  http: GithubHttp,
+  path: string,
+  take: (body: unknown) => PageRead<T>,
+  checkCount: boolean,
+): Promise<{ items: T[]; complete: boolean }> {
+  const all: T[] = []
+  try {
+    for (let page = 1; page <= MAX_CHECK_PAGES; page++) {
+      const res = await readGithub(http, `${path}?per_page=${PAGE_SIZE}&page=${page}`)
+      const got = take(res.body)
+      all.push(...got.items)
+      if (nextPage(linkOf(res.headers)) !== null) continue
+      if (!checkCount) return { items: all, complete: true }
+      if (got.total !== null) return { items: all, complete: all.length >= got.total }
+      return { items: all, complete: got.items.length < PAGE_SIZE }
+    }
+  } catch (error) {
+    if (!(error instanceof GithubError)) throw error
+  }
+  return { items: all, complete: false }
+}
+
 async function readRules(
   http: GithubHttp,
   repo: RepoKey,
@@ -47,8 +86,29 @@ async function readRules(
 ): Promise<RulesFacts | null> {
   const { owner, name } = splitRepoKey(repo)
   try {
-    const res = await read(http, `/repos/${owner}/${name}/rules/branches/${branchPath(branch)}`)
-    return parseRules(res.body)
+    const read = await readPages(
+      http,
+      `/repos/${owner}/${name}/rules/branches/${branchPath(branch)}`,
+      (body) => ({ items: arr(body, 'rules'), total: null }),
+      false,
+    )
+    return read.complete ? parseRules(read.items) : null
+  } catch (error) {
+    if (error instanceof GithubError) return null
+    throw error
+  }
+}
+
+/** The required checks a non-admin can see on the branch; null when that read failed. */
+async function readBranchRequired(
+  http: GithubHttp,
+  repo: RepoKey,
+  branch: string,
+): Promise<RequiredCheck[] | null> {
+  const { owner, name } = splitRepoKey(repo)
+  try {
+    const res = await readGithub(http, `/repos/${owner}/${name}/branches/${branchPath(branch)}`)
+    return parseBranchRequired(res.body)
   } catch (error) {
     if (error instanceof GithubError) return null
     throw error
@@ -62,7 +122,7 @@ async function readClassic(
 ): Promise<ClassicFacts | 'none' | 'unreadable'> {
   const { owner, name } = splitRepoKey(repo)
   try {
-    const res = await read(
+    const res = await readGithub(
       http,
       `/repos/${owner}/${name}/branches/${branchPath(branch)}/protection`,
       {},
@@ -77,29 +137,26 @@ async function readClassic(
   }
 }
 
-/** Every page of a paged list, up to the limit; null when a read failed or the list is longer. */
-async function readPages(
+async function readChecks(
   http: GithubHttp,
   path: string,
-  parse: (body: unknown) => CheckEntry[],
-): Promise<CheckEntry[] | null> {
-  const all: CheckEntry[] = []
-  try {
-    for (let page = 1; page <= MAX_CHECK_PAGES; page++) {
-      const res = await read(http, `${path}?per_page=${PAGE_SIZE}&page=${page}`)
-      all.push(...parse(res.body))
-      if (nextPage(res.headers['link']) === null) return all
-    }
-  } catch (error) {
-    if (error instanceof GithubError) return null
-    throw error
-  }
-  return null
+  parse: (body: unknown) => Page,
+): Promise<Listing> {
+  const read = await readPages(
+    http,
+    path,
+    (body) => {
+      const page = parse(body)
+      return { items: page.entries, total: page.total }
+    },
+    true,
+  )
+  return { entries: read.items, complete: read.complete }
 }
 
 async function readTeamRequested(http: GithubHttp, path: string): Promise<boolean | null> {
   try {
-    return parseTeamRequested((await read(http, path)).body)
+    return parseTeamRequested((await readGithub(http, path)).body)
   } catch (error) {
     if (error instanceof GithubError) return null
     throw error
@@ -114,17 +171,21 @@ export async function readPrState(
 ): Promise<PrState> {
   const { owner, name } = splitRepoKey(repo)
   const base = `/repos/${owner}/${name}`
-  const pull = parsePullMergeFacts((await read(http, `${base}/pulls/${number}`)).body)
+  const pull = parsePullMergeFacts((await readGithub(http, `${base}/pulls/${number}`)).body)
+  const rules = await readRules(http, repo, pull.baseRef)
+  const classic = await readClassic(http, repo, pull.baseRef)
   const inputs: PrStateInputs = {
     pull,
-    rules: await readRules(http, repo, pull.baseRef),
-    classic: await readClassic(http, repo, pull.baseRef),
-    checkRuns: await readPages(
+    rules,
+    classic,
+    branchRequired:
+      classic === 'unreadable' ? await readBranchRequired(http, repo, pull.baseRef) : null,
+    checkRuns: await readChecks(
       http,
       `${base}/commits/${pull.headSha}/check-runs`,
       parseCheckRunsPage,
     ),
-    statuses: await readPages(http, `${base}/commits/${pull.headSha}/status`, parseStatusesPage),
+    statuses: await readChecks(http, `${base}/commits/${pull.headSha}/status`, parseStatusesPage),
     teamReviewRequested: await readTeamRequested(
       http,
       `${base}/pulls/${number}/requested_reviewers`,
