@@ -36,7 +36,7 @@ The module is two halves: the pure decisions in `src/core/` and the two channels
 `prowlet start` calls the notifier (the wiring is below). The pull request publisher is built and merged (`src/core/publishStep.ts`); it builds its `draft_ready`,
 `needs_you`, `posted` and `approved` rows with `publisherNotification` and shares the outcome's transaction; `approved`
 ("Approved") is raised when PRowlet posted an approval (the publish step, or the head-move pass once a held review's state allows it), which
-cannot happen while approval is switched off in the program. A failed or unconfirmed approval, and an approval that could not be dismissed, are
+happens only on a repository that opted in to approving. A failed or unconfirmed approval, and an approval that could not be dismissed, are
 `needs_you` rows with fixed sentences. `posted` ("Review posted") is raised when a Comment review was posted on a repository that
 says `publish = "post"`; it is not reminded, because nothing waits on the owner.
 
