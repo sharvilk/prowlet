@@ -134,6 +134,20 @@ export function tooBigNotification(job: NotifiedJob, now: number, dry: boolean):
   }
 }
 
+/** A pull request the model could not take in full (the engine saved the prompt to a file): the review would be partial, so none is made and the owner is asked to do it. The sentence is fixed. */
+export function promptTooLargeNotification(
+  job: NotifiedJob,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('needs_you', job),
+    ...base(now),
+    summary: failureSentence(engineReason('prompt-too-large')),
+    dry,
+  }
+}
+
 /** A pull request whose repository's REVIEW.md has steering or hidden text: no review ran and none will until the file is fixed. The sentence is fixed and holds none of the file's text. */
 export function reviewMdHitNotification(
   job: NotifiedJob,

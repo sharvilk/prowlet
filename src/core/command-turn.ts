@@ -33,6 +33,7 @@ import {
   failedNotification,
   needsYouNotification,
   outsideReadNotification,
+  promptTooLargeNotification,
   reviewMdHitNotification,
   tooBigNotification,
   unreadableTreeNotification,
@@ -546,12 +547,13 @@ export async function claimAndReview(
   }
   if (
     failure.kind === 'too-big' ||
+    failure.kind === 'prompt-too-large' ||
     failure.kind === 'review-md-hit' ||
     failure.kind === 'unreadable-tree' ||
     failure.kind === 'sanitize-failed' ||
     failure.kind === 'outside-read'
   ) {
-    // Nothing about the engine is wrong, and no retry could change the diff's size, the file's
+    // Nothing about the engine is wrong, and no retry could change the diff's size or make the model take a prompt it was too large for, the file's
     // text or the names in the tree (or make a pass that opened a path outside its checkout safe to
     // run again), so the job ends here and never reaches the breaker; the owner is told in the
     // same transaction. A new push, or `prowlet review` once REVIEW.md is fixed, asks again.
@@ -562,11 +564,13 @@ export async function claimAndReview(
       1,
       failure.kind === 'too-big'
         ? tooBigNotification(notified, now, dry)
-        : failure.kind === 'review-md-hit'
-          ? reviewMdHitNotification(notified, now, dry)
-          : failure.kind === 'outside-read'
-            ? outsideReadNotification(notified, now, dry)
-            : unreadableTreeNotification(notified, failure.kind, now, dry),
+        : failure.kind === 'prompt-too-large'
+          ? promptTooLargeNotification(notified, now, dry)
+          : failure.kind === 'review-md-hit'
+            ? reviewMdHitNotification(notified, now, dry)
+            : failure.kind === 'outside-read'
+              ? outsideReadNotification(notified, now, dry)
+              : unreadableTreeNotification(notified, failure.kind, now, dry),
     )
     log({ kind: 'review_failed', ...target, detail: `review failed: ${failure.detail}` })
     say(`${prefix}; review: ${label} failed: ${failureSentence(engineReason(failure.kind))}`)

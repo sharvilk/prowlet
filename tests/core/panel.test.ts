@@ -238,6 +238,16 @@ describe('runPanel: the gate', () => {
     assert.deepEqual(log, ['checkout', 'dispose'])
   })
 
+  it('ends the whole panel on the first pass that saw prompt_as_file, with no pass after it', async () => {
+    const { deps, calls, left } = setup([fixture('prompt-as-file'), normal])
+    const result = await runPanel(deps, request)
+    assert.ok(!result.ok)
+    if (result.ok) return
+    assert.equal(result.failure.kind, 'prompt-too-large')
+    assert.equal(calls.length, 1, 'no second pass was started')
+    assert.equal(left(), 1)
+  })
+
   it('is STOP no_read_call when the answer is no findings and no Read call was made', async () => {
     const { deps } = setup([fixture('no-read'), fixture('no-read')])
     const panel = panelOf(await runPanel(deps, request))

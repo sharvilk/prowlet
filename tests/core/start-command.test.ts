@@ -1038,7 +1038,7 @@ describe('the circuit breaker', () => {
     assert.equal(code, 1)
     assert.match(
       out,
-      /acme\/api#1 failed: the pull request's diff is too big for one review; review it yourself\n$/,
+      /acme\/api#1 failed: the pull request is too big for one review; review it yourself\n$/,
     )
     assert.deepEqual(store.getState().breaker, before)
     assert.deepEqual(
@@ -1069,11 +1069,36 @@ describe('the circuit breaker', () => {
         'needs_you',
         'acme/api',
         1,
-        "the pull request's diff is too big for one review; review it yourself",
+        'the pull request is too big for one review; review it yourself',
         null,
       ],
     )
     assert.equal(rows[0]?.jobId, store.listJobs()[0]?.id)
+  })
+
+  it('a prompt the model could not take in full raises one needs_you notification and is not retried or counted by the breaker', async () => {
+    const r = rig()
+    enqueue(1)
+    const before = store.getState().breaker
+    r.state.reviewer = () =>
+      Promise.resolve(fail('prompt-too-large', 'the pull request was too large to send'))
+    await r.run('run', '--once')
+    const rows = store.listRecent(10)
+    assert.equal(rows.length, 1)
+    assert.deepEqual(
+      [rows[0]?.kind, rows[0]?.summary],
+      [
+        'needs_you',
+        'the pull request was too large to send to the model in full, so a review of it would be partial; review it yourself',
+      ],
+    )
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.failure]),
+      [['failed', 'engine:prompt-too-large']],
+    )
+    assert.deepEqual(store.getState().breaker, before)
+    await r.run('run', '--once')
+    assert.equal(r.reviewed.length, 1, 'no retry')
   })
 
   it('a REVIEW.md with steering text ends its job at once with one needs_you row naming REVIEW.md, and none of its text', async () => {

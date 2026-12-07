@@ -292,4 +292,29 @@ describe('process port, process groups', () => {
     })
     assert.equal(ran.aborted, true)
   })
+
+  it('resolves, with the stream marked cut and no text, when the output cannot be turned into a string', async () => {
+    const real = Buffer.prototype.toString
+    Buffer.prototype.toString = function (this: Buffer, ...args: Parameters<Buffer['toString']>) {
+      if (args[0] === 'utf8' && real.call(this, 'latin1').includes('TOO-LONG-MARKER')) {
+        throw Object.assign(new Error('Cannot create a string longer than the limit'), {
+          code: 'ERR_STRING_TOO_LONG',
+        })
+      }
+      return real.apply(this, args)
+    } as typeof Buffer.prototype.toString
+    try {
+      const ran = await nodeProcesses.run(
+        node,
+        ['-e', 'process.stdout.write("TOO-LONG-MARKER")'],
+        base,
+      )
+      assert.deepEqual(ran.exit, { code: 0, signal: null })
+      assert.equal(ran.stdout, '')
+      assert.equal(ran.stdoutTruncated, true)
+      assert.equal(ran.truncated, true)
+    } finally {
+      Buffer.prototype.toString = real
+    }
+  })
 })

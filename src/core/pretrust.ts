@@ -74,6 +74,24 @@ export const DEFAULT_LIMITS: PreTrustLimits = {
   signals: 100,
 }
 
+/**
+ * True when the scan would cut these commit messages (one past `commitChars`, or all of them past
+ * `commitsTotalChars`). A cut is a `scan-truncated` hit, so such a pull request can never be posted:
+ * the reviewer asks before spending anything on it.
+ */
+export function commitsPastScan(
+  messages: readonly string[],
+  limits: Pick<PreTrustLimits, 'commitChars' | 'commitsTotalChars'> = DEFAULT_LIMITS,
+): boolean {
+  let total = 0
+  for (const message of messages) {
+    if (message.length > limits.commitChars) return true
+    total += message.length
+    if (total > limits.commitsTotalChars) return true
+  }
+  return false
+}
+
 type CodeInfo = { kind: SignalKind; meaning: string }
 
 /** Every code a signal can carry, with its kind. */

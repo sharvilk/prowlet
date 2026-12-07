@@ -8,13 +8,15 @@
 //
 //   job ──► GET pull request, GET its commits  (description and commit messages, untrusted data for the intent lens;
 //        │     a failed or short commit list fails the review; more than `max_commits` (when set) ─► too-big;
-//        │     over 250 commits ─► git log base..head after the clone; cut only by the owner's limits, see pullTextCap.ts)
+//        │     over 250 commits ─► git log --reverse base..head after the clone; commit text past the scan's sizes ─► too-big;
+//        │     the prompt is cut only by the owner's limits, see pullTextCap.ts)
 //        └► <state>/clones/<owner>/<name>.git exists?
 //        │     no ─► store over its cap? ─► failure "the clone store is at its size limit ..."
 //        │         └► git clone --bare --no-tags https://github.com/<owner>/<name>.git  (temporary folder, renamed in)
 //        └► commit in the clone? no ─► git fetch origin +refs/pull/<n>/head (and the base commit by hash)
-//        └► git diff <base>...<head>  (no external diff programs, no text conversion; no size limit unless `max_diff_chars`
-//        │     is set, when git is ended as soon as its output cannot fit under it)
+//        └► git diff <base>...<head>  (no external diff programs, no text conversion; git is ended once its output cannot fit
+//        │     under the smaller of `max_diff_chars` (when set) and the size the pre-trust scan reads; past the scan's size the
+//        │     review ends too-big, before any pass, since a cut scan is a hit that can never be posted)
 //        └► git diff --name-only -z <base>...<head>  (the changed files, as git lists them)
 //        └► pull request into the default branch only: git fetch the default branch's tip, then ls-tree / cat-file its REVIEW.md
 //        │     (the correctness lens's repository rules, see baseReviewMd.ts); a failed fetch ─► checkout-failed;
@@ -40,7 +42,7 @@ import { fail } from '../core/engineTypes.js'
 import { formatSize } from '../core/history.js'
 import { pathEntries } from '../core/pathEnv.js'
 import { runPanel } from '../core/panel.js'
-import { scanPreTrust } from '../core/pretrust.js'
+import { DEFAULT_LIMITS as SCAN_LIMITS, commitsPastScan, scanPreTrust } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder, Rng } from '../core/ports.js'
 import type { Timeouts } from '../core/giveUp.js'
 import type { Limits } from '../core/limits.js'
@@ -275,11 +277,20 @@ export function gitReviewRunner(deps: {
         `the pull request's diff is too big for one review (${size}; your max_diff_chars is ${deps.limits.maxDiffChars}); review it yourself`,
       ),
     })
-    const commitsTooBig = () => ({
+    // The pre-trust scan reads a fixed amount of each source and treats a cut as a hit, which can never
+    // be posted. A pull request past those sizes is sent to its owner now, before any paid pass.
+    const diffPastScan = (size: string) => ({
       stage: 'workspace' as const,
       ...fail(
         'too-big',
-        'the pull request has more commit message text than PRowlet can read for one review; review it yourself',
+        `the pull request's diff is larger than PRowlet can scan for hidden or steering text (${size}); review it yourself`,
+      ),
+    })
+    const commitsPastScanFailure = () => ({
+      stage: 'workspace' as const,
+      ...fail(
+        'too-big',
+        "the pull request's commit messages are larger than PRowlet can scan for hidden or steering text; review it yourself",
       ),
     })
     const tooManyCommits = (count: number) => ({
@@ -311,6 +322,7 @@ export function gitReviewRunner(deps: {
         ? { stage: 'workspace' as const, ...fail('pull-unreadable', text.detail) }
         : tooManyCommits(text.commits)
     }
+    if (text.listed && commitsPastScan(text.commitMessages)) return commitsPastScanFailure()
 
     /** Signed-in git settings for one network command, or the sentence to refuse with. */
     const signIn = async (): Promise<{ args: string[] } | { refusal: string }> => {
@@ -450,10 +462,15 @@ export function gitReviewRunner(deps: {
         return refuse('the base commit is not in the local clone')
       }
     }
-    // The diff is the text under review, so its output is not held to the port's 1 MiB cap: with no
-    // `max_diff_chars` all of it is read, with one git is ended as soon as the output cannot fit under it.
+    // The diff is the text under review, so its output is not held to the port's 1 MiB cap. Git is ended
+    // once its output cannot fit under the smaller of `max_diff_chars` and the size the pre-trust scan
+    // reads (past that the scan cuts the diff, which is a hit and can never be posted), so the read has an
+    // end and the model is never paid for a diff that could not be posted.
     const maxDiff = deps.limits.maxDiffChars
-    const diffBytes = maxDiff === null ? Infinity : maxDiff * MAX_UTF8_BYTES
+    const ownerLimit = maxDiff !== null && maxDiff <= SCAN_LIMITS.diffChars ? maxDiff : null
+    const diffChars = ownerLimit ?? SCAN_LIMITS.diffChars
+    const diffBytes = diffChars * MAX_UTF8_BYTES
+    const pastLimit = (size: string) => (ownerLimit === null ? diffPastScan(size) : tooBig(size))
     const diff = await git(
       dir,
       [
@@ -467,12 +484,10 @@ export function gitReviewRunner(deps: {
       { ...(signal ? { signal } : {}), stdoutCap: diffBytes },
     )
     if (diff.aborted || signal?.aborted) return cancelled()
-    if (diff.stdoutTruncated) return tooBig(`over ${formatSize(diffBytes)}`)
+    if (diff.stdoutTruncated) return pastLimit(`over ${formatSize(diffBytes)}`)
     if (diff.truncated) return refuse('git printed more error text than the cap allows')
     if (diff.code !== 0) return refuse('git could not make the diff')
-    if (maxDiff !== null && diff.stdout.length > maxDiff) {
-      return tooBig(formatSize(Buffer.byteLength(diff.stdout)))
-    }
+    if (diff.stdout.length > diffChars) return pastLimit(formatSize(Buffer.byteLength(diff.stdout)))
 
     const names = await git(
       dir,
@@ -495,23 +510,41 @@ export function gitReviewRunner(deps: {
     const changedFiles = names.stdout.split('\0').filter((path) => path !== '')
 
     // GitHub lists at most 250 commits: for a longer pull request every message comes from the clone.
+    // Oldest first, as GitHub lists them. Git is ended past the size the scan reads (plus the two
+    // separator bytes each commit adds), since a pull request past it can never be posted.
     let commitMessages = text.commitMessages
     if (!text.listed) {
+      const logBytes = SCAN_LIMITS.commitsTotalChars * MAX_UTF8_BYTES + 2 * (text.commitCount ?? 0)
       const log = await git(
         dir,
-        ['log', '--no-color', '-z', '--format=%B', `${job.baseSha}..${job.headSha}`, '--'],
-        { ...(signal ? { signal } : {}) },
+        [
+          'log',
+          '--no-color',
+          '--reverse',
+          '-z',
+          '--format=%B',
+          `${job.baseSha}..${job.headSha}`,
+          '--',
+        ],
+        { ...(signal ? { signal } : {}), stdoutCap: logBytes },
       )
       if (log.aborted || signal?.aborted) return cancelled()
-      if (log.stdoutTruncated) return commitsTooBig()
+      if (log.stdoutTruncated) return commitsPastScanFailure()
       if (log.truncated || log.code !== 0) return refuse('git could not list the commit messages')
       commitMessages = log.stdout
         .split('\0')
         .slice(0, -1)
         .map((m) => m.replace(/\n$/, ''))
       if (commitMessages.length !== text.commitCount) {
-        return refuse('git listed a different number of commits than GitHub reports')
+        return {
+          stage: 'workspace' as const,
+          ...fail(
+            'pull-unreadable',
+            'git listed a different number of commits than GitHub reports',
+          ),
+        }
       }
+      if (commitsPastScan(commitMessages)) return commitsPastScanFailure()
     }
 
     // The repository's own review rules, from the default branch's current tip: the head is the

@@ -67,6 +67,22 @@ function eventsIn(stdout: string): { raw: string; value: Record<string, unknown>
   return found
 }
 
+/** The tag on the `system` event claude prints when a prompt was too long to send and was saved to a file for it to read instead. */
+export const PROMPT_AS_FILE_TAG = 'prompt_as_file'
+
+/**
+ * True when a `system` event of the output carries the `prompt_as_file` tag. Claude then reads the prompt
+ * from a file with its tools and may skip parts of it, so the answer looks whole and is not. The tag alone
+ * decides, whatever the event's text says; only a top-level `system` line counts, never a line a tool
+ * returned. Never throws.
+ */
+export function promptSavedToFile(stdout: string): boolean {
+  if (!stdout.includes(PROMPT_AS_FILE_TAG)) return false
+  return eventsIn(stdout).some(
+    ({ value }) => value['type'] === 'system' && value['tag'] === PROMPT_AS_FILE_TAG,
+  )
+}
+
 /** Reads the structured signals out of a run's standard output; never throws. */
 export function readSignals(stdout: string): Signals {
   let seen = false

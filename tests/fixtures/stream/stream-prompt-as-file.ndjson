@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","tools":["Read","Grep","Glob"],"mcp_servers":[],"model":"synthetic"}
+{"type":"system","subtype":"informational","content":"Your message was too long to send to Claude in full, so it was saved to a file for Claude to read.","level":"notice","tag":"prompt_as_file","uuid":"00000000-0000-0000-0000-000000000000","session_id":"00000000-0000-0000-0000-000000000001"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/tmp/prowlet-ab12/src/a.ts"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":"export const a = 1"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"{\"findings\":[]}","total_cost_usd":0.21,"duration_ms":4200}

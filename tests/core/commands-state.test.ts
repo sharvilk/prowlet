@@ -1307,13 +1307,41 @@ describe('prowlet run --once', () => {
     assert.equal(code, 1)
     assert.equal(
       out,
-      "pass: nothing new; review: acme/api#1 failed: the pull request's diff is too big for one review; review it yourself\n",
+      'pass: nothing new; review: acme/api#1 failed: the pull request is too big for one review; review it yourself\n',
     )
     const failed = store.listJobs()[0]
     assert.deepEqual([failed?.state, failed?.failure], ['failed', 'engine:too-big'])
     assert.equal(store.getState().usageLimit, null)
     assert.equal((await h.run('run', '--once')).code, 0, 'nothing is left to retry')
     assert.equal(h.reviewed.length, 1)
+  })
+
+  it('ends a job whose prompt the model could not take in full at once, as a needs-you with no retry', async () => {
+    const h = harness()
+    enqueue(1)
+    h.setReviewer(() =>
+      Promise.resolve(
+        failResult(
+          'prompt-too-large',
+          'the pull request was too large to send to the model in full',
+        ),
+      ),
+    )
+    const { code, out } = await h.run('run', '--once')
+    assert.equal(code, 1)
+    assert.match(
+      out,
+      /acme\/api#1 failed: the pull request was too large to send to the model in full/,
+    )
+    const failed = store.listJobs()[0]
+    assert.deepEqual([failed?.state, failed?.failure], ['failed', 'engine:prompt-too-large'])
+    assert.equal(store.getState().usageLimit, null)
+    assert.equal((await h.run('run', '--once')).code, 0, 'nothing is left to retry')
+    assert.equal(h.reviewed.length, 1)
+    assert.deepEqual(
+      store.listRecent(10).map((n) => n.kind),
+      ['needs_you'],
+    )
   })
 
   it('pauses the queue on a usage limit: job back with no attempt, today’s count taken back, exit 1', async () => {
