@@ -522,33 +522,6 @@ describe('runPanel: scrutiny', () => {
 })
 
 describe('runPanel: before any pass', () => {
-  it('runs no pass and is STOP when the diff is over the byte cap or the file cap', async () => {
-    for (const diffCap of [
-      { bytes: 10, files: 100 },
-      { bytes: 1_000_000, files: 1 },
-    ]) {
-      const { deps, calls, log } = setup([])
-      const panel = panelOf(await runPanel(deps, request, { ...DEFAULT_PANEL_OPTIONS, diffCap }))
-      assert.equal(panel.gate, 'STOP')
-      assert.deepEqual(panel.reasons, ['diff_over_cap'])
-      assert.equal(panel.passes, 0)
-      assert.equal(panel.costUsd, 0)
-      assert.equal(calls.length, 0)
-      assert.deepEqual(log, [])
-      assert.ok(panel.lenses.every((l) => !l.ran))
-    }
-  })
-
-  it('has no cap by default, and a diff exactly at the cap is not over it', async () => {
-    const bytes = new TextEncoder().encode(SMALL_DIFF).length
-    const { deps } = setup([normal, normal])
-    const panel = panelOf(
-      await runPanel(deps, request, { ...DEFAULT_PANEL_OPTIONS, diffCap: { bytes, files: 2 } }),
-    )
-    assert.equal(panel.gate, 'PASS')
-    assert.equal(DEFAULT_PANEL_OPTIONS.diffCap, null)
-  })
-
   it('runs no pass and is STOP when the diff is truncated', async () => {
     const { deps, calls } = setup([])
     const panel = panelOf(await runPanel(deps, { ...request, diffTruncated: true }))
@@ -576,13 +549,9 @@ describe('runPanel: before any pass', () => {
   it('lists every reason that matches, and refuses a commit that is not 40 hex digits', async () => {
     const { deps } = setup([])
     const panel = panelOf(
-      await runPanel(
-        deps,
-        { ...request, diffTruncated: true },
-        { ...DEFAULT_PANEL_OPTIONS, diffCap: { bytes: 1, files: 1 } },
-      ),
+      await runPanel(deps, { ...request, diffTruncated: true, changedFiles: ['src/a.ts'] }),
     )
-    assert.deepEqual(panel.reasons, ['diff_over_cap', 'diff_truncated'])
+    assert.deepEqual(panel.reasons, ['diff_truncated', 'file_list_mismatch'])
     const bad = await runPanel(deps, { ...request, commit: 'abc' })
     assert.ok(!bad.ok && bad.stage === 'workspace' && bad.failure.kind === 'checkout-failed')
   })

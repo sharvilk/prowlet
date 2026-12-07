@@ -1380,7 +1380,7 @@ describe('what the panel is given besides the diff', () => {
     assert.ok(intent.includes('d'.repeat(20_000)))
     assert.ok(intent.includes('10000 more characters were left out'), 'the description cut line')
     assert.ok(
-      intent.includes('PRowlet cut it at 20,000 characters'),
+      intent.includes('PRowlet cut it; the rest is not included'),
       'the description label says so',
     )
     assert.ok(intent.includes('PRowlet cut some of it'), 'the commit messages label says so')

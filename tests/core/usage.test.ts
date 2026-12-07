@@ -438,7 +438,6 @@ describe('the panel and usage', () => {
       lensTimeoutMs: 1000,
       crossTimeoutMs: 1000,
       verifyTimeoutMs: 1000,
-      diffCap: null,
       maxVerifiedFindings: null,
       model: 'sonnet',
     })

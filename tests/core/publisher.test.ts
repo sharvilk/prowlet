@@ -201,6 +201,22 @@ describe('publish: what each decision does', () => {
     assert.ok(!cut.includes('`f50.png`'))
   })
 
+  it('lists fewer file names, and counts the rest, when 600 long paths would make the body too long to post', async () => {
+    const files = Array.from({ length: 600 }, (_, n) => `assets/${'d'.repeat(150)}/${n}.png`)
+    const { input, rec } = build({ notOpened: files })
+    const result = await publish(input)
+    assert.notEqual(result.kind, 'bad_input')
+    assert.equal(rec.creates.length, 1, 'a review was made, not given up')
+    const body = (rec.creates[0] as CreatePendingReview).body
+    assert.ok(body.length <= 60_000, `${body.length} characters`)
+    const more = /Reviewed from the diff only: .* and (\d+) more\./.exec(body)
+    assert.ok(more !== null, 'the footer counts the files it left out')
+    const left = Number(more?.[1])
+    assert.ok(left > 0 && left < 600)
+    assert.equal(body.split('assets/').length - 1, 600 - left, 'every file not counted is named')
+    assert.equal(readMarker(body, OWNER, OWNER), HEAD)
+  })
+
   it('refuses a footer_files that is not a whole number above 0', async () => {
     for (const bad of [0, -1, 1.5, '5']) {
       const { input, rec } = build({ footerFiles: bad as unknown as number })

@@ -15,7 +15,8 @@ import type { CheckResult } from './doctor-types.js'
 import { watchFailureSentence } from './history.js'
 import type { Ports } from './ports.js'
 import {
-  REVIEW_LIMIT_MS,
+  configuredTimeouts,
+  reviewLimitMs,
   detectManager,
   isOurs,
   serviceFacts,
@@ -220,10 +221,11 @@ export async function serviceChecks(
   let state: WatchState | undefined
   let reviewing = false
   let unreadable = false
+  const reviewLimit = reviewLimitMs(await configuredTimeouts(ports.app))
   try {
     state = store?.getState()
     reviewing =
-      store?.listJobs(['reviewing']).some((job) => now - job.updatedAt <= REVIEW_LIMIT_MS) ?? false
+      store?.listJobs(['reviewing']).some((job) => now - job.updatedAt <= reviewLimit) ?? false
   } catch {
     unreadable = true
   }

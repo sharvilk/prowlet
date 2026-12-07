@@ -200,8 +200,8 @@ describe('the panel verdict', () => {
       ],
       ['no Read at all (a chair STOP)', { outcome: outcomeOf({ read: [] }) }, 'gate_reasons'],
       [
-        'a diff over the cap (no lens ran)',
-        { outcome: outcomeOf({ diffOverCap: true, lenses: [] }) },
+        'a stop before any pass (no lens ran)',
+        { outcome: outcomeOf({ fileListMismatch: true, lenses: [] }) },
         'no_lenses',
       ],
     ]

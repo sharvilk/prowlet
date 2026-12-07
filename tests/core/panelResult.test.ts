@@ -14,7 +14,6 @@ import type { GateInput, GateReason } from '../../src/core/panelResult.js'
 import { SMALL_DIFF } from '../findingFixtures.js'
 
 const quiet: GateInput = {
-  diffOverCap: false,
   diffTruncated: false,
   fileListMismatch: false,
   changedFiles: 2,
@@ -29,7 +28,6 @@ const quiet: GateInput = {
 describe('decideGate', () => {
   const table: [string, Partial<GateInput>, 'PASS' | 'REVISE' | 'STOP', GateReason[]][] = [
     ['nothing wrong', {}, 'PASS', []],
-    ['the diff is over the cap', { diffOverCap: true }, 'STOP', ['diff_over_cap']],
     ['the diff is truncated', { diffTruncated: true }, 'STOP', ['diff_truncated']],
     ['the file list does not match', { fileListMismatch: true }, 'STOP', ['file_list_mismatch']],
     ['no Read with files changed', { noRead: true }, 'STOP', ['no_read_call']],
@@ -55,7 +53,6 @@ describe('decideGate', () => {
     [
       'everything at once: only the checks before any pass count',
       {
-        diffOverCap: true,
         diffTruncated: true,
         fileListMismatch: true,
         noRead: true,
@@ -64,7 +61,7 @@ describe('decideGate', () => {
         blocking: [{ split: true }],
       },
       'STOP',
-      ['diff_over_cap', 'diff_truncated', 'file_list_mismatch'],
+      ['diff_truncated', 'file_list_mismatch'],
     ],
     [
       'every STOP line after a pass ran',
@@ -93,7 +90,6 @@ describe('decideGate', () => {
   it('lists only reasons from the closed list', () => {
     assert.deepEqual([...GATE_REASONS].sort(), [
       'coverage_gap',
-      'diff_over_cap',
       'diff_truncated',
       'file_list_mismatch',
       'forbidden_tool_attempt',
@@ -108,7 +104,6 @@ describe('decideGate', () => {
 describe('makePanelResult', () => {
   const diff = parseDiff(SMALL_DIFF)
   const parts = (calls: Parameters<typeof computeCoverage>[0]['toolCalls']) => ({
-    diffOverCap: false,
     diffTruncated: false,
     fileListMismatch: false,
     changedFiles: 2,

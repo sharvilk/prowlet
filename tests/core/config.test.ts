@@ -323,7 +323,12 @@ describe('the [timeouts] and [retries] tables', () => {
       const read = (text: string) => load(text).timeouts[field as keyof typeof DEFAULT_TIMEOUTS]
       assert.equal(read(`[timeouts]\n${key} = 90\n`), 90 * 60_000)
       assert.equal(read(`[timeouts]\n${key} = 0.5\n`), 30_000)
-      assert.equal(read(`[timeouts]\n${key} = 100000\n`), 100000 * 60_000, 'no ceiling')
+      assert.equal(read(`[timeouts]\n${key} = 35791\n`), 35791 * 60_000, 'the timer limit itself')
+      for (const over of ['35792', '50000', '1e9']) {
+        assert.deepEqual(problems(`[timeouts]\n${key} = ${over}\n`), [
+          `line 2: 'timeouts.${key}': must be at most 35791 minutes (Node's timer limit)`,
+        ])
+      }
       for (const bad of ['0', '-1', '"5"', 'true']) {
         assert.deepEqual(problems(`[timeouts]\n${key} = ${bad}\n`), [
           `line 2: 'timeouts.${key}': must be a number of minutes above 0`,

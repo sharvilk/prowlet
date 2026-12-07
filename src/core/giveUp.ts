@@ -38,6 +38,9 @@ export type Retries = {
 
 const MINUTE = 60_000
 
+/** The most minutes a timer can wait: Node's `setTimeout` takes at most 2,147,483,647 ms and fires after 1 ms above it. */
+export const MAX_TIMEOUT_MINUTES = Math.floor(2_147_483_647 / MINUTE)
+
 export const DEFAULT_TIMEOUTS: Timeouts = {
   lensMs: 10 * MINUTE,
   crossMs: 5 * MINUTE,
@@ -81,7 +84,9 @@ export function resolveTimeouts(table: TomlTable | undefined, say: Say): Timeout
     const key = TIMEOUT_KEYS[field]
     const value = table[key]
     if (value === undefined) continue
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    if (typeof value === 'number' && Number.isFinite(value) && value > MAX_TIMEOUT_MINUTES) {
+      say(`timeouts.${key}`, `must be at most ${MAX_TIMEOUT_MINUTES} minutes (Node's timer limit)`)
+    } else if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
       timeouts[field] = Math.max(1, Math.round(value * MINUTE))
     } else say(`timeouts.${key}`, 'must be a number of minutes above 0')
   }

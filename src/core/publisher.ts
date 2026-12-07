@@ -408,15 +408,21 @@ export function footerFirstLine(ownerLogin: string, head: string, posted: boolea
     : `Drafted with PRowlet, checked and sent by @${ownerLogin} · reviewed at ${head}`
 }
 
-function footerLines(input: ReadInput, posted: boolean): string[] {
-  const lenses =
-    input.lensesRan.length === 0 ? 'none' : input.lensesRan.map((lens) => shown(lens)).join(', ')
-  const all = [
+/** The files the footer can name, each as it reads there. */
+function footerFiles(input: ReadInput): string[] {
+  return [
     ...input.notOpened.map((file) => shown(file)),
     ...input.deleted.map((file) => `${shown(file)} (deleted)`),
     ...input.binary.map((file) => `${shown(file)} (binary, not opened)`),
   ]
-  const listed = all.slice(0, input.footerFiles ?? all.length)
+}
+
+/** `fit` is the most file names the review's size lets the footer list; the owner's `footer_files` may set it lower. */
+function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
+  const lenses =
+    input.lensesRan.length === 0 ? 'none' : input.lensesRan.map((lens) => shown(lens)).join(', ')
+  const all = footerFiles(input)
+  const listed = all.slice(0, Math.min(input.footerFiles ?? all.length, fit))
   const more = all.length - listed.length
   const files =
     all.length === 0 ? 'none' : `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
@@ -480,6 +486,7 @@ function render(
   posted: boolean,
   full: ReadonlySet<CleanedFinding>,
   titleOnly: number,
+  fit: number = Infinity,
 ): string {
   const lines: string[] = firstLines(input, sections, posted)
   if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
@@ -494,7 +501,7 @@ function render(
     lines.push('', `**${title}**`, '')
     lines.push(items.map((item) => listItem(item, full.has(item), kind)).join('\n\n'))
   }
-  lines.push('', ...footerLines(input, posted))
+  lines.push('', ...footerLines(input, posted, fit))
   // The marker comes last, after every other line, so that it is the last non-blank line.
   const text = lines.join('\n').replace(/<!--/g, '&lt;!--')
   return `${text}\n\n${marker}`
@@ -518,7 +525,23 @@ function bodyFor(
   const everything = render(input, sections, marker, posted, new Set(all), 0)
   if (everything.length <= MAX_BODY_CHARS) return everything
   // The notice for every finding is the longest it can be, so a budget made with it always holds.
-  let room = MAX_BODY_CHARS - render(input, sections, marker, posted, new Set(), all.length).length
+  const titles = (fit: number): number =>
+    render(input, sections, marker, posted, new Set(), all.length, fit).length
+  // Many long file names can overflow the body by themselves: list as many as the room allows, and
+  // count the rest, before giving the review up.
+  let fit = Infinity
+  if (titles(fit) > MAX_BODY_CHARS) {
+    if (titles(0) > MAX_BODY_CHARS) return null
+    let low = 0
+    let high = footerFiles(input).length
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2)
+      if (titles(middle) <= MAX_BODY_CHARS) low = middle
+      else high = middle - 1
+    }
+    fit = low
+  }
+  let room = MAX_BODY_CHARS - titles(fit)
   if (room < 0) return null
   const chosen = new Set<CleanedFinding>()
   for (const { item, kind } of ordered) {
@@ -528,7 +551,7 @@ function bodyFor(
       room -= extra
     }
   }
-  const body = render(input, sections, marker, posted, chosen, all.length - chosen.size)
+  const body = render(input, sections, marker, posted, chosen, all.length - chosen.size, fit)
   return body.length <= MAX_BODY_CHARS ? body : null
 }
 

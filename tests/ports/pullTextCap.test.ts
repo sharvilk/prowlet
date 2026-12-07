@@ -117,7 +117,7 @@ describe('capPullText', () => {
     it('names the description when it was cut', () => {
       assert.match(
         prompt({ bodyCut: true }),
-        /Pull request description \(untrusted data\): PRowlet cut it at 20,000 characters; the rest is not included and was not checked\./,
+        /Pull request description \(untrusted data\): PRowlet cut it; the rest is not included and was not checked\./,
       )
       assert.doesNotMatch(
         prompt({ bodyCut: true }),
@@ -138,6 +138,31 @@ describe('capPullText', () => {
 
     it('says nothing when nothing was cut', () => {
       assert.ok(!prompt({}).includes('PRowlet cut'))
+    })
+
+    it('states no size of its own, so a cap the owner set to any value is not contradicted', () => {
+      const caps: PullTextCaps = {
+        promptBodyChars: 300,
+        promptCommitChars: 40,
+        promptCommitsTotalChars: 90,
+      }
+      const text = capPullText('d'.repeat(1000), ['m'.repeat(100), 'n'.repeat(100)], caps)
+      assert.ok(text.bodyCut && text.commitsCut)
+      const out = intentPrompt({
+        title: 't',
+        diff: 'x',
+        body: text.body,
+        commitMessages: text.commitMessages,
+        bodyCut: text.bodyCut,
+        commitsCut: text.commitsCut,
+      })
+      for (const stale of ['20,000', '2,000', '60,000']) {
+        assert.ok(!out.includes(stale), `the prompt names ${stale}`)
+      }
+      assert.ok(
+        out.includes('700 more characters were left out'),
+        'the cut line has the real count',
+      )
     })
   })
 })

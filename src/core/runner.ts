@@ -13,7 +13,7 @@
 // absolute folders of the cleaned PATH only, and started by its absolute path.
 
 import { engineEnv } from './engineEnv.js'
-import { DEFAULT_TIMEOUTS } from './giveUp.js'
+import type { Timeouts } from './giveUp.js'
 import { buildClaudeArgs, readDenyRules } from './engineArgs.js'
 import { errorCodeOf, fail } from './engineTypes.js'
 import type { EngineFailure, Result } from './engineTypes.js'
@@ -70,8 +70,10 @@ export type ReviewOptions = {
   graceMs?: number
 }
 
-/** The longest a checkout can honestly take at the built-in timeouts: a first clone, then the fetch of the pull request and of its base. */
-export const CHECKOUT_LIMIT_MS = DEFAULT_TIMEOUTS.cloneMs + 2 * DEFAULT_TIMEOUTS.gitNetworkMs
+/** The longest a checkout can honestly take at these timeouts: a first clone, then the fetch of the pull request and of its base. */
+export function checkoutLimitMs(timeouts: Pick<Timeouts, 'cloneMs' | 'gitNetworkMs'>): number {
+  return timeouts.cloneMs + 2 * timeouts.gitNetworkMs
+}
 
 export const DEFAULT_REVIEW_OPTIONS: ReviewOptions = {
   reviewerBudgetUsd: null,

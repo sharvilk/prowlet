@@ -4,11 +4,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { DEFAULT_PANEL_OPTIONS } from '../../src/core/panel.js'
-import { CHECKOUT_LIMIT_MS } from '../../src/core/runner.js'
+import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
+import type { Timeouts } from '../../src/core/giveUp.js'
+import { checkoutLimitMs } from '../../src/core/runner.js'
 import {
   PLIST_MARKER,
-  REVIEW_LIMIT_MS,
+  reviewLimitMs,
   launchdPlist,
   systemdUnit,
   waitForHeartbeat,
@@ -883,14 +884,46 @@ describe('a long review is still life', () => {
     assert.ok(out.includes('busy with a review'), out)
   })
 
-  it('the window covers the checkout limits and the panel’s longest run', () => {
-    const needed =
-      CHECKOUT_LIMIT_MS +
-      3 * DEFAULT_PANEL_OPTIONS.lensTimeoutMs +
-      DEFAULT_PANEL_OPTIONS.crossTimeoutMs +
-      DEFAULT_PANEL_OPTIONS.verifyTimeoutMs
-    assert.ok(REVIEW_LIMIT_MS > needed)
-    assert.equal(REVIEW_LIMIT_MS, 100 * 60_000)
+  it('the window covers the checkout limits and the panel’s longest run, at the timeouts in force', () => {
+    const rows: Timeouts[] = [
+      DEFAULT_TIMEOUTS,
+      { ...DEFAULT_TIMEOUTS, lensMs: 60 * 60_000, cloneMs: 90 * 60_000 },
+      { lensMs: 60_000, crossMs: 60_000, verifyMs: 60_000, gitNetworkMs: 60_000, cloneMs: 60_000 },
+    ]
+    for (const timeouts of rows) {
+      const needed =
+        checkoutLimitMs(timeouts) + 3 * timeouts.lensMs + timeouts.crossMs + timeouts.verifyMs
+      assert.ok(reviewLimitMs(timeouts) > needed)
+      assert.equal(reviewLimitMs(timeouts), needed + 10 * 60_000)
+    }
+    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 100 * 60_000)
+  })
+
+  const claimedMinutesAgo = async (minutes: number, config: string | null) => {
+    const r = await rig({
+      files: {
+        [PLIST]: GOLDEN_PLIST,
+        ...(config === null ? {} : { '/home/test/.prowlet/config.toml': config }),
+      },
+      loaded: true,
+      servicePid: 900,
+      startedWith: 'current',
+    })
+    r.store.saveCheck(CHECK, JOB)
+    r.store.claimNext(r.clock.now() - minutes * 60_000)
+    return r.prowlet('service', 'install')
+  }
+
+  it('a review claimed 200 minutes ago counts only when [timeouts] allow a review that long', async () => {
+    const raised = '[watch]\nallow = "all"\n[timeouts]\nlens_minutes = 60\n'
+    const kept = await claimedMinutesAgo(200, raised)
+    assert.equal(kept.code, 0)
+    assert.ok(kept.out.includes('busy with a review'), kept.out)
+    for (const config of ['[watch]\nallow = "all"\n', null, 'not toml [[[']) {
+      const dead = await claimedMinutesAgo(200, config)
+      assert.equal(dead.code, 1, String(config))
+      assert.ok(dead.err.includes('no recent successful pass'), dead.err)
+    }
   })
 })
 
