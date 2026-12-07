@@ -73,7 +73,7 @@ describe('the public README against the command line', () => {
       ['the budget key', /review_budget_usd/],
       ['the daily cap key', /max_reviews_per_day/],
       ['pending drafts', /private pending draft/],
-      ['no approval', /approves nothing/],
+      ['approval is opt-in', /approves only on repositories you opt in/],
       ['how to remove it', /npm rm -g prowlet/],
     ] as [string, RegExp][]) {
       assert.ok(re.test(README), `the README states ${what}`)

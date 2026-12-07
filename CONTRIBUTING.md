@@ -69,10 +69,11 @@ because the tools would then judge something else. Never skip it with `--no-veri
 These are what PRowlet promises its users. A pull request that loosens one is declined, and each has tests that fail
 when it is loosened:
 
-- **Approval is built and switched off in code, and nothing requests changes.** `APPROVAL_ENABLED` (in
-  `src/core/approvalSwitch.ts`) is `false`, so no approval is produced, whatever a review's findings or a setting say. It
-  changes only in a change of its own that the owner approves, after the live test. Every path behind it stays gated:
-  the repository's `approve = true` with `publish = "post"`, the owner's `prowlet approvals` switch, a clean review,
+- **Approval is switched on in code, opt-in for each repository, and nothing requests changes.** `APPROVAL_ENABLED` (in
+  `src/core/approvalSwitch.ts`) is `true`, and that is not permission to approve anywhere: no approval is produced unless
+  every gate holds, whatever a review's findings say. Turning it off again is a change of its own that the owner approves,
+  and the owner's `prowlet approvals off` stops every approval at once. Every path stays gated:
+  the repository's exact `approve = true` entry with `publish = "post"` and its pinned id, the owner's `prowlet approvals` switch, a clean review,
   the pull request's state, and the last look right before the write. The writer's calls are pinned, and none can
   request changes.
 - **It posts only where its owner says so.** A repository gets a posted Comment review only with `publish = "post"` in

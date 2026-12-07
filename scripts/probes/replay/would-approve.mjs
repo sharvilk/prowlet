@@ -1,20 +1,21 @@
-// The would-approve measure: would the policy have approved this review if approval were switched on?
+// The would-approve measure: would the policy have approved this review, had the repository opted in and posted?
 //
-// Approval stays off in the product (APPROVAL_ENABLED is false), so the question is answered without
-// any override: the real `decidePublication` is fed a maximally trusted input, with the repository's
-// `approve = true` opt-in set, the verdict built by `panelVerdict` from the panel's result, and the real
-// pre-trust scan result. With the switch off, the one thing that separates that input from an approval
-// is the switch itself, so the review WOULD have been approved exactly when the decision is one of two rows
-// of the policy's table:
+// Approval is switched on in the product, but this measure never lets it happen: the real `decidePublication` is fed
+// a maximally trusted input with the repository's `approve = true` opt-in set, the verdict built by `panelVerdict`
+// from the panel's result, and the real pre-trust scan result, and with no `publish` setting and no approval facts
+// (no owner's switch, no pull request state). Those are gates of their own, so the policy cannot return `approve` for
+// this input, and the one thing that separates it from an approval is exactly what the measure answers about: the
+// review itself. The review WOULD have been approved exactly when the decision is one of two rows of the policy's
+// table:
 //
-//   silent / clean_pass_not_approved   a clean PASS: the approve row is skipped only because the switch is off
+//   silent / clean_pass_not_approved   a clean PASS: the approve row is skipped only because a gate outside the review stands
 //   draft  / nits                      a PASS with nits only: the approve row is skipped, nits go in a draft
 //
 // Both rows were re-derived from decideAfterWho in src/core/publication-policy.ts: every row before them
 // (repository mismatch, moved head, pre-trust hit, too big, redactions, forbidden tool, gate reasons,
 // inconsistent PASS, STOP, sensitive or non-ordinary files, REVISE, dropped findings) returns first, and
-// after the `approvalEnabled && approvable` test only the nits row and the clean-PASS row are left.
-// Nothing here imports or calls `decideWithSwitch`, and there is no switch anywhere.
+// after the approval-gates test only the nits row and the clean-PASS row are left.
+// Nothing here imports or calls `decideWithSwitch`, and there is no switch override anywhere.
 //
 // Pure: the core functions come in as `core` ({ decidePublication, panelVerdict }), so the same code runs
 // against dist/ in the scripts and against src/ in the tests.
@@ -62,9 +63,10 @@ export function wouldApproveOf(core, { panel, preTrust, files }) {
     preTrust,
   })
   if (decision.kind === 'approve') {
-    // The switch is on: the measure was written for a policy that cannot approve, so it must be re-derived.
+    // The measure's input carries no publish setting or approval facts, so the policy cannot approve it; if it does,
+    // the policy changed and the two rows above must be re-derived.
     throw new Error(
-      'the policy approved: APPROVAL_ENABLED is on, so this measure no longer applies',
+      "the policy approved the measure's input: the approval gates changed, so this measure no longer applies",
     )
   }
   return { wouldApprove: isApprovalRow(decision), decision, why: labelOf(decision) }

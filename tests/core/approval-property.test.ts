@@ -186,7 +186,7 @@ describe('property: an approval is written exactly when every gate holds, at bot
       const labelBlocks = (list: readonly string[]): boolean =>
         list.some((l) => l.toLowerCase() === 'no-ai-approve')
       const decisionOk =
-        switchOn === true &&
+        switchOn !== false &&
         publish === 'post' &&
         approve &&
         pin === '5001' &&
@@ -217,8 +217,8 @@ describe('property: an approval is written exactly when every gate holds, at bot
 
       const approved = t.w.approved().length
       assert.equal(approved, expected ? 1 : 0, JSON.stringify(setup))
-      if (switchOn !== true)
-        assert.equal(approved, 0, 'the switch in code off is never an approval')
+      if (switchOn === false)
+        assert.equal(approved, 0, 'the switch in code overridden off is never an approval')
       if (approved === 1) {
         approvals++
         assert.equal(t.logs.length, 1, 'the record was written first')
@@ -239,16 +239,21 @@ describe('property: an approval is written exactly when every gate holds, at bot
     assert.ok(comments > 100, `only ${comments} Comments were generated`)
   })
 
-  it('with the switch in code left alone, nothing is ever approved, for the best possible inputs', async () => {
+  it('with the switch in code left alone (the real constant), the best possible input approves; overridden off, none does', async () => {
     for (let n = 0; n < 300; n++) {
-      const t = build({
-        publish: 'post',
+      const spec = {
+        publish: 'post' as const,
         approve: true,
         outcome: outcomeOf(n % 2 === 0 ? {} : { kept: [nit()] }),
-      })
-      await t.step()
-      assert.deepEqual(t.w.approved(), [])
-      assert.equal(t.logs.length, 0)
+      }
+      const real = build(spec)
+      await real.step()
+      assert.equal(real.w.approved().length, 1)
+      assert.equal(real.logs.length, 1)
+      const off = build({ ...spec, approvalSwitch: false })
+      await off.step()
+      assert.deepEqual(off.w.approved(), [])
+      assert.equal(off.logs.length, 0)
     }
   })
 })

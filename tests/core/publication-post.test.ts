@@ -70,19 +70,19 @@ describe('the outcomes, on a repository that posts and on one that drafts', () =
     [
       'a clean pass',
       verdict({}),
-      { kind: 'comment', reason: 'no_blocking', notApproved: 'switch_off' },
+      { kind: 'comment', reason: 'no_blocking', notApproved: 'not_opted_in' },
       { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true },
     ],
     [
       'a pass with nits only',
       verdict({ nits: 2 }),
-      { kind: 'comment', reason: 'no_blocking', notApproved: 'switch_off' },
+      { kind: 'comment', reason: 'no_blocking', notApproved: 'not_opted_in' },
       { kind: 'draft', reason: 'nits' },
     ],
     [
       'a pass whose only above-nit findings the verifier dropped (refuted): not posted, nothing blocks',
       verdict({ dropped: 2 }),
-      { kind: 'comment', reason: 'no_blocking', notApproved: 'switch_off' },
+      { kind: 'comment', reason: 'no_blocking', notApproved: 'dropped' },
       { kind: 'draft', reason: 'dropped_findings' },
     ],
     [
@@ -139,7 +139,7 @@ describe('the outcomes, on a repository that posts and on one that drafts', () =
     [
       'a clean pass from a team request',
       facts({ requestedOnlyViaTeam: true }),
-      { kind: 'comment', reason: 'no_blocking', notApproved: 'switch_off' },
+      { kind: 'comment', reason: 'no_blocking', notApproved: 'not_opted_in' },
       { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true },
     ],
   ]
@@ -176,13 +176,13 @@ describe('the outcomes, on a repository that posts and on one that drafts', () =
     }
   })
 
-  it('never approves, whatever the repository says', () => {
+  it('approves only where the repository posts and opts in; a draft or an absent setting never approves', () => {
     for (const publish of MODES) {
       const i = both(verdict({}), (x) => ({
         ...x,
         optIn: { approve: true, repositoryId: '1001' },
       }))(base(publish))
-      assert.notEqual(decidePublication(i).kind, 'approve')
+      assert.equal(decidePublication(i).kind === 'approve', publish === 'post', String(publish))
     }
   })
 })
