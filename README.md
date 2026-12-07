@@ -2,7 +2,7 @@
 
 PRowlet is a background service and command line that watches GitHub for pull requests that ask for your review,
 reviews each one with your own `claude`, and leaves the review on GitHub as a private pending draft for you to edit
-and send.
+and send, or posts it as a Comment on the repositories you name.
 
 **This is a beta. It works on macOS only, and there is no support during the beta.** Linux has not been tested.
 
