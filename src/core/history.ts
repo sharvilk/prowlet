@@ -136,7 +136,7 @@ export function passCounts(report: PassReport): string | null {
 }
 
 /** The log rows a pass earns: its counts, what happened, and why it failed; none for a quiet pass. */
-export function passEvents(report: PassReport): HistoryEvent[] {
+export function passEvents(report: PassReport, skip: { reserved?: boolean } = {}): HistoryEvent[] {
   const row = (detail: string): HistoryEvent => ({
     kind: 'pass',
     repo: null,
@@ -148,7 +148,7 @@ export function passEvents(report: PassReport): HistoryEvent[] {
   const counts = passCounts(report)
   if (counts !== null) rows.push(row(counts))
   for (const event of report.events) rows.push(row(watchEventSentence(event)))
-  if (report.failure !== undefined) {
+  if (report.failure !== undefined && skip.reserved !== true) {
     rows.push(row(`the check failed: ${watchFailureSentence(report.failure.kind)}`))
   }
   return rows

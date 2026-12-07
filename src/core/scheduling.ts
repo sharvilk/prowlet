@@ -48,6 +48,7 @@ import {
   throttleFailure,
 } from './usageLimit.js'
 import type { UsagePause } from './usageLimit.js'
+import { readStoredReserve } from './reserve.js'
 import type { WatchStore } from './watch-ports.js'
 import { localDay } from './zonedTime.js'
 
@@ -196,6 +197,7 @@ export function createScheduling(deps: {
       usagePause: storedPause(),
       breakerUntil: heldUntil(now),
       throttleUntil: readThrottle(store.getState().throttle, now)?.until ?? null,
+      reserveUntil: readStoredReserve(store.getState().requestReserve, now)?.until ?? null,
       interactive,
     }
   }

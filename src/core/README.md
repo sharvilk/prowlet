@@ -304,6 +304,7 @@ a session is open, in this order, and returns the first that applies:
 | 2 | nothing is `queued` | `idle` | |
 | 3 | a pause from a usage limit has not ended | wait, `usage-limit` (scope, the message's reset wording) | the pause's end |
 | 3 | a rate-limit signal that was not a usage limit holds reviews (below) | wait, `throttle` | the hold's end |
+| 3 | the request reserve is holding the background reads (see "The request reserve" under "Rate limits") | wait, `request-reserve` | GitHub's hourly reset |
 | 3 | the circuit breaker is holding reviews (below) | wait, `circuit-breaker` | the hold's end |
 | 3 | the clock is inside quiet hours | wait, `quiet-hours` | the window's end |
 | 3 | today's reviews have reached the cap | wait, `daily-cap` (cap, done) | the next local midnight |
@@ -647,7 +648,48 @@ on one pull request is not a pass failure (it is recorded as `forbidden`), so on
 watcher down for the rest. The same holds for a 5xx or a 422 on one pull request: it stays pending and each failed
 read is counted (`read_attempts`); the third settles it as `unreadable` with GitHub's message, and it is read again
 when the pull request changes or six hours later. A network failure, a 401 or a 429 still sets the pass failure,
-because they affect every read.
+because they affect every read. `reserve_requests` makes the same kind of stop on purpose, before GitHub's limit is reached
+(see "The request reserve" just below).
+
+### The request reserve (`reserve.ts`, `[limits] reserve_requests`)
+
+```text
+ every GitHub read ── observe ──► x-ratelimit-remaining / -reset of the newest `core` response
+                                         │
+        remaining < reserve_requests, reset still ahead ──► held until the reset
+                                         │
+ guarded reads (the passes)  ── refused, as `rate_limited` with the wait to the reset
+ unguarded reads and writes  ── go through: the publish step, the approval writer, a pull request with an approval
+```
+
+Off unless the key is set (absent or `0`: no reserve). `start` wraps the GitHub port twice: `observe` reads the two
+rate-limit headers of every response (a response with `x-ratelimit-resource` other than `core`, such as search, is
+ignored because its count is a separate small budget); `guard` sits on top of it for the watch pass, its confirmations,
+the claim and the head-move pass, and while the reserve holds it sends nothing and throws the same `rate_limited` error
+GitHub's own limit produces, with `retryAfterMs` set to the time to the reset. Everything that already handles
+`rate_limited` therefore stops the way it does for the real limit: a stage or confirmation ends the pass, a claim puts
+its job back with no attempt counted, the head-move pass leaves the rest of its pull requests unread and a held approval
+stays due. The loop's back-off never waits less than the retry hint, so the next watch pass starts after the reset. No
+second scheduler exists. `watch()` also looks before it starts: while the reserve holds it does not call GitHub at all
+and answers the loop with that wait, and `next()` (the scheduler) holds the start of a new review for the same time.
+
+*Not held back, on purpose.* (1) The publish step: a review that was claimed and paid for is posted (or approved) with the
+observed, unguarded port, and the approval writer is not guarded either. (2) Withdrawal: the head-move pass reads a pull
+request that has an approval of PRowlet's own through the unguarded port, so a moved head, a stop or a closed pull request
+still dismisses the approval at once; those reads still cost about 2 requests each every 5 minutes, and GitHub's own limit
+still applies to them. Every other pull request waits for the next pass and is listed as unread.
+
+*Notifications polling.* A pass is one unit: the ETag probe, and then, if it is not a 304, page reads and the search
+stage. A 304 is free but the pass cannot know that beforehand, and a 200 leads to reads that the reserve exists to stop,
+so the whole watch pass waits, the probe included. Nothing is lost: the saved cursor and ETag let the first pass after the
+reset pick up everything that arrived meanwhile. `prowlet run --once` and the notification sender (reminders) do not use
+the reserve; a single pass you start yourself is yours to run.
+
+*What the owner sees.* One history row (`request_reserve`) when the hold begins, naming the requests left, the reserve and
+the end time, and one when it ends; a pass the reserve stopped is not logged as a failed check. While it holds, the state
+key `requestReserve` (`until`, `remaining`, `limit`) is what `prowlet status` reads for its `condition` row and what the
+scheduler reads for the `request-reserve` wait; `start` clears it at boot, and a stored hold whose time has passed is
+ignored. A mid-run edit of `reserve_requests` applies on the next check: removing it releases the hold.
 
 ## What it stores
 
@@ -2112,6 +2154,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # claim_sweep_jobs = 10
 # history_rows_kept = 1000
 # notifications_kept = 1000
+# reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
 
 [timeouts]                     # giveUp.ts: minutes above 0, at most 35791 (Node's timer limit); the built-in value shown
 # lens_minutes = 10

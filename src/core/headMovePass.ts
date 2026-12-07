@@ -88,6 +88,12 @@ export type HeadMovePassDeps = {
     | 'addEvent'
   >
   clock: Clock
+  /**
+   * `reserve_requests`: while it holds, a pull request without an approval of PRowlet's own is not read (it waits for the
+   * next pass) and the ones with one are still read through `approvedHttp`, which the reserve does not guard: a moved
+   * head must never leave an approval standing until the hourly reset.
+   */
+  reserve?: { heldUntil(): number | null; approvedHttp: GithubHttp }
   approval?: ApprovalPassDeps
   /**
    * Replaces the switch in code (`codeSwitch`) for the re-decision of a held approval. Only tests pass it, through
@@ -648,7 +654,14 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
       }
       const decidesOutcomes = outcomes.some((o) => o.kind === 'approved' || o.kind === 'needs_you')
       if (!decidesOutcomes && readHolds.length === 0) continue
-      const got = await read(deps.http, repo, number)
+      const approved = outcomes.some((o) => o.kind === 'approved')
+      if (deps.reserve?.heldUntil() != null && !approved) {
+        unread.push(`${repo}#${number}`)
+        continue
+      }
+      const d =
+        approved && deps.reserve !== undefined ? { ...deps, http: deps.reserve.approvedHttp } : deps
+      const got = await read(d.http, repo, number)
       const facts = got.ok ? toFacts(got.pull) : null
       if (!got.ok || facts === null || asciiLower(got.pull.repo) !== asciiLower(repo)) {
         unread.push(`${repo}#${number}`)
@@ -660,13 +673,13 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         continue
       }
       const records = outcomes.map(toRecord)
-      const enriched = await withApprovalFacts(deps, got.pull, outcomes, facts, login)
+      const enriched = await withApprovalFacts(d, got.pull, outcomes, facts, login)
       if (enriched === null) {
         unread.push(`${repo}#${number}`)
         continue
       }
       const c: PullContext = {
-        deps,
+        deps: d,
         report,
         repo,
         number,

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { GithubError } from '../../src/core/github-errors.js'
 import { APPROVED_HEADLINE } from '../../src/core/approvalGates.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
+import { createReserve } from '../../src/core/reserve.js'
 import { markerFor } from '../../src/core/marker.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
@@ -1168,5 +1169,55 @@ describe('holds are cheap and fair', () => {
       1,
       'the old approval was withdrawn although 60 newer records wait',
     )
+  })
+})
+
+describe('the request reserve', () => {
+  const RESET_S = T0 / 1000 + 600
+
+  /** The reserve is holding: a guarded read fails, the observed port still answers. */
+  async function holding(r: Rig): Promise<void> {
+    const reserve = createReserve({ clock: r.deps.clock, limit: () => 500 })
+    r.gh.on(
+      '/rate',
+      json(200, {}, { 'x-ratelimit-remaining': '9', 'x-ratelimit-reset': String(RESET_S) }),
+    )
+    const observed = reserve.observe(r.gh)
+    await observed.get('/rate')
+    assert.equal(reserve.heldUntil(), RESET_S * 1000)
+    r.deps.http = reserve.guard(observed)
+    r.deps.reserve = { heldUntil: reserve.heldUntil, approvedHttp: observed }
+    r.gh.clear()
+  }
+
+  it('still dismisses an approval whose head moved, and leaves the other pull requests unread for the next pass', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.pulls.set(2, { head: NEW })
+    r.reviews.set(1, [approvedReview()])
+    speak(1, 'approved', OLD)
+    speak(2, 'needs_you', OLD)
+    await holding(r)
+    const report = await headMovePass(r.deps)
+    assert.equal(r.w.dismissed().length, 1, 'the withdrawal is not held back')
+    assert.deepEqual([report.withdrawn, report.unread], [1, 1])
+    assert.deepEqual(
+      r.gh.paths('/repos/acme/api/pulls/2'),
+      [],
+      'a pull request with no approval waits',
+    )
+  })
+
+  it('reads the unapproved pull request again once the reserve no longer holds', async () => {
+    const r = rig()
+    r.pulls.set(2, { head: NEW })
+    speak(2, 'needs_you', OLD)
+    await holding(r)
+    assert.equal((await headMovePass(r.deps)).unread, 1)
+    delete r.deps.reserve
+    r.deps.http = r.gh
+    const report = await headMovePass(r.deps)
+    assert.equal(report.unread, 0)
+    assert.ok(r.gh.paths('/repos/acme/api/pulls/2').length > 0)
   })
 })

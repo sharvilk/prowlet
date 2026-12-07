@@ -10,6 +10,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `[limits] reserve_requests` (off unless set; `0` is none): GitHub requests left alone for your other tools. When a
+  response shows fewer left in the hour, the watch pass, its confirmations, the claim sweep, the head-move pass and held
+  approvals stop, and the background checks (the notifications poll included) and new reviews wait for GitHub's hourly
+  reset. A review already paid for is still posted and an approval is still withdrawn when its head moves. `prowlet
+  status` shows the wait, `prowlet log` says when it began and ended, and `status` and `doctor` list the setting.
+
 ### Changed
 
 - PRowlet no longer limits a review on its own: every limit that stopped or shrank one is now a setting in `config.toml`

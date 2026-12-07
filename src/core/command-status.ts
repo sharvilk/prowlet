@@ -25,6 +25,7 @@ import { describeSettings } from './config.js'
 import type { CommandContext } from './commands.js'
 import { formatAge, formatSize } from './history.js'
 import { breakerHold, readBreaker } from './breaker.js'
+import { readStoredReserve } from './reserve.js'
 import { readUnrecognised } from './limitSignals.js'
 import { MAX_SEND_ATTEMPTS } from './notifySender.js'
 import { channelName } from './notifyEvent.js'
@@ -227,6 +228,15 @@ async function report({ config, store, context }: State): Promise<number> {
       row(
         'condition',
         'Claude is switched off for this account by an administrator; PRowlet does not wait this out, and a review that works clears this',
+      ),
+    )
+  }
+  const reserveHold = readStoredReserve(state.requestReserve, now)
+  if (reserveHold !== null) {
+    lines.push(
+      row(
+        'condition',
+        `background checks wait until ${formatLocal(reserveHold.until, zone)}: GitHub showed ${reserveHold.remaining} requests left, under your reserve_requests of ${reserveHold.limit}; a finished review is still posted and an approval is still withdrawn`,
       ),
     )
   }

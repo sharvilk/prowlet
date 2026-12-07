@@ -97,6 +97,7 @@ refused.
 | | `pulls_per_pass`, `reserved_non_approval_pulls`, `holds_per_pass` | how many pull requests and held approvals the head-move pass looks at each time; the reserve is places kept for pull requests with no unsettled approval and needs `pulls_per_pass` |
 | | `confirmations_per_pass`, `claim_sweep_jobs` | pending pull requests confirmed per watch pass; stale jobs retired per claim |
 | | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
+| | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
 | `[timeouts]` | `lens_minutes` (10), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
@@ -129,7 +130,15 @@ With `pulls_per_pass` unset, the head-move pass re-reads every open pull request
 GitHub requests for each, on every pass, every 5 minutes, so roughly 24 requests an hour for each such pull request
 (24N for N of them) against the 5,000 an hour GitHub gives a token. PRowlet adds no limit of its own; set
 `pulls_per_pass` if N gets large. Likewise, with `confirmations_per_pass` unset, a first start with a long backlog can spend the
-hourly GitHub budget in one pass; a setting that reserves part of the budget is planned.
+hourly GitHub budget in one pass.
+
+To keep part of that hour for your other tools (`gh`, your editor), set `reserve_requests`, for example
+`reserve_requests = 500`. When a response from GitHub shows fewer than that many requests left, the pass in progress
+stops (what is left waits for the next pass, nothing is lost), and until GitHub's hourly reset the background checks do
+not run: the watch pass (the notifications poll included), the head-move pass, held approvals, and the start of a new
+review. `prowlet status` and `prowlet log` say so. Two things never wait: a review already paid for is still posted, and an approval
+of PRowlet's is still taken back when its pull request moves, because that is a safety action. Unset, or `0`, means no
+reserve. The reserve applies to `prowlet start` and the service, not to a `prowlet run --once` you type.
 
 Reviews run on your default Claude model, which can be an expensive one. To choose another, set `review_model` under
 `[schedule]` in `config.toml`, to an alias such as `sonnet` or `opus[1m]`, or a full model name (up to 100 letters,

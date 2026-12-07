@@ -50,6 +50,7 @@ import type { Scheduling } from './scheduling.js'
 import { claimReviewJob, failedItsJob } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
 import type { StopSignal } from './ports.js'
+import type { GithubHttp } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
 import type { FailureKind, HistoryEvent } from './watch-types.js'
@@ -401,6 +402,8 @@ export async function claimAndReview(
   prefix: string,
   stop: AbortSignal,
   dry: boolean,
+  /** What the publish step reads and posts with: the review just paid for is never held back by the request reserve, which guards `deps.http` only. */
+  publishHttp: GithubHttp = deps.http,
 ): Promise<TurnResult> {
   const { config, store, context } = state
   const { clock, app } = context.ports
@@ -504,12 +507,12 @@ export async function claimAndReview(
         () => clock.now(),
         context.ports.approvalSwitchOverride,
       ),
-      readState: (repo, number) => readPrState(deps.http, repo, number),
+      readState: (repo, number) => readPrState(publishHttp, repo, number),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
       notified,
       now: clock.now(),
-      http: deps.http,
+      http: publishHttp,
       writer: () => app.approvalWriter(),
       sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
     })
