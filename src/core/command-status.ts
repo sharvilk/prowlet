@@ -186,7 +186,7 @@ async function report({ config, store, context }: State): Promise<number> {
     timeouts: config.timeouts,
     retries: config.retries,
     rng: context.ports.rng,
-    ignoreReserve: !held.held,
+    ignoreSavedReserve: !held.held,
   })
   lines.push(row('next', describeNextAction(await scheduling.nextAction(), zone)))
 

@@ -1291,6 +1291,69 @@ describe('the request reserve', () => {
     )
   })
 
+  it('reaches an unconfirmed approval within a few passes behind three stale held ones, and defers them to the reset', async () => {
+    const r = rig()
+    let first = 0
+    for (const [i, n] of [3, 4, 5].entries()) {
+      r.pulls.set(n, { head: OLD })
+      const id = speak(n, 'posted', OLD, { hold: true, at: T0 - 3 * 60 * 60_000 + i })
+      if (i === 0) first = id
+    }
+    r.pulls.set(2, { head: NEW })
+    speak(2, 'needs_you', OLD, { unconfirmed: true })
+    await holding(r)
+    const limits = { ...NO_LIMITS, holdsPerPass: 1 }
+    const read: boolean[] = []
+    for (let pass = 1; pass <= 4; pass++) {
+      await headMovePass({ ...r.deps, limits })
+      read.push(r.gh.paths('/repos/acme/api/pulls/2').length > 0)
+      if (pass === 1) {
+        const due = (at: number) => store.listApprovalHolds(10, at).map((h) => h.jobId)
+        assert.ok(
+          !due(RESET_S * 1000 - 1).includes(first),
+          'the skipped hold is not due before the reset',
+        )
+        assert.ok(due(RESET_S * 1000).includes(first), 'and is due at the reset itself')
+      }
+    }
+    assert.deepEqual(read, [false, false, false, true])
+  })
+
+  it('does not let a held approval of a standing pull request crowd an unconfirmed one out of a capped pass', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: OLD })
+    r.reviews.set(1, [approvedReview()])
+    speak(1, 'approved', OLD)
+    speak(1, 'posted', sha(0xb2), { hold: true, at: T0 - 3 * 60 * 60_000, reviewId: 3232 })
+    r.pulls.set(2, { head: NEW })
+    speak(2, 'needs_you', OLD, { unconfirmed: true })
+    await holding(r)
+    const limits = { ...NO_LIMITS, holdsPerPass: 1 }
+    await headMovePass({ ...r.deps, limits })
+    assert.deepEqual(r.gh.paths('/repos/acme/api/pulls/2'), [], 'crowded out of the first pass')
+    await headMovePass({ ...r.deps, limits })
+    await headMovePass({ ...r.deps, limits })
+    assert.ok(r.gh.paths('/repos/acme/api/pulls/2').length > 0, 'read by the third pass')
+  })
+
+  it('defers nothing in a dry pass during the hold', async () => {
+    const r = rig({ dry: true })
+    r.pulls.set(1, { head: OLD })
+    r.reviews.set(1, [approvedReview()])
+    speak(1, 'approved', OLD)
+    const standing = speak(1, 'posted', sha(0xb2), {
+      hold: true,
+      at: T0 - 3 * 60 * 60_000,
+      reviewId: 3232,
+    })
+    r.pulls.set(3, { head: OLD })
+    const skipped = speak(3, 'posted', OLD, { hold: true, at: T0 - 3 * 60 * 60_000 })
+    await holding(r)
+    await headMovePass(r.deps)
+    const due = store.listApprovalHolds(10, T0).map((h) => h.jobId)
+    assert.ok(due.includes(standing) && due.includes(skipped), 'both holds are still due')
+  })
+
   it('skips a pull request that does not stand, listed before one that does', async () => {
     const r = rig()
     r.pulls.set(1, { head: NEW })

@@ -10,7 +10,7 @@
 //
 // What never goes through the guard: the publish step's own reads and the approval writer (the review
 // just paid for is posted, and a withdrawal is never delayed), and the head-move reads of a pull
-// request PRowlet has approved (a moved head is still noticed and the approval dismissed).
+// request whose approval still stands (or may stand): a moved head is still noticed and the approval dismissed.
 // Responses of another rate-limit bucket (search, graphql) are ignored: their `remaining` is not the
 // hourly core budget.
 

@@ -156,7 +156,7 @@ export function createScheduling(deps: {
   /** A stop request: it ends a running check, and a check it ended changes nothing. */
   stop?: AbortSignal
   /** Ignore the saved request-reserve hold: `status` sets it when no service is running, so a hold a killed one left says nothing. */
-  ignoreReserve?: boolean
+  ignoreSavedReserve?: boolean
   /** Told when the stored pause is not a whole pause and was ignored. */
   onCondition?: (condition: SchedulingCondition) => void
 }): Scheduling {
@@ -200,7 +200,7 @@ export function createScheduling(deps: {
       breakerUntil: heldUntil(now),
       throttleUntil: readThrottle(store.getState().throttle, now)?.until ?? null,
       reserveUntil:
-        deps.ignoreReserve === true
+        deps.ignoreSavedReserve === true
           ? null
           : (readStoredReserve(store.getState().requestReserve, now)?.until ?? null),
       interactive,
