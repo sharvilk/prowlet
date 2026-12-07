@@ -64,6 +64,7 @@ describe('the GitHub reader and the review writer', () => {
         return {
           createPendingReview: () => Promise.reject(new Error('no request in this test')),
           createCommentReview: () => Promise.reject(new Error('no request in this test')),
+          createApprovalReview: () => Promise.reject(new Error('no request in this test')),
           submitReview: () => Promise.reject(new Error('no request in this test')),
           dismissReview: () => Promise.reject(new Error('no request in this test')),
           deletePendingReview: () => Promise.reject(new Error('no request in this test')),

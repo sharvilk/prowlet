@@ -165,6 +165,10 @@ function rig() {
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
     github: () => gh,
+    approvalWriter: () => {
+      state.writerBuilt++
+      return writerDouble.writer
+    },
     writer: () => {
       state.writerBuilt++
       return writerDouble.writer
@@ -2417,7 +2421,12 @@ describe('publishing a review', () => {
         return r.writerDouble.writer
       },
     })
-    Object.assign(r.app, { tokens: real.tokens, github: real.github, writer: real.writer })
+    Object.assign(r.app, {
+      tokens: real.tokens,
+      github: real.github,
+      writer: real.writer,
+      approvalWriter: real.approvalWriter,
+    })
     enqueue(1)
     r.state.reviewer = () => Promise.resolve(ok(1))
     stopOnSleep(r, 1)

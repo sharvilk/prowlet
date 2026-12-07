@@ -67,7 +67,7 @@ export type CreatePendingReview = PullRef & {
   comments: readonly ReviewComment[]
 }
 
-export type SubmitReview = PullRef & { reviewId: number; event: 'COMMENT' | 'APPROVE' }
+export type SubmitReview = PullRef & { reviewId: number; event: 'COMMENT' }
 export type DismissReview = PullRef & { reviewId: number; message: string }
 export type DeletePendingReview = PullRef & { reviewId: number }
 
@@ -76,6 +76,11 @@ export type ReviewWriter = {
   createPendingReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
   /** Posts a review in one request, submitted as a Comment (the event is fixed): nothing is left pending. */
   createCommentReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
+  /**
+   * Posts a review in one request, submitted as an approval (the event is fixed). It succeeds only when GitHub
+   * answers that the review is approved and names the commit that was sent.
+   */
+  createApprovalReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
   submitReview(input: SubmitReview): Promise<WriteResult<{ reviewId: number; state: string }>>
   dismissReview(input: DismissReview): Promise<WriteResult<{ reviewId: number; state: string }>>
   deletePendingReview(input: DeletePendingReview): Promise<WriteResult<Record<never, never>>>
@@ -89,3 +94,18 @@ export type DraftWriter = Pick<ReviewWriter, 'createPendingReview'>
  * Neither takes an event, so nothing it offers can approve or request changes.
  */
 export type CommentWriter = Pick<ReviewWriter, 'createPendingReview' | 'createCommentReview'>
+
+/**
+ * What the approval path may call: everything a Comment offers, and the one fixed-event approval. The
+ * publish step and the held-approval re-decision are the only code that holds it.
+ */
+export type ApprovalWriter = Pick<
+  ReviewWriter,
+  'createPendingReview' | 'createCommentReview' | 'createApprovalReview'
+>
+
+/** The one call that takes an approval back: PRowlet's own approval, dismissed with a fixed message. */
+export type WithdrawWriter = Pick<ReviewWriter, 'dismissReview'>
+
+/** What the head-move pass holds: it dismisses PRowlet's own approval and posts a held approval once the state allows it. */
+export type PassWriter = WithdrawWriter & Pick<ReviewWriter, 'createApprovalReview'>

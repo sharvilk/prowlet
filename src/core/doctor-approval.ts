@@ -19,23 +19,39 @@ import type { DoctorPorts } from './doctor-checks.js'
 import type { ConfigFile } from './ports.js'
 
 const ACKNOWLEDGE = 'approval will need your acknowledgement for this repository'
+const HOW_TO_ACKNOWLEDGE =
+  "To accept it, set accept_stale_approval = true in this repository's entry of config.toml."
 
-function staleApprovalResult(repo: string, rule: StaleApprovalRule): CheckResult {
+/** The acknowledgement clause shared by the off and unreadable results. */
+function acknowledgement(acknowledged: boolean): string {
+  return acknowledged
+    ? 'accept_stale_approval = true accepts that, so approval is allowed there'
+    : ACKNOWLEDGE
+}
+
+function staleApprovalResult(
+  repo: string,
+  rule: StaleApprovalRule,
+  acknowledged: boolean,
+): CheckResult {
   const id = `approval.stale.${repo}`
+  const status = acknowledged ? 'ok' : 'warn'
   if (rule === 'on')
     return result(id, 'ok', `${repo}: its default branch dismisses approvals on new commits.`)
   if (rule === 'off')
     return result(
       id,
-      'warn',
-      `${repo}: its default branch does not dismiss approvals on new commits; ${ACKNOWLEDGE}.`,
-      'Nothing to fix; PRowlet will ask you before it approves there.',
+      status,
+      `${repo}: its default branch does not dismiss approvals on new commits; ${acknowledgement(acknowledged)}.`,
+      acknowledged ? null : HOW_TO_ACKNOWLEDGE,
     )
   return result(
     id,
-    'warn',
-    `${repo}: whether its default branch dismisses approvals on new commits could not be read; ${ACKNOWLEDGE}.`,
-    'Classic branch protection needs admin access to read; rulesets do not.',
+    status,
+    `${repo}: whether its default branch dismisses approvals on new commits could not be read; ${acknowledgement(acknowledged)}.`,
+    acknowledged
+      ? null
+      : `Classic branch protection needs admin access to read; rulesets do not. ${HOW_TO_ACKNOWLEDGE}`,
   )
 }
 
@@ -55,13 +71,14 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
 
   const out: CheckResult[] = []
   const http = app.github()
-  for (const { pattern } of approving) {
+  for (const { pattern, settings } of approving) {
+    const acknowledged = settings.acceptStaleApproval === true
     if (pattern.endsWith('/*')) {
       out.push(
         result(
           `approval.stale.${pattern}`,
           'warn',
-          `${pattern}: approval is on for every repository it covers, which doctor cannot list; ${ACKNOWLEDGE}.`,
+          `${pattern}: approval is on for every repository it covers, which doctor cannot list; ${acknowledgement(acknowledged)}.`,
           'Name a repository in config.toml to have doctor check it.',
         ),
       )
@@ -75,7 +92,7 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
         : await softRead<StaleApprovalRule>('unreadable', async () =>
             readStaleApprovalRule(http, repo, await getDefaultBranch(http, repo)),
           )
-    out.push(staleApprovalResult(pattern, rule))
+    out.push(staleApprovalResult(pattern, rule, acknowledged))
   }
   return out
 }

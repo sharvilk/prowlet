@@ -358,21 +358,15 @@ describe('createPendingReview', () => {
 
 describe('submitReview', () => {
   it('posts the event to the review’s events path', async () => {
-    for (const event of ['COMMENT', 'APPROVE'] as const) {
-      const { writer, seen } = setup(
-        reply(200, { id: 80, state: event === 'APPROVE' ? 'APPROVED' : 'COMMENTED' }),
-      )
+    for (const event of ['COMMENT'] as const) {
+      const { writer, seen } = setup(reply(200, { id: 80, state: 'COMMENTED' }))
       const r = await writer.submitReview({
         repo: 'octo/hello-world',
         number: 12,
         reviewId: 80,
         event,
       })
-      assert.deepEqual(r, {
-        ok: true,
-        reviewId: 80,
-        state: event === 'APPROVE' ? 'APPROVED' : 'COMMENTED',
-      })
+      assert.deepEqual(r, { ok: true, reviewId: 80, state: 'COMMENTED' })
       const { url, init } = seen[0] as Seen
       assert.equal(url, 'https://api.github.com/repos/octo/hello-world/pulls/12/reviews/80/events')
       assert.equal(init.method, 'POST')
@@ -383,7 +377,7 @@ describe('submitReview', () => {
 
   it('refuses REQUEST_CHANGES and anything else, and a bad review id, before any request', async () => {
     const { writer, seen } = setup(reply(200, { id: 80, state: 'APPROVED' }))
-    for (const event of ['REQUEST_CHANGES', 'PENDING', '', 'approve'] as const) {
+    for (const event of ['REQUEST_CHANGES', 'APPROVE', 'PENDING', '', 'approve'] as const) {
       assertFailure(
         await writer.submitReview({
           repo: 'octo/hello-world',
@@ -415,7 +409,7 @@ describe('submitReview', () => {
         repo: 'octo/hello-world',
         number: 12,
         reviewId: 80,
-        event: 'APPROVE',
+        event: 'COMMENT',
       }),
       'bad_response',
     )

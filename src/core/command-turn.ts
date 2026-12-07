@@ -36,6 +36,7 @@ import {
   unreadableTreeNotification,
 } from './notifications.js'
 import type { NotifiedJob } from './notifications.js'
+import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
 import { publishStep, stepEvents } from './publishStep.js'
 import type { PostSettings, PublishStepInput, PublishStepResult } from './publishStep.js'
@@ -236,19 +237,55 @@ function pausedNow(store: State['store']): boolean {
 }
 
 /** What `config.toml` says now about posting on the repository; null when the file is missing or cannot be read, or is no longer valid. */
-async function postSettingsNow({ context }: State, repo: string): Promise<PostSettings | null> {
+export async function postSettingsNow(
+  { context }: State,
+  repo: string,
+): Promise<PostSettings | null> {
   try {
     const { app } = context.ports
     const resolved = resolveConfigFile(app, await app.readConfig())
     if (resolved === null || !resolved.ok) return null
     const { watch } = resolved.config
+    const { settings } = resolveRepo(watch, repo)
     return {
-      publish: resolveRepo(watch, repo).settings.publish,
+      publish: settings.publish,
+      approve: settings.approve,
+      acceptStaleApproval: settings.acceptStaleApproval,
       skipLabels: watch.skipLabels,
       skipAuthors: watch.skipAuthors,
     }
   } catch {
     return null
+  }
+}
+
+/** The owner's approval switch as the publish step starts; a database that cannot be read counts as off. */
+function approvalsOnAtStart(store: State['store']): boolean {
+  try {
+    return approvalsOn(store.getState())
+  } catch {
+    return false
+  }
+}
+
+/** What the publish step reads of the repository's approval settings, as of this turn. */
+function approvalStepInput(
+  store: State['store'],
+  config: WatchDeps['config'],
+  repo: string,
+): PublishStepInput['approval'] {
+  const { settings } = resolveRepo(config, repo)
+  let pin: string | null = null
+  try {
+    pin = store.getPin(repo)
+  } catch {
+    // an unreadable pin leaves the repository not opted in
+  }
+  return {
+    approve: settings.approve,
+    repositoryPin: pin,
+    acceptStaleApproval: settings.acceptStaleApproval,
+    ownerSwitch: approvalsOnAtStart(store),
   }
 }
 
@@ -435,13 +472,16 @@ export async function claimAndReview(
       dry,
       state: watcherState(store),
       publish: resolveRepo(deps.config, target.repo).settings.publish,
+      approval: approvalStepInput(store, deps.config, target.repo),
+      approvalsOnNow: () => approvalsOn(store.getState()),
+      logApproval: () => store.logApproval(target.repo, target.number, target.headSha, clock.now()),
       readState: (repo, number) => readPrState(deps.http, repo, number),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
       notified,
       now: clock.now(),
       http: deps.http,
-      writer: () => app.writer(),
+      writer: () => app.approvalWriter(),
       sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
     })
     const doneAt = clock.now()

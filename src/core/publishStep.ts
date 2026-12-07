@@ -8,19 +8,24 @@
 //   pull request ─ readPullDetails, readCommitMessages ─► facts, title, description, commits
 //   the panel's diff ─ changedFilesOf, scanPreTrust ─► files, pre-trust scan
 //        │
-//        ▼  decidePublication (approval off: optIn = { approve: false, repositoryId: null };
-//        │                     publish = the repository's `publish` setting)
-//   silent │ draft │ comment │ needs-you(draft allowed) │ needs-you(no draft)
+//        ▼  decidePublication (optIn = the repository's `approve` and pinned id; approval = the pull request's
+//        │                     state read for the reviewed head, the repository's `accept_stale_approval`, the owner's
+//        │                     `prowlet approvals` switch; publish = the repository's `publish` setting)
+//   silent │ draft │ comment │ approve │ needs-you(draft allowed) │ needs-you(no draft)
 //        │
 //        ├─ dry ──► decide and record only: a dry notification row, a history sentence; no writer is built
 //        └─ live ─► draft / needs-you with draft: publish() ─► one createPendingReview
 //                   comment: what the owner already has for this head (a Comment, a pending review) ─► nothing is
 //                            posted beside it; else publish() ─► the last look (pull request, pause, setting, skip
 //                            lists, still requested) ─► one createCommentReview, or a draft when the look says no
+//                   approve: the same checks, then the approval's own last look (every approval gate over facts read
+//                            now) ─► the approval record ─► one createApprovalReview; when the look says no, the Comment
+//                            above goes out instead, and a Comment held back by the pull request's state alone leaves
+//                            a hold the head-move pass re-decides
 //                   everything else: no write, a notice (or nothing)
 //
 // The result is what `finish` records in one transaction: the notification row, the outcome row
-// and a few fixed words. Nothing here asks the writer for an approval, a request for changes, a dismissal or a
+// and a few fixed words. Nothing here asks the writer for a request for changes, a dismissal or a
 // deletion, and every sentence is PRowlet's own: nothing from the model, the pull request or GitHub reaches one.
 
 import { changedFilesOf } from './changedFiles.js'
@@ -29,6 +34,7 @@ import type { FindingCounts } from './notifyEvent.js'
 import {
   needsYouNotification,
   noFindingsNotification,
+  dryApprovedNotification,
   dryDraftNotification,
   dryPostedNotification,
   publisherNotification,
@@ -38,8 +44,15 @@ import { panelVerdict } from './panelVerdict.js'
 import type { PanelResult } from './panelResult.js'
 import { scanPreTrust } from './pretrust.js'
 import type { PreTrustResult } from './pretrust.js'
-import { NEEDS_YOU_SUMMARIES, decidePublication } from './publication-policy.js'
-import type { Decision, PullFacts as PolicyFacts } from './publication-types.js'
+import { NO_APPROVE_LABEL, approvalBlock } from './approvalGates.js'
+import type { NotApprovedWhy } from './approvalGates.js'
+import {
+  APPROVAL_ENABLED,
+  NEEDS_YOU_SUMMARIES,
+  decidePublication,
+  decideWithSwitch,
+} from './publication-policy.js'
+import type { Decision, PolicyInput, PullFacts as PolicyFacts } from './publication-types.js'
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, publish } from './publisher.js'
@@ -54,7 +67,7 @@ import {
 import type { PendingFound, RequestedTeam, Sleep } from './publishFacts.js'
 import { stillRequested } from './gate.js'
 import { AMBIGUOUS } from './review-writer-types.js'
-import type { CommentWriter } from './review-writer-types.js'
+import type { ApprovalWriter } from './review-writer-types.js'
 import type { GithubHttp, NewOutcome } from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
 import type { PublishMode } from './watch-scope.js'
@@ -62,8 +75,23 @@ import type { PublishMode } from './watch-scope.js'
 /** What the configuration says, as of right now, about posting on the repository being reviewed. */
 export type PostSettings = {
   publish: PublishMode
+  /** The repository's `approve = true`. */
+  approve: boolean
+  /** The repository's `accept_stale_approval = true`. */
+  acceptStaleApproval: boolean
   skipLabels: readonly string[]
   skipAuthors: readonly string[]
+}
+
+/** What an approval needs that a Comment does not: the repository's two approval settings and the owner's switch, as of the start of the turn. */
+export type ApprovalStepInput = {
+  /** The repository's entry says `approve = true`. */
+  approve: boolean
+  /** The repository id pinned when the repository was first read; null when none is. */
+  repositoryPin: string | null
+  acceptStaleApproval: boolean
+  /** The owner's `prowlet approvals` switch: false when turned off, or when it could not be read. */
+  ownerSwitch: boolean
 }
 
 export type PublishStepInput = {
@@ -87,10 +115,21 @@ export type PublishStepInput = {
   readState: (repo: string, number: number) => Promise<PrState>
   /** Whether PRowlet is paused right now; asked again right before a Comment is posted. */
   pausedNow: () => boolean
-  /** The configuration file read afresh for this repository; null when it cannot be read. Asked right before a Comment is posted. */
+  /** The configuration file read afresh for this repository; null when it cannot be read. Asked right before a Comment or an approval is posted. */
   readPostSettings: () => Promise<PostSettings | null>
+  /** What an approval needs besides the review, as of the start of the turn. */
+  approval: ApprovalStepInput
+  /** The owner's `prowlet approvals` switch right now; it throws when the database cannot be read, which the last look takes for "off". */
+  approvalsOnNow: () => boolean
+  /** Writes the approval record for a head (see `WatchStore.logApproval`); asked right before an approval is posted. */
+  logApproval: () => 'logged' | 'already'
+  /**
+   * Replaces `APPROVAL_ENABLED` for the decision and the last look. Only tests pass it; no file under `src`
+   * other than this one and the head-move pass may name it (`tests/lint/policy-switch-override.test.ts`).
+   */
+  approvalSwitchOverride?: boolean
   /** Builds the review writer. Called only when a review is about to be written, never in a dry run. */
-  writer: () => CommentWriter
+  writer: () => ApprovalWriter
   /** Waits before the one retry of a transient read; tests pass one that does not wait. */
   sleep: Sleep
 }
@@ -122,6 +161,12 @@ const COMMITS_UNREAD_SUMMARY =
   "PRowlet could not read the pull request's full commit list, so it needs your own review."
 const NONE_FOUND_SUMMARY =
   'PRowlet could not find the pending review GitHub says is already on the pull request, so it needs your own review.'
+/** Said when an approval may have been posted: GitHub's answer was lost twice over and no review was found. */
+export const MAYBE_APPROVED_SUMMARY =
+  'The approval may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.'
+/** Said when an earlier attempt recorded an approval for this head and no review was found. */
+const APPROVAL_UNCONFIRMED_SUMMARY =
+  'PRowlet recorded an approval for this commit earlier and could not find the review, so it does not approve a second time: check the pull request.'
 const NOT_OURS_SUMMARY =
   'A pending review that PRowlet did not make is already on the pull request, so it needs your own review.'
 const BAD_INPUT_SUMMARY =
@@ -156,6 +201,8 @@ type Plan = {
   /** The base repository's id, null when the pull request could not be read. */
   repositoryId: string | null
   viewer: string | null
+  /** The pull request's state at the reviewed head, read once for the decision; undefined when the decision did not need it. */
+  state?: PrState | null
 }
 
 const total = (f: PublishFindings): number =>
@@ -172,7 +219,7 @@ function countsOf(f: PublishFindings, postedComment: boolean): FindingCounts {
 
 /** Whether a decision would write a review: a Comment always, a draft decision, or a needs-you that allows one, with something to say. */
 function wouldWrite(decision: Decision, findings: PublishFindings): boolean {
-  if (decision.kind === 'comment') return true
+  if (decision.kind === 'comment' || decision.kind === 'approve') return true
   if (total(findings) === 0) return false
   return decision.kind === 'draft' || (decision.kind === 'needs-you' && decision.draftAllowed)
 }
@@ -252,17 +299,29 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     teamsListable: state.teamIds !== null,
     repositoryId: details.approval.baseRepositoryId,
   }
-  const decided = decidePublication({
+  // The state is read for the decision only where an approval is possible; the same read serves the body's notes.
+  const wantsApproval = input.publish === 'post' && input.approval.approve
+  const prState = wantsApproval ? await readStateOf(input, repo) : undefined
+  const policyInput: PolicyInput = {
     verdict: verdict.verdict,
     currentHead: details.pull.headSha,
     facts,
-    optIn: { approve: false, repositoryId: null },
+    optIn: { approve: input.approval.approve, repositoryId: input.approval.repositoryPin },
     labels: [...details.pull.labels],
     paused: state.paused,
     files: changedFilesOf(input.diff),
     preTrust,
     publish: input.publish,
-  })
+    approval: {
+      state: prState ?? null,
+      acceptStaleApproval: input.approval.acceptStaleApproval,
+      ownerSwitch: input.approval.ownerSwitch,
+    },
+  }
+  const decided =
+    input.approvalSwitchOverride === undefined
+      ? decidePublication(policyInput)
+      : decideWithSwitch(policyInput, input.approvalSwitchOverride)
   // When only the commit list was unreadable, the hidden-characters sentence would misstate why.
   const decision: Decision =
     decided.kind === 'needs-you' &&
@@ -283,6 +342,16 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
     repositoryId: details.approval.baseRepositoryId,
     viewer: state.login,
+    ...(prState === undefined ? {} : { state: prState }),
+  }
+}
+
+/** The pull request's state as the reader gives it, or null when it could not be read. */
+async function readStateOf(input: PublishStepInput, repo: string): Promise<PrState | null> {
+  try {
+    return await input.readState(repo, input.job.number)
+  } catch {
+    return null
   }
 }
 
@@ -309,7 +378,11 @@ function dryEffect(input: PublishStepInput, p: Plan): PublishStepResult {
           }
         : { ...done, note: `would stay silent (${decision.reason})` }
     case 'approve':
-      return { ...done, note: 'approving is switched off, so nothing would be posted' }
+      return {
+        ...done,
+        notification: dryApprovedNotification(notified, countsOf(findings, true), now),
+        note: `would approve (${decision.reason})`,
+      }
     case 'comment':
       return {
         ...done,
@@ -343,10 +416,19 @@ function outcomeFor(
   p: Plan,
   kind: NewOutcome['kind'],
   reviewId: number | null,
+  holdsApproval = false,
 ): { outcome?: NewOutcome } {
   return p.repositoryId === null
     ? {}
-    : { outcome: { kind, reviewId, postedHead: input.job.headSha, repositoryId: p.repositoryId } }
+    : {
+        outcome: {
+          kind,
+          reviewId,
+          postedHead: input.job.headSha,
+          repositoryId: p.repositoryId,
+          ...(holdsApproval ? { holdsApproval: true as const } : {}),
+        },
+      }
 }
 
 /** A needs-you notice with no review to point at, and its outcome row when the repository id is known. */
@@ -397,7 +479,7 @@ function recorded(
   const summary =
     decision.kind === 'needs-you'
       ? decision.summary
-      : decision.kind === 'comment'
+      : decision.kind === 'comment' || decision.kind === 'approve'
         ? why === undefined
           ? ADOPTED_DRAFT_SUMMARY
           : NOT_POSTED_SUMMARIES[why]
@@ -418,14 +500,14 @@ function recorded(
 
 const reasonOf = (decision: Decision): string => decision.reason
 
-/** The pull request's state as notes for the body; a failed read, or a head other than the reviewed one, is one fixed note. */
-async function stateNotesOf(input: PublishStepInput, repo: string): Promise<StateNote[]> {
-  try {
-    const state = await input.readState(repo, input.job.number)
-    if (state.headSha === input.job.headSha) return stateNotes(state)
-  } catch {
-    // an unreadable state never blocks a review: the body says so
-  }
+/**
+ * The pull request's state as notes for the body; a failed read, or a head other than the reviewed one, is one fixed note.
+ * Where the repository approves, the stale-approval notes block unless the repository accepted that rule.
+ */
+async function stateNotesOf(input: PublishStepInput, repo: string, p: Plan): Promise<StateNote[]> {
+  const acknowledged = input.approval.approve ? input.approval.acceptStaleApproval : undefined
+  const state = p.state === undefined ? await readStateOf(input, repo) : p.state
+  if (state !== null && state.headSha === input.job.headSha) return stateNotes(state, acknowledged)
   return [STATE_UNREAD_NOTE]
 }
 
@@ -454,19 +536,85 @@ async function beforeSubmit(input: PublishStepInput, live: LivePull): Promise<No
   return stillRequested(live, owner) ? null : 'not_requested'
 }
 
+/**
+ * The last look before an approval is written: every approval gate again over facts read now. The pull request
+ * was just read (`live`); the pause, the owner's switch, the configuration, the owner's request and the pull
+ * request's state are read here. Anything unreadable holds the approval back.
+ */
+async function beforeApprove(
+  input: PublishStepInput,
+  live: LivePull,
+): Promise<NotApprovedWhy | null> {
+  const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
+  let paused: boolean
+  let ownerSwitch: boolean
+  try {
+    paused = input.pausedNow()
+    ownerSwitch = input.approvalsOnNow()
+  } catch {
+    return 'unreadable'
+  }
+  const settings = await input.readPostSettings()
+  if (settings === null || input.state.login === null) return 'unreadable'
+  const pin = input.approval.repositoryPin
+  const owner = { login: input.state.login, teamIds: input.state.teamIds }
+  return approvalBlock({
+    codeSwitch: input.approvalSwitchOverride ?? APPROVAL_ENABLED,
+    ownerSwitch,
+    optedIn: settings.approve && pin !== null && live.repositoryId === pin,
+    posting: settings.publish === 'post',
+    paused,
+    skipped:
+      live.labels.some((l) => settings.skipLabels.some((s) => sameName(s, l))) ||
+      settings.skipAuthors.some((a) => sameName(a, live.author.login)),
+    requested: stillRequested(live, owner),
+    labelBlocks: live.labels.some((l) => sameName(l, NO_APPROVE_LABEL)),
+    // the review's own lenses were part of the decision this last look follows
+    intentRan: true,
+    reviewedHead: input.job.headSha,
+    currentHead: live.headSha,
+    state: await readStateOf(input, repo),
+    staleAcknowledged: settings.acceptStaleApproval,
+  })
+}
+
 /** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */
 function posted(
   input: PublishStepInput,
   p: Plan,
   reviewId: number,
   note = 'posted a Comment review',
+  heldBy?: NotApprovedWhy,
 ): PublishStepResult {
+  // A Comment held back from approval by the pull request's state alone leaves a hold the head-move pass re-decides.
+  const decision = p.decision
+  const holds =
+    heldBy === 'state' || (decision.kind === 'comment' && decision.notApproved === 'state')
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
       counts: countsOf(p.findings, true),
     }),
-    ...outcomeFor(input, p, 'posted', reviewId),
+    ...outcomeFor(input, p, 'posted', reviewId, holds),
+    note: `${note} as review ${reviewId}`,
+    events: [],
+    reviewId,
+  }
+}
+
+/** An approval was posted (or found already posted): tell the owner, and record it so a later push withdraws it. */
+function approved(
+  input: PublishStepInput,
+  p: Plan,
+  reviewId: number,
+  note = 'posted an approval',
+): PublishStepResult {
+  return {
+    notification: reviewNotification(input, reviewId, {
+      kind: 'approved',
+      counts: countsOf(p.findings, true),
+    }),
+    ...outcomeFor(input, p, 'approved', reviewId),
     note: `${note} as review ${reviewId}`,
     events: [],
     reviewId,
@@ -559,7 +707,6 @@ async function liveEffect(
           }
         : quiet(`stayed silent (${decision.reason})`)
     case 'approve':
-      return quiet('approving is switched off: nothing was written')
     case 'comment':
     case 'draft':
     case 'needs-you':
@@ -581,7 +728,7 @@ async function liveEffect(
     deleted: p.deleted,
     binary: p.binary,
     ...(p.team === undefined ? {} : { team: p.team }),
-    stateNotes: await stateNotesOf(input, repo),
+    stateNotes: await stateNotesOf(input, repo, p),
     ownerLogin: p.viewer,
     viewerLogin: p.viewer,
     readPull: (r: string, n: number) => readLivePull(http, r, n, input.sleep),
@@ -590,12 +737,21 @@ async function liveEffect(
   // What the owner already has on the pull request for this head: asked before writing and after a lost answer.
   const owned = () => findViewerReviews(http, repo, job.number, viewer, job.headSha)
   let result: PublishOutcome
-  if (decision.kind === 'comment') {
-    // Never post beside a review that is already there: a Comment a crash lost the record of, or a
+  if (decision.kind === 'comment' || decision.kind === 'approve') {
+    // Never post beside a review that is already there: a Comment or an approval a crash lost the record of, or a
     // pending review (this head's own, an earlier head's, or the owner's own in progress).
     const earlier = await owned()
     if (earlier.postedForHead !== null) {
       trace.reviewId = earlier.postedForHead
+      // An approval a crash lost the record of is recorded as one, so the head-move pass can take it back.
+      if (earlier.postedState === 'APPROVED') {
+        return approved(
+          input,
+          p,
+          earlier.postedForHead,
+          'found its approval already posted and recorded it',
+        )
+      }
       return posted(
         input,
         p,
@@ -605,26 +761,49 @@ async function liveEffect(
     }
     const held = heldPending(input, p, earlier.pending, trace)
     if (held !== null) return held
-    result = await publish({
-      ...shared,
-      decision,
-      writer: input.writer(),
-      beforeSubmit: (live) => beforeSubmit(input, live),
-      lookUpPosted: async () => {
-        const first = (await owned()).postedForHead
-        if (first !== null) return first
-        // GitHub can be slow to list a review it just made: look once more before saying it is not there.
-        await input.sleep(RETRY_AFTER_MS)
-        return (await owned()).postedForHead
-      },
-    })
+    const lookUpPosted = async (approvedOnly: boolean): Promise<number | null> => {
+      const find = async (): Promise<number | null> => {
+        const seen = await owned()
+        return approvedOnly && seen.postedState !== 'APPROVED' ? null : seen.postedForHead
+      }
+      const first = await find()
+      if (first !== null) return first
+      // GitHub can be slow to list a review it just made: look once more before saying it is not there.
+      await input.sleep(RETRY_AFTER_MS)
+      return find()
+    }
+    const beforeSubmitLook = (live: LivePull): Promise<NotPostedWhy | null> =>
+      beforeSubmit(input, live)
+    result =
+      decision.kind === 'approve'
+        ? await publish({
+            ...shared,
+            decision,
+            writer: input.writer(),
+            beforeApprove: (live) => beforeApprove(input, live),
+            logApproval: async () => input.logApproval(),
+            beforeSubmit: beforeSubmitLook,
+            lookUpPosted,
+          })
+        : await publish({
+            ...shared,
+            decision,
+            writer: input.writer(),
+            beforeSubmit: beforeSubmitLook,
+            lookUpPosted: () => lookUpPosted(false),
+          })
   } else {
     result = await publish({ ...shared, decision, writer: input.writer() })
   }
   switch (result.kind) {
+    case 'approved':
+      trace.reviewId = result.reviewId
+      return approved(input, p, result.reviewId)
     case 'posted':
       trace.reviewId = result.reviewId
-      return posted(input, p, result.reviewId)
+      return posted(input, p, result.reviewId, undefined, result.notApproved)
+    case 'approval_unconfirmed':
+      return notice(input, p, APPROVAL_UNCONFIRMED_SUMMARY, result.sentence)
     case 'kept_as_draft':
       trace.reviewId = result.reviewId
       return keptAsDraft(input, p, result.reviewId, result.why)
@@ -663,11 +842,12 @@ async function liveEffect(
         }
       }
       if (result.maybePosted === true) {
+        const what = result.approving === true ? 'approval' : 'Comment'
         return notice(
           input,
           p,
-          MAYBE_POSTED_SUMMARY,
-          `the Comment may have been posted (${result.failure}): check the pull request`,
+          result.approving === true ? MAYBE_APPROVED_SUMMARY : MAYBE_POSTED_SUMMARY,
+          `the ${what} may have been posted (${result.failure}): check the pull request`,
         )
       }
       return notice(

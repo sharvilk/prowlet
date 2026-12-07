@@ -46,6 +46,7 @@ const open: LivePull = {
   author: { login: 'riley', isBot: false },
   requestedUsers: [OWNER],
   requestedTeamIds: [],
+  repositoryId: '5001',
 }
 
 const note = (text: string, blocks = true): StateNote => ({ text, blocks })

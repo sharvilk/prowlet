@@ -74,6 +74,18 @@ export type NewOutcome = {
   reviewId: number | null
   postedHead: string
   repositoryId: string
+  /** A `posted` outcome whose approval was held back by the pull request's state alone: the head-move pass re-decides it. */
+  holdsApproval?: true
+}
+
+/** An approval waiting for the pull request's state to allow it. */
+export type StoredApprovalHold = {
+  jobId: number
+  repo: string
+  number: number
+  headSha: string
+  repositoryId: string
+  heldAt: number
 }
 
 export type StoredOutcome = NewOutcome & {
@@ -208,6 +220,25 @@ export type WatchStore = NotificationStore & {
   listOutcomePulls(limit: number): { repo: string; number: number }[]
   /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
   forgetOutcomes(repo: string, number: number, now: number): number
+  /**
+   * Writes the approval record for one head before the approval is posted: `logged` the first time, `already`
+   * when this head has a record (an earlier attempt, so a second approval is never made). Never removed.
+   */
+  logApproval(repo: string, number: number, headSha: string, now: number): 'logged' | 'already'
+  /** The approvals held back by the pull request's state that are still waiting, oldest first; `limit` is a positive integer. */
+  listApprovalHolds(limit: number): StoredApprovalHold[]
+  /** The hold no longer applies (head moved, closed, or approved elsewhere): it is not listed again. */
+  settleApprovalHold(jobId: number, now: number): void
+  /**
+   * The held review was approved: its job's outcome becomes `approved` with the review id, its hold is settled and
+   * the notification (if any) is written, in one transaction. False when the job's outcome was no longer a live `posted` one.
+   */
+  recordApproval(
+    jobId: number,
+    reviewId: number,
+    now: number,
+    notification?: NewNotification,
+  ): boolean
   /**
    * A claimed job whose review was stopped from outside (not its fault, not the seat's): back to
    * queued with no attempt counted, and the review taken back off `day`'s count, in one transaction.

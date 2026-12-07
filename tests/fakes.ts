@@ -138,6 +138,9 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       github: () => {
         throw new Error('no GitHub in this test')
       },
+      approvalWriter: () => {
+        throw new Error('no review writer in this test')
+      },
       writer: () => {
         throw new Error('no review writer in this test')
       },

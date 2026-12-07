@@ -12,6 +12,7 @@ import type { ApprovalFacts } from './approvalFacts.js'
 import { rateLimitWait } from './github-api.js'
 import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
+import type { HeadMoveReview } from './headMoves.js'
 import { asciiLower, readMarker } from './marker.js'
 import type { LivePull } from './publisher.js'
 import type { GithubHttp } from './watch-ports.js'
@@ -194,6 +195,7 @@ export async function readLivePull(
     author: p.author,
     requestedUsers: p.requestedUsers,
     requestedTeamIds: p.requestedTeamIds,
+    repositoryId: p.repositoryId,
   }
 }
 
@@ -215,6 +217,8 @@ export type ViewerReviews = {
   submitted: boolean
   /** The id of a review the viewer already submitted that carries PRowlet's marker for this head; null when none was seen. */
   postedForHead: number | null
+  /** GitHub's state of that review (`APPROVED`, `COMMENTED`, `DISMISSED`, ...); null when there is none. */
+  postedState: string | null
 }
 
 /**
@@ -233,13 +237,14 @@ export async function findViewerReviews(
   let seen: 'earlier' | 'foreign' | 'none' = 'none'
   let submitted = false
   let postedForHead: number | null = null
+  let postedState: string | null = null
   for (let page = 1; page <= REVIEW_PAGES; page++) {
     const got = await getBody(
       http,
       `${pullPath(repo, number)}/reviews?per_page=${PAGE_SIZE}&page=${page}`,
     )
     if (!got.ok || !Array.isArray(got.body)) {
-      return { pending: { kind: 'unreadable' }, submitted, postedForHead }
+      return { pending: { kind: 'unreadable' }, submitted, postedForHead, postedState }
     }
     const body = got.body as unknown[]
     for (const entry of body) {
@@ -251,18 +256,56 @@ export async function findViewerReviews(
       const marked = typeof text === 'string' ? readMarker(text, login, viewer) : null
       if (entry['state'] !== 'PENDING') {
         submitted = true
-        if (marked === head && id !== null) postedForHead = id
+        if (marked === head && id !== null) {
+          postedForHead = id
+          postedState = typeof entry['state'] === 'string' ? entry['state'] : null
+        }
         continue
       }
       if (marked === head && id !== null) {
-        return { pending: { kind: 'own', id }, submitted, postedForHead }
+        return { pending: { kind: 'own', id }, submitted, postedForHead, postedState }
       }
       if (marked !== null && marked !== head) seen = 'earlier'
       else if (marked === null && seen !== 'earlier') seen = 'foreign'
     }
     if (body.length < PAGE_SIZE) break
   }
-  return { pending: { kind: seen }, submitted, postedForHead }
+  return { pending: { kind: seen }, submitted, postedForHead, postedState }
+}
+
+/**
+ * Every review on the pull request (up to five pages of 100) in the shape the head-move rules read: id, author,
+ * state and body. Null when a page could not be read. An entry that is not an object is skipped.
+ */
+export async function listReviews(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+): Promise<HeadMoveReview[] | null> {
+  const reviews: HeadMoveReview[] = []
+  for (let page = 1; page <= REVIEW_PAGES; page++) {
+    const got = await getBody(
+      http,
+      `${pullPath(repo, number)}/reviews?per_page=${PAGE_SIZE}&page=${page}`,
+    )
+    if (!got.ok || !Array.isArray(got.body)) return null
+    const body = got.body as unknown[]
+    for (const entry of body) {
+      if (!isRecord(entry)) continue
+      const id = wholeNumber(entry['id'], 1)
+      if (id === null) continue
+      const login = optionalRecord(entry, 'user')?.['login']
+      const text = entry['body']
+      reviews.push({
+        id,
+        authorLogin: typeof login === 'string' ? login : null,
+        state: typeof entry['state'] === 'string' ? entry['state'] : '',
+        body: typeof text === 'string' ? text : null,
+      })
+    }
+    if (body.length < PAGE_SIZE) break
+  }
+  return reviews
 }
 
 /** `findViewerReviews` for a caller that only needs the viewer's pending review. */

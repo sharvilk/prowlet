@@ -496,10 +496,7 @@ describe('a Comment that may already be posted', () => {
       assert.deepEqual(t.w.calls, [])
       assert.equal(step.notification?.kind, 'needs_you')
       assert.equal(step.notification?.reviewId, '77')
-      assert.match(
-        step.notification?.summary ?? '',
-        /already pending, so the Comment was not posted/,
-      )
+      assert.match(step.notification?.summary ?? '', /is pending, so the Comment was not posted/)
       assert.deepEqual(step.outcome, {
         kind: 'needs_you',
         reviewId: 77,
@@ -561,7 +558,7 @@ describe('a Comment that may already be posted', () => {
       t.w.commentWith(() => ({ ok: false, kind: 'pending_review_exists', message: 'x' }))
       const step = await t.step()
       assert.equal(step.notification?.reviewId, '82')
-      assert.match(step.notification?.summary ?? '', /already pending/)
+      assert.match(step.notification?.summary ?? '', /is pending, so the Comment was not posted/)
     })
   })
 })

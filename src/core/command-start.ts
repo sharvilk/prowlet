@@ -31,6 +31,7 @@ import type { ProwletConfig } from './config.js'
 import { passCounts, passEvents, watchFailureSentence } from './history.js'
 import { HEAD_MOVE_EVERY_MS, headMovePass } from './headMovePass.js'
 import { runLoop } from './loop.js'
+import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
 import { reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
@@ -45,6 +46,7 @@ import {
   STOPPED,
   claimAndReview,
   logEvent,
+  postSettingsNow,
   raiseCondition,
   forgetIdentity,
   releaseInterruptedReviews,
@@ -175,7 +177,18 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       const report = await watchOnce(deps)
       if (report.failure === undefined && clock.now() >= nextHeadMoveAt) {
         nextHeadMoveAt = clock.now() + HEAD_MOVE_EVERY_MS
-        await headMovePass({ http: deps.http, store, clock, dry, memory: headMoveMemory })
+        await headMovePass({
+          http: deps.http,
+          store,
+          clock,
+          dry,
+          memory: headMoveMemory,
+          approval: {
+            writer: () => app.approvalWriter(),
+            readState: (repo, number) => readPrState(deps.http, repo, number),
+            readSettings: (repo) => postSettingsNow(state, repo),
+          },
+        })
       }
       for (const event of passEvents(report)) logEvent(state, event)
       const found = passCounts(report)

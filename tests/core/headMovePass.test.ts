@@ -3,8 +3,6 @@
 // requested" only, and no loop, no write and no GitHub failure turns into a needs-you.
 
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { GithubError } from '../../src/core/github-errors.js'
@@ -216,25 +214,16 @@ describe('the head-move pass: each decision, once', () => {
     assert.equal(rereviewJobs().length, 0, 'a needs-you queues no review')
   })
 
-  it('an approved record is never withdrawn: no writer exists in the pass, and the owner is told instead', async () => {
+  it('without an approval writer an approved record is never withdrawn: the owner is told instead', async () => {
     const r = rig({ 8: { head: sha(0xee) } })
     speak(8, 'approved', sha(0xa8))
     const report = await headMovePass(r.deps)
-    assert.deepEqual([report.queued, report.notified], [0, 1])
+    assert.deepEqual([report.queued, report.notified, report.withdrawn], [0, 1, 0])
     assert.equal(
       notificationsOf()[0]?.summary?.startsWith('PRowlet cannot confirm its earlier approval'),
       true,
     )
     assert.deepEqual(r.gh.paths('/repos/acme/api/pulls/8/reviews'), [], 'the reviews are not read')
-    const source = readFileSync(
-      join(import.meta.dirname, '../../../src/core/headMovePass.ts'),
-      'utf8',
-    )
-    assert.doesNotMatch(source, /import[^\n]*(writer|publisher|githubWriter)/i)
-    assert.doesNotMatch(
-      source,
-      /\b(submitReview|dismissReview|deletePendingReview|createPendingReview)\b/,
-    )
   })
 })
 

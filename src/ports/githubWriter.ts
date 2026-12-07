@@ -1,6 +1,7 @@
-// The one place PRowlet writes to GitHub: four review calls, over the owner's token. A review is
-// created pending (no `event`), so it is a draft until he submits it, or, through `createCommentReview`,
-// created and submitted as a Comment in the one request (the event is fixed). Each operation returns a
+// The one place PRowlet writes to GitHub: review calls over the owner's token. A review is
+// created pending (no `event`), so it is a draft until he submits it, or, through `createCommentReview`
+// or `createApprovalReview`, created and submitted in the one request with the event fixed to COMMENT or
+// APPROVE. No call takes an event from its caller and none can request changes. Each operation returns a
 // result and never throws (an unexpected error becomes the `internal` failure); every failure is
 // one fixed sentence and a kind, so nothing GitHub sends back (its message text, its errors, a
 // response body) ends up in a sentence. The token is fetched for each request, sent only as a header, and never logged or returned.
@@ -309,13 +310,13 @@ export function githubWriter(options: {
   const notAnObject = (input: unknown): boolean => typeof input !== 'object' || input === null
 
   /**
-   * One create request. No `event` leaves the review pending (a draft); `COMMENT` submits it in the
-   * same request, so nothing is left pending. The reply must say the state that was asked for and the
-   * commit that was sent.
+   * One create request. No `event` leaves the review pending (a draft); `COMMENT` or `APPROVE` submits it
+   * in the same request, so nothing is left pending. The reply must say the state that was asked for
+   * (PENDING, COMMENTED or APPROVED) and the commit that was sent.
    */
   function createReview(
     input: CreatePendingReview,
-    event: 'COMMENT' | null,
+    event: 'COMMENT' | 'APPROVE' | null,
   ): Promise<WriteResult<{ reviewId: number }>> {
     return guarded(async () => {
       if (notAnObject(input)) return refuse('the request is not an object')
@@ -342,7 +343,7 @@ export function githubWriter(options: {
       if (!sent.ok) return sent
       const review = reviewOf(sent.body)
       if (review === null) return fail('bad_response')
-      const state = event === null ? 'PENDING' : 'COMMENTED'
+      const state = event === null ? 'PENDING' : event === 'COMMENT' ? 'COMMENTED' : 'APPROVED'
       if (review.state !== state || review.commitId.toLowerCase() !== commitId)
         return fail('bad_response', { reviewId: review.id })
       return { ok: true, reviewId: review.id }
@@ -354,13 +355,14 @@ export function githubWriter(options: {
 
     createCommentReview: (input) => createReview(input, 'COMMENT'),
 
+    createApprovalReview: (input) => createReview(input, 'APPROVE'),
+
     submitReview: (input: SubmitReview) =>
       guarded(async () => {
         if (notAnObject(input)) return refuse('the request is not an object')
         const ids = checkedIds(input)
         if (isFailure(ids)) return ids
-        if ((input.event as string) !== 'COMMENT' && (input.event as string) !== 'APPROVE')
-          return refuse('the review event is not COMMENT or APPROVE')
+        if ((input.event as string) !== 'COMMENT') return refuse('the review event is not COMMENT')
         const sent = await send(ROUTES.submit, ids, { event: input.event })
         if (!sent.ok) return sent
         const review = reviewOf(sent.body)

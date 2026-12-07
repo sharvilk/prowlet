@@ -7,16 +7,18 @@
 //                      decidePublication ──► silent | needs-you | draft | comment | approve
 //
 // The rules run in order and the first that matches decides. Nothing here can approve while
-// APPROVAL_ENABLED is false. Reasons are fixed codes, never text from the model or the pull request.
+// APPROVAL_ENABLED is false; the approval gates themselves are in approvalGates.ts. Reasons are fixed codes, never text from the model or the pull request.
 // A repository whose `publish` is "post" gets a `comment` (a submitted Comment review) where the same
 // review would otherwise be a draft or silent; every needs-you reason still holds a private draft.
 
+import { NO_APPROVE_LABEL, approvalBlock } from './approvalGates.js'
+import type { ApprovalGateFacts, NotApprovedWhy } from './approvalGates.js'
 import { firstNotOrdinary, firstSensitiveKind } from './publication-files.js'
 import type { Decision, NeedsYouReason, PolicyInput, ReviewVerdict } from './publication-types.js'
 
 /**
- * Whether the policy may ever return 'approve'. It stays false until the owner approves a later change
- * that flips it, after the review panel and the replays pass and a dismissal test on a throwaway repository.
+ * Whether the policy may ever return 'approve'. It stays false until the owner has proved the approval path
+ * on a throwaway repository and flips it in a change of its own.
  */
 export const APPROVAL_ENABLED = false
 
@@ -26,8 +28,7 @@ const TRUSTED_ASSOCIATIONS = new Set(['MEMBER', 'OWNER', 'COLLABORATOR'])
 /** The lens whose run a fully confident review needs. */
 const INTENT_LENS = 'intent'
 
-/** The label that keeps a pull request from being approved. */
-export const NO_APPROVE_LABEL = 'no-ai-approve'
+export { NO_APPROVE_LABEL }
 
 /** The gate reason that says the model attempted a tool call it was forbidden. */
 const FORBIDDEN_TOOL_REASON = 'forbidden_tool_attempt'
@@ -244,9 +245,47 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
 const hasFindings = (v: ReviewVerdict): boolean =>
   v.blocking > 0 || v.dropped > 0 || v.questions > 0 || v.nits > 0
 
+/** The first approval gate that does not hold, or null. A decision-time look: skip lists and the request were checked when the review was claimed. */
+function approvalWhy(input: PolicyInput, approvalEnabled: boolean): NotApprovedWhy | null {
+  const { approval } = input
+  const approvalInput = isObject(approval) ? approval : null
+  try {
+    return approvalBlock(gatesOf(input, approvalInput, approvalEnabled))
+  } catch {
+    // state facts of a shape nobody expected cannot approve
+    return 'unreadable'
+  }
+}
+
+function gatesOf(
+  input: PolicyInput,
+  approvalInput: PolicyInput['approval'] | null,
+  approvalEnabled: boolean,
+): ApprovalGateFacts {
+  const { verdict, facts, optIn } = input
+  return {
+    codeSwitch: approvalEnabled,
+    ownerSwitch: approvalInput?.ownerSwitch === true,
+    optedIn:
+      optIn.approve === true &&
+      text(optIn.repositoryId) &&
+      optIn.repositoryId === facts.repositoryId,
+    posting: input.publish === 'post',
+    paused: input.paused,
+    skipped: false,
+    requested: true,
+    labelBlocks: input.labels.some((l) => l.toLowerCase() === NO_APPROVE_LABEL),
+    intentRan: verdict.lensesRan.includes(INTENT_LENS),
+    reviewedHead: verdict.reviewedHead,
+    currentHead: input.currentHead,
+    state: approvalInput?.state ?? null,
+    staleAcknowledged: approvalInput?.acceptStaleApproval === true,
+  }
+}
+
 /** Every rule after the author, fork and team checks; the input is already known to be well-formed. */
 function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision {
-  const { verdict, facts } = input
+  const { verdict } = input
   if (repositoryMismatch(input)) return needsYou('repository_mismatch')
   if (input.currentHead !== verdict.reviewedHead) return needsYou('head_moved')
   if (input.preTrust.hit || input.preTrust.signals.length > 0) return needsYou('pretrust_hit')
@@ -272,25 +311,18 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
   if (verdict.dropped > 0 || verdict.questions > 0) {
-    return posting ? comment() : { kind: 'draft', reason: 'dropped_findings' }
+    // Nothing is approved beside a finding the verifier dropped; the short Comment says so (or that approving is off).
+    return posting
+      ? {
+          ...comment(),
+          ...(standing ? {} : { notApproved: approvalEnabled ? 'dropped' : 'switch_off' }),
+        }
+      : { kind: 'draft', reason: 'dropped_findings' }
   }
 
-  const blockedByLabel = input.labels.some((l) => l.toLowerCase() === NO_APPROVE_LABEL)
-  // The pause blocks approval only; a draft or a notice still goes ahead.
-  const approvable =
-    input.optIn.approve === true &&
-    input.paused === false &&
-    verdict.lensesRan.includes(INTENT_LENS) &&
-    !blockedByLabel &&
-    facts.fork === false &&
-    facts.requestedOnlyViaTeam === false &&
-    facts.teamsListable === true &&
-    text(facts.repositoryId) &&
-    text(input.optIn.repositoryId)
-  if (approvalEnabled && approvable) {
-    return { kind: 'approve', reason: 'clean_pass_opted_in' }
-  }
-  if (posting) return comment()
+  const why = approvalWhy(input, approvalEnabled)
+  if (why === null) return { kind: 'approve', reason: 'clean_pass_opted_in' }
+  if (posting) return { kind: 'comment', reason: 'no_blocking', notApproved: why }
   // Nits do not block approval; the publisher posts every one with it.
   if (verdict.nits > 0) return { kind: 'draft', reason: 'nits' }
   return { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true }

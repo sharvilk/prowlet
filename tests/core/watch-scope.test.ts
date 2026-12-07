@@ -57,14 +57,17 @@ describe('the allow-list', () => {
     assert.deepEqual(resolveRepo(config, 'acme/api').settings, {
       teams: true,
       approve: true,
+      acceptStaleApproval: false,
       publish: 'draft',
     })
     assert.deepEqual(resolveRepo(config, 'acme/web').settings, {
       teams: false,
       approve: false,
+      acceptStaleApproval: false,
       publish: 'draft',
     })
     assert.equal(DEFAULT_REPO_SETTINGS.approve, false)
+    assert.equal(DEFAULT_REPO_SETTINGS.acceptStaleApproval, false)
   })
 
   it('posts only where a repository says publish = "post"; absent means draft', () => {

@@ -90,6 +90,23 @@ export type Setup = {
   /** The skip lists the configuration has right before a Comment is posted; the defaults are the built-in label and no author. */
   skipLabelsLater?: string[]
   skipAuthorsLater?: string[]
+  /** The repository's `approve` setting at the start of the turn, and in the configuration read right before writing. */
+  approve?: boolean
+  approveLater?: boolean
+  /** The repository's `accept_stale_approval` at the start, and in the configuration read right before writing. */
+  acceptStale?: boolean
+  acceptStaleLater?: boolean
+  /** The owner's `prowlet approvals` switch at the start of the turn (default on), and right before writing. */
+  ownerSwitch?: boolean
+  ownerSwitchLater?: boolean | 'throws'
+  /** The repository's pinned id (default the fixture's 5001); null for none. */
+  pin?: string | null
+  /** The state the reader gives from its second read on (the approval's last look); default what `prState` says. */
+  prStateLater?: PrState | 'throws'
+  /** What the approval record answers: the first time, or an earlier attempt's record; `throws` cannot be written. */
+  logged?: 'logged' | 'already' | 'throws'
+  /** Replaces the code switch for the decision and the last look; default untouched, so approving is off. */
+  approvalSwitch?: boolean
   /** The slug GitHub gives for the owner's requested team (a made-up value, to prove it is cleaned). */
   teamSlug?: unknown
   /** Replaces the pull request's `requested_teams` outright. */
@@ -118,6 +135,8 @@ export function build(over: Setup = {}) {
   let reads = 0
   const first = over.pull ?? { head: HEAD }
   const sleeps: number[] = []
+  const logs: string[] = []
+  let stateReads = 0
   const flaky = (list: Flaky[] | undefined) => {
     const next = list?.shift()
     if (next === 'throws') throw new Error('boom')
@@ -173,10 +192,28 @@ export function build(over: Setup = {}) {
     ...(over.panelText === undefined ? {} : { pullText: over.panelText }),
     dry: over.dry ?? false,
     publish: over.publish ?? 'draft',
-    readState: () =>
-      over.prState === 'throws'
+    readState: () => {
+      const wanted = stateReads++ === 0 ? over.prState : (over.prStateLater ?? over.prState)
+      return wanted === 'throws'
         ? Promise.reject(new Error('boom'))
-        : Promise.resolve(over.prState ?? CLEAR_STATE),
+        : Promise.resolve(wanted ?? CLEAR_STATE)
+    },
+    approval: {
+      approve: over.approve ?? false,
+      repositoryPin: over.pin === undefined ? '5001' : over.pin,
+      acceptStaleApproval: over.acceptStale ?? false,
+      ownerSwitch: over.ownerSwitch ?? true,
+    },
+    approvalsOnNow: () => {
+      if (over.ownerSwitchLater === 'throws') throw new Error('the state cannot be read')
+      return over.ownerSwitchLater ?? over.ownerSwitch ?? true
+    },
+    logApproval: () => {
+      if (over.logged === 'throws') throw new Error('the state cannot be written')
+      logs.push('logged')
+      return over.logged ?? 'logged'
+    },
+    ...(over.approvalSwitch === undefined ? {} : { approvalSwitchOverride: over.approvalSwitch }),
     pausedNow: () => {
       if (over.pausedLater === 'throws') throw new Error('the state cannot be read')
       return over.pausedLater ?? false
@@ -187,6 +224,8 @@ export function build(over: Setup = {}) {
           ? null
           : {
               publish: over.publishLater ?? over.publish ?? 'draft',
+              approve: over.approveLater ?? over.approve ?? false,
+              acceptStaleApproval: over.acceptStaleLater ?? over.acceptStale ?? false,
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
             },
@@ -208,7 +247,7 @@ export function build(over: Setup = {}) {
       return Promise.resolve()
     },
   }
-  return { input, gh, w, built, sleeps, step: () => publishStep(input) }
+  return { input, gh, w, built, sleeps, logs, step: () => publishStep(input) }
 }
 
 export const reasonOf = (step: PublishStepResult): string | undefined =>

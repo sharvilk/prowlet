@@ -64,6 +64,7 @@ function fakeWriter(
       )
     },
     createCommentReview: refuse('createCommentReview'),
+    createApprovalReview: refuse('createApprovalReview'),
     submitReview: refuse('submitReview'),
     dismissReview: refuse('dismissReview'),
     deletePendingReview: refuse('deletePendingReview'),
@@ -89,6 +90,7 @@ const open: LivePull = {
   author: { login: 'riley', isBot: false },
   requestedUsers: [OWNER],
   requestedTeamIds: [],
+  repositoryId: '5001',
 }
 
 const DRAFT: DraftInput['decision'] = { kind: 'draft', reason: 'gate_revise' }

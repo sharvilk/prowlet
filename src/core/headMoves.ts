@@ -1,8 +1,8 @@
-// What to do about pull requests whose head moved after PRowlet spoke on them. Pure: it takes the
-// stored outcomes and the facts read just now, and returns decisions. It never writes anything
-// itself; the only decision that asks for a write is `withdraw`, and the write it asks for names only
-// the stored review id, the repository and the number (like every decision it also carries the
-// record it came from). Nothing calls this yet.
+// What to do about pull requests PRowlet spoke on, when the head moved, the owner told it to stop, or the
+// pull request was closed. Pure: it takes the stored outcomes and the facts read just now, and returns
+// decisions. It never writes anything itself; the only decision that asks for a write on GitHub is `withdraw`,
+// and the write it asks for names only the stored review id, the repository and the number (like every
+// decision it also carries the record it came from). The head-move pass applies it.
 //
 // The input is checked field by field before any rule runs (see the guards below), so a wrongly
 // typed value is never read as if it were right: a malformed record or facts entry fails closed to
@@ -42,6 +42,11 @@ export type HeadMoveFacts = {
   isDraft: boolean
   headSha: string
   reviews: HeadMoveReview[]
+  /**
+   * The owner told PRowlet to stop approving this pull request (a `no-ai-approve` or skip label, a skipped author,
+   * or the repository no longer approving). Absent counts as false.
+   */
+  stop?: boolean
 }
 
 /** The expected shape. `decideHeadMoves` takes `unknown` and checks it, so a caller's types are not trusted. */
@@ -50,6 +55,10 @@ export type HeadMoveInput = {
   facts: HeadMoveFacts[]
   viewerLogin: string
 }
+
+/** Why PRowlet takes its own approval back: the head moved, it was told to stop, or the pull request closed unmerged. */
+export type WithdrawReason =
+  'head_moved_approval_proven' | 'stopped_approval_proven' | 'closed_approval_proven'
 
 export type HeadMoveNoneReason =
   | 'head_unchanged'
@@ -90,7 +99,7 @@ export type HeadMoveRuleDecision =
   | { kind: 'wait'; reason: 'pull_request_is_draft'; record: HeadMoveRecord }
   | {
       kind: 'withdraw'
-      reason: 'head_moved_approval_proven'
+      reason: WithdrawReason
       record: HeadMoveRecord
       reviewId: number
       repo: string
@@ -179,8 +188,9 @@ function checkReview(raw: unknown): HeadMoveReview | null {
 }
 
 /** Facts whose fields all fit, plus the ids of reviews that did not (they prove nothing). */
-type CheckedFacts = Omit<HeadMoveFacts, 'state'> & {
+type CheckedFacts = Omit<HeadMoveFacts, 'state' | 'stop'> & {
   state: string
+  stop: boolean
   badReviewIds: ReadonlySet<number>
 }
 
@@ -192,7 +202,7 @@ type FactsCheck = { key: string; facts: CheckedFacts | null }
  */
 function checkFacts(raw: unknown): FactsCheck | null {
   if (!isObject(raw)) return null
-  const { repositoryId, repo, number, state, isDraft, headSha, reviews } = raw
+  const { repositoryId, repo, number, state, isDraft, headSha, reviews, stop } = raw
   if (typeof repo !== 'string' || !isPositiveInt(number)) return null
   const key = `${asciiLower(repo)}#${number}`
   if (
@@ -200,7 +210,8 @@ function checkFacts(raw: unknown): FactsCheck | null {
     typeof state !== 'string' ||
     typeof isDraft !== 'boolean' ||
     typeof headSha !== 'string' ||
-    !Array.isArray(reviews)
+    !Array.isArray(reviews) ||
+    (stop !== undefined && typeof stop !== 'boolean')
   ) {
     return { key, facts: null }
   }
@@ -221,6 +232,7 @@ function checkFacts(raw: unknown): FactsCheck | null {
       isDraft,
       headSha,
       reviews: good,
+      stop: stop === true,
       badReviewIds,
     },
   }
@@ -258,6 +270,7 @@ function prove(
   facts: CheckedFacts,
   viewerLogin: string,
   storedHead: string,
+  reason: WithdrawReason = 'head_moved_approval_proven',
 ): HeadMoveRuleDecision {
   const needs = (reason: HeadMoveNeedsYouReason): HeadMoveRuleDecision => ({
     kind: 'needs_you',
@@ -281,7 +294,7 @@ function prove(
   }
   return {
     kind: 'withdraw',
-    reason: 'head_moved_approval_proven',
+    reason,
     record,
     reviewId: id,
     repo: record.repo,
@@ -305,7 +318,14 @@ function evaluate(
   if (facts.repositoryId !== record.repositoryId || facts.number !== record.number) {
     return needs('facts_mismatch')
   }
-  if (facts.state === 'closed' || facts.state === 'merged') {
+  if (facts.state === 'merged') return out({ kind: 'forget', reason: 'closed_or_merged', record })
+  if (facts.state === 'closed') {
+    // An approval on a pull request closed without merging is taken back before the outcome is forgotten.
+    const stored = validSha(record.postedHead)
+    if (record.kind === 'approved' && stored !== null) {
+      const proven = prove(record, facts, viewerLogin, stored, 'closed_approval_proven')
+      if (proven.kind === 'withdraw') return out(proven)
+    }
     return out({ kind: 'forget', reason: 'closed_or_merged', record })
   }
   if (facts.state !== 'open') return needs('state_unknown')
@@ -313,7 +333,12 @@ function evaluate(
   if (stored === null) return needs('stored_head_malformed')
   const current = validSha(facts.headSha)
   if (current === null) return needs('current_head_malformed')
-  if (stored === current) return out({ kind: 'none', reason: 'head_unchanged', record })
+  if (stored === current) {
+    if (record.kind === 'approved' && facts.stop) {
+      return out(prove(record, facts, viewerLogin, stored, 'stopped_approval_proven'))
+    }
+    return out({ kind: 'none', reason: 'head_unchanged', record })
+  }
   if (record.kind === 'approved') {
     return out(prove(record, facts, viewerLogin, stored), true)
   }

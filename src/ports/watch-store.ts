@@ -303,6 +303,29 @@ export const MIGRATIONS: readonly string[] = [
   DROP TABLE notifications;
   ALTER TABLE notifications_next RENAME TO notifications;
   CREATE INDEX notifications_unsent ON notifications (notified_at, id);
+
+  -- The approval record, written before an approval is posted: one row per pull request head, so a crash
+  -- between the record and the post can never make a second approval.
+  CREATE TABLE approval_log (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    logged_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number, head_sha)
+  );
+
+  -- A posted Comment whose approval was held back by the pull request's state alone: the head-move pass
+  -- re-decides it when the state changes, and settles the row when it approves or the hold no longer applies.
+  CREATE TABLE approval_holds (
+    job_id INTEGER PRIMARY KEY,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    repository_id TEXT NOT NULL,
+    held_at INTEGER NOT NULL,
+    settled_at INTEGER
+  );
+  CREATE INDEX approval_holds_open ON approval_holds (held_at, job_id) WHERE settled_at IS NULL;
   `,
 ]
 
@@ -480,6 +503,12 @@ function checkOutcome(outcome: NewOutcome): void {
   }
   if (typeof outcome.repositoryId !== 'string' || outcome.repositoryId.trim() === '') {
     throw new StoreError('an outcome repository id must not be empty')
+  }
+  if (
+    outcome.holdsApproval !== undefined &&
+    (outcome.holdsApproval !== true || outcome.kind !== 'posted')
+  ) {
+    throw new StoreError('only a posted outcome can hold an approval')
   }
 }
 
@@ -1051,7 +1080,84 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             id,
           )
         }
+        if (changed > 0 && outcome?.holdsApproval === true) {
+          run(
+            `INSERT OR IGNORE INTO approval_holds (job_id, repo, number, head_sha, repository_id, held_at)
+             SELECT id, repo, number, ?, ?, ? FROM jobs WHERE id = ?`,
+            outcome.postedHead,
+            outcome.repositoryId,
+            now,
+            id,
+          )
+        }
         if (changed > 0 && notification !== undefined) insertNotification(notification, null)
+      })
+    },
+
+    logApproval(repo, number, headSha, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      if (typeof headSha !== 'string' || !HEAD_PATTERN.test(headSha)) {
+        throw new StoreError('an approval head must be 40 lower-case hex characters')
+      }
+      const added = run(
+        'INSERT OR IGNORE INTO approval_log (repo, number, head_sha, logged_at) VALUES (?, ?, ?, ?)',
+        repo,
+        number,
+        headSha,
+        now,
+      )
+      return added > 0 ? 'logged' : 'already'
+    },
+
+    listApprovalHolds(limit) {
+      if (!Number.isSafeInteger(limit) || limit <= 0) {
+        throw new StoreError('the limit must be a positive integer')
+      }
+      return all(
+        `SELECT job_id, repo, number, head_sha, repository_id, held_at FROM approval_holds
+         WHERE settled_at IS NULL ORDER BY held_at, job_id LIMIT ?`,
+        limit,
+      ).map((r) => ({
+        jobId: r['job_id'] as number,
+        repo: r['repo'] as string,
+        number: r['number'] as number,
+        headSha: r['head_sha'] as string,
+        repositoryId: r['repository_id'] as string,
+        heldAt: r['held_at'] as number,
+      }))
+    },
+
+    settleApprovalHold(jobId, now) {
+      checkNow(now)
+      run(
+        'UPDATE approval_holds SET settled_at = ? WHERE job_id = ? AND settled_at IS NULL',
+        now,
+        jobId,
+      )
+    },
+
+    recordApproval(jobId, reviewId, now, notification) {
+      checkNow(now)
+      if (!Number.isSafeInteger(reviewId) || reviewId <= 0) {
+        throw new StoreError('an outcome review id must be a positive integer')
+      }
+      return transaction(() => {
+        const changed = run(
+          `UPDATE jobs SET outcome = 'approved', review_id = ?, outcome_at = ?
+           WHERE id = ? AND outcome = 'posted' AND outcome_forgotten_at IS NULL`,
+          reviewId,
+          now,
+          jobId,
+        )
+        run(
+          'UPDATE approval_holds SET settled_at = ? WHERE job_id = ? AND settled_at IS NULL',
+          now,
+          jobId,
+        )
+        if (changed > 0 && notification !== undefined) insertNotification(notification, null)
+        return changed > 0
       })
     },
 

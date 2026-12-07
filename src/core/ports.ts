@@ -6,7 +6,7 @@ import type { NotifyEvent, NotifyResult } from './notifyEvent.js'
 import type { LockPort } from './lockfile.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
-import type { CommentWriter } from './review-writer-types.js'
+import type { ApprovalWriter, CommentWriter, WithdrawWriter } from './review-writer-types.js'
 import type { SessionDetector } from './scheduling.js'
 import type { GithubHttp, TokenSource, WatchStore } from './watch-ports.js'
 
@@ -130,6 +130,11 @@ export type AppPorts = {
   github(): GithubHttp
   /** The review writer (private drafts, and submitting one as a Comment); signs in with the same `tokens()` object as `github()`. Built on first use, then the same instance. */
   writer(): CommentWriter
+  /**
+   * The approval path's writer: the drafts and Comments of `writer()`, the fixed-event approval, and the dismissal of
+   * PRowlet's own approval. Held only by the publish step's approval branch and the head-move pass; same token source.
+   */
+  approvalWriter(): ApprovalWriter & WithdrawWriter
   /** Looks for the owner's open Claude Code sessions. */
   sessions(): SessionDetector
   /** Disk space PRowlet's own clones use, in bytes (0 when there are none). */

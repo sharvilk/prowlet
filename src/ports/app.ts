@@ -11,7 +11,12 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
-import type { CommentWriter } from '../core/review-writer-types.js'
+import type {
+  ApprovalWriter,
+  CommentWriter,
+  ReviewWriter,
+  WithdrawWriter,
+} from '../core/review-writer-types.js'
 import type { TokenSource } from '../core/watch-ports.js'
 import { CLONES_FOLDER, folderBytes } from './cloneStore.js'
 import { psSessionDetector } from './claudeSessions.js'
@@ -97,6 +102,15 @@ export function nodeApp(deps: {
   }
   let http: ReturnType<typeof githubHttp> | undefined
   let reviewWriter: CommentWriter | undefined
+  let approvalWriter: (ApprovalWriter & WithdrawWriter) | undefined
+  let fullWriter: ReviewWriter | undefined
+  const builtWriter = (): ReviewWriter => {
+    fullWriter ??= (deps.makeWriter ?? githubWriter)({
+      tokens: tokens(),
+      ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
+    })
+    return fullWriter
+  }
   let tokenSource: TokenSource | undefined
 
   const tokens = (): TokenSource => {
@@ -144,17 +158,28 @@ export function nodeApp(deps: {
 
     writer() {
       if (reviewWriter === undefined) {
-        const full = (deps.makeWriter ?? githubWriter)({
-          tokens: tokens(),
-          ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
-        })
-        // Only the two create calls leave this function (a draft, and a review submitted as a Comment); the submit, dismiss and delete calls stay out of reach at run time too.
+        const full = builtWriter()
+        // Only the two create calls leave this function (a draft, and a review submitted as a Comment); the approval, submit, dismiss and delete calls stay out of reach at run time too.
         reviewWriter = {
           createPendingReview: (...args) => full.createPendingReview(...args),
           createCommentReview: (...args) => full.createCommentReview(...args),
         }
       }
       return reviewWriter
+    },
+
+    approvalWriter() {
+      if (approvalWriter === undefined) {
+        const full = builtWriter()
+        // The approval path's calls and nothing more: the fixed-event approval and the dismissal of PRowlet's own approval.
+        approvalWriter = {
+          createPendingReview: (...args) => full.createPendingReview(...args),
+          createCommentReview: (...args) => full.createCommentReview(...args),
+          createApprovalReview: (...args) => full.createApprovalReview(...args),
+          dismissReview: (...args) => full.dismissReview(...args),
+        }
+      }
+      return approvalWriter
     },
 
     sessions: () => psSessionDetector({ processes: deps.processes, selfPid: deps.selfPid }),

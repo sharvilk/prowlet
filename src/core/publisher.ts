@@ -1,14 +1,18 @@
 // Turns the publication policy's decision into a review on GitHub, through the writer port and nothing
-// else: a private pending draft, or (for a `comment` decision) one review submitted as a Comment in a
-// single request. It never approves, never requests changes and never deletes a review.
+// else: a private pending draft, one review submitted as a Comment in a single request, or (for an
+// `approve` decision) one approval in a single request. It never requests changes and never deletes a review.
 //
 //   decision ─► the pull request read again ─► draft:    createPendingReview (the owner sends it)
-//                                          └─► comment:  beforeSubmit says go ─► createCommentReview
-//                                                        beforeSubmit says no ─► createPendingReview (a draft)
+//                                          ├─► comment:  beforeSubmit says go ─► createCommentReview
+//                                          │             beforeSubmit says no ─► createPendingReview (a draft)
+//                                          └─► approve:  beforeApprove says go ─► logApproval ─► createApprovalReview
+//                                                        beforeApprove says no ─► the comment path above, with the reason
 //
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
+import { NOT_APPROVED_SENTENCES, NOT_APPROVED_WHY, notApprovedSentence } from './approvalGates.js'
+import type { NotApprovedWhy } from './approvalGates.js'
 import type { Finding } from './findings.js'
 import { CATEGORIES, SEVERITIES, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
@@ -17,6 +21,7 @@ import { markerFor } from './marker.js'
 import type { Decision } from './publication-types.js'
 import type { StateNote } from './prState.js'
 import type {
+  ApprovalWriter,
   CommentWriter,
   DraftWriter,
   ReviewComment,
@@ -91,6 +96,7 @@ export type LivePull = Pick<
   | 'author'
   | 'requestedUsers'
   | 'requestedTeamIds'
+  | 'repositoryId'
 >
 
 export type PullReader = (repo: string, number: number) => Promise<LivePull | null>
@@ -137,7 +143,31 @@ export type CommentInput = Shared & {
   lookUpPosted: () => Promise<number | null>
 }
 
-export type PublishInput = DraftInput | CommentInput
+/**
+ * An approval: the last look for it, the record that is written before it is posted, and everything a
+ * Comment needs for when the look says no (the review then goes out as the Comment the policy would have chosen).
+ */
+export type ApproveInput = Shared & {
+  decision: Extract<Decision, { kind: 'approve' }>
+  writer: ApprovalWriter
+  /**
+   * Asked right after the pull request was read again and passed, right before the approval is written: every
+   * approval gate over facts read now. Null lets it go; a reason holds the approval back.
+   */
+  beforeApprove: (live: LivePull) => Promise<NotApprovedWhy | null>
+  /**
+   * Writes the approval record for this head before anything is posted: `logged` is the first time, `already`
+   * means an earlier attempt logged it (so a second approval is never made); a throw means it could not be
+   * written, and nothing is approved.
+   */
+  logApproval: () => Promise<'logged' | 'already'>
+  /** The Comment's own last look, asked only when the approval was held back. */
+  beforeSubmit: (live: LivePull) => Promise<NotPostedWhy | null>
+  /** The id of a review the owner already submitted for this head (an approval when `approved`), or null. */
+  lookUpPosted: (approved: boolean) => Promise<number | null>
+}
+
+export type PublishInput = DraftInput | CommentInput | ApproveInput
 
 export type PublishOutcome =
   | { kind: 'drafted'; reviewId: number; inline: number; inBody: number; sentence: string }
@@ -148,8 +178,18 @@ export type PublishOutcome =
       inline: number | null
       inBody: number | null
       sentence: string
+      /** Set when an approval was decided and held back, and why: the Comment went out in its place. */
+      notApproved?: NotApprovedWhy
     }
   | { kind: 'kept_as_draft'; reviewId: number; why: NotPostedWhy; sentence: string }
+  | {
+      kind: 'approved'
+      reviewId: number
+      inline: number | null
+      inBody: number | null
+      sentence: string
+    }
+  | { kind: 'approval_unconfirmed'; sentence: string }
   | { kind: 'silent'; sentence: string }
   | { kind: 'needs_you_no_write'; sentence: string }
   | { kind: 'approval_not_enabled'; sentence: string }
@@ -169,6 +209,8 @@ export type PublishOutcome =
       why?: NotPostedWhy
       /** A Comment was sent and its answer lost, and it was not found afterwards: it may be on the pull request. */
       maybePosted?: true
+      /** With `maybePosted`: what may be on the pull request is an approval, not a Comment. */
+      approving?: true
       sentence: string
     }
   | { kind: 'bad_input'; sentence: string }
@@ -194,6 +236,9 @@ export const SENTENCES = {
   needs_you_no_write:
     'nothing was written: this pull request needs the owner, and no draft is allowed',
   approval_not_enabled: 'nothing was written: approving is not switched on',
+  approved: 'an approval was posted for the owner',
+  approval_unconfirmed:
+    'nothing was written: an earlier attempt recorded an approval for this head and no review was found, so a second one is not made',
   own_pull_request: "nothing was written: the pull request is the owner's own",
   re_review_needed:
     'nothing was written: the pull request moved since it was reviewed, so it needs a new review',
@@ -214,7 +259,7 @@ const MAX_BODY_CHARS = 60_000
 const MAX_LISTED_FILES = 50
 const MAX_SHOWN_CHARS = 200
 
-type Fixed = 'drafted' | 'posted' | 'kept_as_draft' | 'write_failed'
+type Fixed = 'drafted' | 'posted' | 'approved' | 'kept_as_draft' | 'write_failed'
 
 function outcome<K extends Exclude<PublishOutcome['kind'], Fixed>>(
   kind: K,
@@ -312,7 +357,7 @@ type Sections = {
 }
 
 /** What a short Comment says is the reason it is not an approval, while approval is switched off. */
-export const NOT_SWITCHED_ON = 'approving is not switched on in PRowlet'
+export const NOT_SWITCHED_ON = NOT_APPROVED_SENTENCES.switch_off
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
@@ -367,8 +412,12 @@ function teamLine(team: { slug: string | null }): string {
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
-  if (input.decision.kind === 'comment' && input.decision.reason === 'no_blocking') {
-    const lines = [`No blocking findings. Not approved because: ${NOT_SWITCHED_ON}.`]
+  if (input.headline !== 'findings') {
+    const sentence = notApprovedSentence(input.notApproved, input.stateNotes)
+    const lines =
+      input.headline === 'approved'
+        ? ['Approved by PRowlet: no blocking findings.']
+        : [`No blocking findings. Not approved because: ${sentence}.`]
     const { nits } = input.findings
     if (nits.length > 0) lines.push(`${plural(nits.length, 'nit', 'nits')}; ${where}`)
     return lines
@@ -479,12 +528,22 @@ type ReadInput = Omit<Shared, 'readPull'> & {
   readPull: PullReader
   /** The writer's draft call, read once at the check and bound to its writer. */
   create: DraftWriter['createPendingReview']
-  /** The Comment pieces, read once and bound; null unless the decision is a comment. */
+  /** The Comment pieces, read once and bound; null unless the decision is a comment or an approval. */
   comment: {
     post: CommentWriter['createCommentReview']
     beforeSubmit: CommentInput['beforeSubmit']
-    lookUpPosted: CommentInput['lookUpPosted']
+    lookUpPosted: ApproveInput['lookUpPosted']
   } | null
+  /** The approval pieces, read once and bound; null unless the decision is an approval. */
+  approval: {
+    post: ApprovalWriter['createApprovalReview']
+    before: ApproveInput['beforeApprove']
+    log: ApproveInput['logApproval']
+  } | null
+  /** What the summary's first line says: an approval, a short "no blocking findings" Comment, or the findings. */
+  headline: 'approved' | 'short' | 'findings'
+  /** Why a short Comment is not an approval. */
+  notApproved: NotApprovedWhy
 }
 
 const DECISION_KINDS: readonly string[] = ['silent', 'needs-you', 'draft', 'comment', 'approve']
@@ -540,6 +599,8 @@ function readInput(given: PublishInput): ReadInput | null {
       team,
       beforeSubmit,
       lookUpPosted,
+      beforeApprove,
+      logApproval,
       ownerLogin,
       viewerLogin,
       readPull,
@@ -548,7 +609,7 @@ function readInput(given: PublishInput): ReadInput | null {
     if (!isRecord(decision) || !isRecord(job) || !isRecord(findings) || !isRecord(writer)) {
       return null
     }
-    const { kind, reason, summary, draftAllowed, noFindingsDue } = decision
+    const { kind, reason, summary, draftAllowed, noFindingsDue, notApproved } = decision
     if (typeof kind !== 'string' || !DECISION_KINDS.includes(kind) || !isText(reason)) return null
     if (kind === 'needs-you' && (!isText(summary) || typeof draftAllowed !== 'boolean')) return null
     if (kind === 'silent' && typeof noFindingsDue !== 'boolean') return null
@@ -559,13 +620,22 @@ function readInput(given: PublishInput): ReadInput | null {
     if (!isText(ownerLogin) || !USER_LOGIN.test(ownerLogin) || !isText(viewerLogin)) return null
     const create = writer.createPendingReview
     if (typeof readPull !== 'function' || typeof create !== 'function') return null
-    const post = kind === 'comment' ? writer.createCommentReview : null
-    if (
-      kind === 'comment' &&
-      (typeof post !== 'function' ||
-        typeof beforeSubmit !== 'function' ||
-        typeof lookUpPosted !== 'function')
-    ) {
+    const post = kind === 'comment' || kind === 'approve' ? writer.createCommentReview : null
+    const piecesGiven =
+      typeof post === 'function' &&
+      typeof beforeSubmit === 'function' &&
+      typeof lookUpPosted === 'function'
+    if (kind === 'comment' && !piecesGiven) return null
+    // An approval without everything it needs is not made: `publish` answers that approving is not switched on.
+    // The approval call is read only for an approval decision, like the Comment call is for a Comment.
+    const approve = kind === 'approve' ? writer.createApprovalReview : undefined
+    const approvable =
+      kind === 'approve' &&
+      piecesGiven &&
+      typeof approve === 'function' &&
+      typeof beforeApprove === 'function' &&
+      typeof logApproval === 'function'
+    if (notApproved !== undefined && !NOT_APPROVED_WHY.includes(notApproved as NotApprovedWhy)) {
       return null
     }
     const lenses = stringList(lensesRan)
@@ -628,13 +698,25 @@ function readInput(given: PublishInput): ReadInput | null {
       readPull: readPull as PullReader,
       create: (create as DraftWriter['createPendingReview']).bind(writer),
       comment:
-        post === null
+        post === null || !piecesGiven
           ? null
           : {
               post: (post as CommentWriter['createCommentReview']).bind(writer),
               beforeSubmit: beforeSubmit as CommentInput['beforeSubmit'],
-              lookUpPosted: lookUpPosted as CommentInput['lookUpPosted'],
+              lookUpPosted: lookUpPosted as ApproveInput['lookUpPosted'],
             },
+      approval: approvable
+        ? {
+            post: (approve as ApprovalWriter['createApprovalReview']).bind(writer),
+            before: beforeApprove as ApproveInput['beforeApprove'],
+            log: logApproval as ApproveInput['logApproval'],
+          }
+        : null,
+      headline:
+        kind === 'approve' || (kind === 'comment' && reason === 'no_blocking')
+          ? 'short'
+          : 'findings',
+      notApproved: (notApproved as NotApprovedWhy | undefined) ?? 'switch_off',
     }
   } catch {
     return null
@@ -669,6 +751,7 @@ function readLive(answer: unknown): LivePull | null {
       author: { login, isBot },
       requestedUsers: users,
       requestedTeamIds: teamIds as number[],
+      repositoryId: typeof answer.repositoryId === 'string' ? answer.repositoryId : null,
     }
   } catch {
     return null
@@ -688,7 +771,8 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     case 'silent':
       return outcome('silent')
     case 'approve':
-      return outcome('approval_not_enabled')
+      if (input.approval === null || input.comment === null) return outcome('approval_not_enabled')
+      break
     case 'needs-you':
       if (!input.decision.draftAllowed) return outcome('needs_you_no_write')
       break
@@ -724,20 +808,50 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     return outcome('own_pull_request')
   }
 
+  // An approval is written only when every approval gate holds right now and its record is written first;
+  // when one does not, the review goes out as the Comment the policy would have chosen.
+  let approvalWhy: NotApprovedWhy | null = null
+  if (input.approval !== null) {
+    try {
+      approvalWhy = await input.approval.before(live)
+    } catch {
+      approvalWhy = 'unreadable'
+    }
+    if (approvalWhy === null) {
+      try {
+        if ((await input.approval.log()) === 'already') return outcome('approval_unconfirmed')
+      } catch {
+        approvalWhy = 'not_logged'
+      }
+    }
+  }
+  const approving = input.approval !== null && approvalWhy === null
+
   // A Comment is posted only when the last look agrees; otherwise the same review is a draft.
   let keptWhy: NotPostedWhy | null = null
-  if (input.comment !== null) {
+  if (input.comment !== null && !approving) {
     try {
       keptWhy = await input.comment.beforeSubmit(live)
     } catch {
       keptWhy = 'unreadable'
     }
   }
-  const post = input.comment !== null && keptWhy === null ? input.comment : null
+  const post =
+    input.approval !== null && approving
+      ? { post: input.approval.post }
+      : input.comment !== null && keptWhy === null
+        ? { post: input.comment.post }
+        : null
   // A posted Comment never lists what the verifier dropped; a draft does, even one made from a Comment.
+  const shown: ReadInput = {
+    ...input,
+    headline: approving ? 'approved' : input.headline,
+    notApproved: approvalWhy ?? input.notApproved,
+  }
   const view: ReadInput =
-    post === null ? input : { ...input, findings: { ...input.findings, dropped: [] } }
+    post === null ? shown : { ...shown, findings: { ...shown.findings, dropped: [] } }
   const why = keptWhy === null ? {} : { why: keptWhy }
+  const heldBy = approvalWhy === null ? {} : { notApproved: approvalWhy }
 
   let attempt = plan(view, false)
   let result = await write(view, attempt, marker, post)
@@ -752,7 +866,11 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
       attempt.sections.dropped.length +
       attempt.sections.nits.length
     const done = { reviewId: result.reviewId, inline: attempt.comments.length, inBody }
-    if (post !== null) return { kind: 'posted', ...done, sentence: SENTENCES.posted }
+    if (post !== null) {
+      return approving
+        ? { kind: 'approved', ...done, sentence: SENTENCES.approved }
+        : { kind: 'posted', ...done, sentence: SENTENCES.posted, ...heldBy }
+    }
     if (keptWhy !== null) {
       return {
         kind: 'kept_as_draft',
@@ -767,18 +885,16 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   if (result.kind === 'pending_review_exists') {
     return { ...outcome('pending_review_exists'), ...why }
   }
-  // A failure that may have posted the Comment anyway: look for it before saying it was not written.
+  // A failure that may have posted the review anyway: look for it before saying it was not written.
   let maybePosted = false
-  if (post !== null && AMBIGUOUS.has(result.kind)) {
-    const found = await lookedUp(post.lookUpPosted)
+  if (post !== null && input.comment !== null && AMBIGUOUS.has(result.kind)) {
+    const look = input.comment.lookUpPosted
+    const found = await lookedUp(() => look(approving))
     if (found !== null) {
-      return {
-        kind: 'posted',
-        reviewId: found,
-        inline: null,
-        inBody: null,
-        sentence: SENTENCES.posted,
-      }
+      const posted = { reviewId: found, inline: null, inBody: null }
+      return approving
+        ? { kind: 'approved', ...posted, sentence: SENTENCES.approved }
+        : { kind: 'posted', ...posted, sentence: SENTENCES.posted, ...heldBy }
     }
     maybePosted = true
   }
@@ -788,6 +904,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     ...(result.retryAfterMs === undefined ? {} : { retryAfterMs: result.retryAfterMs }),
     ...why,
     ...(maybePosted ? { maybePosted: true as const } : {}),
+    ...(maybePosted && approving ? { approving: true as const } : {}),
     sentence: SENTENCES.write_failed,
   }
 }
@@ -808,12 +925,12 @@ async function write(
   input: ReadInput,
   attempt: { comments: ReviewComment[]; sections: Sections },
   marker: string,
-  post: ReadInput['comment'],
+  poster: { post: CommentWriter['createCommentReview'] } | null,
 ): Promise<Written> {
-  const body = bodyFor(input, attempt.sections, marker, post !== null)
+  const body = bodyFor(input, attempt.sections, marker, poster !== null)
   if (body === null) return { ok: false, kind: 'too_long' }
   try {
-    const create = post === null ? input.create : post.post
+    const create = poster === null ? input.create : poster.post
     const res = await create({
       repo: input.job.repo,
       number: input.job.number,
@@ -827,6 +944,50 @@ async function write(
       kind: res.kind,
       ...(res.retryAfterMs === undefined ? {} : { retryAfterMs: res.retryAfterMs }),
     }
+  } catch {
+    return { ok: false, kind: 'internal' }
+  }
+}
+
+/** What `postHeldApproval` needs: the commit that was reviewed and the pull request it is on. */
+export type HeldApproval = {
+  repo: string
+  number: number
+  /** The commit the review read: 40 lower-case hex digits. */
+  head: string
+  ownerLogin: string
+  writer: Pick<ApprovalWriter, 'createApprovalReview'>
+}
+
+export type HeldApprovalResult =
+  { ok: true; reviewId: number } | { ok: false; kind: WriteFailureKind | 'bad_input' }
+
+/**
+ * The approval of a review whose approval was held back by the pull request's state alone and is now allowed
+ * (the head-move pass decides that, over facts read fresh). One approval, no inline comments, pinned to the
+ * reviewed commit and carrying the head's marker so a later push can prove it is PRowlet's own.
+ */
+export async function postHeldApproval(input: HeldApproval): Promise<HeldApprovalResult> {
+  const marker = markerFor(input.head)
+  if (marker === null || !USER_LOGIN.test(input.ownerLogin)) return { ok: false, kind: 'bad_input' }
+  const body = [
+    'Approved by PRowlet: no blocking findings.',
+    '',
+    'What held the approval back (the checks, a merge conflict or a branch that was behind) no longer does.',
+    '',
+    `Posted by PRowlet for @${input.ownerLogin} · reviewed at ${input.head}`,
+    '',
+    marker,
+  ].join('\n')
+  try {
+    const res = await input.writer.createApprovalReview({
+      repo: input.repo,
+      number: input.number,
+      commitId: input.head,
+      body,
+      comments: [],
+    })
+    return res.ok ? { ok: true, reviewId: res.reviewId } : { ok: false, kind: res.kind }
   } catch {
     return { ok: false, kind: 'internal' }
   }
