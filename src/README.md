@@ -284,7 +284,7 @@ claim drops it again with the gate's reason. The name is matched without regard 
 
 `approvals off` and `approvals on` set the owner's approval switch in the state database (`approvalsOff`, false until turned off). Off makes every would-be approval a Comment at once, including one that is about to be posted (the last look reads the switch
 again); it stops NEW approvals only and leaves an approval already given alone, as a pause and the switch in code do: a standing approval is taken back only by a moved head, a stop signal on the pull request (the `no-ai-approve` or a skip label, a skipped author, `approve` removed) or a close. They say what they did (`approvals are off: every would-be approval is a Comment from now on`, `approvals are on: the other gates decide whether PRowlet approves`, `approvals are already on`) and write one history row (kind `approvals`).
-`approvals status` prints the switch, the switch in code (`off: this PRowlet does not approve whatever is set here`, while it is false), a line saying standing approvals are not taken back by a switch, a pause or that setting, and one line for each repository whose entry has `approve = true`: whether it posts (approving needs `publish = "post"`) and whether
+`approvals status` prints the switch, the switch in code (`on` now; `off: this PRowlet does not approve whatever is set here` if it were false), a line saying standing approvals are not taken back by a switch, a pause or that setting, and one line for each repository whose entry has `approve = true`: whether it posts (approving needs `publish = "post"`) and whether
 `accept_stale_approval = true` accepts the base branch's stale-approval rule (`prowlet doctor` reads the rule itself; status reads nothing from GitHub). Any other argument, none, or more than one is a usage error: `prowlet: usage: prowlet approvals off|on|status`, exit 2.
 Exit 0 otherwise. The switch is one of three keys; the others are the switch in code and the repository's `approve = true`.
 
@@ -395,7 +395,7 @@ After the review, the publish step decides what it is worth and writes it, as a 
 `left a private draft (<reason>) as review <id>`, `left a private draft and it needs you (<reason>) as review <id>`, `posted a Comment review as review <id>`, `the Comment was not posted (<why>); left a private draft as review <id>`, `needs you, no draft (<reason>)`,
 `found its own pending review on the pull request and recorded it as review <id>`, or a fixed sentence such as
 `nothing was written: the pull request is closed or merged`. A reason is a fixed code of the publication policy, never text from
-the pull request or the model. PRowlet writes one review per head: a private pending draft only the owner sees (with a footer saying PRowlet drafted it) or, where the owner turned posting on for the repository, that review submitted as a Comment (footer: posted by PRowlet for the owner). It never requests changes or deletes one. It approves only behind every gate of the approval path, which stays switched off in the program (`APPROVAL_ENABLED`), and it dismisses only its own approval (when the head moved, the owner told it to stop, or the pull request closed without merging).
+the pull request or the model. PRowlet writes one review per head: a private pending draft only the owner sees (with a footer saying PRowlet drafted it) or, where the owner turned posting on for the repository, that review submitted as a Comment (footer: posted by PRowlet for the owner). It never requests changes or deletes one. It approves only behind every gate of the approval path, which is switched on in the program (`APPROVAL_ENABLED`) and opt-in for each repository, and it dismisses only its own approval (when the head moved, the owner told it to stop, or the pull request closed without merging).
 
 `--dry` makes the review and records it, and posts nothing: the job ends `done` with its findings count, the summary
 line and the history row end `(dry run: nothing posted)` followed by what the review would have done (`would leave a private
@@ -545,7 +545,7 @@ webhook (up to about 22 s) never delays a pass or a review. What is sent, and wh
 | reviews keep failing | the circuit breaker first trips in an episode | `needs_you`, once per episode |
 | the usage limit keeps coming back | the limit came back five times in a row (the sixth limit), with no review that worked between (PRowlet pauses itself) | `needs_you`, once per pause |
 | Claude is switched off by an administrator | the first run of an episode whose output says so | `needs_you`, once per episode |
-| an approval | the publish step or the head-move pass posted PRowlet's approval (never while approval is switched off in the program) | `approved` |
+| an approval | the publish step or the head-move pass posted PRowlet's approval (only on a repository that opted in, behind every gate) | `approved` |
 | four hours untouched | a sent `draft_ready` or `needs_you` nobody touched (see NOTIFIER.md) | `reminder`, once per item |
 
 The pull request rows (`no_findings`, `draft_ready`, the publish step's `needs_you`, `failed`, and the too-big, unreadable-tree, sanitize-failed and `REVIEW.md` `needs_you`) are written in the state database in the same transaction as the outcome that caused them, so a stop or a crash loses none; the two condition rows (`needs_you` for the breaker and the usage limit) are written right after the state change in their own transaction, so a crash at that instant, or a failed write, loses that one notification (NOTIFIER.md). The
@@ -629,7 +629,7 @@ Other behaviour of the shared review step, for both commands:
   facts PRowlet reads do not carry the id): a different repository created later under the old name is told apart only by
   the head commit not matching.
 
-Built but switched off: approving (see "Publishing a review" and "The approval gates" in [core/README.md](core/README.md)). `APPROVAL_ENABLED` is false in the program until the owner has proved it on a throwaway repository.
+Switched on in code, opt-in for each repository: approving (see "Publishing a review" and "The approval gates" in [core/README.md](core/README.md)). `APPROVAL_ENABLED` is true in the program, a repository approves only with its exact `approve = true` and `publish = "post"` entry, and the owner's `prowlet approvals off` stops every new approval at once.
 
 ### init `[--yes] [--webhook <url>|-] [--no-service] [--repos <list>]`
 
@@ -1447,7 +1447,7 @@ does not decide a verdict from coverage; it reports it, and the code that gates 
 loop calls it for every review (through `ports/reviewRunner.ts`, which adds the changed-file list from git and the pull
 request's description and commit messages from GitHub); the single-pass engine that stood in before it is gone.
 `PanelResult` (`core/panelResult.ts`) is what `core/panelVerdict.ts` turns into the publication policy's verdict, field
-by field ("Publishing a review" in `core/README.md`); the approve call stays switched off.
+by field ("Publishing a review" in `core/README.md`); the approve call is behind every gate.
 
 ```text
  PanelRequest: title, body, commit messages, diff, git's changed-file list, diffTruncated

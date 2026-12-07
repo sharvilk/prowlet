@@ -18,8 +18,9 @@ const measure = (spec: Parameters<typeof panelRun>[0], preTrust: PreTrustResult 
   mod.wouldApproveOf(CORE, { panel: panelRun(spec).panel, preTrust })
 
 describe('the would-approve measure', () => {
-  it('the policy switch is off, so the measure applies', () => {
-    assert.equal(APPROVAL_ENABLED, false)
+  it('the switch in code is on, and the measure still applies: its input holds no publish setting or approval facts', () => {
+    assert.equal(APPROVAL_ENABLED, true)
+    assert.equal(measure({}).decision?.kind, 'silent')
   })
 
   it('a clean PASS would have been approved', () => {
@@ -109,14 +110,14 @@ describe('the would-approve measure', () => {
     }
   })
 
-  it('refuses to answer if the policy ever approves (the switch is on)', () => {
+  it('refuses to answer if the policy ever approves its input', () => {
     const on = {
       ...CORE,
       decidePublication: () => ({ kind: 'approve', reason: 'clean_pass_opted_in' }) as const,
     }
     assert.throws(
       () => mod.wouldApproveOf(on, { panel: panelRun({}).panel, preTrust: clear }),
-      /APPROVAL_ENABLED/,
+      /the approval gates changed/,
     )
   })
 

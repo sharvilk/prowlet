@@ -187,7 +187,7 @@ describe('the panel verdict', () => {
     }
   })
 
-  it('never approves and never leaves a clean pass written, even for an opted-in PASS', async () => {
+  it('a repository that is not opted in never approves and never leaves a clean pass written', async () => {
     const t = build({})
     const step = await t.step()
     assert.equal(t.w.calls.length, 0)

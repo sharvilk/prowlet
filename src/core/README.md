@@ -1101,20 +1101,24 @@ No text from the model or from the pull request is ever in a decision.
 
 ### The approval switch
 
-`APPROVAL_ENABLED` is an exported constant, `false`, in `approvalSwitch.ts`, and `codeSwitch(override?)` is the one way to read it.
-While it is false, the policy cannot return `approve` for any input; a clean opted-in PASS on a repository that posts gets the
-short Comment, whose reason is `approving is not switched on in PRowlet`. A test pins the constant to false and runs thousands of random
-inputs through the real entry point to show none approves. The approve row itself is tested through `decideWithSwitch(input, true)`,
-which takes the switch as an argument so the row is not dead code; `decidePublication(input)` is that with `codeSwitch()`, and the publish step calls
+`APPROVAL_ENABLED` is an exported constant, `true`, in `approvalSwitch.ts`, and `codeSwitch(override?)` is the one way to read it.
+On is not approving everywhere: the policy returns `approve` only when every other gate holds too, so a repository that has not
+opted in (or does not post) still gets a draft or the short Comment, whose reason names the gate that stood in the way. If the
+switch were false, the policy could not return `approve` for any input, and a clean opted-in PASS on a repository that posts would get
+the short Comment whose reason is `approving is not switched on in PRowlet`. A test pins the constant to true, and runs thousands of
+random inputs through the real entry point to show `approve` comes back exactly when every precondition holds; the same inputs with the
+switch passed off never approve. The approve row itself is also tested through `decideWithSwitch(input, true)`, which takes the
+switch as an argument; `decidePublication(input)` is that with `codeSwitch()`, and the publish step calls
 `decideWithSwitch(input, codeSwitch(override))` once, with no second branch. A test can override the switch for a whole run through
-`Ports.approvalSwitchOverride` (the commands hand it to the publish step and the head-move pass); `src/index.ts` and `src/ports/` never set it. A lint test
-(`tests/lint/policy-switch-override.test.ts`) pins which files may name `APPROVAL_ENABLED` (only `approvalSwitch.ts`), read `codeSwitch(`, name `decideWithSwitch` and name the override. The constant changes only in a later change the owner approves, after
-the approval has been written and withdrawn on a throwaway repository (`scripts/approval-probe.mjs`).
+`Ports.approvalSwitchOverride` (the commands hand it to the publish step and the head-move pass), which is how the tests show that
+nothing approves with the switch off; `src/index.ts` and `src/ports/` never set it. A lint test
+(`tests/lint/policy-switch-override.test.ts`) pins which files may name `APPROVAL_ENABLED` (only `approvalSwitch.ts`), read `codeSwitch(`, name `decideWithSwitch` and name the override. The constant was turned on after
+the approval had been written and withdrawn on a throwaway repository (`scripts/approval-probe.mjs`).
 
-Flipping the switch is one known edit, because these assert it is off and are the only places that must change with it: `tests/core/approvalSwitch.test.ts`
-(pins the constant and `codeSwitch()` to false), `tests/core/publication-policy.test.ts` (the property test that no input approves while it is off),
-`tests/core/start-command.test.ts` (the run loop with the switch left alone approves nothing), `tests/probes/wouldApprove.test.ts` and the script it covers,
-`scripts/probes/replay/would-approve.mjs` (which stops with "APPROVAL_ENABLED is on, so this measure no longer applies"). Each pins the off state on purpose and must be
+Turning it off again is one known edit, because these assert it is on and are the only places that must change with it: `tests/core/approvalSwitch.test.ts`
+(pins the constant and `codeSwitch()` to true), `tests/core/publication-policy.test.ts` (the property test that `approve` comes back exactly when every precondition holds),
+`tests/core/start-command.test.ts` (the run loop with the switch left alone approves the best possible input), `tests/probes/wouldApprove.test.ts` and the script it covers,
+`scripts/probes/replay/would-approve.mjs` (whose input carries no publish setting or approval facts, so it never approves, and which stops with "the approval gates changed" if the policy ever does). Each pins the on state on purpose and must be
 changed in the same pull request as the constant, or it fails.
 
 Three keys, all of which must be on: the constant in code, the repository's `approve = true` in `config.toml` (with its
@@ -1206,8 +1210,8 @@ manifest, workflow or task runner calls runs, such as a `package.json` script, a
 a gemspec, a cargo alias or a Dagger module; and CDK or other infrastructure written as ordinary code is ordinary),
 so the allow-list narrows what can be approved but does not make CI safe. The name lists are finite, and the owner
 accepted that: a build or test hook with an ordinary-looking name the lists do not know counts as ordinary and can
-be approved. Approval is switched off for now (`APPROVAL_ENABLED` is false), so no pull request is approved
-whatever the lists say.
+be approved. Approval is switched on in code, but only on a repository that opted in, so no pull request is approved
+where that has not been asked for, whatever the lists say.
 
 **Hashes-only lockfile.** `isHashesOnly(path, changedLines)` is true only when every changed line replaces an
 integrity, checksum or hash value and nothing else. Formats read: `pnpm-lock.yaml` (`integrity:` and
@@ -1236,9 +1240,10 @@ nothing is posted for a dry job: `publish` has no dry flag, and the step never c
  request; repository id matches the opt-in (approve = true); no label; only src/ files; scan clean.
 
    rows 1..22a: none match
-   row 25: needs the switch in code, which is off  ─► not taken
+   row 25: the switch in code is on; if the repository has not opted in (or does not post), a gate does not hold  ─► not taken
    row 26: no nits  ─► not taken
-   row 27: ─► silent, "no findings" notice due (or, where the repository posts, the short Comment)
+   row 27: ─► silent, "no findings" notice due (or, where the repository posts, the short Comment);
+           where every gate holds, row 25 approves instead
 
  The same input with a change to .github/workflows/ci.yml stops at row 22: needs-you, `sensitive_files`, a draft allowed.
  The same input with a change to config/app.yml stops at row 22a: needs-you, `files_not_ordinary`, no draft (no findings).
@@ -1457,8 +1462,7 @@ dropped, under `Refuted by the verifier, shown so none is lost`, each headed `Re
 never lists them. The body starts with the summary line, which counts the
 findings by severity, highest first, then questions, refuted findings (a draft only) and nits: `PRowlet found 2 minor findings and 1 question; comments
 on the changed lines: 1, and the rest are listed below.` (a short Comment, the policy's `no_blocking`, starts
-`No blocking findings. Not approved because: approving is not switched on in PRowlet.`, the one reason while approval is
-switched off). Then, when they apply, one line saying the review
+`No blocking findings. Not approved because: <the first gate that did not hold>.`, for example `approving is not turned on for this repository`). Then, when they apply, one line saying the review
 was given because a team was asked (``Reviewed because the `<slug>` team was asked for review.``, or `a team you are on`
 when the slug cannot be read) and the pull request's state notes as a list (`prState.ts` builds each note once, with its sentence and whether it blocks
 an approval; a posted Comment lists only the notes that block, a draft lists them all). The body ends with the footer, `Posted by
@@ -1473,9 +1477,9 @@ review is too long.`; nothing is cut without saying so. When even every title an
 outcome is `review_too_long` and nothing is written.
 
 What it never writes: no request for changes, no `dismissReview`, no `deletePendingReview`. It writes an approval only for
-an `approve` decision, which the policy returns only when every gate holds (and never while the switch in code is off): one
+an `approve` decision, which the policy returns only when every gate holds (the switch in code among them): one
 `createApprovalReview`, after the approval record. The fake writer in the tests records every call, and a property test
-over random decisions, findings and checks asserts that with the switch off the only submission that ever reaches it is
+over random decisions, findings and checks asserts that with the switch overridden off the only submission that ever reaches it is
 `COMMENT`; `tests/lint/writer-calls.test.ts` keeps every file outside the writer, its type file and the few named in its
 table from naming the review calls.
 
@@ -1707,7 +1711,7 @@ Comment was turned into (the last look said no) and whose answer was lost keeps 
 Known limits:
 
 - A crash after the GitHub write costs one extra paid review: the panel's result is not stored, so the review runs again before the draft is found and recorded.
-- Approval cannot happen in production yet. `APPROVAL_ENABLED` is false and nothing flips it, so every path above is built and tested with the switch overridden and none runs for real; the owner flips it after the live test (`scripts/approval-probe.mjs`). Nothing in `src/` outside the review writer's own file and the file that declares its type names `submitReview` or `deletePendingReview`; `createApprovalReview` is named only by the publisher, `approvalHolds.ts` (through `postHeldApproval`) and the port that hands it out, `dismissReview` only by `withdraw.ts` and that port, and the only submit the writer offers is pinned to `COMMENT` (`tests/lint/writer-calls.test.ts`). `APPROVE` is written in the writer alone and `REQUEST_CHANGES` nowhere (`tests/lint/review-event-words.test.ts`).
+- Approval is switched on in code and happens only where a repository opted in: `APPROVAL_ENABLED` is true, the paths above run for real behind every gate, and the owner's `prowlet approvals off` stops every new approval at once. The live test of the path is `scripts/approval-probe.mjs`. Nothing in `src/` outside the review writer's own file and the file that declares its type names `submitReview` or `deletePendingReview`; `createApprovalReview` is named only by the publisher, `approvalHolds.ts` (through `postHeldApproval`) and the port that hands it out, `dismissReview` only by `withdraw.ts` and that port, and the only submit the writer offers is pinned to `COMMENT` (`tests/lint/writer-calls.test.ts`). `APPROVE` is written in the writer alone and `REQUEST_CHANGES` nowhere (`tests/lint/review-event-words.test.ts`).
 - One approval attempt per head: the record is never removed, so after a failure that surely made no review (a refusal, a rate limit) the head is not retried; the owner is told and approves it himself if he wants.
 - The last look is a check, not a lock: the pull request can still move between it and GitHub receiving the Comment. The request names the reviewed commit (`commit_id`), so a Comment that lands just after a push is still a review of the head that was read, and GitHub shows it as made on an older commit.
 - A posted review records a `posted` outcome (job column `outcome`, store version 12). Like a draft's, it makes a later push wait for a re-request, and as the newest record of the pull request it stops an older needs-you record from queueing a re-review and posting again on every later push. Posting removes the owner from the requested reviewers, so a new review of the pull request needs a new request.

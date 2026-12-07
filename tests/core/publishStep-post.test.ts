@@ -147,14 +147,14 @@ describe('a repository that posts', () => {
     assert.deepEqual(step.notification?.counts, { major: 1 })
   })
 
-  it('nothing above a nit: a short Comment, approval not switched on, nits inline', async () => {
+  it('nothing above a nit: a short Comment, approval not turned on for the repository, nits inline', async () => {
     const t = build({ ...POST, outcome: outcomeOf({ kept: [nit()] }) })
     const step = await t.step()
     assert.equal(step.notification?.kind, 'posted')
     const sent = t.w.commented()[0]
     assert.ok(
       sent?.body.startsWith(
-        'No blocking findings. Not approved because: approving is not switched on in PRowlet.\n',
+        'No blocking findings. Not approved because: approving is not turned on for this repository.\n',
       ),
     )
     assert.equal(sent?.comments.length, 1)
@@ -167,7 +167,7 @@ describe('a repository that posts', () => {
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(
       body.startsWith(
-        'No blocking findings. Not approved because: approving is not switched on in PRowlet.\n',
+        'No blocking findings. Not approved because: approving is not turned on for this repository.\n',
       ),
       body,
     )
@@ -345,7 +345,7 @@ describe('the pull request state in the body', () => {
     const posted = build({ ...POST, prState })
     await posted.step()
     const body = posted.w.commented()[0]?.body ?? ''
-    assert.ok(body.includes('approving is not switched on in PRowlet'), body)
+    assert.ok(body.includes('approving is not turned on for this repository'), body)
     assert.ok(!body.includes('The branch is behind its base.'), body)
     assert.ok(!body.includes('does not dismiss approvals'), body)
     const drafted = build({ publish: 'draft', prState, outcome: outcomeOf({ kept: [blocker()] }) })
