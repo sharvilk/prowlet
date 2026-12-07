@@ -143,6 +143,9 @@ export type CommentInput = Shared & {
   lookUpPosted: () => Promise<number | null>
 }
 
+/** Why the last look held an approval back, with the state notes it read when the pull request's state is the reason. */
+export type ApprovalHold = { why: NotApprovedWhy; notes?: readonly StateNote[] }
+
 /**
  * An approval: the last look for it, the record that is written before it is posted, and everything a
  * Comment needs for when the look says no (the review then goes out as the Comment the policy would have chosen).
@@ -154,7 +157,7 @@ export type ApproveInput = Shared & {
    * Asked right after the pull request was read again and passed, right before the approval is written: every
    * approval gate over facts read now. Null lets it go; a reason holds the approval back.
    */
-  beforeApprove: (live: LivePull) => Promise<NotApprovedWhy | null>
+  beforeApprove: (live: LivePull) => Promise<ApprovalHold | null>
   /**
    * Writes the approval record for this head before anything is posted: `logged` is the first time, `already`
    * means an earlier attempt logged it (so a second approval is never made); a throw means it could not be
@@ -556,10 +559,11 @@ function readNotes(value: unknown): StateNote[] | null {
   const notes: StateNote[] = []
   for (const entry of value as unknown[]) {
     if (!isRecord(entry)) return null
-    const { text, blocks } = entry
+    const { text, blocks, because } = entry
     if (!isText(text) || typeof blocks !== 'boolean') return null
     if (text.length > MAX_NOTE_CHARS) return null
-    notes.push({ text, blocks })
+    if (because !== undefined && (!isText(because) || because.length > MAX_NOTE_CHARS)) return null
+    notes.push({ text, blocks, ...(because === undefined ? {} : { because }) })
   }
   return notes
 }
@@ -811,9 +815,12 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   // An approval is written only when every approval gate holds right now and its record is written first;
   // when one does not, the review goes out as the Comment the policy would have chosen.
   let approvalWhy: NotApprovedWhy | null = null
+  let notesNow: readonly StateNote[] | undefined
   if (input.approval !== null) {
     try {
-      approvalWhy = await input.approval.before(live)
+      const hold = await input.approval.before(live)
+      approvalWhy = hold === null ? null : hold.why
+      notesNow = hold?.notes
     } catch {
       approvalWhy = 'unreadable'
     }
@@ -847,6 +854,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     ...input,
     headline: approving ? 'approved' : input.headline,
     notApproved: approvalWhy ?? input.notApproved,
+    stateNotes: notesNow ?? input.stateNotes,
   }
   const view: ReadInput =
     post === null ? shown : { ...shown, findings: { ...shown.findings, dropped: [] } }

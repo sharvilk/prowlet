@@ -1,0 +1,506 @@
+// The publish step where a repository approves, through the real entry point with a scripted GitHub and a
+// recording writer. The switch in code is overridden to on, as only a test can; without the override nothing
+// here approves. Each gate is shown both ways, at the decision and again between the decision and the write.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
+import { markerFor } from '../../src/core/marker.js'
+import { NOT_POSTED_SUMMARIES } from '../../src/core/publisher.js'
+import type { PublishStepResult } from '../../src/core/publishStep.js'
+import { clearState } from '../approvalFixtures.js'
+import { HEAD, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
+import type { Setup } from '../publishStepRig.js'
+import { OWNER, TEAM_CORE } from '../fixtures/github.js'
+
+/** A repository that approves, with the switch in code overridden on. */
+const APPROVE: Setup = { publish: 'post', approve: true, approvalSwitch: true }
+
+type Rig = ReturnType<typeof build>
+
+/** Nothing was approved: the review went out as a Comment, and the Comment says why. */
+async function assertCommentInstead(t: Rig, because: string): Promise<PublishStepResult> {
+  const step = await t.step()
+  assert.deepEqual(t.w.approved(), [], 'no approval')
+  assert.equal(t.w.commented().length, 1, 'a Comment was posted instead')
+  const body = t.w.commented()[0]?.body ?? ''
+  assert.ok(body.includes(`Not approved because: ${because}.`), body)
+  assert.equal(step.notification?.kind, 'posted')
+  assert.equal(step.outcome?.kind, 'posted')
+  return step
+}
+
+describe('an approval', () => {
+  it('is one request with the head’s marker, announced as approved, recorded as the outcome, after its record', async () => {
+    const t = build({ ...APPROVE, outcome: outcomeOf({ kept: [nit()] }) })
+    t.w.approveWith(() => {
+      t.logs.push('posted')
+      return { ok: true, reviewId: 4242 }
+    })
+    const step = await t.step()
+    assert.deepEqual(t.logs, ['logged', 'posted'], 'the record is written before the post')
+    assert.equal(t.w.approved().length, 1)
+    assert.deepEqual([t.w.created(), t.w.commented(), t.w.submitted()], [[], [], []])
+    const sent = t.w.approved()[0]
+    assert.equal(sent?.commitId, HEAD)
+    assert.equal(sent?.repo, 'acme/api')
+    assert.equal(sent?.number, 1)
+    assert.ok(sent?.body.startsWith('Approved by PRowlet: no blocking findings.'), sent?.body)
+    assert.ok(sent?.body.trimEnd().endsWith(markerFor(HEAD) ?? '?'), 'the marker is last')
+    assert.ok(sent?.body.includes('1 nit;'), sent?.body)
+    assert.equal(step.notification?.kind, 'approved')
+    assert.equal(step.notification?.reviewId, '4242')
+    assert.deepEqual(step.notification?.counts, { nit: 1 })
+    assert.deepEqual(step.outcome, {
+      kind: 'approved',
+      reviewId: 4242,
+      postedHead: HEAD,
+      repositoryId: '5001',
+    })
+    assert.equal(step.note, 'posted an approval as review 4242')
+  })
+
+  it('is made for a clean pass with no findings at all', async () => {
+    const t = build(APPROVE)
+    const step = await t.step()
+    assert.equal(t.w.approved().length, 1)
+    assert.equal(step.outcome?.kind, 'approved')
+  })
+
+  it('is made for a request that came only through a team, with the team line in the body', async () => {
+    const t = build({
+      ...APPROVE,
+      via: 'team',
+      pull: { head: HEAD, users: [], teams: [TEAM_CORE] },
+    })
+    await t.step()
+    assert.equal(t.w.approved().length, 1)
+    assert.match(
+      t.w.approved()[0]?.body ?? '',
+      /Reviewed because the .* team was asked for review\./,
+    )
+  })
+
+  it('is never made while the switch in code is off, for the best possible input', async () => {
+    const t = build({ publish: 'post', approve: true })
+    const step = await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(t.logs.length, 0, 'no record was written either')
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes(`Not approved because: ${NOT_APPROVED_SENTENCES.switch_off}.`), body)
+    assert.equal(step.outcome?.kind, 'posted')
+  })
+
+  it('is never made with the code switch explicitly off', async () => {
+    const t = build({ ...APPROVE, approvalSwitch: false })
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(t.w.commented().length, 1)
+  })
+
+  it('a dry run records that it would approve and writes nothing', async () => {
+    const t = build({ ...APPROVE, dry: true })
+    const step = await t.step()
+    assert.equal(t.built.writers, 0)
+    assert.equal(t.logs.length, 0)
+    assert.equal(step.notification?.kind, 'approved')
+    assert.equal(step.notification?.dry, true)
+    assert.equal(step.outcome, undefined)
+    assert.match(step.note, /^would approve/)
+  })
+})
+
+describe('the decision: each gate on its own, the Comment says which', () => {
+  const rows: [string, Setup, string][] = [
+    [
+      'the owner turned approvals off',
+      { ownerSwitch: false },
+      NOT_APPROVED_SENTENCES.owner_switch_off,
+    ],
+    ['the repository does not opt in', { approve: false }, NOT_APPROVED_SENTENCES.switch_off],
+    [
+      'the no-approve label',
+      { pull: { head: HEAD, labels: ['No-AI-Approve'] } },
+      NOT_APPROVED_SENTENCES.label,
+    ],
+    [
+      'a merge conflict',
+      { prState: clearState(HEAD, { conflicts: 'conflicting' }) },
+      'the pull request has a merge conflict',
+    ],
+    [
+      'failing checks',
+      { prState: clearState(HEAD, { checks: 'failing' }) },
+      'the checks have not passed',
+    ],
+    [
+      'pending checks',
+      { prState: clearState(HEAD, { checks: 'pending' }) },
+      'the checks are still running',
+    ],
+    [
+      'unreadable checks',
+      { prState: clearState(HEAD, { checks: 'unreadable' }) },
+      'the checks could not be read',
+    ],
+    [
+      'behind a base that needs an up-to-date branch',
+      { prState: clearState(HEAD, { behind: true, requiresUpToDate: 'yes' }) },
+      'the branch is behind its base, which needs it up to date',
+    ],
+    [
+      'behind with the requirement unknown',
+      { prState: clearState(HEAD, { behind: 'unknown', requiresUpToDate: 'unknown' }) },
+      'whether the branch is behind its base could not be read',
+    ],
+    [
+      'a merge gate',
+      { prState: clearState(HEAD, { checks: 'unknown', mergeGates: true }) },
+      'the base branch has merge rules PRowlet cannot check',
+    ],
+    ['an unreadable state', { prState: 'throws' }, NOT_APPROVED_SENTENCES.unreadable],
+    [
+      'a base that keeps approvals after a push, not accepted',
+      { prState: clearState(HEAD, { staleApprovalRule: 'off' }) },
+      NOT_APPROVED_SENTENCES.stale_rule,
+    ],
+    [
+      'a stale-approval rule that cannot be read, not accepted',
+      { prState: clearState(HEAD, { staleApprovalRule: 'unreadable' }) },
+      NOT_APPROVED_SENTENCES.stale_rule,
+    ],
+  ]
+  for (const [name, change, because] of rows) {
+    it(`${name}: no approval`, async () => {
+      const t = build({ ...APPROVE, ...change })
+      const step = await t.step()
+      assert.deepEqual(t.w.approved(), [])
+      assert.equal(t.logs.length, 0)
+      const posted = t.w.commented()[0]?.body ?? ''
+      if (name === 'the repository does not opt in') {
+        // an unpinned or opted-out repository is never given a reason beyond what it always said
+        assert.ok(posted.includes('Not approved because:'), posted)
+      } else {
+        assert.ok(posted.includes(`Not approved because: ${because}.`), posted)
+      }
+      assert.equal(
+        step.notification?.kind === 'posted' || step.notification?.kind === 'needs_you',
+        true,
+      )
+    })
+  }
+
+  it('a repository with no pinned id is never approved: it goes to the owner', async () => {
+    const t = build({ ...APPROVE, pin: null })
+    const step = await t.step()
+    assert.deepEqual([t.w.approved(), t.w.commented()], [[], []])
+    assert.equal(t.logs.length, 0)
+    assert.equal(step.notification?.kind, 'needs_you')
+  })
+
+  it('an accepted stale-approval rule lets an approval through, and only that', async () => {
+    const off = clearState(HEAD, { staleApprovalRule: 'off' })
+    const t = build({ ...APPROVE, prState: off, acceptStale: true })
+    await t.step()
+    assert.equal(t.w.approved().length, 1)
+    const failing = build({
+      ...APPROVE,
+      prState: clearState(HEAD, { staleApprovalRule: 'off', checks: 'failing' }),
+      acceptStale: true,
+    })
+    await failing.step()
+    assert.deepEqual(failing.w.approved(), [])
+  })
+
+  it('behind is a note only on a base that does not need an up-to-date branch', async () => {
+    const t = build({
+      ...APPROVE,
+      prState: clearState(HEAD, { behind: true, requiresUpToDate: 'no' }),
+    })
+    await t.step()
+    assert.equal(t.w.approved().length, 1)
+  })
+
+  it('checks that none is required are fine', async () => {
+    const t = build({ ...APPROVE, prState: clearState(HEAD, { checks: 'none_required' }) })
+    await t.step()
+    assert.equal(t.w.approved().length, 1)
+  })
+
+  it('a pause at the decision drafts: it never posts, so it never approves', async () => {
+    const t = build({ ...APPROVE, paused: true })
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.deepEqual(t.w.commented(), [])
+  })
+
+  it('a repository that drafts never approves, whatever else is set', async () => {
+    const t = build({ ...APPROVE, publish: 'draft' })
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.deepEqual(t.w.commented(), [])
+  })
+
+  it('a blocking finding or a question is a Comment with the findings, never an approval', async () => {
+    for (const outcome of [
+      outcomeOf({ kept: [blocker()] }),
+      outcomeOf({ disputed: [major('q')] }),
+    ]) {
+      const t = build({ ...APPROVE, outcome })
+      await t.step()
+      assert.deepEqual(t.w.approved(), [])
+      assert.equal(t.w.commented().length, 1)
+    }
+  })
+
+  it('a finding the verifier dropped is not approved over, and the Comment says so', async () => {
+    const t = build({ ...APPROVE, outcome: outcomeOf({ dropped: [major('d')] }) })
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes(`Not approved because: ${NOT_APPROVED_SENTENCES.dropped}.`), body)
+  })
+
+  it('a pull request that needs the owner is not approved: a workflow file', async () => {
+    const t = build({
+      ...APPROVE,
+      outcome: { ...outcomeOf(), diff: (await import('../publishStepRig.js')).WORKFLOW_DIFF },
+    })
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+  })
+
+  it('a Comment held back by the state alone leaves a hold for the head-move pass; any other reason does not', async () => {
+    const state = build({ ...APPROVE, prState: clearState(HEAD, { checks: 'pending' }) })
+    const held = await state.step()
+    assert.equal(held.outcome?.holdsApproval, true)
+    assert.equal(held.outcome?.kind, 'posted')
+    for (const other of [
+      { ownerSwitch: false },
+      { pull: { head: HEAD, labels: ['no-ai-approve'] } },
+      { prState: clearState(HEAD, { staleApprovalRule: 'off' }) },
+    ] satisfies Setup[]) {
+      const t = build({ ...APPROVE, ...other })
+      const step = await t.step()
+      assert.equal(step.outcome?.holdsApproval, undefined, JSON.stringify(other))
+    }
+  })
+
+  it('a state held back is listed once as the reason in a posted Comment, with only the blocking notes', async () => {
+    const t = build({ ...APPROVE, prState: clearState(HEAD, { checks: 'failing' }) })
+    await assertCommentInstead(t, 'the checks have not passed')
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes('- Not approvable until the checks pass.'), body)
+  })
+})
+
+describe('between the decision and the write, every gate is read again', () => {
+  const rows: [string, Setup][] = [
+    ['the owner turns approvals off', { ownerSwitchLater: false }],
+    ['the owner’s switch cannot be read', { ownerSwitchLater: 'throws' }],
+    ['PRowlet is paused', { pausedLater: true }],
+    ['the pause cannot be read', { pausedLater: 'throws' }],
+    ['approve is taken out of config.toml', { approveLater: false }],
+    ['publish is changed to draft in config.toml', { publishLater: 'draft' }],
+    ['config.toml cannot be read', { publishLater: null }],
+    [
+      'a skip label is added to config.toml',
+      {
+        skipLabelsLater: ['no-ai-review', 'acme-bug'],
+        after: { head: HEAD, labels: ['acme-bug'] },
+      },
+    ],
+    ['the author is skipped in config.toml', { skipAuthorsLater: ['sam-author'] }],
+    [
+      'the owner is no longer a requested reviewer',
+      { after: { head: HEAD, users: ['someone-else'] } },
+    ],
+    ['the no-ai-approve label is added', { after: { head: HEAD, labels: ['no-ai-approve'] } }],
+    ['a conflict appears', { prStateLater: clearState(HEAD, { conflicts: 'conflicting' }) }],
+    ['the checks start failing', { prStateLater: clearState(HEAD, { checks: 'failing' }) }],
+    ['the checks start running again', { prStateLater: clearState(HEAD, { checks: 'pending' }) }],
+    ['the state cannot be read', { prStateLater: 'throws' }],
+    [
+      'the base branch stops dismissing stale approvals',
+      { prStateLater: clearState(HEAD, { staleApprovalRule: 'off' }) },
+    ],
+    [
+      'the acknowledgement is taken out',
+      {
+        acceptStale: true,
+        prState: clearState(HEAD, { staleApprovalRule: 'off' }),
+        acceptStaleLater: false,
+      },
+    ],
+  ]
+  for (const [name, change] of rows) {
+    it(`${name}: no approval, and the review still goes out as the Comment its own last look allows`, async () => {
+      const t = build({ ...APPROVE, ...change })
+      const step = await t.step()
+      assert.deepEqual(t.w.approved(), [], 'no approval')
+      assert.equal(t.logs.length, 0, 'no record of an approval that was never written')
+      const wrote = t.w.commented().length + t.w.created().length
+      assert.equal(wrote, 1, 'exactly one review, a Comment or a private draft')
+      assert.equal(step.notification !== undefined, true)
+    })
+  }
+
+  it('where the Comment’s own look still allows it, the Comment is posted and says why it is not an approval', async () => {
+    const t = build({ ...APPROVE, ownerSwitchLater: false })
+    await assertCommentInstead(t, NOT_APPROVED_SENTENCES.owner_switch_off)
+    const label = build({ ...APPROVE, after: { head: HEAD, labels: ['no-ai-approve'] } })
+    await assertCommentInstead(label, NOT_APPROVED_SENTENCES.label)
+    const state = build({
+      ...APPROVE,
+      prStateLater: clearState(HEAD, { conflicts: 'conflicting' }),
+    })
+    await assertCommentInstead(state, 'the pull request has a merge conflict')
+  })
+
+  it('where the Comment’s own look says no too, the review stays a private draft', async () => {
+    const t = build({ ...APPROVE, pausedLater: true })
+    const step = await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.deepEqual(t.w.commented(), [])
+    assert.equal(t.w.created().length, 1)
+    assert.equal(step.notification?.summary, NOT_POSTED_SUMMARIES.paused)
+    assert.equal(step.outcome?.kind, 'needs_you')
+    const draft = build({ ...APPROVE, publishLater: 'draft' })
+    await draft.step()
+    assert.deepEqual(draft.w.commented(), [])
+    assert.equal(draft.w.created().length, 1)
+  })
+
+  it('a head that moved is never approved: nothing is written', async () => {
+    const t = build({ ...APPROVE, after: { head: 'd'.repeat(40) } })
+    const step = await t.step()
+    assert.deepEqual([t.w.approved(), t.w.commented(), t.w.created()], [[], [], []])
+    assert.equal(t.logs.length, 0)
+    assert.match(step.note, /moved since it was reviewed/)
+  })
+
+  it('a pull request closed, or turned into a draft, meanwhile is not approved', async () => {
+    for (const after of [
+      { head: HEAD, state: 'closed' as const },
+      { head: HEAD, draft: true },
+    ]) {
+      const t = build({ ...APPROVE, after })
+      await t.step()
+      assert.deepEqual([t.w.approved(), t.w.commented(), t.w.created()], [[], [], []])
+    }
+  })
+
+  it('the repository id of the pull request has to be the pinned one', async () => {
+    const t = build({ ...APPROVE, after: { head: HEAD, repoId: 9999 } })
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+  })
+
+  it('a pending review of the owner’s own holds everything back: no approval, no record', async () => {
+    const t = build({
+      ...APPROVE,
+      reviews: [{ id: 77, state: 'PENDING', user: { login: OWNER }, body: 'notes' }],
+    })
+    await t.step()
+    assert.deepEqual([t.w.approved(), t.w.commented(), t.w.created()], [[], [], []])
+    assert.equal(t.logs.length, 0)
+  })
+})
+
+describe('the approval record, written before the approval', () => {
+  it('a record that cannot be written means no approval: the Comment goes out instead', async () => {
+    const t = build({ ...APPROVE, logged: 'throws' })
+    await assertCommentInstead(t, NOT_APPROVED_SENTENCES.not_logged)
+  })
+
+  it('a head that already has a record is never approved again, and a lost answer is only looked for', async () => {
+    const t = build({ ...APPROVE, logged: 'already' })
+    const step = await t.step()
+    assert.deepEqual([t.w.approved(), t.w.commented(), t.w.created()], [[], [], []])
+    assert.equal(step.notification?.kind, 'needs_you')
+    assert.match(step.notification?.summary ?? '', /does not approve a second time/)
+  })
+
+  it('a crash after the record and the post: the next try finds the approval and records it, without a second one', async () => {
+    const approved = {
+      id: 91,
+      state: 'APPROVED',
+      user: { login: OWNER },
+      body: `Approved by PRowlet: no blocking findings.\n\n${markerFor(HEAD)}`,
+    }
+    const t = build({ ...APPROVE, logged: 'already', reviews: [approved] })
+    const step = await t.step()
+    assert.deepEqual([t.w.approved(), t.w.commented(), t.w.created()], [[], [], []])
+    assert.equal(step.outcome?.kind, 'approved')
+    assert.equal(step.outcome?.reviewId, 91)
+    assert.equal(step.notification?.kind, 'approved')
+  })
+
+  it('a crash after the record, a post that was lost: the second try does not approve either', async () => {
+    // first try: the record is written, the post fails in a way that may have succeeded, and nothing is found
+    const first = build({ ...APPROVE })
+    first.w.approveWith(() => ({ ok: false, kind: 'network', message: 'x' }))
+    const lost = await first.step()
+    assert.equal(first.w.approved().length, 1)
+    assert.equal(lost.notification?.kind, 'needs_you')
+    assert.match(lost.notification?.summary ?? '', /may have been posted/)
+    // second try: the record exists
+    const second = build({ ...APPROVE, logged: 'already' })
+    await second.step()
+    assert.deepEqual(second.w.approved(), [])
+  })
+
+  it('a post that may have succeeded but is found afterwards is recorded as the approval', async () => {
+    const t = build({
+      ...APPROVE,
+      reviewsLater: [
+        {
+          id: 92,
+          state: 'APPROVED',
+          user: { login: OWNER },
+          body: `Approved\n\n${markerFor(HEAD)}`,
+        },
+      ],
+    })
+    t.w.approveWith(() => ({ ok: false, kind: 'server', message: 'x' }))
+    const step = await t.step()
+    assert.equal(step.outcome?.kind, 'approved')
+    assert.equal(step.outcome?.reviewId, 92)
+  })
+
+  it('a refused approval (not a lost answer) is a needs-you notice, with no outcome of an approval', async () => {
+    const t = build(APPROVE)
+    t.w.approveWith(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
+    const step = await t.step()
+    assert.equal(step.notification?.kind, 'needs_you')
+    assert.equal(step.outcome?.kind, 'needs_you')
+  })
+})
+
+describe('what a Comment found already posted for the head is', () => {
+  it('an approval found for the head is recorded as an approval so a later push takes it back', async () => {
+    const t = build({
+      ...APPROVE,
+      reviews: [
+        { id: 55, state: 'APPROVED', user: { login: OWNER }, body: `ok\n\n${markerFor(HEAD)}` },
+      ],
+    })
+    const step = await t.step()
+    assert.equal(step.outcome?.kind, 'approved')
+    assert.equal(step.outcome?.reviewId, 55)
+    assert.deepEqual(t.w.approved(), [])
+  })
+
+  it('a Comment found for the head is recorded as posted, even when an approval was decided', async () => {
+    const t = build({
+      ...APPROVE,
+      reviews: [
+        { id: 56, state: 'COMMENTED', user: { login: OWNER }, body: `ok\n\n${markerFor(HEAD)}` },
+      ],
+    })
+    const step = await t.step()
+    assert.equal(step.outcome?.kind, 'posted')
+    assert.deepEqual(t.w.approved(), [])
+  })
+})

@@ -56,7 +56,13 @@ import type { Decision, PolicyInput, PullFacts as PolicyFacts } from './publicat
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, publish } from './publisher.js'
-import type { LivePull, NotPostedWhy, PublishFindings, PublishOutcome } from './publisher.js'
+import type {
+  ApprovalHold,
+  LivePull,
+  NotPostedWhy,
+  PublishFindings,
+  PublishOutcome,
+} from './publisher.js'
 import {
   RETRY_AFTER_MS,
   findViewerReviews,
@@ -544,7 +550,7 @@ async function beforeSubmit(input: PublishStepInput, live: LivePull): Promise<No
 async function beforeApprove(
   input: PublishStepInput,
   live: LivePull,
-): Promise<NotApprovedWhy | null> {
+): Promise<ApprovalHold | null> {
   const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
   let paused: boolean
   let ownerSwitch: boolean
@@ -552,13 +558,14 @@ async function beforeApprove(
     paused = input.pausedNow()
     ownerSwitch = input.approvalsOnNow()
   } catch {
-    return 'unreadable'
+    return { why: 'unreadable' }
   }
   const settings = await input.readPostSettings()
-  if (settings === null || input.state.login === null) return 'unreadable'
+  if (settings === null || input.state.login === null) return { why: 'unreadable' }
   const pin = input.approval.repositoryPin
   const owner = { login: input.state.login, teamIds: input.state.teamIds }
-  return approvalBlock({
+  const state = await readStateOf(input, repo)
+  const why = approvalBlock({
     codeSwitch: input.approvalSwitchOverride ?? APPROVAL_ENABLED,
     ownerSwitch,
     optedIn: settings.approve && pin !== null && live.repositoryId === pin,
@@ -573,9 +580,14 @@ async function beforeApprove(
     intentRan: true,
     reviewedHead: input.job.headSha,
     currentHead: live.headSha,
-    state: await readStateOf(input, repo),
+    state,
     staleAcknowledged: settings.acceptStaleApproval,
   })
+  if (why === null) return null
+  // The notes the Comment lists are the ones read now, so a state that changed is named for what it is.
+  return why === 'state' && state !== null
+    ? { why, notes: stateNotes(state, settings.acceptStaleApproval) }
+    : { why }
 }
 
 /** A Comment was posted (or found already posted): tell the owner in the one `posted` notification, and record that PRowlet has spoken so a later push waits for a re-request. */

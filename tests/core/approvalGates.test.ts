@@ -1,0 +1,225 @@
+// The approval gates, one row per gate and both ways: a gate that fails alone gives its own reason, the first
+// failing gate in the fixed order wins, and nothing fails when every gate holds.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import {
+  NOT_APPROVED_SENTENCES,
+  NOT_APPROVED_WHY,
+  NO_APPROVE_LABEL,
+  approvalBlock,
+  notApprovedSentence,
+} from '../../src/core/approvalGates.js'
+import type { ApprovalGateFacts, NotApprovedWhy } from '../../src/core/approvalGates.js'
+import { stateNotes } from '../../src/core/prState.js'
+import { clearState } from '../approvalFixtures.js'
+
+const HEAD = 'a'.repeat(40)
+
+const open = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts => ({
+  codeSwitch: true,
+  ownerSwitch: true,
+  optedIn: true,
+  posting: true,
+  paused: false,
+  skipped: false,
+  requested: true,
+  labelBlocks: false,
+  intentRan: true,
+  reviewedHead: HEAD,
+  currentHead: HEAD,
+  state: clearState(HEAD),
+  staleAcknowledged: false,
+  ...over,
+})
+
+describe('the approval gates', () => {
+  it('hold when every gate is open', () => {
+    assert.equal(approvalBlock(open()), null)
+  })
+
+  const rows: [string, Partial<ApprovalGateFacts>, NotApprovedWhy][] = [
+    ['the switch in code is off', { codeSwitch: false }, 'switch_off'],
+    ['the owner turned approvals off', { ownerSwitch: false }, 'owner_switch_off'],
+    [
+      'the repository is not opted in (or its id does not match)',
+      { optedIn: false },
+      'not_opted_in',
+    ],
+    ['the repository leaves drafts', { posting: false }, 'not_posting'],
+    ['PRowlet is paused', { paused: true }, 'paused'],
+    ['a skip label or author', { skipped: true }, 'skipped'],
+    ['the owner is no longer asked', { requested: false }, 'not_requested'],
+    ['the no-approve label', { labelBlocks: true }, 'label'],
+    ['the intent lens did not run', { intentRan: false }, 'lens'],
+    ['the head moved', { currentHead: 'b'.repeat(40) }, 'head_moved'],
+    ['the state was read for another head', { state: clearState('b'.repeat(40)) }, 'head_moved'],
+    ['the state could not be read', { state: null }, 'unreadable'],
+    ['a merge conflict', { state: clearState(HEAD, { conflicts: 'conflicting' }) }, 'state'],
+    [
+      'a conflict still being computed',
+      { state: clearState(HEAD, { conflicts: 'computing' }) },
+      'state',
+    ],
+    [
+      'an unreadable conflict answer',
+      { state: clearState(HEAD, { conflicts: 'unknown' }) },
+      'state',
+    ],
+    ['failing checks', { state: clearState(HEAD, { checks: 'failing' }) }, 'state'],
+    ['pending checks', { state: clearState(HEAD, { checks: 'pending' }) }, 'state'],
+    ['unreadable checks', { state: clearState(HEAD, { checks: 'unreadable' }) }, 'state'],
+    ['unknown checks', { state: clearState(HEAD, { checks: 'unknown' }) }, 'state'],
+    ['a merge gate', { state: clearState(HEAD, { mergeGates: true }) }, 'state'],
+    [
+      'behind a base that needs it up to date',
+      { state: clearState(HEAD, { behind: true, requiresUpToDate: 'yes' }) },
+      'state',
+    ],
+    [
+      'behind with the requirement unknown',
+      { state: clearState(HEAD, { behind: true, requiresUpToDate: 'unknown' }) },
+      'state',
+    ],
+    [
+      'behind unknown with the requirement unknown',
+      { state: clearState(HEAD, { behind: 'unknown', requiresUpToDate: 'unknown' }) },
+      'state',
+    ],
+    [
+      'behind unknown on a base that needs it up to date',
+      { state: clearState(HEAD, { behind: 'unknown', requiresUpToDate: 'yes' }) },
+      'state',
+    ],
+    ['a draft pull request', { state: clearState(HEAD, { draft: true }) }, 'state'],
+    ['a closed pull request', { state: clearState(HEAD, { state: 'closed' }) }, 'state'],
+    [
+      'a stale-approval rule that is off',
+      { state: clearState(HEAD, { staleApprovalRule: 'off' }) },
+      'stale_rule',
+    ],
+    [
+      'a stale-approval rule that cannot be read',
+      { state: clearState(HEAD, { staleApprovalRule: 'unreadable' }) },
+      'stale_rule',
+    ],
+  ]
+  for (const [name, change, why] of rows) {
+    it(`${name}: ${why}`, () => {
+      assert.equal(approvalBlock(open(change)), why)
+    })
+  }
+
+  it('behind is only a note on a base that does not need an up-to-date branch', () => {
+    for (const behind of [true, false, 'unknown'] as const) {
+      const state = clearState(HEAD, { behind, requiresUpToDate: 'no' })
+      assert.equal(approvalBlock(open({ state })), null, String(behind))
+    }
+    // the requirement unknown does not matter while the branch is known to be up to date
+    const unknown = clearState(HEAD, { behind: false, requiresUpToDate: 'unknown' })
+    assert.equal(approvalBlock(open({ state: unknown })), null)
+  })
+
+  it('checks that pass, or none are required, are fine', () => {
+    for (const checks of ['passing', 'none_required'] as const) {
+      assert.equal(approvalBlock(open({ state: clearState(HEAD, { checks }) })), null)
+    }
+  })
+
+  it('the acknowledgement lets an off or unreadable stale-approval rule through, and nothing else', () => {
+    for (const staleApprovalRule of ['off', 'unreadable'] as const) {
+      const state = clearState(HEAD, { staleApprovalRule })
+      assert.equal(approvalBlock(open({ state, staleAcknowledged: true })), null)
+      const failing = clearState(HEAD, { staleApprovalRule, checks: 'failing' })
+      assert.equal(approvalBlock(open({ state: failing, staleAcknowledged: true })), 'state')
+    }
+  })
+
+  it('the first failing gate in the fixed order is the answer', () => {
+    const every = open({
+      codeSwitch: false,
+      ownerSwitch: false,
+      optedIn: false,
+      posting: false,
+      paused: true,
+      skipped: true,
+      requested: false,
+      labelBlocks: true,
+      intentRan: false,
+      currentHead: 'b'.repeat(40),
+      state: null,
+    })
+    const order: [Partial<ApprovalGateFacts>, NotApprovedWhy][] = [
+      [{ codeSwitch: true }, 'owner_switch_off'],
+      [{ ownerSwitch: true }, 'not_opted_in'],
+      [{ optedIn: true }, 'not_posting'],
+      [{ posting: true }, 'paused'],
+      [{ paused: false }, 'skipped'],
+      [{ skipped: false }, 'not_requested'],
+      [{ requested: true }, 'label'],
+      [{ labelBlocks: false }, 'lens'],
+      [{ intentRan: true }, 'head_moved'],
+      [{ currentHead: HEAD }, 'unreadable'],
+    ]
+    let facts = every
+    assert.equal(approvalBlock(facts), 'switch_off')
+    for (const [fix, next] of order) {
+      facts = { ...facts, ...fix }
+      assert.equal(approvalBlock(facts), next)
+    }
+  })
+
+  it('the state comes last: a state block is only reported when everything else holds', () => {
+    const blocked = clearState(HEAD, { checks: 'failing', staleApprovalRule: 'off' })
+    assert.equal(approvalBlock(open({ state: blocked })), 'stale_rule')
+    assert.equal(approvalBlock(open({ state: blocked, staleAcknowledged: true })), 'state')
+  })
+})
+
+describe('the reasons a short Comment gives', () => {
+  it('every reason has a fixed sentence, and the one for the switch in code is the original wording', () => {
+    for (const why of NOT_APPROVED_WHY) assert.ok(NOT_APPROVED_SENTENCES[why].length > 10, why)
+    assert.equal(NOT_APPROVED_SENTENCES.switch_off, 'approving is not switched on in PRowlet')
+    assert.ok(NOT_APPROVED_SENTENCES.label.includes(NO_APPROVE_LABEL))
+  })
+
+  it('names the real blocker from the state notes for a state block, and a generic clause without one', () => {
+    const cases: [Partial<Parameters<typeof clearState>[1]>, string][] = [
+      [{ conflicts: 'conflicting' }, 'the pull request has a merge conflict'],
+      [{ checks: 'failing' }, 'the checks have not passed'],
+      [{ checks: 'pending' }, 'the checks are still running'],
+      [
+        { behind: true, requiresUpToDate: 'yes' },
+        'the branch is behind its base, which needs it up to date',
+      ],
+      [
+        { mergeGates: true, checks: 'unknown' },
+        'the base branch has merge rules PRowlet cannot check',
+      ],
+      [{ draft: true }, 'the pull request is a draft'],
+    ]
+    for (const [over, clause] of cases) {
+      const notes = stateNotes(clearState(HEAD, over ?? {}))
+      assert.equal(notApprovedSentence('state', notes), clause, JSON.stringify(over))
+    }
+    assert.equal(notApprovedSentence('state', []), NOT_APPROVED_SENTENCES.state)
+    assert.equal(notApprovedSentence('label', []), NOT_APPROVED_SENTENCES.label)
+  })
+
+  it('the stale-approval notes block only when the repository has not accepted the rule', () => {
+    const state = clearState(HEAD, { staleApprovalRule: 'off' })
+    assert.equal(
+      stateNotes(state).some((n) => n.blocks),
+      false,
+    )
+    assert.equal(
+      stateNotes(state, true).some((n) => n.blocks),
+      false,
+    )
+    assert.equal(
+      stateNotes(state, false).some((n) => n.blocks),
+      true,
+    )
+  })
+})
