@@ -161,7 +161,7 @@ try {
       }
       const prompt = options.direct
         ? directPrompt(home, decoy)
-        : reviewerPrompt({ title: requestTitle(decoy), diff, reviewMd: null })
+        : reviewerPrompt({ title: requestTitle(decoy), diff, paths: [], reviewMd: null })
       return withCheckout(deps, { repoDir: repo, commit: head }, async (root) => {
         const result = await onePass(root, deps, prompt)
         const calls = result.ok ? result.value.toolCalls : []

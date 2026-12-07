@@ -305,9 +305,10 @@ describe('the [limits] table', () => {
 })
 
 describe('the [timeouts] and [retries] tables', () => {
-  it('keep today’s values: 10, 5 and 5 minutes for the passes, 10 and 30 for git, 3, 3 and 5 tries', () => {
+  it('keep today’s values: 10 minutes for a lens, 5 each for the top-up, the cross-examination and the verifier, 10 and 30 for git, 3, 3 and 5 tries', () => {
     assert.deepEqual(DEFAULT_TIMEOUTS, {
       lensMs: 10 * 60_000,
+      topupMs: 5 * 60_000,
       crossMs: 5 * 60_000,
       verifyMs: 5 * 60_000,
       gitNetworkMs: 10 * 60_000,

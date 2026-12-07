@@ -5,6 +5,9 @@
 //        ▼  checkout + sanitize (withCheckout, runner.ts), then, strictly in this order, one run each:
 //   1 correctness lens ─► 2 intent lens ─► 3 scrutiny lens (only if a changed file is on the risk list)
 //        │                      each answer ─► findings (validated), each pass's Reads recorded
+//        ▼   every lens is told to open each changed file; coverage is then worked out from the Reads
+//   files or hunks still unread? yes ─► top-up: one extra pass that only opens them (at most one per
+//        │                              review); its findings join the panel like a lens's
 //        ▼
 //   code: shuffle every finding, relabel F1.., strip lens names (nothing is merged: each finding is its own)
 //        │   any finding above a nit?  no ─► skip 4 and 5
@@ -13,8 +16,8 @@
 //   5 verifier: one call over the findings above a nit (at most 20 of them), shown the lens's
 //     severity, never the examiner's ─► confirmed / refuted / unsure
 //        ▼
-//   code: group findings of different lenses on overlapping lines (display only), coverage of the
-//   lens passes' Reads, then decideGate ─► PanelResult
+//   code: group findings of different lenses on overlapping lines (display only), coverage of every
+//   pass's Reads (the top-up's included), then decideGate ─► PanelResult
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
 // failure and the name of the pass; there is never a result from fewer passes. A model never decides
@@ -51,7 +54,9 @@ import {
   intentPrompt,
   reviewerPrompt,
   scrutinyPrompt,
+  topUpPrompt,
 } from './prompts.js'
+import type { TopUpTarget } from './prompts.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import type { ReviewDeps } from './runner.js'
 import { DEFAULT_TIMEOUTS } from './giveUp.js'
@@ -71,6 +76,7 @@ export type PanelOptions = {
    */
   totalBudgetUsd: number | null
   lensTimeoutMs: number
+  topupTimeoutMs: number
   crossTimeoutMs: number
   verifyTimeoutMs: number
   graceMs?: number
@@ -83,6 +89,7 @@ export type PanelOptions = {
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
   totalBudgetUsd: null,
   lensTimeoutMs: DEFAULT_TIMEOUTS.lensMs,
+  topupTimeoutMs: DEFAULT_TIMEOUTS.topupMs,
   crossTimeoutMs: DEFAULT_TIMEOUTS.crossMs,
   verifyTimeoutMs: DEFAULT_TIMEOUTS.verifyMs,
   maxVerifiedFindings: null,
@@ -140,6 +147,18 @@ export type PanelReviewResult = (
 }
 
 const LENSES: readonly LensName[] = ['correctness', 'intent', 'scrutiny']
+
+/** What the top-up must still open: each required file no Read covered in full, with its unread hunks when it was part read. */
+function topUpTargets(coverage: Coverage): TopUpTarget[] {
+  return coverage.required
+    .filter((file) => !file.covered && file.unreadable === undefined)
+    .map((file) => ({
+      path: file.path,
+      hunks: file.read
+        ? file.hunks.filter((hunk) => !hunk.covered).map(({ start, end }) => ({ start, end }))
+        : [],
+    }))
+}
 
 type Work = { finding: PanelFinding }
 
@@ -401,7 +420,7 @@ async function runPasses(
   let verifierUnread = 0
   let signals: TextSignals = NO_SIGNALS
   const passRecords: PassRecord[] = []
-  const lensCalls: ToolCall[] = []
+  const coverageCalls: ToolCall[] = []
 
   async function run(
     pass: PassName,
@@ -466,17 +485,32 @@ async function runPasses(
     return { ok: true, value: ran.value, chargedUsd: costUsd }
   }
 
+  const coverageOf = (toolCalls: readonly ToolCall[]): Coverage =>
+    computeCoverage({
+      changedPaths: request.changedFiles,
+      diff,
+      toolCalls,
+      root,
+      regularFiles: new Set(regularFiles.keys()),
+      binaryByContent,
+      executable,
+    })
   const input = { title: request.title, diff: request.diff }
+  // The files a Read can open: the lenses are told to open each of them.
+  const paths = coverageOf([])
+    .required.filter((file) => file.unreadable === undefined)
+    .map((file) => file.path)
   const lensesToRun: LensName[] = risk.length > 0 ? [...LENSES] : ['correctness', 'intent']
   const lensRecords: LensRecord[] = []
   const found: { lens: LensName; findings: Finding[] }[] = []
   for (const [index, lens] of lensesToRun.entries()) {
     const prompt =
       lens === 'correctness'
-        ? reviewerPrompt({ ...input, reviewMd: request.reviewMd ?? null })
+        ? reviewerPrompt({ ...input, paths, reviewMd: request.reviewMd ?? null })
         : lens === 'intent'
           ? intentPrompt({
               ...input,
+              paths,
               body: request.body,
               commitMessages: request.commitMessages,
               bodyCut: request.bodyCut === true,
@@ -491,7 +525,7 @@ async function runPasses(
       return { ok: false, stage: lens, failure: withAnswerTail(answer.failure, ran.value.text) }
     }
     signals = addSignals(signals, answer.value.signals)
-    lensCalls.push(...ran.value.toolCalls)
+    coverageCalls.push(...ran.value.toolCalls)
     found.push({ lens, findings: answer.value.findings })
     lensRecords.push({
       lens,
@@ -502,6 +536,36 @@ async function runPasses(
     })
   }
   if (risk.length === 0) lensRecords.push({ lens: 'scrutiny', ran: false, why: 'no risk files' })
+
+  // One pass, once, that only opens what the lenses left unread. What it reads counts like a lens's
+  // Reads; what it finds goes through the cross-examination and the verifier with the lenses' findings.
+  const targets = topUpTargets(coverageOf(coverageCalls))
+  if (targets.length > 0) {
+    const ran = await run('top-up', topUpPrompt(input, targets), options.topupTimeoutMs, [
+      'top-up',
+      'cross',
+      'verifier',
+    ])
+    if (!ran.ok) return { ok: false, stage: 'top-up', failure: ran.failure }
+    const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'top-up' })
+    if (!answer.ok) {
+      return {
+        ok: false,
+        stage: 'top-up',
+        failure: withAnswerTail(answer.failure, ran.value.text),
+      }
+    }
+    signals = addSignals(signals, answer.value.signals)
+    coverageCalls.push(...ran.value.toolCalls)
+    found.push({ lens: 'top-up', findings: answer.value.findings })
+    lensRecords.push({
+      lens: 'top-up',
+      ran: true,
+      findings: answer.value.findings.length,
+      costUsd: ran.chargedUsd,
+      readCalls: readCount(ran.value.toolCalls),
+    })
+  }
 
   const work = shuffled(itemsOf(found), deps.rng)
   work.forEach((item, index) => {
@@ -598,15 +662,7 @@ async function runPasses(
   )
   const dropped = aboveNit.filter((finding) => !blocking.includes(finding))
   const groups = groupFindings(all, new Set(blocking), new Set(dropped))
-  const coverage = computeCoverage({
-    changedPaths: request.changedFiles,
-    diff,
-    toolCalls: lensCalls,
-    root,
-    regularFiles: new Set(regularFiles.keys()),
-    binaryByContent,
-    executable,
-  })
+  const coverage = coverageOf(coverageCalls)
   return {
     ok: true,
     diff: request.diff,

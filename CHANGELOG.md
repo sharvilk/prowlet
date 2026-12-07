@@ -10,6 +10,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- Reviews no longer all end as needs-you with "The review could not cover everything". Only the risky-files lens had
+  been told to open the changed files, so the other lenses answered from the diff and the coverage proof found every
+  file unread. The correctness and intent lenses are now told to open each changed file and are given the list. If any
+  file or changed lines are still unopened after the lenses, one short extra top-up pass opens just those, and its
+  findings go through the cross-examination and the verifier like any other. That is one more pass (and its seat cost)
+  on a review whose lenses skipped files; there is never more than one per review. A review whose files are still
+  unopened after the top-up goes to you as needs-you, as before. The pass is listed under "Lenses that ran" as
+  `top-up`, and its time limit is `[timeouts]` `topup_minutes` (5). The window for "a review is still under way" grows
+  by that limit.
+
 ### Changed
 
 - PRowlet no longer limits a review on its own: every limit that stopped or shrank one is now a setting in `config.toml`

@@ -72,7 +72,10 @@ default).
 
 ## What it costs
 
-Each review runs up to 5 `claude -p` passes on your own Claude seat. A pull request that gets new commits can be
+Each review runs up to 5 `claude -p` passes on your own Claude seat, and 6 when a pass has to be added. Every lens is
+told to open each changed file; if some files or changed lines are still unopened after the lenses, one extra short
+top-up pass opens just those (never more than one per review), which costs one more pass on that review. A review
+whose files are still unopened after the top-up goes to you as needs-you, as before. A pull request that gets new commits can be
 reviewed again, so a busy repository costs more. There is no spending cap by default. In `config.toml`, under
 `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and `max_reviews_per_day` caps the
 reviews in a day. `prowlet pause` stops starting reviews at any time.
@@ -98,7 +101,7 @@ refused.
 | | `confirmations_per_pass`, `claim_sweep_jobs` | pending pull requests confirmed per watch pass; stale jobs retired per claim |
 | | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
-| `[timeouts]` | `lens_minutes` (10), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
+| `[timeouts]` | `lens_minutes` (10), `topup_minutes` (5), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
 
 ### What stays fixed

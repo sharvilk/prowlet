@@ -11,12 +11,14 @@ import type {
   PanelRequest,
   PanelReviewResult,
 } from '../../src/core/panel.js'
+import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { inconsistencies } from '../../src/core/panelResult.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import type { ProcessPort, Ran, StartOptions } from '../../src/core/ports.js'
 import type { WorkspacePort } from '../../src/core/runner.js'
 import { plainFile } from '../fakes.js'
 import { SMALL_DIFF } from '../findingFixtures.js'
+import { readOf, streamOf } from '../tripwireFixtures.js'
 
 const ROOT = '/tmp/prowlet-ab12'
 const SHA = 'c'.repeat(40)
@@ -269,7 +271,7 @@ describe('runPanel: the gate', () => {
   })
 
   it('is STOP no_read_call when the answer is no findings and no Read call was made', async () => {
-    const { deps } = setup([fixture('no-read'), fixture('no-read')])
+    const { deps } = setup([fixture('no-read'), fixture('no-read'), fixture('no-read')])
     const panel = panelOf(await runPanel(deps, request))
     assert.equal(panel.gate, 'STOP')
     assert.ok(panel.reasons.includes('no_read_call'))
@@ -277,17 +279,18 @@ describe('runPanel: the gate', () => {
   })
 
   it('ignores a model that declares a file not reviewable or exempt', async () => {
-    const { deps } = setup([fixture('exemption'), fixture('exemption')])
+    const { deps } = setup([fixture('exemption'), fixture('exemption'), fixture('exemption')])
     const panel = panelOf(await runPanel(deps, request))
     assert.equal(panel.gate, 'STOP')
     assert.deepEqual(panel.reasons, ['coverage_gap'])
     assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
   })
 
-  it('counts only the lens passes Reads toward coverage, not the cross-examiner or the verifier', async () => {
+  it('counts only the lens and top-up passes Reads toward coverage, not the cross-examiner or the verifier', async () => {
     const lens = (result: string) => built(result, 0.1, ['src/a.ts'])
     const { deps } = setup([
       lens(JSON.stringify({ findings: [raw('f1', 11)] })),
+      lens('{"findings":[]}'),
       lens('{"findings":[]}'),
       built('{"assessments":[{"id":"F1","stance":"agree","severity":"major","reason":""}]}', 0.1, [
         'src/b.ts',
@@ -1419,7 +1422,11 @@ describe('runPanel: nothing to read, and binary files', () => {
   })
 
   it('does not count a Read of an unrelated file as reading the change', async () => {
-    const { deps } = setup([built(empty, 0.1, ['README.md']), built(empty, 0.1, ['docs/other.md'])])
+    const { deps } = setup([
+      built(empty, 0.1, ['README.md']),
+      built(empty, 0.1, ['docs/other.md']),
+      built(empty, 0.1, ['docs/third.md']),
+    ])
     const panel = panelOf(await runPanel(deps, request))
     assert.equal(panel.gate, 'STOP')
     assert.deepEqual(panel.reasons, ['no_read_call', 'coverage_gap'])
@@ -1507,6 +1514,7 @@ describe('runPanel: nothing to read, and binary files', () => {
         built(empty, 0.1, ['src/a.ts', 'src/b.ts']),
         built(empty, 0.1, ['src/a.ts', 'src/b.ts']),
         built(empty, 0.1, ['src/a.ts', 'src/b.ts']),
+        built(empty, 0.1, ['src/a.ts', 'src/b.ts']),
       ])
       const panel = panelOf(
         await runPanel(deps, { ...request, diff: SMALL_DIFF + typeChange, changedFiles }),
@@ -1567,6 +1575,7 @@ describe('runPanel: nothing to read, and binary files', () => {
         built(empty, 0.1, workflowReads ? [...text, workflow] : text),
         built(empty, 0.1, text),
         built(empty, 0.1, text),
+        ...(workflowReads ? [] : [built(empty, 0.1, text)]),
       ])
       return panelOf(
         await runPanel(deps, {
@@ -1633,7 +1642,11 @@ describe('runPanel: nothing to read, and binary files', () => {
   })
 
   it('still needs the text files of a mixed change to be read', async () => {
-    const { deps } = setup([built(empty, 0.1, ['src/a.ts']), built(empty, 0.1, ['src/a.ts'])])
+    const { deps } = setup([
+      built(empty, 0.1, ['src/a.ts']),
+      built(empty, 0.1, ['src/a.ts']),
+      built(empty, 0.1, ['src/a.ts']),
+    ])
     const panel = panelOf(
       await runPanel(deps, {
         ...request,
@@ -1890,6 +1903,8 @@ describe('runPanel: properties', () => {
     kind: Kind
     specs: Spec[]
     lensReads: Record<LensKey, string[]>
+    /** What the top-up reads, when the lenses left a required file unread and it therefore runs. */
+    topupReads: string[]
     assess: Map<number, { stance: 'agree' | 'dispute'; severity: Sev }>
     verdict: Map<number, { verdict: string; reason: string } | null>
     verifierReads: { path: string; ok: boolean }[]
@@ -1971,14 +1986,17 @@ describe('runPanel: properties', () => {
     const lensesRun: LensKey[] = shape.scrutiny
       ? ['correctness', 'intent', 'scrutiny']
       : ['correctness', 'intent']
-    const read = new Set(lensesRun.flatMap((lens) => draw.lensReads[lens]))
+    const lensRead = new Set(lensesRun.flatMap((lens) => draw.lensReads[lens]))
+    const topupRuns = !shape.required.every((f) => lensRead.has(f))
+    const read = new Set([...lensRead, ...(topupRuns ? draw.topupReads : [])])
     const stop =
       shape.required.length === 0 ||
       splitGroup ||
       !shape.required.every((f) => read.has(f)) ||
       [...blocking].some((i) => split.has(i)) ||
       (draw.forbiddenIn !== null &&
-        draw.forbiddenIn < lensesRun.length + (crossRuns ? 1 : 0) + (verifierRuns ? 1 : 0))
+        draw.forbiddenIn <
+          lensesRun.length + (topupRuns ? 1 : 0) + (crossRuns ? 1 : 0) + (verifierRuns ? 1 : 0))
     const gate = stop ? 'STOP' : blocking.size > 0 ? 'REVISE' : 'PASS'
     return { gate, outcome }
   }
@@ -2062,6 +2080,15 @@ describe('runPanel: properties', () => {
         const lens = lensOrder[n]
         if (lens !== undefined) return ranOf(replyFor(lens, n))
         const prompt = options.stdin ?? ''
+        if (prompt.includes('You are finishing the review')) {
+          return ranOf(
+            stream(
+              '{"findings":[]}',
+              draw.topupReads.map((path) => ({ path, ok: true })),
+              draw.forbiddenIn === n,
+            ),
+          )
+        }
         const seen = shown(prompt)
         if (prompt.includes('"assessments"')) {
           return ranOf(
@@ -2125,7 +2152,7 @@ describe('runPanel: properties', () => {
         ? shape.required.slice(0, next(shape.required.length))
         : [...shape.required]
     }
-    const passes = lenses.length + 2
+    const passes = lenses.length + 3
     // One run in four has a verifier that refutes everything, after reading every file, with a reason.
     const refuteAll = next(4) === 0
     return {
@@ -2136,6 +2163,7 @@ describe('runPanel: properties', () => {
         intent: pickFiles(),
         scrutiny: pickFiles(),
       },
+      topupReads: pickFiles(),
       assess: new Map(
         specs.map((_, i) => [
           i,
@@ -2352,16 +2380,16 @@ describe('runPanel: the repository REVIEW.md', () => {
   }
 
   it('gives it to the correctness lens alone: not the intent lens, the scrutiny lens, the cross-examiner or the verifier', async () => {
-    const { deps, calls } = setup([major, normal, normal, agree, confirmed])
+    const { deps, calls } = setup([major, normal, normal, normal, agree, confirmed])
     const panel = panelOf(
       await runPanel(deps, { ...risky, reviewMd: { text: rules, truncated: false } }),
     )
     assert.deepEqual(
       panel.passRecords.map((p) => p.pass),
-      ['correctness', 'intent', 'scrutiny', 'cross', 'verifier'],
+      ['correctness', 'intent', 'scrutiny', 'top-up', 'cross', 'verifier'],
     )
     const seen = calls.map((call) => stdinOf(call).includes(rules))
-    assert.deepEqual(seen, [true, false, false, false, false])
+    assert.deepEqual(seen, [true, false, false, false, false, false])
     assert.ok(stdinOf(calls[0]).includes(`${label} ${use}`))
     for (const call of calls.slice(1)) {
       assert.ok(!stdinOf(call).includes('REVIEW.md from'))
@@ -2413,5 +2441,139 @@ describe('runPanel: the repository REVIEW.md', () => {
     )
     assert.equal(b.gate, a.gate)
     assert.deepEqual(b.reasons, a.reasons)
+  })
+})
+
+describe('runPanel: the top-up pass', () => {
+  const empty = '{"findings":[]}'
+  const onlyA = (result = empty) => built(result, 0.1, ['src/a.ts'])
+  const onlyB = (result = empty) => built(result, 0.1, ['src/b.ts'])
+  /** The part of a top-up prompt that lists the files to open. */
+  const toOpen = (prompt: string): string =>
+    /The files to open[^\n]*\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)?.[2] ?? ''
+
+  it('tells the correctness and intent lenses to open every changed file, with the paths', async () => {
+    const { deps, calls } = setup([normal, normal])
+    await runPanel(deps, request)
+    for (const call of calls) {
+      const prompt = stdinOf(call)
+      assert.match(prompt, /open every changed file listed below with the Read tool/)
+      assert.ok(prompt.includes(JSON.stringify(['src/a.ts', 'src/b.ts'], null, 2)))
+    }
+  })
+
+  it('runs no top-up when the lenses opened every file', async () => {
+    const { deps, calls } = setup([normal, normal])
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(calls.length, 2)
+    assert.ok(panel.lenses.every((lens) => lens.lens !== 'top-up'))
+    assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
+  })
+
+  it('runs exactly one top-up, told the files still unread, and the review passes when it reads them', async () => {
+    const { deps, calls, left } = setup([onlyA(), onlyA(), onlyB()])
+    const result = await runPanel(deps, request)
+    const panel = panelOf(result)
+    assert.equal(calls.length, 3)
+    assert.equal(left(), 0)
+    const prompt = stdinOf(calls[2])
+    assert.match(prompt, /You are finishing the review/)
+    assert.deepEqual(JSON.parse(toOpen(prompt)), [{ path: 'src/b.ts' }])
+    assert.equal(panel.gate, 'PASS')
+    assert.deepEqual(panel.reasons, [])
+    assert.deepEqual(
+      panel.passRecords.map((p) => p.pass),
+      ['correctness', 'intent', 'top-up'],
+    )
+    assert.deepEqual(
+      panel.lenses.filter((l) => l.ran).map((l) => l.lens),
+      ['correctness', 'intent', 'top-up'],
+    )
+    assert.deepEqual(panel.coverage.filesNotRead, [])
+    assert.equal(panel.passes, 3)
+    assert.deepEqual(
+      result.ok ? result.passUsage?.map((p) => p.pass) : [],
+      ['correctness', 'intent', 'top-up'],
+      'it counts in the usage record as a pass',
+    )
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    if (verdict.ok) assert.deepEqual(verdict.verdict.lensesRan, ['correctness', 'intent', 'top-up'])
+    assert.deepEqual(inconsistencies(panel), [])
+  })
+
+  it('names the unread hunks of a file that was only partly read', async () => {
+    const partial = streamOf([
+      { tool: 'Read', input: { file_path: `${ROOT}/src/a.ts`, offset: 1, limit: 20 }, ok: true },
+      readOf(`${ROOT}/src/b.ts`),
+    ])
+    const { deps, calls } = setup([partial, partial, onlyA()])
+    const panel = panelOf(await runPanel(deps, request))
+    assert.deepEqual(JSON.parse(toOpen(stdinOf(calls[2]))), [
+      { path: 'src/a.ts', unreadHunks: ['40-42'] },
+    ])
+    assert.equal(panel.gate, 'PASS')
+  })
+
+  it('leaves the review with the coverage reason when files are still unread after the top-up, and runs no second one', async () => {
+    const { deps, calls, left } = setup([onlyA(), onlyA(), onlyA()])
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(calls.length, 3)
+    assert.equal(left(), 0)
+    assert.equal(panel.gate, 'STOP')
+    assert.deepEqual(panel.reasons, ['coverage_gap'])
+    assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    if (verdict.ok) assert.deepEqual(verdict.notRead, ['src/b.ts'])
+  })
+
+  it('puts a top-up finding through the cross-examination and the verifier', async () => {
+    const found = JSON.stringify({ findings: [raw('f1', 11, 'major', { title: 'TOPUP bug' })] })
+    const { deps, calls, left } = setup([
+      onlyA(),
+      onlyA(),
+      onlyB(found),
+      built(
+        '{"assessments":[{"id":"F1","stance":"agree","severity":"major","reason":""}]}',
+        0.1,
+        [],
+      ),
+      built('{"verdicts":[{"id":"F1","verdict":"confirmed","reason":"it is real"}]}', 0.1, [
+        'src/a.ts',
+      ]),
+    ])
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(calls.length, 5)
+    assert.equal(left(), 0)
+    assert.ok(stdinOf(calls[3]).includes('TOPUP bug'), 'the cross-examiner is shown it')
+    assert.ok(stdinOf(calls[4]).includes('TOPUP bug'), 'the verifier is shown it')
+    assert.equal(panel.blocking[0]?.lens, 'top-up')
+    assert.equal(panel.blocking[0]?.verdict, 'confirmed')
+    assert.equal(panel.gate, 'REVISE')
+    assert.deepEqual(panel.reasons, ['surviving_finding'])
+  })
+
+  it('gives the top-up the time limit of topup_minutes', async () => {
+    const { deps, calls } = setup([onlyA(), onlyA(), onlyB()])
+    await runPanel(deps, request, {
+      ...DEFAULT_PANEL_OPTIONS,
+      lensTimeoutMs: 111_000,
+      topupTimeoutMs: 444_000,
+    })
+    assert.deepEqual(
+      calls.map((call) => call.options.timeoutMs),
+      [111_000, 111_000, 444_000],
+    )
+  })
+
+  it('ends the review as prompt-too-large when the top-up saw prompt_as_file', async () => {
+    const { deps, calls } = setup([onlyA(), onlyA(), fixture('prompt-as-file')])
+    const result = await runPanel(deps, request)
+    assert.ok(!result.ok)
+    if (result.ok) return
+    assert.equal(result.stage, 'top-up')
+    assert.equal(result.failure.kind, 'prompt-too-large')
+    assert.equal(calls.length, 3)
   })
 })

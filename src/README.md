@@ -845,9 +845,9 @@ over SSH, with nobody logged in at the screen, may refuse `launchctl bootstrap g
 set the sentence gives launchctl's exit code and then says "the agent file is in place and loads at your next login at the
 screen"; without them (a refusal for another cause, such as the agent turned off in Login Items or an invalid file) it gives the exit
 code and says macOS did not load it, promising nothing. launchctl's own text is never shown for a bootstrap. The configuration is
-kept. A review row counts as life only when it was claimed within the review time limit (100 minutes: a first clone, 30, and the
+kept. A review row counts as life only when it was claimed within the review time limit (105 minutes: a first clone, 30, and the
 fetch of the pull request and of its base, 10 each, then the panel's longest run, three lens passes of 10 minutes, the
-cross-examination and the verifier of 5 each, plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
+top-up, the cross-examination and the verifier of 5 each, plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
 constants the checkout and the panel use); an older `reviewing` row is a crash leftover. A config that watches nothing records a pass
 like any other, and init adds `It watches nothing yet: list repositories under [repos] in config.toml.`
 
@@ -1410,12 +1410,12 @@ The output cap is per run: `ProcessPort.run` takes `outputCap`, and each review 
 fail a pass that read a few large files. Past the cap nothing more is buffered, the pass is ended, and it fails as
 `truncated`. Every other run keeps 1 MiB. The cap is memory only; the sandbox is unchanged.
 
-Coverage (`core/coverage.ts`, `PanelResult.coverage`) says what the lens passes actually opened of the changed files:
+Coverage (`core/coverage.ts`, `PanelResult.coverage`) says what the lens passes, and the top-up when it ran, actually opened of the changed files:
 
 ```text
  changed paths (git's list; the diff's own paths when none is given) ─┐
  parseDiff: new-side hunk ranges per file ───────────────────────────┼─► computeCoverage ─► Coverage
- Read calls of the lens passes, paths made relative to the checkout ┘
+ Read calls of the lens and top-up passes, paths relative to the checkout ┘
 ```
 
 A Read covers its window: `offset` to `offset + limit - 1` (`offset` is the 1-based first line; 0 is taken as 1; a `limit`
@@ -1468,7 +1468,15 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
  [2] intent lens        does the change do everything the title, description and commits say? a claim with no
    │                    matching change is one finding
  [3] scrutiny lens      only if a changed file is on the risk list (core/fileKinds.ts)
-   │        every Read, Grep and Glob call of [1] to [3] is recorded; they alone make the coverage
+   │        [1] and [2] are told to Read every changed file, with the paths; [3] its risky files
+   │        every Read, Grep and Glob call of [1] to [3] is recorded; they make the coverage
+   ▼
+ code: coverage so far; some required file or hunk still unread?
+   │     no ─► skip [3b]
+   ▼ yes
+ [3b] top-up            one extra pass, at most one per review, that only Reads the unread files and hunks
+   │                    (named exactly) and reports findings in the lenses' shape; its Reads join the coverage and
+   │                    its findings join the panel like a lens's (lens name `top-up`)
    ▼
  code: shuffle every finding (the injected Rng) ─► relabel F1.. ─► no lens name or source goes to a model
    │      nothing is merged; any finding above a nit?  no ─► skip [4] and [5]
@@ -1481,8 +1489,8 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    gave a reason (see "The verifier rule"); it is never told who found what, and is shown each
    │                    finding's lens severity, not the examiner's
    ▼
- code: group findings of different lenses on overlapping lines (display only), coverage of the lens passes'
-       Reads ─► decideGate ─► PanelResult
+ code: group findings of different lenses on overlapping lines (display only), coverage of every pass's
+       Reads (the top-up's included) ─► decideGate ─► PanelResult
 ```
 
 Every prompt says the title, description, commit messages, files and diff were written by a possibly hostile author, are
@@ -1514,8 +1522,8 @@ model's word is an input to it.
 | --- | --- | --- |
 | STOP | the diff is cut (the caller says so, or a hunk ends before the line counts in its header are met), or git's file list and the parsed diff disagree: no pass runs and nothing below is checked | `diff_truncated`, `file_list_mismatch` |
 | STOP | no file changed, or every changed file is deleted or an exempt known media or font file (so a deletion-only or media-only pull request never passes, whatever a pass read) | `nothing_to_read` |
-| STOP | files to read exist and no lens pass made a successful Read of a changed file (a failed Read, one outside the checkout, one with an unusable window, or of an unchanged file does not count) | `no_read_call` |
-| STOP | a required file (every changed file that is not deleted or an exempt media or font file) has a hunk that no Read of a lens pass covered, a required file with no hunks was never opened, or the file is a link, a submodule, not a regular file in the checkout, or a binary that is not exempt (found by git's Binary line or by a NUL byte in a file with no content diff), none of which any Read covers | `coverage_gap` |
+| STOP | files to read exist and no lens or top-up pass made a successful Read of a changed file (a failed Read, one outside the checkout, one with an unusable window, or of an unchanged file does not count) | `no_read_call` |
+| STOP | a required file (every changed file that is not deleted or an exempt media or font file) has a hunk that no Read of a lens or top-up pass covered (a lens pass that leaves a file or hunk unread is followed by one top-up pass that opens it, so this stops a review only when that pass did not cover it either), a required file with no hunks was never opened, or the file is a link, a submodule, not a regular file in the checkout, or a binary that is not exempt (found by git's Binary line or by a NUL byte in a file with no content diff), none of which any Read covers | `coverage_gap` |
 | STOP | a finding's lens and the examiner are on both sides of the nit line (a kept finding), or overlapping findings of different lenses are (a group with a nit and an above-nit member, whatever the verifier said) | `severity_split` |
 | STOP | any pass tried a tool outside Read, Grep and Glob and the sandbox refused it | `forbidden_tool_attempt` |
 | REVISE | a finding above a nit was confirmed by the verifier, was never put to it because there were more than `max_verified_findings` (when set), or was refuted without the verifier reading its file or giving a reason | `surviving_finding` |
@@ -1562,7 +1570,7 @@ The budget (`core/budget.ts`): `PanelOptions.totalBudgetUsd` is `null` by defaul
 a rolling split. A pass's `--max-budget-usd` is what is left of the total (the total minus the `total_cost_usd` of the
 passes so far; a pass whose `total_cost_usd` is missing, negative or not finite is counted as having spent its whole
 share, so the pool only shrinks) times the pass's weight over the summed weights of the passes that have not run and can still run, to the
-cent and never below one cent. Weights: correctness 3, intent 2, scrutiny 2, cross-examination 1.5, verifier 2. Scrutiny
+cent and never below one cent. Weights: correctness 3, intent 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2. Scrutiny
 counts only when its trigger matched; cross-examination and the verifier count until it is known they will not run.
 What a pass did not spend stays in the pool, so a clean pull request gives each lens more room. `claude` checks the cap
 between turns, so a pass can overshoot by one turn: the total is a target, not a hard ceiling.

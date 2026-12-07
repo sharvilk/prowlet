@@ -436,6 +436,7 @@ describe('the panel and usage', () => {
     const result = await runPanel(deps, request, {
       totalBudgetUsd: null,
       lensTimeoutMs: 1000,
+      topupTimeoutMs: 1000,
       crossTimeoutMs: 1000,
       verifyTimeoutMs: 1000,
       maxVerifiedFindings: null,

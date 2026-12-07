@@ -284,7 +284,7 @@ describe('a usage limit', () => {
   it('pauses PRowlet itself after usage_limit_repeats limits in a row when it is set, and the panel follows [timeouts]', async () => {
     const tune = {
       retries: { ...DEFAULT_RETRIES, usageLimitRepeats: 2 },
-      timeouts: { ...DEFAULT_TIMEOUTS, lensMs: 111, crossMs: 222, verifyMs: 333 },
+      timeouts: { ...DEFAULT_TIMEOUTS, lensMs: 111, topupMs: 444, crossMs: 222, verifyMs: 333 },
     }
     const { scheduling, clock, conditions } = setup({}, async () => 'closed', tune)
     enqueue(1)
@@ -301,8 +301,13 @@ describe('a usage limit', () => {
     assert.deepEqual(conditions, [{ kind: 'usage-limit-gave-up', scope: '', relimits: 2 }])
     const options = scheduling.panelOptions()
     assert.deepEqual(
-      [options.lensTimeoutMs, options.crossTimeoutMs, options.verifyTimeoutMs],
-      [111, 222, 333],
+      [
+        options.lensTimeoutMs,
+        options.topupTimeoutMs,
+        options.crossTimeoutMs,
+        options.verifyTimeoutMs,
+      ],
+      [111, 444, 222, 333],
     )
   })
 

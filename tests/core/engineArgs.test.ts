@@ -196,11 +196,14 @@ describe('every kind of pass carries the deny rules', () => {
       diff: `${request.diff}diff --git a/package.json b/package.json\n--- a/package.json\n+++ b/package.json\n@@ -1,2 +1,3 @@\n {\n+"x":1\n }\n`,
       changedFiles: ['src/a.ts', 'src/b.ts', 'package.json'],
     }
-    const { deps, calls } = scriptedPanel([normal, normal, normal], { stateFolder: STATE })
+    const { deps, calls } = scriptedPanel([normal, normal, normal, normal], {
+      stateFolder: STATE,
+    })
     deps.workspace.list = async () =>
       risky.changedFiles.map((path) => ({ path, kind: 'file' as const }))
     await runPanel(deps, risky)
-    contains(calls, 3)
+    // the three lenses leave package.json unread, so the top-up is the fourth pass
+    contains(calls, 4)
   })
 
   it('leaves the state folder out when it holds the real path of the checkout, and does not start when a denied folder does', async () => {
