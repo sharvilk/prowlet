@@ -8,19 +8,18 @@
 //   config.toml ─► repositories with approve = true ─► default branch ─► rules + classic protection
 //                                                    └─► on | off | unreadable ─► one result each
 
-import { resolveConfig } from './config.js'
-import { getDefaultBranch } from './github-api.js'
-import { GithubError } from './github-errors.js'
+import { readResolvedConfig } from './doctor-config.js'
+import { getDefaultBranch, softRead } from './github-api.js'
+import { repoKey } from './github-parse.js'
 import { readStaleApprovalRule } from './prStateReader.js'
 import type { StaleApprovalRule } from './prState.js'
 import { result } from './doctor-types.js'
 import type { CheckResult } from './doctor-types.js'
 import type { DoctorPorts } from './doctor-checks.js'
-import type { RepoKey } from './watch-types.js'
 
 const ACKNOWLEDGE = 'approval will need your acknowledgement for this repository'
 
-export function staleApprovalResult(repo: string, rule: StaleApprovalRule): CheckResult {
+function staleApprovalResult(repo: string, rule: StaleApprovalRule): CheckResult {
   const id = `approval.stale.${repo}`
   if (rule === 'on')
     return result(id, 'ok', `${repo}: its default branch dismisses approvals on new commits.`)
@@ -41,16 +40,14 @@ export function staleApprovalResult(repo: string, rule: StaleApprovalRule): Chec
 
 export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]> {
   const { app } = ports
-  let text: string
+  let resolved: Awaited<ReturnType<typeof readResolvedConfig>>
   try {
-    const file = await app.readConfig()
-    if (file.kind !== 'text') return []
-    text = file.text
+    resolved = await readResolvedConfig(app)
   } catch {
+    // an unreadable file is the config check's to report
     return []
   }
-  const resolved = resolveConfig(text, app.systemTimeZone())
-  if (!resolved.ok) return []
+  if (resolved === null || !resolved.ok) return []
   const approving = resolved.config.watch.repos.filter((r) => r.settings.approve === true)
   if (approving.length === 0) return []
 
@@ -68,14 +65,14 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
       )
       continue
     }
-    let rule: StaleApprovalRule
-    try {
-      const branch = await getDefaultBranch(http, pattern as RepoKey)
-      rule = await readStaleApprovalRule(http, pattern as RepoKey, branch)
-    } catch (error) {
-      if (!(error instanceof GithubError)) throw error
-      rule = 'unreadable'
-    }
+    const [owner, name] = pattern.split('/')
+    const repo = repoKey(owner ?? '', name ?? '')
+    const rule =
+      repo === null
+        ? 'unreadable'
+        : await softRead<StaleApprovalRule>('unreadable', async () =>
+            readStaleApprovalRule(http, repo, await getDefaultBranch(http, repo)),
+          )
     out.push(staleApprovalResult(pattern, rule))
   }
   return out

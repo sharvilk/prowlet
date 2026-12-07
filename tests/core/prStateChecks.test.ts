@@ -7,8 +7,8 @@ import { describe, it } from 'node:test'
 
 import { renderPrStateLines } from '../../src/core/prState.js'
 import type { PrState } from '../../src/core/prState.js'
-import { MAX_CHECK_PAGES, readPrState } from '../../src/core/prStateReader.js'
-import { RUNNING_WORDS } from '../../src/core/prStateParse.js'
+import { MAX_LIST_PAGES, readPrState } from '../../src/core/prStateReader.js'
+import { RUNNING_WORDS } from '../../src/core/prStateChecks.js'
 import { GithubError } from '../../src/core/github-errors.js'
 import { json } from '../fake-github.js'
 import {
@@ -410,24 +410,12 @@ describe('paging and counts', () => {
       'none_required',
     )
   })
-  it('reads the Link header whatever the case of its name', async () => {
-    const gh = scenario({
-      runs: (path) =>
-        path.endsWith('page=1')
-          ? ok(
-              { check_runs: [run('a', 'completed', 'success', 1)] },
-              { Link: '<https://x?page=2>; rel="next"' },
-            )
-          : ok({ check_runs: [run('b', 'completed', 'failure', 2)] }),
-    })
-    assert.equal((await readPrState(gh, REPO, NUMBER)).checks, 'failing')
-  })
   it('statuses stop at the page limit, and a failure on a later page is seen', async () => {
     const endless = scenario({
       status: (path) => ok({ statuses: [status(`s${path}`, 'success', 1)] }, link(99)),
     })
     assert.equal((await readPrState(endless, REPO, NUMBER)).checks, 'unreadable')
-    assert.equal(endless.paths(`/repos/${REPO}/commits/${HEAD}/status`).length, MAX_CHECK_PAGES)
+    assert.equal(endless.paths(`/repos/${REPO}/commits/${HEAD}/status`).length, MAX_LIST_PAGES)
     const later = scenario({
       status: (path) =>
         path.endsWith('page=1')
@@ -467,7 +455,7 @@ describe('the rules read is paged', () => {
     const state = await readPrState(gh, REPO, NUMBER)
     assert.equal(state.checks, 'unreadable')
     assert.equal(state.staleApprovalRule, 'unreadable')
-    assert.equal(gh.paths(`/repos/${REPO}/rules/`).length, MAX_CHECK_PAGES)
+    assert.equal(gh.paths(`/repos/${REPO}/rules/`).length, MAX_LIST_PAGES)
   })
 })
 

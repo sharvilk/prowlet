@@ -121,6 +121,40 @@ export async function readGithub(
   throw new GithubError('bad_response', `GitHub answered with status ${status}`, { status })
 }
 
+/** A read that may fail without failing the caller: a `GithubError` gives `fallback`, anything else is a bug and is thrown. */
+export async function softRead<T>(fallback: T, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (error) {
+    if (error instanceof GithubError) return fallback
+    throw error
+  }
+}
+
+/** Why a paged read stopped: at the last page, at the page limit, or at a `next` link that could not be followed. */
+export type PagedEnd = 'last' | 'limit' | 'bad_link'
+
+/**
+ * Reads a paged list one page at a time, handing each body to `onPage` as it arrives, so what was
+ * read before a failure stays with the caller. The `Link` header names are lower case (the port's
+ * rule). Stops after `maxPages`.
+ */
+export async function eachPage(
+  http: GithubHttp,
+  pathOf: (page: number) => string,
+  onPage: (body: unknown) => void,
+  maxPages: number,
+): Promise<PagedEnd> {
+  for (let page = 1; page <= maxPages; page++) {
+    const res = await readGithub(http, pathOf(page))
+    onPage(res.body)
+    const link = res.headers['link']
+    if (nextPage(link) !== null) continue
+    return link !== undefined && /rel="next"/.test(link) ? 'bad_link' : 'last'
+  }
+  return 'limit'
+}
+
 export async function getViewerLogin(http: GithubHttp): Promise<string> {
   return parseViewerLogin((await readGithub(http, '/user')).body)
 }
@@ -129,11 +163,12 @@ export async function getViewerLogin(http: GithubHttp): Promise<string> {
 export async function getTeamIds(http: GithubHttp): Promise<number[] | null> {
   const ids: number[] = []
   try {
-    for (let page = 1; page <= TEAM_MAX_PAGES; page++) {
-      const res = await readGithub(http, `/user/teams?per_page=100&page=${page}`)
-      ids.push(...parseTeams(res.body))
-      if (nextPage(res.headers['link']) === null) break
-    }
+    await eachPage(
+      http,
+      (page) => `/user/teams?per_page=100&page=${page}`,
+      (body) => ids.push(...parseTeams(body)),
+      TEAM_MAX_PAGES,
+    )
   } catch (error) {
     if (error instanceof GithubError && error.kind === 'forbidden') return null
     throw error
@@ -184,17 +219,18 @@ export async function listNotificationsSince(
   let malformed = 0
   const since = encodeURIComponent(sinceIso)
   const before = beforeIso === null ? '' : `&before=${encodeURIComponent(beforeIso)}`
-  for (let page = 1; page <= NOTIFICATION_MAX_PAGES; page++) {
-    const res = await readGithub(
-      http,
+  const end = await eachPage(
+    http,
+    (page) =>
       `/notifications?all=true&since=${since}${before}&per_page=${NOTIFICATION_PAGE_SIZE}&page=${page}`,
-    )
-    const parsed = parseNotifications(res.body)
-    threads.push(...parsed.threads)
-    malformed += parsed.malformed
-    if (nextPage(res.headers['link']) === null) return { threads, more: false, malformed }
-  }
-  return { threads, more: true, malformed }
+    (body) => {
+      const parsed = parseNotifications(body)
+      threads.push(...parsed.threads)
+      malformed += parsed.malformed
+    },
+    NOTIFICATION_MAX_PAGES,
+  )
+  return { threads, more: end === 'limit', malformed }
 }
 
 export async function searchReviewRequests(http: GithubHttp, page: number): Promise<SearchPage> {

@@ -14,6 +14,7 @@
 // measure of usage on a subscription and not a bill.
 
 import type { PassName } from './budget.js'
+import { isRecord, wholeNumber } from './jsonShape.js'
 
 /** One model's share of a run. */
 export type ModelUsage = {
@@ -48,15 +49,6 @@ export const MODEL_NAME_MAX = 100
 /** What a model name may hold: letters, digits and `. _ : - [ ]` (`opus[1m]`, an id with a `:`). */
 const MODEL_NAME = /^[A-Za-z0-9._:[\]-]+$/
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/** A count: a whole number, zero or more. Anything else is absent. */
-function count(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
-}
-
 /** A dollar amount or a duration: a finite number, zero or more. */
 function amount(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
@@ -70,10 +62,10 @@ function modelsOf(value: unknown): ModelUsage[] {
     if (model.length > MODEL_NAME_MAX || !MODEL_NAME.test(model) || !isRecord(entry)) continue
     models.push({
       model,
-      inputTokens: count(entry['inputTokens']),
-      outputTokens: count(entry['outputTokens']),
-      cacheReadTokens: count(entry['cacheReadInputTokens']),
-      cacheWriteTokens: count(entry['cacheCreationInputTokens']),
+      inputTokens: wholeNumber(entry['inputTokens']),
+      outputTokens: wholeNumber(entry['outputTokens']),
+      cacheReadTokens: wholeNumber(entry['cacheReadInputTokens']),
+      cacheWriteTokens: wholeNumber(entry['cacheCreationInputTokens']),
       costUsd: amount(entry['costUSD']),
     })
   }
@@ -103,14 +95,14 @@ export function readUsage(line: unknown): RunUsage {
         m.cacheWriteTokens !== null,
     )
   const tokens = (key: string, pick: (m: ModelUsage) => number | null): number | null =>
-    wellFormed ? sumOf(models.map(pick)) : count(usage[key])
+    wellFormed ? sumOf(models.map(pick)) : wholeNumber(usage[key])
   return {
     inputTokens: tokens('input_tokens', (m) => m.inputTokens),
     outputTokens: tokens('output_tokens', (m) => m.outputTokens),
     cacheReadTokens: tokens('cache_read_input_tokens', (m) => m.cacheReadTokens),
     cacheWriteTokens: tokens('cache_creation_input_tokens', (m) => m.cacheWriteTokens),
     costUsd: amount(record['total_cost_usd']),
-    turns: count(record['num_turns']),
+    turns: wholeNumber(record['num_turns']),
     durationMs: amount(record['duration_ms']),
     apiDurationMs: amount(record['duration_api_ms']),
     models,
