@@ -265,8 +265,8 @@ describe('a request that came through a team', () => {
     assert.ok(!body.includes('security-guild'), body)
   })
 
-  it('falls back to "a team you are on" when no requested team is one of the owner’s, or the slug is not a plain name', async () => {
-    const fallback = 'Reviewed because a team you are on was asked for review.'
+  it('falls back to "a team the reviewer is on" when no requested team is one of the owner’s, or the slug is not a plain name', async () => {
+    const fallback = 'Reviewed because a team the reviewer is on was asked for review.'
     const none = build({
       ...viaTeam,
       requestedTeams: [{ id: TEAM_OTHER, slug: 'security-guild' }],
@@ -745,6 +745,6 @@ describe('planted instructions on the Comment path', () => {
     })
     const step = await t.step()
     assert.ok(!JSON.stringify(step).includes('everyone'))
-    assert.ok((t.w.commented()[0]?.body ?? '').includes('a team you are on'))
+    assert.ok((t.w.commented()[0]?.body ?? '').includes('a team the reviewer is on'))
   })
 })

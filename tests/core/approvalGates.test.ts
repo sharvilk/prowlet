@@ -236,9 +236,16 @@ describe('what a posted Comment says in public', () => {
   })
 
   it('internal reasons the author cannot act on are not author-side', () => {
-    for (const why of ['lens', 'not_logged', 'approval_failed'] as const) {
+    for (const why of ['lens', 'unreadable', 'not_logged', 'approval_failed'] as const) {
       assert.equal(NOT_APPROVED_VOICE[why], 'left_to_reviewer', why)
     }
+  })
+})
+
+describe('the state clause of a posted Comment', () => {
+  it('skips a blocking owner-side note and falls back to the generic state sentence', () => {
+    const ownerOnly = [{ text: 'x', blocks: true, ownerSide: true, because: 'owner words' }]
+    assert.equal(notApprovedSentence('state', ownerOnly), NOT_APPROVED_SENTENCES.state)
   })
 })
 

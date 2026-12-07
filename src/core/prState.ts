@@ -220,7 +220,8 @@ export function classifyPrState(inputs: PrStateInputs): PrState {
 export type StateNote = {
   text: string
   blocks: boolean
-  ownerSide?: boolean
+  /** The note describes the owner's own configuration, so a posted Comment never lists it. */
+  ownerSide: boolean
   /** A short clause for "Not approved because: ..."; set on the notes that can block. */
   because?: string
 }
@@ -228,7 +229,7 @@ export type StateNote = {
 const note = (text: string, because?: string, blocks = true, ownerSide = false): StateNote => ({
   text,
   blocks,
-  ...(ownerSide ? { ownerSide } : {}),
+  ownerSide,
   ...(because === undefined ? {} : { because }),
 })
 

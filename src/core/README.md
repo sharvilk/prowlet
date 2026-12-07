@@ -1289,7 +1289,7 @@ can stop on them reads nothing (the head-move pass does that for a held approval
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
   12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
-  13    state read for that head      unreadable                the pull request's state could not be read             (same)
+  13    state read for that head      unreadable                approving is left to the reviewer                      the pull request's state could not be read
   14    stale-approval rule on, or    stale_rule                approval is held by the reviewer's settings            the base branch does not dismiss approvals on new commits and this
         accepted by the repository                                                                                     repository has not accepted that
   15    no state blocker              state                     the first blocking state note's own clause (below)     (same)
@@ -1483,7 +1483,7 @@ never lists them. The body starts with the summary line, which counts the
 findings by severity, highest first, then questions, refuted findings (a draft only) and nits: `PRowlet found 2 minor findings and 1 question; comments
 on the changed lines: 1, and the rest are listed below.` (a short Comment, the policy's `no_blocking`, starts
 `No blocking findings. Not approved because: <the first gate that did not hold>.`, for example `approval is held by the reviewer's settings`; a posted Comment carries the neutral clause or an author-side exact sentence, a draft the exact gate sentence). Then, when they apply, one line saying the review
-was given because a team was asked (``Reviewed because the `<slug>` team was asked for review.``, or `a team you are on`
+was given because a team was asked (``Reviewed because the `<slug>` team was asked for review.``, or `a team the reviewer is on`
 when the slug cannot be read) and the pull request's state notes as a list (`prState.ts` builds each note once, with its sentence and whether it blocks
 an approval; a posted Comment lists only the notes that block and are about the pull request, never the owner-side stale-approval notes, a draft lists them all). The body ends with the footer, `Posted by
 PRowlet for @<owner> · reviewed at <sha>` for a Comment or `Drafted with PRowlet, checked and sent by @<owner> ·
@@ -1670,7 +1670,7 @@ adds a row to `approval_holds` in the same `finish` transaction. The head-move p
 A request that reached the owner only through a team is reviewed like a direct one. Its body carries one line naming the
 team by the slug GitHub gives for the first requested team the owner is on (`requested_teams`); the slug is cleaned like
 other GitHub text (control characters removed, 100 characters) and must then be a plain team name (letters, digits,
-`_`, `.`, `-`), or the line says `a team you are on`. The slug appears only in that one body line, in a code span: it is
+`_`, `.`, `-`), or the line says `a team the reviewer is on`. The slug appears only in that one body line, in a code span: it is
 never in a notification, a history line or any other sentence for the owner.
 
 Every failure, and what the owner sees (a sentence is always PRowlet's own; nothing from the model, the pull request or
@@ -2250,7 +2250,7 @@ enabled classic protection cannot see its strict flag or review flags.
 `stateNotes(state, staleAcknowledged?)` builds the notes once: each has its fixed sentence (`text`), whether the condition stops an approval
 (`blocks`; a branch that is behind a base that does not require it only advises, and so does an unknown up-to-date requirement while the branch is known to be up to date;
 the stale-approval notes advise unless the caller passes `false`, meaning the repository has not accepted the rule, and then they block) and, on the notes that can block, a
-fixed clause (`because`) that a review which is not an approval gives after "Not approved because:". `stateBlocks(state)` is the
+fixed clause (`because`) that a review which is not an approval gives after "Not approved because:". Every note also has `ownerSide`, required so a new note must choose: true for the stale-approval notes, which describe the owner's own configuration and which a posted Comment never lists. `stateBlocks(state)` is the
 state-only list of blocking notes (a merge gate when nothing else blocks), which `approvalBlock` uses. A state that could
 not be read at all is `STATE_UNREAD_NOTE`. `renderPrStateLines(state)` is the notes' texts, one fixed sentence per
 condition, in this order:

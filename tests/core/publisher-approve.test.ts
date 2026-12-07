@@ -145,6 +145,7 @@ describe('an approval', () => {
       {
         text: 'Not approvable until the checks pass.',
         blocks: true,
+        ownerSide: false,
         because: 'the checks have not passed',
       },
     ]

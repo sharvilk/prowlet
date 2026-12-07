@@ -205,7 +205,7 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       { prState: clearState(HEAD, { checks: 'unknown', mergeGates: true }) },
       'the base branch has merge rules PRowlet cannot check',
     ],
-    ['an unreadable state', { prState: 'throws' }, NOT_APPROVED_SENTENCES.unreadable],
+    ['an unreadable state', { prState: 'throws' }, 'approving is left to the reviewer'],
     [
       'a base that keeps approvals after a push, not accepted',
       { prState: clearState(HEAD, { staleApprovalRule: 'off' }) },

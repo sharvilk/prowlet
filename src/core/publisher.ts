@@ -432,7 +432,7 @@ const TITLES_ONLY_NOTICE = (n: number): string =>
 
 /** The one line that says why a review was made for a request that came through a team. */
 function teamLine(team: { slug: string | null }): string {
-  const named = team.slug === null ? 'a team you are on' : `the ${shown(team.slug)} team`
+  const named = team.slug === null ? 'a team the reviewer is on' : `the ${shown(team.slug)} team`
   return `Reviewed because ${named} was asked for review.`
 }
 
@@ -486,7 +486,7 @@ function render(
   if (input.team !== undefined) lines.push('', teamLine(input.team))
   // A posted Comment lists only the notes that stop an approval and are about the pull request; the rest matter to the owner alone.
   const notes = posted
-    ? input.stateNotes.filter((note) => note.blocks && note.ownerSide !== true)
+    ? input.stateNotes.filter((note) => note.blocks && !note.ownerSide)
     : input.stateNotes
   if (notes.length > 0) lines.push('', ...notes.map((note) => `- ${note.text}`))
   for (const { title, items, kind } of groups(sections)) {
@@ -591,13 +591,13 @@ function readNotes(value: unknown): StateNote[] | null {
     if (!isRecord(entry)) return null
     const { text, blocks, because, ownerSide } = entry
     if (!isText(text) || typeof blocks !== 'boolean') return null
-    if (ownerSide !== undefined && typeof ownerSide !== 'boolean') return null
+    if (typeof ownerSide !== 'boolean') return null
     if (text.length > MAX_NOTE_CHARS) return null
     if (because !== undefined && (!isText(because) || because.length > MAX_NOTE_CHARS)) return null
     notes.push({
       text,
       blocks,
-      ...(ownerSide === true ? { ownerSide } : {}),
+      ownerSide,
       ...(because === undefined ? {} : { because }),
     })
   }
@@ -898,7 +898,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   const why = keptWhy === null ? {} : { why: keptWhy }
   // Why a short Comment is not an approval, for the owner's notification (the Comment itself says it in public words).
   const notApprovedNow = shown.headline === 'short' ? shown.notApproved : approvalWhy
-  const heldBy =
+  const notApprovedOutcome =
     notApprovedNow === null
       ? {}
       : {
@@ -922,7 +922,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     if (post !== null) {
       return approving
         ? { kind: 'approved', ...done, sentence: SENTENCES.approved }
-        : { kind: 'posted', ...done, sentence: SENTENCES.posted, ...heldBy }
+        : { kind: 'posted', ...done, sentence: SENTENCES.posted, ...notApprovedOutcome }
     }
     if (keptWhy !== null) {
       return {
@@ -947,7 +947,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
       const posted = { reviewId: found, inline: null, inBody: null }
       return approving
         ? { kind: 'approved', ...posted, sentence: SENTENCES.approved }
-        : { kind: 'posted', ...posted, sentence: SENTENCES.posted, ...heldBy }
+        : { kind: 'posted', ...posted, sentence: SENTENCES.posted, ...notApprovedOutcome }
     }
     maybePosted = true
   }

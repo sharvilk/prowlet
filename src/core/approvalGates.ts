@@ -105,7 +105,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   closed: 'author',
   base_moved: 'author',
   head_moved: 'author',
-  unreadable: 'author',
+  unreadable: 'left_to_reviewer',
   state: 'author',
   not_logged: 'left_to_reviewer',
   approval_failed: 'left_to_reviewer',
@@ -235,9 +235,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
 /** The sentence for a short Comment's reason; for `state` the first blocking note's own clause. */
 export function notApprovedSentence(why: NotApprovedWhy, notes: readonly StateNote[]): string {
   if (why !== 'state') return NOT_APPROVED_SENTENCES[why]
-  const first = notes.find(
-    (note) => note.blocks && note.ownerSide !== true && note.because !== undefined,
-  )
+  const first = notes.find((note) => note.blocks && !note.ownerSide && note.because !== undefined)
   return first?.because ?? NOT_APPROVED_SENTENCES.state
 }
 

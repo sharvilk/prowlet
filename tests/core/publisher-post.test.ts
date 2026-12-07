@@ -49,7 +49,7 @@ const open: LivePull = {
   repositoryId: '5001',
 }
 
-const note = (text: string, blocks = true): StateNote => ({ text, blocks })
+const note = (text: string, blocks = true): StateNote => ({ text, blocks, ownerSide: false })
 const CHECKS = note('Not approvable until the checks pass.')
 
 const COMMENT: CommentInput['decision'] = { kind: 'comment', reason: 'findings' }
@@ -276,7 +276,7 @@ describe('the body and footer of a posted review', () => {
         { slug: 'platform-reviewers' },
         'Reviewed because the `platform-reviewers` team was asked for review.',
       ],
-      [{ slug: null }, 'Reviewed because a team you are on was asked for review.'],
+      [{ slug: null }, 'Reviewed because a team the reviewer is on was asked for review.'],
     ] as const) {
       const c = comment({ team })
       await publish(c.input)

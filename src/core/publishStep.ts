@@ -603,13 +603,13 @@ function posted(
   p: Plan,
   reviewId: number,
   note = 'posted a Comment review',
-  heldBy?: NotApprovedWhy,
+  notApprovedWhy?: NotApprovedWhy,
   heldSentence?: string,
 ): PublishStepResult {
   // A Comment held back from approval by the pull request's state alone leaves a hold the head-move pass re-decides.
   const decision = p.decision
   const holds =
-    heldBy === 'state' || (decision.kind === 'comment' && decision.notApproved === 'state')
+    notApprovedWhy === 'state' || (decision.kind === 'comment' && decision.notApproved === 'state')
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
