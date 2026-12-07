@@ -13,6 +13,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Set it up](#set-it-up)
 - [What it posts](#what-it-posts)
 - [What it costs](#what-it-costs)
+- [Limits, timeouts and tries](#limits-timeouts-and-tries)
 - [Day to day](#day-to-day)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
