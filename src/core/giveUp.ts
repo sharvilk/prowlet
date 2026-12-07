@@ -20,6 +20,7 @@
 // gives nothing up, and its stored state is counted against that number.
 
 import type { TomlTable } from './toml.js'
+import { rejectUnknownKeys } from './limits.js'
 import type { Say } from './limits.js'
 
 export type Timeouts = {
@@ -69,17 +70,11 @@ export const RETRY_KEYS: Readonly<Record<keyof Retries, string>> = {
   usageLimitRepeats: 'usage_limit_repeats',
 }
 
-function unknownKeys(table: TomlTable, known: readonly string[], where: string, say: Say): void {
-  for (const key of Object.keys(table)) {
-    if (!known.includes(key)) say(`${where}.${key}`, 'unknown setting')
-  }
-}
-
 /** The `[timeouts]` table, each key a number of minutes above 0 (a timer is always needed, so 0 is refused). */
 export function resolveTimeouts(table: TomlTable | undefined, say: Say): Timeouts {
   const timeouts: Timeouts = { ...DEFAULT_TIMEOUTS }
   if (table === undefined) return timeouts
-  unknownKeys(table, Object.values(TIMEOUT_KEYS), 'timeouts', say)
+  rejectUnknownKeys(table, Object.values(TIMEOUT_KEYS), 'timeouts', say)
   for (const field of Object.keys(TIMEOUT_KEYS) as (keyof Timeouts)[]) {
     const key = TIMEOUT_KEYS[field]
     const value = table[key]
@@ -97,7 +92,7 @@ export function resolveTimeouts(table: TomlTable | undefined, say: Say): Timeout
 export function resolveRetries(table: TomlTable | undefined, say: Say): Retries {
   const retries: Retries = { ...DEFAULT_RETRIES }
   if (table === undefined) return retries
-  unknownKeys(table, Object.values(RETRY_KEYS), 'retries', say)
+  rejectUnknownKeys(table, Object.values(RETRY_KEYS), 'retries', say)
   for (const field of Object.keys(RETRY_KEYS) as (keyof Retries)[]) {
     const key = RETRY_KEYS[field]
     const value = table[key]

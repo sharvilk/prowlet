@@ -412,6 +412,58 @@ describe('prowlet status', () => {
     assert.equal(store.listEvents(20).length, 7, 'without the setting nothing is removed again')
   })
 
+  it('keeps only the newest handled notifications once a command has read notifications_kept', async () => {
+    const h = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[limits]\nnotifications_kept = 2\n`,
+    })
+    await h.run('status')
+    const note = (n: number) => ({
+      kind: 'failed' as const,
+      jobId: n,
+      repo: 'acme/api',
+      number: n,
+      headSha: 'a'.repeat(40),
+      title: 't',
+      summary: 's',
+      counts: {},
+      reviewId: null,
+      condition: null,
+      episode: `e${n}`,
+      dry: false,
+      createdAt: n,
+    })
+    for (let n = 1; n <= 8; n++) {
+      const id = store.raiseNotification(note(n))
+      assert.ok(id)
+      store.markSent(id, 100 + n)
+    }
+    assert.ok(store.listRecent(50).length <= 3, `${store.listRecent(50).length} rows`)
+    const open = harness()
+    await open.run('status')
+    for (let n = 9; n <= 14; n++) {
+      const id = store.raiseNotification(note(n))
+      assert.ok(id)
+      store.markSent(id, 100 + n)
+    }
+    assert.ok(store.listRecent(50).length >= 7, 'without the setting nothing is removed again')
+  })
+
+  it('gives a job up after the second failure when [retries] claim_attempts is 2', async () => {
+    const h = harness({ kind: 'text', text: `${WATCH_ALL}[retries]\nclaim_attempts = 2\n` })
+    enqueue(1)
+    h.setReviewer(() => Promise.resolve(failResult('timeout', 'ran out of time')))
+    assert.match(
+      (await h.run('run', '--once')).out,
+      /failed: the review ran out of time; it stays queued\n$/,
+    )
+    assert.match(
+      (await h.run('run', '--once')).out,
+      /failed: the review ran out of time; given up\n$/,
+    )
+    assert.deepEqual([store.listJobs()[0]?.state, store.listJobs()[0]?.attempts], ['failed', 2])
+  })
+
   it('lists the limits, timeouts and tries that are set, and nothing when none is', async () => {
     const none = harness()
     assert.ok(!(await none.run('status')).out.includes('limits '))

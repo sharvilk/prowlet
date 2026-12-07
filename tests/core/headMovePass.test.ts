@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { GithubError } from '../../src/core/github-errors.js'
 import { HEAD_MOVE_EVERY_MS, headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
+import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import { claimReviewJob } from '../../src/core/watcher.js'
 import { parseWatchConfig } from '../../src/core/watch-scope.js'
@@ -56,8 +57,13 @@ function rig(
     if (want === '404') return json(404, { message: 'Not Found' })
     return json(200, pullJson({ number: n, head: sha(0xa0 + n), users: [OWNER], ...want }))
   })
-  const deps: HeadMovePassDeps = { http: gh, store, clock, dry: false }
-  return { gh, clock, deps, watchDeps: { http: gh, store, clock, config: ALL } }
+  const deps: HeadMovePassDeps = { http: gh, store, clock, dry: false, limits: NO_LIMITS }
+  return {
+    gh,
+    clock,
+    deps,
+    watchDeps: { http: gh, store, clock, config: ALL, retries: DEFAULT_RETRIES, limits: NO_LIMITS },
+  }
 }
 
 /** The pull request's reads, not counting anything else. */

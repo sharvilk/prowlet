@@ -283,6 +283,20 @@ describe('runPanel: the gate', () => {
     assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
   })
 
+  it('gives each pass the time limit of its own setting: lens, cross-examination and verifier', async () => {
+    const { deps, calls } = setup([major, normal, agree, confirmed])
+    await runPanel(deps, request, {
+      ...DEFAULT_PANEL_OPTIONS,
+      lensTimeoutMs: 111_000,
+      crossTimeoutMs: 222_000,
+      verifyTimeoutMs: 333_000,
+    })
+    assert.deepEqual(
+      calls.map((call) => call.options.timeoutMs),
+      [111_000, 111_000, 222_000, 333_000],
+    )
+  })
+
   it('is REVISE when a finding above a nit survives the verifier', async () => {
     const { deps, calls } = setup([major, normal, agree, confirmed])
     const panel = panelOf(await runPanel(deps, request))

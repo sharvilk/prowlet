@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { GithubError, TokenUnavailableError } from '../../src/core/github-errors.js'
+import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import { failureSentence } from '../../src/core/history.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
 import { claimReviewJob, SERVER_ATTEMPT_WINDOW_MS, watchOnce } from '../../src/core/watcher.js'
 import type { PassReport, WatchDeps } from '../../src/core/watcher.js'
 import { DEFAULT_WATCH_CONFIG, parseWatchConfig } from '../../src/core/watch-scope.js'
@@ -70,7 +72,7 @@ function env(
     gh,
     store,
     clock,
-    deps: { http: gh, store, clock, config: cfg },
+    deps: { http: gh, store, clock, config: cfg, retries: DEFAULT_RETRIES, limits: NO_LIMITS },
     notify,
     hits: search.hits,
   }
@@ -192,6 +194,19 @@ describe('the first start', () => {
     assert.ok(!first.events.some((x) => x.type === 'confirmation_cap_reached'))
     assert.equal(store.listJobs(['backlog']).length, 205)
   })
+
+  for (const confirmationsPerPass of [null, 10]) {
+    it(`raises no cap event for a pull request that stays pending because its read failed (limit ${confirmationsPerPass})`, async () => {
+      const e = env()
+      e.deps.limits = { confirmationsPerPass, claimSweepJobs: null }
+      e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' }, { number: 2 })
+      e.gh.on('/repos/acme/api/pulls/1', json(500, { message: 'Server Error' }))
+      e.gh.on('/repos/acme/api/pulls/2', json(200, pullJson({ number: 2 })))
+      const report = await watchOnce(e.deps)
+      assert.equal(store.getCheck('acme/api', 1)?.verdict, 'pending')
+      assert.ok(!report.events.some((x) => x.type === 'confirmation_cap_reached'))
+    })
+  }
 
   it('lists a backlog the size of the first pass limit across passes without queueing any of it', async () => {
     const e = env()

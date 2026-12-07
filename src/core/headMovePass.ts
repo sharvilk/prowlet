@@ -46,7 +46,6 @@ import type {
   HeadMoveRecord,
   HeadMoveReview,
 } from './headMoves.js'
-import { NO_LIMITS } from './limits.js'
 import type { Limits } from './limits.js'
 import { asciiLower } from './marker.js'
 import { findViewerReviews, listReviews } from './publishFacts.js'
@@ -95,8 +94,8 @@ export type HeadMovePassDeps = {
    * `Ports.approvalSwitchOverride` (`tests/lint/policy-switch-override.test.ts` pins where it may be named).
    */
   approvalSwitchOverride?: boolean
-  /** `pulls_per_pass`, `reserved_non_approval_pulls` and `holds_per_pass`: how many one pass looks at; null looks at all. The built-in is no limit. */
-  limits?: Pick<Limits, 'pullsPerPass' | 'reservedNonApprovalPulls' | 'holdsPerPass'>
+  /** `pulls_per_pass`, `reserved_non_approval_pulls` and `holds_per_pass`: how many one pass looks at; null looks at all. */
+  limits: Pick<Limits, 'pullsPerPass' | 'reservedNonApprovalPulls' | 'holdsPerPass'>
   /** A dry run queues nothing and raises nothing: it writes one history line saying what it would have done. */
   dry: boolean
   /**
@@ -583,7 +582,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   let holds: StoredApprovalHold[] = []
   try {
     login = store.getState().login
-    const { pullsPerPass, reservedNonApprovalPulls, holdsPerPass } = deps.limits ?? NO_LIMITS
+    const { pullsPerPass, reservedNonApprovalPulls, holdsPerPass } = deps.limits
     pulls = store.listOutcomePulls(pullsPerPass, reservedNonApprovalPulls ?? 0)
     if (deps.approval !== undefined) {
       holds = store.listApprovalHolds(holdsPerPass, clock.now())

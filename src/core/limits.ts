@@ -88,6 +88,18 @@ export const LIMIT_KEYS: Readonly<Record<keyof Limits, string>> = {
 
 export type Say = (key: string, message: string) => void
 
+/** Says `unknown setting` for each key of a table that nothing reads. */
+export function rejectUnknownKeys(
+  table: TomlTable,
+  known: readonly string[],
+  where: string,
+  say: Say,
+): void {
+  for (const key of Object.keys(table)) {
+    if (!known.includes(key)) say(`${where}.${key}`, 'unknown setting')
+  }
+}
+
 /** A whole number from 0 up; 0 is "no limit". Anything else is an issue and `undefined`. */
 export function readCount(
   table: TomlTable,
@@ -108,10 +120,7 @@ export function readCount(
 export function resolveLimits(table: TomlTable | undefined, say: Say): Limits {
   const limits: Limits = { ...NO_LIMITS }
   if (table === undefined) return limits
-  const known = new Set(Object.values(LIMIT_KEYS))
-  for (const key of Object.keys(table)) {
-    if (!known.has(key)) say(`limits.${key}`, 'unknown setting')
-  }
+  rejectUnknownKeys(table, Object.values(LIMIT_KEYS), 'limits', say)
   for (const field of Object.keys(LIMIT_KEYS) as (keyof Limits)[]) {
     const read = readCount(table, LIMIT_KEYS[field], say, 'limits')
     if (read !== undefined) limits[field] = read

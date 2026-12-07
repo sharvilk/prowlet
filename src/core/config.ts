@@ -29,7 +29,14 @@ import {
   resolveTimeouts,
 } from './giveUp.js'
 import type { Retries, Timeouts } from './giveUp.js'
-import { LIMIT_KEYS, describeLimits, readCount, resolveLimits } from './limits.js'
+import {
+  LIMIT_KEYS,
+  describeLimits,
+  readCount,
+  rejectUnknownKeys,
+  resolveLimits,
+} from './limits.js'
+import type { Say } from './limits.js'
 import type { Limits } from './limits.js'
 import { resolveScheduleConfig } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
@@ -96,6 +103,24 @@ const KNOWN_KEYS = new Set([
 ])
 const NOTIFY_KEYS = ['macos', 'webhook']
 export const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
+
+/**
+ * One of the tables whose keys are all settings (`limits`, `timeouts`, `retries`): its resolved value, or
+ * the defaults after saying so when the name holds something that is not a table.
+ */
+function resolveTable<T>(
+  root: TomlTable,
+  name: string,
+  resolve: (table: TomlTable | undefined, say: Say) => T,
+  say: Say,
+): T {
+  const table = root[name]
+  if (table !== undefined && !isTable(table)) {
+    say(name, `'${name}' must be a table`)
+    return resolve(undefined, say)
+  }
+  return resolve(table, say)
+}
 
 function isTable(value: TomlValue | undefined): value is TomlTable {
   return typeof value === 'object' && !Array.isArray(value)
@@ -190,29 +215,14 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
   const clonesTable = root['clones']
   if (clonesTable !== undefined && !isTable(clonesTable)) add('clones', "'clones' must be a table")
   else if (clonesTable !== undefined) {
-    for (const key of Object.keys(clonesTable)) {
-      if (key !== 'max_gib') add(`clones.${key}`, 'unknown setting')
-    }
+    rejectUnknownKeys(clonesTable, ['max_gib'], 'clones', add)
     const maxGib = readCount(clonesTable, 'max_gib', add, 'clones')
     if (maxGib !== undefined) clones = { maxGib }
   }
 
-  let limits: Limits = resolveLimits(undefined, add)
-  const limitsTable = root['limits']
-  if (limitsTable !== undefined && !isTable(limitsTable)) add('limits', "'limits' must be a table")
-  else limits = resolveLimits(limitsTable, add)
-
-  let timeouts = resolveTimeouts(undefined, add)
-  const timeoutsTable = root['timeouts']
-  if (timeoutsTable !== undefined && !isTable(timeoutsTable))
-    add('timeouts', "'timeouts' must be a table")
-  else timeouts = resolveTimeouts(timeoutsTable, add)
-
-  let retries = resolveRetries(undefined, add)
-  const retriesTable = root['retries']
-  if (retriesTable !== undefined && !isTable(retriesTable))
-    add('retries', "'retries' must be a table")
-  else retries = resolveRetries(retriesTable, add)
+  const limits = resolveTable(root, 'limits', resolveLimits, add)
+  const timeouts = resolveTable(root, 'timeouts', resolveTimeouts, add)
+  const retries = resolveTable(root, 'retries', resolveRetries, add)
 
   if (issues.length > 0 || schedule === undefined) {
     issues.sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity))

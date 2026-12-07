@@ -105,7 +105,7 @@ export type PublishStepInput = {
   /** The description and commit messages the panel's reviewer read, uncut: scanned as well as the fresh read. */
   pullText?: { body: string; commitMessages: readonly string[] }
   /** `footer_files`: how many files a review's footer names; null or absent names them all. */
-  footerFiles?: number | null
+  footerFiles: number | null
   dry: boolean
   /** The watcher's state: the signed-in login, the owner's teams, the pause switch. */
   state: Pick<WatchState, 'login' | 'teamIds' | 'paused'>
@@ -765,7 +765,7 @@ async function liveEffect(
     notOpened: p.notOpened,
     deleted: p.deleted,
     binary: p.binary,
-    footerFiles: input.footerFiles ?? null,
+    footerFiles: input.footerFiles,
     ...(p.team === undefined ? {} : { team: p.team }),
     stateNotes: await stateNotesOf(input, repo, p),
     ownerLogin: p.viewer,

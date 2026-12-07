@@ -11,8 +11,6 @@
 
 import { isBaseline } from './baseline.js'
 import { GithubError } from './github-errors.js'
-import { DEFAULT_RETRIES } from './giveUp.js'
-import { NO_LIMITS } from './limits.js'
 import type { Limits } from './limits.js'
 import type { Retries } from './giveUp.js'
 import {
@@ -54,10 +52,10 @@ export type WatchDeps = {
   store: WatchStore
   clock: Clock
   config: WatchConfig
-  /** When to give up on a job or a read; the built-in tries when left out. */
-  retries?: Pick<Retries, 'claimAttempts' | 'readAttempts'>
-  /** `confirmations_per_pass` and `claim_sweep_jobs`; null for no limit, which is also the built-in. */
-  limits?: Pick<Limits, 'confirmationsPerPass' | 'claimSweepJobs'>
+  /** When to give up on a job or a read. */
+  retries: Pick<Retries, 'claimAttempts' | 'readAttempts'>
+  /** `confirmations_per_pass` and `claim_sweep_jobs`; null for no limit. */
+  limits: Pick<Limits, 'confirmationsPerPass' | 'claimSweepJobs'>
 }
 
 /** Things that happened which the person may want to read about, once. */
@@ -379,11 +377,14 @@ async function confirmAll(
   fail: (e: unknown) => boolean,
 ): Promise<void> {
   const { store } = deps
-  for (const p of store.listPending((deps.limits ?? NO_LIMITS).confirmationsPerPass)) {
+  const batch = store.listPending(deps.limits.confirmationsPerPass)
+  // What the limit held back, counted before the pass changes anything: a pull request still pending
+  // because its read failed is waiting for another reason and is not counted.
+  const heldBack = store.countPending() - batch.length
+  for (const p of batch) {
     if (await confirmOne(deps, viewer, p, report, fail)) return
   }
-  const left = store.countPending()
-  if (left > 0) report.events.push({ type: 'confirmation_cap_reached', left })
+  if (heldBack > 0) report.events.push({ type: 'confirmation_cap_reached', left: heldBack })
 }
 
 /** Reads one pending pull request and decides it. True means stop the pass (a global failure). */
@@ -458,9 +459,7 @@ async function confirmOne(
     if (error instanceof GithubError && (error.kind === 'server' || error.kind === 'bad_request')) {
       // A fault with this pull request alone must not slow the watcher for everything else: it
       // stays pending, is counted, and is settled as unreadable after a few tries.
-      if (
-        store.noteReadFailure(p.repo, p.number) >= (deps.retries ?? DEFAULT_RETRIES).readAttempts
-      ) {
+      if (store.noteReadFailure(p.repo, p.number) >= deps.retries.readAttempts) {
         skip('unreadable', { detail: error.message })
       }
       return false
@@ -575,7 +574,7 @@ export const SERVER_ATTEMPT_WINDOW_MS = 15 * 60_000
  * sent.
  */
 export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<ReviewJob | undefined> {
-  const sweep = (deps.limits ?? NO_LIMITS).claimSweepJobs ?? Infinity
+  const sweep = deps.limits.claimSweepJobs ?? Infinity
   for (let tried = 0; tried < sweep; tried++) {
     const job = deps.store.claimNext(deps.clock.now())
     if (job === undefined) return undefined
@@ -710,7 +709,7 @@ async function prepareClaimed(
         job.id,
         now,
         reason,
-        (deps.retries ?? DEFAULT_RETRIES).claimAttempts,
+        deps.retries.claimAttempts,
         claimFailedNotification(
           {
             jobId: job.id,

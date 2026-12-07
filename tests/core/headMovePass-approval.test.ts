@@ -82,6 +82,7 @@ function rig(over: { switchOverride?: boolean | undefined; dry?: boolean } = {})
     store,
     clock: fixedClock(T0),
     dry: over.dry ?? false,
+    limits: NO_LIMITS,
     memory,
     approval: {
       writer: () => {
