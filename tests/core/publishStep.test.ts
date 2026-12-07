@@ -52,7 +52,7 @@ describe('the panel verdict', () => {
     }
   })
 
-  it('keeps an unsure finding in a blocking group out of the questions, in dropped', () => {
+  it('an unsure finding is a question whatever its group, even in a blocking one', () => {
     const { panel } = outcomeOf({ kept: [blocker('b')], agreed: [major('u')] })
     const blockingFinding = panel.blocking[0]
     const unsureFinding = panel.dropped[0]
@@ -68,8 +68,8 @@ describe('the panel verdict', () => {
     unsureFinding.group = 'G1'
     const grouped = panelVerdict({ ...panel, groups: [group('blocking')] })
     assert.ok(grouped.ok)
-    assert.equal(grouped.verdict.questions, 0)
-    assert.equal(grouped.verdict.dropped, 1)
+    assert.equal(grouped.verdict.questions, 1)
+    assert.equal(grouped.verdict.dropped, 0)
     const ungrouped = panelVerdict({ ...panel, groups: [group('clear')] })
     assert.ok(ungrouped.ok)
     assert.equal(ungrouped.verdict.questions, 1)

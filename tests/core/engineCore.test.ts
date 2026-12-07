@@ -492,7 +492,7 @@ describe('prompts', () => {
     assert.ok(reviewerPrompt(input).includes('`````\n+ a ``` b'))
   })
 
-  it('asks the disprove pass to count unsure as refuted and to answer for every finding', () => {
+  it('asks the disprove pass to use unsure only for a real doubt and to answer for every finding', () => {
     const text = disprovePrompt(input, [finding('f1', { title: 'bad' })])
     assert.match(text, /put to the author as a question/)
     assert.match(text, /"id": "f1"/)

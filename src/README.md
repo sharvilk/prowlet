@@ -1542,7 +1542,7 @@ file's old path, names a file the checkout does not hold, so the verifier cannot
 and is posted as a question.
 
 What `PanelResult` holds: `gate`, `reasons`, `head` (the request's commit), `blocking` (above a nit, confirmed or never
-verified), `nits`, `dropped` (above a nit, refuted or unsure with grounds; the publication verdict turns the unsure ones into questions, so only refuted ones stay dropped), `groups` and `binaryFiles` (as above), `coverage` (as above), `riskFiles`
+verified), `nits`, `dropped` (above a nit, refuted or unsure with grounds; the publication verdict turns the unsure ones into questions, so its own `dropped` holds only refuted ones), `groups` and `binaryFiles` (as above), `coverage` (as above), `riskFiles`
 (path and kind, for the owner's own never-approve list), `lenses` (per lens: ran, findings, cost, Reads, or why it did
 not run), `unsureOnSerious` (verdicts of unsure on a finding whose lens severity was major or blocker, counted and
 nothing more), `verifierUnread` (findings kept blocking because the verifier would have dropped them without reading
