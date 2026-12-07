@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import type { Finding } from '../../src/core/findings.js'
-import { NOT_APPROVED_SENTENCES, publicNotApprovedSentence } from '../../src/core/approvalGates.js'
+import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
 import { markerFor } from '../../src/core/marker.js'
 import type { StateNote } from '../../src/core/prState.js'
 import {
@@ -181,7 +181,7 @@ describe('the body and footer of a posted review', () => {
     assert.equal(
       bodyOf(w.commented()[0]),
       [
-        `No blocking findings. Not approved because: ${publicNotApprovedSentence('switch_off', [])}.`,
+        "No blocking findings. Not approved because: approval is held by the reviewer's settings.",
         '1 nit; comments on the changed lines: 1, and the rest are listed below.',
         '',
         '- Not approvable until the checks pass.',
@@ -203,7 +203,7 @@ describe('the body and footer of a posted review', () => {
     assert.equal((await publish(input)).kind, 'posted')
     assert.ok(
       bodyOf(w.commented()[0]).startsWith(
-        `No blocking findings. Not approved because: ${publicNotApprovedSentence('switch_off', [])}.\n`,
+        "No blocking findings. Not approved because: approval is held by the reviewer's settings.\n",
       ),
     )
   })
@@ -217,7 +217,7 @@ describe('the body and footer of a posted review', () => {
     const body = bodyOf(w.commented()[0])
     assert.ok(
       body.startsWith(
-        `No blocking findings. Not approved because: ${publicNotApprovedSentence('unspecified', [])}.\n`,
+        'No blocking findings. Not approved because: approving is left to the reviewer.\n',
       ),
     )
     assert.ok(!body.includes(NOT_APPROVED_SENTENCES.switch_off))

@@ -191,6 +191,8 @@ export type PublishOutcome =
       sentence: string
       /** Set on a short Comment, and why it is not an approval: the exact reason, which the Comment itself words for its author. */
       notApproved?: NotApprovedWhy
+      /** The exact sentence for `notApproved` (for `state`, the first blocking note's clause), for the owner's notification. */
+      notApprovedSentence?: string
     }
   | { kind: 'kept_as_draft'; reviewId: number; why: NotPostedWhy; sentence: string }
   | {
@@ -482,8 +484,10 @@ function render(
   const lines: string[] = firstLines(input, sections, posted)
   if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
   if (input.team !== undefined) lines.push('', teamLine(input.team))
-  // A posted Comment lists only the notes that stop an approval; the rest matter to the owner alone.
-  const notes = posted ? input.stateNotes.filter((note) => note.blocks) : input.stateNotes
+  // A posted Comment lists only the notes that stop an approval and are about the pull request; the rest matter to the owner alone.
+  const notes = posted
+    ? input.stateNotes.filter((note) => note.blocks && note.ownerSide !== true)
+    : input.stateNotes
   if (notes.length > 0) lines.push('', ...notes.map((note) => `- ${note.text}`))
   for (const { title, items, kind } of groups(sections)) {
     if (items.length === 0) continue
@@ -585,11 +589,17 @@ function readNotes(value: unknown): StateNote[] | null {
   const notes: StateNote[] = []
   for (const entry of value as unknown[]) {
     if (!isRecord(entry)) return null
-    const { text, blocks, because } = entry
+    const { text, blocks, because, ownerSide } = entry
     if (!isText(text) || typeof blocks !== 'boolean') return null
+    if (ownerSide !== undefined && typeof ownerSide !== 'boolean') return null
     if (text.length > MAX_NOTE_CHARS) return null
     if (because !== undefined && (!isText(because) || because.length > MAX_NOTE_CHARS)) return null
-    notes.push({ text, blocks, ...(because === undefined ? {} : { because }) })
+    notes.push({
+      text,
+      blocks,
+      ...(ownerSide === true ? { ownerSide } : {}),
+      ...(because === undefined ? {} : { because }),
+    })
   }
   return notes
 }
@@ -888,7 +898,13 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   const why = keptWhy === null ? {} : { why: keptWhy }
   // Why a short Comment is not an approval, for the owner's notification (the Comment itself says it in public words).
   const notApprovedNow = shown.headline === 'short' ? shown.notApproved : approvalWhy
-  const heldBy = notApprovedNow === null ? {} : { notApproved: notApprovedNow }
+  const heldBy =
+    notApprovedNow === null
+      ? {}
+      : {
+          notApproved: notApprovedNow,
+          notApprovedSentence: notApprovedSentence(notApprovedNow, shown.stateNotes),
+        }
 
   let attempt = plan(view, false)
   let result = await write(view, attempt, marker, post)

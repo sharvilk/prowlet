@@ -23,13 +23,19 @@ const APPROVE: Setup = { publish: 'post', approve: true }
 type Rig = ReturnType<typeof build>
 
 /** Nothing was approved: the review went out as a Comment, and the Comment says why. */
-async function assertCommentInstead(t: Rig, because: string): Promise<PublishStepResult> {
+async function assertCommentInstead(
+  t: Rig,
+  because: string,
+  exact?: string,
+): Promise<PublishStepResult> {
   const step = await t.step()
   assert.deepEqual(t.w.approved(), [], 'no approval')
   assert.equal(t.w.commented().length, 1, 'a Comment was posted instead')
   const body = t.w.commented()[0]?.body ?? ''
   assert.ok(body.includes(`Not approved because: ${because}.`), body)
   assert.equal(step.notification?.kind, 'posted')
+  if (exact !== undefined)
+    assert.equal(step.notification?.summary, `Not approved because: ${exact}.`)
   assert.equal(step.outcome?.kind, 'posted')
   return step
 }
@@ -302,9 +308,42 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     }
   })
 
-  it('a finding the verifier dropped is not approved over, and the Comment says so', async () => {
+  it('a stale-approval rule the repository has not accepted is neutral in public, with no note about it, and exact for the owner', async () => {
+    const t = build({ ...APPROVE, prState: clearState(HEAD, { staleApprovalRule: 'off' }) })
+    const step = await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(
+      body.includes("Not approved because: approval is held by the reviewer's settings."),
+      body,
+    )
+    assert.ok(!/dismiss/i.test(body), body)
+    assert.equal(
+      step.notification?.summary,
+      `Not approved because: ${NOT_APPROVED_SENTENCES.stale_rule}.`,
+    )
+    const drafted = build({
+      publish: 'draft',
+      approve: true,
+      prState: clearState(HEAD, { staleApprovalRule: 'off' }),
+      outcome: outcomeOf({ kept: [blocker()] }),
+    })
+    await drafted.step()
+    assert.ok((drafted.w.created()[0]?.body ?? '').includes('does not dismiss approvals'))
+  })
+
+  it('a state hold tells the owner the specific clause in the notification', async () => {
+    const t = build({ ...APPROVE, prState: clearState(HEAD, { checks: 'failing' }) })
+    const step = await t.step()
+    assert.equal(step.notification?.summary, 'Not approved because: the checks have not passed.')
+  })
+
+  it('a finding the verifier dropped is not approved over, and the owner is told the exact reason', async () => {
     const t = build({ ...APPROVE, outcome: outcomeOf({ dropped: [major('d')] }) })
-    await t.step()
+    const dropped = await t.step()
+    assert.equal(
+      dropped.notification?.summary,
+      `Not approved because: ${NOT_APPROVED_SENTENCES.dropped}.`,
+    )
     assert.deepEqual(t.w.approved(), [])
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(
@@ -402,14 +441,22 @@ describe('between the decision and the write, every gate is read again', () => {
 
   it('where the Comment’s own look still allows it, the Comment is posted and says why it is not an approval', async () => {
     const t = build({ ...APPROVE, ownerSwitchLater: false })
-    await assertCommentInstead(t, publicNotApprovedSentence('owner_switch_off', []))
+    await assertCommentInstead(
+      t,
+      "approval is held by the reviewer's settings",
+      NOT_APPROVED_SENTENCES.owner_switch_off,
+    )
     const label = build({ ...APPROVE, after: { head: HEAD, labels: ['no-ai-approve'] } })
     await assertCommentInstead(label, NOT_APPROVED_SENTENCES.label)
     const state = build({
       ...APPROVE,
       prStateLater: clearState(HEAD, { conflicts: 'conflicting' }),
     })
-    await assertCommentInstead(state, 'the pull request has a merge conflict')
+    await assertCommentInstead(
+      state,
+      'the pull request has a merge conflict',
+      'the pull request has a merge conflict',
+    )
   })
 
   it('where the Comment’s own look says no too, the review stays a private draft', async () => {
@@ -535,7 +582,11 @@ describe('the base branch and a lost approval', () => {
 describe('the approval record, written before the approval', () => {
   it('a record that cannot be written means no approval: the Comment goes out instead', async () => {
     const t = build({ ...APPROVE, logged: 'throws' })
-    await assertCommentInstead(t, NOT_APPROVED_SENTENCES.not_logged)
+    await assertCommentInstead(
+      t,
+      'approving is left to the reviewer',
+      NOT_APPROVED_SENTENCES.not_logged,
+    )
   })
 
   it('a head that already has a record is never approved again, and a lost answer is only looked for', async () => {

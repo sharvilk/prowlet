@@ -30,6 +30,11 @@ const OWNER_SIDE = (Object.keys(NOT_APPROVED_VOICE) as NotApprovedWhy[]).filter(
   (why) => NOT_APPROVED_VOICE[why] !== 'author',
 )
 
+const NOT_APPROVED_VOICE_CLAUSES = [
+  "approval is held by the reviewer's settings",
+  'approving is left to the reviewer',
+]
+
 const OTHER_HEAD = 'd'.repeat(40)
 
 /** A change to a file outside the ordinary source, test and documentation files. */
@@ -187,7 +192,7 @@ describe('property: an approval is written exactly when every gate holds, at bot
         ...(stateLater === undefined ? {} : { prStateLater: stateLater }),
       }
       const t = build(setup)
-      await t.step()
+      const step = await t.step()
 
       const noBlocker = outcomeKind === 'clean' || outcomeKind === 'nits'
       const labelBlocks = (list: readonly string[]): boolean =>
@@ -238,6 +243,19 @@ describe('property: an approval is written exactly when every gate holds, at bot
           assert.ok(!reason.includes(NOT_APPROVED_SENTENCES[why]), `${why} leaked: ${reason}`)
         }
         assert.ok(!/prowlet approvals|\byou\b/i.test(reason), reason)
+      }
+      for (const sent of t.w.commented()) {
+        const said = /Not approved because: ([^\n]*)\./.exec(sent.body)?.[1]
+        if (said === undefined) continue
+        const summary = step.notification?.summary ?? ''
+        const exact = (Object.keys(NOT_APPROVED_VOICE) as NotApprovedWhy[]).filter(
+          (why) => summary === `Not approved because: ${NOT_APPROVED_SENTENCES[why]}.`,
+        )
+        const neutral = NOT_APPROVED_VOICE_CLAUSES.includes(said)
+        assert.ok(
+          neutral ? exact.length === 1 : summary === `Not approved because: ${said}.`,
+          `the owner is told the exact reason: ${summary} for ${said}`,
+        )
       }
 
       const called = new Set(t.w.calls.map((c) => c.method))

@@ -128,6 +128,10 @@ describe('a repository that posts', () => {
     const t = build({ ...POST, outcome: outcomeOf({ kept: [nit()] }) })
     const step = await t.step()
     assert.equal(step.notification?.kind, 'posted')
+    assert.equal(
+      step.notification?.summary,
+      'Not approved because: approving is not turned on for this repository.',
+    )
     const sent = t.w.commented()[0]
     assert.ok(
       sent?.body.startsWith(

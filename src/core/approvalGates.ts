@@ -83,7 +83,8 @@ const PUBLIC_CLAUSES = {
 
 /**
  * Who each reason speaks to. `author` reasons are about the pull request and stay as they are in a posted
- * Comment, so its author can act on them; the others are about the owner and post one of `PUBLIC_CLAUSES`.
+ * Comment, so its author can act on them; the others are about the owner or PRowlet's own workings, which
+ * the author cannot act on, and post one of `PUBLIC_CLAUSES`.
  * A new reason has to be classified here or the compiler fails.
  */
 export const NOT_APPROVED_VOICE: Readonly<
@@ -100,14 +101,14 @@ export const NOT_APPROVED_VOICE: Readonly<
   dropped: 'left_to_reviewer',
   unspecified: 'left_to_reviewer',
   label: 'author',
-  lens: 'author',
+  lens: 'left_to_reviewer',
   closed: 'author',
   base_moved: 'author',
   head_moved: 'author',
   unreadable: 'author',
   state: 'author',
-  not_logged: 'author',
-  approval_failed: 'author',
+  not_logged: 'left_to_reviewer',
+  approval_failed: 'left_to_reviewer',
 }
 
 export type ApprovalGateFacts = {
@@ -234,11 +235,16 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
 /** The sentence for a short Comment's reason; for `state` the first blocking note's own clause. */
 export function notApprovedSentence(why: NotApprovedWhy, notes: readonly StateNote[]): string {
   if (why !== 'state') return NOT_APPROVED_SENTENCES[why]
-  const first = notes.find((note) => note.blocks && note.because !== undefined)
+  const first = notes.find(
+    (note) => note.blocks && note.ownerSide !== true && note.because !== undefined,
+  )
   return first?.because ?? NOT_APPROVED_SENTENCES.state
 }
 
-/** The sentence a posted Comment shows for a reason: the exact one when it is about the pull request, otherwise a neutral clause that names no setting. */
+/**
+ * The sentence a posted Comment shows for a reason: the exact one when it is about the pull request,
+ * otherwise a neutral clause that names no setting.
+ */
 export function publicNotApprovedSentence(
   why: NotApprovedWhy,
   notes: readonly StateNote[],

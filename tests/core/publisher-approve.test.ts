@@ -9,6 +9,7 @@ import { markerFor } from '../../src/core/marker.js'
 import { postHeldApproval } from '../../src/core/approvalHolds.js'
 import { SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type { ApproveInput, LivePull } from '../../src/core/publisher.js'
+import { notApprovedSentence } from '../../src/core/approvalGates.js'
 import type { NotApprovedWhy } from '../../src/core/approvalGates.js'
 import type { StateNote } from '../../src/core/prState.js'
 import { finding } from '../findingFixtures.js'
@@ -131,6 +132,7 @@ describe('an approval', () => {
         inBody: 0,
         sentence: SENTENCES.posted,
         notApproved: why,
+        notApprovedSentence: notApprovedSentence(why, []),
       })
       assert.deepEqual(order, ['read', 'commentLook'], why)
       assert.deepEqual(w.approved(), [])

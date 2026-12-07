@@ -44,12 +44,7 @@ import { panelVerdict } from './panelVerdict.js'
 import type { PanelResult } from './panelResult.js'
 import { scanPreTrust } from './pretrust.js'
 import type { PreTrustResult } from './pretrust.js'
-import {
-  approvalBlock,
-  approvalFactsNow,
-  notApprovedSentence,
-  onSkipList,
-} from './approvalGates.js'
+import { approvalBlock, approvalFactsNow, onSkipList } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import { NEEDS_YOU_SUMMARIES, decideWithSwitch } from './publication-policy.js'
@@ -609,6 +604,7 @@ function posted(
   reviewId: number,
   note = 'posted a Comment review',
   heldBy?: NotApprovedWhy,
+  heldSentence?: string,
 ): PublishStepResult {
   // A Comment held back from approval by the pull request's state alone leaves a hold the head-move pass re-decides.
   const decision = p.decision
@@ -619,9 +615,7 @@ function posted(
       kind: 'posted',
       counts: countsOf(p.findings, true),
       // The Comment words this reason neutrally for the author; the owner is told the exact one.
-      ...(heldBy === undefined
-        ? {}
-        : { summary: `Not approved because: ${notApprovedSentence(heldBy, [])}.` }),
+      ...(heldSentence === undefined ? {} : { summary: `Not approved because: ${heldSentence}.` }),
     }),
     ...outcomeFor(input, p, 'posted', reviewId, holds ? { holdsApproval: true } : {}),
     note: `${note} as review ${reviewId}`,
@@ -832,7 +826,14 @@ async function liveEffect(
       return approved(input, p, result.reviewId)
     case 'posted':
       trace.reviewId = result.reviewId
-      return posted(input, p, result.reviewId, undefined, result.notApproved)
+      return posted(
+        input,
+        p,
+        result.reviewId,
+        undefined,
+        result.notApproved,
+        result.notApprovedSentence,
+      )
     case 'approval_failed': {
       // The record exists, so there is no second attempt: the review is a private draft and an approval that may exist is reconciled later.
       trace.reviewId = result.reviewId
