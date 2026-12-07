@@ -10,6 +10,27 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- PRowlet no longer limits a review on its own: every limit that stopped or shrank one is now a setting in `config.toml`
+  and is off until you set it (a whole number, or `0` for none). New `[limits]` keys: `max_diff_chars` (was 500,000
+  characters, and git's diff output was cut at 1 MiB), `max_verified_findings` (was 20), `max_commit_messages` (was 250),
+  `pr_body_chars` (was 20,000), `commit_message_chars` (was 2,000), `commit_messages_chars` (was 60,000),
+  `review_md_chars` (was 64 KiB), `footer_files` (was 50), `pulls_per_pass` (was 50), `non_approval_reserve` (was 20;
+  it needs `pulls_per_pass`), `holds_per_pass` (was 10), `confirmations_per_pass` (was 200), `claim_sweep` (was 10),
+  `history_events` (was 1000) and `notifications_kept` (was 1000). `[clones] max_gib` (was 20) is now no limit unless set.
+  A pull request of more than 250 commits is reviewed: GitHub lists only 250, so the rest of the messages are read with
+  `git log` from the clone.
+- The give-up rules are settings that keep today's values: `[timeouts]` `lens_minutes` (10), `cross_minutes` (5),
+  `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30), and `[retries]` `claim_attempts` (3),
+  `read_attempts` (3) and `usage_limit_repeats` (5). The circuit breaker's three failures stay fixed.
+- `prowlet status` and `prowlet doctor` list the limits, timeouts and tries you have set.
+- Ceilings on existing settings are gone: `max_reviews_per_day` (was at most 10000), `review_budget_usd` (was 0.05 to
+  50, now any number above 0), `clones.max_gib` (was 1 to 100000) and `watch.safety_net_search_minutes` (was 1 to 1440).
+- `accept_stale_approval` now defaults to true on every repository entry: approval works on a repository you opt in
+  even where the base branch does not dismiss stale approvals. Set `accept_stale_approval = false` to require the
+  branch rule. `prowlet doctor` and `prowlet approvals` say "accepted by default" when the key is absent.
+
 ## [0.1.0-beta.4] - 2026-12-07
 
 ### Added
