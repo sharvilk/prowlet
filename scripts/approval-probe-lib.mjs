@@ -1,0 +1,51 @@
+// The pure parts of approval-probe.mjs: reading the command line and refusing a repository that is not a
+// throwaway one. No network, no clock, nothing started.
+
+/** The only repositories the probe will touch: a name that ends in this. */
+export const THROWAWAY_SUFFIX = '-approval-test'
+
+const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
+
+export const USAGE =
+  'usage: node scripts/approval-probe.mjs --repo owner/name-approval-test --pr N [--wait-minutes M] [--poll-seconds S]'
+
+/**
+ * `{ repo, number, waitMinutes, pollSeconds }` from the arguments, or `{ error }` with the one sentence to print.
+ * The repository has to be `owner/name` with a name ending in `-approval-test`; anything else is refused.
+ */
+export function parseArgs(argv) {
+  const values = new Map()
+  for (let i = 0; i < argv.length; i += 2) {
+    const flag = argv[i]
+    const value = argv[i + 1]
+    if (!['--repo', '--pr', '--wait-minutes', '--poll-seconds'].includes(flag ?? '')) {
+      return { error: `unknown argument ${JSON.stringify(flag)}; ${USAGE}` }
+    }
+    if (value === undefined || value.startsWith('--') || values.has(flag)) {
+      return { error: `${flag} needs one value, given once; ${USAGE}` }
+    }
+    values.set(flag, value)
+  }
+  const repo = values.get('--repo')
+  const pr = values.get('--pr')
+  if (repo === undefined || pr === undefined) return { error: USAGE }
+  if (!REPO.test(repo)) return { error: `--repo must be written owner/name; ${USAGE}` }
+  const name = repo.split('/')[1] ?? ''
+  if (!name.endsWith(THROWAWAY_SUFFIX) || name === THROWAWAY_SUFFIX) {
+    return {
+      error: `refusing ${repo}: the probe only touches a repository whose name ends in ${THROWAWAY_SUFFIX}`,
+    }
+  }
+  if (!/^[1-9][0-9]{0,8}$/.test(pr))
+    return { error: `--pr must be a pull request number; ${USAGE}` }
+  const whole = (flag, fallback, max) => {
+    const raw = values.get(flag)
+    if (raw === undefined) return fallback
+    return /^[1-9][0-9]{0,5}$/.test(raw) && Number(raw) <= max ? Number(raw) : null
+  }
+  const waitMinutes = whole('--wait-minutes', 10, 120)
+  const pollSeconds = whole('--poll-seconds', 15, 600)
+  if (waitMinutes === null) return { error: `--wait-minutes must be a whole number from 1 to 120` }
+  if (pollSeconds === null) return { error: `--poll-seconds must be a whole number from 1 to 600` }
+  return { repo: repo.toLowerCase(), number: Number(pr), waitMinutes, pollSeconds }
+}
