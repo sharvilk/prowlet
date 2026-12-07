@@ -2604,7 +2604,7 @@ describe('runPanel: the top-up pass', () => {
       assert.deepEqual(
         panel.passRecords.map((p) => p.pass),
         recorded,
-        'a pass that answered badly was paid for; one cut off has no figures',
+        'a pass that answered badly and one that was cut off are both recorded',
       )
       assert.deepEqual(
         result.passUsage?.map((p) => p.pass),
@@ -2621,7 +2621,7 @@ describe('runPanel: the top-up pass', () => {
     it('is a STOP coverage_gap with the lens findings when the top-up times out', async () => {
       const timedOut = { stdout: onlyB(), over: { timedOut: true } }
       const { deps, calls } = setup([...lensesWithNit(), timedOut])
-      assertKeptTheLenses(await runPanel(deps, request), calls, ['correctness', 'intent'])
+      assertKeptTheLenses(await runPanel(deps, request), calls, ['correctness', 'intent', 'top-up'])
     })
 
     it('is a STOP coverage_gap with the lens findings when the top-up answers badly', async () => {
@@ -2633,6 +2633,139 @@ describe('runPanel: the top-up pass', () => {
       const { deps } = setup([...lensesWithNit(), onlyB('{"findings":"not a list"}')])
       const panel = panelOf(await runPanel(deps, request))
       assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'], 'its Read of b.ts does not count')
+    })
+
+    it('keeps the refused forbidden calls of a top-up that then fails', async () => {
+      const refused = streamOf([
+        readOf(`${ROOT}/src/b.ts`),
+        { tool: 'Bash', input: { command: 'echo hi' }, ok: false },
+      ])
+      const { deps } = setup([...lensesWithNit(), { stdout: refused, over: { timedOut: true } }])
+      const panel = panelOf(await runPanel(deps, request))
+      assert.ok(panel.reasons.includes('forbidden_tool_attempt'))
+      assert.equal(panel.passRecords.at(-1)?.forbiddenRefused, 1)
+    })
+
+    it('ends the review when the top-up made a forbidden call the sandbox did not refuse', async () => {
+      const control = setup([fixture('forbidden-tool')])
+      const inLens = await runPanel(control.deps, request)
+      assert.ok(!inLens.ok)
+      if (!inLens.ok) assert.equal(inLens.failure.kind, 'forbidden-tool')
+
+      const { deps, calls } = setup([...lensesWithNit(), fixture('forbidden-tool')])
+      const result = await runPanel(deps, request)
+      assert.ok(!result.ok)
+      if (result.ok) return
+      assert.equal(result.stage, 'top-up')
+      assert.equal(result.failure.kind, 'forbidden-tool')
+      assert.equal(calls.length, 3)
+    })
+
+    it('ends the review for each limit that pauses the whole service', async () => {
+      const retry = JSON.stringify({
+        type: 'system',
+        subtype: 'api_retry',
+        error: 'rate_limit',
+        error_status: 429,
+        retry_delay_ms: 2000,
+      })
+      const cases: [string, Reply][] = [
+        ['usage-limit', fixture('usage-limit')],
+        [
+          'throttle',
+          { stdout: `${retry}\nsomething else\n`, over: { exit: { code: 1, signal: null } } },
+        ],
+        [
+          'admin-pause',
+          {
+            stdout: JSON.stringify({
+              type: 'result',
+              subtype: 'error',
+              is_error: true,
+              result: 'disabled by your admin',
+            }),
+            over: { exit: { code: 1, signal: null } },
+          },
+        ],
+      ]
+      for (const [kind, reply] of cases) {
+        const { deps } = setup([...lensesWithNit(), reply])
+        const result = await runPanel(deps, request)
+        assert.ok(!result.ok, kind)
+        if (result.ok) continue
+        assert.equal(result.stage, 'top-up', kind)
+        assert.equal(result.failure.kind, kind)
+      }
+    })
+
+    describe('is still paid for', () => {
+      const major11 = JSON.stringify({ findings: [raw('f1', 11, 'major')] })
+      const crossReply = built(
+        '{"assessments":[{"id":"F1","stance":"agree","severity":"major","reason":""}]}',
+        0.1,
+        [],
+      )
+      const verifyReply = built(
+        '{"verdicts":[{"id":"F1","verdict":"confirmed","reason":"it is real"}]}',
+        0.1,
+        [],
+      )
+      const options = { ...DEFAULT_PANEL_OPTIONS, totalBudgetUsd: 1.5 }
+      /** A stream that read b.ts and then failed having been billed `cost`. */
+      const overBudget = (cost: number): string =>
+        built('x', cost, ['src/b.ts'])
+          .split('\n')
+          .slice(0, -1)
+          .concat(
+            JSON.stringify({
+              type: 'result',
+              subtype: 'error_max_budget_usd',
+              is_error: true,
+              result: 'x',
+              total_cost_usd: cost,
+            }),
+          )
+          .join('\n')
+
+      it('with the cost it reported, in what the later passes may spend and in the totals', async () => {
+        const { deps, calls } = setup([
+          onlyA(major11),
+          onlyA(),
+          overBudget(0.29),
+          crossReply,
+          verifyReply,
+        ])
+        const panel = panelOf(await runPanel(deps, request, options))
+        assert.equal(calls.length, 5)
+        const spent = 0.1 + 0.1 + 0.29
+        assert.equal(
+          budgetOf(calls[3]),
+          passBudgetUsd({ totalUsd: 1.5, spentUsd: spent, ahead: ['cross', 'verifier'] }),
+        )
+        assert.equal(
+          budgetOf(calls[4]),
+          passBudgetUsd({ totalUsd: 1.5, spentUsd: spent + 0.1, ahead: ['verifier'] }),
+        )
+        assert.ok(Math.abs(panel.costUsd - (spent + 0.2)) < 1e-9)
+        assert.equal(panel.passRecords.length, 5)
+        assert.equal(panel.passRecords[2]?.pass, 'top-up')
+        assert.equal(panel.passRecords[2]?.costUsd, 0.29)
+      })
+
+      it('with its whole share when it timed out and reported no cost', async () => {
+        const timedOut = { stdout: onlyB(), over: { timedOut: true } }
+        const { deps, calls } = setup([onlyA(major11), onlyA(), timedOut, crossReply, verifyReply])
+        const panel = panelOf(await runPanel(deps, request, options))
+        assert.equal(calls.length, 5)
+        const share = budgetOf(calls[2])
+        assert.ok(share > 0)
+        assert.equal(panel.passRecords[2]?.costUsd, share)
+        assert.equal(
+          budgetOf(calls[3]),
+          passBudgetUsd({ totalUsd: 1.5, spentUsd: 0.2 + share, ahead: ['cross', 'verifier'] }),
+        )
+        assert.equal(panel.passRecords.length, 5)
+      })
     })
 
     it('still ends the review when the top-up read outside the checkout', async () => {

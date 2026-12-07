@@ -76,7 +76,9 @@ Each review runs up to 6 `claude -p` passes on your own Claude seat (2 to 3 lens
 unopened, the cross-examination and the verifier). The correctness and intent lenses are told to open each changed file
 and the scrutiny lens its risky ones; if some files or changed lines are still unopened after the lenses, one extra
 short top-up pass opens just those (never more than one per review). A review whose files are still unopened after the
-top-up, or whose top-up could not finish, goes to you as needs-you. A pull request that gets new commits can be
+top-up, or whose top-up failed in an ordinary way (a time-out, an unusable answer), goes to you as needs-you; a top-up
+that hit a hard failure (a stop you asked for, a read outside the checkout, a tool the sandbox does not allow, a pull
+request too big, or a limit that pauses the service) fails the attempt, which is tried again later. A pull request that gets new commits can be
 reviewed again, so a busy repository costs more. There is no spending cap by default. In `config.toml`, under
 `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and `max_reviews_per_day` caps the
 reviews in a day. `prowlet pause` stops starting reviews at any time.
@@ -146,7 +148,7 @@ its tokens and its API-equivalent dollars, which is what `claude` reports for th
 subscription it is a measure of usage, not a bill. How much of your plan is left is not available to PRowlet. Today is
 the calendar day in your time zone; the last 7 days and `--days N` are rolling windows counted back from now.
 `prowlet status` shows today's total, and `prowlet log` has one line per attempt. The records are kept and never pruned
-(about five small rows per attempt).
+(up to six small rows per attempt).
 
 ## Day to day
 

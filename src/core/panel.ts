@@ -20,7 +20,8 @@
 //   pass's Reads (the top-up's included), then decideGate ─► PanelResult
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
-// failure and the name of the pass; there is never a result from fewer passes. A model never decides
+// failure and the name of the pass; there is never a result from fewer passes. The one exception is the
+// top-up: when it fails in an ordinary way the review goes on without it (a STOP on the files still unread). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
 import { passBudgetUsd } from './budget.js'
@@ -150,11 +151,12 @@ const LENSES: readonly LensName[] = ['correctness', 'intent', 'scrutiny']
 
 /**
  * Failures that end the review even from the top-up: a stop the owner asked for, the outside-read tripwire, a
- * prompt too big for any pass, and the limits that pause the whole service. Any other top-up failure is soft.
+ * call to a tool outside the sandbox that was not refused, a prompt too big for any pass, and the limits that pause the whole service. Any other top-up failure is soft.
  */
 const HARD_TOPUP_FAILURES: ReadonlySet<FailureKind> = new Set([
   'aborted',
   'outside-read',
+  'forbidden-tool',
   'prompt-too-large',
   'usage-limit',
   'throttle',
@@ -442,7 +444,15 @@ async function runPasses(
     timeoutMs: number,
     ahead: PassName[],
   ): Promise<
-    { ok: true; value: StreamRun; chargedUsd: number } | { ok: false; failure: EngineFailure }
+    | { ok: true; value: StreamRun; chargedUsd: number }
+    | {
+        ok: false
+        failure: EngineFailure
+        /** What the failed pass itself is charged: its reported cost, else its whole share. */
+        chargedUsd: number
+        forbiddenRefused: number
+        record: PassRecord
+      }
   > {
     const total = options.totalBudgetUsd
     const budgetUsd = total === null ? null : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
@@ -468,12 +478,33 @@ async function runPasses(
       // Every pass that ran is recorded; one cut off before claude reported has no figures.
       passUsage.push({ pass, usage: failure.usage ?? NO_USAGE })
       const charged = spentUsd + (failure.spentUsd ?? 0)
-      if (failure.kind !== 'aborted' && outsideTouches(toolCalls ?? [], spellings).succeeded > 0) {
+      const outsideCalls = outsideTouches(toolCalls ?? [], spellings)
+      const reported = failure.spentUsd
+      const ownUsd =
+        reported !== undefined && Number.isFinite(reported) && reported >= 0
+          ? reported
+          : (budgetUsd ?? 0)
+      const refused = (toolCalls ?? []).filter(
+        (call) => call.forbidden === true && call.ok === false,
+      ).length
+      const record: PassRecord = {
+        pass,
+        costUsd: ownUsd,
+        readCalls: readCount(toolCalls ?? []),
+        forbiddenRefused: refused,
+        outsideRefused: outsideCalls.refused,
+      }
+      const extra = { chargedUsd: ownUsd, forbiddenRefused: refused, record }
+      if (failure.kind !== 'aborted' && outsideCalls.succeeded > 0) {
         const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)
         if (charged > 0) tripped.failure.spentUsd = charged
-        return tripped
+        return { ...tripped, ...extra }
       }
-      return { ok: false, failure: charged > 0 ? { ...failure, spentUsd: charged } : failure }
+      return {
+        ok: false,
+        failure: charged > 0 ? { ...failure, spentUsd: charged } : failure,
+        ...extra,
+      }
     }
     // A cost that is missing, negative or not finite is not believed: the pass is taken to have spent
     // its whole share, so the pool left for later passes can only shrink.
@@ -485,7 +516,19 @@ async function runPasses(
     if (outside.succeeded > 0) {
       const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)
       if (spentUsd + costUsd > 0) tripped.failure.spentUsd = spentUsd + costUsd
-      return tripped
+      const record: PassRecord = {
+        pass,
+        costUsd,
+        readCalls: readCount(ran.value.toolCalls),
+        forbiddenRefused: ran.value.forbiddenRefused,
+        outsideRefused: outside.refused,
+      }
+      return {
+        ...tripped,
+        chargedUsd: costUsd,
+        forbiddenRefused: ran.value.forbiddenRefused,
+        record,
+      }
     }
     spentUsd += costUsd
     forbiddenRefused += ran.value.forbiddenRefused
@@ -572,7 +615,7 @@ async function runPasses(
     const answer = ran.ok
       ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'top-up' })
       : null
-    if (ran.ok && answer !== null && answer.ok) {
+    if (ran.ok && answer?.ok) {
       signals = addSignals(signals, answer.value.signals)
       coverageCalls.push(...ran.value.toolCalls)
       found.push({ lens: 'top-up', findings: answer.value.findings })
@@ -585,7 +628,13 @@ async function runPasses(
       })
     } else {
       // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are
-      // dropped, the gate then stops on the files still unread, and the lenses' findings stand.
+      // dropped, the gate then stops on the files still unread, and the lenses' findings stand. What the pass
+      // cost is still charged, and a forbidden call it made and was refused still counts.
+      if (!ran.ok) {
+        spentUsd += ran.chargedUsd
+        forbiddenRefused += ran.forbiddenRefused
+        passRecords.push(ran.record)
+      }
       lensRecords.push({ lens: 'top-up', ran: false, why: 'did not finish' })
     }
   }

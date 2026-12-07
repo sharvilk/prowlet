@@ -413,15 +413,15 @@ running it; the code does not count days. `prowlet init` installs a background s
 `--dry`, so for the dry day run `prowlet init --no-service`, then `prowlet start --dry` in a terminal; once you are
 satisfied, `prowlet service install` starts the live service.
 
-A pull request with more than 250 commits (GitHub lists no more) has its commit messages read with `git log base..head` from the clone; only when `max_commits` is set and exceeded, or the commit text is past the sizes the pre-trust scan reads (all messages together 500,000 characters, one message 20,000), does the review end as too big, before any paid pass (the owner is told to review it themselves; the scan sizes are a protective bound that was applied at publish already, so this only moves the refusal ahead of the spend). Otherwise a review is the review panel: between 2 and 5 `claude -p` runs, one after another (`passes` on the result is the count),
+A pull request with more than 250 commits (GitHub lists no more) has its commit messages read with `git log base..head` from the clone; only when `max_commits` is set and exceeded, or the commit text is past the sizes the pre-trust scan reads (all messages together 500,000 characters, one message 20,000), does the review end as too big, before any paid pass (the owner is told to review it themselves; the scan sizes are a protective bound that was applied at publish already, so this only moves the refusal ahead of the spend). Otherwise a review is the review panel: between 2 and 6 `claude -p` runs, one after another (`passes` on the result is the count),
 and by default none of them has a spending cap (only its time limit): `claude` is told `--max-budget-usd` only when
 `review_budget_usd` is set, and then that amount is the review's total, split across the passes by weight (`core/README.md`,
 "The scheduler"). The runs are the correctness lens and the intent lens
 (always, so 2 at the least), the scrutiny lens (only when a changed file is on the risk list), the cross-examination and the verifier
 (only when a lens left a finding above a nit; the verifier is skipped above `max_verified_findings`, when that is set). So a clean pull request costs 2 runs, a
 clean one touching a workflow or a manifest 3, one with findings 4, and one with findings and a risky file 5 (more findings than `max_verified_findings`, when that is set,
-skip the verifier: one run fewer); a review that fails at a pass has paid for the passes before it and is tried again from the
-start (up to three attempts).
+skip the verifier: one run fewer); and a top-up, when the lenses left a changed file or hunk unread, adds one more run to any of these, so 6 at the most. A review that fails at a pass has paid for the passes before it and is tried again from the
+start (up to three attempts). The top-up is the exception: when it fails in an ordinary way (a time-out, an unusable answer) the review is not tried again but goes on without it, and only a failure that is also hard for any pass (see "Atomic" below) is tried again.
 
 The intent lens is given the pull request's description and commit messages whole unless `prompt_body_chars`, `prompt_commit_chars` or `prompt_commits_total_chars` is set, in which case the cap limits the prompt's size and nothing else (no budget or usage limit is added, and how many passes run is unchanged): each cap is a number of characters the owner chose, and the prompt's cut labels state no number of their own. Text past a cap is cut and followed by one fixed line saying how much was left out and not checked, so the lens never claims to have checked it (the label of the description or of the commit messages says so too, and a cut never ends inside a character); the uncut text still goes to the pre-trust scan. Without the caps, 250 commits of 10 KB would be a 2.5 MB prompt on every one of the passes that carry it; past the scan's commit size such a pull request does not reach a pass at all (it is needs-you before any pass).
 
@@ -1007,7 +1007,7 @@ No alerts exist; there is no running service until later items.
 
 The workspace sanitizer and the runner. Given a local clone, a commit and the pull request's diff, it checks the commit
 out into a throwaway folder, strips everything Claude Code would load on its own, runs `claude` in it for each pass of the
-review panel (2 to 5 runs, "The review panel" below), and removes the folder. It never writes to GitHub and never touches a Claude
+review panel (2 to 6 runs, "The review panel" below), and removes the folder. It never writes to GitHub and never touches a Claude
 login: it starts the user's own `claude` with the user's normal HOME.
 
 ```text
@@ -1574,7 +1574,9 @@ cent and never below one cent. Weights: correctness 3, intent 2, scrutiny 2, top
 counts only when its trigger matched; cross-examination and the verifier count until it is known they will not run.
 The top-up is not reserved ahead of the lenses, because it runs only when they left files unread: it takes its weight's
 share of whatever is left when it starts. A top-up starved by a small budget costs coverage only (the review then ends
-needs-you with a coverage gap), never the review.
+needs-you with a coverage gap), never the review. A top-up that fails and is dropped is still charged: the cost its failed
+run reported, or its whole share when none was reported, so the pool the cross-examination and the verifier draw on
+shrinks by it and it appears in the review's cost and its pass count.
 What a pass did not spend stays in the pool, so a clean pull request gives each lens more room. `claude` checks the cap
 between turns, so a pass can overshoot by one turn: the total is a target, not a hard ceiling.
 
@@ -1587,13 +1589,14 @@ between turns, so a pass can overshoot by one turn: the total is a target, not a
 
 Atomic: a pass that fails or answers badly fails the whole review (`ok: false` with the engine failure and a `stage`
 naming the pass); there is never a result from a thinner panel, and the passes after it do not run. The one exception
-is the top-up: unless it hit a stop the owner asked for, the outside-read tripwire, a prompt too large for any pass or a
+is the top-up: unless it hit a stop the owner asked for, the outside-read tripwire, a call to a tool outside the sandbox
+that was not refused (`forbidden-tool`), a prompt too large for any pass or a
 limit that pauses the service (`usage-limit`, `throttle`, `admin-pause`), a top-up that fails or answers badly is recorded
 (a `top-up` lens record with `ran: false`, and its usage) and dropped, and the review goes on with the lenses' findings
 and coverage, ending as a STOP `coverage_gap`. Money spent on
 the earlier passes is lost; resuming from saved pass outputs is not built.
 
-Failures (the `stage` is `workspace`, `correctness`, `intent`, `scrutiny`, `cross` or `verifier`):
+Failures (the `stage` is `workspace`, `correctness`, `intent`, `scrutiny`, `top-up`, `cross` or `verifier`):
 
 | `failure.kind` | `stage` | Cause, and what a person sees |
 | --- | --- | --- |
@@ -1674,11 +1677,11 @@ is stored in `pass_usage`, one row per job, attempt and pass (below).
 ### What it stores
 
 `pass_usage` (state database, version 11): `job_id`, `attempt` (1, 2, 3 for the job's attempts, counting failed ones),
-`pass` (`correctness`, `intent`, `scrutiny`, `cross`, `verifier`), `at`, `outcome` (`done`, `failed`, `stopped`), `repo`,
+`pass` (`correctness`, `intent`, `scrutiny`, `top-up`, `cross`, `verifier`), `at`, `outcome` (`done`, `failed`, `stopped`), `repo`,
 `number`, the four token counts, `cost_usd`, `turns`, `duration_ms`, `api_duration_ms` (all null when `claude` did not
 say) and `models` (JSON, per model). Unique on job, attempt and pass. Written once per review attempt by `recordUsage`,
 in the same turn as the outcome, even when the attempt failed, one row for every pass that ran (all figures null for a
-pass cut off before `claude` reported). Rows are kept and never pruned (about five per attempt). An older database gets the empty
+pass cut off before `claude` reported). Rows are kept and never pruned (up to six per attempt). An older database gets the empty
 table when it is opened (see ports/README.md).
 
 The temp folder `<os temp folder>/prowlet-workspaces/run-XXXX/` (the `tree` it checked out, git's private repository
