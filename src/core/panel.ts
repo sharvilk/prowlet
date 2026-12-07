@@ -31,7 +31,7 @@ import { parseCrossExam } from './crossExam.js'
 import { comparablePath, findDiffFile, parseDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import { fail } from './engineTypes.js'
-import type { EngineFailure } from './engineTypes.js'
+import type { EngineFailure, FailureKind } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
 import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
@@ -148,15 +148,29 @@ export type PanelReviewResult = (
 
 const LENSES: readonly LensName[] = ['correctness', 'intent', 'scrutiny']
 
-/** What the top-up must still open: each required file no Read covered in full, with its unread hunks when it was part read. */
+/**
+ * Failures that end the review even from the top-up: a stop the owner asked for, the outside-read tripwire, a
+ * prompt too big for any pass, and the limits that pause the whole service. Any other top-up failure is soft.
+ */
+const HARD_TOPUP_FAILURES: ReadonlySet<FailureKind> = new Set([
+  'aborted',
+  'outside-read',
+  'prompt-too-large',
+  'usage-limit',
+  'throttle',
+  'admin-pause',
+])
+
+/**
+ * What the top-up must still open: each required file no Read covered in full, with the changed hunks no Read
+ * covered. A file with no hunks at all (a rename or a mode change) gets an empty list, which means "all of it".
+ */
 function topUpTargets(coverage: Coverage): TopUpTarget[] {
   return coverage.required
     .filter((file) => !file.covered && file.unreadable === undefined)
     .map((file) => ({
       path: file.path,
-      hunks: file.read
-        ? file.hunks.filter((hunk) => !hunk.covered).map(({ start, end }) => ({ start, end }))
-        : [],
+      hunks: file.hunks.filter((hunk) => !hunk.covered).map(({ start, end }) => ({ start, end })),
     }))
 }
 
@@ -539,32 +553,41 @@ async function runPasses(
 
   // One pass, once, that only opens what the lenses left unread. What it reads counts like a lens's
   // Reads; what it finds goes through the cross-examination and the verifier with the lenses' findings.
-  const targets = topUpTargets(coverageOf(coverageCalls))
-  if (targets.length > 0) {
+  const afterLenses = coverageOf(coverageCalls)
+  const targets = topUpTargets(afterLenses)
+  // No Read can change the gate when it is already a STOP for a reason visible now: a required file that
+  // can never be opened (a link, a submodule, a non-regular file, a binary) is a coverage gap for good, and a
+  // refused forbidden tool is its own STOP.
+  const cannotHelp =
+    forbiddenRefused > 0 || afterLenses.required.some((file) => file.unreadable !== undefined)
+  if (targets.length > 0 && !cannotHelp) {
     const ran = await run('top-up', topUpPrompt(input, targets), options.topupTimeoutMs, [
       'top-up',
       'cross',
       'verifier',
     ])
-    if (!ran.ok) return { ok: false, stage: 'top-up', failure: ran.failure }
-    const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'top-up' })
-    if (!answer.ok) {
-      return {
-        ok: false,
-        stage: 'top-up',
-        failure: withAnswerTail(answer.failure, ran.value.text),
-      }
+    if (!ran.ok && HARD_TOPUP_FAILURES.has(ran.failure.kind)) {
+      return { ok: false, stage: 'top-up', failure: ran.failure }
     }
-    signals = addSignals(signals, answer.value.signals)
-    coverageCalls.push(...ran.value.toolCalls)
-    found.push({ lens: 'top-up', findings: answer.value.findings })
-    lensRecords.push({
-      lens: 'top-up',
-      ran: true,
-      findings: answer.value.findings.length,
-      costUsd: ran.chargedUsd,
-      readCalls: readCount(ran.value.toolCalls),
-    })
+    const answer = ran.ok
+      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'top-up' })
+      : null
+    if (ran.ok && answer !== null && answer.ok) {
+      signals = addSignals(signals, answer.value.signals)
+      coverageCalls.push(...ran.value.toolCalls)
+      found.push({ lens: 'top-up', findings: answer.value.findings })
+      lensRecords.push({
+        lens: 'top-up',
+        ran: true,
+        findings: answer.value.findings.length,
+        costUsd: ran.chargedUsd,
+        readCalls: readCount(ran.value.toolCalls),
+      })
+    } else {
+      // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are
+      // dropped, the gate then stops on the files still unread, and the lenses' findings stand.
+      lensRecords.push({ lens: 'top-up', ran: false, why: 'did not finish' })
+    }
   }
 
   const work = shuffled(itemsOf(found), deps.rng)

@@ -86,7 +86,10 @@ const runPanel: typeof runPanelOn = (deps, request, options) => {
 
 type Calls = { args: readonly string[]; options: StartOptions }[]
 
-function setup(replies: (string | Error)[], rngValue = 0) {
+/** A reply is the stream text, an error the process port throws, or a stream with the run's own flags (a time-out). */
+type Reply = string | Error | { stdout: string; over: Partial<Ran> }
+
+function setup(replies: Reply[], rngValue = 0) {
   const calls: Calls = []
   const log: string[] = []
   const queue = [...replies]
@@ -96,7 +99,7 @@ function setup(replies: (string | Error)[], rngValue = 0) {
       const next = queue.shift()
       if (next === undefined) throw new Error('unexpected run')
       if (next instanceof Error) throw next
-      return ranOf(next)
+      return typeof next === 'string' ? ranOf(next) : ranOf(next.stdout, next.over)
     },
   }
   const workspace: WorkspacePort = {
@@ -2478,7 +2481,7 @@ describe('runPanel: the top-up pass', () => {
     assert.equal(left(), 0)
     const prompt = stdinOf(calls[2])
     assert.match(prompt, /You are finishing the review/)
-    assert.deepEqual(JSON.parse(toOpen(prompt)), [{ path: 'src/b.ts' }])
+    assert.deepEqual(JSON.parse(toOpen(prompt)), [{ path: 'src/b.ts', unreadHunks: ['1-3'] }])
     assert.equal(panel.gate, 'PASS')
     assert.deepEqual(panel.reasons, [])
     assert.deepEqual(
@@ -2575,5 +2578,167 @@ describe('runPanel: the top-up pass', () => {
     assert.equal(result.stage, 'top-up')
     assert.equal(result.failure.kind, 'prompt-too-large')
     assert.equal(calls.length, 3)
+  })
+
+  describe('a top-up that does not finish', () => {
+    const nit = JSON.stringify({ findings: [raw('f1', 11, 'nit', { title: 'LENS nit' })] })
+    const lensesWithNit = () => [onlyA(nit), onlyA()]
+
+    const assertKeptTheLenses = (
+      result: PanelReviewResult,
+      calls: Calls,
+      recorded: string[],
+    ): void => {
+      assert.ok(result.ok)
+      if (!result.ok) return
+      const panel = result.panel
+      assert.equal(calls.length, 3, 'one top-up, and no pass after it: nothing else needed to run')
+      assert.equal(panel.gate, 'STOP')
+      assert.deepEqual(panel.reasons, ['coverage_gap'])
+      assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+      assert.deepEqual(
+        panel.nits.map((f) => f.title),
+        ['LENS nit'],
+        'the lens findings stand',
+      )
+      assert.deepEqual(
+        panel.passRecords.map((p) => p.pass),
+        recorded,
+        'a pass that answered badly was paid for; one cut off has no figures',
+      )
+      assert.deepEqual(
+        result.passUsage?.map((p) => p.pass),
+        ['correctness', 'intent', 'top-up'],
+        'the failed pass is still in the usage record',
+      )
+      assert.deepEqual(panel.lenses.at(-1), { lens: 'top-up', ran: false, why: 'did not finish' })
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      if (verdict.ok) assert.deepEqual(verdict.verdict.lensesRan, ['correctness', 'intent'])
+      assert.deepEqual(inconsistencies(panel), [])
+    }
+
+    it('is a STOP coverage_gap with the lens findings when the top-up times out', async () => {
+      const timedOut = { stdout: onlyB(), over: { timedOut: true } }
+      const { deps, calls } = setup([...lensesWithNit(), timedOut])
+      assertKeptTheLenses(await runPanel(deps, request), calls, ['correctness', 'intent'])
+    })
+
+    it('is a STOP coverage_gap with the lens findings when the top-up answers badly', async () => {
+      const { deps, calls } = setup([...lensesWithNit(), onlyB('no json here')])
+      assertKeptTheLenses(await runPanel(deps, request), calls, ['correctness', 'intent', 'top-up'])
+    })
+
+    it('drops the Reads of a top-up whose answer is unusable', async () => {
+      const { deps } = setup([...lensesWithNit(), onlyB('{"findings":"not a list"}')])
+      const panel = panelOf(await runPanel(deps, request))
+      assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'], 'its Read of b.ts does not count')
+    })
+
+    it('still ends the review when the top-up read outside the checkout', async () => {
+      const outside = streamOf([
+        { tool: 'Read', input: { file_path: '/etc/hosts' }, ok: true },
+        readOf(`${ROOT}/src/b.ts`),
+      ])
+      const { deps, calls } = setup([...lensesWithNit(), outside])
+      const result = await runPanel(deps, request)
+      assert.ok(!result.ok)
+      if (result.ok) return
+      assert.equal(result.stage, 'top-up')
+      assert.equal(result.failure.kind, 'outside-read')
+      assert.equal(calls.length, 3)
+    })
+
+    it('still ends the review when the top-up was cancelled', async () => {
+      const { deps } = setup([...lensesWithNit(), { stdout: onlyB(), over: { aborted: true } }])
+      const result = await runPanel(deps, request)
+      assert.ok(!result.ok)
+      if (result.ok) return
+      assert.equal(result.stage, 'top-up')
+      assert.equal(result.failure.kind, 'aborted')
+    })
+  })
+
+  describe('when no Read could change the gate', () => {
+    const renamed = (from: string, to: string): string =>
+      [
+        `diff --git a/${from} b/${to}`,
+        'similarity index 100%',
+        `rename from ${from}`,
+        `rename to ${to}`,
+        '',
+      ].join('\n')
+    const binaryDiff = SMALL_DIFF + renamed('lib/a.jar', 'lib/b.jar')
+    const paths = ['src/a.ts', 'src/b.ts', 'lib/b.jar']
+    const asBinary: WorkspacePort['fileFacts'] = async () => ({
+      regular: true,
+      executable: false,
+      hasNul: true,
+    })
+    const pathList = (prompt: string): string[] => {
+      const found = /The changed files[^\n]*\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)
+      return JSON.parse(found?.[2] ?? '[]') as string[]
+    }
+
+    it('runs no top-up when a required file is unreadable and a readable file is still unopened', async () => {
+      const { deps, calls } = setup([onlyA(), onlyA()])
+      deps.workspace.fileFacts = asBinary
+      const panel = panelOf(
+        await runPanel(deps, { ...request, diff: binaryDiff, changedFiles: paths }),
+      )
+      assert.equal(calls.length, 2, 'the gate is a STOP whatever the top-up would read')
+      assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+      assert.ok(panel.coverage.filesNotRead.includes('src/b.ts'))
+      assert.ok(panel.lenses.every((lens) => lens.lens !== 'top-up'))
+    })
+
+    it('runs no top-up for an unreadable file once the lenses read every readable one, and never lists it to the lenses', async () => {
+      const readable = built('{"findings":[]}', 0.1, ['src/a.ts', 'src/b.ts'])
+      const { deps, calls } = setup([readable, readable])
+      deps.workspace.fileFacts = asBinary
+      const panel = panelOf(
+        await runPanel(deps, { ...request, diff: binaryDiff, changedFiles: paths }),
+      )
+      assert.equal(calls.length, 2)
+      for (const call of calls) {
+        assert.deepEqual(pathList(stdinOf(call)), ['src/a.ts', 'src/b.ts'])
+      }
+      assert.deepEqual(panel.coverage.filesNotRead, ['lib/b.jar'])
+      assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+    })
+
+    it('runs no top-up after a refused forbidden tool, which is a STOP of its own', async () => {
+      const { deps, calls } = setup([fixture('forbidden-refused'), fixture('forbidden-refused')])
+      const panel = panelOf(await runPanel(deps, request))
+      assert.equal(calls.length, 2)
+      assert.ok(panel.reasons.includes('forbidden_tool_attempt'))
+    })
+  })
+
+  it('names the unread hunks of a file that was never opened, and none for a file with no hunks', async () => {
+    const rename = [
+      'diff --git a/docs/a.md b/docs/b.md',
+      'similarity index 100%',
+      'rename from docs/a.md',
+      'rename to docs/b.md',
+      '',
+    ].join('\n')
+    const changedFiles = ['src/a.ts', 'src/b.ts', 'docs/b.md']
+    const { deps, calls } = setup([onlyA(), onlyA(), onlyB()])
+    await runPanel(deps, { ...request, diff: SMALL_DIFF + rename, changedFiles })
+    assert.deepEqual(JSON.parse(toOpen(stdinOf(calls[2]))), [
+      { path: 'src/b.ts', unreadHunks: ['1-3'] },
+      { path: 'docs/b.md' },
+    ])
+  })
+
+  it('gives the top-up its weight over the passes still to run, of what the lenses left', async () => {
+    const { deps, calls } = setup([onlyA(), onlyA(), onlyB()])
+    await runPanel(deps, request, { ...DEFAULT_PANEL_OPTIONS, totalBudgetUsd: 1.5 })
+    assert.equal(
+      budgetOf(calls[2]),
+      passBudgetUsd({ totalUsd: 1.5, spentUsd: 0.2, ahead: ['top-up', 'cross', 'verifier'] }),
+    )
+    assert.ok(budgetOf(calls[2]) < 1.3 * 0.5, 'a share of the remainder, not all of it')
   })
 })

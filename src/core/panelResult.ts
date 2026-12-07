@@ -97,7 +97,11 @@ export type FindingGroup = {
 
 export type LensRecord =
   | { lens: LensName; ran: true; findings: number; costUsd: number; readCalls: number }
-  | { lens: LensName; ran: false; why: 'no risk files' | 'stopped before any pass' }
+  | {
+      lens: LensName
+      ran: false
+      why: 'no risk files' | 'stopped before any pass' | 'did not finish'
+    }
 
 /** One claude run of the panel. */
 export type PassRecord = {
@@ -129,7 +133,7 @@ export type PanelResult = {
    * stops the review.
    */
   binaryFiles: string[]
-  /** What the lens passes' Reads covered of the changed files. */
+  /** What the Reads of the lens passes and the top-up covered of the changed files. */
   coverage: Coverage
   /** Changed files that matched the risk list, the scrutiny pass's trigger. */
   riskFiles: RiskFile[]

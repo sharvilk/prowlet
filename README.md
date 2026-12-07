@@ -72,10 +72,11 @@ default).
 
 ## What it costs
 
-Each review runs up to 5 `claude -p` passes on your own Claude seat, and 6 when a pass has to be added. Every lens is
-told to open each changed file; if some files or changed lines are still unopened after the lenses, one extra short
-top-up pass opens just those (never more than one per review), which costs one more pass on that review. A review
-whose files are still unopened after the top-up goes to you as needs-you, as before. A pull request that gets new commits can be
+Each review runs up to 6 `claude -p` passes on your own Claude seat (2 to 3 lenses, a top-up when some files were left
+unopened, the cross-examination and the verifier). The correctness and intent lenses are told to open each changed file
+and the scrutiny lens its risky ones; if some files or changed lines are still unopened after the lenses, one extra
+short top-up pass opens just those (never more than one per review). A review whose files are still unopened after the
+top-up, or whose top-up could not finish, goes to you as needs-you. A pull request that gets new commits can be
 reviewed again, so a busy repository costs more. There is no spending cap by default. In `config.toml`, under
 `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and `max_reviews_per_day` caps the
 reviews in a day. `prowlet pause` stops starting reviews at any time.

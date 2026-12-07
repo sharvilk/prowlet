@@ -1046,7 +1046,7 @@ Which file decides what:
 | `core/budget.ts` | `passBudgetUsd`: the rolling split of one review's total budget |
 | `core/fileKinds.ts` | `classifyPath`, `riskFiles`: the code-owned risk list (CI, dependency manifests and lockfiles, migrations, secrets, owners, repository settings, agent instructions, infrastructure) that triggers the scrutiny lens |
 | `core/crossExam.ts` | `parseCrossExam`: the cross-examiner's answer, one assessment per finding |
-| `core/coverage.ts` | `computeCoverage({ changedPaths, diff, toolCalls, root, regularFiles?, binaryByContent?, executable? })`: which changed files and hunks the lens passes' Reads covered |
+| `core/coverage.ts` | `computeCoverage({ changedPaths, diff, toolCalls, root, regularFiles?, binaryByContent?, executable? })`: which changed files and hunks the Reads of the lens and top-up passes covered |
 | `core/passOutput.ts` | `parseFindings`, `parseVerdicts`: the answer text must hold one JSON object: the whole text, or one Markdown code fence around it, read as they are; otherwise every closed fenced block and every balanced top-level `{...}` span (string-aware; the `{` starts are tried from the left and the braces inside a span that parses cost nothing; only failed starts are counted, at most 100, and then the latest 100 starts are tried too, so neither a big answer full of braces nor a long preamble can hide the answer; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); when the first scan was cut short, the read fails as `... is not JSON` unless the from-the-end pass finds an answer AND every `{` start was tried by one of the two passes, so a quoted empty answer at the end cannot win over a real answer in the stretch neither pass read (a preamble of roughly 200 or more failing `{` before an answer now fails too); the fail-closed cases are a cut-short scan with any untried start, nesting deeper than 64, two or more distinct accepted answers, and any other place that looks like the start of a JSON object outside the chosen answer; text nested deeper than 64 levels (`MAX_JSON_DEPTH`, counted by a loop, brackets inside strings ignored) is never a candidate on any path and is `... is not JSON` on every Node version) is a candidate, kept when it parses and has the list the caller needs (`findings`, `verdicts` or `assessments`). Identical candidates count once, whatever the order of their keys; exactly one distinct answer is read, none is `... is not JSON`, and two or more different ones fail with `the <reviewer|disprove|cross-examination> answer holds more than one JSON answer` (a quoted example or an empty answer after the real one is never allowed to win); a sentence before or after the answer is allowed, and a brace in prose is skipped; the findings go through the validator below, and the reasons in the verdicts are cleaned the same way as finding text |
 | `core/findings.ts` | the `Finding` type, the severity and category lists, `validateFindings`, `scrubText` and `scrubTextWhy` (see "Findings") |
 | `core/diffParse.ts` | `parseDiff(diff)`: per file, its new path, its old path if renamed, its status, whether it is binary, its new-side git mode and whether the mode or the type changed (a file named in a deletion section and then an addition section, such as a binary replaced by a link, is one added file taking the later section's status, binary flag and mode), and the new-side line ranges its hunks show; `incomplete` on the result is true when a hunk ended before its header's line counts were met (a diff cut short) |
@@ -1572,6 +1572,9 @@ passes so far; a pass whose `total_cost_usd` is missing, negative or not finite 
 share, so the pool only shrinks) times the pass's weight over the summed weights of the passes that have not run and can still run, to the
 cent and never below one cent. Weights: correctness 3, intent 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2. Scrutiny
 counts only when its trigger matched; cross-examination and the verifier count until it is known they will not run.
+The top-up is not reserved ahead of the lenses, because it runs only when they left files unread: it takes its weight's
+share of whatever is left when it starts. A top-up starved by a small budget costs coverage only (the review then ends
+needs-you with a coverage gap), never the review.
 What a pass did not spend stays in the pool, so a clean pull request gives each lens more room. `claude` checks the cap
 between turns, so a pass can overshoot by one turn: the total is a target, not a hard ceiling.
 
@@ -1583,7 +1586,11 @@ between turns, so a pass can overshoot by one turn: the total is a target, not a
 ```
 
 Atomic: a pass that fails or answers badly fails the whole review (`ok: false` with the engine failure and a `stage`
-naming the pass); there is never a result from a thinner panel, and the passes after it do not run. Money spent on
+naming the pass); there is never a result from a thinner panel, and the passes after it do not run. The one exception
+is the top-up: unless it hit a stop the owner asked for, the outside-read tripwire, a prompt too large for any pass or a
+limit that pauses the service (`usage-limit`, `throttle`, `admin-pause`), a top-up that fails or answers badly is recorded
+(a `top-up` lens record with `ran: false`, and its usage) and dropped, and the review goes on with the lenses' findings
+and coverage, ending as a STOP `coverage_gap`. Money spent on
 the earlier passes is lost; resuming from saved pass outputs is not built.
 
 Failures (the `stage` is `workspace`, `correctness`, `intent`, `scrutiny`, `cross` or `verifier`):

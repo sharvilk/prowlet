@@ -2139,6 +2139,31 @@ a webhook that is not `https://`, has a login, or is a GitHub address, a `[clone
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file is not an error.
 
+## The top-up pass (`panel.ts`)
+
+```text
+ lenses done ─► coverage so far ─► required file or hunk unread? ─ no ─► cross-examination
+                                          │ yes
+                                          ▼
+                    gate already STOP for a reason no Read can fix?
+                    (an unreadable required file, a refused forbidden tool) ─ yes ─► skip
+                                          │ no
+                                          ▼
+                           ONE top-up pass (topup_minutes, default 5)
+                    ┌─────────┴───────────────────────┐
+                 answered                    failed or unusable answer
+        Reads join the coverage,          recorded (lens record `top-up`, ran false;
+        findings join the panel           the pass's usage), findings and Reads dropped
+```
+
+- It is told every unread file and its unread hunk ranges. A file with no hunks (a rename, a mode change) has an empty
+  list, which means "open it once"; every other file lists its uncovered hunks, opened or not.
+- A failed top-up costs coverage, not the review: the gate then stops on `coverage_gap` with the lenses' findings, as a
+  review with no top-up would. The job is not retried, so the lenses are not paid for twice.
+- These still end the review, as for any pass: the outside-read tripwire, an abort or cancel, `prompt-too-large` (the
+  pull request really is too big) and the limits that pause the service (`usage-limit`, `throttle`, `admin-pause`).
+- Its budget is its weight's share of what the lenses left; it is not reserved ahead of them.
+
 ## The review panel files
 
 The engine behind the review panel is documented in [../README.md](../README.md#the-review-panel-corepanelts); these are

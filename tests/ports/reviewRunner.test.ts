@@ -28,7 +28,8 @@ after(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const STUB = (record: string): string => `#!${process.execPath}
+/** A stand-in claude that opens every file the prompt lists, or (`readsNothing`) answers without opening any, whatever it is told. */
+const STUB = (record: string, readsNothing = false): string => `#!${process.execPath}
 const fs = require('node:fs')
 let input = ''
 process.stdin.setEncoding('utf8')
@@ -38,7 +39,7 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
   // Like a lens told to open every changed file: Read each path the prompt lists.
   const lines = []
   const listed = /The changed files[^\\n]*\\n(\`+)\\n([\\s\\S]*?)\\n\\1/.exec(input)
-  const paths = listed === null ? [] : JSON.parse(listed[2])
+  const paths = listed === null || ${readsNothing} ? [] : JSON.parse(listed[2])
   paths.forEach((path, i) => {
     lines.push({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'r' + i, name: 'Read', input: { file_path: process.cwd() + '/' + path } }] } })
     lines.push({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'r' + i, is_error: false, content: 'x' }] } })
@@ -137,6 +138,8 @@ async function world(
   files: { base?: Record<string, TreeFile>; head?: Record<string, TreeFile> } = {},
   /** Empty commits made on the pull request's branch before its last one. */
   extraCommits = 0,
+  /** The stand-in claude ignores the instruction to open the changed files. */
+  readsNothing = false,
 ) {
   const root = join(dir, name)
   const origin = join(root, 'origin')
@@ -164,7 +167,7 @@ async function world(
   await git(origin, 'branch', '--quiet', '-D', 'pr')
   const record = join(root, 'stdin.txt')
   const claude = join(root, 'claude')
-  await writeFile(claude, STUB(record))
+  await writeFile(claude, STUB(record, readsNothing))
   await chmod(claude, 0o755)
   const env = { HOME: root, PATH: process.env.PATH }
   const clonesDir = join(root, 'clones')
@@ -1055,6 +1058,17 @@ describe('what the panel is given besides the diff', () => {
     )
     assert.ok(!result.panel.reasons.includes('no_read_call'))
     assert.equal(result.panel.passes, 2, 'no top-up: the lenses opened everything')
+  })
+
+  it('never passes a review whose model ignores the instruction to open the files: needs-you after the top-up', async () => {
+    const w = await world('panel-reads-nothing', false, {}, 0, true)
+    const result = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.equal(result.panel.passes, 3, 'two lenses, then the top-up, which reads nothing either')
+    assert.equal(result.panel.gate, 'STOP')
+    assert.ok(result.panel.reasons.includes('no_read_call'))
+    assert.ok(result.panel.reasons.includes('coverage_gap'))
+    assert.deepEqual(result.panel.coverage.filesNotRead, ['app.txt'])
   })
 
   it('does not run when git cannot list the changed files', async () => {
