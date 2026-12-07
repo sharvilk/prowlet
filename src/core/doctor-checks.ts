@@ -10,6 +10,7 @@
 // A broad token is reported as a warning (`BROAD_TOKEN_RESULT` below).
 
 import { describeIssue, resolveConfig } from './config.js'
+import { approvalChecks } from './doctor-approval.js'
 import { settingsChecks } from './doctor-settings.js'
 import { serviceChecks } from './doctor-service.js'
 import { STATE_UNREADABLE, result, shellPath } from './doctor-types.js'
@@ -665,6 +666,7 @@ export async function runDoctor(
     ...(await serviceChecks(ports, store, openFailure)),
     ...stateDatabaseChecks(openFailure),
     ...(await fileChecks(ports)),
+    ...(await approvalChecks(ports)),
     await shimCheck(ports, context),
     ...(await settingsChecks(ports.setup)),
     ...(await versionChecks(ports, context)),
