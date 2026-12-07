@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet doctor` reports, for each repository with `approve = true`, whether its default branch dismisses stale
+  approvals on a new push (or requires approval of the most recent push), read-only from the branch's rulesets and
+  protection. Off or unreadable is a warning: approving there will need your acknowledgement for that repository.
+- A read-only pull request state reader (conflicts, the checks on the exact head commit, whether the branch is behind,
+  and the base branch's stale-approval rule), which a later change uses before it posts or approves. Nothing it reads
+  changes what PRowlet posts yet.
+
 ## [0.1.0-beta.3] - 2026-12-06
 
 ### Added

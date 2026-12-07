@@ -18,27 +18,27 @@ const MAX_NAME = 255
 
 type Obj = Record<string, unknown>
 
-function bad(what: string): never {
+export function bad(what: string): never {
   throw new GithubError('bad_response', `GitHub sent something unexpected (${what})`)
 }
 
-function obj(value: unknown, what: string): Obj {
+export function obj(value: unknown, what: string): Obj {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) bad(what)
   return value as Obj
 }
 
-function arr(value: unknown, what: string): unknown[] {
+export function arr(value: unknown, what: string): unknown[] {
   if (!Array.isArray(value)) bad(what)
   return value
 }
 
-function str(o: Obj, key: string, what: string): string {
+export function str(o: Obj, key: string, what: string): string {
   const v = o[key]
   if (typeof v !== 'string' || v === '') bad(`${what}.${key}`)
   return v
 }
 
-function bool(o: Obj, key: string, what: string): boolean {
+export function bool(o: Obj, key: string, what: string): boolean {
   const v = o[key]
   if (typeof v !== 'boolean') bad(`${what}.${key}`)
   return v

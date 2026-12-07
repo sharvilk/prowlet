@@ -34,7 +34,7 @@ const TEAM_MAX_PAGES = 5
 
 const DEFAULT_SECONDARY_WAIT_MS = 60_000
 
-function messageOf(body: unknown): string {
+export function messageOf(body: unknown): string {
   if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
     const m = (body as Record<string, unknown>)['message']
     if (typeof m === 'string') return cleanText(m, 200)
@@ -58,7 +58,7 @@ export function rateLimitWait(res: HttpResponse): number | null {
 }
 
 /** Sends a read and turns every refusal into a `GithubError`. `allow` lists statuses the caller handles itself. */
-async function read(
+export async function readGithub(
   http: GithubHttp,
   path: string,
   options: GetOptions = {},
@@ -122,7 +122,7 @@ async function read(
 }
 
 export async function getViewerLogin(http: GithubHttp): Promise<string> {
-  return parseViewerLogin((await read(http, '/user')).body)
+  return parseViewerLogin((await readGithub(http, '/user')).body)
 }
 
 /** The ids of the owner's teams, or null when the token may not list them (no `read:org`). */
@@ -130,7 +130,7 @@ export async function getTeamIds(http: GithubHttp): Promise<number[] | null> {
   const ids: number[] = []
   try {
     for (let page = 1; page <= TEAM_MAX_PAGES; page++) {
-      const res = await read(http, `/user/teams?per_page=100&page=${page}`)
+      const res = await readGithub(http, `/user/teams?per_page=100&page=${page}`)
       ids.push(...parseTeams(res.body))
       if (nextPage(res.headers['link']) === null) break
     }
@@ -157,7 +157,7 @@ export async function probeNotifications(
   http: GithubHttp,
   etag: string | null,
 ): Promise<NotificationsProbe> {
-  const res = await read(
+  const res = await readGithub(
     http,
     '/notifications?all=true&per_page=1',
     etag === null ? {} : { etag },
@@ -185,7 +185,7 @@ export async function listNotificationsSince(
   const since = encodeURIComponent(sinceIso)
   const before = beforeIso === null ? '' : `&before=${encodeURIComponent(beforeIso)}`
   for (let page = 1; page <= NOTIFICATION_MAX_PAGES; page++) {
-    const res = await read(
+    const res = await readGithub(
       http,
       `/notifications?all=true&since=${since}${before}&per_page=${NOTIFICATION_PAGE_SIZE}&page=${page}`,
     )
@@ -199,7 +199,10 @@ export async function listNotificationsSince(
 
 export async function searchReviewRequests(http: GithubHttp, page: number): Promise<SearchPage> {
   const q = encodeURIComponent(REVIEW_REQUESTED_QUERY)
-  const res = await read(http, `/search/issues?q=${q}&per_page=${SEARCH_PAGE_SIZE}&page=${page}`)
+  const res = await readGithub(
+    http,
+    `/search/issues?q=${q}&per_page=${SEARCH_PAGE_SIZE}&page=${page}`,
+  )
   return parseSearch(res.body)
 }
 
@@ -216,7 +219,7 @@ export async function searchFirstPage(
   signal?: AbortSignal,
 ): Promise<SearchPage> {
   const q = encodeURIComponent(query)
-  const res = await read(
+  const res = await readGithub(
     http,
     `/search/issues?q=${q}&per_page=${SEARCH_PAGE_SIZE}&page=1`,
     signal === undefined ? {} : { signal },
@@ -232,7 +235,7 @@ export async function getPull(
 ): Promise<PullFacts | null> {
   const { owner, name } = splitRepoKey(repo)
   try {
-    const res = await read(http, `/repos/${owner}/${name}/pulls/${number}`)
+    const res = await readGithub(http, `/repos/${owner}/${name}/pulls/${number}`)
     return parsePull(res.body)
   } catch (error) {
     if (error instanceof GithubError && (error.status === 404 || error.status === 410)) return null
@@ -243,5 +246,5 @@ export async function getPull(
 /** The name of the repository's default branch, as GitHub's repository endpoint gives it. */
 export async function getDefaultBranch(http: GithubHttp, repo: RepoKey): Promise<string> {
   const { owner, name } = splitRepoKey(repo)
-  return parseDefaultBranch((await read(http, `/repos/${owner}/${name}`)).body)
+  return parseDefaultBranch((await readGithub(http, `/repos/${owner}/${name}`)).body)
 }
