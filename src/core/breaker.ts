@@ -16,7 +16,7 @@
 // (see abandonClaim in the state database), so it ends `failed`. A failure that costs nothing (a signed-out
 // `claude`, an outage) never ends a job this way, however long it lasts.
 // Usage limits, stops (`aborted`), a pull request that moved and a pull request that cannot be reviewed as it is
-// (a diff too big, steering text in REVIEW.md, file names git cannot check out, instruction files left
+// (a diff or commit text too big for the scan, a prompt the model could not take whole, steering text in REVIEW.md, file names git cannot check out, instruction files left
 // after cleaning: that job ends at once and asks the owner) are not failures of the engine and never reach it.
 // State is plain data kept in the state database; the clock is an argument.
 

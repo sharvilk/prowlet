@@ -19,8 +19,8 @@ import type { LivePull } from './publisher.js'
 import type { GithubHttp } from './watch-ports.js'
 import type { PullFacts, RepoKey } from './watch-types.js'
 
-/** The most commit messages scanned; the pull-request commits endpoint itself lists no more than 250. */
-export const MAX_COMMIT_MESSAGES = 250
+/** The pull-request commits endpoint lists no more than 250 commits (3 pages of 100); GitHub's own limit. */
+export const GITHUB_COMMIT_LIST_MAX = 250
 const PAGE_SIZE = 100
 const COMMIT_PAGES = 3
 const REVIEW_PAGES = 5
@@ -165,7 +165,7 @@ export async function readCommitMessages(
     }
     if (body.length < PAGE_SIZE) break
   }
-  const kept = messages.slice(0, MAX_COMMIT_MESSAGES)
+  const kept = messages.slice(0, GITHUB_COMMIT_LIST_MAX)
   return { messages: kept, complete: expected !== null && kept.length === expected }
 }
 

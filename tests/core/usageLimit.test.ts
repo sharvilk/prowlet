@@ -1,3 +1,4 @@
+import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
@@ -6,7 +7,6 @@ import {
   BACKOFF_FIRST_MS,
   BACKOFF_MAX_MS,
   CHECK_RETRY_MS,
-  MAX_RELIMITS,
   RESET_MARGIN_MAX_MS,
   RESET_MARGIN_MIN_MS,
   THROTTLE_HOLD_MS,
@@ -268,7 +268,11 @@ describe('the pause a limit starts', () => {
       untils,
       [15, 30, 60, 120, 180, 180, 180, 180].map((m) => m * 60_000),
     )
-    assert.equal(previous?.relimits, MAX_RELIMITS + 2, 'every hit after the first is a re-limit')
+    assert.equal(
+      previous?.relimits,
+      DEFAULT_RETRIES.usageLimitRepeats + 2,
+      'every hit after the first is a re-limit',
+    )
   })
 
   describe('a stated time that cannot be believed', () => {
@@ -319,7 +323,7 @@ describe('the pause a limit starts', () => {
       now = previous.until + 1000
     }
     assert.deepEqual(counts, [0, 1, 2, 3, 4, 5, 6])
-    assert.equal(MAX_RELIMITS, 5)
+    assert.equal(DEFAULT_RETRIES.usageLimitRepeats, 5)
     const later = pauseAfterLimit({
       hit: hitOf(OPUS_LIMIT),
       now: (previous as UsagePause).until + 25 * 3_600_000,

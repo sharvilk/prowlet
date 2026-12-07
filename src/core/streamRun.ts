@@ -32,6 +32,7 @@
 import { noResult, parseResultObject, ranFailure } from './envelope.js'
 import type { Envelope } from './envelope.js'
 import { fail } from './engineTypes.js'
+import { promptSavedToFile } from './limitSignals.js'
 import type { Result } from './engineTypes.js'
 import type { Ran } from './ports.js'
 
@@ -216,7 +217,14 @@ function lenientCalls(stdout: string): ToolCall[] {
  * tripwire.
  */
 export function parseStream(ran: Ran): Result<StreamRun> {
-  const parsed = parseStreamStrict(ran)
+  // A prompt the model could not take whole is deterministic: whatever else the run did, the review is
+  // partial and is sent to the owner, never retried.
+  const parsed = promptSavedToFile(ran.stdout)
+    ? fail(
+        'prompt-too-large',
+        'the pull request was too large to send to the model in full, so the answer would be partial',
+      )
+    : parseStreamStrict(ran)
   if (parsed.ok) return parsed
   const toolCalls = lenientCalls(ran.stdout)
   return toolCalls.length === 0 ? parsed : { ok: false, failure: { ...parsed.failure, toolCalls } }

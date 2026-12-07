@@ -13,6 +13,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Set it up](#set-it-up)
 - [What it posts](#what-it-posts)
 - [What it costs](#what-it-costs)
+- [Limits, timeouts and tries](#limits-timeouts-and-tries)
 - [Day to day](#day-to-day)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
@@ -61,7 +62,7 @@ them; only requests that arrive afterwards are reviewed automatically. `prowlet 
 - One private pending draft review per pull request. Only you can see it until you edit it and send it.
 - On a repository where you set `publish = "post"` in `config.toml`, a Comment review submitted in your name instead: findings above a nit (inline where they anchor), questions for findings it could not settle, or a short "No blocking findings" Comment. Nothing is posted anywhere you have not named, and a needs-you pull request (a fork, a workflow change, hidden text, and the rest) still gets only a private draft and a notice.
 - A short footer on the review: whether PRowlet posted it for you or drafted it for you to send, which review passes ran, and which files were reviewed from the diff only. The body also says what the pull request's state is (conflicts, checks, whether it is behind).
-- It approves only on repositories you opt in with `approve = true` and `publish = "post"`, behind every gate, and it never requests changes. Approving is switched on in the program, and `prowlet approvals off` stops it at once. It approves only on a repository whose exact entry in `config.toml` (a wildcard entry is refused) says `approve = true` and `publish = "post"`, with the repository's id pinned, only a review with nothing above a nit, only a pull request with no conflict, passing checks (or none required) and a base branch that does not need it brought up to date, only where the base branch dismisses an approval when new commits are pushed (or you accept that with `accept_stale_approval = true` in the entry), never with a `no-ai-approve` label, and only while `prowlet approvals` is on. A request that came only through one of your teams can be approved like a direct one. A short "No blocking findings" Comment says what stood in the way: a reason about the pull request is stated exactly, while one on your side (your settings, or PRowlet's own workings) is worded neutrally there, and the exact reason goes to your notification. It takes its own approval back when the pull request gets new commits, when you tell it to stop (the label, a skip, or `approve` removed), and when the pull request is closed without merging.
+- It approves only on repositories you opt in with `approve = true` and `publish = "post"`, behind every gate, and it never requests changes. Approving is switched on in the program, and `prowlet approvals off` stops it at once. It approves only on a repository whose exact entry in `config.toml` (a wildcard entry is refused) says `approve = true` and `publish = "post"`, with the repository's id pinned, only a review with nothing above a nit, only a pull request with no conflict, passing checks (or none required) and a base branch that does not need it brought up to date, only where the base branch dismisses an approval when new commits are pushed (or you accept that with `accept_stale_approval = true` in the entry; the key is per repository and defaults to false), never with a `no-ai-approve` label, and only while `prowlet approvals` is on. Where you accept a base branch that keeps approvals after a push (`accept_stale_approval = true`), an approval can stand on commits nobody reviewed until PRowlet takes it back, and that is not instant: the head-move pass checks for a moved head about every 5 minutes, it does not run while a watch pass is failing, and it does not run while PRowlet is stopped or the machine is asleep. A request that came only through one of your teams can be approved like a direct one. A short "No blocking findings" Comment says what stood in the way: a reason about the pull request is stated exactly, while one on your side (your settings, or PRowlet's own workings) is worded neutrally there, and the exact reason goes to your notification. It takes its own approval back when the pull request gets new commits, when you tell it to stop (the label, a skip, or `approve` removed), and when the pull request is closed without merging.
 - Your own pull requests are skipped.
 
 What leaves your machine: each review sends the pull request's code to Anthropic through your own `claude`.
@@ -73,8 +74,62 @@ default).
 
 Each review runs up to 5 `claude -p` passes on your own Claude seat. A pull request that gets new commits can be
 reviewed again, so a busy repository costs more. There is no spending cap by default. In `config.toml`, under
-`[schedule]`, `review_budget_usd` (a number from 0.05 to 50) caps one review and `max_reviews_per_day` caps the
+`[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and `max_reviews_per_day` caps the
 reviews in a day. `prowlet pause` stops starting reviews at any time.
+
+## Limits, timeouts and tries
+
+PRowlet adds no limit of its own to what a review does or how it paces its background work: every one below is off
+until you set it in `config.toml`, a whole number, `0` or leaving it out meaning no limit. `prowlet status` and
+`prowlet doctor` list the ones you have set. Limits GitHub forces stay (a review body of at most 65,536 characters, 100
+items to a page, and the 250 commits GitHub lists for a pull request, whose messages PRowlet reads with `git log` when
+there are more), and so does the injection scan's protection, described under "What stays fixed" below. The give-up
+timeouts have an upper end too: a timer cannot wait longer than 35,791 minutes (Node's limit), so a larger value is
+refused.
+
+| Table | Key | What it does |
+| --- | --- | --- |
+| `[limits]` | `max_diff_chars` | a longer diff is not reviewed; it ends as too big and asks you |
+| | `max_verified_findings` | more findings above a nit than this skip the verifier |
+| | `max_commits` | a pull request with more commits is not reviewed |
+| | `prompt_body_chars`, `prompt_commit_chars`, `prompt_commits_total_chars`, `prompt_review_md_chars` | cut the description, each commit message, all of them, and the repository's `REVIEW.md` in the prompt (the pre-trust scan still reads them whole) |
+| | `footer_files` | files named in a review's footer before "and N more" |
+| | `pulls_per_pass`, `reserved_non_approval_pulls`, `holds_per_pass` | how many pull requests and held approvals the head-move pass looks at each time; the reserve is places kept for pull requests with no unsettled approval and needs `pulls_per_pass` |
+| | `confirmations_per_pass`, `claim_sweep_jobs` | pending pull requests confirmed per watch pass; stale jobs retired per claim |
+| | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
+| `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
+| `[timeouts]` | `lens_minutes` (10), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
+| `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
+
+### What stays fixed
+
+A pull request is written by someone else and can be made as large as its author likes, so the pre-trust scan (the
+check for hidden text and for phrases aimed at an AI reviewer) keeps fixed sizes that no setting raises. It reads the
+diff up to 4,000,000 characters, all the commit messages together up to 500,000, each commit message up to 20,000, the
+description up to 200,000, the title up to 2,000 and the repository's `REVIEW.md` up to 1 MiB. A scan that has to cut any
+text counts as a hit, and a hit is never posted. So a pull request past the diff or commit sizes goes to you as
+needs-you ("too big for one review"; a private notice and no draft) **before any paid pass**, instead of spending your
+seat on a review that could never be posted. The output of every program PRowlet starts other than git's diff is cut at
+1 MiB, except the review passes' own output (32 MiB) and `git log`, which is allowed 4 bytes for each character of the scan's commit size plus 2 for each commit. The local `git diff` and `git log` keep a fixed 2-minute timeout that is not in `[timeouts]`. `config.toml` may be at most 256 KiB.
+
+A diff that fits the scan can still be too large for the model's context. PRowlet does not know where that line is
+(Claude Code 2.1.331 was measured taking a 4 MB prompt without failing). When `claude` cannot send a prompt whole it
+saves it to a file and the model reads parts of it, which would give a review that looks complete and is not. `claude`
+says so with an event tagged `prompt_as_file`; PRowlet fails closed on that tag alone: the review ends as needs-you
+("too large to send to the model in full"), is not retried (the result would be the same, and a retry spends your seat
+again) and never posts or approves. Any other failure of the engine is an ordinary failure: retried up to
+`claim_attempts` times, and three in a row from at least two pull requests pause reviews for 15 minutes, then 30, then
+60 (the circuit breaker).
+
+With `[clones] max_gib` unset, clones grow without limit and nothing prunes them: each is a full bare clone, and every
+fetched pull request adds to it. Set `max_gib` to have a new clone or fetch refused once the store is that big, and
+remove clones you no longer need yourself.
+
+With `pulls_per_pass` unset, the head-move pass re-reads every open pull request that has a recorded outcome: about 2
+GitHub requests for each, on every pass, every 5 minutes, so roughly 24 requests an hour for each such pull request
+(24N for N of them) against the 5,000 an hour GitHub gives a token. PRowlet adds no limit of its own; set
+`pulls_per_pass` if N gets large. Likewise, with `confirmations_per_pass` unset, a first start with a long backlog can spend the
+hourly GitHub budget in one pass; a setting that reserves part of the budget is planned.
 
 Reviews run on your default Claude model, which can be an expensive one. To choose another, set `review_model` under
 `[schedule]` in `config.toml`, to an alias such as `sonnet` or `opus[1m]`, or a full model name (up to 100 letters,

@@ -123,11 +123,27 @@ describe('the settings', () => {
         'wait_for_interactive',
       ])
     }
-    for (const bad of [-1, 1.5, 10_001, Number.NaN]) {
+    for (const bad of [-1, 1.5, Number.NaN, '5']) {
       assert.equal(resolveScheduleConfig({ max_reviews_per_day: bad }, LA).ok, false, String(bad))
     }
-    assert.equal(resolveScheduleConfig({ review_budget_usd: 51 }, LA).ok, false)
+    for (const bad of [0, -1, Number.NaN, Infinity, '1']) {
+      assert.equal(resolveScheduleConfig({ review_budget_usd: bad }, LA).ok, false, String(bad))
+    }
     assert.equal(resolveScheduleConfig({}, 'Not/AZone').ok, false)
+  })
+})
+
+describe('the settings have no upper ceiling', () => {
+  it('accepts a daily cap and a budget far above the old ceilings', () => {
+    const got = resolveScheduleConfig(
+      { max_reviews_per_day: 1_000_000, review_budget_usd: 5000 },
+      LA,
+    )
+    assert.ok(got.ok)
+    assert.equal(got.value.dailyCap, 1_000_000)
+    assert.equal(got.value.reviewBudgetUsd, 5000)
+    const tiny = resolveScheduleConfig({ review_budget_usd: 0.01 }, LA)
+    assert.ok(tiny.ok && tiny.value.reviewBudgetUsd === 0.01)
   })
 })
 

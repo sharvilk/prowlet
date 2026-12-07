@@ -10,6 +10,33 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- PRowlet no longer limits a review on its own: every limit that stopped or shrank one is now a setting in `config.toml`
+  and is off until you set it (a whole number, or `0` for none). New `[limits]` keys: `max_diff_chars` (was 500,000
+  characters, and git's diff output was cut at 1 MiB), `max_verified_findings` (was 20), `max_commits` (was 250),
+  `prompt_body_chars` (was 20,000), `prompt_commit_chars` (was 2,000), `prompt_commits_total_chars` (was 60,000),
+  `prompt_review_md_chars` (was 64 KiB), `footer_files` (was 50), `pulls_per_pass` (was 50), `reserved_non_approval_pulls` (was 20;
+  it needs `pulls_per_pass`), `holds_per_pass` (was 10), `confirmations_per_pass` (was 200), `claim_sweep_jobs` (was 10),
+  `history_rows_kept` (was 1000) and `notifications_kept` (was 1000). `[clones] max_gib` (was 20) is now no limit unless set.
+  A pull request of more than 250 commits is reviewed: GitHub lists only 250, so the rest of the messages are read with
+  `git log` from the clone.
+- The give-up rules are settings that keep today's values: `[timeouts]` `lens_minutes` (10), `cross_minutes` (5),
+  `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30), and `[retries]` `claim_attempts` (3),
+  `read_attempts` (3) and `usage_limit_repeats` (5). The circuit breaker's three failures stay fixed.
+- `prowlet status` and `prowlet doctor` list the limits, timeouts and tries you have set. The doctor and `service
+  install` windows for "a review is still under way" follow your `[timeouts]`.
+- The injection scan's protective sizes stay fixed (diff 4,000,000 characters, commit messages 500,000 in all and 20,000
+  each, description 200,000, `REVIEW.md` 1 MiB): a pull request past the diff or commit sizes now ends as needs-you before
+  any paid pass, instead of being reviewed and then never posted. A prompt that `claude` had to save to a file (the event
+  tagged `prompt_as_file`) also ends as needs-you, never retried and never posted or approved, because the model would
+  have read only parts of it.
+- `[timeouts]` values above 35,791 minutes are refused (a timer cannot wait longer). A review footer that lists so many
+  file names that the body would be too long now lists as many as fit and counts the rest. Commit messages read with
+  `git log` come oldest first, like GitHub's list; the intent prompt's cut notices state no size of their own.
+- Ceilings on existing settings are gone: `max_reviews_per_day` (was at most 10000), `review_budget_usd` (was 0.05 to
+  50, now any number above 0), `clones.max_gib` (was 1 to 100000) and `watch.safety_net_search_minutes` (was 1 to 1440).
+
 ## [0.1.0-beta.4] - 2026-12-07
 
 ### Added

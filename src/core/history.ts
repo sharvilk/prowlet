@@ -42,7 +42,9 @@ const ENGINE_SENTENCES: Readonly<Record<EngineFailureKind, string>> = {
   'bad-cross': 'the cross-examination answer was not in the expected form',
   'checkout-failed': 'the commit could not be checked out',
   'pull-request-moved': 'the pull request moved since it was claimed',
-  'too-big': "the pull request's diff is too big for one review; review it yourself",
+  'too-big': 'the pull request is too big for one review; review it yourself',
+  'prompt-too-large':
+    'the pull request was too large to send to the model in full, so a review of it would be partial; review it yourself',
   'sanitize-failed': 'the checkout could not be made safe to read; review it yourself',
   'unreadable-tree':
     "the pull request's files cannot be checked out here (for example a file name that is too long); review it yourself",

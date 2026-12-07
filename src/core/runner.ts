@@ -13,6 +13,7 @@
 // absolute folders of the cleaned PATH only, and started by its absolute path.
 
 import { engineEnv } from './engineEnv.js'
+import type { Timeouts } from './giveUp.js'
 import { buildClaudeArgs, readDenyRules } from './engineArgs.js'
 import { errorCodeOf, fail } from './engineTypes.js'
 import type { EngineFailure, Result } from './engineTypes.js'
@@ -66,22 +67,17 @@ export type ReviewOptions = {
   /** Dollars one pass may spend; null for no budget. */
   reviewerBudgetUsd: number | null
   disproveBudgetUsd: number | null
-  reviewerTimeoutMs: number
-  disproveTimeoutMs: number
   graceMs?: number
 }
 
-/** How long one network git step (a fetch) and a first clone may take before the checkout ends it. */
-export const NETWORK_TIMEOUT_MS = 10 * 60_000
-export const CLONE_TIMEOUT_MS = 30 * 60_000
-/** The longest a checkout can honestly take: a first clone, then the fetch of the pull request and of its base. */
-export const CHECKOUT_LIMIT_MS = CLONE_TIMEOUT_MS + 2 * NETWORK_TIMEOUT_MS
+/** The longest a checkout can honestly take at these timeouts: a first clone, then the fetch of the pull request and of its base. */
+export function checkoutLimitMs(timeouts: Pick<Timeouts, 'cloneMs' | 'gitNetworkMs'>): number {
+  return timeouts.cloneMs + 2 * timeouts.gitNetworkMs
+}
 
 export const DEFAULT_REVIEW_OPTIONS: ReviewOptions = {
   reviewerBudgetUsd: null,
   disproveBudgetUsd: null,
-  reviewerTimeoutMs: 10 * 60_000,
-  disproveTimeoutMs: 5 * 60_000,
 }
 
 export type ReviewDeps = {

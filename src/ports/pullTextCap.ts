@@ -1,19 +1,22 @@
-// Caps on the pull request's own text before the intent lens reads it. The description and the commit
-// messages are the author's words and have no size limit of their own: 250 commits of 10 KB would be a
-// 2.5 MB prompt. Each cut ends with one fixed line that says where the text stops and how much was left
-// out, so the lens never takes the text it was given for all of it. The caps bound the prompt's size,
-// not what a review costs or how many run.
+// The owner's optional caps on the pull request's own text before the intent lens reads it
+// (`[limits]` `prompt_body_chars`, `prompt_commit_chars`, `prompt_commits_total_chars`); with none set, the lens
+// gets all of it. Each cut ends with one fixed line that says where the text stops and how much was left
+// out, so the lens never takes the text it was given for all of it.
 //
-//   description        ─► at most 20,000 characters, then a cut line
-//   each commit message ─► at most 2,000 characters, then a cut line
-//   all messages        ─► at most 60,000 characters together; the message that crosses the line is
-//                          cut there and the messages after it are replaced by one line counting them
+//   description         ─► at most `prompt_body_chars` characters, then a cut line
+//   each commit message ─► at most `prompt_commit_chars` characters, then a cut line
+//   all messages        ─► at most `prompt_commits_total_chars` characters together; the message that crosses
+//                          the line is cut there and the messages after it are replaced by one line counting them
 //
 // The pre-trust scan never sees the capped text: it is given the full text the caps were made from.
 
-export const MAX_BODY_CHARS = 20_000
-export const MAX_COMMIT_CHARS = 2_000
-export const MAX_COMMITS_TOTAL_CHARS = 60_000
+import type { Limits } from '../core/limits.js'
+
+/** The caps in force; null leaves that text whole. */
+export type PullTextCaps = Pick<
+  Limits,
+  'promptBodyChars' | 'promptCommitChars' | 'promptCommitsTotalChars'
+>
 
 const cutLine = (left: number): string =>
   `\n[PRowlet cut this text here: ${left} more characters were left out and were not checked.]`
@@ -34,12 +37,13 @@ function cut(text: string, max: number): { text: string; cut: boolean } {
 export function capPullText(
   body: string,
   commitMessages: readonly string[],
+  caps: PullTextCaps,
 ): { body: string; commitMessages: string[]; bodyCut: boolean; commitsCut: boolean } {
   const messages: string[] = []
   let commitsCut = false
   let used = 0
   for (const [index, message] of commitMessages.entries()) {
-    const room = MAX_COMMITS_TOTAL_CHARS - used
+    const room = (caps.promptCommitsTotalChars ?? Infinity) - used
     if (room <= 0) {
       const rest = commitMessages.slice(index)
       const chars = rest.reduce((sum, text) => sum + text.length, 0)
@@ -49,7 +53,7 @@ export function capPullText(
       )
       break
     }
-    const kept = headOf(headOf(message, MAX_COMMIT_CHARS), room)
+    const kept = headOf(headOf(message, caps.promptCommitChars ?? Infinity), room)
     used += kept.length
     if (kept.length === message.length) {
       messages.push(message)
@@ -58,6 +62,6 @@ export function capPullText(
       messages.push(kept + cutLine(message.length - kept.length))
     }
   }
-  const capped = cut(body, MAX_BODY_CHARS)
+  const capped = cut(body, caps.promptBodyChars ?? Infinity)
   return { body: capped.text, commitMessages: messages, bodyCut: capped.cut, commitsCut }
 }

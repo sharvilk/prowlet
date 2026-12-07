@@ -6,12 +6,10 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { GithubError } from '../../src/core/github-errors.js'
-import {
-  HEAD_MOVE_EVERY_MS,
-  MAX_PULLS_PER_PASS,
-  headMovePass,
-} from '../../src/core/headMovePass.js'
+import { HEAD_MOVE_EVERY_MS, headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
+import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
 import { claimReviewJob } from '../../src/core/watcher.js'
 import { parseWatchConfig } from '../../src/core/watch-scope.js'
 import type { WatchConfig } from '../../src/core/watch-scope.js'
@@ -59,8 +57,13 @@ function rig(
     if (want === '404') return json(404, { message: 'Not Found' })
     return json(200, pullJson({ number: n, head: sha(0xa0 + n), users: [OWNER], ...want }))
   })
-  const deps: HeadMovePassDeps = { http: gh, store, clock, dry: false }
-  return { gh, clock, deps, watchDeps: { http: gh, store, clock, config: ALL } }
+  const deps: HeadMovePassDeps = { http: gh, store, clock, dry: false, limits: NO_LIMITS }
+  return {
+    gh,
+    clock,
+    deps,
+    watchDeps: { http: gh, store, clock, config: ALL, retries: DEFAULT_RETRIES, limits: NO_LIMITS },
+  }
 }
 
 /** The pull request's reads, not counting anything else. */
@@ -643,12 +646,19 @@ describe('the head-move pass: after a needs-you, only while the owner is still a
 })
 
 describe('the head-move pass: its limits', () => {
-  it('looks at no more than 50 pull requests in one pass', async () => {
+  it('looks at every pull request in one pass when pulls_per_pass is not set', async () => {
     const r = rig()
-    for (let n = 100; n < 100 + MAX_PULLS_PER_PASS + 1; n++)
-      speak(n, 'needs_you', undefined, { at: T0 - 100_000 + n })
-    assert.equal(MAX_PULLS_PER_PASS, 50)
+    for (let n = 100; n < 160; n++) speak(n, 'needs_you', undefined, { at: T0 - 100_000 + n })
     const report = await headMovePass(r.deps)
+    assert.equal(report.pulls, 60)
+    assert.equal(pullReads(r.gh).length, 60)
+  })
+
+  it('looks at no more than pulls_per_pass pull requests in one pass', async () => {
+    const r = rig()
+    for (let n = 100; n < 160; n++) speak(n, 'needs_you', undefined, { at: T0 - 100_000 + n })
+    const limits = { ...NO_LIMITS, pullsPerPass: 50, reservedNonApprovalPulls: 20 }
+    const report = await headMovePass({ ...r.deps, limits })
     assert.equal(report.pulls, 50)
     assert.equal(pullReads(r.gh).length, 50)
   })

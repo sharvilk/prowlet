@@ -1,17 +1,22 @@
 // Runs the review engine on one queued job: finds PRowlet's own bare clone of the repository (making
 // it the first time), makes sure the commits are in it, takes the pull request's diff and its list of
 // changed files from git, and calls `runPanel`. The description and the commit messages are read from
-// GitHub first, before anything is cloned: a pull request with more than 250 commits ends as too big.
+// GitHub first, before anything is cloned. GitHub lists at most 250 commits of a pull request: for one with more,
+// the messages are read with `git log` once the clone has the commits.
 // Everything that goes wrong before the panel starts is returned as an engine failure with a sentence
 // written here, so the caller handles it like any other failed review.
 //
 //   job ──► GET pull request, GET its commits  (description and commit messages, untrusted data for the intent lens;
-//        │     a failed or short commit list fails the review; over 250 commits ─► too-big; capped, see pullTextCap.ts)
+//        │     a failed or short commit list fails the review; more than `max_commits` (when set) ─► too-big;
+//        │     over 250 commits ─► git log --reverse base..head after the clone; commit text past the scan's sizes ─► too-big;
+//        │     the prompt is cut only by the owner's limits, see pullTextCap.ts)
 //        └► <state>/clones/<owner>/<name>.git exists?
 //        │     no ─► store over its cap? ─► failure "the clone store is at its size limit ..."
 //        │         └► git clone --bare --no-tags https://github.com/<owner>/<name>.git  (temporary folder, renamed in)
 //        └► commit in the clone? no ─► git fetch origin +refs/pull/<n>/head (and the base commit by hash)
-//        └► git diff <base>...<head>  (no external diff programs, no text conversion)
+//        └► git diff <base>...<head>  (no external diff programs, no text conversion; git is ended once its output cannot fit
+//        │     under the smaller of `max_diff_chars` (when set) and the size the pre-trust scan reads; past the scan's size the
+//        │     review ends too-big, before any pass, since a cut scan is a hit that can never be posted)
 //        └► git diff --name-only -z <base>...<head>  (the changed files, as git lists them)
 //        └► pull request into the default branch only: git fetch the default branch's tip, then ls-tree / cat-file its REVIEW.md
 //        │     (the correctness lens's repository rules, see baseReviewMd.ts); a failed fetch ─► checkout-failed;
@@ -37,25 +42,28 @@ import { fail } from '../core/engineTypes.js'
 import { formatSize } from '../core/history.js'
 import { pathEntries } from '../core/pathEnv.js'
 import { runPanel } from '../core/panel.js'
-import { scanPreTrust } from '../core/pretrust.js'
+import { DEFAULT_LIMITS as SCAN_LIMITS, commitsPastScan, scanPreTrust } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder, Rng } from '../core/ports.js'
-import { MAX_COMMIT_MESSAGES, readCommitMessages, readPullDetails } from '../core/publishFacts.js'
+import type { Timeouts } from '../core/giveUp.js'
+import type { Limits } from '../core/limits.js'
+import {
+  GITHUB_COMMIT_LIST_MAX,
+  readCommitMessages,
+  readPullDetails,
+} from '../core/publishFacts.js'
 import type { Sleep } from '../core/publishFacts.js'
 import type { ReviewRunner } from '../core/reviewRecord.js'
-import { CLONE_TIMEOUT_MS, NETWORK_TIMEOUT_MS } from '../core/runner.js'
 import type { WorkspacePort } from '../core/runner.js'
 import type { GithubHttp } from '../core/watch-ports.js'
 import type { ReviewJob, ReviewMd } from '../core/watch-types.js'
 import { MAX_BASE_REF_CHARS } from '../core/github-parse.js'
 import { regularFileId, reviewMdFrom } from './baseReviewMd.js'
 import { cloneDirFor, folderBytes, isFolder, makeClone } from './cloneStore.js'
-import { OUTPUT_CAP } from './process.js'
 import { capPullText } from './pullTextCap.js'
 
 const GIT_TIMEOUT_MS = 2 * 60_000
-// A diff longer than this is not reviewed: at about 3.5 characters per token it would take most of
-// a 200,000-token window, leaving no room for the instructions and the files the reviewer reads.
-export const MAX_REVIEW_DIFF_CHARS = 500_000
+/** The most bytes one UTF-8 character takes: a diff of `n` characters is never longer than this times `n`. */
+const MAX_UTF8_BYTES = 4
 /** The pre-trust scan's input for a `REVIEW.md` alone: it is its own source, with nothing else to read. */
 const reviewMdInput = (text: string) => ({
   title: '',
@@ -125,8 +133,12 @@ export function gitReviewRunner(deps: {
   env: Readonly<Record<string, string | undefined>>
   /** `<state folder>/clones`: the folder PRowlet's own clones live in. */
   clonesDir: string
-  /** A new clone is refused when the folder already uses at least this many bytes. */
-  maxClonesBytes: number
+  /** A new clone is refused when the folder already uses at least this many bytes; null for no limit. */
+  maxClonesBytes: number | null
+  /** The owner's `[limits]`: each null until set. */
+  limits: Limits
+  /** How long a first clone and a fetch may take before git is ended. */
+  timeouts: Pick<Timeouts, 'gitNetworkMs' | 'cloneMs'>
   /** GitHub, read-only: the description and the commit messages come from it. */
   github: () => GithubHttp
   /** The shuffle that hides which lens found what. */
@@ -160,7 +172,13 @@ export function gitReviewRunner(deps: {
   async function git(
     dir: string | null,
     args: readonly string[],
-    options: { signal?: AbortSignal; credential?: string[]; cwd?: string; timeoutMs?: number } = {},
+    options: {
+      signal?: AbortSignal
+      credential?: string[]
+      cwd?: string
+      timeoutMs?: number
+      stdoutCap?: number
+    } = {},
   ): Promise<Git> {
     const where = dir === null ? [] : ['-C', dir]
     try {
@@ -173,6 +191,7 @@ export function gitReviewRunner(deps: {
           timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
           endAtCap: true,
           group: true,
+          ...(options.stdoutCap === undefined ? {} : { stdoutCap: options.stdoutCap }),
           ...(options.signal === undefined ? {} : { signal: options.signal }),
         },
       )
@@ -211,10 +230,14 @@ export function gitReviewRunner(deps: {
    * intent lens checks the change against them, so a review that could not read them is not run: a
    * lens that checked a description it never saw would be a pass that proved nothing.
    */
-  async function pullText(
-    job: ReviewJob,
-  ): Promise<
-    | { ok: true; body: string; commitMessages: string[] }
+  async function pullText(job: ReviewJob): Promise<
+    | {
+        ok: true
+        body: string
+        commitMessages: string[]
+        commitCount: number | null
+        listed: boolean
+      }
     | { ok: false; detail: string; commits?: number }
   > {
     const unreadable = {
@@ -227,11 +250,16 @@ export function gitReviewRunner(deps: {
       const read = await readPullDetails(http, repo, job.number, sleep)
       if (!read.ok) return unreadable
       const count = read.details.commitCount
-      // Past the 250 messages the endpoint lists, the list cannot be read in full: not reviewed.
-      if (count !== null && count > MAX_COMMIT_MESSAGES) return { ...unreadable, commits: count }
+      const max = deps.limits.maxCommits
+      if (count !== null && max !== null && count > max) return { ...unreadable, commits: count }
+      const body = read.details.rawBody
+      // Past the 250 messages the endpoint lists, the list is read from the clone, once it has the commits.
+      if (count !== null && count > GITHUB_COMMIT_LIST_MAX) {
+        return { ok: true, body, commitMessages: [], commitCount: count, listed: false }
+      }
       const commits = await readCommitMessages(http, repo, job.number, count, sleep)
       if (!commits.complete) return unreadable
-      return { ok: true, body: read.details.rawBody, commitMessages: commits.messages }
+      return { ok: true, body, commitMessages: commits.messages, commitCount: count, listed: true }
     } catch {
       return unreadable
     }
@@ -246,14 +274,37 @@ export function gitReviewRunner(deps: {
       stage: 'workspace' as const,
       ...fail(
         'too-big',
-        `the pull request's diff is too big for one review (${size}); review it yourself`,
+        `the pull request's diff is too big for one review (${size}; your max_diff_chars is ${deps.limits.maxDiffChars}); review it yourself`,
+      ),
+    })
+    // The pre-trust scan reads a fixed amount of each source and treats a cut as a hit, which can never
+    // be posted. A pull request past those sizes is sent to its owner now, before any paid pass.
+    const diffPastScan = (size: string) => ({
+      stage: 'workspace' as const,
+      ...fail(
+        'too-big',
+        `the pull request's diff is larger than PRowlet can scan for hidden or steering text (${size}); review it yourself`,
+      ),
+    })
+    const commitsPastScanFailure = () => ({
+      stage: 'workspace' as const,
+      ...fail(
+        'too-big',
+        "the pull request's commit messages are larger than PRowlet can scan for hidden or steering text; review it yourself",
+      ),
+    })
+    const tooManyFiles = () => ({
+      stage: 'workspace' as const,
+      ...fail(
+        'too-big',
+        'the pull request changes more files than PRowlet can list for one review; review it yourself',
       ),
     })
     const tooManyCommits = (count: number) => ({
       stage: 'workspace' as const,
       ...fail(
         'too-big',
-        `the pull request has more commits than PRowlet can read for one review (${count} commits; it reads at most ${MAX_COMMIT_MESSAGES}); review it yourself`,
+        `the pull request has more commits than your max_commits allows for one review (${count} commits; the limit is ${deps.limits.maxCommits}); review it yourself`,
       ),
     })
     const refuse = (detail: string) => ({
@@ -278,6 +329,7 @@ export function gitReviewRunner(deps: {
         ? { stage: 'workspace' as const, ...fail('pull-unreadable', text.detail) }
         : tooManyCommits(text.commits)
     }
+    if (text.listed && commitsPastScan(text.commitMessages)) return commitsPastScanFailure()
 
     /** Signed-in git settings for one network command, or the sentence to refuse with. */
     const signIn = async (): Promise<{ args: string[] } | { refusal: string }> => {
@@ -291,18 +343,20 @@ export function gitReviewRunner(deps: {
     }
 
     if (!(await isFolder(dir))) {
-      let used: number
-      try {
-        used = await folderBytes(deps.clonesDir)
-      } catch {
-        return refuse(
-          'the clone store could not be measured: not making a new clone; check that every folder under the clones folder is readable',
-        )
-      }
-      if (used >= deps.maxClonesBytes) {
-        return refuse(
-          `the clone store is at its size limit (${formatSize(deps.maxClonesBytes)}): not making a new clone; raise [clones] max_gib in config.toml or remove clones you no longer need`,
-        )
+      if (deps.maxClonesBytes !== null) {
+        let used: number
+        try {
+          used = await folderBytes(deps.clonesDir)
+        } catch {
+          return refuse(
+            'the clone store could not be measured: not making a new clone; check that every folder under the clones folder is readable',
+          )
+        }
+        if (used >= deps.maxClonesBytes) {
+          return refuse(
+            `the clone store is at its size limit (${formatSize(deps.maxClonesBytes)}): not making a new clone; raise [clones] max_gib in config.toml or remove clones you no longer need`,
+          )
+        }
       }
       const auth = await signIn()
       if ('refusal' in auth) return refuse(auth.refusal)
@@ -326,7 +380,7 @@ export function gitReviewRunner(deps: {
               ...(signal ? { signal } : {}),
               credential: auth.args,
               cwd: ownerDir,
-              timeoutMs: CLONE_TIMEOUT_MS,
+              timeoutMs: deps.timeouts.cloneMs,
             },
           )
           aborted = cloned.aborted || signal?.aborted === true
@@ -354,18 +408,20 @@ export function gitReviewRunner(deps: {
     const fetchInto = async (refspec: string): Promise<Git | { refusal: string }> => {
       // Fetches add objects and nothing prunes them, so the size check that guards a first clone runs
       // before every fetch too.
-      let used: number
-      try {
-        used = await folderBytes(deps.clonesDir)
-      } catch {
-        return {
-          refusal:
-            'the clone store could not be measured: not fetching; check that every folder under the clones folder is readable',
+      if (deps.maxClonesBytes !== null) {
+        let used: number
+        try {
+          used = await folderBytes(deps.clonesDir)
+        } catch {
+          return {
+            refusal:
+              'the clone store could not be measured: not fetching; check that every folder under the clones folder is readable',
+          }
         }
-      }
-      if (used >= deps.maxClonesBytes) {
-        return {
-          refusal: `the clone store is at its size limit (${formatSize(deps.maxClonesBytes)}): not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need`,
+        if (used >= deps.maxClonesBytes) {
+          return {
+            refusal: `the clone store is at its size limit (${formatSize(deps.maxClonesBytes)}): not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need`,
+          }
         }
       }
       const auth = await signIn()
@@ -373,7 +429,7 @@ export function gitReviewRunner(deps: {
       return git(dir, fetchArgs(refspec), {
         ...(signal ? { signal } : {}),
         credential: auth.args,
-        timeoutMs: NETWORK_TIMEOUT_MS,
+        timeoutMs: deps.timeouts.gitNetworkMs,
       })
     }
 
@@ -413,6 +469,15 @@ export function gitReviewRunner(deps: {
         return refuse('the base commit is not in the local clone')
       }
     }
+    // The diff is the text under review, so its output is not held to the port's 1 MiB cap. Git is ended
+    // once its output cannot fit under the smaller of `max_diff_chars` and the size the pre-trust scan
+    // reads (past that the scan cuts the diff, which is a hit and can never be posted), so the read has an
+    // end and the model is never paid for a diff that could not be posted.
+    const maxDiff = deps.limits.maxDiffChars
+    const ownerLimit = maxDiff !== null && maxDiff <= SCAN_LIMITS.diffChars ? maxDiff : null
+    const diffChars = ownerLimit ?? SCAN_LIMITS.diffChars
+    const diffBytes = diffChars * MAX_UTF8_BYTES
+    const pastLimit = (size: string) => (ownerLimit === null ? diffPastScan(size) : tooBig(size))
     const diff = await git(
       dir,
       [
@@ -423,15 +488,13 @@ export function gitReviewRunner(deps: {
         `${job.baseSha}...${job.headSha}`,
         '--',
       ],
-      { ...(signal ? { signal } : {}) },
+      { ...(signal ? { signal } : {}), stdoutCap: diffBytes },
     )
     if (diff.aborted || signal?.aborted) return cancelled()
-    if (diff.stdoutTruncated) return tooBig(`over ${formatSize(OUTPUT_CAP)}`)
+    if (diff.stdoutTruncated) return pastLimit(`over ${formatSize(diffBytes)}`)
     if (diff.truncated) return refuse('git printed more error text than the cap allows')
     if (diff.code !== 0) return refuse('git could not make the diff')
-    if (diff.stdout.length > MAX_REVIEW_DIFF_CHARS) {
-      return tooBig(formatSize(Buffer.byteLength(diff.stdout)))
-    }
+    if (diff.stdout.length > diffChars) return pastLimit(formatSize(Buffer.byteLength(diff.stdout)))
 
     const names = await git(
       dir,
@@ -448,10 +511,50 @@ export function gitReviewRunner(deps: {
       { ...(signal ? { signal } : {}) },
     )
     if (names.aborted || signal?.aborted) return cancelled()
-    if (names.truncated || names.stdoutTruncated || names.code !== 0) {
+    // A name list cut at the output cap means thousands of changed files, more than one review can take.
+    if (names.stdoutTruncated) return tooManyFiles()
+    if (names.truncated || names.code !== 0) {
       return refuse('git could not list the changed files')
     }
     const changedFiles = names.stdout.split('\0').filter((path) => path !== '')
+
+    // GitHub lists at most 250 commits: for a longer pull request every message comes from the clone.
+    // Oldest first, as GitHub lists them. Git is ended past the size the scan reads (plus the two
+    // separator bytes each commit adds), since a pull request past it can never be posted.
+    let commitMessages = text.commitMessages
+    if (!text.listed) {
+      const logBytes = SCAN_LIMITS.commitsTotalChars * MAX_UTF8_BYTES + 2 * (text.commitCount ?? 0)
+      const log = await git(
+        dir,
+        [
+          'log',
+          '--no-color',
+          '--reverse',
+          '-z',
+          '--format=%B',
+          `${job.baseSha}..${job.headSha}`,
+          '--',
+        ],
+        { ...(signal ? { signal } : {}), stdoutCap: logBytes },
+      )
+      if (log.aborted || signal?.aborted) return cancelled()
+      if (log.stdoutTruncated) return commitsPastScanFailure()
+      if (log.truncated || log.code !== 0) return refuse('git could not list the commit messages')
+      commitMessages = log.stdout
+        .split('\0')
+        .slice(0, -1)
+        .map((m) => m.replace(/\n$/, ''))
+      if (commitMessages.length !== text.commitCount) {
+        return {
+          stage: 'workspace' as const,
+          ...fail(
+            'pull-unreadable',
+            'git listed a different number of commits than GitHub reports',
+          ),
+        }
+      }
+      if (commitsPastScan(commitMessages)) return commitsPastScanFailure()
+    }
 
     // The repository's own review rules, from the default branch's current tip: the head is the
     // author's, so a REVIEW.md the pull request adds or changes is never read here, and a pull request
@@ -479,7 +582,7 @@ export function gitReviewRunner(deps: {
         if (body.code !== 0 && !body.stdoutTruncated) {
           return refuse("git could not read the default branch's REVIEW.md")
         }
-        reviewMd = reviewMdFrom(body.stdout, body.stdoutTruncated)
+        reviewMd = reviewMdFrom(body.stdout, body.stdoutTruncated, deps.limits.promptReviewMdChars)
         // Steering or hidden text in the file ends the review here, before any paid pass.
         if (reviewMd !== null && scanPreTrust(reviewMdInput(body.stdout)).hit) {
           return {
@@ -490,7 +593,7 @@ export function gitReviewRunner(deps: {
       }
     }
 
-    const capped = capPullText(text.body, text.commitMessages)
+    const capped = capPullText(text.body, commitMessages, deps.limits)
     const real = await deps.stateFolderReal?.().catch(() => undefined)
     const result = await runPanel(
       {
@@ -519,8 +622,6 @@ export function gitReviewRunner(deps: {
       options,
     )
     // The full text goes on to the publish step, whose pre-trust scan must see what was cut.
-    return result.ok
-      ? { ...result, pullText: { body: text.body, commitMessages: text.commitMessages } }
-      : result
+    return result.ok ? { ...result, pullText: { body: text.body, commitMessages } } : result
   }
 }

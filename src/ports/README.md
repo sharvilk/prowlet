@@ -215,7 +215,7 @@ jobs       id, repo, number, head_sha,  one review to do: base_sha, base_ref, ti
                                         below (all null until a finished review records one)
 events     id, at, kind, repo,          the history `prowlet log` shows: a kind, the pull request when there is one, and a
            number, head_sha, detail     fixed sentence (never text from a pull request or from the model); only the
-                                        newest 1,000 rows are kept: a row past that is removed as a new one is added
+                                        newest `history_rows_kept` rows are kept when that is set (none is removed otherwise): a row past that is removed as a new one is added
 notifications id, job_id, kind,       the notification outbox, one row per item the owner is to be told about (the wiring is in
            repo, number, head_sha,    ../NOTIFIER.md): kind draft_ready|needs_you|no_findings|posted|approved|failed|reminder,
            title, summary, counts     the pull request (null for a condition), title and one-line summary (fixed text or
@@ -226,8 +226,8 @@ notifications id, job_id, kind,       the notification outbox, one row per item 
            retry_at,                  attempts and retry_at (failed sends), last_touched_at, reminded, reminder_of (the
            last_touched_at,           item a `reminder` row is about), touch_retry_at (a failed read of GitHub is
            reminded, reminder_of,     tried again after it); written in the transaction of the outcome that caused it
-           touch_retry_at             (`finish`, `releaseClaim`, `abandonClaim` take the row); the newest 1,000 rows are
-                                      kept, removing only handled ones
+           touch_retry_at             (`finish`, `releaseClaim`, `abandonClaim` take the row); the newest `notifications_kept` rows are
+                                      kept when that is set (none is removed otherwise), removing only handled ones
 review_days day (primary key, local      how many reviews were started on that local day, for the daily cap; a review
            `YYYY-MM-DD`), started        a usage limit cut short is taken back off; one small row a day, never pruned
 repo_pins  repo (primary key),           the GitHub id of each watched repository, pinned the first time it is read
@@ -408,7 +408,7 @@ a job the head-move pass queued (`rereview = 1`) is spared when the reason is `n
 refusals it passes at claim; a dropped or superseded job whose head is accepted again is waiting again.
 
 Repository names are stored lower-case. The token is not stored. PRowlet deletes no job or decision (a job moves to
-`superseded`, `dropped`, `done` or `failed`); the one removal is the history's oldest rows past 1,000. Pull request
+`superseded`, `dropped`, `done` or `failed`); the one removal is the history's oldest rows past `history_rows_kept`, when that is set. Pull request
 titles are stored as data and never printed by a command.
 
 The command line's writes: `requestReview(repo, number, now)` acts on the pull request's newest job that is not
@@ -544,7 +544,7 @@ error is rethrown.
 `truncated` when it dropped any. A run may pass `outputCap` to change that for itself: the review passes pass 32 MiB
 (`STREAM_OUTPUT_CAP` in `core/streamRun.ts`) with `endAtCap`, because their standard output carries the text of every file
 the model read. The cap is applied as chunks arrive, so no more than the cap is ever held per stream, and the dropped
-part is never stored. Every other caller (git, `gh`) keeps the 1 MiB default. A truncated review pass fails as
+part is never stored. A run may also pass `stdoutCap` for standard output alone: the review runner gives git's diff the smaller of `max_diff_chars` and the pre-trust scan's diff size, in bytes at four a character, and `git log` the scan's commit size, and ends git there (`endAtCap`). Every other caller (git, `gh`) keeps the 1 MiB default. Turning the collected bytes into text cannot throw out of the run: a string the engine refuses (too long) leaves empty text and marks the stream cut. A truncated review pass fails as
 `truncated` and is never read, so a stream cut in the middle can never pass as a complete one.
 
 What the engine does with a review pass's output once it is kept whole is in [../README.md](../README.md#the-stream-the-tool-call-record-and-coverage): one JSON object per line, exactly one `result` line that ends the stream, tool calls recorded, a malformed stream failed closed (a repeated call id, a result with no earlier call, a non-boolean `is_error`) (a call outside Read, Grep and Glob that the sandbox refused is counted and does not fail the pass; one it did not refuse fails it as `forbidden-tool`), and a usage limit read only from the `result` line, `system` lines and standard error (a raw line on standard output that is not JSON is never read), never from the model's text or from tool results. For a person: a refused attempt shows nowhere yet (it is counted for a later gate), and a failed pass shows the failure kind's fixed sentence from that table.
@@ -561,8 +561,9 @@ GitHub and `rng` is the shuffle that hides which lens found what (`systemRng` un
  job ─► GET the pull request, GET its commits               the description and the commit messages, data for the intent
                                                                lens; either read failing (after one retry of a 5xx, 429, rate-limit 403 or
                                                                network error), or a commit list that is short or malformed
-                                                               ─► failure `pull-unreadable`, no claude; more than 250 commits
-                                                               ─► failure `too-big`, before any clone, fetch or claude
+                                                               ─► failure `pull-unreadable`, no claude; more than 250 commits are read with `git log` from the clone (or too-big past `max_commits`)
+                                                               ─► failure `too-big`, before any clone, fetch or claude; so is commit text past what the
+                                                                  pre-trust scan reads (500,000 in all, 20,000 each)
     ─► <state>/clones/<owner>/<name>.git exists?
           no ─► store at or over its cap?   yes ─► failure: the clone store is at its size limit ...
               ─► gh found?                  no  ─► failure: GitHub CLI (gh) was not found ...
@@ -571,11 +572,15 @@ GitHub and `rng` is the shuffle that hides which lens found what (`systemRng` un
     ─► head commit in the clone?     no ─► git fetch --no-tags --no-recurse-submodules --no-auto-gc --quiet origin
                                            +refs/pull/<n>/head:refs/prowlet/pull/<n>, look again
     ─► base commit in the clone?     no ─► git fetch ... origin <base sha>:refs/prowlet/base/<base sha>, look again
-    ─► git diff --no-ext-diff --no-textconv <base>...<head>      over 500,000 characters, or more than the
-                                                                 1 MiB cap ─► failure `too-big`, no retry
+    ─► git diff --no-ext-diff --no-textconv <base>...<head>      over `max_diff_chars` (when set) or over the 4,000,000
+                                                                 characters the pre-trust scan reads ─► failure `too-big`, no retry,
+                                                                 before any pass (a cut scan is a hit that can never be posted)
     ─► git diff --name-only -z <base>...<head>                   the changed files as git lists them (new path of a rename);
-                                                                 a failure ─► `checkout-failed`, "git could not list the changed files"
-    ─► capPullText: description 20,000 characters, each commit message 2,000, all messages 60,000 (cut lines, never inside a character;
+                                                                 a list cut at the output cap ─► `too-big` before any pass, "the pull
+                                                                 request changes more files than PRowlet can list for one review;
+                                                                 review it yourself"; any other failure ─► `checkout-failed`, "git
+                                                                 could not list the changed files"
+    ─► capPullText: description `prompt_body_chars`, each commit message `prompt_commit_chars`, all messages `prompt_commits_total_chars`, only when set (cut lines, never inside a character;
                     the intent prompt's labels say when a cut was made)
     ─► runPanel(deps + rng, { repoDir, commit, title, body, commitMessages, diff, changedFiles }, panelOptions, signal)
     ─► the result carries `pullText` (the full text as read) for the publish step's pre-trust scan
@@ -585,9 +590,9 @@ The panel's options (`PanelOptions`: the total budget for the review and the pas
 them from `[schedule] review_budget_usd`; this file adds nothing to them. The workspace (`nodeWorkspace`), the process port and the
 `claude` lookup are handed to the panel as they were to the single pass before it: the same sanitized checkout, the same flags,
 the same cleaned environment. A review whose description or commits cannot be read is not run, because the intent lens would
-otherwise check a description it never saw; the failure is an ordinary one (an attempt is counted, the job stays queued). The commit list is read as the publish step reads it: a read that fails, has a malformed entry, or returns a number of messages that is not the pull request's own commit count fails the review; a pull request with more than 250 commits (the endpoint lists no more, so its list can never be read in full) ends with the `too-big` failure before anything is cloned, fetched or paid for, and the GitHub reads come first for that reason. `sleep` (a timer by default) is the wait before the one retry.
+otherwise check a description it never saw; the failure is an ordinary one (an attempt is counted, the job stays queued). The commit list is read as the publish step reads it: a read that fails, has a malformed entry, or returns a number of messages that is not the pull request's own commit count fails the review; a pull request with more than 250 commits (the endpoint lists no more) has its messages read with `git log` from the clone once it has the commits (read oldest first, as GitHub lists them; a different count than GitHub reports fails the review as a retryable `pull-unreadable`; output past the scan's commit size, or one message or all together over the scan's sizes, ends it `too-big` before any pass), and one with more commits than `max_commits`, when that is set, ends with the `too-big` failure before anything is cloned, fetched or paid for, and the GitHub reads come first for that reason. `sleep` (a timer by default) is the wait before the one retry.
 
-**Size caps (`pullTextCap.ts`).** The description is cut at 20,000 characters, each commit message at 2,000 and all commit messages together at 60,000, because the author's text has no limit of its own (250 commits of 10 KB is a 2.5 MB prompt). Each cut is followed by one fixed line: for a description or a message, that this text was cut there and how many characters were left out and not checked; for the messages past the total, one line counting the messages and characters left out. These are prompt-size caps only: they add no budget, usage limit or count limit, so the default of no budget is unchanged. The panel is given the capped text; the uncut text is returned on the result as `pullText` and the publish step's pre-trust scan reads it, together with its own fresh read of the pull request, so cutting text never hides a steering phrase from the scan.
+**Size caps (`pullTextCap.ts`).** Only when the owner sets `prompt_body_chars`, `prompt_commit_chars` or `prompt_commits_total_chars` is the text cut; with none set the lens gets all of it. The author's text has no size limit of its own, so a cap is the owner's choice. Each cut is followed by one fixed line: for a description or a message, that this text was cut there and how many characters were left out and not checked; for the messages past the total, one line counting the messages and characters left out. These are prompt-size caps only: they add no budget, usage limit or count limit, so the default of no budget is unchanged. The panel is given the capped text; the uncut text is returned on the result as `pullText` and the publish step's pre-trust scan reads it, together with its own fresh read of the pull request, so cutting text never hides a steering phrase from the scan.
 
 ### When a failed checkout is the pull request's fault (`workspace.ts`)
 
@@ -623,7 +628,7 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
   uses it, it counts toward the store's size, and only a person removes it. If another run renamed a clone into place first,
   the temporary one is removed and the existing clone is used.
 - **The size cap.** Before making a *new* clone the runner measures the clones folder (the disk space of every file, as
-  `du` counts it, links not followed). At or over `[clones] max_gib` (default 20 GiB) the review fails with the size-limit
+  `du` counts it, links not followed). At or over `[clones] max_gib` (no limit unless set; the store is not even measured without it) the review fails with the size-limit
   sentence. An existing clone is not refused for its size, only a fetch into it is (below); nothing is deleted automatically, and `prowlet status` shows the size.
   The same measurement runs before every fetch into an existing clone: at or over the cap the fetch is refused with
   `the clone store is at its size limit (20 GiB): not fetching; raise [clones] max_gib in config.toml or remove clones you no longer need`
@@ -671,8 +676,8 @@ pull request was pushed to after the job was claimed): the job goes back with no
 with the same environment, `GIT_SAFE` settings, time limit and output cap as every other call, and the result goes to the
 panel as `reviewMd` for the correctness lens alone (`baseReviewMd.ts` holds the rules). The pull request's head is never read for it. No block is made when the default branch has no `REVIEW.md`,
 or when it is a symlink, a submodule, a folder, a file with a NUL character in its first 8,000 characters, text that is not valid
-UTF-8 (git's output arrives decoded, so any replacement character counts) or only white space. A leading byte order mark is dropped. Text over 64 Ki characters is cut there and the block's label says
-so. A file past git's 1 MiB output cap arrives cut (git is ended, so its exit code is not zero): that is read as a cut file, capped at 64 Ki characters
+UTF-8 (git's output arrives decoded, so any replacement character counts) or only white space. A leading byte order mark is dropped. Text over `prompt_review_md_chars` (when set) is cut there and the block's label says
+so. A file past git's 1 MiB output cap arrives cut (git is ended, so its exit code is not zero): that is read as a cut file, capped at `prompt_review_md_chars` when that is set
 with the label saying so. Right after the read, before the panel and so before any `claude` run, the whole text goes through the
 pre-trust scan as source `review-md`: a hit returns the engine failure `review-md-hit` ("the repository's REVIEW.md has steering or hidden text"), which the run loop ends the job with, no retry, and one `needs_you` notification
 naming `REVIEW.md`; none of the file's text is in the result. A git failure on either read (other than the cut above) ends the review with `checkout-failed` ("git could not read the default branch's tree" or "...

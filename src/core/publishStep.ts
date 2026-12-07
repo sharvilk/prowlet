@@ -60,13 +60,14 @@ import type {
   PublishOutcome,
 } from './publisher.js'
 import {
+  GITHUB_COMMIT_LIST_MAX,
   RETRY_AFTER_MS,
   findViewerReviews,
   readCommitMessages,
   readLivePull,
   readPullDetails,
 } from './publishFacts.js'
-import type { PendingFound, RequestedTeam, Sleep } from './publishFacts.js'
+import type { CommitRead, PendingFound, RequestedTeam, Sleep } from './publishFacts.js'
 import { stillRequested } from './gate.js'
 import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter } from './review-writer-types.js'
@@ -103,6 +104,8 @@ export type PublishStepInput = {
   diff: string
   /** The description and commit messages the panel's reviewer read, uncut: scanned as well as the fresh read. */
   pullText?: { body: string; commitMessages: readonly string[] }
+  /** `footer_files`: how many files a review's footer names; null or absent names them all. */
+  footerFiles: number | null
   dry: boolean
   /** The watcher's state: the signed-in login, the owner's teams, the pause switch. */
   state: Pick<WatchState, 'login' | 'teamIds' | 'paused'>
@@ -255,7 +258,18 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     }
   }
   const details = read.details
-  const commits = await readCommitMessages(http, repo, job.number, details.commitCount, input.sleep)
+  const listed = await readCommitMessages(http, repo, job.number, details.commitCount, input.sleep)
+  // GitHub lists at most 250 commits. For a longer pull request the review read every message from its
+  // clone at the commit it reviewed (the head is checked below), so that list stands in for the endpoint's.
+  const fromClone =
+    !listed.complete &&
+    input.pullText !== undefined &&
+    details.commitCount !== null &&
+    details.commitCount > GITHUB_COMMIT_LIST_MAX &&
+    input.pullText.commitMessages.length === details.commitCount
+  const commits: CommitRead = fromClone
+    ? { messages: [...(input.pullText?.commitMessages ?? [])], complete: true }
+    : listed
   const fresh = scanPreTrust({
     title: details.rawTitle,
     body: details.rawBody,
@@ -751,6 +765,7 @@ async function liveEffect(
     notOpened: p.notOpened,
     deleted: p.deleted,
     binary: p.binary,
+    footerFiles: input.footerFiles,
     ...(p.team === undefined ? {} : { team: p.team }),
     stateNotes: await stateNotesOf(input, repo, p),
     ownerLogin: p.viewer,

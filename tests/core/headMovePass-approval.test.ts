@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { GithubError } from '../../src/core/github-errors.js'
 import { APPROVED_HEADLINE } from '../../src/core/approvalGates.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
 import { markerFor } from '../../src/core/marker.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
@@ -81,6 +82,7 @@ function rig(over: { switchOverride?: boolean | undefined; dry?: boolean } = {})
     store,
     clock: fixedClock(T0),
     dry: over.dry ?? false,
+    limits: NO_LIMITS,
     memory,
     approval: {
       writer: () => {
@@ -1110,7 +1112,7 @@ describe('holds are cheap and fair', () => {
     assert.equal(young.reads.get(53), 2)
   })
 
-  it('looks at no more than ten holds per pass and every hold gets its turn', async () => {
+  it('looks at every due hold in one pass when holds_per_pass is not set', async () => {
     const r = rig()
     r.mutable.state = clearState(OLD, { checks: 'pending' })
     for (let n = 60; n < 72; n++) {
@@ -1118,9 +1120,21 @@ describe('holds are cheap and fair', () => {
       r.pulls.set(n, { head: OLD })
     }
     await headMovePass(r.deps)
+    assert.equal(r.reads.size, 12)
+  })
+
+  it('looks at no more than holds_per_pass holds per pass and every hold gets its turn', async () => {
+    const r = rig()
+    r.mutable.state = clearState(OLD, { checks: 'pending' })
+    for (let n = 60; n < 72; n++) {
+      hold(n)
+      r.pulls.set(n, { head: OLD })
+    }
+    const limits = { ...NO_LIMITS, holdsPerPass: 10 }
+    await headMovePass({ ...r.deps, limits })
     const first = [...r.reads.keys()].length
     assert.equal(first, 10)
-    await headMovePass(r.deps)
+    await headMovePass({ ...r.deps, limits })
     assert.equal(r.reads.size, 12, 'the two left over came first in the next pass')
     assert.equal(r.reads.get(70), 1)
     assert.equal(r.reads.get(71), 1)

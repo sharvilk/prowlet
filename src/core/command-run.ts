@@ -66,7 +66,14 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
   releaseInterruptedReviews(state)
   requeueDryReviews(state, dry)
 
-  const deps: WatchDeps = { http: app.github(), store, clock, config: config.watch }
+  const deps: WatchDeps = {
+    http: app.github(),
+    store,
+    clock,
+    config: config.watch,
+    retries: config.retries,
+    limits: config.limits,
+  }
   const report = await watchOnce(deps)
   for (const event of passEvents(report)) logEvent(state, event)
 
@@ -87,6 +94,9 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
     store,
     sessions: app.sessions(),
     config: config.schedule,
+    limits: config.limits,
+    timeouts: config.timeouts,
+    retries: config.retries,
     rng: context.ports.rng,
     // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, and the review model.
     clearCheck: app.clearCheck(

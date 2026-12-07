@@ -16,6 +16,7 @@ import { clearState } from '../approvalFixtures.js'
 import { HEAD, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE } from '../fixtures/github.js'
+import { parseWatchConfig, resolveRepo } from '../../src/core/watch-scope.js'
 
 /** A repository that approves, with the real switch in code (on). */
 const APPROVE: Setup = { publish: 'post', approve: true }
@@ -265,6 +266,29 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     })
     await failing.step()
     assert.deepEqual(failing.w.approved(), [])
+  })
+
+  it('a repository entry with no accept_stale_approval key holds on a branch that keeps approvals', async () => {
+    const parsed = parseWatchConfig({ repos: { 'acme/api': { approve: true, publish: 'post' } } })
+    assert.ok(parsed.ok)
+    const { settings } = resolveRepo(parsed.config, 'acme/api')
+    const t = build({
+      ...APPROVE,
+      prState: clearState(HEAD, { staleApprovalRule: 'off' }),
+      acceptStale: settings.acceptStaleApproval,
+    })
+    await assertCommentInstead(t, "approval is held by the reviewer's settings")
+    const accepted = parseWatchConfig({
+      repos: { 'acme/api': { approve: true, publish: 'post', accept_stale_approval: true } },
+    })
+    assert.ok(accepted.ok)
+    const yes = build({
+      ...APPROVE,
+      prState: clearState(HEAD, { staleApprovalRule: 'off' }),
+      acceptStale: resolveRepo(accepted.config, 'acme/api').settings.acceptStaleApproval,
+    })
+    await yes.step()
+    assert.equal(yes.w.approved().length, 1)
   })
 
   it('behind is a note only on a base that does not need an up-to-date branch', async () => {

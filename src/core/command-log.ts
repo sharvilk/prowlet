@@ -3,7 +3,7 @@
 // printed, cleaned and cut), so real wordings, and where a limit's fields appear, can be learned.
 //
 // `prowlet log [--last <n>]`: what PRowlet did, oldest first, from the history in the state
-// database (the newest 1,000 rows are kept). Each row is a time in your zone, the pull request
+// database (the newest `history_rows_kept` rows are kept, when that is set). Each row is a time in your zone, the pull request
 // when there is one, and a fixed sentence: nothing a pull request or the model wrote.
 //
 //   2026-11-25 14:03  acme/api#412  1a2b3c4  review done: 2 findings
@@ -12,7 +12,6 @@ import type { CommandContext } from './commands.js'
 import { shortSha } from './history.js'
 import { readUnrecognised } from './limitSignals.js'
 import type { UnrecognisedFailure } from './watch-types.js'
-import { MAX_EVENTS } from './watch-types.js'
 import { formatLocal } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
@@ -25,7 +24,8 @@ export async function logCommand(context: CommandContext): Promise<number> {
   let rows = DEFAULT_LOG_ROWS
   if (args.length > 0) {
     const n = args.length === 2 && args[0] === '--last' ? Number(args[1]) : NaN
-    if (!Number.isInteger(n) || n < 1 || n > MAX_EVENTS) return usage(context, SYNOPSIS)
+    if (!Number.isInteger(n) || n < 1 || n > Number.MAX_SAFE_INTEGER)
+      return usage(context, SYNOPSIS)
     rows = n
   }
   return withState(context, async ({ config, store }) => {

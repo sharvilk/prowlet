@@ -18,6 +18,8 @@ import type { PanelOptions } from './panel.js'
 import type { ReviewOptions } from './runner.js'
 import { DEFAULT_REVIEW_OPTIONS } from './runner.js'
 import type { InteractiveState } from './interactive.js'
+import type { Timeouts } from './giveUp.js'
+import type { Limits } from './limits.js'
 import { REVIEW_MODEL } from './usage.js'
 import type { UsagePause } from './usageLimit.js'
 import { formatLocal, isValidTimeZone, minuteOfDay, nextLocalTime } from './zonedTime.js'
@@ -80,12 +82,12 @@ export function parseQuietHours(text: string): QuietHours | null | string {
  * value is an issue naming its key, never a silent default. `systemTimeZone` is used when
  * `time_zone` is absent.
  *
- *   max_reviews_per_day   whole number; absent or 0 means no cap
+ *   max_reviews_per_day   whole number; absent or 0 means no cap (no upper bound)
  *   quiet_hours           "22:00-07:00" or ""
  *   time_zone             an IANA name
  *   wait_for_interactive  true | false
  *   interactive_unknown   "run" | "wait"
- *   review_budget_usd     a number from 0.05 to 50; absent means no budget
+ *   review_budget_usd     a number above 0 (no upper bound); absent means no budget
  *   review_model          a model alias or name (letters, digits, . _ : - [ ]), up to 100 characters; absent means the default
  */
 export function resolveScheduleConfig(
@@ -106,9 +108,9 @@ export function resolveScheduleConfig(
 
   const cap = input['max_reviews_per_day']
   if (cap !== undefined) {
-    if (typeof cap === 'number' && Number.isInteger(cap) && cap >= 0 && cap <= 10_000) {
+    if (typeof cap === 'number' && Number.isSafeInteger(cap) && cap >= 0) {
       config.dailyCap = cap === 0 ? null : cap
-    } else bad('max_reviews_per_day', 'must be a whole number from 0 (no cap) to 10000')
+    } else bad('max_reviews_per_day', 'must be a whole number, or 0 for no cap')
   }
 
   const quiet = input['quiet_hours']
@@ -132,9 +134,9 @@ export function resolveScheduleConfig(
 
   const budget = input['review_budget_usd']
   if (budget !== undefined) {
-    if (typeof budget === 'number' && Number.isFinite(budget) && budget >= 0.05 && budget <= 50) {
+    if (typeof budget === 'number' && Number.isFinite(budget) && budget > 0) {
       config.reviewBudgetUsd = budget
-    } else bad('review_budget_usd', 'must be a number of dollars from 0.05 to 50')
+    } else bad('review_budget_usd', 'must be a number of dollars above 0')
   }
 
   const model = input['review_model']
@@ -176,10 +178,20 @@ export function reviewOptionsFor(
  */
 export function panelOptionsFor(
   config: Pick<ScheduleConfig, 'reviewBudgetUsd'> & Partial<Pick<ScheduleConfig, 'reviewModel'>>,
+  limits: Pick<Limits, 'maxVerifiedFindings'>,
+  timeouts: Pick<Timeouts, 'lensMs' | 'crossMs' | 'verifyMs'>,
   base: PanelOptions = DEFAULT_PANEL_OPTIONS,
 ): PanelOptions {
   const budget = config.reviewBudgetUsd
-  return { ...base, totalBudgetUsd: budget, model: config.reviewModel ?? null }
+  return {
+    ...base,
+    totalBudgetUsd: budget,
+    model: config.reviewModel ?? null,
+    maxVerifiedFindings: limits.maxVerifiedFindings,
+    lensTimeoutMs: timeouts.lensMs,
+    crossTimeoutMs: timeouts.crossMs,
+    verifyTimeoutMs: timeouts.verifyMs,
+  }
 }
 
 export type WaitReason =

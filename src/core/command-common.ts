@@ -80,6 +80,7 @@ export async function withState(
     return EXIT_FAILED
   }
   try {
+    store.setRetention(loaded.config.limits)
     return await work({ config: loaded.config, store, context })
   } catch (error) {
     context.io.err(`prowlet: failed unexpectedly (${errorCodeOf(error)})\n`)

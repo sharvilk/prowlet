@@ -276,9 +276,6 @@ export type HistoryEvent = {
   detail: string
 }
 
-/** How many history rows are kept; older ones are removed as new ones arrive. */
-export const MAX_EVENTS = 1000
-
 export type StoredEvent = HistoryEvent & { id: number; at: number }
 
 /** How a review attempt ended, as the usage record keeps it: it ran to its end, it failed, or the owner stopped it. */

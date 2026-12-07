@@ -33,7 +33,7 @@ function status({ config, store, context }: State): void {
     const stale =
       settings.acceptStaleApproval === true
         ? 'stale-approval rule accepted'
-        : 'needs the base branch to dismiss approvals on new commits (`prowlet doctor` reads it; accept_stale_approval = true accepts it)'
+        : 'approves only where its base branch dismisses approvals on new commits (`prowlet doctor` reads whether it does); accept_stale_approval = true in this entry accepts the rule instead'
     lines.push(`repository ${pattern}: ${posts}; ${stale}`)
   }
   context.io.out(`prowlet approvals\n${lines.map((l) => `  ${l}\n`).join('')}`)

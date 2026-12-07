@@ -56,6 +56,12 @@ export type StartOptions = {
    * default (1 MiB) when omitted. A run that streams file text through standard output names a larger one.
    */
   outputCap?: number
+  /**
+   * The most bytes of standard output alone kept, in place of `outputCap`; `Infinity` keeps all of it.
+   * Standard error stays under `outputCap`. Only a run whose output is the very text under review
+   * (git's diff) asks for more.
+   */
+  stdoutCap?: number
 }
 
 /** How a program ended: with an exit code, or by a signal. */

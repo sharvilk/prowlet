@@ -80,6 +80,8 @@ type Machine = {
   started?: 'same' | 'older' | 'other-node'
   /** A review was claimed this long ago. */
   reviewingAgo?: number
+  /** The config.toml text, instead of the good one. */
+  config?: string
 }
 
 const BARE_HELP = ran(0, 'Usage: claude [options]\n  --bare   Minimal mode\n  --model <m>\n')
@@ -93,7 +95,8 @@ async function machine(options: Machine = {}) {
     options.present ?? ['/usr/bin/git', '/opt/homebrew/bin/gh', `${HOME}/.local/bin/claude`],
   )
   const files = r.files
-  if (!options.noConfig) files.files.set(CONFIG, { text: GOOD_CONFIG, mode: 0o600 })
+  if (!options.noConfig)
+    files.files.set(CONFIG, { text: options.config ?? GOOD_CONFIG, mode: 0o600 })
   if (!options.noService) {
     files.files.set(serviceFile, {
       text: platform === 'darwin' ? launchdPlist(FILE_INPUT) : systemdUnit(FILE_INPUT),
@@ -704,6 +707,31 @@ describe('doctor: config.toml and the state folder', () => {
     assert.equal(
       refused.parsed.checks.some((c) => c.id === 'review.model'),
       false,
+    )
+  })
+
+  it('reports which limits, timeouts and tries are set, and that all others are off', async () => {
+    const plain = await machine({
+      files: { [CONFIG]: '[schedule]\nquiet_hours = "22:00-07:00"\n' },
+    })
+    plain.files.files.get(CONFIG)!.mode = 0o600
+    const none = (await plain.checks()).by('limits.set')
+    assert.equal(none.status, 'ok')
+    assert.match(none.message, /No limit is set/)
+
+    const text =
+      '[limits]\nmax_diff_chars = 900000\n[timeouts]\nlens_minutes = 20\n[retries]\nclaim_attempts = 3\n[clones]\nmax_gib = 50\n'
+    const set = await machine({ files: { [CONFIG]: text } })
+    set.files.files.get(CONFIG)!.mode = 0o600
+    const named = (await set.checks()).by('limits.set')
+    assert.equal(named.status, 'ok')
+    assert.match(
+      named.message,
+      /Set in `config.toml`: clones.max_gib = 50, max_diff_chars = 900000, lens_minutes = 20\./,
+    )
+    assert.ok(
+      !named.message.includes('claim_attempts'),
+      'a value equal to the built-in one is not listed',
     )
   })
 
@@ -1497,6 +1525,14 @@ describe('doctor: the service agrees with the service commands', () => {
     const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 3 * 3_600_000 })
     const d = (await dead.checks()).by('service.heartbeat')
     assert.equal(d.status, 'fail')
+  })
+
+  it('a review that is old by the built-in timeouts is life when [timeouts] allow it that long', async () => {
+    const raised = `${GOOD_CONFIG}\n[timeouts]\nlens_minutes = 60\n`
+    const live = await machine({ passAgo: 30 * 60_000, reviewingAgo: 200 * 60_000, config: raised })
+    assert.equal((await live.checks()).by('service.heartbeat').status, 'ok')
+    const dead = await machine({ passAgo: 30 * 60_000, reviewingAgo: 200 * 60_000 })
+    assert.equal((await dead.checks()).by('service.heartbeat').status, 'fail')
   })
 
   it('an idle pass a minute ago is life', async () => {

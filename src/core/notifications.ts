@@ -61,9 +61,6 @@ export type StoredNotification = NewNotification & {
 /** A sent item that waits on the owner; what `remindersDue` reads. */
 export type WaitingNotification = StoredNotification & WaitingItem
 
-/** Rows kept (the handled ones past this are removed, oldest first), like the history. */
-export const MAX_NOTIFICATIONS = 1000
-
 /** The job fields every pull request notification needs. */
 export type NotifiedJob = {
   jobId: number
@@ -133,6 +130,20 @@ export function tooBigNotification(job: NotifiedJob, now: number, dry: boolean):
     ...forJob('needs_you', job),
     ...base(now),
     summary: failureSentence(engineReason('too-big')),
+    dry,
+  }
+}
+
+/** A pull request the model could not take in full (the engine saved the prompt to a file): the review would be partial, so none is made and the owner is asked to do it. The sentence is fixed. */
+export function promptTooLargeNotification(
+  job: NotifiedJob,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    ...forJob('needs_you', job),
+    ...base(now),
+    summary: failureSentence(engineReason('prompt-too-large')),
     dry,
   }
 }

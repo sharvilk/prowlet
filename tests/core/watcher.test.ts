@@ -2,13 +2,10 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { GithubError, TokenUnavailableError } from '../../src/core/github-errors.js'
+import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import { failureSentence } from '../../src/core/history.js'
-import {
-  claimReviewJob,
-  MAX_CONFIRMATIONS_PER_PASS,
-  SERVER_ATTEMPT_WINDOW_MS,
-  watchOnce,
-} from '../../src/core/watcher.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
+import { claimReviewJob, SERVER_ATTEMPT_WINDOW_MS, watchOnce } from '../../src/core/watcher.js'
 import type { PassReport, WatchDeps } from '../../src/core/watcher.js'
 import { DEFAULT_WATCH_CONFIG, parseWatchConfig } from '../../src/core/watch-scope.js'
 import type { WatchConfig } from '../../src/core/watch-scope.js'
@@ -46,6 +43,8 @@ type Env = {
 }
 
 let store: WatchStore
+/** The `confirmations_per_pass` the capped tests set. */
+const CONFIRMATIONS = 200
 beforeEach(async () => {
   store = await openWatchStore(':memory:')
 })
@@ -73,7 +72,7 @@ function env(
     gh,
     store,
     clock,
-    deps: { http: gh, store, clock, config: cfg },
+    deps: { http: gh, store, clock, config: cfg, retries: DEFAULT_RETRIES, limits: NO_LIMITS },
     notify,
     hits: search.hits,
   }
@@ -185,16 +184,41 @@ describe('the first start', () => {
     )
   })
 
+  it('confirms every pending pull request in one pass when confirmations_per_pass is not set', async () => {
+    const e = env()
+    for (let n = 1; n <= 205; n++) {
+      e.hits.push({ number: n })
+      e.gh.on(`/repos/acme/api/pulls/${n}`, json(200, pullJson({ number: n, head: sha(n) })))
+    }
+    const first = await watchOnce(e.deps)
+    assert.ok(!first.events.some((x) => x.type === 'confirmation_cap_reached'))
+    assert.equal(store.listJobs(['backlog']).length, 205)
+  })
+
+  for (const confirmationsPerPass of [null, 10]) {
+    it(`raises no cap event for a pull request that stays pending because its read failed (limit ${confirmationsPerPass})`, async () => {
+      const e = env()
+      e.deps.limits = { confirmationsPerPass, claimSweepJobs: null }
+      e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' }, { number: 2 })
+      e.gh.on('/repos/acme/api/pulls/1', json(500, { message: 'Server Error' }))
+      e.gh.on('/repos/acme/api/pulls/2', json(200, pullJson({ number: 2 })))
+      const report = await watchOnce(e.deps)
+      assert.equal(store.getCheck('acme/api', 1)?.verdict, 'pending')
+      assert.ok(!report.events.some((x) => x.type === 'confirmation_cap_reached'))
+    })
+  }
+
   it('lists a backlog the size of the first pass limit across passes without queueing any of it', async () => {
     const e = env()
-    const total = MAX_CONFIRMATIONS_PER_PASS + 5
+    e.deps.limits = { confirmationsPerPass: CONFIRMATIONS, claimSweepJobs: null }
+    const total = CONFIRMATIONS + 5
     for (let n = 1; n <= total; n++) {
       e.hits.push({ number: n })
       e.gh.on(`/repos/acme/api/pulls/${n}`, json(200, pullJson({ number: n, head: sha(n) })))
     }
     const first = await watchOnce(e.deps)
     assert.ok(first.events.some((x) => x.type === 'confirmation_cap_reached'))
-    assert.equal(store.listJobs(['backlog']).length, MAX_CONFIRMATIONS_PER_PASS)
+    assert.equal(store.listJobs(['backlog']).length, CONFIRMATIONS)
     e.clock.set(T0 + MIN)
     await watchOnce(e.deps)
     assert.equal(store.listJobs(['backlog']).length, total)
@@ -691,14 +715,15 @@ describe('a found request is never lost', () => {
 
   it('keeps every one of more than a pass can read, across passes', async () => {
     const e = env()
+    e.deps.limits = { confirmationsPerPass: CONFIRMATIONS, claimSweepJobs: null }
     everyPull(e)
     await watchOnce(e.deps)
-    const total = MAX_CONFIRMATIONS_PER_PASS + 5
+    const total = CONFIRMATIONS + 5
     e.notify.etag = 'W/"v2"'
     e.notify.threads = Array.from({ length: total }, (_, i) => threadJson({ number: 100 + i }))
     e.clock.set(T0 + MIN)
     const first = await watchOnce(e.deps)
-    assert.equal(first.outcomes.length, MAX_CONFIRMATIONS_PER_PASS)
+    assert.equal(first.outcomes.length, CONFIRMATIONS)
     assert.ok(first.events.some((x) => x.type === 'confirmation_cap_reached' && x.left === 5))
     e.clock.set(T0 + 2 * MIN)
     const second = await watchOnce(e.deps) // the poll is a 304 now
@@ -791,6 +816,17 @@ describe('one pull request that GitHub refuses', () => {
 })
 
 describe('one pull request that keeps failing to be read', () => {
+  it('settles a pull request as unreadable after the first failed read when read_attempts is 1', async () => {
+    const e = env()
+    e.deps.retries = { claimAttempts: 3, readAttempts: 1 }
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(500, { message: 'Server Error' }))
+    const report = await watchOnce(e.deps)
+    assert.equal(report.failure, undefined)
+    assert.equal(store.getCheck('acme/api', 1)?.reason, 'unreadable')
+    assert.equal(store.countPending(), 0)
+  })
+
   it('does not slow the watcher for the rest: others are queued, and it is settled as unreadable after three tries', async () => {
     const e = env()
     e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' }, { number: 2 })
@@ -1182,6 +1218,26 @@ describe('a refusal recorded after queueing', () => {
     const handed = await claimReviewJob(e.deps)
     assert.equal(handed?.headSha, sha(0xc9))
     assert.equal(await claimReviewJob(e.deps), undefined)
+  })
+
+  it('stops looking after claim_sweep_jobs stale jobs when it is set, and looks on without it', async () => {
+    for (const [sweep, found] of [
+      [1, undefined],
+      [null, 91],
+    ] as const) {
+      store.close()
+      store = await openWatchStore(':memory:')
+      const e = env()
+      await queued(e, 90)
+      e.gh.on('/repos/acme/api/pulls/91', json(200, pullJson({ number: 91, head: sha(0x91) })))
+      e.notify.etag = 'W/"v3"'
+      e.notify.threads = [threadJson({ number: 91, updatedAt: '2026-11-25T10:30:00Z' })]
+      e.clock.set(T0 + 2 * MIN)
+      await watchOnce(e.deps)
+      e.gh.on('/repos/acme/api/pulls/90', json(200, pullJson({ number: 90, draft: true })))
+      e.deps.limits = { confirmationsPerPass: null, claimSweepJobs: sweep }
+      assert.equal((await claimReviewJob(e.deps))?.number, found, `claim_sweep_jobs ${sweep}`)
+    }
   })
 
   it('goes on to the next job when the first is stale', async () => {

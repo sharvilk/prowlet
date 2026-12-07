@@ -32,15 +32,15 @@ import { breakerFailure, breakerHold, readBreaker, INITIAL_BREAKER } from './bre
 import type { Clock, Rng } from './ports.js'
 import type { EngineFailure } from './engineTypes.js'
 import type { InteractiveState } from './interactive.js'
+import type { Limits } from './limits.js'
 import type { PanelOptions } from './panel.js'
 import type { ClearCheck } from './runner.js'
 import { engineReason } from './history.js'
 import { decide, panelOptionsFor } from './scheduler.js'
 import type { NextAction, ScheduleConfig } from './scheduler.js'
-import { MAX_CLAIM_ATTEMPTS } from './watcher.js'
+import type { Retries, Timeouts } from './giveUp.js'
 import type { NewNotification } from './notifications.js'
 import {
-  MAX_RELIMITS,
   afterCheckFailed,
   pauseAfterLimit,
   readThrottle,
@@ -84,7 +84,7 @@ export type SchedulingStore = Pick<
 /** Something worth logging that the scheduler cannot log itself (it has no logger). */
 export type SchedulingCondition =
   | { kind: 'usage-limit-state-malformed' }
-  /** The limit came back `MAX_RELIMITS` times in a row: PRowlet paused itself and keeps the queue. Raised once, when it happens. */
+  /** The limit came back `[retries] usage_limit_repeats` times in a row: PRowlet paused itself and keeps the queue. Raised once, when it happens. */
   | { kind: 'usage-limit-gave-up'; scope: string; relimits: number }
   /** A run showed that an administrator switched Claude off for the account. Raised once per episode. */
   | { kind: 'admin-pause' }
@@ -139,6 +139,12 @@ export function createScheduling(deps: {
   store: SchedulingStore
   sessions: SessionDetector
   config: ScheduleConfig
+  /** The owner's `[limits]`; the panel's options follow them. */
+  limits: Limits
+  /** How long each panel pass may run. */
+  timeouts: Timeouts
+  /** When a job or a usage-limit pause is given up on. */
+  retries: Pick<Retries, 'claimAttempts' | 'usageLimitRepeats'>
   /** Draws the random part of the wait after a stated reset. */
   rng: Rng
   /**
@@ -232,7 +238,7 @@ export function createScheduling(deps: {
       })
       store.patchState({ usageLimit: again })
       deps.onCondition?.({ kind: 'usage-limit-check', outcome: 'limited', until: again.until })
-      if (again.relimits >= MAX_RELIMITS) giveUpNow(again, now)
+      if (again.relimits >= deps.retries.usageLimitRepeats) giveUpNow(again, now)
     } else {
       const next = afterCheckFailed(pause, now)
       if (next.resume) {
@@ -316,7 +322,7 @@ export function createScheduling(deps: {
         store.patchState({ breaker: result.state })
         if (!result.tripped) return 'ordinary'
         const ended = store.abandonClaim(jobId, now, ticket.day, true, {
-          maxAttempts: MAX_CLAIM_ATTEMPTS,
+          maxAttempts: deps.retries.claimAttempts,
           reason: engineReason(failure.kind),
           seatSpent: SEAT_KINDS.has(failure.kind) || (failure.spentUsd ?? 0) > 0,
           ...(giveUp === undefined ? {} : { notification: giveUp }),
@@ -333,7 +339,7 @@ export function createScheduling(deps: {
         rng,
       })
       store.holdForUsageLimit(jobId, pause, now, ticket.day)
-      if (pause.relimits >= MAX_RELIMITS) {
+      if (pause.relimits >= deps.retries.usageLimitRepeats) {
         giveUpNow(pause, now)
         return 'gave-up'
       }
@@ -353,7 +359,7 @@ export function createScheduling(deps: {
     },
 
     panelOptions() {
-      return panelOptionsFor(config)
+      return panelOptionsFor(config, deps.limits, deps.timeouts)
     },
   }
 }

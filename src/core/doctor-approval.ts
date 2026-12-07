@@ -19,8 +19,11 @@ import type { DoctorPorts } from './doctor-checks.js'
 import type { ConfigFile } from './ports.js'
 
 const ACKNOWLEDGE = 'approval will need your acknowledgement for this repository'
-const HOW_TO_ACKNOWLEDGE =
-  "To accept it, set accept_stale_approval = true in this repository's entry of config.toml."
+
+/** Where the key goes: it is a per-repository key, so the fix names the entry it belongs in. */
+function howToAcknowledge(repo: string): string {
+  return `To accept it, add accept_stale_approval = true under [repos."${repo}"] in config.toml (the key is read per repository entry; a wildcard or another repository's entry does not cover it).`
+}
 
 /** The acknowledgement clause shared by the off and unreadable results. */
 function acknowledgement(acknowledged: boolean): string {
@@ -43,7 +46,7 @@ function staleApprovalResult(
       id,
       status,
       `${repo}: its default branch does not dismiss approvals on new commits; ${acknowledgement(acknowledged)}.`,
-      acknowledged ? null : HOW_TO_ACKNOWLEDGE,
+      acknowledged ? null : howToAcknowledge(repo),
     )
   return result(
     id,
@@ -51,7 +54,7 @@ function staleApprovalResult(
     `${repo}: whether its default branch dismisses approvals on new commits could not be read; ${acknowledgement(acknowledged)}.`,
     acknowledged
       ? null
-      : `Classic branch protection needs admin access to read; rulesets do not. ${HOW_TO_ACKNOWLEDGE}`,
+      : `Classic branch protection needs admin access to read; rulesets do not. ${howToAcknowledge(repo)}`,
   )
 }
 

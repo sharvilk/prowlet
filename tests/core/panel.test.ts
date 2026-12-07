@@ -68,6 +68,9 @@ const raw = (id: string, line: number, severity = 'major', over: Record<string, 
   ...over,
 })
 
+/** The panel as an owner who set `max_verified_findings = 20` runs it. */
+const CAPPED: PanelOptions = { ...DEFAULT_PANEL_OPTIONS, maxVerifiedFindings: 20 }
+
 const NO_FILES: WorkspacePort['list'] = async () => []
 
 /** A panel run whose checkout holds every changed file as a regular file, unless the test set its own listing. */
@@ -235,6 +238,36 @@ describe('runPanel: the gate', () => {
     assert.deepEqual(log, ['checkout', 'dispose'])
   })
 
+  it('ends the whole panel on the first pass that saw prompt_as_file, with no pass after it', async () => {
+    const { deps, calls, left } = setup([fixture('prompt-as-file'), normal])
+    const result = await runPanel(deps, request)
+    assert.ok(!result.ok)
+    if (result.ok) return
+    assert.equal(result.failure.kind, 'prompt-too-large')
+    assert.equal(calls.length, 1, 'no second pass was started')
+    assert.equal(left(), 1)
+  })
+
+  it('ends the panel on a cross-examination pass that saw prompt_as_file, with no verifier after it', async () => {
+    const { deps, calls, left } = setup([major, normal, fixture('prompt-as-file'), confirmed])
+    const result = await runPanel(deps, request)
+    assert.ok(!result.ok)
+    if (result.ok) return
+    assert.equal(result.failure.kind, 'prompt-too-large')
+    assert.equal(calls.length, 3, 'the verifier was not started')
+    assert.equal(left(), 1)
+  })
+
+  it('ends the panel on a verifier pass that saw prompt_as_file', async () => {
+    const { deps, calls, left } = setup([major, normal, agree, fixture('prompt-as-file')])
+    const result = await runPanel(deps, request)
+    assert.ok(!result.ok)
+    if (result.ok) return
+    assert.equal(result.failure.kind, 'prompt-too-large')
+    assert.equal(calls.length, 4)
+    assert.equal(left(), 0)
+  })
+
   it('is STOP no_read_call when the answer is no findings and no Read call was made', async () => {
     const { deps } = setup([fixture('no-read'), fixture('no-read')])
     const panel = panelOf(await runPanel(deps, request))
@@ -268,6 +301,20 @@ describe('runPanel: the gate', () => {
     assert.equal(panel.gate, 'STOP')
     assert.deepEqual(panel.reasons, ['coverage_gap'])
     assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+  })
+
+  it('gives each pass the time limit of its own setting: lens, cross-examination and verifier', async () => {
+    const { deps, calls } = setup([major, normal, agree, confirmed])
+    await runPanel(deps, request, {
+      ...DEFAULT_PANEL_OPTIONS,
+      lensTimeoutMs: 111_000,
+      crossTimeoutMs: 222_000,
+      verifyTimeoutMs: 333_000,
+    })
+    assert.deepEqual(
+      calls.map((call) => call.options.timeoutMs),
+      [111_000, 111_000, 222_000, 333_000],
+    )
   })
 
   it('is REVISE when a finding above a nit survives the verifier', async () => {
@@ -388,7 +435,7 @@ describe('runPanel: the gate', () => {
         verdict: () => 'refuted',
       })
       deps.processes = run.processes
-      const panel = panelOf(await runPanel(deps, request))
+      const panel = panelOf(await runPanel(deps, request, CAPPED))
       assert.equal(run.verifierPrompt(), '')
       assert.equal(panel.gate, 'REVISE')
       assert.equal(panel.blocking.length, 21)
@@ -509,33 +556,6 @@ describe('runPanel: scrutiny', () => {
 })
 
 describe('runPanel: before any pass', () => {
-  it('runs no pass and is STOP when the diff is over the byte cap or the file cap', async () => {
-    for (const diffCap of [
-      { bytes: 10, files: 100 },
-      { bytes: 1_000_000, files: 1 },
-    ]) {
-      const { deps, calls, log } = setup([])
-      const panel = panelOf(await runPanel(deps, request, { ...DEFAULT_PANEL_OPTIONS, diffCap }))
-      assert.equal(panel.gate, 'STOP')
-      assert.deepEqual(panel.reasons, ['diff_over_cap'])
-      assert.equal(panel.passes, 0)
-      assert.equal(panel.costUsd, 0)
-      assert.equal(calls.length, 0)
-      assert.deepEqual(log, [])
-      assert.ok(panel.lenses.every((l) => !l.ran))
-    }
-  })
-
-  it('has no cap by default, and a diff exactly at the cap is not over it', async () => {
-    const bytes = new TextEncoder().encode(SMALL_DIFF).length
-    const { deps } = setup([normal, normal])
-    const panel = panelOf(
-      await runPanel(deps, request, { ...DEFAULT_PANEL_OPTIONS, diffCap: { bytes, files: 2 } }),
-    )
-    assert.equal(panel.gate, 'PASS')
-    assert.equal(DEFAULT_PANEL_OPTIONS.diffCap, null)
-  })
-
   it('runs no pass and is STOP when the diff is truncated', async () => {
     const { deps, calls } = setup([])
     const panel = panelOf(await runPanel(deps, { ...request, diffTruncated: true }))
@@ -563,13 +583,9 @@ describe('runPanel: before any pass', () => {
   it('lists every reason that matches, and refuses a commit that is not 40 hex digits', async () => {
     const { deps } = setup([])
     const panel = panelOf(
-      await runPanel(
-        deps,
-        { ...request, diffTruncated: true },
-        { ...DEFAULT_PANEL_OPTIONS, diffCap: { bytes: 1, files: 1 } },
-      ),
+      await runPanel(deps, { ...request, diffTruncated: true, changedFiles: ['src/a.ts'] }),
     )
-    assert.deepEqual(panel.reasons, ['diff_over_cap', 'diff_truncated'])
+    assert.deepEqual(panel.reasons, ['diff_truncated', 'file_list_mismatch'])
     const bad = await runPanel(deps, { ...request, commit: 'abc' })
     assert.ok(!bad.ok && bad.stage === 'workspace' && bad.failure.kind === 'checkout-failed')
   })
@@ -1122,13 +1138,13 @@ describe('runPanel: the finding cap', () => {
       ['src/a.ts'],
     )
 
-  it('skips the verifier above 20 findings and the gate is REVISE with the findings unverified', async () => {
+  it('skips the verifier above max_verified_findings and the gate is REVISE with the findings unverified', async () => {
     const { deps, calls, left } = setup([
       built(many(21), 0.2, ['src/a.ts', 'src/b.ts']),
       normal,
       crossAll(21),
     ])
-    const panel = panelOf(await runPanel(deps, request))
+    const panel = panelOf(await runPanel(deps, request, CAPPED))
     assert.equal(calls.length, 3)
     assert.equal(left(), 0)
     assert.equal(panel.gate, 'REVISE')
@@ -1141,14 +1157,28 @@ describe('runPanel: the finding cap', () => {
     )
   })
 
-  it('runs the verifier at exactly 20 findings', async () => {
+  it('sends every finding to the verifier when max_verified_findings is not set', async () => {
+    const { deps, calls } = setup([
+      built(many(21), 0.2, ['src/a.ts', 'src/b.ts']),
+      normal,
+      crossAll(21),
+      verdictsAll(21),
+    ])
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(DEFAULT_PANEL_OPTIONS.maxVerifiedFindings, null)
+    assert.equal(calls.length, 4)
+    assert.equal(panel.gate, 'PASS')
+    assert.equal(panel.dropped.length, 21)
+  })
+
+  it('runs the verifier at exactly max_verified_findings findings', async () => {
     const { deps, calls } = setup([
       built(many(20), 0.2, ['src/a.ts', 'src/b.ts']),
       normal,
       crossAll(20),
       verdictsAll(20),
     ])
-    const panel = panelOf(await runPanel(deps, request))
+    const panel = panelOf(await runPanel(deps, request, CAPPED))
     assert.equal(calls.length, 4)
     assert.equal(panel.gate, 'PASS')
     assert.equal(panel.dropped.length, 20)
@@ -2063,7 +2093,11 @@ describe('runPanel: properties', () => {
         )
       },
     }
-    return runPanel(deps, { ...request, diff: `${shape.diff}\n`, changedFiles: shape.changed })
+    return runPanel(
+      deps,
+      { ...request, diff: `${shape.diff}\n`, changedFiles: shape.changed },
+      CAPPED,
+    )
   }
 
   function drawOne(next: (n: number) => number): Draw {

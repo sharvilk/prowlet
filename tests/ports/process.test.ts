@@ -139,6 +139,26 @@ describe('process port', () => {
     assert.deepEqual([ran.truncated, ran.stdoutTruncated, ran.stdout.length], [true, true, 1000])
   })
 
+  it('keeps all of standard output with an infinite stdoutCap, while standard error stays under the default', async () => {
+    const program = [
+      '-e',
+      "process.stdout.write('x'.repeat(3_000_000)); process.stderr.write('e'.repeat(2_000_000))",
+    ]
+    const ran = await nodeProcesses.run(node, program, { ...base, stdoutCap: Infinity })
+    assert.equal(ran.stdout.length, 3_000_000)
+    assert.equal(ran.stdoutTruncated, false)
+    assert.equal(ran.stderr.length, OUTPUT_CAP)
+    assert.equal(ran.truncated, true, 'the error stream was still cut')
+  })
+
+  it('cuts standard output at a stdoutCap smaller than the default', async () => {
+    const ran = await nodeProcesses.run(node, ['-e', "process.stdout.write('x'.repeat(5000))"], {
+      ...base,
+      stdoutCap: 700,
+    })
+    assert.deepEqual([ran.stdoutTruncated, ran.stdout.length], [true, 700])
+  })
+
   it('says which stream hit the cap', async () => {
     const ran = await nodeProcesses.run(
       node,
@@ -271,5 +291,30 @@ describe('process port, process groups', () => {
       signal: controller.signal,
     })
     assert.equal(ran.aborted, true)
+  })
+
+  it('resolves, with the stream marked cut and no text, when the output cannot be turned into a string', async () => {
+    const real = Buffer.prototype.toString
+    Buffer.prototype.toString = function (this: Buffer, ...args: Parameters<Buffer['toString']>) {
+      if (args[0] === 'utf8' && real.call(this, 'latin1').includes('TOO-LONG-MARKER')) {
+        throw Object.assign(new Error('Cannot create a string longer than the limit'), {
+          code: 'ERR_STRING_TOO_LONG',
+        })
+      }
+      return real.apply(this, args)
+    } as typeof Buffer.prototype.toString
+    try {
+      const ran = await nodeProcesses.run(
+        node,
+        ['-e', 'process.stdout.write("TOO-LONG-MARKER")'],
+        base,
+      )
+      assert.deepEqual(ran.exit, { code: 0, signal: null })
+      assert.equal(ran.stdout, '')
+      assert.equal(ran.stdoutTruncated, true)
+      assert.equal(ran.truncated, true)
+    } finally {
+      Buffer.prototype.toString = real
+    }
   })
 })

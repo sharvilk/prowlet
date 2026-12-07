@@ -11,7 +11,7 @@
 //           (every changed file is deleted or an exempt media or font file), or none was opened by a
 //           successful Read, a changed file not fully read, a severity split (a finding's lens and its
 //           examiner, or two lenses on overlapping lines, on both sides of the nit line), a forbidden-tool attempt
-//   REVISE  a finding above a nit survived the verifier (or was never put to it: more than 20, or the
+//   REVISE  a finding above a nit survived the verifier (or was never put to it: more than `max_verified_findings`, when set, or the
 //           verifier would have dropped it without reading the file it names or without a reason)
 //   PASS    anything else
 
@@ -27,7 +27,6 @@ export type Gate = 'PASS' | 'REVISE' | 'STOP'
 
 /** Why the gate is not PASS. Closed list. */
 export type GateReason =
-  | 'diff_over_cap'
   | 'diff_truncated'
   | 'file_list_mismatch'
   | 'nothing_to_read'
@@ -38,7 +37,6 @@ export type GateReason =
   | 'surviving_finding'
 
 export const GATE_REASONS: readonly GateReason[] = [
-  'diff_over_cap',
   'diff_truncated',
   'file_list_mismatch',
   'nothing_to_read',
@@ -157,7 +155,6 @@ export type PanelResult = {
 export type { FileKind, RiskFile }
 
 export type GateInput = {
-  diffOverCap: boolean
   diffTruncated: boolean
   fileListMismatch: boolean
   /** Files git lists as changed. */
@@ -180,7 +177,6 @@ export type GateInput = {
 
 export function decideGate(input: GateInput): { gate: Gate; reasons: GateReason[] } {
   const before: GateReason[] = []
-  if (input.diffOverCap) before.push('diff_over_cap')
   if (input.diffTruncated) before.push('diff_truncated')
   if (input.fileListMismatch) before.push('file_list_mismatch')
   if (before.length > 0) return { gate: 'STOP', reasons: before }
@@ -199,7 +195,6 @@ export function decideGate(input: GateInput): { gate: Gate; reasons: GateReason[
 }
 
 export type PanelParts = Omit<PanelResult, 'gate' | 'reasons' | 'binaryFiles'> & {
-  diffOverCap: boolean
   diffTruncated: boolean
   fileListMismatch: boolean
   changedFiles: number
@@ -207,10 +202,9 @@ export type PanelParts = Omit<PanelResult, 'gate' | 'reasons' | 'binaryFiles'> &
 
 /** The result, with its gate worked out here from the parts, so no caller can state a gate of its own. */
 export function makePanelResult(parts: PanelParts): PanelResult {
-  const { diffOverCap, diffTruncated, fileListMismatch, changedFiles, ...rest } = parts
+  const { diffTruncated, fileListMismatch, changedFiles, ...rest } = parts
   const binaryFiles = rest.coverage.binaryFiles
   const { gate, reasons } = decideGate({
-    diffOverCap,
     diffTruncated,
     fileListMismatch,
     changedFiles,

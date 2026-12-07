@@ -48,7 +48,6 @@ export type PanelRunSpec = {
   riskFiles?: RiskFile[]
   /** Replaces the coverage the diff and the reads give. */
   coverage?: Coverage
-  diffOverCap?: boolean
   fileListMismatch?: boolean
 }
 
@@ -104,7 +103,6 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
     outsideRefused: 0,
   }))
   const panel = makePanelResult({
-    diffOverCap: spec.diffOverCap ?? false,
     diffTruncated: false,
     fileListMismatch: spec.fileListMismatch ?? false,
     changedFiles: changed.length,

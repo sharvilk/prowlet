@@ -32,6 +32,7 @@ export type FailureKind =
   | 'checkout-failed'
   | 'pull-request-moved'
   | 'too-big'
+  | 'prompt-too-large'
   | 'sanitize-failed'
   | 'unreadable-tree'
   | 'spawn-failed'

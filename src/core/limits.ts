@@ -1,0 +1,153 @@
+// The settings that bound what PRowlet does with a pull request: the `[limits]` table.
+//
+//   [limits] key ──resolveLimits──► Limits.field      absent or 0 is no limit (null), a whole number is the limit
+//
+// Every key here is off until the owner sets it. What is not a setting: a limit GitHub or the
+// operating system forces (the review body size, the page size), the pre-trust scan's fixed sizes
+// and a prompt `claude` had to save to a file (`prompt_as_file`), which each end a pull request as needs-you.
+// A key says what it holds back:
+//
+//   max_diff_chars               a diff longer than this is not reviewed: it ends as "too big" and asks the owner
+//   max_verified_findings        more findings than this skip the verifier; they stay blocking and unverified, and are published the usual way
+//   max_commits                  a pull request with more commits than this is not reviewed ("too big")
+//   prompt_body_chars            the description is cut to this many characters in the intent lens's prompt
+//   prompt_commit_chars          each commit message is cut to this many characters in the prompt
+//   prompt_commits_total_chars   all commit messages together are cut to this many characters in the prompt
+//   prompt_review_md_chars       the repository's REVIEW.md is cut to this many characters in the prompt
+//   footer_files                 the files a review's footer names; the rest are counted ("and N more")
+//
+// And the ones that pace the background work or bound what is kept:
+//
+//   pulls_per_pass               pull requests the head-move pass re-checks each time it runs
+//   reserved_non_approval_pulls  of those, places kept for pull requests with no unsettled approval, so approvals
+//                                  cannot crowd the rest out; it needs pulls_per_pass and cannot exceed it
+//   holds_per_pass               held approvals re-checked each pass
+//   confirmations_per_pass       pending pull requests a watch pass confirms with GitHub (the rest wait for the next pass)
+//   claim_sweep_jobs             stale jobs one claim retires before it stops looking for a reviewable one
+//   history_rows_kept            rows of `prowlet log` kept; older ones are removed as new ones arrive
+//   notifications_kept           handled notifications kept; older ones are removed as new ones arrive
+//
+// A text cut in a prompt is still scanned whole by the pre-trust scan, and the cut says so in the text.
+
+import type { TomlTable } from './toml.js'
+
+/** Each is a count or a size; null means no limit. */
+export type Limits = {
+  maxDiffChars: number | null
+  maxVerifiedFindings: number | null
+  maxCommits: number | null
+  promptBodyChars: number | null
+  promptCommitChars: number | null
+  promptCommitsTotalChars: number | null
+  promptReviewMdChars: number | null
+  footerFiles: number | null
+  pullsPerPass: number | null
+  reservedNonApprovalPulls: number | null
+  holdsPerPass: number | null
+  confirmationsPerPass: number | null
+  claimSweepJobs: number | null
+  historyRowsKept: number | null
+  notificationsKept: number | null
+}
+
+export const NO_LIMITS: Limits = {
+  maxDiffChars: null,
+  maxVerifiedFindings: null,
+  maxCommits: null,
+  promptBodyChars: null,
+  promptCommitChars: null,
+  promptCommitsTotalChars: null,
+  promptReviewMdChars: null,
+  footerFiles: null,
+  pullsPerPass: null,
+  reservedNonApprovalPulls: null,
+  holdsPerPass: null,
+  confirmationsPerPass: null,
+  claimSweepJobs: null,
+  historyRowsKept: null,
+  notificationsKept: null,
+}
+
+/** The `[limits]` key of each field. */
+export const LIMIT_KEYS: Readonly<Record<keyof Limits, string>> = {
+  maxDiffChars: 'max_diff_chars',
+  maxVerifiedFindings: 'max_verified_findings',
+  maxCommits: 'max_commits',
+  promptBodyChars: 'prompt_body_chars',
+  promptCommitChars: 'prompt_commit_chars',
+  promptCommitsTotalChars: 'prompt_commits_total_chars',
+  promptReviewMdChars: 'prompt_review_md_chars',
+  footerFiles: 'footer_files',
+  pullsPerPass: 'pulls_per_pass',
+  reservedNonApprovalPulls: 'reserved_non_approval_pulls',
+  holdsPerPass: 'holds_per_pass',
+  confirmationsPerPass: 'confirmations_per_pass',
+  claimSweepJobs: 'claim_sweep_jobs',
+  historyRowsKept: 'history_rows_kept',
+  notificationsKept: 'notifications_kept',
+}
+
+export type Say = (key: string, message: string) => void
+
+/** Says `unknown setting` for each key of a table that nothing reads. */
+export function rejectUnknownKeys(
+  table: TomlTable,
+  known: readonly string[],
+  where: string,
+  say: Say,
+): void {
+  for (const key of Object.keys(table)) {
+    if (!known.includes(key)) say(`${where}.${key}`, 'unknown setting')
+  }
+}
+
+/** A whole number from 0 up; 0 is "no limit". Anything else is an issue and `undefined`. */
+export function readCount(
+  table: TomlTable,
+  key: string,
+  say: Say,
+  where: string,
+): number | null | undefined {
+  const value = table[key]
+  if (value === undefined) return undefined
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    return value === 0 ? null : value
+  }
+  say(`${where}.${key}`, 'must be a whole number, or 0 for no limit')
+  return undefined
+}
+
+/** The `[limits]` table (already known to be a table), each key checked; keys nobody reads are issues. */
+export function resolveLimits(table: TomlTable | undefined, say: Say): Limits {
+  const limits: Limits = { ...NO_LIMITS }
+  if (table === undefined) return limits
+  rejectUnknownKeys(table, Object.values(LIMIT_KEYS), 'limits', say)
+  for (const field of Object.keys(LIMIT_KEYS) as (keyof Limits)[]) {
+    const read = readCount(table, LIMIT_KEYS[field], say, 'limits')
+    if (read !== undefined) limits[field] = read
+  }
+  const { pullsPerPass, reservedNonApprovalPulls } = limits
+  if (reservedNonApprovalPulls !== null && pullsPerPass === null) {
+    say(
+      'limits.reserved_non_approval_pulls',
+      'has no effect without pulls_per_pass; set both or neither',
+    )
+  } else if (
+    reservedNonApprovalPulls !== null &&
+    pullsPerPass !== null &&
+    reservedNonApprovalPulls > pullsPerPass
+  ) {
+    say('limits.reserved_non_approval_pulls', 'cannot be more than pulls_per_pass')
+  }
+  return limits
+}
+
+/** The settings that are set, as `key = value` text for `status` and `doctor`; empty when there is no limit. */
+export function describeLimits(limits: Limits): string[] {
+  const set: string[] = []
+  for (const field of Object.keys(LIMIT_KEYS) as (keyof Limits)[]) {
+    const value = limits[field]
+    if (value !== null) set.push(`${LIMIT_KEYS[field]} = ${value}`)
+  }
+  return set
+}

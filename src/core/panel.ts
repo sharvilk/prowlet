@@ -54,6 +54,7 @@ import {
 } from './prompts.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import type { ReviewDeps } from './runner.js'
+import { DEFAULT_TIMEOUTS } from './giveUp.js'
 import { foldName } from './sanitize.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from './tripwire.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
@@ -61,13 +62,7 @@ import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
 import type { ReviewMd } from './watch-types.js'
 
-/** Findings above this many skip the verifier, and the gate is REVISE: no approval was possible anyway. */
-export const MAX_VERIFIED_FINDINGS = 20
-
 const COMMIT = /^[0-9a-f]{40}$/
-
-/** A size limit on the pull request. No pass runs on a diff over it. */
-export type DiffCap = { bytes: number; files: number }
 
 export type PanelOptions = {
   /**
@@ -79,18 +74,18 @@ export type PanelOptions = {
   crossTimeoutMs: number
   verifyTimeoutMs: number
   graceMs?: number
-  /** null means no cap. */
-  diffCap: DiffCap | null
+  /** More findings above a nit than this skip the verifier and the gate is REVISE (no approval was possible anyway); null sends them all. */
+  maxVerifiedFindings: number | null
   /** The model every pass runs on (`--model`), an alias or a full name; null for the owner's own default. */
   model?: string | null
 }
 
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
   totalBudgetUsd: null,
-  lensTimeoutMs: 10 * 60_000,
-  crossTimeoutMs: 5 * 60_000,
-  verifyTimeoutMs: 5 * 60_000,
-  diffCap: null,
+  lensTimeoutMs: DEFAULT_TIMEOUTS.lensMs,
+  crossTimeoutMs: DEFAULT_TIMEOUTS.crossMs,
+  verifyTimeoutMs: DEFAULT_TIMEOUTS.verifyMs,
+  maxVerifiedFindings: null,
   model: null,
 }
 
@@ -286,12 +281,7 @@ export async function runPanel(
   }
   const diff = parseDiff(request.diff)
   const listed = emptyCoverage(request.changedFiles, diff)
-  const cap = options.diffCap
   const gateFacts = {
-    diffOverCap:
-      cap !== null &&
-      (new TextEncoder().encode(request.diff).length > cap.bytes ||
-        request.changedFiles.length > cap.files),
     diffTruncated: request.diffTruncated === true || diff.incomplete,
     fileListMismatch: listed.unparsed.length > 0 || listed.unlisted.length > 0,
     changedFiles: request.changedFiles.length,
@@ -301,12 +291,7 @@ export async function runPanel(
   for (const file of diff.files) if (file.oldPath !== null) classified.add(file.oldPath)
   const risk = riskFiles([...classified])
 
-  if (
-    gateFacts.diffOverCap ||
-    gateFacts.diffTruncated ||
-    gateFacts.fileListMismatch ||
-    request.changedFiles.length === 0
-  ) {
+  if (gateFacts.diffTruncated || gateFacts.fileListMismatch || request.changedFiles.length === 0) {
     const lenses: LensRecord[] = LENSES.map((lens) => ({
       lens,
       ran: false,
@@ -344,7 +329,6 @@ export async function runPanel(
 }
 
 type GateFacts = {
-  diffOverCap: boolean
   diffTruncated: boolean
   fileListMismatch: boolean
   changedFiles: number
@@ -550,7 +534,10 @@ async function runPasses(
   }
 
   const toVerify = work.filter((item) => isAboveNit(item.finding.severity))
-  if (toVerify.length > 0 && toVerify.length <= MAX_VERIFIED_FINDINGS) {
+  if (
+    toVerify.length > 0 &&
+    (options.maxVerifiedFindings === null || toVerify.length <= options.maxVerifiedFindings)
+  ) {
     const findings = toVerify.map((item) => item.finding)
     // The verifier is shown each lens's own severity, never the examiner's opinion.
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
@@ -605,7 +592,7 @@ async function runPasses(
   const aboveNit = all.filter((finding) => isAboveNit(finding.severity))
   // A confirmed verdict keeps a finding; "unsure" and a missing verdict leave `blocking`, but only
   // when the verifier's word was founded (see above). A finding the verifier was never asked about (more
-  // than 20) stays, since it was not refuted.
+  // than `max_verified_findings`, when that is set) stays, since it was not refuted.
   const blocking = aboveNit.filter(
     (finding) => finding.verdict === 'confirmed' || finding.verdict === 'unverified',
   )

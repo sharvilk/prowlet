@@ -42,6 +42,7 @@ function collect(
   const chunks: Buffer[] = []
   let size = 0
   let dropped = false
+  let undecodable = false
   return {
     add(chunk) {
       const kept = chunk.subarray(0, Math.max(0, cap - size))
@@ -54,10 +55,17 @@ function collect(
       size += kept.length
     },
     text() {
-      const all = Buffer.concat(chunks)
-      return (dropped ? wholeCharacters(all) : all).toString('utf8')
+      // A string longer than the engine allows throws here; the stream then counts as cut and has no text,
+      // so a huge output ends a run as an ordinary cut stream and never as an uncaught exception.
+      try {
+        const all = Buffer.concat(chunks)
+        return (dropped ? wholeCharacters(all) : all).toString('utf8')
+      } catch {
+        undecodable = true
+        return ''
+      }
     },
-    truncated: () => dropped,
+    truncated: () => dropped || undecodable,
   }
 }
 
@@ -86,7 +94,7 @@ export const nodeProcesses: ProcessPort = {
         if (options.endAtCap === true) end()
       }
       const cap = options.outputCap ?? OUTPUT_CAP
-      const stdout = collect(cap, atCap)
+      const stdout = collect(options.stdoutCap ?? cap, atCap)
       const stderr = collect(cap, atCap)
       let timedOut = false
       let aborted = false
@@ -120,10 +128,12 @@ export const nodeProcesses: ProcessPort = {
         err.removeAllListeners('data')
         out.destroy()
         err.destroy()
+        const stdoutText = stdout.text()
+        const stderrText = stderr.text()
         resolve({
           exit,
-          stdout: stdout.text(),
-          stderr: stderr.text(),
+          stdout: stdoutText,
+          stderr: stderrText,
           timedOut,
           aborted,
           killed,

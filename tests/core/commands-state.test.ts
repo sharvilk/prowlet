@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { EXIT, main } from '../../src/core/cli.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
-import { MAX_CLAIM_ATTEMPTS } from '../../src/core/watcher.js'
+import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
 import type { AppPorts, ConfigFile, Ports, StopSignal } from '../../src/core/ports.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
@@ -276,7 +276,7 @@ describe('every stateful command', () => {
       [['resume', 'x'], 'resume'],
       [['log', '5'], 'log [--last <n> | --failure]'],
       [['log', '--last', '0'], 'log [--last <n> | --failure]'],
-      [['log', '--last', '1001'], 'log [--last <n> | --failure]'],
+      [['log', '--last', '1.5'], 'log [--last <n> | --failure]'],
       [['review'], 'review <owner/repo#N>'],
       [['review', 'acme/api'], 'review <owner/repo#N>'],
       [['review', 'acme/api#0'], 'review <owner/repo#N>'],
@@ -326,7 +326,7 @@ describe('prowlet status', () => {
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
-        '  clones       0 B of 20 GiB',
+        '  clones       0 B, no size limit',
         '  next         nothing is waiting for a review',
         '  watching     nothing: list repositories under [repos] in config.toml',
         '',
@@ -391,6 +391,102 @@ describe('prowlet status', () => {
     assert.match((await h.run('status')).out, /clone store could not be measured; limit 2 GiB/)
   })
 
+  it('keeps only the newest history_rows_kept rows once a command has read the setting', async () => {
+    const h = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[limits]\nhistory_rows_kept = 2\n`,
+    })
+    await h.run('status')
+    for (let n = 1; n <= 5; n++) {
+      store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: `${n}` }, n)
+    }
+    assert.deepEqual(
+      store.listEvents(10).map((e) => e.detail),
+      ['4', '5'],
+    )
+    const open = harness()
+    await open.run('status')
+    for (let n = 6; n <= 10; n++) {
+      store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: `${n}` }, n)
+    }
+    assert.equal(store.listEvents(20).length, 7, 'without the setting nothing is removed again')
+  })
+
+  it('keeps only the newest handled notifications once a command has read notifications_kept', async () => {
+    const h = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[limits]\nnotifications_kept = 2\n`,
+    })
+    await h.run('status')
+    const note = (n: number) => ({
+      kind: 'failed' as const,
+      jobId: n,
+      repo: 'acme/api',
+      number: n,
+      headSha: 'a'.repeat(40),
+      title: 't',
+      summary: 's',
+      counts: {},
+      reviewId: null,
+      condition: null,
+      episode: `e${n}`,
+      dry: false,
+      createdAt: n,
+    })
+    for (let n = 1; n <= 8; n++) {
+      const id = store.raiseNotification(note(n))
+      assert.ok(id)
+      store.markSent(id, 100 + n)
+    }
+    assert.ok(store.listRecent(50).length <= 3, `${store.listRecent(50).length} rows`)
+    const open = harness()
+    await open.run('status')
+    for (let n = 9; n <= 14; n++) {
+      const id = store.raiseNotification(note(n))
+      assert.ok(id)
+      store.markSent(id, 100 + n)
+    }
+    assert.ok(store.listRecent(50).length >= 7, 'without the setting nothing is removed again')
+  })
+
+  it('gives a job up after the second failure when [retries] claim_attempts is 2', async () => {
+    const h = harness({ kind: 'text', text: `${WATCH_ALL}[retries]\nclaim_attempts = 2\n` })
+    enqueue(1)
+    h.setReviewer(() => Promise.resolve(failResult('timeout', 'ran out of time')))
+    assert.match(
+      (await h.run('run', '--once')).out,
+      /failed: the review ran out of time; it stays queued\n$/,
+    )
+    assert.match(
+      (await h.run('run', '--once')).out,
+      /failed: the review ran out of time; given up\n$/,
+    )
+    assert.deepEqual([store.listJobs()[0]?.state, store.listJobs()[0]?.attempts], ['failed', 2])
+  })
+
+  it('lists the limits, timeouts and tries that are set, and nothing when none is', async () => {
+    const none = harness()
+    assert.ok(!(await none.run('status')).out.includes('limits '))
+    const h = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[limits]\nmax_diff_chars = 900000\n[timeouts]\nclone_minutes = 45\n`,
+    })
+    assert.match(
+      (await h.run('status')).out,
+      /\n {2}limits {7}max_diff_chars = 900000 · clone_minutes = 45\n/,
+    )
+  })
+
+  it('shows the size of the clone store with no limit when max_gib is not set or is 0', async () => {
+    for (const text of ['', '[clones]\nmax_gib = 0\n']) {
+      const h = harness({ kind: 'text', text })
+      h.setCloneBytes(1.5 * 1024 ** 3)
+      assert.match((await h.run('status')).out, /\n {2}clones {7}1\.5 GiB, no size limit\n/)
+      h.setCloneBytes(new Error('x'))
+      assert.match((await h.run('status')).out, /clones {7}the clone store could not be measured\n/)
+    }
+  })
+
   it('shows a running service, the queue by state, today’s count and what comes next', async () => {
     const h = harness()
     h.setLock({ held: true, pid: 4123 })
@@ -409,7 +505,7 @@ describe('prowlet status', () => {
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
-        '  clones       0 B of 20 GiB',
+        '  clones       0 B, no size limit',
         '  next         ready to review the next pull request',
         '',
       ].join('\n'),
@@ -1019,7 +1115,7 @@ describe('prowlet approvals', () => {
     assert.match(on.out, /repository acme\/api: posts; stale-approval rule accepted/)
     assert.match(
       on.out,
-      /repository acme\/web: leaves drafts \(needs publish = "post"\); needs the base branch to dismiss approvals/,
+      /repository acme\/web: leaves drafts \(needs publish = "post"\); approves only where its base branch dismisses approvals/,
     )
     assert.doesNotMatch(
       on.out,
@@ -1206,16 +1302,29 @@ describe('prowlet run --once', () => {
     assert.deepEqual(h.reviewed, [])
   })
 
+  it('gives the job up after the first failure when [retries] claim_attempts is 1', async () => {
+    const h = harness({ kind: 'text', text: `${WATCH_ALL}[retries]\nclaim_attempts = 1\n` })
+    enqueue(1)
+    h.setReviewer(() => Promise.resolve(failResult('timeout', 'ran out of time')))
+    const { out } = await h.run('run', '--once')
+    assert.match(out, /failed: the review ran out of time; given up\n$/)
+    assert.deepEqual([store.listJobs()[0]?.state, store.listJobs()[0]?.attempts], ['failed', 1])
+    assert.match(
+      store.listEvents(20).at(-1)?.detail ?? '',
+      /review failed: ran out of time; given up after 1 attempts/,
+    )
+  })
+
   it('records an ordinary failure as an attempt, and gives the job up after the third', async () => {
     const h = harness()
     enqueue(1)
     h.setReviewer(() => Promise.resolve(failResult('timeout', 'ran out of time')))
-    for (let attempt = 1; attempt <= MAX_CLAIM_ATTEMPTS; attempt++) {
+    for (let attempt = 1; attempt <= DEFAULT_RETRIES.claimAttempts; attempt++) {
       const { code, out } = await h.run('run', '--once')
       assert.equal(code, 1)
       assert.equal(
         out,
-        `pass: nothing new; review: acme/api#1 failed: the review ran out of time${attempt === MAX_CLAIM_ATTEMPTS ? '; given up' : '; it stays queued'}\n`,
+        `pass: nothing new; review: acme/api#1 failed: the review ran out of time${attempt === DEFAULT_RETRIES.claimAttempts ? '; given up' : '; it stays queued'}\n`,
       )
     }
     const failed = store.listJobs()[0]
@@ -1250,13 +1359,41 @@ describe('prowlet run --once', () => {
     assert.equal(code, 1)
     assert.equal(
       out,
-      "pass: nothing new; review: acme/api#1 failed: the pull request's diff is too big for one review; review it yourself\n",
+      'pass: nothing new; review: acme/api#1 failed: the pull request is too big for one review; review it yourself\n',
     )
     const failed = store.listJobs()[0]
     assert.deepEqual([failed?.state, failed?.failure], ['failed', 'engine:too-big'])
     assert.equal(store.getState().usageLimit, null)
     assert.equal((await h.run('run', '--once')).code, 0, 'nothing is left to retry')
     assert.equal(h.reviewed.length, 1)
+  })
+
+  it('ends a job whose prompt the model could not take in full at once, as a needs-you with no retry', async () => {
+    const h = harness()
+    enqueue(1)
+    h.setReviewer(() =>
+      Promise.resolve(
+        failResult(
+          'prompt-too-large',
+          'the pull request was too large to send to the model in full',
+        ),
+      ),
+    )
+    const { code, out } = await h.run('run', '--once')
+    assert.equal(code, 1)
+    assert.match(
+      out,
+      /acme\/api#1 failed: the pull request was too large to send to the model in full/,
+    )
+    const failed = store.listJobs()[0]
+    assert.deepEqual([failed?.state, failed?.failure], ['failed', 'engine:prompt-too-large'])
+    assert.equal(store.getState().usageLimit, null)
+    assert.equal((await h.run('run', '--once')).code, 0, 'nothing is left to retry')
+    assert.equal(h.reviewed.length, 1)
+    assert.deepEqual(
+      store.listRecent(10).map((n) => n.kind),
+      ['needs_you'],
+    )
   })
 
   it('pauses the queue on a usage limit: job back with no attempt, today’s count taken back, exit 1', async () => {

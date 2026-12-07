@@ -23,8 +23,10 @@
 import type { Ports, SetupPorts } from './ports.js'
 import { errorCodeOf } from './engineTypes.js'
 import { formatAge, watchFailureSentence } from './history.js'
-import { DEFAULT_PANEL_OPTIONS } from './panel.js'
-import { CHECKOUT_LIMIT_MS } from './runner.js'
+import { checkoutLimitMs } from './runner.js'
+import { resolveConfig } from './config.js'
+import { DEFAULT_TIMEOUTS } from './giveUp.js'
+import type { Timeouts } from './giveUp.js'
 import type { FailureKind } from './watch-types.js'
 
 export const SERVICE_LABEL = 'dev.prowlet.service'
@@ -737,19 +739,37 @@ export async function waitForHeartbeat(ports: ServicePorts, since: number): Prom
 export const RECENT_PASS_MS = 10 * 60_000
 
 /**
- * How long a claimed review can honestly still be running: the checkout's limits (a first clone
- * and two fetches), the time limits of the panel's longest run (three lens passes, the
+ * How long a claimed review can honestly still be running at these timeouts: the checkout's limits (a
+ * first clone and two fetches), the time limits of the panel's longest run (three lens passes, the
  * cross-examination and the verifier), and a margin. The review runner's two local diff calls (the diff
  * and the changed-file list, 2 minutes each at their limit) take 4 of the margin's 10 minutes, and
  * the GitHub reads (the pull request, then up to three pages of its commits: 4 requests of 30 seconds
  * at their limit, each tried again once after 2 seconds, so about 4 minutes) take another 4.
  */
-export const REVIEW_LIMIT_MS =
-  CHECKOUT_LIMIT_MS +
-  3 * DEFAULT_PANEL_OPTIONS.lensTimeoutMs +
-  DEFAULT_PANEL_OPTIONS.crossTimeoutMs +
-  DEFAULT_PANEL_OPTIONS.verifyTimeoutMs +
-  10 * 60_000
+export function reviewLimitMs(timeouts: Timeouts): number {
+  return (
+    checkoutLimitMs(timeouts) +
+    3 * timeouts.lensMs +
+    timeouts.crossMs +
+    timeouts.verifyMs +
+    10 * 60_000
+  )
+}
+
+/**
+ * The owner's `[timeouts]`, so a service with raised limits is not called dead while a long review is
+ * under way. The built-in values when config.toml is missing, unreadable or refused.
+ */
+export async function configuredTimeouts(app: ServicePorts['app']): Promise<Timeouts> {
+  try {
+    const file = await app.readConfig()
+    if (file.kind !== 'text') return DEFAULT_TIMEOUTS
+    const resolved = resolveConfig(file.text, app.systemTimeZone())
+    return resolved.ok ? resolved.config.timeouts : DEFAULT_TIMEOUTS
+  } catch {
+    return DEFAULT_TIMEOUTS
+  }
+}
 
 /** Whether the service is up after an install, as far as init and `service install` can tell. */
 export type Liveness =
@@ -798,8 +818,9 @@ async function recentLife(ports: ServicePorts): Promise<Liveness> {
   } catch {
     return { kind: 'doubtful', why: 'no_recent_pass' }
   }
+  const reviewLimit = reviewLimitMs(await configuredTimeouts(ports.app))
   try {
-    if (store.listJobs(['reviewing']).some((job) => now - job.updatedAt <= REVIEW_LIMIT_MS)) {
+    if (store.listJobs(['reviewing']).some((job) => now - job.updatedAt <= reviewLimit)) {
       return { kind: 'steady', agoMs: null }
     }
     const state = store.getState()

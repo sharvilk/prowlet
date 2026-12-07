@@ -95,6 +95,8 @@ export type Setup = {
   approveLater?: boolean
   /** The repository's `accept_stale_approval` at the start, and in the configuration read right before writing. */
   acceptStale?: boolean
+  /** `footer_files`; null (the default) names every file. */
+  footerFiles?: number | null
   acceptStaleLater?: boolean
   /** The owner's `prowlet approvals` switch at the start of the turn (default on), and right before writing. */
   ownerSwitch?: boolean
@@ -187,6 +189,7 @@ export function build(over: Setup = {}) {
     return json(200, listed ?? [])
   })
   const input: PublishStepInput = {
+    footerFiles: over.footerFiles ?? null,
     job: {
       ...JOB,
       via: over.via ?? 'user',

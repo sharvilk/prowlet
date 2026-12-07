@@ -12,6 +12,7 @@
 //   last review  12 min ago, a dry run: nothing was posted     (only after a review; "dry run" only when it was)
 //   notify       2 notifications not sent yet; `prowlet start` sends them     (only when some are waiting)
 //   notify       the webhook has not taken 3 notifications since …; check its settings   (only while a channel is failing)
+//   limits       max_diff_chars = 500000 · lens_minutes = 20     (only the limits, timeouts and tries you have set)
 //   pinned       acme/api  1234567     (one line per watched repository: the GitHub id pinned the first time it was read)
 //   re-reviews   acme/api#412  3     (one line per pull request PRowlet queued a fresh review for after its head moved: how many, no cap)
 //   next         ready to review the next pull request | waiting until …: quiet hours | …
@@ -20,6 +21,7 @@
 //    usage limit kept coming back), an interrupted review, a usage-limit pause, a throttle hold,
 //    an administrator's switch-off, the failing-reviews condition)
 
+import { describeSettings } from './config.js'
 import type { CommandContext } from './commands.js'
 import { formatAge, formatSize } from './history.js'
 import { breakerHold, readBreaker } from './breaker.js'
@@ -137,16 +139,22 @@ async function report({ config, store, context }: State): Promise<number> {
     )
   }
 
+  const maxGib = config.clones.maxGib
   const used = await app.cloneStoreBytes().catch(() => null)
-  const limit = config.clones.maxGib * 1024 ** 3
+  const limit = maxGib === null ? null : maxGib * 1024 ** 3
   lines.push(
     row(
       'clones',
       used === null
-        ? `the clone store could not be measured; limit ${config.clones.maxGib} GiB`
-        : `${formatSize(used)} of ${config.clones.maxGib} GiB${used >= limit ? '; no new clone is made until the store is under the limit' : ''}`,
+        ? `the clone store could not be measured${maxGib === null ? '' : `; limit ${maxGib} GiB`}`
+        : limit === null
+          ? `${formatSize(used)}, no size limit`
+          : `${formatSize(used)} of ${maxGib} GiB${used >= limit ? '; no new clone is made until the store is under the limit' : ''}`,
     ),
   )
+
+  const set = describeSettings(config).filter((entry) => !entry.startsWith('clones.max_gib'))
+  if (set.length > 0) lines.push(row('limits', set.join(' · ')))
 
   let pins: ReturnType<typeof store.listPins> = []
   try {
@@ -173,6 +181,9 @@ async function report({ config, store, context }: State): Promise<number> {
     store,
     sessions: app.sessions(),
     config: config.schedule,
+    limits: config.limits,
+    timeouts: config.timeouts,
+    retries: config.retries,
     rng: context.ports.rng,
   })
   lines.push(row('next', describeNextAction(await scheduling.nextAction(), zone)))
