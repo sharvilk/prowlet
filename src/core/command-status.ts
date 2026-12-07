@@ -137,14 +137,17 @@ async function report({ config, store, context }: State): Promise<number> {
     )
   }
 
+  const maxGib = config.clones.maxGib
   const used = await app.cloneStoreBytes().catch(() => null)
-  const limit = config.clones.maxGib * 1024 ** 3
+  const limit = maxGib === null ? null : maxGib * 1024 ** 3
   lines.push(
     row(
       'clones',
       used === null
-        ? `the clone store could not be measured; limit ${config.clones.maxGib} GiB`
-        : `${formatSize(used)} of ${config.clones.maxGib} GiB${used >= limit ? '; no new clone is made until the store is under the limit' : ''}`,
+        ? `the clone store could not be measured${maxGib === null ? '' : `; limit ${maxGib} GiB`}`
+        : limit === null
+          ? `${formatSize(used)}, no size limit`
+          : `${formatSize(used)} of ${maxGib} GiB${used >= limit ? '; no new clone is made until the store is under the limit' : ''}`,
     ),
   )
 
@@ -173,6 +176,7 @@ async function report({ config, store, context }: State): Promise<number> {
     store,
     sessions: app.sessions(),
     config: config.schedule,
+    limits: config.limits,
     rng: context.ports.rng,
   })
   lines.push(row('next', describeNextAction(await scheduling.nextAction(), zone)))

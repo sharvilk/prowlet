@@ -93,6 +93,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       store,
       sessions: app.sessions(),
       config: state.config.schedule,
+      limits: state.config.limits,
       rng,
       // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, and the review model.
       clearCheck: app.clearCheck(
@@ -131,7 +132,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     if (read.kind === 'text') sawFile = true
     if (JSON.stringify(config) === JSON.stringify(state.config)) return
     const scheduleChanged =
-      JSON.stringify(config.schedule) !== JSON.stringify(state.config.schedule)
+      JSON.stringify([config.schedule, config.limits]) !==
+      JSON.stringify([state.config.schedule, state.config.limits])
     state = { ...state, config }
     deps = { ...deps, config: config.watch }
     if (scheduleChanged) scheduling = build()

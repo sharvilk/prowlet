@@ -32,6 +32,7 @@ import { breakerFailure, breakerHold, readBreaker, INITIAL_BREAKER } from './bre
 import type { Clock, Rng } from './ports.js'
 import type { EngineFailure } from './engineTypes.js'
 import type { InteractiveState } from './interactive.js'
+import type { Limits } from './limits.js'
 import type { PanelOptions } from './panel.js'
 import type { ClearCheck } from './runner.js'
 import { engineReason } from './history.js'
@@ -139,6 +140,8 @@ export function createScheduling(deps: {
   store: SchedulingStore
   sessions: SessionDetector
   config: ScheduleConfig
+  /** The owner's `[limits]`; the panel's options follow them. */
+  limits: Limits
   /** Draws the random part of the wait after a stated reset. */
   rng: Rng
   /**
@@ -353,7 +356,7 @@ export function createScheduling(deps: {
     },
 
     panelOptions() {
-      return panelOptionsFor(config)
+      return panelOptionsFor(config, deps.limits)
     },
   }
 }

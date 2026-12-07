@@ -9,6 +9,7 @@ import type { PanelDeps, PanelRequest } from '../../src/core/panel.js'
 import type { ClearCheck, WorkspacePort } from '../../src/core/runner.js'
 import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
 import type { ScheduleConfig } from '../../src/core/scheduler.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
 import { createScheduling } from '../../src/core/scheduling.js'
 import type { Scheduling, SchedulingCondition, SessionDetector } from '../../src/core/scheduling.js'
 import { RESET_MARGIN_MIN_MS } from '../../src/core/usageLimit.js'
@@ -86,6 +87,7 @@ function setup(
     store,
     sessions,
     config: { ...DEFAULT_SCHEDULE, timeZone: LA, waitForInteractive: true, ...over },
+    limits: NO_LIMITS,
     rng: { next: () => 0 },
     clearCheck: async () => {
       checks.calls++
@@ -520,6 +522,7 @@ describe('throttle, administrator switch-off and the clear check', () => {
         store,
         sessions: { detect: async () => 'closed' },
         config: { ...DEFAULT_SCHEDULE, timeZone: LA },
+        limits: NO_LIMITS,
         rng: { next: () => draw },
       })
       enqueue(1)
@@ -633,6 +636,7 @@ describe('throttle, administrator switch-off and the clear check', () => {
         store,
         sessions: { detect: async () => 'closed' },
         config: { ...DEFAULT_SCHEDULE, timeZone: LA },
+        limits: NO_LIMITS,
         rng: { next: () => 0 },
         clearCheck: () => Promise.reject(new Error('boom')),
       })
@@ -648,6 +652,7 @@ describe('throttle, administrator switch-off and the clear check', () => {
         store,
         sessions: { detect: async () => 'closed' },
         config: { ...DEFAULT_SCHEDULE, timeZone: LA },
+        limits: NO_LIMITS,
         rng: { next: () => 0 },
       })
       const action = await status.nextAction()
@@ -683,6 +688,7 @@ describe('stop requests and old throttles', () => {
       store,
       sessions: { detect: async () => 'closed' },
       config: { ...DEFAULT_SCHEDULE, timeZone: LA },
+      limits: NO_LIMITS,
       rng: { next: () => 0 },
       stop: stop.signal,
       clearCheck: async (signal) => {

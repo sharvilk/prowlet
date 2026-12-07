@@ -68,6 +68,9 @@ const raw = (id: string, line: number, severity = 'major', over: Record<string, 
   ...over,
 })
 
+/** The panel as an owner who set `max_verified_findings = 20` runs it. */
+const CAPPED: PanelOptions = { ...DEFAULT_PANEL_OPTIONS, maxVerifiedFindings: 20 }
+
 const NO_FILES: WorkspacePort['list'] = async () => []
 
 /** A panel run whose checkout holds every changed file as a regular file, unless the test set its own listing. */
@@ -388,7 +391,7 @@ describe('runPanel: the gate', () => {
         verdict: () => 'refuted',
       })
       deps.processes = run.processes
-      const panel = panelOf(await runPanel(deps, request))
+      const panel = panelOf(await runPanel(deps, request, CAPPED))
       assert.equal(run.verifierPrompt(), '')
       assert.equal(panel.gate, 'REVISE')
       assert.equal(panel.blocking.length, 21)
@@ -1122,13 +1125,13 @@ describe('runPanel: the finding cap', () => {
       ['src/a.ts'],
     )
 
-  it('skips the verifier above 20 findings and the gate is REVISE with the findings unverified', async () => {
+  it('skips the verifier above max_verified_findings and the gate is REVISE with the findings unverified', async () => {
     const { deps, calls, left } = setup([
       built(many(21), 0.2, ['src/a.ts', 'src/b.ts']),
       normal,
       crossAll(21),
     ])
-    const panel = panelOf(await runPanel(deps, request))
+    const panel = panelOf(await runPanel(deps, request, CAPPED))
     assert.equal(calls.length, 3)
     assert.equal(left(), 0)
     assert.equal(panel.gate, 'REVISE')
@@ -1141,14 +1144,28 @@ describe('runPanel: the finding cap', () => {
     )
   })
 
-  it('runs the verifier at exactly 20 findings', async () => {
+  it('sends every finding to the verifier when max_verified_findings is not set', async () => {
+    const { deps, calls } = setup([
+      built(many(21), 0.2, ['src/a.ts', 'src/b.ts']),
+      normal,
+      crossAll(21),
+      verdictsAll(21),
+    ])
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(DEFAULT_PANEL_OPTIONS.maxVerifiedFindings, null)
+    assert.equal(calls.length, 4)
+    assert.equal(panel.gate, 'PASS')
+    assert.equal(panel.dropped.length, 21)
+  })
+
+  it('runs the verifier at exactly max_verified_findings findings', async () => {
     const { deps, calls } = setup([
       built(many(20), 0.2, ['src/a.ts', 'src/b.ts']),
       normal,
       crossAll(20),
       verdictsAll(20),
     ])
-    const panel = panelOf(await runPanel(deps, request))
+    const panel = panelOf(await runPanel(deps, request, CAPPED))
     assert.equal(calls.length, 4)
     assert.equal(panel.gate, 'PASS')
     assert.equal(panel.dropped.length, 20)
@@ -2063,7 +2080,11 @@ describe('runPanel: properties', () => {
         )
       },
     }
-    return runPanel(deps, { ...request, diff: `${shape.diff}\n`, changedFiles: shape.changed })
+    return runPanel(
+      deps,
+      { ...request, diff: `${shape.diff}\n`, changedFiles: shape.changed },
+      CAPPED,
+    )
   }
 
   function drawOne(next: (n: number) => number): Draw {

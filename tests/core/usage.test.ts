@@ -439,6 +439,7 @@ describe('the panel and usage', () => {
       crossTimeoutMs: 1000,
       verifyTimeoutMs: 1000,
       diffCap: null,
+      maxVerifiedFindings: null,
       model: 'sonnet',
     })
     assert.ok(result.ok, JSON.stringify(result))

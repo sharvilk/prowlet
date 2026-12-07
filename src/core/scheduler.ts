@@ -18,6 +18,7 @@ import type { PanelOptions } from './panel.js'
 import type { ReviewOptions } from './runner.js'
 import { DEFAULT_REVIEW_OPTIONS } from './runner.js'
 import type { InteractiveState } from './interactive.js'
+import type { Limits } from './limits.js'
 import { REVIEW_MODEL } from './usage.js'
 import type { UsagePause } from './usageLimit.js'
 import { formatLocal, isValidTimeZone, minuteOfDay, nextLocalTime } from './zonedTime.js'
@@ -176,10 +177,16 @@ export function reviewOptionsFor(
  */
 export function panelOptionsFor(
   config: Pick<ScheduleConfig, 'reviewBudgetUsd'> & Partial<Pick<ScheduleConfig, 'reviewModel'>>,
+  limits: Pick<Limits, 'maxVerifiedFindings'>,
   base: PanelOptions = DEFAULT_PANEL_OPTIONS,
 ): PanelOptions {
   const budget = config.reviewBudgetUsd
-  return { ...base, totalBudgetUsd: budget, model: config.reviewModel ?? null }
+  return {
+    ...base,
+    totalBudgetUsd: budget,
+    model: config.reviewModel ?? null,
+    maxVerifiedFindings: limits.maxVerifiedFindings,
+  }
 }
 
 export type WaitReason =

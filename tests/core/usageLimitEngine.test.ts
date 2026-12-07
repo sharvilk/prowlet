@@ -11,6 +11,7 @@ import { parseFindings, parseVerdicts } from '../../src/core/passOutput.js'
 import { runPanel } from '../../src/core/panel.js'
 import type { PanelRequest } from '../../src/core/panel.js'
 import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
 import { createScheduling } from '../../src/core/scheduling.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
@@ -67,6 +68,7 @@ function outcomeOf(
     store,
     sessions: { detect: async () => 'closed' },
     config: { ...DEFAULT_SCHEDULE, timeZone: 'America/Los_Angeles' },
+    limits: NO_LIMITS,
     rng: { next: () => 0 },
   })
   store.saveCheck(

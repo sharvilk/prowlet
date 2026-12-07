@@ -326,7 +326,7 @@ describe('prowlet status', () => {
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
-        '  clones       0 B of 20 GiB',
+        '  clones       0 B, no size limit',
         '  next         nothing is waiting for a review',
         '  watching     nothing: list repositories under [repos] in config.toml',
         '',
@@ -391,6 +391,16 @@ describe('prowlet status', () => {
     assert.match((await h.run('status')).out, /clone store could not be measured; limit 2 GiB/)
   })
 
+  it('shows the size of the clone store with no limit when max_gib is not set or is 0', async () => {
+    for (const text of ['', '[clones]\nmax_gib = 0\n']) {
+      const h = harness({ kind: 'text', text })
+      h.setCloneBytes(1.5 * 1024 ** 3)
+      assert.match((await h.run('status')).out, /\n {2}clones {7}1\.5 GiB, no size limit\n/)
+      h.setCloneBytes(new Error('x'))
+      assert.match((await h.run('status')).out, /clones {7}the clone store could not be measured\n/)
+    }
+  })
+
   it('shows a running service, the queue by state, today’s count and what comes next', async () => {
     const h = harness()
     h.setLock({ held: true, pid: 4123 })
@@ -409,7 +419,7 @@ describe('prowlet status', () => {
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',
         '  usage        today 0 attempts · - output tokens · - API-equivalent; `prowlet usage` shows more',
-        '  clones       0 B of 20 GiB',
+        '  clones       0 B, no size limit',
         '  next         ready to review the next pull request',
         '',
       ].join('\n'),

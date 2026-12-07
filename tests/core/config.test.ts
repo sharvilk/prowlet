@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { describeIssue, resolveConfig } from '../../src/core/config.js'
+import { LIMIT_KEYS, NO_LIMITS } from '../../src/core/limits.js'
 import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
 import { DEFAULT_WATCH_CONFIG } from '../../src/core/watch-scope.js'
 
@@ -59,7 +60,12 @@ describe('the configuration file', () => {
     assert.deepEqual(config.watch, DEFAULT_WATCH_CONFIG)
     assert.deepEqual(config.schedule, { ...DEFAULT_SCHEDULE, timeZone: LA })
     assert.deepEqual(config.notify, { macos: false, webhook: '' })
-    assert.deepEqual(config.clones, { maxGib: 20 })
+    assert.deepEqual(
+      config.clones,
+      { maxGib: null },
+      'the clone store has no size limit unless set',
+    )
+    assert.deepEqual(config.limits, NO_LIMITS, 'no limit is on unless the owner sets it')
     assert.equal(config.schedule.waitForInteractive, false, 'reviews do not wait for his sessions')
   })
 
@@ -154,15 +160,17 @@ max_gib = 5
     assert.match(problems('[notify]\nwebhook = 5\n').join(), /must be text/)
   })
 
-  it('wants max_gib to be a whole number of GiB', () => {
-    for (const bad of ['0', '-1', '2.5', '"20"', 'true', '100001']) {
+  it('wants max_gib to be a whole number of GiB, with 0 for no limit', () => {
+    for (const bad of ['-1', '2.5', '"20"', 'true']) {
       assert.match(
         problems(`[clones]\nmax_gib = ${bad}\n`).join(),
-        /line 2: 'clones.max_gib': must be a whole number of GiB from 1 to 100000/,
+        /line 2: 'clones.max_gib': must be a whole number, or 0 for no limit/,
         bad,
       )
     }
     assert.equal(load('[clones]\nmax_gib = 1\n').clones.maxGib, 1)
+    assert.equal(load('[clones]\nmax_gib = 0\n').clones.maxGib, null)
+    assert.equal(load('[clones]\nmax_gib = 500000\n').clones.maxGib, 500000, 'no ceiling')
   })
 
   it('refuses the old [clones] repository entries as unknown settings, naming the line', () => {
@@ -219,5 +227,37 @@ max_gib = 5
     const bad = problems('[repos."acme/api"]\naccept_stale_approval = "yes"\n')
     assert.equal(bad.length, 1)
     assert.match(bad[0] ?? '', /^line 2: .*accept_stale_approval' must be true or false/)
+  })
+})
+
+describe('the [limits] table', () => {
+  const KEYS = Object.entries(LIMIT_KEYS) as [keyof typeof NO_LIMITS, string][]
+
+  it('has no limit for a missing table or a missing key', () => {
+    assert.deepEqual(load('[limits]\n').limits, NO_LIMITS)
+    assert.deepEqual(load('[limits]\nmax_diff_chars = 7\n').limits, {
+      ...NO_LIMITS,
+      maxDiffChars: 7,
+    })
+  })
+
+  for (const [field, key] of KEYS) {
+    it(`reads ${key}: a value is the limit, 0 is none, anything else is refused`, () => {
+      assert.equal(load(`[limits]\n${key} = 12\n`).limits[field], 12)
+      assert.equal(load(`[limits]\n${key} = 0\n`).limits[field], null)
+      assert.equal(load(`[limits]\n${key} = 99999999\n`).limits[field], 99999999, 'no ceiling')
+      for (const bad of ['-1', '1.5', '"5"', 'true', '["a"]']) {
+        assert.deepEqual(problems(`[limits]\n${key} = ${bad}\n`), [
+          `line 2: 'limits.${key}': must be a whole number, or 0 for no limit`,
+        ])
+      }
+    })
+  }
+
+  it('refuses a key it does not know and a table of the wrong shape', () => {
+    assert.deepEqual(problems('[limits]\nmax_diff_lines = 5\n'), [
+      "line 2: 'limits.max_diff_lines': unknown setting",
+    ])
+    assert.deepEqual(problems('limits = 5\n'), ["line 1: 'limits': 'limits' must be a table"])
   })
 })

@@ -4,17 +4,15 @@ import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
 import type { ProcessPort, ProgramFinder, Ran } from '../../src/core/ports.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
+import type { Limits } from '../../src/core/limits.js'
 import { DEFAULT_PANEL_OPTIONS } from '../../src/core/panel.js'
 import type { GithubHttp } from '../../src/core/watch-ports.js'
 import type { ReviewJob } from '../../src/core/watch-types.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { nodeProgramFinder } from '../../src/ports/program.js'
 import { folderBytes } from '../../src/ports/cloneStore.js'
-import {
-  MAX_REVIEW_DIFF_CHARS,
-  credentialArgs,
-  gitReviewRunner,
-} from '../../src/ports/reviewRunner.js'
+import { credentialArgs, gitReviewRunner } from '../../src/ports/reviewRunner.js'
 import { nodeWorkspace } from '../../src/ports/workspace.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { git, scratch } from '../hostileFixture.js'
@@ -126,6 +124,8 @@ async function world(
   name: string,
   bigFile = false,
   files: { base?: Record<string, TreeFile>; head?: Record<string, TreeFile> } = {},
+  /** Empty commits made on the pull request's branch before its last one. */
+  extraCommits = 0,
 ) {
   const root = join(dir, name)
   const origin = join(root, 'origin')
@@ -142,6 +142,9 @@ async function world(
     join(origin, 'app.txt'),
     bigFile ? 'x'.repeat(1_200_000) + '\n' : 'one\nadded by the pull request\n',
   )
+  for (let n = 0; n < extraCommits; n++) {
+    await git(origin, 'commit', '--quiet', '--allow-empty', '-m', `extra ${n}\n\nbody ${n}`)
+  }
   await put(origin, files.head)
   await git(origin, 'commit', '--quiet', '-m', 'change')
   const head = await git(origin, 'rev-parse', 'HEAD')
@@ -165,6 +168,7 @@ async function world(
       env,
       clonesDir,
       maxClonesBytes: 1024 ** 3,
+      limits: NO_LIMITS,
       claudeFile: claude,
       remoteUrl: () => `file://${origin}`,
       github: () => githubFor(),
@@ -196,6 +200,7 @@ type Call = {
   args: readonly string[]
   env: Readonly<Record<string, string | undefined>>
   cwd: string
+  stdoutCap?: number | undefined
 }
 
 const subcommand = (args: readonly string[]): string | undefined =>
@@ -210,7 +215,7 @@ function recording(intercept?: (call: Call) => Promise<Ran | undefined> | Ran | 
       args: readonly string[],
       options: Parameters<typeof nodeProcesses.run>[2],
     ) => {
-      const call = { args, env: options.env, cwd: options.cwd }
+      const call = { args, env: options.env, cwd: options.cwd, stdoutCap: options.stdoutCap }
       if (file === 'git') {
         calls.push(call)
         const answer = await intercept?.(call)
@@ -286,6 +291,7 @@ describe('running the engine on a queued job', () => {
       env: w.env,
       clonesDir: w.clonesDir,
       maxClonesBytes: 1024 ** 3,
+      limits: NO_LIMITS,
       github: () => githubFor(),
       rng: { next: () => 0 },
     })(w.job(), DEFAULT_PANEL_OPTIONS)
@@ -699,16 +705,26 @@ describe('running the engine on a queued job', () => {
     assert.equal(rec.calls.length, 0)
   })
 
-  it('ends a diff that passed git’s output cap as too big, never sending half of it', async () => {
+  it('ends a diff past max_diff_chars as too big, ending git early and never sending half of it', async () => {
     const w = await world('big', true)
-    const result = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
+    const result = await w.runner({ limits: { ...NO_LIMITS, maxDiffChars: 100_000 } })(
+      w.job(),
+      DEFAULT_PANEL_OPTIONS,
+    )
     assert.ok(!result.ok)
     assert.equal(result.failure.kind, 'too-big')
     assert.match(
       result.failure.detail,
-      /^the pull request's diff is too big for one review \(over [\d.]+ (KiB|MiB)\); review it yourself$/,
+      /^the pull request's diff is too big for one review \(over [\d.]+ (KiB|MiB); your max_diff_chars is 100000\); review it yourself$/,
     )
     await assert.rejects(readFile(w.record), 'the engine never ran')
+  })
+
+  it('reads a diff past the old 1 MiB git cap whole when no limit is set', async () => {
+    const w = await world('big-unlimited', true)
+    const result = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.ok(result.diff.length > 1024 * 1024, 'the whole diff reached the panel')
   })
 
   /** The pull request's diff, answered by a stand-in that is exactly `chars` characters long. */
@@ -716,24 +732,55 @@ describe('running the engine on a queued job', () => {
     call.args.includes('diff') && !call.args.includes('--name-only')
       ? ran(0, { stdout: '+' + 'y'.repeat(chars - 2) + '\n' })
       : undefined
+  const LIMIT = 500_000
 
-  it('ends a diff of 500,001 characters as too big on the first try, without calling the engine', async () => {
-    const w = await world('over-limit')
-    const rec = recording(diffOf(MAX_REVIEW_DIFF_CHARS + 1))
+  it('reviews a diff of 600,000 characters when no limit is set', async () => {
+    const w = await world('no-limit')
+    const rec = recording(diffOf(600_000))
     const result = await w.runner({ processes: rec.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(result.ok, JSON.stringify(result))
+  })
+
+  it('asks git for the whole diff when no limit is set, and for at most four bytes a character when one is', async () => {
+    const w = await world('diff-cap')
+    const seen: (number | undefined)[] = []
+    const watch = recording((call) => {
+      if (call.args.includes('diff') && !call.args.includes('--name-only')) {
+        seen.push(call.stdoutCap)
+      }
+      return undefined
+    })
+    await w.runner({ processes: watch.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
+    await w.runner({ processes: watch.processes, limits: { ...NO_LIMITS, maxDiffChars: 1000 } })(
+      w.job(),
+      DEFAULT_PANEL_OPTIONS,
+    )
+    assert.deepEqual(seen, [Infinity, 4000])
+  })
+
+  it('ends a diff of 500,001 characters as too big when max_diff_chars is 500,000, without calling the engine', async () => {
+    const w = await world('over-limit')
+    const rec = recording(diffOf(LIMIT + 1))
+    const result = await w.runner({
+      processes: rec.processes,
+      limits: { ...NO_LIMITS, maxDiffChars: LIMIT },
+    })(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(!result.ok)
     assert.equal(result.failure.kind, 'too-big')
     assert.equal(
       result.failure.detail,
-      "the pull request's diff is too big for one review (488.3 KiB); review it yourself",
+      "the pull request's diff is too big for one review (488.3 KiB; your max_diff_chars is 500000); review it yourself",
     )
     await assert.rejects(readFile(w.record), 'the engine never ran')
   })
 
-  it('does not end a diff of exactly 500,000 characters as too big', async () => {
+  it('does not end a diff of exactly max_diff_chars characters as too big', async () => {
     const w = await world('at-limit')
-    const rec = recording(diffOf(MAX_REVIEW_DIFF_CHARS))
-    const result = await w.runner({ processes: rec.processes })(w.job(), DEFAULT_PANEL_OPTIONS)
+    const rec = recording(diffOf(LIMIT))
+    const result = await w.runner({
+      processes: rec.processes,
+      limits: { ...NO_LIMITS, maxDiffChars: LIMIT },
+    })(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(result.ok, JSON.stringify(result))
   })
 
@@ -966,23 +1013,48 @@ describe('what the panel is given besides the diff', () => {
   })
 
   for (const count of [251, 300]) {
-    it(`ends too-big, with no clone and no claude, when the pull request has ${count} commits`, async () => {
+    it(`ends too-big, with no clone and no claude, when max_commit_messages is 250 and the pull request has ${count} commits`, async () => {
       const w = await world(`panel-commits-${count}`)
       const messages = Array.from({ length: count }, (_, i) => `commit ${i}`)
-      const result = await w.runner({ github: () => githubFor({ messages, count }) })(
-        w.job(),
-        DEFAULT_PANEL_OPTIONS,
-      )
+      const result = await w.runner({
+        github: () => githubFor({ messages, count }),
+        limits: { ...NO_LIMITS, maxCommitMessages: 250 },
+      })(w.job(), DEFAULT_PANEL_OPTIONS)
       assert.ok(!result.ok)
       assert.equal(result.failure.kind, 'too-big')
       assert.equal(
         result.failure.detail,
-        `the pull request has more commits than PRowlet can read for one review (${count} commits; it reads at most 250); review it yourself`,
+        `the pull request has more commits than your max_commit_messages allows for one review (${count} commits; the limit is 250); review it yourself`,
       )
       await assert.rejects(readFile(w.record), 'the engine never ran')
       await assert.rejects(stat(w.bare), 'nothing was cloned')
     })
   }
+
+  it('reads 260 commit messages from the clone when GitHub lists only 250, and reviews', async () => {
+    const w = await world('panel-commits-clone', false, {}, 259)
+    const listed = Array.from({ length: 250 }, (_, i) => `commit ${i}`)
+    const gh = githubFor({ messages: listed, count: 260 })
+    const result = await w.runner({ github: () => gh })(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(result.ok, JSON.stringify(result))
+    const messages = result.pullText?.commitMessages ?? []
+    assert.equal(messages.length, 260)
+    assert.ok(messages.includes('change'))
+    assert.ok(messages.includes('extra 0\n\nbody 0'), 'a message keeps its body')
+    assert.ok(
+      gh.paths().every((path) => !path.includes('/commits')),
+      'the commits endpoint was not asked for a list it cannot give whole',
+    )
+  })
+
+  it('fails the review when git lists a different number of commits than GitHub reports', async () => {
+    const w = await world('panel-commits-clone-mismatch', false, {}, 5)
+    const gh = githubFor({ messages: ['a'], count: 300 })
+    const result = await w.runner({ github: () => gh })(w.job(), DEFAULT_PANEL_OPTIONS)
+    assert.ok(!result.ok)
+    assert.equal(result.failure.kind, 'checkout-failed')
+    await assert.rejects(readFile(w.record), 'the engine never ran')
+  })
 
   it('runs the panel when the pull request has exactly 250 commits and all were read', async () => {
     const w = await world('panel-commits-250')
@@ -1067,14 +1139,35 @@ describe('what the panel is given besides the diff', () => {
     assert.equal(waits.length, 1)
   })
 
-  it('caps what the intent lens is given, and says where it cut; the full text goes on', async () => {
-    const w = await world('panel-caps')
+  it('hands the intent lens all of a long description and long commit messages when no cap is set', async () => {
+    const w = await world('panel-no-caps')
     const messages = Array.from({ length: 250 }, (_, i) => `m${i} ` + 'y'.repeat(10_240))
     const body = 'd'.repeat(30_000)
     const result = await w.runner({ github: () => githubFor({ body, messages }) })(
       w.job(),
       DEFAULT_PANEL_OPTIONS,
     )
+    assert.ok(result.ok, JSON.stringify(result))
+    const intent = await readFile(w.record, 'utf8')
+    assert.ok(intent.includes('d'.repeat(30_000)), 'the whole description')
+    assert.ok(intent.includes('y'.repeat(10_240)), 'the whole last commit message')
+    assert.ok(!intent.includes('PRowlet cut'))
+    assert.ok(!intent.includes('PRowlet left out'))
+  })
+
+  it('caps what the intent lens is given when caps are set, and says where it cut; the full text goes on', async () => {
+    const w = await world('panel-caps')
+    const messages = Array.from({ length: 250 }, (_, i) => `m${i} ` + 'y'.repeat(10_240))
+    const body = 'd'.repeat(30_000)
+    const result = await w.runner({
+      github: () => githubFor({ body, messages }),
+      limits: {
+        ...NO_LIMITS,
+        prBodyChars: 20_000,
+        commitMessageChars: 2_000,
+        commitMessagesChars: 60_000,
+      },
+    })(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(result.ok, JSON.stringify(result))
     const intent = await readFile(w.record, 'utf8')
     assert.ok(intent.length < 20_000 + 60_000 + 30_000, `prompt of ${intent.length} characters`)
@@ -1122,9 +1215,13 @@ describe('the repository REVIEW.md, read from the default branch', () => {
     return found === null ? null : { label: found[1] as string, text: found[3] as string }
   }
 
-  const reviewed = async (name: string, files: Parameters<typeof world>[2]) => {
+  const reviewed = async (
+    name: string,
+    files: Parameters<typeof world>[2],
+    limits: Limits = NO_LIMITS,
+  ) => {
     const w = await world(name, false, files)
-    const result = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
+    const result = await w.runner({ limits })(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(result.ok, JSON.stringify(result))
     return promptsOf(w.record)
   }
@@ -1162,16 +1259,30 @@ describe('the repository REVIEW.md, read from the default branch', () => {
     assert.ok(prompts.every((prompt) => !prompt.includes('REVIEW.md from')))
   })
 
-  it('cuts an over-long REVIEW.md at 65,536 characters and says so in the label', async () => {
+  const RMD_LIMIT: Limits = { ...NO_LIMITS, reviewMdChars: 64 * 1024 }
+
+  it('hands an over-long REVIEW.md on whole when review_md_chars is not set', async () => {
     const text = 'r'.repeat(64 * 1024 + 500)
-    const prompts = await reviewed('rmd-long', { base: { 'REVIEW.md': text } })
+    const prompts = await reviewed('rmd-whole', { base: { 'REVIEW.md': text } })
+    const block = blockOf(prompts[0] as string)
+    assert.equal(block?.text.length, text.length)
+    assert.equal(block?.label, `${LABEL} ${USE}`)
+  })
+
+  it('cuts an over-long REVIEW.md at review_md_chars and says so in the label', async () => {
+    const text = 'r'.repeat(64 * 1024 + 500)
+    const prompts = await reviewed('rmd-long', { base: { 'REVIEW.md': text } }, RMD_LIMIT)
     const block = blockOf(prompts[0] as string)
     assert.equal(block?.text.length, 64 * 1024)
     assert.equal(
       block?.label,
       `${LABEL} It was longer than the limit and was cut there; the rest is not included. ${USE}`,
     )
-    const exact = await reviewed('rmd-exact', { base: { 'REVIEW.md': 'r'.repeat(64 * 1024) } })
+    const exact = await reviewed(
+      'rmd-exact',
+      { base: { 'REVIEW.md': 'r'.repeat(64 * 1024) } },
+      RMD_LIMIT,
+    )
     assert.equal(
       blockOf(exact[0] as string)?.label,
       `${LABEL} ${USE}`,
@@ -1327,11 +1438,11 @@ describe('the repository REVIEW.md, read from the default branch', () => {
     assert.equal(blockOf(prompts[0] as string)?.text, rules)
   })
 
-  it('cuts a file past git’s own output cap at 65,536 characters instead of failing the review', async () => {
+  it('cuts a file past git’s own output cap at review_md_chars instead of failing the review', async () => {
     const w = await world('rmd-over-cap', false, {
       base: { 'REVIEW.md': 'r'.repeat(3_000_000) },
     })
-    const result = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
+    const result = await w.runner({ limits: RMD_LIMIT })(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(result.ok, JSON.stringify(result))
     const block = blockOf((await promptsOf(w.record))[0] as string)
     assert.equal(block?.text.length, 64 * 1024)

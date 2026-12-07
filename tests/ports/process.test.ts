@@ -139,6 +139,26 @@ describe('process port', () => {
     assert.deepEqual([ran.truncated, ran.stdoutTruncated, ran.stdout.length], [true, true, 1000])
   })
 
+  it('keeps all of standard output with an infinite stdoutCap, while standard error stays under the default', async () => {
+    const program = [
+      '-e',
+      "process.stdout.write('x'.repeat(3_000_000)); process.stderr.write('e'.repeat(2_000_000))",
+    ]
+    const ran = await nodeProcesses.run(node, program, { ...base, stdoutCap: Infinity })
+    assert.equal(ran.stdout.length, 3_000_000)
+    assert.equal(ran.stdoutTruncated, false)
+    assert.equal(ran.stderr.length, OUTPUT_CAP)
+    assert.equal(ran.truncated, true, 'the error stream was still cut')
+  })
+
+  it('cuts standard output at a stdoutCap smaller than the default', async () => {
+    const ran = await nodeProcesses.run(node, ['-e', "process.stdout.write('x'.repeat(5000))"], {
+      ...base,
+      stdoutCap: 700,
+    })
+    assert.deepEqual([ran.stdoutTruncated, ran.stdout.length], [true, 700])
+  })
+
   it('says which stream hit the cap', async () => {
     const ran = await nodeProcesses.run(
       node,

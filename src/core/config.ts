@@ -1,7 +1,7 @@
 // `config.toml` as typed settings: the watcher's allow-list, the scheduler's settings, the notifier's
-// two switches and the size limit of PRowlet's own clone store.
+// two switches, the size limit of PRowlet's own clone store and the `[limits]` table.
 //
-//   text ──parseToml──► table tree ──resolveConfig──► { watch, schedule, notify, clones }
+//   text ──parseToml──► table tree ──resolveConfig──► { watch, schedule, notify, clones, limits }
 //                                            │
 //                                            └─ every problem is an issue: the key, its line, a fixed sentence
 //
@@ -11,7 +11,8 @@
 //   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
 //                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)
 //   [notify]     macos (true or false), webhook ("" or an address)
-//   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused)
+//   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
+//   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:
 // all errors. Nothing here repeats a value in a message. An empty file (or none) gives the defaults:
@@ -19,6 +20,8 @@
 
 import { parseToml } from './toml.js'
 import type { TomlTable, TomlValue } from './toml.js'
+import { resolveLimits, LIMIT_KEYS, readCount } from './limits.js'
+import type { Limits } from './limits.js'
 import { resolveScheduleConfig } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
 import { checkWebhookUrl } from './webhookPayload.js'
@@ -33,13 +36,11 @@ export type ProwletConfig = {
   schedule: ScheduleConfig
   notify: NotifySettings
   clones: CloneSettings
+  limits: Limits
 }
 
-/** PRowlet's own clone store: a new clone is refused once the store is this large. */
-export type CloneSettings = { maxGib: number }
-
-export const DEFAULT_CLONE_MAX_GIB = 20
-const CLONE_MAX_GIB_LIMIT = 100_000
+/** PRowlet's own clone store: a new clone is refused once the store is this large; null for no limit. */
+export type CloneSettings = { maxGib: number | null }
 
 export type ConfigIssue = {
   /** The dotted key; null for a problem with the file as a whole. */
@@ -52,7 +53,7 @@ export type ConfigIssue = {
 export type ConfigResult =
   { ok: true; config: ProwletConfig } | { ok: false; issues: ConfigIssue[] }
 
-const TOP_LEVEL = ['watch', 'repos', 'skip', 'schedule', 'notify', 'clones']
+const TOP_LEVEL = ['watch', 'repos', 'skip', 'schedule', 'notify', 'clones', 'limits']
 /** The keys a syntax error may name: text from the file is never put in a message otherwise. */
 const KNOWN_KEYS = new Set([
   ...TOP_LEVEL,
@@ -68,6 +69,7 @@ const KNOWN_KEYS = new Set([
   'notify.macos',
   'notify.webhook',
   'clones.max_gib',
+  ...Object.values(LIMIT_KEYS).map((key) => `limits.${key}`),
 ])
 const NOTIFY_KEYS = ['macos', 'webhook']
 export const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
@@ -161,31 +163,27 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
     }
   }
 
-  let clones: CloneSettings = { maxGib: DEFAULT_CLONE_MAX_GIB }
+  let clones: CloneSettings = { maxGib: null }
   const clonesTable = root['clones']
   if (clonesTable !== undefined && !isTable(clonesTable)) add('clones', "'clones' must be a table")
   else if (clonesTable !== undefined) {
     for (const key of Object.keys(clonesTable)) {
       if (key !== 'max_gib') add(`clones.${key}`, 'unknown setting')
     }
-    const maxGib = clonesTable['max_gib']
-    if (maxGib !== undefined) {
-      if (
-        typeof maxGib === 'number' &&
-        Number.isInteger(maxGib) &&
-        maxGib >= 1 &&
-        maxGib <= CLONE_MAX_GIB_LIMIT
-      ) {
-        clones = { maxGib }
-      } else add('clones.max_gib', `must be a whole number of GiB from 1 to ${CLONE_MAX_GIB_LIMIT}`)
-    }
+    const maxGib = readCount(clonesTable, 'max_gib', add, 'clones')
+    if (maxGib !== undefined) clones = { maxGib }
   }
+
+  let limits: Limits = resolveLimits(undefined, add)
+  const limitsTable = root['limits']
+  if (limitsTable !== undefined && !isTable(limitsTable)) add('limits', "'limits' must be a table")
+  else limits = resolveLimits(limitsTable, add)
 
   if (issues.length > 0 || schedule === undefined) {
     issues.sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity))
     return { ok: false, issues }
   }
-  return { ok: true, config: { watch, schedule, notify, clones } }
+  return { ok: true, config: { watch, schedule, notify, clones, limits } }
 }
 
 /** One line per issue, in fixed wording: `line 12: 'notify.macos': must be true or false`. */

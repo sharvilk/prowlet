@@ -61,9 +61,6 @@ import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
 import type { ReviewMd } from './watch-types.js'
 
-/** Findings above this many skip the verifier, and the gate is REVISE: no approval was possible anyway. */
-export const MAX_VERIFIED_FINDINGS = 20
-
 const COMMIT = /^[0-9a-f]{40}$/
 
 /** A size limit on the pull request. No pass runs on a diff over it. */
@@ -81,6 +78,8 @@ export type PanelOptions = {
   graceMs?: number
   /** null means no cap. */
   diffCap: DiffCap | null
+  /** More findings above a nit than this skip the verifier and the gate is REVISE (no approval was possible anyway); null sends them all. */
+  maxVerifiedFindings: number | null
   /** The model every pass runs on (`--model`), an alias or a full name; null for the owner's own default. */
   model?: string | null
 }
@@ -91,6 +90,7 @@ export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
   crossTimeoutMs: 5 * 60_000,
   verifyTimeoutMs: 5 * 60_000,
   diffCap: null,
+  maxVerifiedFindings: null,
   model: null,
 }
 
@@ -550,7 +550,10 @@ async function runPasses(
   }
 
   const toVerify = work.filter((item) => isAboveNit(item.finding.severity))
-  if (toVerify.length > 0 && toVerify.length <= MAX_VERIFIED_FINDINGS) {
+  if (
+    toVerify.length > 0 &&
+    (options.maxVerifiedFindings === null || toVerify.length <= options.maxVerifiedFindings)
+  ) {
     const findings = toVerify.map((item) => item.finding)
     // The verifier is shown each lens's own severity, never the examiner's opinion.
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))

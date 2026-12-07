@@ -5,7 +5,8 @@
 //
 //   git ls-tree -z <tip> -- REVIEW.md    ─► a regular file (mode 100644 or 100755)? no ─► no block
 //   git cat-file blob <id>               ─► text: no NUL character in its first 8,000 characters, no
-//                                           replacement character (invalid UTF-8) ─► cut at 64 Ki characters
+//                                           replacement character (invalid UTF-8) ─► cut at `review_md_chars`
+//                                           characters when the owner set that limit, else kept whole
 //                                           (a file past git's 1 MiB output cap arrives cut and is cut the same)
 //
 // A symlink (120000), a submodule (160000), a folder, a binary file, a file that is not valid UTF-8 and
@@ -17,8 +18,6 @@ import { headOf } from './pullTextCap.js'
 
 /** The byte order mark. */
 const BOM = String.fromCharCode(0xfeff)
-/** The most of a `REVIEW.md` handed on; more is cut and marked. */
-export const REVIEW_MD_MAX_CHARS = 64 * 1024
 const NUL_WINDOW = 8_000
 /** What decoding turns an invalid UTF-8 byte into. */
 const REPLACEMENT = String.fromCharCode(0xfffd)
@@ -32,11 +31,15 @@ export function regularFileId(lsTree: string): string | null {
 }
 
 /** The block's text, or null for a file that is binary or not valid UTF-8 (git's bytes arrive decoded). */
-export function reviewMdFrom(rawText: string, cutByGit: boolean): ReviewMd | null {
+export function reviewMdFrom(
+  rawText: string,
+  cutByGit: boolean,
+  maxChars: number | null,
+): ReviewMd | null {
   // A byte order mark at the start is how some editors save UTF-8; it is not part of the rules.
   const text = rawText.startsWith(BOM) ? rawText.slice(1) : rawText
   if (text.slice(0, NUL_WINDOW).includes('\0') || text.includes(REPLACEMENT)) return null
   if (text.trim() === '') return null
-  const over = cutByGit || text.length > REVIEW_MD_MAX_CHARS
-  return { text: headOf(text, REVIEW_MD_MAX_CHARS), truncated: over }
+  const max = maxChars ?? Infinity
+  return { text: headOf(text, max), truncated: cutByGit || text.length > max }
 }

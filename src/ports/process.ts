@@ -86,7 +86,7 @@ export const nodeProcesses: ProcessPort = {
         if (options.endAtCap === true) end()
       }
       const cap = options.outputCap ?? OUTPUT_CAP
-      const stdout = collect(cap, atCap)
+      const stdout = collect(options.stdoutCap ?? cap, atCap)
       const stderr = collect(cap, atCap)
       let timedOut = false
       let aborted = false
