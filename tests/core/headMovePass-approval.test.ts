@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { GithubError } from '../../src/core/github-errors.js'
+import { APPROVED_HEADLINE } from '../../src/core/approvalGates.js'
 import { markerFor } from '../../src/core/marker.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
@@ -25,6 +26,7 @@ const T0 = Date.parse('2026-12-06T20:00:00Z')
 const OLD = sha(0xa1)
 const NEW = sha(0xee)
 const REPO = 'acme/api'
+const TEAM = 7001
 
 let store: WatchStore
 beforeEach(async () => {
@@ -140,7 +142,7 @@ function speak(
   assert.ok(claimed)
   store.finish(claimed.id, 'done', over.at ?? T0 - 40_000, 0, false, undefined, {
     kind,
-    reviewId: over.reviewId ?? 4242,
+    reviewId: over.reviewId ?? (kind === 'approved' ? 4242 : 3131),
     postedHead: head,
     repositoryId: '5001',
     ...(over.hold === true ? { holdsApproval: true as const } : {}),
@@ -248,6 +250,17 @@ describe('withdrawing an approval', () => {
     const report = await headMovePass(r.deps)
     assert.equal(report.withdrawn, 0)
     assert.equal(notices().length, 1)
+  })
+
+  it('an approval already settled at an old head does not make a current, unmoved approval read the reviews', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    const old = speak(1, 'approved', OLD)
+    store.markApprovalSettled(old, T0)
+    speak(1, 'approved', NEW, { reviewId: 4343, at: T0 - 20_000 })
+    await headMovePass(r.deps)
+    assert.deepEqual(r.gh.paths('/repos/acme/api/pulls/1/reviews'), [], 'no reviews read')
+    assert.deepEqual(r.w.dismissed(), [])
   })
 
   it('reviews that cannot be read leave the pull request for the next pass: nothing dismissed, nothing said', async () => {
@@ -802,6 +815,36 @@ describe('an approval whose write was not confirmed', () => {
     )
   })
 
+  it('the private draft kept after an ambiguous write is never claimed as PRowlet’s approval, even sent as an Approve with its marker', async () => {
+    const r = rig({ switchOverride: true })
+    // the kept draft is the job's own review (3131); the owner sent it as an approval by hand
+    const id = speak(70, 'needs_you', OLD, { unconfirmed: true, reviewId: 3131 })
+    assert.equal(store.logApproval(REPO, 70, OLD, T0), 'logged')
+    r.pulls.set(70, { head: OLD })
+    r.reviews.set(70, [
+      {
+        id: 3131,
+        state: 'APPROVED',
+        user: { login: OWNER },
+        body: `${APPROVED_HEADLINE}\n\n${markerFor(OLD)}`,
+      },
+    ])
+    const report = await headMovePass(r.deps)
+    assert.equal(report.approved, 0)
+    assert.equal(store.listOutcomes(REPO, 70).find((o) => o.jobId === id)?.kind, 'needs_you')
+    // a draft sent as an Approve has no approval headline: the second check refuses it for any id
+    r.reviews.set(70, [
+      {
+        id: 3132,
+        state: 'APPROVED',
+        user: { login: OWNER },
+        body: `No blocking findings. Not approved because: the approval could not be posted.\n\n${markerFor(OLD)}`,
+      },
+    ])
+    await headMovePass(r.deps)
+    assert.equal(store.listOutcomes(REPO, 70).find((o) => o.jobId === id)?.kind, 'needs_you')
+  })
+
   it('an unconfirmed approval nobody finds is given up on after a day', async () => {
     const r = rig({ switchOverride: true })
     speak(2, 'needs_you', OLD, { unconfirmed: true, at: T0 - 25 * 60 * 60_000 })
@@ -866,6 +909,113 @@ describe('the owner’s own review and the pull request’s other changes stop a
     ])
     await headMovePass(r.deps)
     assert.equal(r.w.approved().length, 1)
+  })
+
+  /** PRowlet's own Comment on the held head, as GitHub lists it after posting. */
+  const prowletComment = (at = T0 - 30_000) => ({
+    id: 3131,
+    state: 'COMMENTED',
+    user: { login: OWNER },
+    body: `Posted by PRowlet\n\n${markerFor(OLD)}`,
+    submitted_at: submittedAt(at),
+  })
+
+  it('posting the Comment takes the owner off the requested reviewers, and the hold still approves on a direct request', async () => {
+    const r = rig({ switchOverride: true })
+    hold(50)
+    r.pulls.set(50, { head: OLD, users: [] })
+    r.reviews.set(50, [prowletComment()])
+    const report = await headMovePass(r.deps)
+    assert.equal(report.approved, 1)
+    assert.equal(r.w.approved().length, 1)
+  })
+
+  it('with the owner off the requested list and no PRowlet Comment as his latest review, the hold ends with no approval', async () => {
+    const cases: [string, unknown[]][] = [
+      ['no review of his at all', []],
+      ['only someone else’s review', [{ ...prowletComment(), user: { login: 'someone-else' } }]],
+      [
+        'his own review came after the Comment',
+        [
+          prowletComment(T0 - 30_000),
+          {
+            id: 9,
+            state: 'APPROVED',
+            user: { login: OWNER },
+            body: 'by hand',
+            submitted_at: submittedAt(T0 - 5_000),
+          },
+        ],
+      ],
+    ]
+    for (const [i, [name, reviews]] of cases.entries()) {
+      const r = rig({ switchOverride: true })
+      const n = 51 + i
+      hold(n)
+      r.pulls.set(n, { head: OLD, users: [] })
+      r.reviews.set(n, reviews)
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [], name)
+      assert.equal(
+        store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).filter((h) => h.number === n).length,
+        0,
+        name,
+      )
+    }
+  })
+
+  it('an unreadable review list leaves the hold for the next pass when the owner is off the requested list', async () => {
+    const r = rig({ switchOverride: true })
+    hold(55)
+    r.pulls.set(55, { head: OLD, users: [] })
+    r.reviews.set(55, 'fail')
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(
+      store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).filter((h) => h.number === 55).length,
+      1,
+    )
+  })
+
+  it('an author who is not a member, owner or collaborator, or a fork, ends the hold with no approval', async () => {
+    const cases: [string, Pull][] = [
+      ['a contributor', { head: OLD, association: 'CONTRIBUTOR' }],
+      ['no association', { head: OLD, association: 'NONE' }],
+      ['a fork', { head: OLD, headRepo: 'fork' }],
+    ]
+    for (const [i, [name, pull]] of cases.entries()) {
+      const r = rig({ switchOverride: true })
+      const n = 56 + i
+      hold(n)
+      r.pulls.set(n, pull)
+      await headMovePass(r.deps)
+      assert.deepEqual(r.w.approved(), [], name)
+      assert.equal(
+        store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).filter((h) => h.number === n).length,
+        0,
+        name,
+      )
+    }
+  })
+
+  it('a request that came through a team counts as the owner’s only when his teams can be listed', async () => {
+    const asked = rig({ switchOverride: true })
+    hold(60)
+    store.patchState({ teamIds: [TEAM] })
+    asked.pulls.set(60, { head: OLD, users: [], teams: [TEAM] })
+    await headMovePass(asked.deps)
+    assert.equal(asked.w.approved().length, 1, 'a listed team counts')
+
+    const unlisted = rig({ switchOverride: true })
+    hold(61)
+    store.patchState({ teamIds: null })
+    unlisted.pulls.set(61, { head: OLD, users: [], teams: [TEAM] })
+    await headMovePass(unlisted.deps)
+    assert.deepEqual(
+      unlisted.w.approved(),
+      [],
+      'a team request does not count when teams cannot be listed',
+    )
   })
 
   it('a base branch that changed settles the hold', async () => {

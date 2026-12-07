@@ -50,12 +50,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - `approve = true` and `accept_stale_approval` are refused on an `owner/*` entry of `config.toml` with a clear message: approval is a choice for one named repository
   (`publish = "post"`, `teams` and `approve = false` stay allowed on a wildcard).
 - PRowlet takes its own approval back: when the pull request's head moves, when you tell it to stop (a `no-ai-approve` or skip label, a skipped
-  author, or `approve` removed from the repository's entry), and when the pull request is closed without merging. A dismissal that fails is a needs-you
+  author, `approve` removed from the repository's entry, or `publish` no longer `post`), and when the pull request is closed without merging. A dismissal that fails is a needs-you
   notification and is tried again at the next pass. A review held back only by the pull request's state (checks pending or failing, a conflict, a
   branch behind on a strict base) is re-decided when the state changes, for the same head with no new review, and approves once every gate holds.
 - A held approval is looked at every five minutes for its first hour and every 30 minutes after that (at most ten per pass, and a local gate such as `approvals off` costs no GitHub
   read), ends when the pull request closed, moved to another base branch or head, or you reviewed it yourself, re-runs the hidden-text scan on the live title and description, and
-  never goes over a review of yours. An approval whose write was not confirmed is kept as a private draft of the review and looked for again later, so PRowlet can still take it back.
+  never goes over a review of yours. Posting PRowlet's own Comment takes you off the pull request's requested reviewers (GitHub does that when you review), so a hold counts you as still
+  asked while your latest review is PRowlet's Comment for that head. It also re-checks the author (member, owner or collaborator) and that the head is not in a fork. When an approval is
+  decided for a pull request that has no Comment yet and its write is not confirmed, the review is kept as a private draft and the approval is looked for again later, so PRowlet can still take it
+  back. When a held review's approval write is not confirmed, the Comment is already posted, so nothing is kept as a draft: the hold becomes an unconfirmed approval that is looked for again, and you get a notice.
 - The review writer has one more call, an approval whose event is fixed inside it and whose reply must say `APPROVED` for the commit sent; nothing can request
   changes. The writer's submit call is removed (nothing used it), so it has three review routes.
 

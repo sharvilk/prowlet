@@ -3,6 +3,8 @@
 // validated parts, sends it through the read-only port and returns parsed records. Status codes
 // become typed errors here, in one place.
 
+import { readApprovalFacts } from './approvalFacts.js'
+import type { ApprovalFactsResult } from './approvalFacts.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
 import {
   cleanText,
@@ -286,7 +288,13 @@ export async function getPull(
 }
 
 /** A pull request with its title and description exactly as GitHub gave them, for the pre-trust scan (the parsed title is cleaned). */
-export type PullWithText = { pull: PullFacts; rawTitle: string; rawBody: string }
+export type PullWithText = {
+  pull: PullFacts
+  rawTitle: string
+  rawBody: string
+  /** The author's association and the fork flag, for the approval path; `unreadable` when the base repository could not be read. */
+  approval: ApprovalFactsResult
+}
 
 /** `getPull`, keeping the raw title and description; a title or description of the wrong type is a malformed answer. */
 export async function getPullWithText(
@@ -302,7 +310,12 @@ export async function getPullWithText(
     if (typeof root.title !== 'string' || (root.body !== null && typeof root.body !== 'string')) {
       throw new GithubError('bad_response', 'GitHub sent a pull request with no readable text')
     }
-    return { pull, rawTitle: root.title, rawBody: root.body ?? '' }
+    return {
+      pull,
+      rawTitle: root.title,
+      rawBody: root.body ?? '',
+      approval: readApprovalFacts(res.body),
+    }
   } catch (error) {
     if (error instanceof GithubError && (error.status === 404 || error.status === 410)) return null
     throw error

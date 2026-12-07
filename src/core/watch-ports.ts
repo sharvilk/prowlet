@@ -92,6 +92,8 @@ export type StoredApprovalHold = {
   repositoryId: string
   heldAt: number
   nextCheckAt: number
+  /** The review the job's outcome names: the Comment, or the private draft kept after an ambiguous approval. Never the approval itself. */
+  reviewId: number | null
 }
 
 export type StoredOutcome = Omit<NewOutcome, 'holdsApproval' | 'unconfirmedApproval'> & {
@@ -224,8 +226,8 @@ export type WatchStore = NotificationStore & {
   listRereviews(): { repo: string; number: number; count: number }[]
   /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
   listOutcomes(repo: string, number: number): StoredOutcome[]
-  /** Pull requests with a not-forgotten approved or needs_you outcome, newest outcome first; `limit` is a positive integer (else a `StoreError`). */
-  listOutcomePulls(limit: number): { repo: string; number: number }[]
+  /** Pull requests with a not-forgotten approved or needs_you outcome, newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */
+  listOutcomePulls(limit: number, reserve?: number): { repo: string; number: number }[]
   /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
   forgetOutcomes(repo: string, number: number, now: number): number
   /**
@@ -247,7 +249,8 @@ export type WatchStore = NotificationStore & {
   markApprovalSettled(jobId: number, now: number): void
   /**
    * The review was approved: its job's outcome becomes `approved` with the review id, its hold is settled and
-   * the notification (if any) is written, in one transaction. False when the job's outcome was no longer a live `posted` or `needs_you` one.
+   * the notification (if any) is written, in one transaction. False when the job's outcome was no longer a live `posted` or `needs_you` one,
+   * or when `reviewId` is the review the outcome already names (the kept draft, which the owner may have sent by hand).
    */
   recordApproval(
     jobId: number,

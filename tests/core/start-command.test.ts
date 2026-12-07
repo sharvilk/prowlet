@@ -3207,12 +3207,30 @@ describe('approval through the real run loop', () => {
 
   /** The pull request and the reads behind its state, answering "nothing in the way" (or a conflict). */
   const approvable = (r: Rig, flags: { conflict: boolean } = { conflict: false }): typeof flags => {
+    // as on GitHub: once the owner's review (PRowlet's Comment) is posted, he is no longer a requested reviewer
+    const commented = (): boolean => r.writerDouble.commented().length > 0
     const pull = (): unknown => ({
-      ...(pullJson({ number: 1, head: HEAD1, users: [OWNER] }) as object),
+      ...(pullJson({ number: 1, head: HEAD1, users: commented() ? [] : [OWNER] }) as object),
       mergeable: !flags.conflict,
       mergeable_state: flags.conflict ? 'dirty' : 'clean',
     })
     r.gh.on('/repos/acme/api/pulls/1$', () => json(200, pull()))
+    r.gh.on('/repos/acme/api/pulls/1/reviews', () =>
+      json(
+        200,
+        commented()
+          ? [
+              {
+                id: 4141,
+                state: 'COMMENTED',
+                user: { login: OWNER },
+                body: `Posted by PRowlet\n\n${markerFor(HEAD1)}`,
+                submitted_at: new Date(T0).toISOString(),
+              },
+            ]
+          : [],
+      ),
+    )
     r.gh.on('/repos/acme/api/rules/branches/main', json(200, []))
     r.gh.on(
       '/repos/acme/api/branches/main/protection',
@@ -3261,6 +3279,26 @@ describe('approval through the real run loop', () => {
     )
   })
 
+  it('an approval whose outcome the store refuses is not hidden: the owner gets a needs-you notice that it was not recorded', async () => {
+    const { r } = setup()
+    const real = store.finish.bind(store)
+    store.finish = (id, state, now, findings, dry, notification, outcome) => {
+      if (outcome !== undefined) throw new Error('the outcome was refused')
+      real(id, state, now, findings, dry, notification, outcome)
+    }
+    await r.run('run', '--once')
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.deepEqual(store.listOutcomes('acme/api', 1), [])
+    assert.match(
+      store
+        .listRecent(10)
+        .filter((n) => n.kind === 'needs_you')
+        .map((n) => n.summary)
+        .join('\n'),
+      /approved this pull request but could not record it/,
+    )
+  })
+
   it('with the switch in code left alone nothing is approved, for the same best input', async () => {
     const { r } = setup({ switch: undefined })
     await r.run('run', '--once')
@@ -3297,6 +3335,7 @@ describe('approval through the real run loop', () => {
 
   it('a review held back by a conflict is approved by the watch loop once the conflict is gone, with no new review', async () => {
     const { r, flags } = setup({ conflict: true })
+    r.writerDouble.commentWith(() => ({ ok: true, reviewId: 4141 }))
     await r.run('run', '--once')
     assert.deepEqual(r.writerDouble.approved(), [])
     assert.deepEqual(kinds(), ['posted'])

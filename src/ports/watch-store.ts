@@ -1162,9 +1162,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       checkNow(now)
       return all(
-        `SELECT job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at
-         FROM approval_holds WHERE settled_at IS NULL AND next_check_at <= ?
-         ORDER BY next_check_at, job_id LIMIT ?`,
+        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at,
+                j.review_id AS review_id
+         FROM approval_holds h JOIN jobs j ON j.id = h.job_id
+         WHERE h.settled_at IS NULL AND h.next_check_at <= ?
+         ORDER BY h.next_check_at, h.job_id LIMIT ?`,
         now,
         limit,
       ).map((r) => ({
@@ -1177,6 +1179,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         repositoryId: r['repository_id'] as string,
         heldAt: r['held_at'] as number,
         nextCheckAt: r['next_check_at'] as number,
+        reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
       }))
     },
 
@@ -1224,10 +1227,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return transaction(() => {
         const changed = run(
           `UPDATE jobs SET outcome = 'approved', review_id = ?, outcome_at = ?
-           WHERE id = ? AND outcome IN ('posted', 'needs_you') AND outcome_forgotten_at IS NULL`,
+           WHERE id = ? AND outcome IN ('posted', 'needs_you') AND outcome_forgotten_at IS NULL
+             AND (review_id IS NULL OR review_id <> ?)`,
           reviewId,
           now,
           jobId,
+          reviewId,
         )
         run(
           'UPDATE approval_holds SET settled_at = ? WHERE job_id = ? AND settled_at IS NULL',
@@ -1280,18 +1285,47 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_OUTCOMES_SQL, repo, number).map(toOutcome)
     },
 
-    listOutcomePulls(limit) {
+    listOutcomePulls(limit, reserve = 0) {
       if (!Number.isSafeInteger(limit) || limit <= 0) {
         throw new StoreError('the limit must be a positive integer')
       }
-      return all(
-        `SELECT repo, number FROM jobs
-         WHERE outcome IN ('approved', 'needs_you') AND outcome_forgotten_at IS NULL
-         GROUP BY repo, number
-         ORDER BY MAX(outcome = 'approved' AND approval_settled_at IS NULL) DESC, MAX(outcome_at) DESC, repo, number
-         LIMIT ?`,
-        limit,
-      ).map((r) => ({ repo: r['repo'] as string, number: r['number'] as number }))
+      if (!Number.isSafeInteger(reserve) || reserve < 0 || reserve > limit) {
+        throw new StoreError('the reserve must be an integer from 0 to the limit')
+      }
+      const rows = (having: string, max: number): { repo: string; number: number }[] =>
+        all(
+          `SELECT repo, number FROM jobs
+           WHERE outcome IN ('approved', 'needs_you') AND outcome_forgotten_at IS NULL
+           GROUP BY repo, number
+           ${having}
+           ORDER BY MAX(outcome = 'approved' AND approval_settled_at IS NULL) DESC, MAX(outcome_at) DESC, repo, number
+           LIMIT ?`,
+          max,
+        ).map((r) => ({ repo: r['repo'] as string, number: r['number'] as number }))
+      const ordered = rows('', limit)
+      if (reserve === 0) return ordered
+      // pulls with an unsettled approval come first, but `reserve` places go to the others, so they are never starved
+      const result = ordered.slice(0, limit - reserve)
+      const key = (p: { repo: string; number: number }): string => `${p.repo}#${p.number}`
+      const seen = new Set(result.map(key))
+      let added = 0
+      for (const p of rows(
+        `HAVING MAX(outcome = 'approved' AND approval_settled_at IS NULL) = 0`,
+        reserve,
+      )) {
+        if (added < reserve && !seen.has(key(p))) {
+          seen.add(key(p))
+          result.push(p)
+          added++
+        }
+      }
+      for (const p of ordered.slice(limit - reserve)) {
+        if (result.length < limit && !seen.has(key(p))) {
+          seen.add(key(p))
+          result.push(p)
+        }
+      }
+      return result
     },
 
     forgetOutcomes(repo, number, now) {

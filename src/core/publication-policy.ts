@@ -19,7 +19,12 @@ import { firstNotOrdinary, firstSensitiveKind } from './publication-files.js'
 import type { Decision, NeedsYouReason, PolicyInput, ReviewVerdict } from './publication-types.js'
 
 /** Author associations GitHub gives to people the repository already trusts. */
-const TRUSTED_ASSOCIATIONS = new Set(['MEMBER', 'OWNER', 'COLLABORATOR'])
+/** The author associations whose pull requests may be approved. */
+export const TRUSTED_ASSOCIATIONS: ReadonlySet<string> = new Set([
+  'MEMBER',
+  'OWNER',
+  'COLLABORATOR',
+])
 
 /** The lens whose run a fully confident review needs. */
 const INTENT_LENS = 'intent'

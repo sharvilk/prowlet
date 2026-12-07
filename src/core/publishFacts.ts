@@ -13,6 +13,7 @@ import { rateLimitWait } from './github-api.js'
 import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
 import type { HeadMoveReview } from './headMoves.js'
+import { APPROVED_HEADLINE } from './approvalGates.js'
 import { asciiLower, readMarker } from './marker.js'
 import type { LivePull } from './publisher.js'
 import type { GithubHttp } from './watch-ports.js'
@@ -210,79 +211,26 @@ export type PendingFound =
   /** The list could not be read. */
   | { kind: 'unreadable' }
 
-/** What one read of a pull request's reviews says about the viewer. */
-export type ViewerReviews = {
-  pending: PendingFound
-  /** The viewer has a submitted review (any state but pending) on the pull request. Not read once their own pending review for the head is found. */
-  submitted: boolean
-  /** The id of a review the viewer already submitted that carries PRowlet's marker for this head; null when none was seen. */
-  postedForHead: number | null
-  /** GitHub's state of that review (`APPROVED`, `COMMENTED`, `DISMISSED`, ...); null when there is none. */
-  postedState: string | null
+/** One review as the reader gives it; a field GitHub left out or sent in the wrong shape is null. */
+export type ReviewEntry = {
+  id: number | null
+  login: string | null
+  state: string
+  body: string | null
+  /** When it was submitted, in milliseconds; null when GitHub gave none or it cannot be read. */
+  submittedAt: number | null
 }
 
 /**
- * Looks at the viewer's pending reviews on the pull request. GitHub's help says a pending review is visible only to
- * its author (not yet confirmed by a live probe), so the list should hold none of anyone else's; `readMarker` still insists the author is the viewer. PRowlet's own
- * review for `head` wins over any other that is listed. The same read also says whether the viewer has
- * submitted a review of their own.
+ * Every review on the pull request, up to five pages of 100, from the one reader all the review questions below
+ * share. Null when a page could not be read. An entry that is not an object is skipped.
  */
-export async function findViewerReviews(
+export async function readReviews(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
-  viewer: string,
-  head: string,
-): Promise<ViewerReviews> {
-  let seen: 'earlier' | 'foreign' | 'none' = 'none'
-  let submitted = false
-  let postedForHead: number | null = null
-  let postedState: string | null = null
-  for (let page = 1; page <= REVIEW_PAGES; page++) {
-    const got = await getBody(
-      http,
-      `${pullPath(repo, number)}/reviews?per_page=${PAGE_SIZE}&page=${page}`,
-    )
-    if (!got.ok || !Array.isArray(got.body)) {
-      return { pending: { kind: 'unreadable' }, submitted, postedForHead, postedState }
-    }
-    const body = got.body as unknown[]
-    for (const entry of body) {
-      if (!isRecord(entry)) continue
-      const id = wholeNumber(entry['id'], 1)
-      const text = entry['body']
-      const login = optionalRecord(entry, 'user')?.['login']
-      if (typeof login !== 'string' || asciiLower(login) !== asciiLower(viewer)) continue
-      const marked = typeof text === 'string' ? readMarker(text, login, viewer) : null
-      if (entry['state'] !== 'PENDING') {
-        submitted = true
-        if (marked === head && id !== null) {
-          postedForHead = id
-          postedState = typeof entry['state'] === 'string' ? entry['state'] : null
-        }
-        continue
-      }
-      if (marked === head && id !== null) {
-        return { pending: { kind: 'own', id }, submitted, postedForHead, postedState }
-      }
-      if (marked !== null && marked !== head) seen = 'earlier'
-      else if (marked === null && seen !== 'earlier') seen = 'foreign'
-    }
-    if (body.length < PAGE_SIZE) break
-  }
-  return { pending: { kind: seen }, submitted, postedForHead, postedState }
-}
-
-/**
- * Every review on the pull request (up to five pages of 100) in the shape the head-move rules read: id, author,
- * state and body. Null when a page could not be read. An entry that is not an object is skipped.
- */
-export async function listReviews(
-  http: GithubHttp,
-  repo: RepoKey,
-  number: number,
-): Promise<HeadMoveReview[] | null> {
-  const reviews: HeadMoveReview[] = []
+): Promise<ReviewEntry[] | null> {
+  const entries: ReviewEntry[] = []
   for (let page = 1; page <= REVIEW_PAGES; page++) {
     const got = await getBody(
       http,
@@ -292,53 +240,138 @@ export async function listReviews(
     const body = got.body as unknown[]
     for (const entry of body) {
       if (!isRecord(entry)) continue
-      const id = wholeNumber(entry['id'], 1)
-      if (id === null) continue
       const login = optionalRecord(entry, 'user')?.['login']
-      const text = entry['body']
-      reviews.push({
-        id,
-        authorLogin: typeof login === 'string' ? login : null,
+      const at =
+        typeof entry['submitted_at'] === 'string' ? Date.parse(entry['submitted_at']) : Number.NaN
+      entries.push({
+        id: wholeNumber(entry['id'], 1),
+        login: typeof login === 'string' ? login : null,
         state: typeof entry['state'] === 'string' ? entry['state'] : '',
-        body: typeof text === 'string' ? text : null,
+        body: typeof entry['body'] === 'string' ? entry['body'] : null,
+        submittedAt: Number.isNaN(at) ? null : at,
       })
     }
     if (body.length < PAGE_SIZE) break
   }
-  return reviews
+  return entries
+}
+
+const isViewer = (entry: ReviewEntry, viewer: string): entry is ReviewEntry & { login: string } =>
+  entry.login !== null && asciiLower(entry.login) === asciiLower(viewer)
+
+/** What one read of a pull request's reviews says about the viewer. */
+export type ViewerReviews = {
+  pending: PendingFound
+  /** The viewer has a submitted review (any state but pending) on the pull request. */
+  submitted: boolean
+  /** The id of a review the viewer already submitted that carries PRowlet's marker for this head; null when none was seen. */
+  postedForHead: number | null
+  /** GitHub's state of that review (`APPROVED`, `COMMENTED`, `DISMISSED`, ...); null when there is none. */
+  postedState: string | null
+  /**
+   * The id of an `APPROVED` review of the viewer that carries this head's marker and the approval headline in its
+   * body, other than `exclude` (the draft PRowlet itself kept, which the owner could have sent as an approval by
+   * hand); null when none. The only review PRowlet may claim as its approval.
+   */
+  approvedForHead: number | null
 }
 
 /**
- * Whether the viewer has submitted a review of their own (one without a PRowlet marker: by hand, Request changes, Approve or
- * Comment) since `sinceMs`, from one read of the reviews. `unreadable` when a page could not be read.
+ * Looks at the viewer's reviews on the pull request. GitHub's help says a pending review is visible only to
+ * its author (not yet confirmed by a live probe), so the list should hold none of anyone else's; `readMarker` still insists the author is the viewer. PRowlet's own
+ * review for `head` wins over any other that is listed. The same read also says whether the viewer has
+ * submitted a review of their own, and which one is PRowlet's approval.
  */
-export async function viewerReviewedSince(
+export async function findViewerReviews(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
   viewer: string,
-  sinceMs: number,
-): Promise<'none' | 'newer' | 'unreadable'> {
-  for (let page = 1; page <= REVIEW_PAGES; page++) {
-    const got = await getBody(
-      http,
-      `${pullPath(repo, number)}/reviews?per_page=${PAGE_SIZE}&page=${page}`,
-    )
-    if (!got.ok || !Array.isArray(got.body)) return 'unreadable'
-    const body = got.body as unknown[]
-    for (const entry of body) {
-      if (!isRecord(entry) || entry['state'] === 'PENDING') continue
-      const login = optionalRecord(entry, 'user')?.['login']
-      if (typeof login !== 'string' || asciiLower(login) !== asciiLower(viewer)) continue
-      const text = entry['body']
-      if (typeof text === 'string' && readMarker(text, login, viewer) !== null) continue
-      const at = typeof entry['submitted_at'] === 'string' ? Date.parse(entry['submitted_at']) : NaN
-      // a review whose time cannot be read counts as newer: the approval does not go over it
-      if (Number.isNaN(at) || at > sinceMs) return 'newer'
+  head: string,
+  exclude: number | null = null,
+): Promise<ViewerReviews> {
+  const entries = await readReviews(http, repo, number)
+  const none = { submitted: false, postedForHead: null, postedState: null, approvedForHead: null }
+  if (entries === null) return { pending: { kind: 'unreadable' }, ...none }
+  let seen: 'earlier' | 'foreign' | 'none' = 'none'
+  let own: number | null = null
+  let submitted = false
+  let postedForHead: number | null = null
+  let postedState: string | null = null
+  let approvedForHead: number | null = null
+  for (const entry of entries) {
+    if (!isViewer(entry, viewer)) continue
+    const marked = entry.body === null ? null : readMarker(entry.body, entry.login, viewer)
+    if (entry.state !== 'PENDING') {
+      submitted = true
+      if (marked === head && entry.id !== null) {
+        postedForHead = entry.id
+        postedState = entry.state
+        if (
+          entry.state === 'APPROVED' &&
+          entry.id !== exclude &&
+          (entry.body ?? '').includes(APPROVED_HEADLINE)
+        ) {
+          approvedForHead = entry.id
+        }
+      }
+      continue
     }
-    if (body.length < PAGE_SIZE) break
+    if (marked === head && entry.id !== null) own ??= entry.id
+    else if (marked !== null && marked !== head) seen = 'earlier'
+    else if (marked === null && seen !== 'earlier') seen = 'foreign'
   }
-  return 'none'
+  const pending: PendingFound = own !== null ? { kind: 'own', id: own } : { kind: seen }
+  return { pending, submitted, postedForHead, postedState, approvedForHead }
+}
+
+/** Every review in the shape the head-move rules read: id, author, state and body. Null when a page could not be read. */
+export async function listReviews(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+): Promise<HeadMoveReview[] | null> {
+  const entries = await readReviews(http, repo, number)
+  if (entries === null) return null
+  return entries.flatMap((e) =>
+    e.id === null ? [] : [{ id: e.id, authorLogin: e.login, state: e.state, body: e.body }],
+  )
+}
+
+/**
+ * What the viewer's submitted reviews say about whether PRowlet may go on: whether one of their own (no PRowlet
+ * marker: by hand, Request changes, Approve or Comment) came after `sinceMs`, and whether their latest submitted
+ * review is PRowlet's own marked Comment for `head`, which is what a posted Comment leaves of the owner's request
+ * (GitHub takes a reviewer off the requested list once they have reviewed). `unreadable` when a page could not be read.
+ */
+export type ViewerHistory =
+  { kind: 'unreadable' } | { kind: 'read'; byHandSince: boolean; latestIsProwletComment: boolean }
+
+export async function viewerHistory(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  viewer: string,
+  head: string,
+  sinceMs: number,
+): Promise<ViewerHistory> {
+  const entries = await readReviews(http, repo, number)
+  if (entries === null) return { kind: 'unreadable' }
+  let byHandSince = false
+  let latest: { at: number; prowletComment: boolean } | null = null
+  for (const entry of entries) {
+    if (!isViewer(entry, viewer) || entry.state === 'PENDING') continue
+    const marked = entry.body === null ? null : readMarker(entry.body, entry.login, viewer)
+    // a review whose time cannot be read counts as newer: the approval does not go over it
+    if (marked === null && (entry.submittedAt === null || entry.submittedAt > sinceMs)) {
+      byHandSince = true
+    }
+    const at = entry.submittedAt ?? Number.POSITIVE_INFINITY
+    if (latest === null || at >= latest.at) {
+      latest = { at, prowletComment: marked === head && entry.state === 'COMMENTED' }
+    }
+  }
+  return { kind: 'read', byHandSince, latestIsProwletComment: latest?.prowletComment ?? false }
 }
 
 /** `findViewerReviews` for a caller that only needs the viewer's pending review. */

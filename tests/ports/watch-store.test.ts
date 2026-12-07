@@ -1776,6 +1776,38 @@ describe('the outcome columns', () => {
     store.close()
   })
 
+  it('keeps places for needs-you pull requests when approvals alone would fill the list', async () => {
+    const store = await openWatchStore(':memory:')
+    let at = 100
+    const add = (number: number, kind: OutcomeKind): void => {
+      const id = claim(store, number, at, String(number % 10).repeat(40))
+      store.finish(
+        id,
+        'done',
+        at,
+        0,
+        false,
+        undefined,
+        outcome({ kind, reviewId: kind === 'needs_you' ? null : at }),
+      )
+      at++
+    }
+    for (let n = 1; n <= 6; n++) add(n, 'approved')
+    add(7, 'needs_you')
+    add(8, 'needs_you')
+    const numbers = (limit: number, reserve?: number): number[] =>
+      store.listOutcomePulls(limit, reserve).map((p) => p.number)
+    assert.deepEqual(numbers(4), [6, 5, 4, 3], 'without a reserve approvals starve the rest')
+    assert.deepEqual(numbers(4, 2), [6, 5, 8, 7], 'two places go to the others')
+    assert.deepEqual(
+      numbers(4, 3),
+      [6, 8, 7, 5],
+      'unused places are not wasted: never more than the limit',
+    )
+    assert.deepEqual(numbers(20, 2), [6, 5, 4, 3, 2, 1, 8, 7], 'a short list is whole')
+    store.close()
+  })
+
   it('lists each pull request once for approved and needs_you outcomes, a standing approval first and then newest first, up to the limit', async () => {
     const store = await openWatchStore(':memory:')
     const finishWith = (
@@ -1822,6 +1854,8 @@ describe('the outcome columns', () => {
     ])
     store.forgetOutcomes('acme/api', 4, 400)
     assert.deepEqual(store.listOutcomePulls(1), [{ repo: 'acme/web', number: 3 }])
+    assert.throws(() => store.listOutcomePulls(2, 3), /reserve/)
+    assert.throws(() => store.listOutcomePulls(2, -1), /reserve/)
     for (const limit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       assert.throws(
         () => store.listOutcomePulls(limit),
@@ -2532,6 +2566,7 @@ describe('the approval record and the holds', () => {
         repositoryId: '5001',
         heldAt: 200,
         nextCheckAt: 200,
+        reviewId: 4242,
       },
     ])
     store.close()
@@ -2617,6 +2652,17 @@ describe('the approval record and the holds', () => {
       'only a live posted outcome is promoted',
     )
     assert.equal(store.listOutcomes('acme/api', 1)[0]?.reviewId, 9001)
+    store.close()
+  })
+
+  it('never claims the review the outcome already names (the kept draft) as the approval, but still settles the hold', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = finished(store, 1, true)
+    assert.equal(store.recordApproval(id, 4242, 300), false)
+    assert.equal(store.listOutcomes('acme/api', 1)[0]?.kind, 'posted')
+    assert.deepEqual(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER), [])
+    const other = finished(store, 2, true)
+    assert.equal(store.recordApproval(other, 4243, 300), true, 'another review id is promoted')
     store.close()
   })
 

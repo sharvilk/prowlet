@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
+import { APPROVED_HEADLINE, NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
 import { markerFor } from '../../src/core/marker.js'
 import { NOT_POSTED_SUMMARIES } from '../../src/core/publisher.js'
 import type { PublishStepResult } from '../../src/core/publishStep.js'
@@ -529,8 +529,11 @@ describe('the approval record, written before the approval', () => {
     assert.match(lost.notification?.summary ?? '', /may have been posted/)
     // second try: the record exists
     const second = build({ ...APPROVE, logged: 'already' })
-    await second.step()
+    const again = await second.step()
     assert.deepEqual(second.w.approved(), [])
+    // nothing is found, so the outcome is unconfirmed and the head-move pass can reconcile it and take it back
+    assert.equal(again.outcome?.kind, 'needs_you')
+    assert.equal(again.outcome?.unconfirmedApproval, true)
   })
 
   it('a post that may have succeeded but is found afterwards is recorded as the approval', async () => {
@@ -541,7 +544,7 @@ describe('the approval record, written before the approval', () => {
           id: 92,
           state: 'APPROVED',
           user: { login: OWNER },
-          body: `Approved\n\n${markerFor(HEAD)}`,
+          body: `${APPROVED_HEADLINE}\n\n${markerFor(HEAD)}`,
         },
       ],
     })
@@ -563,7 +566,12 @@ describe('the approval record, written before the approval', () => {
 describe('what a Comment found already posted for the head is', () => {
   it('an approval found for the head is recorded as an approval only with an approval record for that head', async () => {
     const found = [
-      { id: 55, state: 'APPROVED', user: { login: OWNER }, body: `ok\n\n${markerFor(HEAD)}` },
+      {
+        id: 55,
+        state: 'APPROVED',
+        user: { login: OWNER },
+        body: `${APPROVED_HEADLINE}\n\n${markerFor(HEAD)}`,
+      },
     ]
     const own = build({ ...APPROVE, reviews: found, approvalLogged: true })
     const step = await own.step()
@@ -575,6 +583,21 @@ describe('what a Comment found already posted for the head is', () => {
     const hand = await byHand.step()
     assert.equal(hand.outcome?.kind, 'posted')
     assert.deepEqual(byHand.w.approved(), [])
+  })
+
+  it('a kept draft the owner sent as an approval is never claimed, even with an approval record: it has no approval headline', async () => {
+    const sent = [
+      {
+        id: 57,
+        state: 'APPROVED',
+        user: { login: OWNER },
+        body: `No blocking findings. Not approved because: the approval could not be posted.\n\n${markerFor(HEAD)}`,
+      },
+    ]
+    const t = build({ ...APPROVE, reviews: sent, approvalLogged: true })
+    const step = await t.step()
+    assert.equal(step.outcome?.kind, 'posted')
+    assert.deepEqual(t.w.approved(), [])
   })
 
   it('a Comment found for the head is recorded as posted, even when an approval was decided', async () => {

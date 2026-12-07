@@ -27,9 +27,11 @@ import { resolveConfigFile } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
 import { engineReason, failureSentence, shortSha, watchFailureSentence } from './history.js'
+import { APPROVAL_UNRECORDED_SENTENCE } from './approvalHolds.js'
 import {
   conditionNotification,
   failedNotification,
+  needsYouNotification,
   outsideReadNotification,
   reviewMdHitNotification,
   tooBigNotification,
@@ -321,6 +323,7 @@ function finishReviewed(
   dry: boolean,
   step: PublishStepResult,
   now: number,
+  notified: NotifiedJob,
 ): void {
   const { store } = state
   const events = stepEvents(step, target)
@@ -361,6 +364,15 @@ function finishReviewed(
         ...target,
         detail: `the outcome of this review was not recorded${where}`,
       })
+      // An approval PRowlet cannot track is not taken back by a later push: the owner is told, as for a held approval.
+      if (step.outcome.kind === 'approved') {
+        settle(() =>
+          store.raiseNotification({
+            ...needsYouNotification(notified, APPROVAL_UNRECORDED_SENTENCE, now, dry),
+            episode: `approval:${jobId}`,
+          }),
+        )
+      }
     }
   }
   if (
@@ -498,7 +510,7 @@ export async function claimAndReview(
       sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
     })
     const doneAt = clock.now()
-    finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt)
+    finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt, notified)
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
     const dryNote = dry ? ` (${DRY_NOTE})` : ''
     const note = step.note === '' ? '' : `; ${step.note}`

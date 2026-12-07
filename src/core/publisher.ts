@@ -11,7 +11,7 @@
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
-import { NOT_APPROVED_WHY, notApprovedSentence } from './approvalGates.js'
+import { APPROVED_HEADLINE, NOT_APPROVED_WHY, notApprovedSentence } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import type { Finding } from './findings.js'
 import { CATEGORIES, SEVERITIES, isAboveNit, scrubText } from './findings.js'
@@ -394,9 +394,6 @@ export function countLine(findings: PublishFindings): string {
   return parts.length === 0 ? last : `${parts.join(', ')} and ${last}`
 }
 
-/** The summary's first line of an approval. */
-export const APPROVED_HEADLINE = 'Approved by PRowlet: no blocking findings.'
-
 /** The footer's first line: who the review was for and the commit it read. */
 export function footerFirstLine(ownerLogin: string, head: string, posted: boolean): string {
   return posted
@@ -744,7 +741,7 @@ function readInput(given: PublishInput): ReadInput | null {
         kind === 'approve' || (kind === 'comment' && reason === 'no_blocking')
           ? 'short'
           : 'findings',
-      notApproved: (notApproved as NotApprovedWhy | undefined) ?? 'switch_off',
+      notApproved: (notApproved as NotApprovedWhy | undefined) ?? 'unspecified',
     }
   } catch {
     return null

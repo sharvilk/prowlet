@@ -19,6 +19,9 @@ import { stateBlocks } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import type { PostSettings } from './watch-scope.js'
 
+/** The first line of an approval's body; an `APPROVED` review without it is not claimed as PRowlet's approval. */
+export const APPROVED_HEADLINE = 'Approved by PRowlet: no blocking findings.'
+
 /** The label that keeps a pull request from being approved. */
 export const NO_APPROVE_LABEL = 'no-ai-approve'
 
@@ -42,6 +45,7 @@ export const NOT_APPROVED_WHY = [
   'dropped',
   'not_logged',
   'approval_failed',
+  'unspecified',
 ] as const
 
 export type NotApprovedWhy = (typeof NOT_APPROVED_WHY)[number]
@@ -68,6 +72,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   dropped: 'the verifier dropped a finding it could not confirm, which PRowlet leaves to you',
   not_logged: 'PRowlet could not record the approval before posting it',
   approval_failed: 'the approval could not be posted',
+  unspecified: 'PRowlet leaves approving this pull request to you',
 }
 
 export type ApprovalGateFacts = {

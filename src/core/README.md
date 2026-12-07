@@ -1111,6 +1111,12 @@ which takes the switch as an argument so the row is not dead code; `decidePublic
 (`tests/lint/policy-switch-override.test.ts`) pins which files may name `APPROVAL_ENABLED` (only `approvalSwitch.ts`), read `codeSwitch(`, name `decideWithSwitch` and name the override. The constant changes only in a later change the owner approves, after
 the approval has been written and withdrawn on a throwaway repository (`scripts/approval-probe.mjs`).
 
+Flipping the switch is one known edit, because these assert it is off and are the only places that must change with it: `tests/core/approvalSwitch.test.ts`
+(pins the constant and `codeSwitch()` to false), `tests/core/publication-policy.test.ts` (the property test that no input approves while it is off),
+`tests/core/start-command.test.ts` (the run loop with the switch left alone approves nothing), `tests/probes/wouldApprove.test.ts` and the script it covers,
+`scripts/probes/replay/would-approve.mjs` (which stops with "APPROVAL_ENABLED is on, so this measure no longer applies"). Each pins the off state on purpose and must be
+changed in the same pull request as the constant, or it fails.
+
 Three keys, all of which must be on: the constant in code, the repository's `approve = true` in `config.toml` (with its
 pinned repository id and `publish = "post"`), and the owner's switch (`prowlet approvals on`, see "The configuration file
 and the stateful commands"). A fourth, the stale-approval rule, is a gate of its own below.
@@ -1389,7 +1395,7 @@ integer `number` in the job; `reviewedHead` a full lower-case commit id; `ownerL
 real array of findings made by `asCleanedFinding`, in the right group; `readPull` a function (called without the copy
 as `this`) and `writer` an object with `createPendingReview`. For a `comment` or `approve` decision the Comment pieces are
 required too (`createCommentReview`, `beforeSubmit`, `lookUpPosted`); an `approve` decision also needs `createApprovalReview`,
-`beforeApprove` and `logApproval`, and without all of them it answers `approval_not_enabled` and writes nothing. The writer's
+`beforeApprove` and `logApproval`; without all of them the input is refused as malformed and nothing is written. The writer's
 `createCommentReview` is read only for a Comment or an approval, and `createApprovalReview` only for an approval: a test counts the properties read.
 The reader's answer gets the same treatment before any of it is used: `null` is `pull_request_gone`, and anything that
 is not an object, or whose `repo`, `number`, `state` (`open` or `closed`), `merged`, `draft`, `headSha`, `labels` or
@@ -1466,11 +1472,12 @@ then nits) and lists the rest by title under a fixed line, `N findings are shown
 review is too long.`; nothing is cut without saying so. When even every title and the footer do not fit, the
 outcome is `review_too_long` and nothing is written.
 
-What it never writes: no approval, no request for changes, no `dismissReview`, no `deletePendingReview`. An
-`approve` decision returns `approval_not_enabled` and calls nothing. The fake writer in the tests records every call,
-and a property test over random decisions, findings and checks asserts that the only submission that ever reaches it is
-`COMMENT`; `tests/lint/writer-calls.test.ts` keeps every file outside the writer and its type file from naming the
-review calls.
+What it never writes: no request for changes, no `dismissReview`, no `deletePendingReview`. It writes an approval only for
+an `approve` decision, which the policy returns only when every gate holds (and never while the switch in code is off): one
+`createApprovalReview`, after the approval record. The fake writer in the tests records every call, and a property test
+over random decisions, findings and checks asserts that with the switch off the only submission that ever reaches it is
+`COMMENT`; `tests/lint/writer-calls.test.ts` keeps every file outside the writer, its type file and the few named in its
+table from naming the review calls.
 
 Text safety: findings are accepted only as `CleanedFinding`, made by `asCleanedFinding`, which re-runs the
 validator's cleaning over the title, body, evidence and suggestion and rejects anything that would change
@@ -1489,6 +1496,8 @@ accent at the cut can lose its second half). Any `<!--` left in the assembled te
 made inert before the marker is appended, so a body holds exactly one. The pull request's own title and body
 are never read or echoed.
 
+When an `approved` outcome cannot be saved after the approval was written (`finishReviewed` in `command-turn.ts`), the owner gets a needs-you notice (`PRowlet approved this pull request but could not record it, so a later push will not take the approval back: check the pull request.`), as for a held approval. A short Comment decided with no reason says `PRowlet leaves approving this pull request to you` (`unspecified`), never that the switch is off.
+
 Outcomes (each has one fixed sentence in `SENTENCES`; none holds model or pull-request text):
 
 | Outcome | When | Writes |
@@ -1496,7 +1505,7 @@ Outcomes (each has one fixed sentence in `SENTENCES`; none holds model or pull-r
 | `drafted` | the review was created (carries the review id, inline count, in-body count) | one pending review |
 | `silent` | the decision is silent | nothing |
 | `needs_you_no_write` | needs-you where a draft is not allowed | nothing |
-| `approval_not_enabled` | the decision is approve | nothing |
+| `approval_unconfirmed` | the approval record of this head already exists (an earlier attempt), so a second approval is never made | nothing; the outcome is an unconfirmed approval the head-move pass looks for and can take back |
 | `own_pull_request` | the pull request's author is the viewer | nothing |
 | `re_review_needed` | the live head, the reviewed head and the job head are not all equal | nothing |
 | `closed` | closed or merged | nothing |
@@ -1698,7 +1707,7 @@ Comment was turned into (the last look said no) and whose answer was lost keeps 
 Known limits:
 
 - A crash after the GitHub write costs one extra paid review: the panel's result is not stored, so the review runs again before the draft is found and recorded.
-- Approval cannot happen in production yet. `APPROVAL_ENABLED` is false and nothing flips it, so every path above is built and tested with the switch overridden and none runs for real; the owner flips it after the live test (`scripts/approval-probe.mjs`). Nothing in `src/` outside the review writer's own file and the file that declares its type names `submitReview` or `deletePendingReview`; `createApprovalReview` is named only by the publisher and the port that hands it out, `dismissReview` only by `withdraw.ts` and that port, and the only submit the writer offers is pinned to `COMMENT` (`tests/lint/writer-calls.test.ts`). `APPROVE` is written in the writer alone and `REQUEST_CHANGES` nowhere (`tests/lint/review-event-words.test.ts`).
+- Approval cannot happen in production yet. `APPROVAL_ENABLED` is false and nothing flips it, so every path above is built and tested with the switch overridden and none runs for real; the owner flips it after the live test (`scripts/approval-probe.mjs`). Nothing in `src/` outside the review writer's own file and the file that declares its type names `submitReview` or `deletePendingReview`; `createApprovalReview` is named only by the publisher, `approvalHolds.ts` (through `postHeldApproval`) and the port that hands it out, `dismissReview` only by `withdraw.ts` and that port, and the only submit the writer offers is pinned to `COMMENT` (`tests/lint/writer-calls.test.ts`). `APPROVE` is written in the writer alone and `REQUEST_CHANGES` nowhere (`tests/lint/review-event-words.test.ts`).
 - One approval attempt per head: the record is never removed, so after a failure that surely made no review (a refusal, a rate limit) the head is not retried; the owner is told and approves it himself if he wants.
 - The last look is a check, not a lock: the pull request can still move between it and GitHub receiving the Comment. The request names the reviewed commit (`commit_id`), so a Comment that lands just after a push is still a review of the head that was read, and GitHub shows it as made on an older commit.
 - A posted review records a `posted` outcome (job column `outcome`, store version 12). Like a draft's, it makes a later push wait for a re-request, and as the newest record of the pull request it stops an older needs-you record from queueing a re-review and posting again on every later push. Posting removes the owner from the requested reviewers, so a new review of the pull request needs a new request.
@@ -1883,7 +1892,9 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
    none ──────► nothing                          head unchanged, draft outcome, an older record; an approval found already dismissed is recorded as settled
         │
         ▼  then each due hold of this pull request (approvalHolds.ts): reDecideHold, over the pass's own read of the pull request
-   held:        closed, merged, head moved, owner not asked ─► settled (ends)
+   held:        closed, merged, head moved, author not a member/owner/collaborator or head in a fork ─► settled (ends)
+                owner not in the requested list ─► his reviews read: latest is PRowlet's Comment for this head ─► goes on;
+                  a review of his own newer than the hold ─► settled + notice; otherwise ─► settled (ends)
                 local gates ─► the state, read once (a rate limit stops the pass) ─► approvalBlock over the pull request, settings and state
                   base moved ─► settled     a gate does not hold ─► deferred (see Backoff)
                 the pre-trust scan over the live title and description: a hit ─► settled and a needs-you notice
@@ -1902,10 +1913,13 @@ is dismissed (`stopped_approval_proven`; both label and skip-list tests are the 
 (`jobs.approval_settled_at`, set when a dismissal succeeded or the review was found already dismissed, and kept across restarts; the pass supplies a `DISMISSED` fact for it). A failed read leaves the pull request for the next pass.
 
 **A held approval, and what it needs.** A hold exists for a posted Comment whose approval was held back by the pull request's state alone (see "Publishing a review"). It is never dropped while the pull request is open, at the same head and
-the owner is still asked; it waits for the state to change. *Backoff:* a hold is looked at every pass for its first hour and every 30 minutes after that (`next_check_at`); a hold stopped by a local gate costs no GitHub read at all.
-*Cap:* at most 10 holds per pass, in due order, so every hold gets its turn; the pass as a whole looks at up to 50 pull requests with an outcome and up to 10 with a due hold (so up to 60 pull request reads). A hold on a pull request that closed while a local
+the owner is still asked; it waits for the state to change. Posting PRowlet's Comment removes the owner from the requested reviewers (GitHub does that when a reviewer submits), so "still asked" means the owner
+is in the list directly or through a team PRowlet can list, or his latest submitted review is PRowlet's own marked Comment for the held head (the one reviews read also finds a review of his own newer than the hold, which settles it).
+A team request counts as his only when his teams can be listed. The live pull request is read for the author's association and the fork flag each time, as the publish step reads them. *Backoff:* a hold is looked at every pass for its first hour and every 30 minutes after that (`next_check_at`); a hold stopped by a local gate costs no GitHub read at all.
+*Cap:* at most 10 holds per pass, in due order, so every hold gets its turn; of the 50 outcome pull requests, pull requests with an unsettled approval come first but 20 places are kept for the others (`NON_APPROVAL_RESERVE`), so approvals never starve a needs-you pull request of its re-review; the pass as a whole looks at up to 50 pull requests with an outcome and up to 10 with a due hold (so up to 60 pull request reads). A hold on a pull request that closed while a local
 gate stopped it stays open until that gate lifts (it costs nothing but a local look every 30 minutes). Only when every gate holds, the text is clean and the owner has not reviewed it himself does the pass write the approval record (`logApproval`) and post.
-No model pass runs and no job is queued; the review that was posted for this head stands, and the approval is added. A head that already has a record is never approved again: `already` means an earlier attempt, so the pass only looks for the approval on GitHub.
+No model pass runs and no job is queued; the review that was posted for this head stands, and the approval is added. A head that already has a record is never approved again: `already` means an earlier attempt, so the pass only looks for the approval on GitHub. The writer is built before the record is written, so a failure there leaves no record.
+PRowlet claims only an `APPROVED` review of the owner that has this head's marker, the approval headline in its body and an id other than the review the job's outcome names (the private draft kept after an ambiguous write, which the owner may send by hand as an Approve); a store refuses to promote an outcome to the review it already names.
 *A write that was not confirmed* (network, server, a reply that is not a review): the pass waits once and looks again, as the publish step does; still unknown, the hold becomes `unconfirmed` and the owner is told (`PRowlet may already have approved this pull request but could not confirm it, so check the pull request.`).
 Later passes reconcile it: an `APPROVED` review with the head's marker is claimed as PRowlet's own only when `approval_log` holds a row for that head (the owner could send PRowlet's draft as an approval by hand), recorded as an `approved` outcome, and then withdrawn by the ordinary rules when the head moves or the pull request closes.
 A post that fails for good ends the hold with a notice (`PRowlet could not post its approval of this pull request, so it needs your own review.`). An approval that is posted but whose outcome cannot be recorded is not counted as approved and the owner is told.

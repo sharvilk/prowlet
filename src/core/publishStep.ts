@@ -763,11 +763,11 @@ async function liveEffect(
     if (earlier.postedForHead !== null) {
       trace.reviewId = earlier.postedForHead
       // An approval a crash lost the record of is recorded as one, so the head-move pass can take it back.
-      if (earlier.postedState === 'APPROVED' && input.approval.approvalLogged()) {
+      if (earlier.approvedForHead !== null && input.approval.approvalLogged()) {
         return approved(
           input,
           p,
-          earlier.postedForHead,
+          earlier.approvedForHead,
           'found its approval already posted and recorded it',
         )
       }
@@ -783,7 +783,7 @@ async function liveEffect(
     const lookUpPosted = async (approvedOnly: boolean): Promise<number | null> => {
       const find = async (): Promise<number | null> => {
         const seen = await owned()
-        return approvedOnly && seen.postedState !== 'APPROVED' ? null : seen.postedForHead
+        return approvedOnly ? seen.approvedForHead : seen.postedForHead
       }
       const first = await find()
       if (first !== null) return first
@@ -846,7 +846,9 @@ async function liveEffect(
       }
     }
     case 'approval_unconfirmed':
-      return notice(input, p, APPROVAL_UNCONFIRMED_SUMMARY, result.sentence)
+      return notice(input, p, APPROVAL_UNCONFIRMED_SUMMARY, result.sentence, [], true, {
+        unconfirmedApproval: true,
+      })
     case 'kept_as_draft':
       trace.reviewId = result.reviewId
       return keptAsDraft(input, p, result.reviewId, result.why)

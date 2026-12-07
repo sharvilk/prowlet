@@ -58,6 +58,8 @@ import type { HistoryEvent, PullFacts, QueuedJob } from './watch-types.js'
 
 /** The most pull requests one pass looks at. */
 export const MAX_PULLS_PER_PASS = 50
+/** Of those, the places kept for pull requests with no unsettled approval, so approvals never starve the rest. */
+export const NON_APPROVAL_RESERVE = 20
 
 /** How often `start` runs the pass. */
 export const HEAD_MOVE_EVERY_MS = 5 * 60_000
@@ -535,13 +537,13 @@ async function withApprovalFacts(
   const approved = outcomes.filter((o) => o.kind === 'approved' && o.reviewId !== null)
   if (approval === undefined || approved.length === 0) return facts
   const open = facts.state === 'open'
-  const moved = approved.some((o) => asciiLower(o.postedHead) !== asciiLower(pull.headSha))
   let stop = false
   if (open) {
     const settings = await approval.readSettings(pull.repo)
     stop = settings !== null && toldToStop(pull, settings)
   }
   const pending = approved.filter((o) => !o.approvalSettled)
+  const moved = pending.some((o) => asciiLower(o.postedHead) !== asciiLower(pull.headSha))
   const synthetic: HeadMoveReview[] = approved
     .filter((o) => o.approvalSettled && o.reviewId !== null)
     .map((o) => ({ id: o.reviewId as number, authorLogin: login, state: 'DISMISSED', body: null }))
@@ -582,7 +584,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   let holds: StoredApprovalHold[] = []
   try {
     login = store.getState().login
-    pulls = store.listOutcomePulls(MAX_PULLS_PER_PASS)
+    pulls = store.listOutcomePulls(MAX_PULLS_PER_PASS, NON_APPROVAL_RESERVE)
     if (deps.approval !== undefined) {
       holds = store.listApprovalHolds(HOLDS_PER_PASS, clock.now())
       // a pull request with a hold but no approved or needs-you outcome is looked at too
