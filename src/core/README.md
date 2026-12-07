@@ -2164,8 +2164,9 @@ a webhook that is not `https://`, has a login, or is a GitHub address, a `[clone
   budget it is charged nothing), recorded as a pass, and a forbidden call it made and was refused
   still counts toward `forbidden_tool_attempt`.
 - These still end the review, as for any pass, and what happens to the job differs by kind:
-  - an abort or cancel, a usage limit and a throttle (unless it is the fourth in a row) put the job back in the queue
-    without counting an attempt;
+  - an abort or cancel, a usage limit with a reset time PRowlet can read, and a throttle (the first three in a
+    row) put the job back in the queue without counting an attempt; a usage limit with no readable reset, and a fourth
+    or later throttle in a row, count an attempt;
   - `admin-pause` (an administrator's switch-off) counts an attempt and goes to the circuit breaker, like
     `forbidden-tool`; a lone job can end failed after its three attempts;
   - `forbidden-tool` (a call outside the sandbox's tools that was not refused, also when the pass then failed another

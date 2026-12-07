@@ -77,8 +77,8 @@ unopened, the cross-examination and the verifier). The correctness and intent le
 and the scrutiny lens its risky ones; if some files or changed lines are still unopened after the lenses, one extra
 short top-up pass opens just those (never more than one per review). A review whose files are still unopened after the
 top-up, or whose top-up failed in an ordinary way (a time-out, an unusable answer), goes to you as needs-you; a top-up
-that hit a hard failure fails the attempt. A stop you asked for, a usage limit and a throttle (unless it is the fourth in
-a row) put the job back in the queue without counting an attempt; an administrator's switch-off and a tool the sandbox
+that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
+throttle (the first three in a row) put the job back in the queue without counting an attempt; an administrator's switch-off and a tool the sandbox
 does not allow count an attempt and go through the circuit breaker; a read outside the checkout and a prompt too large
 for the model end the job and tell you, and are not retried. A pull request that gets new commits can be
 reviewed again, so a busy repository costs more. There is no spending cap by default. In `config.toml`, under
