@@ -54,7 +54,7 @@ Layers (derived from the code)
  │  workspace.ts nodeWorkspace: temp folder, git checkout, list, apply, remove            │
  │  program.ts   nodeProgramFinder: claude's absolute path, never inside the workspace  │
  │  github-http.ts  GitHub, read-only (GET only)                          │
- │  githubWriter.ts GitHub, the four review writes, nothing else          │
+ │  githubWriter.ts GitHub, the three review routes, nothing else         │
  │  gh-token.ts     the owner's token from `gh auth token`                │
  │  watch-store.ts  state.db (node:sqlite); sqlite.ts, watch-runner.ts    │
  │                 (see ports/README.md)                                  │
@@ -283,8 +283,8 @@ claim drops it again with the gate's reason. The name is matched without regard 
 ### approvals `off | on | status`
 
 `approvals off` and `approvals on` set the owner's approval switch in the state database (`approvalsOff`, false until turned off). Off makes every would-be approval a Comment at once, including one that is about to be posted (the last look reads the switch
-again); it leaves an approval already given alone. They say what they did (`approvals are off: every would-be approval is a Comment from now on`, `approvals are on: the other gates decide whether PRowlet approves`, `approvals are already on`) and write one history row (kind `approvals`).
-`approvals status` prints the switch, the switch in code (`off: this PRowlet does not approve whatever is set here`, while it is false), and one line for each repository whose entry has `approve = true`: whether it posts (approving needs `publish = "post"`) and whether
+again); it stops NEW approvals only and leaves an approval already given alone, as a pause and the switch in code do: a standing approval is taken back only by a moved head, a stop signal on the pull request (the `no-ai-approve` or a skip label, a skipped author, `approve` removed) or a close. They say what they did (`approvals are off: every would-be approval is a Comment from now on`, `approvals are on: the other gates decide whether PRowlet approves`, `approvals are already on`) and write one history row (kind `approvals`).
+`approvals status` prints the switch, the switch in code (`off: this PRowlet does not approve whatever is set here`, while it is false), a line saying standing approvals are not taken back by a switch, a pause or that setting, and one line for each repository whose entry has `approve = true`: whether it posts (approving needs `publish = "post"`) and whether
 `accept_stale_approval = true` accepts the base branch's stale-approval rule (`prowlet doctor` reads the rule itself; status reads nothing from GitHub). Any other argument, none, or more than one is a usage error: `prowlet: usage: prowlet approvals off|on|status`, exit 2.
 Exit 0 otherwise. The switch is one of three keys; the others are the switch in code and the repository's `approve = true`.
 

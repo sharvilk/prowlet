@@ -101,6 +101,8 @@ export type Setup = {
   ownerSwitchLater?: boolean | 'throws'
   /** The repository's pinned id (default the fixture's 5001); null for none. */
   pin?: string | null
+  /** The repository's pinned id as read again at the last look; default what `pin` says, `throws` cannot be read. */
+  pinLater?: string | null | 'throws'
   /** The state the reader gives from its second read on (the approval's last look); default what `prState` says. */
   prStateLater?: PrState | 'throws'
   /** What the approval record answers: the first time, or an earlier attempt's record; `throws` cannot be written. */
@@ -205,6 +207,14 @@ export function build(over: Setup = {}) {
       repositoryPin: over.pin === undefined ? '5001' : over.pin,
       acceptStaleApproval: over.acceptStale ?? false,
       ownerSwitch: over.ownerSwitch ?? true,
+      pinNow: () => {
+        if (over.pinLater === 'throws') throw new Error('the state cannot be read')
+        return over.pinLater === undefined
+          ? over.pin === undefined
+            ? '5001'
+            : over.pin
+          : over.pinLater
+      },
       ownerSwitchNow: () => {
         if (over.ownerSwitchLater === 'throws') throw new Error('the state cannot be read')
         return over.ownerSwitchLater ?? over.ownerSwitch ?? true

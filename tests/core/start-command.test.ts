@@ -26,6 +26,7 @@ import type { NewJob, TokenSource, WatchStore } from '../../src/core/watch-ports
 import { nodeApp } from '../../src/ports/app.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import { fakeSetup, fixedClock, idleDeadlines, scriptedRng } from '../fakes.js'
+import { markerFor } from '../../src/core/marker.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
@@ -90,6 +91,8 @@ function rig() {
     configUnreadable: false,
     /** The state database's values cannot be read (set in the middle of a review to test the check before a post). */
     stateThrows: false,
+    /** Replaces the switch in code for the whole run, as only a test can. */
+    approvalSwitch: undefined as boolean | undefined,
     reviewer: (() => Promise.reject(new Error('no review was expected'))) as ReviewRunner,
     acquired: 0,
     released: 0,
@@ -209,6 +212,9 @@ function rig() {
     },
     app,
     setup: fakeSetup(),
+    get approvalSwitchOverride() {
+      return state.approvalSwitch
+    },
   }
   return {
     clock,
@@ -3192,5 +3198,163 @@ describe('the review panel in the run loop', () => {
     assert.equal(r.state.writerBuilt, 0)
     assert.deepEqual(r.writerDouble.calls, [])
     assert.equal(store.listJobs()[0]?.dry, true)
+  })
+})
+
+describe('approval through the real run loop', () => {
+  const APPROVE_CONFIG = `${CONFIG}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n`
+  const HEAD1 = sha(0xa1)
+
+  /** The pull request and the reads behind its state, answering "nothing in the way" (or a conflict). */
+  const approvable = (r: Rig, flags: { conflict: boolean } = { conflict: false }): typeof flags => {
+    const pull = (): unknown => ({
+      ...(pullJson({ number: 1, head: HEAD1, users: [OWNER] }) as object),
+      mergeable: !flags.conflict,
+      mergeable_state: flags.conflict ? 'dirty' : 'clean',
+    })
+    r.gh.on('/repos/acme/api/pulls/1$', () => json(200, pull()))
+    r.gh.on('/repos/acme/api/rules/branches/main', json(200, []))
+    r.gh.on(
+      '/repos/acme/api/branches/main/protection',
+      json(404, { message: 'Branch not protected' }),
+    )
+    r.gh.on(
+      `/repos/acme/api/commits/${HEAD1}/check-runs`,
+      json(200, { total_count: 0, check_runs: [] }),
+    )
+    r.gh.on(
+      `/repos/acme/api/commits/${HEAD1}/status`,
+      json(200, { state: 'pending', statuses: [], total_count: 0 }),
+    )
+    r.gh.on('/repos/acme/api/compare/', json(200, { behind_by: 0, ahead_by: 1, status: 'ahead' }))
+    return flags
+  }
+  const setup = (over: { switch?: boolean | undefined; conflict?: boolean } = {}) => {
+    const r = rig()
+    r.state.config = APPROVE_CONFIG
+    r.state.approvalSwitch = 'switch' in over ? over.switch : true
+    store.pinRepository('acme/api', '5001', T0)
+    const flags = approvable(r, { conflict: over.conflict ?? false })
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(panelReview({}))
+    return { r, flags }
+  }
+  const kinds = (): string[] => store.listRecent(5).map((n) => n.kind)
+
+  it('approves a clean review once, after its record, and records the approval', async () => {
+    const { r } = setup()
+    r.writerDouble.approveWith(() => {
+      assert.equal(
+        store.approvalLogged('acme/api', 1, HEAD1),
+        true,
+        'the record is there before the post',
+      )
+      return { ok: true, reviewId: 4242 }
+    })
+    const { out } = await r.run('run', '--once')
+    assert.match(out, /posted an approval as review 4242/)
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.deepEqual(kinds(), ['approved'])
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
+      [['approved', 4242]],
+    )
+  })
+
+  it('with the switch in code left alone nothing is approved, for the same best input', async () => {
+    const { r } = setup({ switch: undefined })
+    await r.run('run', '--once')
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.deepEqual(kinds(), ['posted'])
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD1), false)
+  })
+
+  it('`approvals off` between the review and the write: a Comment, no record, no approval', async () => {
+    const { r } = setup()
+    r.gh.on('/repos/acme/api/rules/branches/main', () => {
+      store.patchState({ approvalsOff: true })
+      return json(200, [])
+    })
+    await r.run('run', '--once')
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.deepEqual(kinds(), ['posted'])
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD1), false)
+  })
+
+  it('a state database that cannot be read at the last look: no approval, a private draft', async () => {
+    const { r } = setup()
+    r.gh.on('/repos/acme/api/rules/branches/main', () => {
+      r.state.stateThrows = true
+      return json(200, [])
+    })
+    await r.run('run', '--once')
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.deepEqual(
+      r.writerDouble.calls.map((c) => c.method),
+      ['createPendingReview'],
+    )
+  })
+
+  it('a review held back by a conflict is approved by the watch loop once the conflict is gone, with no new review', async () => {
+    const { r, flags } = setup({ conflict: true })
+    await r.run('run', '--once')
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.deepEqual(kinds(), ['posted'])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+    // the conflict is resolved on the same head; the loop's head-move pass re-decides the hold
+    flags.conflict = false
+    r.state.reviewer = () => Promise.reject(new Error('no new review may run'))
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => o.kind),
+      ['approved'],
+    )
+    assert.equal(r.reviewed.length, 1, 'the model ran once, for the first review only')
+  })
+
+  it('the loop hands the head-move pass what it needs: a standing approval is taken back when the head moves', async () => {
+    const r = rig()
+    r.state.config = APPROVE_CONFIG
+    const old = sha(0x91)
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 1,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - 4 * MIN,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job(1), headSha: old },
+    )
+    const claimed = store.claimNext(T0 - 3 * MIN)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', T0 - 2 * MIN, 0, false, undefined, {
+      kind: 'approved',
+      reviewId: 4242,
+      postedHead: old,
+      repositoryId: '5001',
+    })
+    r.gh.on('/repos/acme/api/pulls/1/reviews', () =>
+      json(200, [
+        {
+          id: 4242,
+          state: 'APPROVED',
+          user: { login: OWNER },
+          body: `Approved\n\n${markerFor(old)}`,
+        },
+      ]),
+    )
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.deepEqual(
+      r.writerDouble.dismissed().map((d) => d.reviewId),
+      [4242],
+    )
   })
 })

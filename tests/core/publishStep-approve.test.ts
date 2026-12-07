@@ -118,7 +118,12 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       { ownerSwitch: false },
       NOT_APPROVED_SENTENCES.owner_switch_off,
     ],
-    ['the repository does not opt in', { approve: false }, NOT_APPROVED_SENTENCES.switch_off],
+    ['the repository does not opt in', { approve: false }, NOT_APPROVED_SENTENCES.not_opted_in],
+    [
+      'the pull request now targets another base branch',
+      { prState: clearState(HEAD, { baseRef: 'release' }) },
+      NOT_APPROVED_SENTENCES.base_moved,
+    ],
     [
       'the no-approve label',
       { pull: { head: HEAD, labels: ['No-AI-Approve'] } },
@@ -178,18 +183,22 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       assert.deepEqual(t.w.approved(), [])
       assert.equal(t.logs.length, 0)
       const posted = t.w.commented()[0]?.body ?? ''
-      if (name === 'the repository does not opt in') {
-        // an unpinned or opted-out repository is never given a reason beyond what it always said
-        assert.ok(posted.includes('Not approved because:'), posted)
-      } else {
-        assert.ok(posted.includes(`Not approved because: ${because}.`), posted)
-      }
+      assert.ok(posted.includes(`Not approved because: ${because}.`), posted)
       assert.equal(
         step.notification?.kind === 'posted' || step.notification?.kind === 'needs_you',
         true,
       )
     })
   }
+
+  it('with the switch on, an opt-in that is off gives its own sentence, and the same row with the switch off still says it is not switched on', async () => {
+    const on = build({ ...APPROVE, approve: false })
+    await on.step()
+    assert.ok((on.w.commented()[0]?.body ?? '').includes(NOT_APPROVED_SENTENCES.not_opted_in))
+    const off = build({ publish: 'post', approve: false })
+    await off.step()
+    assert.ok((off.w.commented()[0]?.body ?? '').includes(NOT_APPROVED_SENTENCES.switch_off))
+  })
 
   it('a repository with no pinned id is never approved: it goes to the owner', async () => {
     const t = build({ ...APPROVE, pin: null })
@@ -299,6 +308,9 @@ describe('between the decision and the write, every gate is read again', () => {
   const rows: [string, Setup][] = [
     ['the owner turns approvals off', { ownerSwitchLater: false }],
     ['the owner’s switch cannot be read', { ownerSwitchLater: 'throws' }],
+    ['the repository’s pinned id changed', { pinLater: '9' }],
+    ['the pinned id is gone', { pinLater: null }],
+    ['the pinned id cannot be read', { pinLater: 'throws' }],
     ['PRowlet is paused', { pausedLater: true }],
     ['the pause cannot be read', { pausedLater: 'throws' }],
     ['approve is taken out of config.toml', { approveLater: false }],
@@ -405,6 +417,76 @@ describe('between the decision and the write, every gate is read again', () => {
     await t.step()
     assert.deepEqual([t.w.approved(), t.w.commented(), t.w.created()], [[], [], []])
     assert.equal(t.logs.length, 0)
+  })
+})
+
+describe('the base branch and a lost approval', () => {
+  it('a base branch that changed between the decision and the write is no approval, and the Comment says so', async () => {
+    const t = build({ ...APPROVE, prStateLater: clearState(HEAD, { baseRef: 'release' }) })
+    await assertCommentInstead(t, NOT_APPROVED_SENTENCES.base_moved)
+    assert.equal(t.logs.length, 0)
+  })
+
+  it('an approval that may have been posted leaves a draft and an unconfirmed approval for the head-move pass', async () => {
+    const lost = build(APPROVE)
+    lost.w.approveWith(() => ({ ok: false, kind: 'network', message: 'x' }))
+    const step = await lost.step()
+    assert.equal(lost.w.created().length, 1, 'the review is kept as a private draft')
+    assert.deepEqual(lost.w.commented(), [])
+    assert.equal(step.notification?.kind, 'needs_you')
+    assert.equal(step.notification?.reviewId, '4242')
+    assert.match(step.notification?.summary ?? '', /may have been posted/)
+    assert.deepEqual(step.outcome, {
+      kind: 'needs_you',
+      reviewId: 4242,
+      postedHead: HEAD,
+      repositoryId: '5001',
+      unconfirmedApproval: true,
+    })
+    assert.equal(lost.w.approved().length, 1, 'no second attempt')
+  })
+
+  it('an approval that surely made no review leaves the draft and nothing to reconcile', async () => {
+    const refused = build(APPROVE)
+    refused.w.approveWith(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
+    const step = await refused.step()
+    assert.equal(refused.w.created().length, 1)
+    assert.equal(step.notification?.kind, 'needs_you')
+    assert.equal(step.notification?.reviewId, '4242')
+    assert.match(step.notification?.summary ?? '', /stays a private draft/)
+    assert.deepEqual(step.outcome, {
+      kind: 'needs_you',
+      reviewId: 4242,
+      postedHead: HEAD,
+      repositoryId: '5001',
+    })
+  })
+
+  it('when even the draft cannot be written the notice says the approval may have been posted, and the outcome is unconfirmed', async () => {
+    const t = build(APPROVE)
+    t.w.approveWith(() => ({ ok: false, kind: 'network', message: 'x' }))
+    t.w.createWith(() => ({ ok: false, kind: 'server', message: 'x' }))
+    const step = await t.step()
+    assert.match(step.notification?.summary ?? '', /may have been posted/)
+    assert.equal(step.outcome?.unconfirmedApproval, true)
+  })
+
+  it('the Comment and the approval share one read of the pause and the configuration', async () => {
+    let pauseReads = 0
+    let settingsReads = 0
+    const t = build({ ...APPROVE, prStateLater: clearState(HEAD, { checks: 'failing' }) })
+    const { pausedNow, readPostSettings } = t.input
+    t.input.pausedNow = () => {
+      pauseReads++
+      return pausedNow()
+    }
+    t.input.readPostSettings = () => {
+      settingsReads++
+      return readPostSettings()
+    }
+    await t.step()
+    assert.equal(t.w.commented().length, 1, 'the held-back approval went out as a Comment')
+    assert.deepEqual([pauseReads, settingsReads], [1, 1])
   })
 })
 

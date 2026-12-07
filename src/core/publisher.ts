@@ -11,7 +11,7 @@
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
-import { NOT_APPROVED_SENTENCES, NOT_APPROVED_WHY, notApprovedSentence } from './approvalGates.js'
+import { NOT_APPROVED_WHY, notApprovedSentence } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import type { Finding } from './findings.js'
 import { CATEGORIES, SEVERITIES, isAboveNit, scrubText } from './findings.js'
@@ -370,9 +370,6 @@ type Sections = {
   nits: readonly CleanedFinding[]
   inlineCount: number
 }
-
-/** What a short Comment says is the reason it is not an approval, while approval is switched off. */
-export const NOT_SWITCHED_ON = NOT_APPROVED_SENTENCES.switch_off
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 

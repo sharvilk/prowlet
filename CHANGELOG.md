@@ -45,13 +45,19 @@ release. This file is not part of the npm package; each GitHub release quotes it
   anything changed, the review goes out as the Comment it would have been, or stays a private draft. When it cannot approve, the short
   Comment now names the real reason (`Not approved because: the checks have not passed.`).
 - `prowlet approvals off | on | status` turns approving off or on at any time (stored in the state database; off makes every would-be approval a
-  Comment at once, also right before one is posted) and shows the switch, the switch in the program and the repositories that opt in.
+  Comment at once, also right before one is posted) and shows the switch, the switch in the program and the repositories that opt in. Like a pause and the
+  switch in the program, it stops new approvals only: an approval already given is taken back only by a moved head, a stop signal on the pull request or a close.
+- `approve = true` and `accept_stale_approval` are refused on an `owner/*` entry of `config.toml` with a clear message: approval is a choice for one named repository
+  (`publish = "post"`, `teams` and `approve = false` stay allowed on a wildcard).
 - PRowlet takes its own approval back: when the pull request's head moves, when you tell it to stop (a `no-ai-approve` or skip label, a skipped
   author, or `approve` removed from the repository's entry), and when the pull request is closed without merging. A dismissal that fails is a needs-you
   notification and is tried again at the next pass. A review held back only by the pull request's state (checks pending or failing, a conflict, a
   branch behind on a strict base) is re-decided when the state changes, for the same head with no new review, and approves once every gate holds.
+- A held approval is looked at every five minutes for its first hour and every 30 minutes after that (at most ten per pass, and a local gate such as `approvals off` costs no GitHub
+  read), ends when the pull request closed, moved to another base branch or head, or you reviewed it yourself, re-runs the hidden-text scan on the live title and description, and
+  never goes over a review of yours. An approval whose write was not confirmed is kept as a private draft of the review and looked for again later, so PRowlet can still take it back.
 - The review writer has one more call, an approval whose event is fixed inside it and whose reply must say `APPROVED` for the commit sent; nothing can request
-  changes, and `submitReview` now only takes `COMMENT`.
+  changes. The writer's submit call is removed (nothing used it), so it has three review routes.
 
 ### Changed
 
@@ -61,7 +67,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   everything above a nit blocking, and findings the verifier could not disprove are worded as questions, in drafts too.
 - The footer says `Reviewed from the diff only:` where it said `Files not opened:` (deleted and exempt binary files are
   still listed, and named as such), and no longer carries the line about an earlier approval standing.
-- The state database moves to schema 12 (the `posted` kind, for notifications and for a job's outcome, and the approval record and holds); an older
+- The state database moves to schema 12 (the `posted` kind, for notifications and for a job's outcome) and then 13 (the approval record, the holds and a withdrawn-approval mark); an older
   PRowlet refuses a database that has been opened by this version.
 
 ## [0.1.0-beta.3] - 2026-12-06

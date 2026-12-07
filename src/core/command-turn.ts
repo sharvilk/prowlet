@@ -290,6 +290,7 @@ function approvalStepInput(
     repositoryPin: pin,
     acceptStaleApproval: settings.acceptStaleApproval,
     ownerSwitch: approvalsOnAtStart(store),
+    pinNow: () => store.getPin(repo),
     ownerSwitchNow: () => approvalsOn(store.getState()),
     logApproval: () => store.logApproval(repo, target.number, target.headSha, now()),
     approvalLogged: () => store.approvalLogged(repo, target.number, target.headSha),

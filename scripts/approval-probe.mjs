@@ -3,8 +3,10 @@
 // takes the approval back with the same code the head-move pass uses, prints the review's state again (expected
 // DISMISSED), and reads the repository's stale-approval rule the way `prowlet doctor` does.
 //
-//   node scripts/approval-probe.mjs --repo owner/name-approval-test --pr N [--wait-minutes M] [--poll-seconds S]
+//   node scripts/approval-probe.mjs --repo owner/name-approval-test --pr N [--owner <login>] [--wait-minutes M] [--poll-seconds S]
 //
+// It writes only to a throwaway repository: the name must end in -approval-test and its owner must be the signed-in
+// account (or named by --owner). It bypasses both approval switches by design: it calls the writer directly.
 // Needs `pnpm build` first and a `gh` login that may review the pull request; GitHub refuses an approval by a
 // pull request's own author, so open the pull request from another account. It refuses any repository whose name
 // does not end in -approval-test, before any request is made. It never runs in tests or CI. It never prints the token.
@@ -13,7 +15,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
-import { THROWAWAY_SUFFIX, parseArgs } from './approval-probe-lib.mjs'
+import { THROWAWAY_SUFFIX, ownerProblem, parseArgs } from './approval-probe-lib.mjs'
 
 const say = (line) => process.stdout.write(`approval-probe: ${line}\n`)
 const fail = (line, code = 1) => {
@@ -23,7 +25,7 @@ const fail = (line, code = 1) => {
 
 const parsed = parseArgs(process.argv.slice(2))
 if ('error' in parsed) fail(parsed.error, 2)
-const { repo, number, waitMinutes, pollSeconds } = parsed
+const { repo, number, owner, waitMinutes, pollSeconds } = parsed
 
 const dist = (path) =>
   import(pathToFileURL(new URL(`../dist/${path}`, import.meta.url).pathname).href)
@@ -73,6 +75,10 @@ async function reviewState(id) {
   const body = await read(`${base}/reviews/${id}`)
   return typeof body?.state === 'string' ? body.state : 'unknown'
 }
+
+const signedIn = (await read('/user'))?.login
+const problem = ownerProblem(repo, signedIn, owner)
+if (problem !== null) fail(problem, 2)
 
 const first = await pull()
 if (first.full.toLowerCase() !== repo || !first.full.toLowerCase().endsWith(THROWAWAY_SUFFIX)) {

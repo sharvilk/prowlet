@@ -6,11 +6,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import type { Finding } from '../../src/core/findings.js'
+import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
 import { markerFor } from '../../src/core/marker.js'
 import type { StateNote } from '../../src/core/prState.js'
 import {
   NOT_POSTED_SUMMARIES,
-  NOT_SWITCHED_ON,
   SENTENCES,
   asCleanedFinding,
   countLine,
@@ -177,7 +177,7 @@ describe('the body and footer of a posted review', () => {
     assert.equal(
       bodyOf(w.commented()[0]),
       [
-        `No blocking findings. Not approved because: ${NOT_SWITCHED_ON}.`,
+        `No blocking findings. Not approved because: ${NOT_APPROVED_SENTENCES.switch_off}.`,
         '1 nit; comments on the changed lines: 1, and the rest are listed below.',
         '',
         '- Not approvable until the checks pass.',
@@ -199,7 +199,7 @@ describe('the body and footer of a posted review', () => {
     assert.equal((await publish(input)).kind, 'posted')
     assert.ok(
       bodyOf(w.commented()[0]).startsWith(
-        `No blocking findings. Not approved because: ${NOT_SWITCHED_ON}.\n`,
+        `No blocking findings. Not approved because: ${NOT_APPROVED_SENTENCES.switch_off}.\n`,
       ),
     )
   })

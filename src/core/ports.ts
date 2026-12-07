@@ -222,5 +222,5 @@ export type Ports = {
   app: AppPorts
   setup: SetupPorts
   /** Replaces the switch in code (`codeSwitch`) for a whole run; only tests set it, and `src/index.ts` and `src/ports/` never do. */
-  approvalSwitchOverride?: boolean
+  approvalSwitchOverride?: boolean | undefined
 }

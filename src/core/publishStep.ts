@@ -83,6 +83,8 @@ export type ApprovalStepInput = {
   acceptStaleApproval: boolean
   /** The owner's `prowlet approvals` switch: false when turned off, or when it could not be read. */
   ownerSwitch: boolean
+  /** The repository's pinned id right now, read again at the last look; it throws when the database cannot be read, which holds the approval back. */
+  pinNow: () => string | null
   /** The owner's switch right now; it throws when the database cannot be read, which the last look takes for "off". */
   ownerSwitchNow: () => boolean
   /** Writes the approval record for a head (see `WatchStore.logApproval`). */
@@ -559,6 +561,12 @@ async function approvalLook(
   live: LivePull,
 ): Promise<ApprovalHold | null> {
   if (!look.readable || look.ownerSwitch === null) return { why: 'unreadable' }
+  let pin: string | null
+  try {
+    pin = input.approval.pinNow()
+  } catch {
+    return { why: 'unreadable' }
+  }
   const repo = `${input.job.repo.owner}/${input.job.repo.name}`.toLowerCase()
   const state = await readStateOf(input, repo)
   const why = approvalBlock(
@@ -566,7 +574,7 @@ async function approvalLook(
       codeSwitch: codeSwitch(input.approval.switchOverride),
       ownerSwitch: look.ownerSwitch,
       settings: look.settings,
-      pin: input.approval.repositoryPin,
+      pin,
       paused: look.paused,
       pull: {
         headSha: live.headSha,

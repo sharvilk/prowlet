@@ -120,7 +120,7 @@ allow = "list"                       # "list" (default): only [repos.*] entries.
                                      # where the owner's review is requested.
 safety_net_search_minutes = 5        # 1 to 1440
 
-[repos."acme/api"]                   # owner/name, or owner/* for a whole owner; an exact entry beats a wildcard
+[repos."acme/api"]                   # owner/name, or owner/* for a whole owner (teams and publish only); an exact entry beats a wildcard
 teams = false                        # requests made to the owner's teams do not count here (default true)
 approve = false                      # true: PRowlet may approve here, behind every gate (needs publish = "post"; off in code until the owner switches it on)
 accept_stale_approval = false        # true: approve even where a new push does not dismiss an approval (or the rule cannot be read)
@@ -139,7 +139,7 @@ only adjust settings.
 
 `publish` is `"post"` or `"draft"`; anything else (a boolean, another word, a different case) is refused with a line
 naming the setting. Absent means `"draft"`, so an upgrade never starts posting under the owner's name on its own, and
-there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. The exact
+there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true` and `accept_stale_approval` are refused on an `owner/*` entry at parse time (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams` and `publish` stay allowed on a wildcard. The exact
 entry wins over the wildcard as a whole entry, like `teams`: an exact entry replaces the wildcard entirely, so it must
 repeat `publish = "post"` to post, and one that does not name `publish` reads `"draft"`, the default. Two entries that
 differ only in case name one repository and are refused.
@@ -981,7 +981,7 @@ request, calls it with the repository's `approve` setting and pinned id, the pul
  opt-in (approve, repository id)         ├─► decidePublication ─► silent | needs-you | draft | comment | approve
  labels, paused                          │         │
  changed files (+ changed lines)         │         ├─ comment is only reachable when publish is exactly "post"
- pre-trust scan result                   │         └─ approve is only reachable when APPROVAL_ENABLED is true and
+ pre-trust scan result                   │         └─ approve is only reachable when the switch in code is on and
  publish ("post", else a draft)          │            every gate of approvalGates.ts holds ("The approval gates", below)
  approval: the pull request's state,     │
    accept_stale_approval, the owner's   ─┘
@@ -1038,7 +1038,7 @@ fixed list sends them to the owner.
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or is disputed | `gate_revise` | - |
 | 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
-| 25 | PASS with no blocking or dropped findings, no open question, and every approval gate holding (see "The approval gates"): `APPROVAL_ENABLED` true, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 25 | PASS with no blocking or dropped findings, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
 | 27 | Any other clean PASS | silent, and a "no findings" notice is due | `clean_pass_not_approved` | - |
@@ -1101,14 +1101,14 @@ No text from the model or from the pull request is ever in a decision.
 
 ### The approval switch
 
-`APPROVAL_ENABLED` is an exported constant, `false`. While it is false, `decidePublication` cannot return
-`approve` for any input; a clean opted-in PASS on a repository that posts gets the short Comment, whose reason is
-`approving is not switched on in PRowlet`. A test pins the constant to false and runs thousands of random inputs through the real
-entry point to show none approves. The approve row itself is tested through `decideWithSwitch(input, true)`, which
-takes the switch as an argument so the row is not dead code; production code calls `decidePublication`.
-`PublishStepInput.approvalSwitchOverride` and `HeadMovePassDeps.approvalSwitchOverride` are the same override for the
-publish step and the head-move pass; only tests pass them, and a lint test allows the names (`decideWithSwitch`, `approvalSwitchOverride`, `APPROVAL_ENABLED`) only in the
-files that decide, re-decide or show an approval. The constant changes only in a later change the owner approves, after
+`APPROVAL_ENABLED` is an exported constant, `false`, in `approvalSwitch.ts`, and `codeSwitch(override?)` is the one way to read it.
+While it is false, the policy cannot return `approve` for any input; a clean opted-in PASS on a repository that posts gets the
+short Comment, whose reason is `approving is not switched on in PRowlet`. A test pins the constant to false and runs thousands of random
+inputs through the real entry point to show none approves. The approve row itself is tested through `decideWithSwitch(input, true)`,
+which takes the switch as an argument so the row is not dead code; `decidePublication(input)` is that with `codeSwitch()`, and the publish step calls
+`decideWithSwitch(input, codeSwitch(override))` once, with no second branch. A test can override the switch for a whole run through
+`Ports.approvalSwitchOverride` (the commands hand it to the publish step and the head-move pass); `src/index.ts` and `src/ports/` never set it. A lint test
+(`tests/lint/policy-switch-override.test.ts`) pins which files may name `APPROVAL_ENABLED` (only `approvalSwitch.ts`), read `codeSwitch(`, name `decideWithSwitch` and name the override. The constant changes only in a later change the owner approves, after
 the approval has been written and withdrawn on a throwaway repository (`scripts/approval-probe.mjs`).
 
 Three keys, all of which must be on: the constant in code, the repository's `approve = true` in `config.toml` (with its
@@ -1219,9 +1219,9 @@ the right one, or that the registry now serves different bytes under the same ve
 only: a hash line moved from one package to another passes. It is a test that no version, URL or entry changed, not a
 proof that the hashes are honest. Makefile, justfile and `scripts/` are deliberately not on the list.
 
-Wiring the publisher still has to do (none of it is built yet): the adapter that builds the input removes the
-review's own `surviving_finding` reason from `reasons` (the findings are counted separately), maps the review's `diff_over_cap` and `diff_truncated` to `tooBig`, and
-nothing is posted for a dry job: `publish` has no dry flag, so the caller must not call it for one.
+The publish step (`publishStep.ts`) is the adapter that builds the input: it removes the review's own `surviving_finding`
+reason from `reasons` (the findings are counted separately), maps the review's `diff_over_cap` and `diff_truncated` to `tooBig`, and
+nothing is posted for a dry job: `publish` has no dry flag, and the step never calls it for one.
 
 ### A worked example
 
@@ -1230,9 +1230,9 @@ nothing is posted for a dry job: `publish` has no dry flag, so the caller must n
  request; repository id matches the opt-in (approve = true); no label; only src/ files; scan clean.
 
    rows 1..22a: none match
-   row 25: needs APPROVAL_ENABLED, which is false  ─► not taken
+   row 25: needs the switch in code, which is off  ─► not taken
    row 26: no nits  ─► not taken
-   row 27: ─► silent, "no findings" notice due
+   row 27: ─► silent, "no findings" notice due (or, where the repository posts, the short Comment)
 
  The same input with a change to .github/workflows/ci.yml stops at row 22: needs-you, `sensitive_files`, a draft allowed.
  The same input with a change to config/app.yml stops at row 22a: needs-you, `files_not_ordinary`, no draft (no findings).
@@ -1254,8 +1254,11 @@ calls `decideWithSwitch`).
 
 `approvalBlock(facts)` is one pure function over the facts an approval needs. It returns the first gate that does not
 hold, or `null` when every one does. The policy runs it when a review ends (row 25), the publish step runs it again right
-before an approval is written (the "last look"), and the head-move pass runs it again over fresh facts to approve a review
-that was held back by the state alone. Three callers, one list.
+before an approval is written (the "last look"), and the head-move pass runs it again over facts read now to approve a review
+that was held back by the state alone. Three callers, one list, and one mapping from what a caller read to the gates' facts:
+`approvalFactsNow(input)` (settings in force, the pull request as it is, the pin, the pause, both switches, the reviewed
+head and base, the state). The first five gates need nothing from GitHub and are `localApprovalBlock`: a caller that
+can stop on them reads nothing (the head-move pass does that for a held approval).
 
 ```text
  order  gate                          reason (NotApprovedWhy)   the short Comment says
@@ -1268,16 +1271,25 @@ that was held back by the state alone. Three callers, one list.
    7    owner still requested         not_requested             you are no longer a requested reviewer
    8    no `no-ai-approve` label      label                     the pull request has the no-ai-approve label
    9    `intent` lens ran             lens                      the intent check did not run
-  10    head unchanged                head_moved                the pull request changed after it was reviewed
-  11    state read for that head      unreadable                the pull request's state could not be read
-  12    stale-approval rule on, or    stale_rule                the base branch does not dismiss approvals on new commits and this
+  10    pull request still open       closed                    the pull request is closed
+  11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against
+  12    head unchanged                head_moved                the pull request changed after it was reviewed
+  13    state read for that head      unreadable                the pull request's state could not be read
+  14    stale-approval rule on, or    stale_rule                the base branch does not dismiss approvals on new commits and this
         accepted by the repository                              repository has not accepted that
-  13    no state blocker              state                     the first blocking state note's own clause (below)
-        (also: `dropped` and `not_logged`, which the policy and the publisher add)
+  15    no state blocker              state                     the first blocking state note's own clause (below)
+        (also: `dropped`, `not_logged` and `approval_failed`, which the policy and the publisher add)
 ```
 
-`state` is last on purpose: a review that comes back `state` was blocked by the pull request's state alone, which is the
-one block that can lift by itself, so only a `state` Comment leaves a hold for the head-move pass.
+`NotApprovedWhy` is the `as const` list `NOT_APPROVED_WHY` and its derived type. `state` is last on purpose: a review that
+comes back `state` was blocked by the pull request's state alone, which is the one block that can lift by itself, so only a
+`state` Comment leaves a hold for the head-move pass. The base branch is compared with the state's own `baseRef` against
+the branch the review was made against (the job's `baseRef`); a hold whose base moved ends.
+
+There are two reason unions: these gates' (`NotApprovedWhy`) and the Comment's last-look reasons (`NotPostedWhy`: paused,
+the setting changed, skipped, not requested, unreadable). They overlap in meaning but not in use: one says why a Comment is
+not an approval, the other why a Comment is a draft. They are not merged: the publish step maps one read of the pause, the
+configuration and the request (`readLook`) onto both, and merging them would put draft reasons into the short Comment's text.
 
 The state blockers are the blocking notes of the state reader (see "The pull request state reader"): the pull request is
 closed or a draft; a conflict that is `conflicting`, `computing` or `unknown`; checks that are `failing`, `pending`,
@@ -1288,9 +1300,15 @@ and an unknown requirement matters only while the branch may be behind. Each blo
 The stale-approval notes block only where the repository has not accepted the rule (`stateNotes(state, acknowledged)`);
 `stateBlocks(state)` is the state-only list the gate uses.
 
+**What stops new approvals and what takes standing ones back.** The switch in code, `prowlet approvals off`, a pause and
+every other gate above stop NEW approvals. None of them dismisses an approval that already stands. A standing approval is
+taken back by three things only: the head moved, a stop signal on the pull request (the `no-ai-approve` or a skip label, a
+skipped author, or `approve`/`publish` removed from the repository's entry), and the pull request closed without merging.
+
 Tests: `tests/core/approvalGates.test.ts` (one row per gate, both ways, the order, the reasons), the approval rows of
 `tests/core/publication-policy.test.ts`, and `tests/core/approval-property.test.ts` (4,000 seeded inputs through the real
-policy and publish step against an oracle that restates the gates field by field).
+policy and publish step against an oracle that restates the gates field by field: the lens, the author, a fork, a team
+request, sensitive and not-ordinary files, a pre-trust hit, an unrequested owner, skip lists, a merge gate, a moved base).
 
 ## Approval facts and the hidden marker (`approvalFacts.ts`, `marker.ts`)
 
@@ -1413,7 +1431,7 @@ have chosen: the short Comment says why it is not an approval (`notApproved`), a
 the last look read replace the earlier ones in that Comment, so a state that changed is named for what it is. An approval's body starts `Approved by PRowlet: no blocking findings.`, lists every nit
 inline like a Comment, and carries the same footer and marker; the marker is how a later push proves the review is PRowlet's own.
 
-`postHeldApproval` is the second way an approval is written: for a review whose approval the head-move pass is giving after the
+`postHeldApproval` (in `approvalHolds.ts`, sharing the headline and the footer's first line with this file) is the second way an approval is written: for a review whose approval the head-move pass is giving after the
 state allowed it, one `createApprovalReview` pinned to the reviewed head with no inline comments, a fixed body and the head's marker. Right before that call, after the pull
 request was read again and passed (open, not a draft, head still the reviewed head, not the owner's own), the publisher
 asks `beforeSubmit`, supplied by the publish step: PRowlet is not paused (an unreadable pause switch is `unreadable`, not
@@ -1592,9 +1610,10 @@ What each decision does (live run). The notification and the outcome row are wri
 | needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
 | approve, posted | `createApprovalReview` once, after the approval record | `approved` ("Approved") with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
 | approve, the last look said no | a `createCommentReview` (or a draft when the Comment's own look says no) as the `comment` rows above, with the short Comment's reason naming the gate | as for a Comment | as for a Comment; `holdsApproval` is set when the look said `state` and a Comment was posted |
-| approve, an approval for this head found already posted (a crash lost the record) | none | `approved` | `approved`, the review found: the review PRowlet made is recorded as an approval, so a later push can take it back |
+| approve, an approval for this head found already posted (a crash lost the record) | none | `approved` | `approved`, the review found, but only when an approval record exists for the head: the review PRowlet made is recorded as an approval, so a later push can take it back. An `APPROVED` review with the marker and no record (the owner sent PRowlet's draft by hand) is recorded as `posted`, never as PRowlet's approval |
 | approve, an earlier attempt wrote the record and no review was found | none | `needs_you`: `PRowlet recorded an approval for this commit earlier and could not find the review, so it does not approve a second time: check the pull request.` | `needs_you`, no review id |
-| approve, GitHub's answer was lost twice and no review was found | none more | `needs_you`: `The approval may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.` | `needs_you`, no review id |
+| approve, GitHub's answer was lost twice and no review was found | the review is kept as a private draft (one more request, the record exists so there is no second approval) | `needs_you` with the draft's review id: `The approval may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.` | `needs_you` with the draft's id and `unconfirmedApproval`: the head-move pass looks for the approval later and, found, records and withdraws it as any other. If even the draft cannot be written, the same notice and flag with no review id |
+| approve, GitHub refused the approval or failed for a reason that surely made no review | the review is kept as a private draft (`approval_failed`) | `needs_you` with the draft's review id: `The approval could not be posted, so the review stays a private draft for you to send.` | `needs_you` with the draft's id |
 | comment (`no_blocking`) held back by the pull request's state alone | as a posted Comment | `posted` | `posted` with the hold (below) |
 
 An outcome row is written only when the repository id is known (the pull request could be read); without it the row
@@ -1606,11 +1625,11 @@ review's own line plus fixed words and the policy's reason code, for example
 `would leave a private draft and tell you it needs you`, `would tell you it needs you, with no draft`,
 `would tell you there were no findings` and `would stay silent`; a Comment decision records a dry `posted` row and `would post a Comment review (findings)`; an approve decision records a dry `approved` row and `would approve (clean_pass_opted_in)`, and a dry run writes no approval record and builds no writer.
 
-**The last look for an approval** (`beforeApprove` in `publishStep.ts`) is the Comment's last look and more. Right before the approval is written it reads
-again: the pull request (just read: its head, state, labels, requested reviewers, repository id), the owner's pause and approval switch, `config.toml` (the repository's
-`approve`, `publish`, `accept_stale_approval` and the skip lists), and the pull request's state (conflict, checks, behind, merge gates, the stale-approval rule). They go through `approvalBlock`. Anything unreadable
+**The last look for an approval** (`approvalLook` in `publishStep.ts`) is the Comment's last look and more, and both run over one read (`readLook`): right before the write the step reads
+the pause, the owner's approval switch, `config.toml` (the repository's `approve`, `publish`, `accept_stale_approval` and the skip lists) and whether the owner is still requested, once, however many looks use it; the approval's look also reads the repository's pinned id again. The pull request was just read by the publisher (its head, labels,
+requested reviewers, repository id, open or closed). The approval's look adds the pull request's state (conflict, checks, behind, merge gates, the stale-approval rule, the base branch), read once. They go through `approvalFactsNow` and `approvalBlock`. Anything unreadable
 holds the approval back. A change in any of them sends the review out as a Comment (reason named) or, when the Comment's own look says no too, as a private draft; a moved
-head writes nothing, as for any review. The repository's pinned id must equal the pull request's repository id now.
+head writes nothing, as for any review. The repository's pinned id must equal the pull request's repository id now, and the branch the pull request targets must still be the one it was reviewed against.
 
 **A review held back by the state alone.** A `comment` whose `notApproved` is `state` (everything else would have held, only a conflict, the checks, a behind branch on a strict base or a merge gate stood in the way) writes its outcome with `holdsApproval`: the store
 adds a row to `approval_holds` in the same `finish` transaction. The head-move pass re-decides it when the state changes (next section). Any other reason (the owner's switch, a label, the stale-approval rule) leaves no hold: those do not lift by themselves.
@@ -1838,49 +1857,58 @@ outcomes and one pull request read each, hands them to `decideHeadMoves` (above)
 GitHub reads go through the read-only port. It holds a writer for two calls only (`PassWriter`: the dismissal of PRowlet's own approval and the
 held approval), built only when a write is about to happen, so a dry pass or a pass with nothing to write never builds it, and it
 holds that writer only when `start` gives it the approval dependencies (`deps.approval`); without them it changes nothing on GitHub.
-The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHeldApproval` (`publisher.ts`); a lint test pins which files may name each call.
+The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHeldApproval` (`approvalHolds.ts`, which holds the hold logic); a lint test pins which files may name each call.
 
 ```text
  start: watch pass worked and ~5 minutes passed ──► headMovePass
-   store.listOutcomePulls(50)        pull requests with a kept approved or needs_you outcome, newest outcome first
-   store.listApprovalHolds(50)       + pull requests with an open approval hold (a draft outcome is not listed; at most 50 + 50 per pass)
+   store.listOutcomePulls(50)        pull requests with a kept approved or needs_you outcome: a pull request with an approval that has
+                                     not been withdrawn first (so a busy queue cannot starve a withdrawal), then the newest outcome first
+   store.listApprovalHolds(10, now)  + pull requests with a hold that is due (at most 10 holds per pass, in due order; a draft outcome is not listed)
         │
         ▼  for each pull request
-   store.listOutcomes ─► records            GET /repos/o/n/pulls/N ─► facts
-        │                                   approved record and (head moved | closed | told to stop) ─► the viewer's reviews (up to 5 pages), and `stop`
+   store.listOutcomes ─► records            a due hold stopped by a local gate (switch, pause, config approve/publish, pin) ─► deferred, nothing read
+        │                                   GET /repos/o/n/pulls/N (once; its title and description kept) ─► facts
+        │                                   approved record and (head moved | closed | told to stop), approval not yet recorded as withdrawn
+        │                                     ─► the viewer's reviews (up to 5 pages), and `stop`
         └───────────────────────┬─────────────────────────────────┘
                          decideHeadMoves
-                                │
-   forget ────► store.forgetOutcomes             the pull request is closed or merged; hides its outcomes, deletes nothing
+                                │   every withdrawal is applied first, then the rest
+   withdraw ──► withdrawApproval                 one dismissal with a fixed message; ok only when GitHub says DISMISSED
+                  ├─ ok ─► `approval_settled_at` is set on the job (its reviews are not read again), a history line
+                  └─ failed ─► a history line and a needs-you notification (episode `withdraw_failed:<job id>`, once); the approval stays recorded, so the next pass decides to withdraw again
+   forget ────► store.forgetOutcomes             the pull request is closed or merged; hides its outcomes, deletes nothing; skipped while a withdrawal of this pull request is unresolved
    re_review ─► one queued job for the new head  flagged `rereview`; source `search`; `via` as the earlier job's; a new `head_move` history line
    needs_you ─► one notification                 a fixed sentence, once per stored record (episode `head_move:<job id>`)
    wait ──────► nothing                          the pull request is a draft now; looked at again next pass
-   none ──────► nothing                          head unchanged, draft outcome, an older record, already dismissed
-   withdraw ──► withdrawApproval                 one dismissal with a fixed message; ok only when GitHub says DISMISSED
-                  ├─ ok ─► a history line; a closed pull request is then forgotten
-                  └─ failed ─► a history line and a needs-you notification (episode `withdraw_failed:<job id>`, once); the approval stays recorded, so the next pass decides to withdraw again
+   none ──────► nothing                          head unchanged, draft outcome, an older record; an approval found already dismissed is recorded as settled
         │
-        ▼  then each open hold of this pull request: reDecide
-   closed, merged, head moved, owner not asked ─► the hold is settled (ends)
-   otherwise: every gate over facts read now (pull request, state, config.toml, switches) ─► approvalBlock
-        a gate does not hold ─► nothing; the hold waits for the next pass
-        every gate holds ─► logApproval ─► postHeldApproval ─► recordApproval (the job's outcome becomes `approved`, the hold is settled, an `approved` notification)
+        ▼  then each due hold of this pull request (approvalHolds.ts): reDecideHold, over the pass's own read of the pull request
+   held:        closed, merged, head moved, owner not asked ─► settled (ends)
+                local gates ─► the state, read once (a rate limit stops the pass) ─► approvalBlock over the pull request, settings and state
+                  base moved ─► settled     a gate does not hold ─► deferred (see Backoff)
+                the pre-trust scan over the live title and description: a hit ─► settled and a needs-you notice
+                the owner's own review (no PRowlet marker) newer than the hold ─► settled and a notice, no approval
+                logApproval ─► postHeldApproval ─► recordApproval (the job's outcome becomes `approved`, the hold settled, an `approved` notification)
+   unconfirmed: an APPROVED review with the head's marker and an approval record ─► recorded as the approval; not found once the pull request
+                closed or moved, or after a day ─► settled
 ```
 
 **Told to stop.** The owner tells PRowlet to stop approving a pull request by any of: the `no-ai-approve` label, a skip label
 (`[skip] labels`, `no-ai-review` by default), a skipped author, or `approve` removed from the repository's entry (or `publish` no longer `post`). The pass reads `config.toml` for the
 repository (an unreadable file stops nothing) and the pull request's labels, sets `stop` in the facts, and an approval PRowlet can prove its own
-is dismissed (`stopped_approval_proven`). The owner's `prowlet approvals off` is not a stop: it keeps every would-be approval a Comment from then on and leaves standing approvals alone.
+is dismissed (`stopped_approval_proven`; both label and skip-list tests are the gates' own helpers, `hasLabel` and `onSkipList`). `prowlet approvals off`, a pause and the switch in code are not stops: they stop new approvals and leave standing ones alone.
 
-**Reviews read, and not read.** The viewer's reviews are read only for an approved record that may need withdrawing: the head moved, the pull request is closed, or `stop` is set, and this process has not already dismissed
-that approval (`memory.dismissed` supplies a `DISMISSED` fact for it). A failed read leaves the pull request for the next pass.
+**Reviews read, and not read.** The viewer's reviews are read only for an approved record that may need withdrawing: the head moved, the pull request is closed, or `stop` is set, and the approval is not already recorded as withdrawn
+(`jobs.approval_settled_at`, set when a dismissal succeeded or the review was found already dismissed, and kept across restarts; the pass supplies a `DISMISSED` fact for it). A failed read leaves the pull request for the next pass.
 
 **A held approval, and what it needs.** A hold exists for a posted Comment whose approval was held back by the pull request's state alone (see "Publishing a review"). It is never dropped while the pull request is open, at the same head and
-the owner is still asked; it waits for the state to change. Each pass that finds it: the cheap checks above, then one fresh read of the pull request, its state, `config.toml`, the owner's switch, the pause and the repository's pin, and
-`approvalBlock` over them (the same gates as at the decision, with the switch in code, the owner's switch, `approve`, `publish`, the stale-approval rule, the label, the skip lists and the request). Only when
-every gate holds does it write the approval record (`logApproval`) and post. No model pass runs and no job is queued; the review that was posted for this head stands, and the approval is added. A head that has a record is never approved again:
-`already` means an earlier attempt, so the pass only looks for the approval on GitHub; found (`APPROVED`, with the marker), it records it, not found, the owner is told (`PRowlet may already have approved this pull request but could not confirm it, so check the pull request.`) and the hold ends. A post that fails for good
-ends the hold with a notice (`PRowlet could not post its approval of this pull request, so it needs your own review.`); one whose answer was lost is looked for first.
+the owner is still asked; it waits for the state to change. *Backoff:* a hold is looked at every pass for its first hour and every 30 minutes after that (`next_check_at`); a hold stopped by a local gate costs no GitHub read at all.
+*Cap:* at most 10 holds per pass, in due order, so every hold gets its turn; the pass as a whole looks at up to 50 pull requests with an outcome and up to 10 with a due hold (so up to 60 pull request reads). A hold on a pull request that closed while a local
+gate stopped it stays open until that gate lifts (it costs nothing but a local look every 30 minutes). Only when every gate holds, the text is clean and the owner has not reviewed it himself does the pass write the approval record (`logApproval`) and post.
+No model pass runs and no job is queued; the review that was posted for this head stands, and the approval is added. A head that already has a record is never approved again: `already` means an earlier attempt, so the pass only looks for the approval on GitHub.
+*A write that was not confirmed* (network, server, a reply that is not a review): the pass waits once and looks again, as the publish step does; still unknown, the hold becomes `unconfirmed` and the owner is told (`PRowlet may already have approved this pull request but could not confirm it, so check the pull request.`).
+Later passes reconcile it: an `APPROVED` review with the head's marker is claimed as PRowlet's own only when `approval_log` holds a row for that head (the owner could send PRowlet's draft as an approval by hand), recorded as an `approved` outcome, and then withdrawn by the ordinary rules when the head moves or the pull request closes.
+A post that fails for good ends the hold with a notice (`PRowlet could not post its approval of this pull request, so it needs your own review.`). An approval that is posted but whose outcome cannot be recorded is not counted as approved and the owner is told.
 
 What each decision does:
 
@@ -1938,8 +1966,9 @@ Known limits:
 
 - A stop request waits for the pass's reads to finish (the pass takes no stop signal): at most 50 pull request reads, plus up to five pages of reviews for each needs-you item it checks for PRowlet's earlier draft.
 - A re-review that records no outcome (a clean pass, which stays silent with a "no findings" notice; a pull request that cannot be read after the review; a head that moved during the review) leaves the earlier needs-you record the newest one, so the next push is re-reviewed again, once per head, until a review records a draft, a posted Comment or a needs-you item or the pull request closes; `prowlet status` counts them.
-- The pass looks at no more than 50 pull requests, newest outcome first, so older ones can wait until newer ones are
-  forgotten or get no outcome.
+- The pass looks at no more than 50 pull requests with an outcome (a pull request with an approval that has not been withdrawn first,
+  then the newest outcome first, so a standing approval is never starved of its withdrawal by newer records, though older needs-you
+  records can wait until newer ones are forgotten or get no outcome), and at no more than 10 pull requests with a due hold.
 - A re-review keeps the earlier job's `via` (`user`, `team` or `both`), not what GitHub lists now.
 - A head that comes back to an earlier job's head (a force-push undone) is not reviewed again, because a job for it exists.
 - The five-minute timer uses the wall clock: a clock set back delays the next pass by about the amount it was set back.
@@ -1955,7 +1984,7 @@ Known limits:
 - Closing and reopening a pull request between two passes (about five minutes, or while PRowlet is not running) is not seen: GitHub keeps an approval across a reopen, and PRowlet notices only a pull request it sees closed (it then dismisses the approval and forgets the outcome, so a reopened pull request has none of PRowlet's approvals standing).
 - A pass reads a pull request's reviews to see whether PRowlet's own earlier draft is still pending before it queues a re-review for a needs-you item that came with a draft, and for an approved record that may need withdrawing (up to five pages of 100).
 - A dismissal is one attempt per pass; an approval that cannot be dismissed (GitHub refuses, the token lacks the permission) stays and the owner is told once, so check the pull request.
-- A hold does not survive an `approve = false` or an `approvals off` in a way that drops it: it waits, and approves the moment every gate holds again, unless the head moved or the pull request closed first.
+- A hold stopped by `approve = false`, `approvals off`, a pause or the switch in code is not dropped: it waits (a local look every 30 minutes after the first hour, no GitHub read), and approves the moment every gate holds again, unless the head moved, the pull request closed or the owner reviewed it himself, and those are noticed once a local gate lifts.
 
 ## The configuration file and the stateful commands
 

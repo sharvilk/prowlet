@@ -2632,6 +2632,138 @@ describe('the approval record and the holds', () => {
     store.close()
   })
 
+  it('a database at version 12, as main has it, gains the approval tables and keeps every job', async () => {
+    const path = join(dir, 'v12-approval.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 12)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 12')
+    raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, findings, dry, created_at, updated_at, outcome, review_id, posted_head, repository_id, outcome_at)
+              VALUES ('acme/api', 1, '${HEAD}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'done', 'search', 1, 0, 0, 5, 6, 'posted', 77, '${HEAD}', '5001', 9)`)
+    const before = raw.prepare('SELECT * FROM jobs').all()
+    const tables = (db: InstanceType<typeof DatabaseSync>): string[] =>
+      (
+        db
+          .prepare(
+            `SELECT name FROM sqlite_master WHERE name IN ('approval_log', 'approval_holds')`,
+          )
+          .all() as { name: string }[]
+      ).map((r) => r.name)
+    assert.deepEqual(tables(raw), [])
+    raw.close()
+    const store = await openWatchStore(path)
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId, o.approvalSettled]),
+      [['posted', 77, false]],
+    )
+    assert.equal(store.logApproval('acme/api', 1, HEAD, 10), 'logged')
+    store.close()
+    const after = new DatabaseSync(path)
+    assert.deepEqual(tables(after).sort(), ['approval_holds', 'approval_log'])
+    const row = after.prepare('SELECT * FROM jobs').all()[0] as Record<string, unknown>
+    assert.equal(row['approval_settled_at'], null)
+    delete row['approval_settled_at']
+    assert.deepEqual(row, before[0])
+    assert.equal(
+      (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      13,
+    )
+    after.close()
+  })
+
+  it('writes an unconfirmed approval with a needs_you outcome, and refuses it on any other kind or beside a hold', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1, headSha: HEAD }))
+    const claimed = store.claimNext(100)
+    assert.ok(claimed)
+    const base = { reviewId: 5, postedHead: HEAD, repositoryId: '5001' }
+    for (const bad of [
+      { kind: 'posted', unconfirmedApproval: true },
+      { kind: 'draft', unconfirmedApproval: true },
+      { kind: 'needs_you', unconfirmedApproval: false },
+      { kind: 'needs_you', unconfirmedApproval: true, holdsApproval: true },
+    ] as const) {
+      assert.throws(() =>
+        store.finish(claimed.id, 'done', 200, 0, false, undefined, { ...base, ...bad } as never),
+      )
+    }
+    store.finish(claimed.id, 'done', 200, 0, false, undefined, {
+      ...base,
+      kind: 'needs_you',
+      unconfirmedApproval: true,
+    })
+    assert.deepEqual(
+      store.listApprovalHolds(10, 200).map((h) => [h.jobId, h.kind]),
+      [[claimed.id, 'unconfirmed']],
+    )
+    // a needs_you outcome can be promoted by a found approval
+    assert.equal(store.recordApproval(claimed.id, 6, 300), true)
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
+      [['approved', 6]],
+    )
+    store.close()
+  })
+
+  it('lists only the holds that are due, in due order, and a deferred one comes back when its time does', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = finished(store, 1, true)
+    const b = finished(store, 2, true)
+    assert.deepEqual(
+      store.listApprovalHolds(10, 199),
+      [],
+      'nothing is due before the hold was made',
+    )
+    assert.deepEqual(
+      store.listApprovalHolds(10, 200).map((h) => h.jobId),
+      [a, b],
+    )
+    store.deferApprovalHold(a, 900)
+    assert.deepEqual(
+      store.listApprovalHolds(10, 500).map((h) => h.jobId),
+      [b],
+    )
+    assert.deepEqual(
+      store.listApprovalHolds(10, 900).map((h) => h.jobId),
+      [b, a],
+      'due order: the one deferred is later',
+    )
+    assert.throws(() => store.listApprovalHolds(10, -1))
+    assert.throws(() => store.deferApprovalHold(a, -5))
+    store.close()
+  })
+
+  it('turns a held approval into an unconfirmed one, which stays open', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = finished(store, 1, true)
+    store.deferApprovalHold(id, 5_000)
+    store.leaveApprovalUnconfirmed(id, 300)
+    assert.deepEqual(
+      store.listApprovalHolds(10, 300).map((h) => [h.jobId, h.kind, h.nextCheckAt]),
+      [[id, 'unconfirmed', 300]],
+    )
+    store.settleApprovalHold(id, 400)
+    store.leaveApprovalUnconfirmed(id, 500)
+    assert.deepEqual(store.listApprovalHolds(10, 600), [], 'a settled hold is not reopened')
+    store.close()
+  })
+
+  it('knows which heads have an approval record, and keeps a withdrawn approval marked', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD), false)
+    store.logApproval('acme/api', 1, HEAD, 10)
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD), true)
+    assert.equal(store.approvalLogged('acme/api', 1, 'd'.repeat(40)), false)
+    assert.equal(store.approvalLogged('acme/api', 2, HEAD), false)
+    assert.throws(() => store.approvalLogged('acme/api', 1, 'abc'))
+    const id = finished(store, 3, undefined)
+    assert.equal(store.listOutcomes('acme/api', 3)[0]?.approvalSettled, false)
+    store.markApprovalSettled(id, 50)
+    store.markApprovalSettled(id, 60)
+    assert.equal(store.listOutcomes('acme/api', 3)[0]?.approvalSettled, true)
+    store.close()
+  })
+
   it('the owner’s switch is a stored value: unset is on, off is kept, and a damaged value is not on', async () => {
     const store = await openWatchStore(':memory:')
     assert.equal(store.getState().approvalsOff, false)
