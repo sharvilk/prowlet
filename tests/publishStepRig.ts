@@ -59,6 +59,8 @@ export type Setup = {
   recheck?: PullOptions
   commits?: unknown
   reviews?: unknown
+  /** The reviews list from its second read on (a lookup after a failed post); default what `reviews` says. */
+  reviewsLater?: unknown
   /** The pull request's own commit count; default the number of messages given (1 when none). */
   commitCount?: number | null
   /** Answers given, in order, to the first reads of the pull request (a status, or 'throws') before it answers normally. */
@@ -83,8 +85,13 @@ export type Setup = {
   /** What the pause switch and the configuration file say right before a Comment is submitted. */
   pausedLater?: boolean
   publishLater?: PublishMode | null
+  /** The skip lists the configuration has right before a Comment is posted; the defaults are the built-in label and no author. */
+  skipLabelsLater?: string[]
+  skipAuthorsLater?: string[]
   /** The slug GitHub gives for the owner's requested team (a made-up value, to prove it is cleaned). */
   teamSlug?: unknown
+  /** Replaces the pull request's `requested_teams` outright. */
+  requestedTeams?: unknown
 }
 
 /** A pull request whose state has nothing to report. */
@@ -129,6 +136,7 @@ export function build(over: Setup = {}) {
     if (wanted === 'missing' || wanted === 'gone') return json(404, { message: 'Not Found' })
     if (wanted === 'junk') return json(200, { nothing: 'useful' })
     const body = pullJson({ head: HEAD, ...wanted }) as Record<string, unknown>
+    if (over.requestedTeams !== undefined) body['requested_teams'] = over.requestedTeams
     if (over.teamSlug !== undefined) {
       body['requested_teams'] = [{ id: TEAM_CORE, slug: over.teamSlug, name: 'Core' }]
     }
@@ -144,7 +152,10 @@ export function build(over: Setup = {}) {
     const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1)
     return json(200, all.slice((page - 1) * 100, page * 100))
   })
-  gh.on(REVIEWS, () => json(200, over.reviews ?? []))
+  let reviewReads = 0
+  gh.on(REVIEWS, () =>
+    json(200, (reviewReads++ > 0 ? over.reviewsLater : undefined) ?? over.reviews ?? []),
+  )
   const input: PublishStepInput = {
     job: {
       ...JOB,
@@ -160,9 +171,15 @@ export function build(over: Setup = {}) {
         ? Promise.reject(new Error('boom'))
         : Promise.resolve(over.prState ?? CLEAR_STATE),
     pausedNow: () => over.pausedLater ?? false,
-    publishNow: () =>
+    readPostSettings: () =>
       Promise.resolve(
-        over.publishLater === undefined ? (over.publish ?? 'draft') : over.publishLater,
+        over.publishLater === null
+          ? null
+          : {
+              publish: over.publishLater ?? over.publish ?? 'draft',
+              skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
+              skipAuthors: over.skipAuthorsLater ?? [],
+            },
       ),
     state: {
       login: over.login === undefined ? OWNER : over.login,

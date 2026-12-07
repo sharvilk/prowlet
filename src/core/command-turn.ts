@@ -23,7 +23,7 @@
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
 import type { CommandContext } from './commands.js'
-import { resolveConfig } from './config.js'
+import { readResolvedConfig } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
 import { engineReason, failureSentence, shortSha, watchFailureSentence } from './history.js'
@@ -38,7 +38,7 @@ import {
 import type { NotifiedJob } from './notifications.js'
 import { readPrState } from './prStateReader.js'
 import { publishStep, stepEvents } from './publishStep.js'
-import type { PublishStepInput, PublishStepResult } from './publishStep.js'
+import type { PostSettings, PublishStepInput, PublishStepResult } from './publishStep.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
 import type { SchedulingCondition } from './scheduling.js'
@@ -47,7 +47,6 @@ import { MAX_CLAIM_ATTEMPTS, claimReviewJob, failedItsJob } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
 import type { StopSignal } from './ports.js'
 import { resolveRepo } from './watch-scope.js'
-import type { PublishMode } from './watch-scope.js'
 import { MAX_EVENTS } from './watch-types.js'
 import type { FailureKind, HistoryEvent } from './watch-types.js'
 import { formatLocal, localDay } from './zonedTime.js'
@@ -240,14 +239,17 @@ function pausedNow(store: State['store']): boolean {
   }
 }
 
-/** The repository's `publish` setting from `config.toml` as it is now; null when the file cannot be read or is no longer valid. */
-async function publishNow({ context }: State, repo: string): Promise<PublishMode | null> {
-  const { app } = context.ports
+/** What `config.toml` says now about posting on the repository; null when the file is missing or cannot be read, or is no longer valid. */
+async function postSettingsNow({ context }: State, repo: string): Promise<PostSettings | null> {
   try {
-    const file = await app.readConfig()
-    if (file.kind === 'unreadable') return null
-    const resolved = resolveConfig(file.kind === 'text' ? file.text : '', app.systemTimeZone())
-    return resolved.ok ? resolveRepo(resolved.config.watch, repo).settings.publish : null
+    const resolved = await readResolvedConfig(context.ports.app)
+    if (resolved === null || !resolved.ok) return null
+    const { watch } = resolved.config
+    return {
+      publish: resolveRepo(watch, repo).settings.publish,
+      skipLabels: watch.skipLabels,
+      skipAuthors: watch.skipAuthors,
+    }
   } catch {
     return null
   }
@@ -438,7 +440,7 @@ export async function claimAndReview(
       publish: resolveRepo(deps.config, target.repo).settings.publish,
       readState: (repo, number) => readPrState(deps.http, repo, number),
       pausedNow: () => pausedNow(store),
-      publishNow: () => publishNow(state, target.repo),
+      readPostSettings: () => postSettingsNow(state, target.repo),
       notified,
       now: clock.now(),
       http: deps.http,

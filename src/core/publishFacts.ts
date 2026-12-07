@@ -11,6 +11,7 @@ import { readApprovalFacts } from './approvalFacts.js'
 import type { ApprovalFacts } from './approvalFacts.js'
 import { rateLimitWait } from './github-api.js'
 import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
+import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
 import { asciiLower, readMarker } from './marker.js'
 import type { LivePull } from './publisher.js'
 import type { GithubHttp } from './watch-ports.js'
@@ -21,11 +22,6 @@ export const MAX_COMMIT_MESSAGES = 250
 const PAGE_SIZE = 100
 const COMMIT_PAGES = 3
 const REVIEW_PAGES = 5
-
-type Obj = Record<string, unknown>
-
-const asObj = (value: unknown): Obj | null =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Obj) : null
 
 /** What the reads below wait before their one retry of a transient failure. */
 export const RETRY_AFTER_MS = 2000
@@ -70,23 +66,29 @@ export type PullDetails = {
   rawTitle: string
   rawBody: string
   /** The teams the review was requested from, by id, with the slug when GitHub gave a plain one. */
-  requestedTeams: { id: number; slug: string | null }[]
+  requestedTeams: RequestedTeam[]
   /** The pull request's own count of its commits; null when it is missing or not a whole number. */
   commitCount: number | null
 }
 
 const MAX_SLUG_CHARS = 100
+/** What a team's slug may look like to be named in a review: letters, digits, `_`, `.` and `-`. */
+const PLAIN_SLUG = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 
-/** The requested teams, each with its id and its slug cleaned like other GitHub text; a slug that is not text is null. */
-function requestedTeamsOf(value: unknown): { id: number; slug: string | null }[] {
+/** A requested team: its id, and its slug only when it is a plain team name (after the usual cleaning); else null. */
+export type RequestedTeam = { id: number; slug: string | null }
+
+/** The requested teams of a pull request; an entry without a whole-number id is skipped. */
+export function requestedTeamsOf(value: unknown): RequestedTeam[] {
   if (!Array.isArray(value)) return []
-  const teams: { id: number; slug: string | null }[] = []
+  const teams: RequestedTeam[] = []
   for (const entry of value as unknown[]) {
-    const team = asObj(entry)
-    const id = team?.['id']
-    if (team === null || typeof id !== 'number' || !Number.isSafeInteger(id)) continue
-    const slug = team['slug']
-    teams.push({ id, slug: typeof slug === 'string' ? cleanText(slug, MAX_SLUG_CHARS) : null })
+    if (!isRecord(entry)) continue
+    const id = wholeNumber(entry['id'])
+    if (id === null) continue
+    const slug = entry['slug']
+    const cleaned = typeof slug === 'string' ? cleanText(slug, MAX_SLUG_CHARS) : ''
+    teams.push({ id, slug: PLAIN_SLUG.test(cleaned) ? cleaned : null })
   }
   return teams
 }
@@ -104,8 +106,8 @@ export async function readPullDetails(
   const got = await getBody(http, pullPath(repo, number), sleep)
   if (!got.ok) return { ok: false, reason: got.why === 'access' ? 'access' : 'unreadable' }
   const json = got.body
-  const root = asObj(json)
-  if (root === null) return { ok: false, reason: 'unreadable' }
+  if (!isRecord(json)) return { ok: false, reason: 'unreadable' }
+  const root = json
   try {
     const pull = parsePull(json)
     const approval = readApprovalFacts(json)
@@ -120,10 +122,7 @@ export async function readPullDetails(
         rawTitle: title,
         rawBody: body ?? '',
         requestedTeams: requestedTeamsOf(root['requested_teams']),
-        commitCount:
-          typeof commits === 'number' && Number.isSafeInteger(commits) && commits >= 0
-            ? commits
-            : null,
+        commitCount: wholeNumber(commits),
       },
     }
   } catch {
@@ -158,7 +157,7 @@ export async function readCommitMessages(
     if (!got.ok || !Array.isArray(got.body)) return { messages, complete: false }
     const body = got.body as unknown[]
     for (const entry of body) {
-      const message = asObj(asObj(entry)?.['commit'])?.['message']
+      const message = (isRecord(entry) ? optionalRecord(entry, 'commit') : null)?.['message']
       if (typeof message !== 'string') return { messages, complete: false }
       messages.push(message)
     }
@@ -212,6 +211,8 @@ export type ViewerReviews = {
   pending: PendingFound
   /** The viewer has a submitted review (any state but pending) on the pull request. Not read once their own pending review for the head is found. */
   submitted: boolean
+  /** The id of a review the viewer already submitted that carries PRowlet's marker for this head; null when none was seen. */
+  postedForHead: number | null
 }
 
 /**
@@ -229,34 +230,37 @@ export async function findViewerReviews(
 ): Promise<ViewerReviews> {
   let seen: 'earlier' | 'foreign' | 'none' = 'none'
   let submitted = false
+  let postedForHead: number | null = null
   for (let page = 1; page <= REVIEW_PAGES; page++) {
     const got = await getBody(
       http,
       `${pullPath(repo, number)}/reviews?per_page=${PAGE_SIZE}&page=${page}`,
     )
-    if (!got.ok || !Array.isArray(got.body)) return { pending: { kind: 'unreadable' }, submitted }
+    if (!got.ok || !Array.isArray(got.body)) {
+      return { pending: { kind: 'unreadable' }, submitted, postedForHead }
+    }
     const body = got.body as unknown[]
     for (const entry of body) {
-      const review = asObj(entry)
-      if (review === null) continue
-      const id = review['id']
-      const text = review['body']
-      const login = asObj(review['user'])?.['login']
+      if (!isRecord(entry)) continue
+      const id = wholeNumber(entry['id'], 1)
+      const text = entry['body']
+      const login = optionalRecord(entry, 'user')?.['login']
       if (typeof login !== 'string' || asciiLower(login) !== asciiLower(viewer)) continue
-      if (review['state'] !== 'PENDING') {
+      const marked = typeof text === 'string' ? readMarker(text, login, viewer) : null
+      if (entry['state'] !== 'PENDING') {
         submitted = true
+        if (marked === head && id !== null) postedForHead = id
         continue
       }
-      const marked = typeof text === 'string' ? readMarker(text, login, viewer) : null
-      if (marked === head && typeof id === 'number' && Number.isSafeInteger(id) && id > 0) {
-        return { pending: { kind: 'own', id }, submitted }
+      if (marked === head && id !== null) {
+        return { pending: { kind: 'own', id }, submitted, postedForHead }
       }
       if (marked !== null && marked !== head) seen = 'earlier'
       else if (marked === null && seen !== 'earlier') seen = 'foreign'
     }
     if (body.length < PAGE_SIZE) break
   }
-  return { pending: { kind: seen }, submitted }
+  return { pending: { kind: seen }, submitted, postedForHead }
 }
 
 /** `findViewerReviews` for a caller that only needs the viewer's pending review. */

@@ -66,7 +66,7 @@ export type SaveResult = {
 /** The repository id pinned the first time a repository was read: `repositoryId` is digits as text; null when what is stored is not 1 to 20 digits. */
 export type RepoPin = { repo: string; repositoryId: string | null; pinnedAt: number }
 
-export type OutcomeKind = 'approved' | 'needs_you' | 'draft'
+export type OutcomeKind = 'approved' | 'needs_you' | 'draft' | 'posted'
 
 /** What a finished review did on GitHub. `reviewId` is null only for `needs_you`, which wrote nothing. */
 export type NewOutcome = {

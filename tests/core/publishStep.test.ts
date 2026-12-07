@@ -325,7 +325,7 @@ describe('publishing a review: each decision row', () => {
   it('counts every finding in the draft, dropped ones too', async () => {
     const t = build({ outcome: outcomeOf({ kept: [blocker(), nit()], dropped: [major()] }) })
     const step = await t.step()
-    assert.deepEqual(step.notification?.counts, { blocker: 1, nit: 1, question: 1 })
+    assert.deepEqual(step.notification?.counts, { blocker: 1, nit: 1, major: 1 })
   })
 
   it('a change to a workflow file: a private draft and a needs-you notice that points at it', async () => {
@@ -691,7 +691,7 @@ describe('publishing a review: facts and failures', () => {
       assert.equal(step.notification?.reviewId, null)
       assert.equal(
         step.notification?.summary,
-        'The draft could not be written, so it needs your own review.',
+        'The review could not be written, so it needs your own review.',
       )
       assert.deepEqual(step.outcome, {
         kind: 'needs_you',
@@ -699,7 +699,7 @@ describe('publishing a review: facts and failures', () => {
         postedHead: HEAD,
         repositoryId: '5001',
       })
-      assert.equal(step.note, `the draft could not be written (${kind})`)
+      assert.equal(step.note, `the review could not be written (${kind})`)
       assert.equal(step.reviewId, null)
     })
   }
@@ -1040,9 +1040,10 @@ describe('publishing a review: rate-limit refusals and the other notes', () => {
 })
 
 describe('the writer the publish step is given', () => {
-  it('can only create a pending review and submit one as a Comment: the type has no other call', () => {
-    const only: keyof CommentWriter extends 'createPendingReview' | 'submitComment' ? true : never =
-      true
+  it('can only create a pending review or a Comment review: the type has no other call', () => {
+    const only: keyof CommentWriter extends 'createPendingReview' | 'createCommentReview'
+      ? true
+      : never = true
     assert.equal(only, true)
   })
 })
@@ -1118,7 +1119,7 @@ describe('publishing a review: it never submits, dismisses or deletes', () => {
       assert.deepEqual(forbidden, [], `run ${i}`)
       assert.ok(t.w.created().length <= 2, `run ${i}: at most the one retry the publisher makes`)
       assert.ok(
-        t.w.reads.every((r) => r === 'createPendingReview' || r === 'submitComment'),
+        t.w.reads.every((r) => r === 'createPendingReview' || r === 'createCommentReview'),
         `run ${i}: ${t.w.reads.join()}`,
       )
       if (t.input.dry) {

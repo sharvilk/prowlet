@@ -12,7 +12,7 @@
 
 import { asciiLower, readMarker } from './marker.js'
 
-export type HeadMoveRecordKind = 'approved' | 'needs_you' | 'draft'
+export type HeadMoveRecordKind = 'approved' | 'needs_you' | 'draft' | 'posted'
 
 /** One stored outcome. `reviewId` may be null only for `needs_you`, which writes nothing to GitHub. */
 export type HeadMoveRecord = {
@@ -55,6 +55,7 @@ export type HeadMoveNoneReason =
   | 'head_unchanged'
   | 'already_dismissed'
   | 'draft_waits_for_re_request'
+  | 'posted_waits_for_re_request'
   | 'superseded_by_newer_record'
   | 'duplicate_record'
 
@@ -100,7 +101,12 @@ export type HeadMoveRuleDecision =
 export type HeadMoveDecision = HeadMoveRuleDecision | HeadMoveMalformedDecision
 
 const SHA = /^[0-9a-f]{40}$/
-const KIND_RANK: Record<HeadMoveRecordKind, number> = { needs_you: 2, approved: 1, draft: 0 }
+const KIND_RANK: Record<HeadMoveRecordKind, number> = {
+  needs_you: 2,
+  approved: 1,
+  draft: 0,
+  posted: 0,
+}
 const KIND_ORDER: Record<HeadMoveRuleDecision['kind'], number> = {
   forget: 0,
   needs_you: 1,
@@ -117,7 +123,7 @@ function validSha(value: unknown): string | null {
 }
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
-const KINDS: readonly string[] = ['approved', 'needs_you', 'draft']
+const KINDS: readonly string[] = ['approved', 'needs_you', 'draft', 'posted']
 const REPO_NAME = /^[^/\s]+\/[^/\s]+$/
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -404,8 +410,10 @@ function decide(raw: unknown): HeadMoveDecision[] {
     const record = records[index]
     const e = evaluated[index]
     if (record === undefined || e === undefined || !e.moved) continue
-    if (record.kind === 'draft') {
-      replace(entries, index, { kind: 'none', reason: 'draft_waits_for_re_request', record })
+    if (record.kind === 'draft' || record.kind === 'posted') {
+      const reason =
+        record.kind === 'draft' ? 'draft_waits_for_re_request' : 'posted_waits_for_re_request'
+      replace(entries, index, { kind: 'none', reason, record })
       continue
     }
     const own = e.decision

@@ -1,9 +1,10 @@
 // Turns the publication policy's decision into a review on GitHub, through the writer port and nothing
-// else: a private pending draft, or (for a `comment` decision) the same pending review submitted as a
-// Comment. It never submits an approval or a request for changes and never deletes a review.
+// else: a private pending draft, or (for a `comment` decision) one review submitted as a Comment in a
+// single request. It never approves, never requests changes and never deletes a review.
 //
-//   decision ─► checks on the live pull request ─► createPendingReview ─► draft:   stop (the owner sends it)
-//                                                                       └ comment: re-check, then submit COMMENT
+//   decision ─► the pull request read again ─► draft:    createPendingReview (the owner sends it)
+//                                          └─► comment:  beforeSubmit says go ─► createCommentReview
+//                                                        beforeSubmit says no ─► createPendingReview (a draft)
 //
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
@@ -13,7 +14,13 @@ import { CATEGORIES, SEVERITIES, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
 import { markerFor } from './marker.js'
 import type { Decision } from './publication-types.js'
-import type { CommentWriter, ReviewComment, WriteFailureKind } from './review-writer-types.js'
+import type { StateNote } from './prState.js'
+import type {
+  CommentWriter,
+  DraftWriter,
+  ReviewComment,
+  WriteFailureKind,
+} from './review-writer-types.js'
 import { MAX_COMMENTS } from './review-writer-types.js'
 import type { PullFacts as LivePullFacts } from './watch-types.js'
 
@@ -63,21 +70,14 @@ export type PublishFindings = {
   /** Findings above a nit that stand. */
   blocking: readonly CleanedFinding[]
   /** Findings above a nit that the cross-examination disputed and the verifier could not disprove; always shown, worded as questions. */
+  questions: readonly CleanedFinding[]
+  /** Findings above a nit that the verifier dropped (refuted, or unsure without a dispute): listed in a draft as refuted, never in a Comment. */
   dropped: readonly CleanedFinding[]
   nits: readonly CleanedFinding[]
 }
 
-/** Fixed sentences about the pull request's state: all of them, and the ones that stop an approval. */
-export type StateNotes = {
-  lines: readonly string[]
-  blocking: readonly string[]
-}
-
-/** Why a Comment that was decided was not submitted; the review stays a private draft. */
-export type NotPostedWhy = 'head_moved' | 'paused' | 'setting_changed' | 'unreadable'
-
-/** The answer of the check made right before a Comment is submitted. */
-export type StillWanted = { ok: true } | { ok: false; why: Exclude<NotPostedWhy, 'head_moved'> }
+/** Why a Comment that was decided was left as a private draft instead. */
+export type NotPostedWhy = 'paused' | 'setting_changed' | 'skipped' | 'unreadable'
 
 /** The pull request as GitHub shows it now. `null` from the reader means it no longer exists. */
 export type LivePull = Pick<
@@ -87,8 +87,7 @@ export type LivePull = Pick<
 
 export type PullReader = (repo: string, number: number) => Promise<LivePull | null>
 
-export type PublishInput = {
-  decision: Decision
+type Shared = {
   /** The commit the review read: 40 lower-case hex digits (or 64). */
   reviewedHead: string
   job: { repo: string; number: number; head: string }
@@ -97,30 +96,45 @@ export type PublishInput = {
   /** Required files the review did not open in full (hash-only lockfiles, files no Read covered). */
   notOpened: readonly string[]
   /** Deleted files and exempt binary files, which are never opened; the footer says which they are. */
-  deleted?: readonly string[]
-  binary?: readonly string[]
+  deleted: readonly string[]
+  binary: readonly string[]
   /** The owner's login, for the footer. */
   ownerLogin: string
   /** The signed-in account. */
   viewerLogin: string
-  /** The pull request's state lines, read at publish time; empty when nothing needs saying. */
-  stateNotes?: StateNotes
-  /**
-   * Set when the owner was asked only through a team: the team's slug as cleaned, or null when it could
-   * not be read. The body says so in one fixed line.
-   */
+  /** The pull request's state, read at publish time; empty when there is nothing to say. */
+  stateNotes: readonly StateNote[]
+  /** Set when the owner was asked only through a team: that team's plain slug, or null when there is none to name. */
   team?: { slug: string | null }
-  /** Whether a Comment may still be submitted (not paused, the repository still posts); asked right before the submit. */
-  stillWanted?: () => Promise<StillWanted>
   readPull: PullReader
-  writer: CommentWriter
 }
+
+/** A draft, a needs-you item that keeps its draft, or nothing to write: only the draft call is offered. */
+export type DraftInput = Shared & {
+  decision: Exclude<Decision, { kind: 'comment' }>
+  writer: DraftWriter
+}
+
+/** A Comment: also the last look before it is posted, and the way to find a review that may already be posted. */
+export type CommentInput = Shared & {
+  decision: Extract<Decision, { kind: 'comment' }>
+  writer: CommentWriter
+  /**
+   * Asked right after the pull request was read again and passed, right before the Comment is posted:
+   * not paused, the repository still says `post`, no skip label or author. Null lets the Comment go;
+   * a reason leaves the review a private draft.
+   */
+  beforeSubmit: (live: LivePull) => Promise<NotPostedWhy | null>
+  /** The id of a review the owner already submitted that carries this head's marker, or null (also when the list cannot be read). */
+  lookUpPosted: () => Promise<number | null>
+}
+
+export type PublishInput = DraftInput | CommentInput
 
 export type PublishOutcome =
   | { kind: 'drafted'; reviewId: number; inline: number; inBody: number; sentence: string }
   | { kind: 'posted'; reviewId: number; inline: number; inBody: number; sentence: string }
   | { kind: 'kept_as_draft'; reviewId: number; why: NotPostedWhy; sentence: string }
-  | { kind: 'submit_failed'; reviewId: number; failure: WriteFailureKind; sentence: string }
   | { kind: 'silent'; sentence: string }
   | { kind: 'needs_you_no_write'; sentence: string }
   | { kind: 'approval_not_enabled'; sentence: string }
@@ -135,20 +149,21 @@ export type PublishOutcome =
   | { kind: 'write_failed'; failure: WriteFailureKind; retryAfterMs?: number; sentence: string }
   | { kind: 'bad_input'; sentence: string }
 
+/** What the owner is told when a Comment was decided and the review was left a private draft; one sentence per reason. */
+export const NOT_POSTED_SUMMARIES: Readonly<Record<NotPostedWhy, string>> = {
+  paused:
+    'PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.',
+  setting_changed:
+    'The repository no longer posts reviews, so the review stays a private draft for you to send.',
+  skipped:
+    'The pull request or its author is now on a skip list, so the review stays a private draft for you to send.',
+  unreadable:
+    'The check right before posting could not be made, so the review stays a private draft for you to send.',
+}
+
 export const SENTENCES = {
   drafted: 'a private draft review was left for the owner to check and send',
   posted: 'a Comment review was posted for the owner',
-  kept_as_draft: {
-    head_moved:
-      'the Comment was not posted: the pull request moved before it could be sent, so the review stays a private draft',
-    paused:
-      'the Comment was not posted: PRowlet was paused before it could be sent, so the review stays a private draft',
-    setting_changed:
-      'the Comment was not posted: the repository no longer posts, so the review stays a private draft',
-    unreadable:
-      'the Comment was not posted: the check right before sending could not be made, so the review stays a private draft',
-  },
-  submit_failed: 'the Comment could not be submitted, so the review stays a private draft',
   silent: 'nothing was written: the policy decided to stay silent',
   needs_you_no_write:
     'nothing was written: this pull request needs the owner, and no draft is allowed',
@@ -164,7 +179,7 @@ export const SENTENCES = {
     "nothing was written: a pending review already exists on this pull request and may be the owner's own, so it needs the owner",
   review_too_long:
     'nothing was written: the review is too long to post even with every finding shown by title',
-  write_failed: 'the draft could not be written',
+  write_failed: 'the review could not be written',
   bad_input: 'nothing was written: the publisher was given input it does not accept',
 } as const
 
@@ -173,7 +188,7 @@ const MAX_BODY_CHARS = 60_000
 const MAX_LISTED_FILES = 50
 const MAX_SHOWN_CHARS = 200
 
-type Fixed = 'drafted' | 'posted' | 'kept_as_draft' | 'submit_failed' | 'write_failed'
+type Fixed = 'drafted' | 'posted' | 'kept_as_draft' | 'write_failed'
 
 function outcome<K extends Exclude<PublishOutcome['kind'], Fixed>>(
   kind: K,
@@ -214,17 +229,25 @@ function place(finding: CleanedFinding): string {
   return shown(`${finding.path}:${finding.line}${end}`)
 }
 
-function heading(finding: CleanedFinding, question = false): string {
-  const label = question ? `Question (${finding.severity})` : finding.severity
-  return `**${inert(`${label}: ${finding.title}`)}**`
+/** How a finding is listed: a plain finding, a question (disputed, not disproved), or a refuted one (a draft only). */
+type Kind = 'finding' | 'question' | 'refuted'
+
+const LABELS: Readonly<Record<Kind, (severity: string) => string>> = {
+  finding: (severity) => severity,
+  question: (severity) => `Question (${severity})`,
+  refuted: (severity) => `Refuted (${severity})`,
+}
+
+function heading(finding: CleanedFinding, kind: Kind = 'finding'): string {
+  return `**${inert(`${LABELS[kind](finding.severity)}: ${finding.title}`)}**`
 }
 
 /** The fixed sentence that opens a disputed finding's text, so it reads as a question. */
 const QUESTION_LEAD =
   'A cross-check disputed this and PRowlet could not rule it out. Could you confirm whether it is a problem?'
 
-const questionBody = (finding: CleanedFinding): string =>
-  `${QUESTION_LEAD}\n\n${inert(finding.body)}`
+const bodyOf = (finding: CleanedFinding, kind: Kind): string =>
+  kind === 'question' ? `${QUESTION_LEAD}\n\n${inert(finding.body)}` : inert(finding.body)
 
 function anchored(finding: CleanedFinding): boolean {
   return finding.anchor === 'inline' && finding.line !== null
@@ -242,10 +265,9 @@ function asComment(finding: CleanedFinding): ReviewComment {
   return end !== null && end > line ? { ...base, startLine: line, startSide: 'RIGHT' } : base
 }
 
-function listItem(finding: CleanedFinding, full: boolean, question = false): string {
-  const head = `- ${place(finding)} ${heading(finding, question)}`
-  const body = question ? questionBody(finding) : inert(finding.body)
-  return full ? `${head}\n\n${indent(body)}` : head
+function listItem(finding: CleanedFinding, full: boolean, kind: Kind): string {
+  const head = `- ${place(finding)} ${heading(finding, kind)}`
+  return full ? `${head}\n\n${indent(bodyOf(finding, kind))}` : head
 }
 
 function indent(text: string): string {
@@ -257,28 +279,26 @@ function indent(text: string): string {
 
 type Sections = {
   blocking: readonly CleanedFinding[]
+  questions: readonly CleanedFinding[]
   dropped: readonly CleanedFinding[]
   nits: readonly CleanedFinding[]
   inlineCount: number
 }
 
-/** Said when approval is not the reason a Comment is not an approval: approving is not switched on. */
+/** Said when approval is not what a Comment's state is waiting for: approving is not switched on. */
 export const NOT_SWITCHED_ON = 'approving is not switched on in PRowlet'
 
-/** A state line as the tail of a sentence: `Not approvable until...` reads as `not approvable until...`. */
-const asReason = (line: string): string =>
-  line.replace(/^(Not|The|Checks|Whether) /, (word) => word.toLowerCase()).replace(/\.$/, '')
-
-/** The reason a clean Comment gives for not approving: the state's own blockers, else the fixed one. */
-export function notApprovedReason(notes: StateNotes): string {
-  return notes.blocking.length === 0 ? NOT_SWITCHED_ON : notes.blocking.map(asReason).join('; ')
+/** The reason a short Comment gives for not approving: the state's own blockers, else the fixed one. */
+export function notApprovedReason(notes: readonly StateNote[]): string {
+  const reasons = notes.filter((note) => note.blocks).map((note) => note.reason)
+  return reasons.length === 0 ? NOT_SWITCHED_ON : reasons.join('; ')
 }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
 
 /**
- * The findings counted by severity, highest first, then questions and nits: `2 minor findings and
- * 1 question`, `1 major finding`, or `no findings`.
+ * The findings counted by severity, highest first, then questions, refuted ones and nits: `2 minor
+ * findings and 1 question`, `1 major finding`, or `no findings`.
  */
 export function countLine(findings: PublishFindings): string {
   const parts: string[] = []
@@ -286,15 +306,18 @@ export function countLine(findings: PublishFindings): string {
     const n = findings.blocking.filter((f) => f.severity === severity).length
     if (n > 0) parts.push(plural(n, `${severity} finding`, `${severity} findings`))
   }
-  if (findings.dropped.length > 0)
-    parts.push(plural(findings.dropped.length, 'question', 'questions'))
-  if (findings.nits.length > 0) parts.push(plural(findings.nits.length, 'nit', 'nits'))
+  const counted: [number, string, string][] = [
+    [findings.questions.length, 'question', 'questions'],
+    [findings.dropped.length, 'refuted finding', 'refuted findings'],
+    [findings.nits.length, 'nit', 'nits'],
+  ]
+  for (const [n, one, many] of counted) if (n > 0) parts.push(plural(n, one, many))
   if (parts.length === 0) return 'no findings'
   const last = parts.pop() as string
   return parts.length === 0 ? last : `${parts.join(', ')} and ${last}`
 }
 
-function footerLines(input: ReadInput): string[] {
+function footerLines(input: ReadInput, posted: boolean): string[] {
   const lenses =
     input.lensesRan.length === 0 ? 'none' : input.lensesRan.map((lens) => shown(lens)).join(', ')
   const all = [
@@ -306,10 +329,9 @@ function footerLines(input: ReadInput): string[] {
   const more = all.length - listed.length
   const files =
     all.length === 0 ? 'none' : `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
-  const first =
-    input.decision.kind === 'comment'
-      ? `Posted by PRowlet for @${input.ownerLogin} · reviewed at ${input.reviewedHead}`
-      : `Drafted with PRowlet, checked and sent by @${input.ownerLogin} · reviewed at ${input.reviewedHead}`
+  const first = posted
+    ? `Posted by PRowlet for @${input.ownerLogin} · reviewed at ${input.reviewedHead}`
+    : `Drafted with PRowlet, checked and sent by @${input.ownerLogin} · reviewed at ${input.reviewedHead}`
   return [first, `Lenses that ran: ${lenses}.`, `Reviewed from the diff only: ${files}.`]
 }
 
@@ -325,15 +347,31 @@ function teamLine(team: { slug: string | null }): string {
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
 function firstLines(input: ReadInput, sections: Sections): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
-  const { blocking, dropped, nits } = input.findings
-  if (input.decision.kind === 'comment' && blocking.length === 0 && dropped.length === 0) {
+  if (input.decision.kind === 'comment' && input.decision.reason === 'no_blocking') {
     const lines = [
       `No blocking findings. Not approved because: ${notApprovedReason(input.stateNotes)}.`,
     ]
+    const { nits } = input.findings
     if (nits.length > 0) lines.push(`${plural(nits.length, 'nit', 'nits')}; ${where}`)
     return lines
   }
   return [`PRowlet found ${countLine(input.findings)}; ${where}`]
+}
+
+/** The groups in the order the body lists them, with how each item is labelled. */
+function groups(
+  sections: Sections,
+): { title: string; items: readonly CleanedFinding[]; kind: Kind }[] {
+  return [
+    { title: 'Questions, listed here', items: sections.questions, kind: 'question' },
+    { title: 'Findings, listed here', items: sections.blocking, kind: 'finding' },
+    {
+      title: 'Refuted by the verifier, shown so none is lost',
+      items: sections.dropped,
+      kind: 'refuted',
+    },
+    { title: 'Nits, listed here', items: sections.nits, kind: 'finding' },
+  ]
 }
 
 /** Which findings are shown in full; every other one is listed by its title. */
@@ -341,24 +379,22 @@ function render(
   input: ReadInput,
   sections: Sections,
   marker: string,
+  posted: boolean,
   full: ReadonlySet<CleanedFinding>,
   titleOnly: number,
 ): string {
   const lines: string[] = firstLines(input, sections)
   if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
   if (input.team !== undefined) lines.push('', teamLine(input.team))
-  if (input.stateNotes.lines.length > 0) {
-    lines.push('', ...input.stateNotes.lines.map((line) => `- ${line}`))
+  if (input.stateNotes.length > 0) {
+    lines.push('', ...input.stateNotes.map((note) => `- ${note.text}`))
   }
-  const group = (title: string, items: readonly CleanedFinding[], question = false): void => {
-    if (items.length === 0) return
+  for (const { title, items, kind } of groups(sections)) {
+    if (items.length === 0) continue
     lines.push('', `**${title}**`, '')
-    lines.push(items.map((item) => listItem(item, full.has(item), question)).join('\n\n'))
+    lines.push(items.map((item) => listItem(item, full.has(item), kind)).join('\n\n'))
   }
-  group('Questions, listed here', sections.dropped, true)
-  group('Findings, listed here', sections.blocking)
-  group('Nits, listed here', sections.nits)
-  lines.push('', ...footerLines(input))
+  lines.push('', ...footerLines(input, posted))
   // The marker comes last, after every other line, so that it is the last non-blank line.
   const text = lines.join('\n').replace(/<!--/g, '&lt;!--')
   return `${text}\n\n${marker}`
@@ -366,26 +402,33 @@ function render(
 
 /**
  * The review body that fits GitHub's limit, or null when even titles alone do not. Full text when
- * everything fits; otherwise as many full items as fit (questions first, then findings, then
- * nits), the rest by title, and a fixed line saying how many are title-only. Nothing is cut silently.
+ * everything fits; otherwise as many full items as fit (questions first, then findings, then refuted
+ * ones, then nits), the rest by title, and a fixed line saying how many are title-only. Nothing is cut silently.
  */
-function bodyFor(input: ReadInput, sections: Sections, marker: string): string | null {
-  const all = [...sections.dropped, ...sections.blocking, ...sections.nits]
-  const everything = render(input, sections, marker, new Set(all), 0)
+function bodyFor(
+  input: ReadInput,
+  sections: Sections,
+  marker: string,
+  posted: boolean,
+): string | null {
+  const ordered = groups(sections).flatMap(({ items, kind }) =>
+    items.map((item) => ({ item, kind })),
+  )
+  const all = ordered.map(({ item }) => item)
+  const everything = render(input, sections, marker, posted, new Set(all), 0)
   if (everything.length <= MAX_BODY_CHARS) return everything
   // The notice for every finding is the longest it can be, so a budget made with it always holds.
-  let room = MAX_BODY_CHARS - render(input, sections, marker, new Set(), all.length).length
+  let room = MAX_BODY_CHARS - render(input, sections, marker, posted, new Set(), all.length).length
   if (room < 0) return null
   const chosen = new Set<CleanedFinding>()
-  for (const item of all) {
-    const question = sections.dropped.includes(item)
-    const extra = listItem(item, true, question).length - listItem(item, false, question).length
+  for (const { item, kind } of ordered) {
+    const extra = listItem(item, true, kind).length - listItem(item, false, kind).length
     if (extra <= room) {
       chosen.add(item)
       room -= extra
     }
   }
-  const body = render(input, sections, marker, chosen, all.length - chosen.size)
+  const body = render(input, sections, marker, posted, chosen, all.length - chosen.size)
   return body.length <= MAX_BODY_CHARS ? body : null
 }
 
@@ -404,6 +447,7 @@ function plan(
     comments: inline.map(asComment),
     sections: {
       blocking: rest.filter((f) => isAboveNit(f.severity)),
+      questions: input.findings.questions,
       dropped: input.findings.dropped,
       nits: rest.filter((f) => !isAboveNit(f.severity)),
       inlineCount: inline.length,
@@ -412,19 +456,17 @@ function plan(
 }
 
 /** What `publish` keeps of its input after the one check: its own copy of every field it uses. */
-type ReadInput = Omit<
-  PublishInput,
-  'decision' | 'writer' | 'deleted' | 'binary' | 'stateNotes' | 'stillWanted'
-> & {
-  decision: { kind: Decision['kind']; draftAllowed: boolean }
-  deleted: readonly string[]
-  binary: readonly string[]
-  stateNotes: StateNotes
-  stillWanted: () => Promise<StillWanted>
-  /** The writer's create call, read once at the check and bound to its writer. */
-  create: CommentWriter['createPendingReview']
-  /** The writer's submit-as-Comment call, read once and bound; null unless the decision is a comment. */
-  submit: CommentWriter['submitComment'] | null
+type ReadInput = Omit<Shared, 'readPull'> & {
+  decision: { kind: Decision['kind']; reason: string; draftAllowed: boolean }
+  readPull: PullReader
+  /** The writer's draft call, read once at the check and bound to its writer. */
+  create: DraftWriter['createPendingReview']
+  /** The Comment pieces, read once and bound; null unless the decision is a comment. */
+  comment: {
+    post: CommentWriter['createCommentReview']
+    beforeSubmit: CommentInput['beforeSubmit']
+    lookUpPosted: CommentInput['lookUpPosted']
+  } | null
 }
 
 const DECISION_KINDS: readonly string[] = ['silent', 'needs-you', 'draft', 'comment', 'approve']
@@ -432,14 +474,17 @@ const DECISION_KINDS: readonly string[] = ['silent', 'needs-you', 'draft', 'comm
 const MAX_NOTE_CHARS = 400
 
 /** The state notes tested the same way, or null. */
-function readNotes(value: unknown): StateNotes | null {
-  if (value === undefined) return { lines: [], blocking: [] }
-  if (!isRecord(value)) return null
-  const lines = stringList(value.lines)
-  const blocking = stringList(value.blocking)
-  if (lines === null || blocking === null) return null
-  if ([...lines, ...blocking].some((line) => line.length > MAX_NOTE_CHARS)) return null
-  return { lines, blocking }
+function readNotes(value: unknown): StateNote[] | null {
+  if (!Array.isArray(value)) return null
+  const notes: StateNote[] = []
+  for (const entry of value as unknown[]) {
+    if (!isRecord(entry)) return null
+    const { text, blocks, reason } = entry
+    if (!isText(text) || !isText(reason) || typeof blocks !== 'boolean') return null
+    if (text.length > MAX_NOTE_CHARS || reason.length > MAX_NOTE_CHARS) return null
+    notes.push({ text, blocks, reason })
+  }
+  return notes
 }
 
 /** A copy of a list whose entries are all strings, or null. */
@@ -475,7 +520,8 @@ function readInput(given: PublishInput): ReadInput | null {
       binary,
       stateNotes,
       team,
-      stillWanted,
+      beforeSubmit,
+      lookUpPosted,
       ownerLogin,
       viewerLogin,
       readPull,
@@ -489,22 +535,29 @@ function readInput(given: PublishInput): ReadInput | null {
     if (kind === 'needs-you' && (!isText(summary) || typeof draftAllowed !== 'boolean')) return null
     if (kind === 'silent' && typeof noFindingsDue !== 'boolean') return null
     const { repo, number, head } = job
-    const { blocking, dropped, nits } = findings
+    const { blocking, questions, dropped, nits } = findings
     if (!isText(repo) || !isCount(number) || !isText(head)) return null
     if (!isText(reviewedHead) || markerFor(reviewedHead) === null) return null
     if (!isText(ownerLogin) || !USER_LOGIN.test(ownerLogin) || !isText(viewerLogin)) return null
     const create = writer.createPendingReview
     if (typeof readPull !== 'function' || typeof create !== 'function') return null
-    const submit = kind === 'comment' ? writer.submitComment : null
-    if (kind === 'comment' && (typeof submit !== 'function' || typeof stillWanted !== 'function')) {
+    const post = kind === 'comment' ? writer.createCommentReview : null
+    if (
+      kind === 'comment' &&
+      (typeof post !== 'function' ||
+        typeof beforeSubmit !== 'function' ||
+        typeof lookUpPosted !== 'function')
+    ) {
       return null
     }
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)
-    const gone = deleted === undefined ? [] : stringList(deleted)
-    const media = binary === undefined ? [] : stringList(binary)
+    const gone = stringList(deleted)
+    const media = stringList(binary)
     const notes = readNotes(stateNotes)
-    if (gone === null || media === null || notes === null) return null
+    if (lenses === null || skipped === null || gone === null || media === null || notes === null) {
+      return null
+    }
     let teamNote: { slug: string | null } | undefined
     if (team !== undefined) {
       if (!isRecord(team) || (team.slug !== null && typeof team.slug !== 'string')) return null
@@ -512,36 +565,55 @@ function readInput(given: PublishInput): ReadInput | null {
     }
     const groups = {
       blocking: cleanedList(blocking),
+      questions: cleanedList(questions),
       dropped: cleanedList(dropped),
       nits: cleanedList(nits),
     }
-    if (lenses === null || skipped === null) return null
-    if (groups.blocking === null || groups.dropped === null || groups.nits === null) return null
+    if (
+      groups.blocking === null ||
+      groups.questions === null ||
+      groups.dropped === null ||
+      groups.nits === null
+    ) {
+      return null
+    }
     if (
       !groups.blocking.every((f) => isAboveNit(f.severity)) ||
+      !groups.questions.every((f) => isAboveNit(f.severity)) ||
       !groups.dropped.every((f) => isAboveNit(f.severity)) ||
       !groups.nits.every((f) => !isAboveNit(f.severity))
     ) {
       return null
     }
     return {
-      decision: { kind: kind as Decision['kind'], draftAllowed: draftAllowed === true },
+      decision: { kind: kind as Decision['kind'], reason, draftAllowed: draftAllowed === true },
       reviewedHead,
       job: { repo, number, head },
-      findings: { blocking: groups.blocking, dropped: groups.dropped, nits: groups.nits },
+      // A Comment never lists what the verifier dropped.
+      findings: {
+        blocking: groups.blocking,
+        questions: groups.questions,
+        dropped: kind === 'comment' ? [] : groups.dropped,
+        nits: groups.nits,
+      },
       lensesRan: lenses,
       notOpened: skipped,
       deleted: gone,
       binary: media,
       stateNotes: notes,
       ...(teamNote === undefined ? {} : { team: teamNote }),
-      stillWanted: (stillWanted ??
-        (() => Promise.resolve({ ok: true }))) as () => Promise<StillWanted>,
       ownerLogin,
       viewerLogin,
       readPull: readPull as PullReader,
-      create: (create as CommentWriter['createPendingReview']).bind(writer),
-      submit: submit === null ? null : (submit as CommentWriter['submitComment']).bind(writer),
+      create: (create as DraftWriter['createPendingReview']).bind(writer),
+      comment:
+        post === null
+          ? null
+          : {
+              post: (post as CommentWriter['createCommentReview']).bind(writer),
+              beforeSubmit: beforeSubmit as CommentInput['beforeSubmit'],
+              lookUpPosted: lookUpPosted as CommentInput['lookUpPosted'],
+            },
     }
   } catch {
     return null
@@ -575,10 +647,10 @@ function readLive(answer: unknown): LivePull | null {
 }
 
 /**
- * Leaves one pending review pinned to the reviewed commit, or writes nothing and says why. For a
- * `comment` decision it then submits that review as a Comment, after one more look: the pull
- * request's head is the reviewed one, and the caller still wants it posted. It never submits an
- * approval or a request for changes and never deletes.
+ * Writes one review pinned to the reviewed commit, or writes nothing and says why. A draft is one
+ * pending review. A `comment` decision is first checked once more (`beforeSubmit`); if that says go, the
+ * review is posted as a Comment in a single request, and if it says no (or the pull request moved) the same
+ * review is left as a private draft. Never an approval, never a request for changes, never a delete.
  */
 export async function publish(given: PublishInput): Promise<PublishOutcome> {
   const input = readInput(given)
@@ -623,23 +695,56 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     return outcome('own_pull_request')
   }
 
+  // A Comment is posted only when the last look agrees; otherwise the same review is a draft.
+  let keptWhy: NotPostedWhy | null = null
+  if (input.comment !== null) {
+    try {
+      keptWhy = await input.comment.beforeSubmit(live)
+    } catch {
+      keptWhy = 'unreadable'
+    }
+  }
+  const post = input.comment !== null && keptWhy === null ? input.comment : null
+
   let attempt = plan(input, false)
-  let result = await write(input, attempt, marker)
+  let result = await write(input, attempt, marker, post)
   if (!result.ok && result.kind === 'line_not_in_diff' && attempt.comments.length > 0) {
     attempt = plan(input, true)
-    result = await write(input, attempt, marker)
+    result = await write(input, attempt, marker, post)
   }
   if (result.ok) {
     const inBody =
       attempt.sections.blocking.length +
+      attempt.sections.questions.length +
       attempt.sections.dropped.length +
       attempt.sections.nits.length
     const done = { reviewId: result.reviewId, inline: attempt.comments.length, inBody }
-    if (input.submit === null) return { kind: 'drafted', ...done, sentence: SENTENCES.drafted }
-    return submitComment(input, input.submit, result.reviewId, done)
+    if (post !== null) return { kind: 'posted', ...done, sentence: SENTENCES.posted }
+    if (keptWhy !== null) {
+      return {
+        kind: 'kept_as_draft',
+        reviewId: result.reviewId,
+        why: keptWhy,
+        sentence: NOT_POSTED_SUMMARIES[keptWhy],
+      }
+    }
+    return { kind: 'drafted', ...done, sentence: SENTENCES.drafted }
   }
   if (result.kind === 'too_long') return outcome('review_too_long')
   if (result.kind === 'pending_review_exists') return outcome('pending_review_exists')
+  // A failure that may have posted the Comment anyway: look for it before saying it was not written.
+  if (post !== null && AMBIGUOUS.has(result.kind)) {
+    const found = await lookedUp(post.lookUpPosted)
+    if (found !== null) {
+      return {
+        kind: 'posted',
+        reviewId: found,
+        inline: attempt.comments.length,
+        inBody: 0,
+        sentence: SENTENCES.posted,
+      }
+    }
+  }
   return {
     kind: 'write_failed',
     failure: result.kind,
@@ -648,57 +753,14 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   }
 }
 
-/** Looks once more, then submits the pending review as a Comment; anything doubtful leaves it a draft. */
-async function submitComment(
-  input: ReadInput,
-  submit: NonNullable<ReadInput['submit']>,
-  reviewId: number,
-  done: { reviewId: number; inline: number; inBody: number },
-): Promise<PublishOutcome> {
-  const kept = (why: NotPostedWhy): PublishOutcome => ({
-    kind: 'kept_as_draft',
-    reviewId,
-    why,
-    sentence: SENTENCES.kept_as_draft[why],
-  })
-  let wanted: StillWanted
+/** Write failures after which GitHub may still have made the review. */
+const AMBIGUOUS: ReadonlySet<string> = new Set(['network', 'server', 'bad_response', 'internal'])
+
+async function lookedUp(look: () => Promise<number | null>): Promise<number | null> {
   try {
-    wanted = await input.stillWanted()
+    return await look()
   } catch {
-    return kept('unreadable')
-  }
-  if (!isRecord(wanted) || wanted.ok !== true) {
-    const why = isRecord(wanted) ? wanted.why : undefined
-    return kept(why === 'paused' || why === 'setting_changed' ? why : 'unreadable')
-  }
-  let answer: unknown
-  try {
-    const readPull = input.readPull
-    answer = await readPull(input.job.repo, input.job.number)
-  } catch {
-    return kept('unreadable')
-  }
-  const live = readLive(answer)
-  if (live === null) return kept('unreadable')
-  if (live.state !== 'open' || live.merged || live.draft || live.headSha !== input.reviewedHead) {
-    return kept('head_moved')
-  }
-  try {
-    const sent = await submit({ repo: input.job.repo, number: input.job.number, reviewId })
-    if (sent.ok) return { kind: 'posted', ...done, sentence: SENTENCES.posted }
-    return {
-      kind: 'submit_failed',
-      reviewId,
-      failure: sent.kind,
-      sentence: SENTENCES.submit_failed,
-    }
-  } catch {
-    return {
-      kind: 'submit_failed',
-      reviewId,
-      failure: 'internal',
-      sentence: SENTENCES.submit_failed,
-    }
+    return null
   }
 }
 
@@ -710,11 +772,13 @@ async function write(
   input: ReadInput,
   attempt: { comments: ReviewComment[]; sections: Sections },
   marker: string,
+  post: ReadInput['comment'],
 ): Promise<Written> {
-  const body = bodyFor(input, attempt.sections, marker)
+  const body = bodyFor(input, attempt.sections, marker, post !== null)
   if (body === null) return { ok: false, kind: 'too_long' }
   try {
-    const res = await input.create({
+    const create = post === null ? input.create : post.post
+    const res = await create({
       repo: input.job.repo,
       number: input.job.number,
       commitId: input.reviewedHead,

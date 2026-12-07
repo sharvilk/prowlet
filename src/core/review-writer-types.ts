@@ -66,6 +66,8 @@ export type DeletePendingReview = PullRef & { reviewId: number }
 export type ReviewWriter = {
   /** Leaves a pending review: a draft, not submitted. */
   createPendingReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
+  /** Posts a review in one request, submitted as a Comment (the event is fixed): nothing is left pending. */
+  createCommentReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
   submitReview(input: SubmitReview): Promise<WriteResult<{ reviewId: number; state: string }>>
   dismissReview(input: DismissReview): Promise<WriteResult<{ reviewId: number; state: string }>>
   deletePendingReview(input: DeletePendingReview): Promise<WriteResult<Record<never, never>>>
@@ -75,25 +77,7 @@ export type ReviewWriter = {
 export type DraftWriter = Pick<ReviewWriter, 'createPendingReview'>
 
 /**
- * What the publish step may make: a draft, and the submit of that draft as a Comment. The submit
- * names no event, so it cannot send anything but COMMENT: no approval, no request for changes.
+ * What the publish step may call: a draft, or one review submitted as a Comment in the same request.
+ * Neither takes an event, so nothing it offers can approve or request changes.
  */
-export type CommentWriter = DraftWriter & {
-  submitComment(
-    input: PullRef & { reviewId: number },
-  ): Promise<WriteResult<{ reviewId: number; state: string }>>
-}
-
-/** The Comment-only view of a writer: only the create call and a submit pinned to COMMENT leave it. */
-export function commentWriter(full: ReviewWriter): CommentWriter {
-  return {
-    createPendingReview: (input) => full.createPendingReview(input),
-    submitComment: (input) =>
-      full.submitReview({
-        repo: input.repo,
-        number: input.number,
-        reviewId: input.reviewId,
-        event: 'COMMENT',
-      }),
-  }
-}
+export type CommentWriter = Pick<ReviewWriter, 'createPendingReview' | 'createCommentReview'>

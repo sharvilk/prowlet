@@ -85,6 +85,10 @@ function rig() {
 
   const state = {
     config: CONFIG as string | null,
+    /** The configuration file exists but cannot be read. */
+    configUnreadable: false,
+    /** The state database's values cannot be read (set in the middle of a review to test the check before a post). */
+    stateThrows: false,
     reviewer: (() => Promise.reject(new Error('no review was expected'))) as ReviewRunner,
     acquired: 0,
     released: 0,
@@ -128,12 +132,22 @@ function rig() {
     },
     readConfig: () =>
       Promise.resolve(
-        state.config === null
-          ? { kind: 'missing' as const }
-          : { kind: 'text' as const, text: state.config },
+        state.configUnreadable
+          ? { kind: 'unreadable' as const }
+          : state.config === null
+            ? { kind: 'missing' as const }
+            : { kind: 'text' as const, text: state.config },
       ),
     systemTimeZone: () => 'America/Los_Angeles',
-    openStore: () => Promise.resolve({ ...store, close: () => undefined }),
+    openStore: () =>
+      Promise.resolve({
+        ...store,
+        getState: () => {
+          if (state.stateThrows) throw new Error('the state cannot be read')
+          return store.getState()
+        },
+        close: () => undefined,
+      }),
     openStateReadOnly: () => Promise.resolve({ ...store, close: () => undefined }),
     lock: {
       inspect: () => Promise.resolve({ held: false as const }),
@@ -2907,13 +2921,9 @@ describe('the review panel in the run loop', () => {
     assert.deepEqual(kinds(), ['posted'])
     assert.deepEqual(
       post.writerDouble.calls.map((c) => c.method),
-      ['createPendingReview', 'submitReview'],
+      ['createCommentReview'],
     )
-    assert.deepEqual(
-      post.writerDouble.submitted().map((s) => s.event),
-      ['COMMENT'],
-    )
-    const body = post.writerDouble.created()[0]?.body ?? ''
+    const body = post.writerDouble.commented()[0]?.body ?? ''
     assert.ok(body.includes('Posted by PRowlet for @'), body)
     assert.ok(body.includes('\n- Not approvable: the checks could not be read.\n'), body)
 
@@ -2929,6 +2939,83 @@ describe('the review panel in the run loop', () => {
       draft.writerDouble.calls.map((c) => c.method),
       ['createPendingReview'],
     )
+  })
+
+  describe('the last look before a Comment is posted, through the real run loop', () => {
+    /** Runs one review on a posting repository, with `change` made in the middle of it, after the review was decided. */
+    const midReview = async (change: (r: Rig) => void, config = POST_CONFIG) => {
+      const r = rig()
+      r.state.config = config
+      enqueue(1)
+      withPanel(r, { kept: [finding('f1')] })
+      // the state of the pull request is read after the decision and before the Comment is written
+      r.gh.on('/repos/acme/api/rules/', () => {
+        change(r)
+        return json(200, [])
+      })
+      await r.run('run', '--once')
+      return r
+    }
+    const POST_CONFIG = `${CONFIG}[repos."acme/api"]\npublish = "post"\n`
+
+    /** Only a draft was written, and the owner has a needs-you notification for it. */
+    const keptDraft = (r: Rig, summary: RegExp) => {
+      assert.deepEqual(
+        r.writerDouble.calls.map((c) => c.method),
+        ['createPendingReview'],
+      )
+      assert.deepEqual(kinds(), ['needs_you'])
+      assert.match(store.listRecent(5)[0]?.summary ?? '', summary)
+    }
+
+    it('the configuration is flipped to draft', async () => {
+      keptDraft(
+        await midReview(
+          (r) => (r.state.config = `${CONFIG}[repos."acme/api"]\npublish = "draft"\n`),
+        ),
+        /no longer posts/,
+      )
+    })
+
+    it('the configuration is no longer valid', async () => {
+      keptDraft(
+        await midReview((r) => (r.state.config = '[watch\nallow =')),
+        /check right before posting/,
+      )
+    })
+
+    it('the configuration cannot be read', async () => {
+      keptDraft(
+        await midReview((r) => (r.state.configUnreadable = true)),
+        /check right before posting/,
+      )
+    })
+
+    it('PRowlet is paused', async () => {
+      keptDraft(await midReview(() => store.patchState({ paused: true })), /was paused/)
+    })
+
+    it('the state database cannot be read', async () => {
+      keptDraft(await midReview((r) => (r.state.stateThrows = true)), /was paused/)
+    })
+
+    it('the configuration now skips the author', async () => {
+      keptDraft(
+        await midReview(
+          (r) => (r.state.config = `${POST_CONFIG}[skip]\nauthors = ["sam-author"]\n`),
+        ),
+        /skip list/,
+      )
+    })
+
+    it('nothing changes: the Comment is posted', async () => {
+      const r = await midReview(() => undefined)
+      assert.deepEqual(
+        r.writerDouble.calls.map((c) => c.method),
+        ['createCommentReview'],
+      )
+      assert.deepEqual(kinds(), ['posted'])
+    })
   })
 
   it('a STOP on an unread file goes to the owner with the draft beside it, and never approves', async () => {

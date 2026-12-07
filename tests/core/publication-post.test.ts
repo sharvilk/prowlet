@@ -10,13 +10,14 @@ import type { Decision, PolicyInput } from '../../src/core/publication-types.js'
 
 const HEAD = 'a'.repeat(40)
 
-const base = (publish?: 'post' | 'draft'): PolicyInput => ({
+const base = (publish: 'post' | 'draft' = 'draft'): PolicyInput => ({
   verdict: {
     gate: 'PASS',
     reasons: [],
     reviewedHead: HEAD,
     blocking: 0,
     dropped: 0,
+    questions: 0,
     nits: 0,
     notOpened: [],
     riskFiles: [],
@@ -39,7 +40,7 @@ const base = (publish?: 'post' | 'draft'): PolicyInput => ({
   paused: false,
   files: [{ path: 'src/app.ts', oldPath: null, changedLines: ['+const a = 1'] }],
   preTrust: { hit: false, signals: [] },
-  ...(publish === undefined ? {} : { publish }),
+  publish,
 })
 
 type Change = (input: PolicyInput) => PolicyInput
@@ -67,37 +68,49 @@ describe('the outcomes, on a repository that posts and on one that drafts', () =
     [
       'a clean pass',
       verdict({}),
-      { kind: 'comment', reason: 'no_blocking', questions: 0 },
+      { kind: 'comment', reason: 'no_blocking' },
       { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true },
     ],
     [
       'a pass with nits only',
       verdict({ nits: 2 }),
-      { kind: 'comment', reason: 'no_blocking', questions: 0 },
+      { kind: 'comment', reason: 'no_blocking' },
       { kind: 'draft', reason: 'nits' },
     ],
     [
-      'a pass with a disputed finding the verifier could not disprove',
+      'a pass whose only above-nit findings the verifier dropped (refuted): not posted, nothing blocks',
       verdict({ dropped: 2 }),
-      { kind: 'comment', reason: 'findings', questions: 2 },
+      { kind: 'comment', reason: 'no_blocking' },
+      { kind: 'draft', reason: 'dropped_findings' },
+    ],
+    [
+      'a pass with a disputed finding the verifier could not disprove: a question',
+      verdict({ questions: 2 }),
+      { kind: 'comment', reason: 'findings' },
+      { kind: 'draft', reason: 'dropped_findings' },
+    ],
+    [
+      'a pass with a question and a refuted finding',
+      verdict({ questions: 1, dropped: 1 }),
+      { kind: 'comment', reason: 'findings' },
       { kind: 'draft', reason: 'dropped_findings' },
     ],
     [
       'a revise with a standing finding',
       verdict({ gate: 'REVISE', blocking: 1 }),
-      { kind: 'comment', reason: 'findings', questions: 0 },
+      { kind: 'comment', reason: 'findings' },
       { kind: 'draft', reason: 'gate_revise' },
     ],
     [
       'a revise with a standing finding, a question and nits',
-      verdict({ gate: 'REVISE', blocking: 1, dropped: 1, nits: 3 }),
-      { kind: 'comment', reason: 'findings', questions: 1 },
+      verdict({ gate: 'REVISE', blocking: 1, questions: 1, dropped: 1, nits: 3 }),
+      { kind: 'comment', reason: 'findings' },
       { kind: 'draft', reason: 'gate_revise' },
     ],
     [
-      'a revise with only a disputed finding',
-      verdict({ gate: 'REVISE', dropped: 1 }),
-      { kind: 'comment', reason: 'findings', questions: 1 },
+      'a revise with only a question',
+      verdict({ gate: 'REVISE', questions: 1 }),
+      { kind: 'comment', reason: 'findings' },
       { kind: 'draft', reason: 'gate_revise' },
     ],
     [
@@ -112,19 +125,19 @@ describe('the outcomes, on a repository that posts and on one that drafts', () =
         verdict({ gate: 'REVISE', blocking: 2 }),
         files([{ path: 'src/auth.ts', oldPath: null, changedLines: ['+x'] }]),
       ),
-      { kind: 'comment', reason: 'findings', questions: 0 },
+      { kind: 'comment', reason: 'findings' },
       { kind: 'draft', reason: 'gate_revise' },
     ],
     [
       'a team-only request is treated like a direct one',
       both(facts({ requestedOnlyViaTeam: true }), verdict({ gate: 'REVISE', blocking: 1 })),
-      { kind: 'comment', reason: 'findings', questions: 0 },
+      { kind: 'comment', reason: 'findings' },
       { kind: 'draft', reason: 'gate_revise' },
     ],
     [
       'a clean pass from a team request',
       facts({ requestedOnlyViaTeam: true }),
-      { kind: 'comment', reason: 'no_blocking', questions: 0 },
+      { kind: 'comment', reason: 'no_blocking' },
       { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true },
     ],
   ]
@@ -135,6 +148,24 @@ describe('the outcomes, on a repository that posts and on one that drafts', () =
       assert.deepEqual(decide(change, undefined), drafts, 'an absent setting is draft')
     })
   }
+
+  it('a paused queue behaves exactly as a repository that says draft', () => {
+    const paused: Change = (i) => ({ ...i, paused: true })
+    for (const change of [
+      verdict({}),
+      verdict({ nits: 2 }),
+      verdict({ questions: 1 }),
+      verdict({ gate: 'REVISE', blocking: 1 }),
+      both(verdict({ gate: 'REVISE', blocking: 1 }), facts({ fork: true })),
+    ]) {
+      assert.deepEqual(decide(both(change, paused), 'post'), decide(both(change, paused), 'draft'))
+    }
+    assert.equal(
+      decide(both(verdict({ gate: 'REVISE', blocking: 1 }), paused), 'post').kind,
+      'draft',
+    )
+    assert.equal(decide(verdict({ gate: 'REVISE', blocking: 1 }), 'post').kind, 'comment')
+  })
 
   it('anything but the exact string post is a draft', () => {
     for (const odd of ['POST', 'true', '', 'posting', 1, true, null, {}]) {
@@ -155,7 +186,7 @@ describe('the outcomes, on a repository that posts and on one that drafts', () =
 })
 
 describe('every needs-you reason still holds the same decision where the repository posts', () => {
-  const found = verdict({ gate: 'REVISE', blocking: 1, dropped: 1, nits: 1 })
+  const found = verdict({ gate: 'REVISE', blocking: 1, questions: 1, dropped: 1, nits: 1 })
   const rows: [string, Change][] = [
     ['an untrusted author', both(found, facts({ authorAssociation: 'NONE' }))],
     ['a fork', both(found, facts({ fork: true }))],
@@ -184,6 +215,15 @@ describe('every needs-you reason still holds the same decision where the reposit
       both(found, files([{ path: 'assets/blob.bin', oldPath: null, changedLines: ['+x'] }])),
     ],
     ['an unknown author', both(found, facts({ authorLogin: null }))],
+    [
+      'malformed facts',
+      both(found, (i) => ({ ...i, facts: { ...i.facts, fork: 'yes' } as never })),
+    ],
+    ['an unknown gate', both(found, verdict({ gate: 'MAYBE' }))],
+    [
+      'a repository that differs from the opt-in',
+      both(found, (i) => ({ ...i, optIn: { approve: true, repositoryId: '999' } })),
+    ],
     ['an unknown viewer', both(found, facts({ viewerLogin: null }))],
     ['the owner’s own pull request', both(found, facts({ authorLogin: 'owner' }))],
   ]

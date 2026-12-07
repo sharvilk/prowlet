@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { GithubError } from '../../src/core/github-errors.js'
-import { blockingStateLines, renderPrStateLines } from '../../src/core/prState.js'
+import { renderPrStateLines, stateNotes } from '../../src/core/prState.js'
 import type { PrState } from '../../src/core/prState.js'
 import { MAX_LIST_PAGES, readPrState } from '../../src/core/prStateReader.js'
 import { json } from '../fake-github.js'
@@ -589,7 +589,7 @@ describe('the summary lines', () => {
   })
 })
 
-describe('the lines that stop an approval', () => {
+describe('the notes that stop an approval', () => {
   const clear: PrState = {
     headSha: HEAD,
     baseRef: 'main',
@@ -619,12 +619,19 @@ describe('the lines that stop an approval', () => {
   for (const [name, change, blocks] of rows) {
     it(`${name}: ${blocks ? 'blocks' : 'does not block'}`, () => {
       const state = { ...clear, ...change }
-      const lines = blockingStateLines(state)
-      assert.equal(lines.length > 0, blocks, lines.join(' | '))
-      const all = renderPrStateLines(state)
+      const notes = stateNotes(state)
+      assert.equal(
+        notes.some((n) => n.blocks),
+        blocks,
+        notes.map((n) => n.text).join(' | '),
+      )
+      assert.deepEqual(
+        notes.map((n) => n.text),
+        renderPrStateLines(state),
+      )
       assert.ok(
-        lines.every((line) => all.includes(line)),
-        'every blocking line is a rendered line',
+        notes.every((n) => n.reason !== '' && !n.reason.endsWith('.')),
+        'a reason is a clause',
       )
     })
   }

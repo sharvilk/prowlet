@@ -17,9 +17,9 @@ export type FindingCounts = {
 }
 
 /**
- * The notifier's counts for a review's findings. The review format has the severities nit, minor,
- * major and blocker and no questions, so `question` is never set here and each severity counts under
- * its own name. This is the one place the two vocabularies meet.
+ * The notifier's counts for a review's findings, each severity under its own name. A question (a
+ * finding the verifier could not disprove after the cross-examination disputed it) is not a severity:
+ * the publish step adds its `question` count itself.
  */
 export function countFindings(findings: readonly { severity: Severity }[]): FindingCounts {
   const counts: FindingCounts = {}

@@ -10,7 +10,10 @@
 //                   notOpened   deleted and exempt media files, plus every required file no Read opened
 //                               in full
 //                   riskFiles   the changed files on the risk list
-//                   blocking / dropped / nits   the verified findings, as cleaned findings
+//                   blocking / questions / dropped / nits   the verified findings, as cleaned findings. A
+//                   question is a dropped finding whose verdict is `unsure` and which the examiner disputed: it
+//                   is posted as a question. Every other dropped finding (refuted, or unsure with no dispute)
+//                   stays `dropped`: a draft lists it, a Comment never does
 //                   redactions  secrets and home paths the cleaning removed from the model's text
 //                   tooBig      false: a diff too big for a review ends before the panel runs
 //
@@ -56,6 +59,10 @@ function plain(finding: PanelFinding): Finding {
   return copy as unknown as Finding
 }
 
+/** The cross-examination disputed it and the verifier could not disprove it. */
+const isQuestion = (finding: PanelFinding): boolean =>
+  finding.verdict === 'unsure' && finding.examiner?.stance === 'dispute'
+
 function cleaned(list: readonly PanelFinding[]): CleanedFinding[] | null {
   const out: CleanedFinding[] = []
   for (const finding of list) {
@@ -82,9 +89,12 @@ const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
 export function panelVerdict(panel: PanelResult): PanelVerdict {
   if (inconsistencies(panel).length > 0) return { ok: false }
   const blocking = cleaned(panel.blocking)
-  const dropped = cleaned(panel.dropped)
+  const questions = cleaned(panel.dropped.filter(isQuestion))
+  const dropped = cleaned(panel.dropped.filter((finding) => !isQuestion(finding)))
   const nits = cleaned(panel.nits)
-  if (blocking === null || dropped === null || nits === null) return { ok: false }
+  if (blocking === null || questions === null || dropped === null || nits === null) {
+    return { ok: false }
+  }
   const reasons: string[] = panel.reasons.filter((reason) => reason !== 'surviving_finding')
   if (panel.forbiddenRefused > 0 && !reasons.includes(FORBIDDEN_TOOL_REASON)) {
     reasons.push(FORBIDDEN_TOOL_REASON)
@@ -92,7 +102,7 @@ export function panelVerdict(panel: PanelResult): PanelVerdict {
   const { secrets, homePaths } = panel.signals
   return {
     ok: true,
-    findings: { blocking, dropped, nits },
+    findings: { blocking, questions, dropped, nits },
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
     deleted: unique(
       panel.coverage.notOpened.filter((file) => file.reason === 'deleted').map((file) => file.path),
@@ -106,6 +116,7 @@ export function panelVerdict(panel: PanelResult): PanelVerdict {
       reviewedHead: panel.head,
       blocking: blocking.length,
       dropped: dropped.length,
+      questions: questions.length,
       nits: nits.length,
       notOpened: notOpenedOf(panel),
       riskFiles: panel.riskFiles.map((file) => file.path),

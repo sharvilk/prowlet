@@ -11,7 +11,6 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
-import { commentWriter } from '../core/review-writer-types.js'
 import type { CommentWriter } from '../core/review-writer-types.js'
 import type { TokenSource } from '../core/watch-ports.js'
 import { CLONES_FOLDER, folderBytes } from './cloneStore.js'
@@ -149,8 +148,11 @@ export function nodeApp(deps: {
           tokens: tokens(),
           ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
         })
-        // Only the create call and a submit pinned to COMMENT leave this function; approve, request changes, dismiss and delete stay out of reach at run time too.
-        reviewWriter = commentWriter(full)
+        // Only the two create calls leave this function (a draft, and a review submitted as a Comment); the submit, dismiss and delete calls stay out of reach at run time too.
+        reviewWriter = {
+          createPendingReview: (...args) => full.createPendingReview(...args),
+          createCommentReview: (...args) => full.createCommentReview(...args),
+        }
       }
       return reviewWriter
     },

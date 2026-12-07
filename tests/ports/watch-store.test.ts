@@ -1589,7 +1589,7 @@ describe('the outcome columns', () => {
       [
         'kind',
         outcome({ kind: 'merged' as unknown as OutcomeKind }),
-        /approved, needs_you or draft/,
+        /approved, needs_you, draft or posted/,
       ],
       ['a draft without a review id', outcome({ reviewId: null }), /no review id/],
       [

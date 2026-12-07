@@ -16,8 +16,16 @@ export type ReviewVerdict = {
   reviewedHead: string
   /** Findings that block. */
   blocking: number
-  /** Findings above a nit that the verifier dropped. */
+  /**
+   * Findings above a nit that the verifier dropped (refuted, or unsure) and that are not questions: shown
+   * in a draft, never posted in a Comment.
+   */
   dropped: number
+  /**
+   * Findings above a nit that the cross-examination disputed and the verifier could not disprove (an
+   * unsure verdict on a disputed finding): posted as questions, and counted so a later approval can block on them.
+   */
+  questions: number
   nits: number
   /** Files the review did not open (binary files, hashes-only lockfiles). */
   notOpened: string[]
@@ -74,11 +82,8 @@ export type PolicyInput = {
   paused: boolean
   files: ChangedFile[]
   preTrust: PreTrustResult
-  /**
-   * What the repository's `publish` setting says. Only the exact string `post` posts; absent or anything
-   * else is a draft, so a missing or odd value never posts.
-   */
-  publish?: PublishMode
+  /** What the repository's `publish` setting says. Only the exact string `post` posts, and not while paused; anything else is a draft. */
+  publish: PublishMode
 }
 
 export type SilentReason = 'own_pull_request' | 'clean_pass_not_approved'
@@ -109,7 +114,7 @@ export type NeedsYouReason =
 export type DraftReason = 'gate_revise' | 'dropped_findings' | 'nits'
 
 /**
- * `findings`: something above a nit stands or was left as a question, so the Comment carries it.
+ * `findings`: a finding above a nit stands or a question is open, so the Comment carries it.
  * `no_blocking`: nothing above a nit; the Comment is the short "No blocking findings" one.
  */
 export type CommentReason = 'findings' | 'no_blocking'
@@ -131,12 +136,7 @@ export type Decision =
       draftAllowed: boolean
     }
   | { kind: 'draft'; reason: DraftReason }
-  | {
-      kind: 'comment'
-      reason: CommentReason
-      /** Findings the cross-examination disputed and the verifier could not disprove, posted as questions. A later approval step blocks on a non-zero count. */
-      questions: number
-    }
+  | { kind: 'comment'; reason: CommentReason }
   | { kind: 'approve'; reason: ApproveReason }
 
 export type SensitiveKind =

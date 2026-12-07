@@ -105,10 +105,16 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
   const rawRepos = raw['repos']
   if (rawRepos !== undefined) {
     if (!isObject(rawRepos)) return fail("'repos' must be a table")
+    const seen = new Set<string>()
     for (const [pattern, value] of Object.entries(rawRepos)) {
       if (!PATTERN.test(pattern)) {
         return fail(`'${pattern}' is not a repository: write owner/name or owner/*`)
       }
+      // Repository names ignore case, so two entries that differ only in case would name one repository twice.
+      if (seen.has(pattern.toLowerCase())) {
+        return fail(`'${pattern}' is listed twice: repository names ignore case`)
+      }
+      seen.add(pattern.toLowerCase())
       if (!isObject(value)) return fail(`'repos.${pattern}' must be a table`)
       const bad = unknownKey(value, KNOWN.repo)
       if (bad !== undefined) return fail(`unknown setting 'repos.${pattern}.${bad}'`)

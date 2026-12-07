@@ -1,13 +1,15 @@
-// Posting a Comment review: the body and footer for a posted and a drafted review, the count line, the
-// state lines, the team line, the re-check right before the submit, and the guarantee that nothing but
-// a Comment is ever submitted. A recording writer; no network.
+// Posting a Comment review: the body and footer of a posted and a drafted review, the count line, the
+// state notes, the team line, the last look before the post, a failed or doubtful post, and the
+// guarantee that nothing but a Comment is ever posted. A recording writer; no network.
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import type { Finding } from '../../src/core/findings.js'
 import { markerFor } from '../../src/core/marker.js'
+import type { StateNote } from '../../src/core/prState.js'
 import {
+  NOT_POSTED_SUMMARIES,
   NOT_SWITCHED_ON,
   SENTENCES,
   asCleanedFinding,
@@ -15,9 +17,7 @@ import {
   notApprovedReason,
   publish,
 } from '../../src/core/publisher.js'
-import type { LivePull, PublishInput, StillWanted } from '../../src/core/publisher.js'
-import type { Decision } from '../../src/core/publication-types.js'
-import { commentWriter } from '../../src/core/review-writer-types.js'
+import type { CommentInput, DraftInput, LivePull, NotPostedWhy } from '../../src/core/publisher.js'
 import type { FetchLike } from '../../src/ports/github-http.js'
 import { githubWriter } from '../../src/ports/githubWriter.js'
 import { finding } from '../findingFixtures.js'
@@ -47,62 +47,87 @@ const open: LivePull = {
   author: { login: 'riley', isBot: false },
 }
 
-const COMMENT: Decision = { kind: 'comment', reason: 'findings', questions: 0 }
-const NO_BLOCKING: Decision = { kind: 'comment', reason: 'no_blocking', questions: 0 }
-const DRAFT: Decision = { kind: 'draft', reason: 'gate_revise' }
+const note = (text: string, reason: string, blocks = true): StateNote => ({ text, blocks, reason })
+const CHECKS = note('Not approvable until the checks pass.', 'the checks have not passed')
 
-type Build = Partial<PublishInput> & { live?: LivePull[] }
+const COMMENT: CommentInput['decision'] = { kind: 'comment', reason: 'findings' }
+const NO_BLOCKING: CommentInput['decision'] = { kind: 'comment', reason: 'no_blocking' }
+const DRAFT: DraftInput['decision'] = { kind: 'draft', reason: 'gate_revise' }
 
-function build(over: Build = {}) {
-  const w = fakeWriter()
-  const { live, ...rest } = over
-  const lives = [...(live ?? [])]
-  const input: PublishInput = {
-    decision: COMMENT,
+type Fake = ReturnType<typeof fakeWriter>
+
+const shared = (w: Fake, live: LivePull[] = []) => {
+  const lives = [...live]
+  return {
     reviewedHead: HEAD,
     job: { repo: REPO, number: NUMBER, head: HEAD },
-    findings: { blocking: [clean(finding('a'))], dropped: [], nits: [] },
+    findings: {
+      blocking: [clean(finding('a'))],
+      questions: [],
+      dropped: [],
+      nits: [],
+    },
     lensesRan: ['correctness', 'security'],
     notOpened: [],
+    deleted: [],
+    binary: [],
+    stateNotes: [] as StateNote[],
     ownerLogin: OWNER,
     viewerLogin: OWNER,
-    stillWanted: () => Promise.resolve({ ok: true }),
-    readPull: () =>
-      Promise.resolve(lives.length > 1 ? (lives.shift() as LivePull) : (lives[0] ?? open)),
+    readPull: () => Promise.resolve(lives.shift() ?? open),
     writer: w.writer,
-    ...rest,
   }
+}
+
+function comment(over: Partial<CommentInput> = {}, w: Fake = fakeWriter()) {
+  const asked: LivePull[] = []
+  const input: CommentInput = {
+    ...shared(w),
+    decision: COMMENT,
+    beforeSubmit: (live) => {
+      asked.push(live)
+      return Promise.resolve(null)
+    },
+    lookUpPosted: () => Promise.resolve(null),
+    ...over,
+  }
+  return { input, w, asked }
+}
+
+function draft(over: Partial<DraftInput> = {}, w: Fake = fakeWriter()) {
+  const input: DraftInput = { ...shared(w), decision: DRAFT, ...over }
   return { input, w }
 }
 
-const bodyOf = (w: ReturnType<typeof fakeWriter>): string => w.created()[0]?.body ?? ''
+const bodyOf = (call: { body: string } | undefined): string => call?.body ?? ''
+
+const findings = () => ({
+  blocking: [
+    clean(finding('a', { severity: 'major' })),
+    clean(finding('g', { severity: 'minor', anchor: 'general', line: null })),
+  ],
+  questions: [clean(finding('d', { severity: 'major', line: 14 }))],
+  dropped: [clean(finding('r', { severity: 'minor', line: 15 }))],
+  nits: [clean(finding('n', { severity: 'nit', line: 20 }))],
+})
 
 describe('the body and footer of a posted review', () => {
-  const findings = () => ({
-    blocking: [
-      clean(finding('a', { severity: 'major' })),
-      clean(finding('g', { severity: 'minor', anchor: 'general', line: null })),
-    ],
-    dropped: [clean(finding('d', { severity: 'major', line: 14 }))],
-    nits: [clean(finding('n', { severity: 'nit', line: 20 }))],
-  })
-
-  it('golden: findings, a question and a nit, the state lines, the footer that says it was posted', async () => {
-    const { input, w } = build({
-      decision: { kind: 'comment', reason: 'findings', questions: 1 },
+  it('golden: findings, a question and a nit, the state, the footer that says it was posted; refuted findings are left out', async () => {
+    const { input, w } = comment({
       findings: findings(),
       notOpened: ['logo.png'],
       deleted: ['old.txt'],
       binary: ['pic.png'],
-      stateNotes: {
-        lines: ['Checks are still running; approval waits for them.'],
-        blocking: ['Checks are still running; approval waits for them.'],
-      },
+      stateNotes: [
+        note('Checks are still running; approval waits for them.', 'the checks are still running'),
+      ],
     })
     const result = await publish(input)
     assert.equal(result.kind, 'posted')
+    assert.equal(w.created().length, 0, 'nothing is left pending')
+    assert.deepEqual(w.submitted(), [], 'and nothing is submitted separately')
     assert.equal(
-      bodyOf(w),
+      bodyOf(w.commented()[0]),
       [
         'PRowlet found 1 major finding, 1 minor finding, 1 question and 1 nit; comments on the changed lines: 2, and the rest are listed below.',
         '',
@@ -130,35 +155,30 @@ describe('the body and footer of a posted review', () => {
       ].join('\n'),
     )
     assert.deepEqual(
-      w.created()[0]?.comments.map((c) => [c.path, c.line, c.body.split('\n')[0]]),
+      w.commented()[0]?.comments.map((c) => [c.path, c.line, c.body.split('\n')[0]]),
       [
         ['src/a.ts', 11, '**major: title a**'],
         ['src/a.ts', 20, '**nit: title n**'],
       ],
     )
-    assert.deepEqual(w.submitted(), [
-      { repo: REPO, number: NUMBER, reviewId: 4242, event: 'COMMENT' },
-    ])
   })
 
-  it('golden: the short Comment says why it is not approved, with the state as the reason', async () => {
-    const { input, w } = build({
+  it('golden: the short Comment gives the state’s own reasons for not approving', async () => {
+    const { input, w } = comment({
       decision: NO_BLOCKING,
       findings: {
         blocking: [],
+        questions: [],
         dropped: [],
         nits: [clean(finding('n', { severity: 'nit', line: 20 }))],
       },
-      stateNotes: {
-        lines: ['Not approvable until the checks pass.', 'The branch is behind its base.'],
-        blocking: ['Not approvable until the checks pass.'],
-      },
+      stateNotes: [CHECKS, note('The branch is behind its base.', 'the branch is behind', false)],
     })
     assert.equal((await publish(input)).kind, 'posted')
     assert.equal(
-      bodyOf(w),
+      bodyOf(w.commented()[0]),
       [
-        'No blocking findings. Not approved because: not approvable until the checks pass.',
+        'No blocking findings. Not approved because: the checks have not passed.',
         '1 nit; comments on the changed lines: 1, and the rest are listed below.',
         '',
         '- Not approvable until the checks pass.',
@@ -173,34 +193,43 @@ describe('the body and footer of a posted review', () => {
     )
   })
 
-  it('golden: with a clear state the short Comment says approval is not switched on', async () => {
-    const { input, w } = build({
+  it('with a clear state the short Comment says approval is not switched on', async () => {
+    const { input, w } = comment({
       decision: NO_BLOCKING,
-      findings: { blocking: [], dropped: [], nits: [] },
+      findings: { blocking: [], questions: [], dropped: [], nits: [] },
     })
     assert.equal((await publish(input)).kind, 'posted')
     assert.ok(
-      bodyOf(w).startsWith(`No blocking findings. Not approved because: ${NOT_SWITCHED_ON}.\n`),
+      bodyOf(w.commented()[0]).startsWith(
+        `No blocking findings. Not approved because: ${NOT_SWITCHED_ON}.\n`,
+      ),
     )
-    assert.equal(w.created()[0]?.comments.length, 0)
   })
 
-  it('golden: a draft keeps its own footer, with the same state lines and no approval sentence', async () => {
-    const { input, w } = build({
-      decision: DRAFT,
-      findings: { blocking: [clean(finding('a'))], dropped: [], nits: [] },
-      stateNotes: {
-        lines: ['Whether the branch is behind its base could not be read.'],
-        blocking: [],
-      },
+  it('golden: a draft lists refuted findings as refuted, with its own footer', async () => {
+    const { input, w } = draft({
+      findings: { ...findings(), questions: [] },
+      stateNotes: [note('Whether the branch is behind its base could not be read.', 'x', false)],
     })
     assert.equal((await publish(input)).kind, 'drafted')
     assert.equal(
-      bodyOf(w),
+      bodyOf(w.created()[0]),
       [
-        'PRowlet found 1 major finding; comments on the changed lines: 1, and the rest are listed below.',
+        'PRowlet found 1 major finding, 1 minor finding, 1 refuted finding and 1 nit; comments on the changed lines: 2, and the rest are listed below.',
         '',
         '- Whether the branch is behind its base could not be read.',
+        '',
+        '**Findings, listed here**',
+        '',
+        '- `src/a.ts` **minor: title g**',
+        '',
+        '  body g',
+        '',
+        '**Refuted by the verifier, shown so none is lost**',
+        '',
+        '- `src/a.ts:15` **Refuted (minor): title r**',
+        '',
+        '  body r',
         '',
         `Drafted with PRowlet, checked and sent by @${OWNER} · reviewed at ${HEAD}`,
         'Lenses that ran: `correctness`, `security`.',
@@ -209,88 +238,89 @@ describe('the body and footer of a posted review', () => {
         MARKER,
       ].join('\n'),
     )
-    assert.deepEqual(w.submitted(), [], 'a draft is never submitted')
+    assert.deepEqual(w.commented(), [])
   })
 
-  it('names a team request in one fixed line, by its slug, or falls back', async () => {
-    const named = build({ team: { slug: 'platform-reviewers' } })
-    await publish(named.input)
-    assert.ok(
-      bodyOf(named.w).includes(
-        '\nReviewed because the `platform-reviewers` team was asked for review.\n',
-      ),
-    )
-    const unnamed = build({ team: { slug: null } })
-    await publish(unnamed.input)
-    assert.ok(
-      bodyOf(unnamed.w).includes('\nReviewed because a team you are on was asked for review.\n'),
-    )
-    const direct = build()
+  it('names a team request in one line, by its slug, or falls back', async () => {
+    for (const [team, line] of [
+      [
+        { slug: 'platform-reviewers' },
+        'Reviewed because the `platform-reviewers` team was asked for review.',
+      ],
+      [{ slug: null }, 'Reviewed because a team you are on was asked for review.'],
+    ] as const) {
+      const c = comment({ team })
+      await publish(c.input)
+      assert.ok(bodyOf(c.w.commented()[0]).includes(`\n${line}\n`), line)
+      const d = draft({ team })
+      await publish(d.input)
+      assert.ok(bodyOf(d.w.created()[0]).includes(`\n${line}\n`), line)
+    }
+    const direct = comment()
     await publish(direct.input)
-    assert.ok(!bodyOf(direct.w).includes('Reviewed because'))
-    const drafted = build({ decision: DRAFT, team: { slug: 'core' } })
-    await publish(drafted.input)
-    assert.ok(bodyOf(drafted.w).includes('Reviewed because the `core` team was asked for review.'))
+    assert.ok(!bodyOf(direct.w.commented()[0]).includes('Reviewed because'))
   })
 
-  it('cleans a team slug it is handed before showing it', async () => {
-    const { input, w } = build({ team: { slug: 'a`b\n<!-- x -->@everyone' } })
+  it('shows a slug it is handed as one inert code span', async () => {
+    const { input, w } = comment({ team: { slug: 'a`b\n<!-- x -->@everyone' } })
     await publish(input)
     const line =
-      bodyOf(w)
+      bodyOf(w.commented()[0])
         .split('\n')
         .find((l) => l.startsWith('Reviewed because')) ?? ''
-    assert.ok(!line.includes('<!--') && !line.includes('\n') && !/`[^`]*`[^`]*`/.test(line), line)
+    assert.ok(!line.includes('<!--') && !/`[^`]*`[^`]*`/.test(line), line)
   })
 })
 
 describe('the count line and the reason', () => {
   const list = (...sev: Finding['severity'][]) =>
     sev.map((s, i) => clean(finding(`f${i}`, { severity: s })))
-  it('counts by severity, highest first, then questions and nits', () => {
-    const c = (blocking: Finding['severity'][], dropped: number, nits: number) =>
-      countLine({
-        blocking: list(...blocking),
-        dropped: list(...Array<Finding['severity']>(dropped).fill('major')),
-        nits: list(...Array<Finding['severity']>(nits).fill('nit')),
-      })
-    assert.equal(c(['minor', 'minor'], 1, 0), '2 minor findings and 1 question')
-    assert.equal(c(['major'], 0, 0), '1 major finding')
+  const counts = (
+    blocking: Finding['severity'][],
+    questions: number,
+    dropped: number,
+    nits: number,
+  ) =>
+    countLine({
+      blocking: list(...blocking),
+      questions: list(...Array<Finding['severity']>(questions).fill('major')),
+      dropped: list(...Array<Finding['severity']>(dropped).fill('minor')),
+      nits: list(...Array<Finding['severity']>(nits).fill('nit')),
+    })
+
+  it('counts by severity, highest first, then questions, refuted findings and nits', () => {
+    assert.equal(counts(['minor', 'minor'], 1, 0, 0), '2 minor findings and 1 question')
+    assert.equal(counts(['major'], 0, 0, 0), '1 major finding')
     assert.equal(
-      c(['blocker', 'minor', 'major'], 2, 3),
-      '1 blocker finding, 1 major finding, 1 minor finding, 2 questions and 3 nits',
+      counts(['blocker', 'minor', 'major'], 2, 1, 3),
+      '1 blocker finding, 1 major finding, 1 minor finding, 2 questions, 1 refuted finding and 3 nits',
     )
-    assert.equal(c([], 0, 1), '1 nit')
-    assert.equal(c([], 0, 0), 'no findings')
+    assert.equal(counts([], 0, 0, 1), '1 nit')
+    assert.equal(counts([], 0, 0, 0), 'no findings')
   })
 
-  it('gives the state’s blockers as the reason, else the fixed sentence', () => {
-    assert.equal(notApprovedReason({ lines: ['x'], blocking: [] }), NOT_SWITCHED_ON)
+  it('gives the state’s blocking reasons, else the fixed sentence', () => {
+    assert.equal(notApprovedReason([note('x', 'y', false)]), NOT_SWITCHED_ON)
+    assert.equal(notApprovedReason([]), NOT_SWITCHED_ON)
     assert.equal(
-      notApprovedReason({
-        lines: [],
-        blocking: [
-          "The pull request's state could not be read.",
-          'GitHub is still working out whether there is a merge conflict; approval waits for it.',
-        ],
-      }),
-      "the pull request's state could not be read; GitHub is still working out whether there is a merge conflict; approval waits for it",
+      notApprovedReason([CHECKS, note('a', 'b', false), note('c', 'the branch is behind')]),
+      'the checks have not passed; the branch is behind',
     )
   })
 })
 
-describe('the check right before the submit', () => {
-  const left = (w: ReturnType<typeof fakeWriter>) => {
-    assert.equal(w.created().length, 1, 'the pending review was made')
-    assert.deepEqual(w.submitted(), [], 'nothing was submitted')
-    assert.deepEqual(
-      w.calls.map((c) => c.method),
-      ['createPendingReview'],
-    )
+describe('the last look before the Comment is posted', () => {
+  const left = (w: Fake, why: NotPostedWhy) => {
+    assert.equal(w.created().length, 1, 'the review was left a draft')
+    assert.deepEqual(w.commented(), [], 'nothing was posted')
+    const body = bodyOf(w.created()[0])
+    assert.ok(body.includes('Drafted with PRowlet'), body)
+    assert.ok(!body.includes('Posted by PRowlet'), body)
+    return why
   }
 
-  it('submits when the head is unchanged, nothing is paused and the repository still posts', async () => {
-    const { input, w } = build()
+  it('posts when the check says go, and asks it with the pull request it just read', async () => {
+    const { input, w, asked } = comment()
     const r = await publish(input)
     assert.deepEqual(r, {
       kind: 'posted',
@@ -299,102 +329,128 @@ describe('the check right before the submit', () => {
       inBody: 0,
       sentence: SENTENCES.posted,
     })
-    assert.equal(w.submitted().length, 1)
+    assert.equal(w.commented().length, 1)
+    assert.deepEqual(asked, [open])
   })
 
-  it('a head that moved after the review was made: left a draft', async () => {
-    const { input, w } = build({ live: [open, { ...open, headSha: MOVED }] })
-    const r = await publish(input)
-    assert.equal(r.kind, 'kept_as_draft')
-    assert.equal(r.kind === 'kept_as_draft' && r.why, 'head_moved')
-    left(w)
-  })
-
-  for (const [name, change] of [
-    ['closed', { state: 'closed' }],
-    ['merged', { merged: true }],
-    ['now a draft pull request', { draft: true }],
-  ] as const) {
-    it(`a pull request that became ${name}: left a draft`, async () => {
-      const { input, w } = build({ live: [open, { ...open, ...change }] })
-      assert.equal((await publish(input)).kind, 'kept_as_draft')
-      left(w)
+  for (const why of ['paused', 'setting_changed', 'skipped', 'unreadable'] as const) {
+    it(`${why}: the review is left a private draft, with its fixed sentence`, async () => {
+      const { input, w } = comment({ beforeSubmit: () => Promise.resolve(why) })
+      const r = await publish(input)
+      assert.deepEqual(r, {
+        kind: 'kept_as_draft',
+        reviewId: 4242,
+        why: left(w, why),
+        sentence: NOT_POSTED_SUMMARIES[why],
+      })
     })
   }
 
-  it('PRowlet paused: left a draft', async () => {
-    const { input, w } = build({ stillWanted: () => Promise.resolve({ ok: false, why: 'paused' }) })
+  it('a check that throws leaves a draft too', async () => {
+    const { input, w } = comment({ beforeSubmit: () => Promise.reject(new Error('boom')) })
     const r = await publish(input)
-    assert.equal(r.kind === 'kept_as_draft' && r.why, 'paused')
-    left(w)
+    assert.equal(r.kind === 'kept_as_draft' && r.why, left(w, 'unreadable'))
   })
 
-  it('the repository stopped posting: left a draft', async () => {
-    const { input, w } = build({
-      stillWanted: () => Promise.resolve({ ok: false, why: 'setting_changed' }),
-    })
-    const r = await publish(input)
-    assert.equal(r.kind === 'kept_as_draft' && r.why, 'setting_changed')
-    left(w)
-  })
-
-  it('a check that cannot be made, throws, or answers nonsense: left a draft', async () => {
-    for (const stillWanted of [
-      () => Promise.reject(new Error('boom')),
-      () => Promise.resolve({ ok: false, why: 'unreadable' } as StillWanted),
-      () => Promise.resolve(undefined as unknown as StillWanted),
-      () => Promise.resolve({ ok: 'yes' } as unknown as StillWanted),
+  it('a head that moved, or a pull request that closed or became a draft, writes nothing and is not asked', async () => {
+    for (const change of [
+      { headSha: MOVED },
+      { state: 'closed' as const },
+      { merged: true },
+      { draft: true },
     ]) {
-      const { input, w } = build({ stillWanted })
-      assert.equal((await publish(input)).kind, 'kept_as_draft')
-      left(w)
+      const w = fakeWriter()
+      const { input, asked } = comment(
+        { readPull: () => Promise.resolve({ ...open, ...change }) },
+        w,
+      )
+      const r = await publish(input)
+      assert.ok(['re_review_needed', 'closed', 'now_a_draft'].includes(r.kind), r.kind)
+      assert.deepEqual(w.calls, [])
+      assert.deepEqual(asked, [])
     }
   })
 
-  it('the pull request cannot be read again: left a draft', async () => {
-    let calls = 0
-    const { input, w } = build({
-      readPull: () => (++calls === 1 ? Promise.resolve(open) : Promise.reject(new Error('down'))),
-    })
-    assert.equal((await publish(input)).kind, 'kept_as_draft')
-    left(w)
-  })
-
-  it('a submit that fails leaves the review a draft and says so', async () => {
-    const { input, w } = build()
-    w.submitWith(() => ({ ok: false, kind: 'rate_limited', message: 'x' }))
-    const r = await publish(input)
-    assert.deepEqual(r, {
-      kind: 'submit_failed',
-      reviewId: 4242,
-      failure: 'rate_limited',
-      sentence: SENTENCES.submit_failed,
-    })
-    assert.equal(w.submitted().length, 1)
-  })
-
-  it('a decision that is not a comment never reaches the check or the submit', async () => {
-    let asked = 0
-    const { input, w } = build({
-      decision: DRAFT,
-      stillWanted: () => {
-        asked++
-        return Promise.resolve({ ok: true })
-      },
-    })
+  it('a draft decision never reaches a check or a Comment', async () => {
+    const { input, w } = draft()
     assert.equal((await publish(input)).kind, 'drafted')
-    assert.equal(asked, 0)
-    assert.deepEqual(w.submitted(), [])
+    assert.deepEqual(w.commented(), [])
+  })
+})
+
+describe('a Comment that GitHub refuses or may have taken', () => {
+  it('a plain refusal is a failed write, and nothing is left behind', async () => {
+    const w = fakeWriter()
+    w.commentWith(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
+    const { input } = comment({}, w)
+    const r = await publish(input)
+    assert.equal(r.kind === 'write_failed' && r.failure, 'forbidden')
+    assert.equal(w.created().length, 0)
   })
 
-  it('refuses a comment decision whose writer cannot submit or that has no check', async () => {
+  it('an answer that may be lost is looked up: a Comment found is posted, none found is a failed write', async () => {
+    for (const failure of ['network', 'server', 'bad_response', 'internal'] as const) {
+      const found = fakeWriter()
+      found.commentWith(() => ({ ok: false, kind: failure, message: 'x' }))
+      const hit = await publish(comment({ lookUpPosted: () => Promise.resolve(808) }, found).input)
+      assert.equal(hit.kind, 'posted', failure)
+      assert.equal(hit.kind === 'posted' && hit.reviewId, 808)
+
+      for (const look of [() => Promise.resolve(null), () => Promise.reject(new Error('x'))]) {
+        const lost = fakeWriter()
+        lost.commentWith(() => ({ ok: false, kind: failure, message: 'x' }))
+        const miss = await publish(comment({ lookUpPosted: look }, lost).input)
+        assert.equal(miss.kind, 'write_failed', failure)
+      }
+    }
+  })
+
+  it('a definite refusal is never looked up', async () => {
+    let looked = 0
     const w = fakeWriter()
-    const noSubmit = {
+    w.commentWith(() => ({ ok: false, kind: 'rejected', message: 'x' }))
+    await publish(
+      comment(
+        {
+          lookUpPosted: () => {
+            looked++
+            return Promise.resolve(1)
+          },
+        },
+        w,
+      ).input,
+    )
+    assert.equal(looked, 0)
+  })
+
+  it('a refused line is retried once with every comment moved into the body', async () => {
+    const w = fakeWriter()
+    let n = 0
+    w.commentWith(() =>
+      ++n === 1 ? { ok: false, kind: 'line_not_in_diff', message: 'x' } : { ok: true, reviewId: 9 },
+    )
+    const r = await publish(comment({}, w).input)
+    assert.equal(r.kind, 'posted')
+    assert.equal(w.commented().length, 2)
+    assert.equal(w.commented()[1]?.comments.length, 0)
+  })
+
+  it('a pending review that already exists is reported, not posted over', async () => {
+    const w = fakeWriter()
+    w.commentWith(() => ({ ok: false, kind: 'pending_review_exists', message: 'x' }))
+    assert.equal((await publish(comment({}, w).input)).kind, 'pending_review_exists')
+  })
+
+  it('refuses a Comment decision with no way to post, check or look up', async () => {
+    const w = fakeWriter()
+    const noPost = {
       createPendingReview: w.writer.createPendingReview,
-    } as unknown as PublishInput['writer']
-    assert.equal((await publish(build({ writer: noSubmit }).input)).kind, 'bad_input')
-    const none = build({ stillWanted: undefined } as unknown as Build)
-    assert.equal((await publish(none.input)).kind, 'bad_input')
+    } as unknown as CommentInput['writer']
+    assert.equal((await publish(comment({ writer: noPost }).input)).kind, 'bad_input')
+    for (const missing of ['beforeSubmit', 'lookUpPosted'] as const) {
+      const c = comment({ [missing]: undefined } as unknown as Partial<CommentInput>)
+      assert.equal((await publish(c.input)).kind, 'bad_input', missing)
+    }
   })
 })
 
@@ -409,59 +465,60 @@ describe('no input can produce an approval or a request for changes', () => {
     }
   }
 
-  it('across random decisions, findings and checks only the COMMENT event ever reaches the writer', async () => {
+  it('across random decisions and checks the writer is asked for a draft or a Comment and nothing else, and never with an event', async () => {
     const next = seeded(4242)
     const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)] as T
-    const decisions: Decision[] = [
-      COMMENT,
-      NO_BLOCKING,
-      DRAFT,
-      { kind: 'draft', reason: 'nits' },
-      { kind: 'approve', reason: 'clean_pass_opted_in' },
-      { kind: 'needs-you', reason: 'fork', summary: 's', draftAllowed: true },
-      { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true },
-    ]
-    let submitted = 0
-    for (let i = 0; i < 500; i++) {
-      const make = (n: number, sev: readonly Finding['severity'][]) =>
-        Array.from({ length: n }, (_, k) =>
-          clean(finding(`f${i}-${k}-${sev[0]}`, { severity: pick(sev), line: 10 + k })),
-        )
-      const { input, w } = build({
-        decision: pick(decisions),
+    const make = (n: number, sev: readonly Finding['severity'][], tag: string, i: number) =>
+      Array.from({ length: n }, (_, k) =>
+        clean(finding(`${tag}${i}-${k}`, { severity: pick(sev), line: 10 + k })),
+      )
+    let posted = 0
+    for (let i = 0; i < 400; i++) {
+      const w = fakeWriter()
+      if (next() < 0.3)
+        w.commentWith(() => ({
+          ok: false,
+          kind: pick(['network', 'rate_limited'] as const),
+          message: 'x',
+        }))
+      const set = {
+        ...shared(w, [open, pick([open, open, { ...open, headSha: MOVED }])]),
         findings: {
-          blocking: make(Math.floor(next() * 3), ['minor', 'major', 'blocker']),
-          dropped: make(Math.floor(next() * 2), ['minor', 'major']),
-          nits: make(Math.floor(next() * 3), ['nit']),
+          blocking: make(Math.floor(next() * 3), ['minor', 'major', 'blocker'], 'b', i),
+          questions: make(Math.floor(next() * 2), ['minor', 'major'], 'q', i),
+          dropped: make(Math.floor(next() * 2), ['minor', 'major'], 'd', i),
+          nits: make(Math.floor(next() * 3), ['nit'], 'n', i),
         },
-        stillWanted: () =>
-          Promise.resolve(
-            pick([{ ok: true }, { ok: true }, { ok: false, why: 'paused' }] as const),
-          ),
-        live: [open, pick([open, open, { ...open, headSha: MOVED }])],
-      })
-      if (next() < 0.3) w.submitWith(() => ({ ok: false, kind: 'network', message: 'x' }))
-      await publish(input)
+      }
+      const asComment = next() < 0.6
+      const decision = pick([
+        { kind: 'draft', reason: 'nits' },
+        { kind: 'approve', reason: 'clean_pass_opted_in' },
+        { kind: 'needs-you', reason: 'fork', summary: 's', draftAllowed: true },
+        { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true },
+      ] as const)
+      const r = await publish(
+        asComment
+          ? {
+              ...set,
+              decision: pick([COMMENT, NO_BLOCKING]),
+              beforeSubmit: () => Promise.resolve(pick([null, null, 'paused'] as const)),
+              lookUpPosted: () => Promise.resolve(next() < 0.5 ? 5 : null),
+            }
+          : { ...set, decision },
+      )
+      if (r.kind === 'posted') posted++
       for (const call of w.calls) {
         assert.ok(
-          call.method === 'createPendingReview' || call.method === 'submitReview',
+          call.method === 'createPendingReview' || call.method === 'createCommentReview',
           `run ${i}: ${call.method}`,
         )
+        assert.ok(!('event' in (call.input as object)), `run ${i}`)
       }
-      for (const sent of w.submitted()) {
-        assert.equal(sent.event, 'COMMENT', `run ${i}`)
-        submitted++
-      }
+      assert.deepEqual(w.submitted(), [])
+      assert.ok(!JSON.stringify(w.calls).match(/APPROVE|REQUEST_CHANGES/))
     }
-    assert.ok(submitted > 20, 'the random runs reach the submit often enough to mean something')
-  })
-
-  it('the writer the app hands out has no call that takes an event', () => {
-    const w = fakeWriter()
-    assert.deepEqual(
-      Object.keys(w.writer).filter((k) => /approve|request|event/i.test(k)),
-      [],
-    )
+    assert.ok(posted > 20, 'the random runs reach the post often enough to mean something')
   })
 })
 
@@ -469,25 +526,38 @@ describe('over the real writer with GitHub-shaped replies', () => {
   const tokens = { get: () => Promise.resolve('t'), invalidate: () => undefined }
   const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
 
-  it('creates the review pending, then sends the one submit with the event COMMENT and nothing else', async () => {
+  function real(replies: Response[]) {
     const calls: { url: string; method: string; body: string }[] = []
-    const replies = [
-      reply(200, { id: 80, state: 'PENDING', commit_id: HEAD }),
-      reply(200, { id: 80, state: 'COMMENTED', commit_id: HEAD }),
-    ]
     const fetchImpl: FetchLike = (url, init) => {
       calls.push({ url, method: String(init.method), body: String(init.body ?? '') })
       return Promise.resolve(replies[calls.length - 1] as Response)
     }
-    const real = commentWriter(githubWriter({ tokens, fetchImpl }))
-    const { input } = build({ writer: real })
-    const result = await publish(input)
-    assert.equal(result.kind, 'posted')
-    assert.equal(calls.length, 2)
-    assert.ok(!calls[0]?.body.includes('"event"'), 'the create leaves the review pending')
-    assert.equal(calls[1]?.method, 'POST')
-    assert.ok(calls[1]?.url.endsWith(`/pulls/${NUMBER}/reviews/80/events`))
-    assert.deepEqual(JSON.parse(calls[1]?.body ?? '{}'), { event: 'COMMENT' })
-    assert.deepEqual(Object.keys(real).sort(), ['createPendingReview', 'submitComment'])
+    return { writer: githubWriter({ tokens, fetchImpl }), calls }
+  }
+
+  it('posts with one request that carries the event COMMENT and nothing more', async () => {
+    const { writer, calls } = real([reply(200, { id: 80, state: 'COMMENTED', commit_id: HEAD })])
+    const { input } = comment({ writer })
+    assert.equal((await publish(input)).kind, 'posted')
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0]?.method, 'POST')
+    assert.ok(calls[0]?.url.endsWith(`/pulls/${NUMBER}/reviews`))
+    const sent = JSON.parse(calls[0]?.body ?? '{}') as Record<string, unknown>
+    assert.equal(sent.event, 'COMMENT')
+    assert.deepEqual(Object.keys(sent).sort(), ['body', 'comments', 'commit_id', 'event'])
+  })
+
+  it('a reply that is not COMMENTED is not taken for a posted review', async () => {
+    const { writer } = real([reply(200, { id: 80, state: 'PENDING', commit_id: HEAD })])
+    const { input } = comment({ writer, lookUpPosted: () => Promise.resolve(null) })
+    const r = await publish(input)
+    assert.equal(r.kind === 'write_failed' && r.failure, 'bad_response')
+  })
+
+  it('a draft is still created without an event', async () => {
+    const { writer, calls } = real([reply(200, { id: 80, state: 'PENDING', commit_id: HEAD })])
+    const { input } = draft({ writer })
+    assert.equal((await publish(input)).kind, 'drafted')
+    assert.ok(!(calls[0]?.body ?? '').includes('"event"'))
   })
 })

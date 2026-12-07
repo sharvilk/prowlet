@@ -162,6 +162,7 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !isObject(v) ||
     !count(v.blocking) ||
     !count(v.dropped) ||
+    !count(v.questions) ||
     !count(v.nits) ||
     !count(v.redactions) ||
     !Array.isArray(v.reasons) ||
@@ -240,7 +241,8 @@ export function decideWithSwitch(input: PolicyInput, approvalEnabled: boolean): 
 }
 
 /** The verdict is well-formed here, so its counts are whole numbers. */
-const hasFindings = (v: ReviewVerdict): boolean => v.blocking > 0 || v.dropped > 0 || v.nits > 0
+const hasFindings = (v: ReviewVerdict): boolean =>
+  v.blocking > 0 || v.dropped > 0 || v.questions > 0 || v.nits > 0
 
 /** Every rule after the author, fork and team checks; the input is already known to be well-formed. */
 function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision {
@@ -258,19 +260,20 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (firstNotOrdinary(input.files) !== null)
     return needsYou('files_not_ordinary', hasFindings(verdict))
 
-  const posting = input.publish === 'post'
-  const standing = verdict.blocking > 0 || verdict.dropped > 0
+  // A paused queue still drafts: it does not post.
+  const posting = input.publish === 'post' && input.paused === false
+  const standing = verdict.blocking > 0 || verdict.questions > 0
   const comment = (): Decision => ({
     kind: 'comment',
     reason: standing ? 'findings' : 'no_blocking',
-    questions: verdict.dropped,
   })
   // A REVISE with nothing above a nit to show is not posted as "no blocking findings": it stays a draft.
   if (verdict.gate === 'REVISE') {
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
-  if (verdict.dropped > 0)
+  if (verdict.dropped > 0 || verdict.questions > 0) {
     return posting ? comment() : { kind: 'draft', reason: 'dropped_findings' }
+  }
 
   const blockedByLabel = input.labels.some((l) => l.toLowerCase() === NO_APPROVE_LABEL)
   // The pause blocks approval only; a draft or a notice still goes ahead.
