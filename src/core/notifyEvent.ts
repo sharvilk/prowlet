@@ -18,7 +18,7 @@ export type FindingCounts = {
 
 /**
  * The notifier's counts for a review's findings, each severity under its own name. A question (a
- * finding the verifier could not disprove after the cross-examination disputed it) is not a severity:
+ * finding the verifier could not disprove) is not a severity:
  * the publish step adds its `question` count itself.
  */
 export function countFindings(findings: readonly { severity: Severity }[]): FindingCounts {

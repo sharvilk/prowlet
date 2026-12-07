@@ -317,7 +317,7 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
   if (verdict.dropped > 0 || verdict.questions > 0) {
-    // Nothing is approved beside a finding the verifier dropped; the short Comment says so (or that approving is off).
+    // Nothing is approved beside a finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
     return posting
       ? {
           ...comment(),

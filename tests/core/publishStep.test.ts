@@ -34,6 +34,48 @@ describe('the panel verdict', () => {
     return v
   }
 
+  it('counts every unsure finding as a question and only the refuted ones as dropped', () => {
+    const cases: [string, Parameters<typeof outcomeOf>[0], number, number][] = [
+      ['unsure and disputed', { disputed: [major('a')] }, 1, 0],
+      ['unsure and agreed', { agreed: [major('a')] }, 1, 0],
+      ['unsure and not examined', { unexamined: [major('a')] }, 1, 0],
+      ['refuted and agreed', { refutedAgreed: [major('a')] }, 0, 1],
+      ['refuted and disputed', { refutedDisputed: [major('a')] }, 0, 1],
+      ['refuted, no examiner', { dropped: [major('a')] }, 0, 1],
+    ]
+    for (const [name, o, questions, dropped] of cases) {
+      const v = verdictFor(o)
+      assert.equal(v.verdict.questions, questions, name)
+      assert.equal(v.verdict.dropped, dropped, name)
+      assert.equal(v.findings.questions.length, questions, name)
+      assert.equal(v.findings.dropped.length, dropped, name)
+    }
+  })
+
+  it('an unsure finding is a question whatever its group, even in a blocking one', () => {
+    const { panel } = outcomeOf({ kept: [blocker('b')], agreed: [major('u')] })
+    const blockingFinding = panel.blocking[0]
+    const unsureFinding = panel.dropped[0]
+    assert.ok(blockingFinding && unsureFinding)
+    const group = (status: 'blocking' | 'clear') => ({
+      id: 'G1',
+      path: blockingFinding.path,
+      members: [blockingFinding.id, unsureFinding.id],
+      status,
+      split: false,
+    })
+    blockingFinding.group = 'G1'
+    unsureFinding.group = 'G1'
+    const grouped = panelVerdict({ ...panel, groups: [group('blocking')] })
+    assert.ok(grouped.ok)
+    assert.equal(grouped.verdict.questions, 1)
+    assert.equal(grouped.verdict.dropped, 0)
+    const ungrouped = panelVerdict({ ...panel, groups: [group('clear')] })
+    assert.ok(ungrouped.ok)
+    assert.equal(ungrouped.verdict.questions, 1)
+    assert.equal(ungrouped.verdict.dropped, 0)
+  })
+
   it("turns the panel's result into the chair's gate, the counts and the lenses that ran", () => {
     const table: [
       string,

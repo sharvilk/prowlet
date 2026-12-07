@@ -85,34 +85,72 @@ describe('a repository that posts', () => {
     assert.ok(body.includes('**Question (major): title q**'), body)
   })
 
-  it('only a finding the verifier was unsure of and the examiner disputed is posted as a question', async () => {
+  it('every finding the verifier was unsure of is posted as a question, whatever the examiner said', async () => {
     const t = build({
       ...POST,
       outcome: outcomeOf({
         dropped: [major('refuted')],
-        unsure: [major('agreed')],
+        refutedAgreed: [major('refagreed')],
+        refutedDisputed: [major('refdisputed')],
+        agreed: [major('agreed')],
+        unexamined: [major('unexamined')],
         disputed: [major('disputed')],
       }),
     })
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
-    assert.ok(body.includes('title disputed'), body)
-    assert.ok(!body.includes('title refuted'), body)
-    assert.ok(!body.includes('title agreed'), body)
-    assert.ok(body.startsWith('PRowlet found 1 question;'), body)
-    assert.deepEqual(step.notification?.counts, { question: 1 })
+    for (const title of ['agreed', 'unexamined', 'disputed']) {
+      assert.ok(body.includes(`**Question (major): title ${title}**`), body)
+    }
+    for (const title of ['refuted', 'refagreed', 'refdisputed']) {
+      assert.ok(!body.includes(`title ${title}`), body)
+    }
+    assert.ok(body.startsWith('PRowlet found 3 questions;'), body)
+    assert.deepEqual(step.notification?.counts, { question: 3 })
   })
 
-  it('a refuted finding, or one the verifier was unsure of that nobody disputed, is not posted: nothing blocks', async () => {
+  it('an agreed or unexamined unsure finding is posted as a question', async () => {
+    for (const outcome of [
+      outcomeOf({ agreed: [major('q')] }),
+      outcomeOf({ unexamined: [major('q')] }),
+    ]) {
+      const t = build({ ...POST, outcome })
+      const step = await t.step()
+      const body = t.w.commented()[0]?.body ?? ''
+      assert.ok(body.includes('**Question (major): title q**'), body)
+      assert.deepEqual(step.notification?.counts, { question: 1 })
+    }
+  })
+
+  it('a refuted finding, agreed with or disputed, is not posted: nothing blocks', async () => {
     const t = build({
       ...POST,
-      outcome: outcomeOf({ dropped: [major('refuted')], unsure: [major('agreed')] }),
+      outcome: outcomeOf({
+        dropped: [major('refuted')],
+        refutedAgreed: [major('refagreed')],
+        refutedDisputed: [major('refdisputed')],
+      }),
     })
     const step = await t.step()
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(body.startsWith('No blocking findings. Not approved because:'), body)
-    assert.ok(!body.includes('title refuted') && !body.includes('title agreed'), body)
+    assert.ok(!body.includes('title ref'), body)
     assert.deepEqual(step.notification?.counts, {})
+  })
+
+  it('a draft shows an unsure finding as a question and a refuted one as refuted', async () => {
+    const t = build({
+      publish: 'draft',
+      outcome: outcomeOf({ agreed: [major('q')], dropped: [major('r')] }),
+    })
+    await t.step()
+    const body = t.w.created()[0]?.body ?? ''
+    assert.ok(body.includes('**Question (major): title q**'), body)
+    assert.ok(
+      body.includes('PRowlet could not rule this out. Could you confirm whether it is a problem?'),
+      body,
+    )
+    assert.ok(body.includes('**Refuted (major): title r**'), body)
   })
 
   it('the same refuted finding is listed in a draft, labelled as refuted', async () => {

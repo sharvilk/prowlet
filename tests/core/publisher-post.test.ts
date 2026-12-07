@@ -140,7 +140,7 @@ describe('the body and footer of a posted review', () => {
         '',
         '- `src/a.ts:14` **Question (major): title d**',
         '',
-        '  A cross-check disputed this and PRowlet could not rule it out. Could you confirm whether it is a problem?',
+        '  PRowlet could not rule this out. Could you confirm whether it is a problem?',
         '',
         '  body d',
         '',

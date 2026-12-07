@@ -202,7 +202,7 @@ type Plan = {
 const total = (f: PublishFindings): number =>
   f.blocking.length + f.questions.length + f.dropped.length + f.nits.length
 
-/** Findings by severity, and the disputed ones as questions; a posted Comment never lists what the verifier dropped, so they are not counted for one. */
+/** Findings by severity, and the ones the verifier could not disprove as questions; a posted Comment never lists what the verifier dropped, so they are not counted for one. */
 function countsOf(f: PublishFindings, postedComment: boolean): FindingCounts {
   const shown = postedComment ? [] : f.dropped
   return {

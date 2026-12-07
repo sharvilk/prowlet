@@ -28,10 +28,16 @@ export type PanelRunSpec = {
   kept?: Finding[]
   /** Findings above a nit the verifier refuted. */
   dropped?: Finding[]
-  /** Findings above a nit the examiner disputed and the verifier was unsure about: the ones posted as questions. */
+  /** Findings above a nit the examiner disputed and the verifier was unsure about: posted as questions. */
   disputed?: Finding[]
-  /** Findings above a nit the examiner agreed with and the verifier was unsure about: dropped, never posted. */
-  unsure?: Finding[]
+  /** Findings above a nit the examiner agreed with and the verifier was unsure about: posted as questions. */
+  agreed?: Finding[]
+  /** Findings above a nit the examiner never examined and the verifier was unsure about: posted as questions. */
+  unexamined?: Finding[]
+  /** Findings above a nit the examiner agreed with and the verifier refuted: never posted. */
+  refutedAgreed?: Finding[]
+  /** Findings above a nit the examiner disputed and the verifier refuted: never posted. */
+  refutedDisputed?: Finding[]
   signals?: TextSignals
   diff?: string
   forbiddenRefused?: number
@@ -112,7 +118,14 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
     dropped: [
       ...(spec.dropped ?? []).map((f) => asPanelFinding(f, 'refuted', 'correctness')),
       ...(spec.disputed ?? []).map((f) => asPanelFinding(f, 'unsure', 'correctness', 'dispute')),
-      ...(spec.unsure ?? []).map((f) => asPanelFinding(f, 'unsure', 'correctness', 'agree')),
+      ...(spec.agreed ?? []).map((f) => asPanelFinding(f, 'unsure', 'correctness', 'agree')),
+      ...(spec.unexamined ?? []).map((f) => asPanelFinding(f, 'unsure', 'correctness')),
+      ...(spec.refutedAgreed ?? []).map((f) =>
+        asPanelFinding(f, 'refuted', 'correctness', 'agree'),
+      ),
+      ...(spec.refutedDisputed ?? []).map((f) =>
+        asPanelFinding(f, 'refuted', 'correctness', 'dispute'),
+      ),
     ].filter((f) => isAboveNit(f.severity)),
     groups: [],
     coverage,
