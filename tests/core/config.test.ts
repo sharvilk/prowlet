@@ -142,7 +142,7 @@ max_gib = 5
 
   it('reports every schedule value that is out of range, with its line', () => {
     const got = problems(
-      '[schedule]\nmax_reviews_per_day = -1\nquiet_hours = "late"\nreview_budget_usd = 500\ntime_zone = "Mars/Base"\n',
+      '[schedule]\nmax_reviews_per_day = -1\nquiet_hours = "late"\nreview_budget_usd = -3\ntime_zone = "Mars/Base"\n',
     )
     assert.equal(got.length, 4)
     assert.ok(got.some((p) => p.startsWith("line 2: 'schedule.max_reviews_per_day'")))

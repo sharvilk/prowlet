@@ -115,8 +115,10 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
     }
     const m = watch['safety_net_search_minutes']
     if (m !== undefined) {
-      if (typeof m !== 'number' || !Number.isInteger(m) || m < 1 || m > 1440) {
-        return fail("'watch.safety_net_search_minutes' must be a whole number from 1 to 1440")
+      if (typeof m !== 'number' || !Number.isInteger(m) || m < 1) {
+        return fail(
+          "'watch.safety_net_search_minutes' must be a whole number of minutes, 1 or more",
+        )
       }
       safetyNetMinutes = m
     }
