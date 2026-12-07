@@ -177,6 +177,23 @@ from it:
   menu-bar or tray icon: what needs you, at a glance ─ "Open PRowlet" ─► the window
 ```
 
+The planned menu, with invented example repositories:
+
+```text
+ menu bar:  [PRowlet owl] 2                           ← the icon and its count: is anything waiting?
+ ┌─────────────────────────────────────────────────┐
+ │ Running · 7 of 10 reviews today                 │ ← click: opens the window
+ │ Needs you (2)                                   │
+ │  acme/api #412 · Too big to review in full  2 h │ ← click: opens that pull request in your browser
+ │  acme/web #58 · Sensitive files · draft ready   │
+ │ Recent                                          │
+ │  Approved · acme/auth #31              12 min   │
+ │ Open PRowlet                               ⌘O   │ ← the window
+ │ Pause reviewing                                 │
+ │ Quit (reviews keep running)                     │
+ └─────────────────────────────────────────────────┘
+```
+
 - **The terminal stays the whole of PRowlet.** Setup (`prowlet init`), every setting and every command keep working,
   with or without a window, over SSH too.
 - **A menu-bar or tray icon on macOS, Windows and Linux** shows at a glance whether anything needs you. A row opens that
