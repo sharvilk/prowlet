@@ -1,7 +1,7 @@
 // The head-move pass where it writes: it dismisses PRowlet's own approval when the head moved, when the owner
 // told it to stop and when the pull request closed unmerged, and it approves a review that was held back by
 // the pull request's state alone once every gate holds over facts read fresh. A real in-memory state
-// database, a scripted GitHub and a recording writer; the switch in code is overridden to on, as only a test can.
+// database, a scripted GitHub and a recording writer; the switch in code is the real constant, on; a test overrides it off.
 
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -387,7 +387,7 @@ describe('a pull request that closed', () => {
 
 describe('a dry pass', () => {
   it('counts what it would dismiss and approve, builds no writer and writes nothing', async () => {
-    const r = rig({ dry: true, switchOverride: true })
+    const r = rig({ dry: true })
     r.pulls.set(1, { head: NEW })
     r.reviews.set(1, [approvedReview()])
     speak(1, 'approved', OLD)
@@ -414,7 +414,7 @@ describe('re-deciding a review held back by the state alone', () => {
   const hold = (n = 2) => speak(n, 'posted', OLD, { hold: true })
 
   it('waits while checks are pending, approves on the same head once they pass, and never reviews again', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     const job = hold()
     r.mutable.state = clearState(OLD, { checks: 'pending' })
     for (let i = 0; i < 3; i++) {
@@ -452,7 +452,7 @@ describe('re-deciding a review held back by the state alone', () => {
   })
 
   it('a conflict resolved on the same head approves; a conflict that stays does not', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold()
     r.mutable.state = clearState(OLD, { conflicts: 'conflicting' })
     await headMovePass(r.deps)
@@ -469,7 +469,7 @@ describe('re-deciding a review held back by the state alone', () => {
       clearState(OLD, { checks: 'unknown', mergeGates: true }),
       clearState(OLD, { checks: 'unreadable' }),
     ]) {
-      const r = rig({ switchOverride: true })
+      const r = rig()
       r.mutable.state = blocked
       hold(next++)
       await headMovePass(r.deps)
@@ -513,7 +513,7 @@ describe('re-deciding a review held back by the state alone', () => {
   ]
   for (const [name, change] of gates) {
     it(`${name}: no approval, and the hold waits`, async () => {
-      const r = rig({ switchOverride: true })
+      const r = rig()
       hold()
       change(r)
       await headMovePass(r.deps)
@@ -527,7 +527,7 @@ describe('re-deciding a review held back by the state alone', () => {
   }
 
   it('an accepted stale-approval rule lets the approval through', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold()
     r.mutable.state = clearState(OLD, { staleApprovalRule: 'off' })
     r.mutable.settings = { ...SETTINGS, acceptStaleApproval: true }
@@ -559,7 +559,7 @@ describe('re-deciding a review held back by the state alone', () => {
       ['not asked', { head: OLD, users: ['someone-else'] }],
     ]
     for (const [name, pull] of cases) {
-      const r = rig({ switchOverride: true })
+      const r = rig()
       const n = next++
       r.pulls.set(n, pull)
       hold(n)
@@ -571,7 +571,7 @@ describe('re-deciding a review held back by the state alone', () => {
 
   it('the record is written before the approval, and a head that has one is never approved again', async () => {
     const order: string[] = []
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold()
     const real = r.deps.store
     r.deps.store = {
@@ -589,7 +589,7 @@ describe('re-deciding a review held back by the state alone', () => {
     assert.deepEqual(order, ['logged', 'posted'])
 
     // a crash between the record and the post: the record exists, the review does not
-    const crashed = rig({ switchOverride: true })
+    const crashed = rig()
     store.forgetOutcomes(REPO, 2, T0)
     const crashedJob = speak(3, 'posted', OLD, { hold: true })
     crashed.pulls.set(3, { head: OLD })
@@ -606,7 +606,7 @@ describe('re-deciding a review held back by the state alone', () => {
   })
 
   it('a crash after the post: the approval is found on GitHub and recorded, not posted again', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold()
     assert.equal(store.logApproval(REPO, 2, OLD, T0), 'logged')
     r.reviews.set(2, [approvedReview(555)])
@@ -620,7 +620,7 @@ describe('re-deciding a review held back by the state alone', () => {
   })
 
   it('a post that fails for good is a notice and ends the hold; one that may have worked is looked for', async () => {
-    const refused = rig({ switchOverride: true })
+    const refused = rig()
     hold()
     refused.w.approveWith(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
     await headMovePass(refused.deps)
@@ -628,7 +628,7 @@ describe('re-deciding a review held back by the state alone', () => {
     assert.match(notices().at(-1)?.summary ?? '', /could not post its approval/)
 
     store.forgetOutcomes(REPO, 2, T0)
-    const lost = rig({ switchOverride: true })
+    const lost = rig()
     speak(4, 'posted', OLD, { hold: true })
     lost.pulls.set(4, { head: OLD })
     lost.w.approveWith(() => {
@@ -644,7 +644,7 @@ describe('re-deciding a review held back by the state alone', () => {
   })
 
   it('a hold is never re-decided by a pass that has no approval writer', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold()
     const { approval: _approval, ...without } = r.deps
     void _approval
@@ -654,7 +654,7 @@ describe('re-deciding a review held back by the state alone', () => {
   })
 
   it('an approval that was withdrawn on a moved head is not re-approved: its outcome is not a held one', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     r.pulls.set(1, { head: NEW })
     r.reviews.set(1, [approvedReview()])
     speak(1, 'approved', OLD)
@@ -749,7 +749,7 @@ describe('an approval whose write was not confirmed', () => {
     r.w.approveWith(() => ({ ok: false, kind: 'network', message: 'x' }))
 
   it('waits once and looks again, then stays as an unconfirmed approval and says so', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     const job = speak(2, 'posted', OLD, { hold: true })
     lostPost(r)
     const report = await headMovePass(r.deps)
@@ -764,7 +764,7 @@ describe('an approval whose write was not confirmed', () => {
   })
 
   it('a later pass finds the approval and records it; a moved head then has it withdrawn', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold()
     lostPost(r)
     await headMovePass(r.deps)
@@ -788,7 +788,7 @@ describe('an approval whose write was not confirmed', () => {
   })
 
   it('not found, the pull request moved on: the hold is settled, nothing to take back', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     const job = hold()
     lostPost(r)
     await headMovePass(r.deps)
@@ -799,7 +799,7 @@ describe('an approval whose write was not confirmed', () => {
   })
 
   it('an approval whose record is missing is not claimed even when APPROVED carries the marker', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     const job = speak(2, 'needs_you', OLD, { unconfirmed: true })
     r.reviews.set(2, [approvedReview(888)])
     await headMovePass(r.deps)
@@ -819,7 +819,7 @@ describe('an approval whose write was not confirmed', () => {
   })
 
   it('the private draft kept after an ambiguous write is never claimed as PRowlet’s approval, even sent as an Approve with its marker', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     // the kept draft is the job's own review (3131); the owner sent it as an approval by hand
     const id = speak(70, 'needs_you', OLD, { unconfirmed: true, reviewId: 3131 })
     assert.equal(store.logApproval(REPO, 70, OLD, T0), 'logged')
@@ -849,7 +849,7 @@ describe('an approval whose write was not confirmed', () => {
   })
 
   it('an unconfirmed approval nobody finds is given up on after a day', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     speak(2, 'needs_you', OLD, { unconfirmed: true, at: T0 - 25 * 60 * 60_000 })
     await headMovePass(r.deps)
     assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 0)
@@ -859,7 +859,7 @@ describe('an approval whose write was not confirmed', () => {
 describe('the owner’s own review and the pull request’s other changes stop a held approval', () => {
   it('a review by hand after the hold (Request changes, Approve or Comment) settles it with no approval', async () => {
     for (const [i, state] of ['CHANGES_REQUESTED', 'APPROVED', 'COMMENTED'].entries()) {
-      const r = rig({ switchOverride: true })
+      const r = rig()
       const n = 30 + i
       hold(n)
       r.reviews.set(n, [
@@ -884,7 +884,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
   })
 
   it('PRowlet’s own review, or an older review of the owner, does not stop it', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold(40)
     r.pulls.set(40, { head: OLD })
     r.reviews.set(40, [
@@ -924,7 +924,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
   })
 
   it('posting the Comment takes the owner off the requested reviewers, and the hold still approves on a direct request', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold(50)
     r.pulls.set(50, { head: OLD, users: [] })
     r.reviews.set(50, [prowletComment()])
@@ -952,7 +952,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
       ],
     ]
     for (const [i, [name, reviews]] of cases.entries()) {
-      const r = rig({ switchOverride: true })
+      const r = rig()
       const n = 51 + i
       hold(n)
       r.pulls.set(n, { head: OLD, users: [] })
@@ -968,7 +968,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
   })
 
   it('an unreadable review list leaves the hold for the next pass when the owner is off the requested list', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold(55)
     r.pulls.set(55, { head: OLD, users: [] })
     r.reviews.set(55, 'fail')
@@ -987,7 +987,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
       ['a fork', { head: OLD, headRepo: 'fork' }],
     ]
     for (const [i, [name, pull]] of cases.entries()) {
-      const r = rig({ switchOverride: true })
+      const r = rig()
       const n = 56 + i
       hold(n)
       r.pulls.set(n, pull)
@@ -1002,14 +1002,14 @@ describe('the owner’s own review and the pull request’s other changes stop a
   })
 
   it('a request that came through a team counts as the owner’s only when his teams can be listed', async () => {
-    const asked = rig({ switchOverride: true })
+    const asked = rig()
     hold(60)
     store.patchState({ teamIds: [TEAM] })
     asked.pulls.set(60, { head: OLD, users: [], teams: [TEAM] })
     await headMovePass(asked.deps)
     assert.equal(asked.w.approved().length, 1, 'a listed team counts')
 
-    const unlisted = rig({ switchOverride: true })
+    const unlisted = rig()
     hold(61)
     store.patchState({ teamIds: null })
     unlisted.pulls.set(61, { head: OLD, users: [], teams: [TEAM] })
@@ -1022,7 +1022,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
   })
 
   it('a base branch that changed settles the hold', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold(41)
     r.mutable.state = clearState(OLD, { baseRef: 'release' })
     await headMovePass(r.deps)
@@ -1031,7 +1031,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
   })
 
   it('text aimed at an AI reviewer that appeared since the review ends the hold and tells the owner', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold(42)
     r.pulls.set(42, {
       head: OLD,
@@ -1047,7 +1047,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
   })
 
   it('an approval that is posted but cannot be recorded is not counted as approved, and the owner is told', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold(43)
     r.pulls.set(43, { head: OLD })
     r.w.approveWith(() => {
@@ -1062,7 +1062,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
 
 describe('holds are cheap and fair', () => {
   it('a held approval stopped by a local gate costs no GitHub read, and waits', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold(50)
     store.patchState({ approvalsOff: true })
     r.gh.clear()
@@ -1076,7 +1076,7 @@ describe('holds are cheap and fair', () => {
   })
 
   it('the pull request is read once for a hold, and the state once', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold(51)
     r.pulls.set(51, { head: OLD })
     r.mutable.state = clearState(OLD, { checks: 'pending' })
@@ -1086,7 +1086,7 @@ describe('holds are cheap and fair', () => {
   })
 
   it('a hold that stays blocked is looked at every pass for an hour and every 30 minutes after, never dropped', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     const old = speak(52, 'posted', OLD, { hold: true, at: T0 - 2 * 60 * 60_000 })
     r.pulls.set(52, { head: OLD })
     r.mutable.state = clearState(OLD, { checks: 'pending' })
@@ -1094,14 +1094,14 @@ describe('holds are cheap and fair', () => {
     assert.equal(r.reads.get(52), 1)
     await headMovePass(r.deps)
     assert.equal(r.reads.get(52), 1, 'not again in the same moment: it backs off 30 minutes')
-    const later = rig({ switchOverride: true })
+    const later = rig()
     void later
     const [h] = store.listApprovalHolds(10, T0 + 31 * 60_000)
     assert.equal(h?.jobId, old)
     const [none] = store.listApprovalHolds(10, T0 + 5 * 60_000)
     assert.equal(none, undefined)
     // a young hold is looked at at every pass
-    const young = rig({ switchOverride: true })
+    const young = rig()
     hold(53)
     young.pulls.set(53, { head: OLD })
     young.mutable.state = clearState(OLD, { checks: 'pending' })
@@ -1111,7 +1111,7 @@ describe('holds are cheap and fair', () => {
   })
 
   it('looks at no more than ten holds per pass and every hold gets its turn', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     r.mutable.state = clearState(OLD, { checks: 'pending' })
     for (let n = 60; n < 72; n++) {
       hold(n)
@@ -1127,7 +1127,7 @@ describe('holds are cheap and fair', () => {
   })
 
   it('a rate-limited state read stops the pass, like the pass’s own reads', async () => {
-    const r = rig({ switchOverride: true })
+    const r = rig()
     hold(80)
     hold(81)
     for (const n of [80, 81]) r.pulls.set(n, { head: OLD })

@@ -1,6 +1,5 @@
 // The publish step where a repository approves, through the real entry point with a scripted GitHub and a
-// recording writer. The switch in code is overridden to on, as only a test can; without the override nothing
-// here approves. Each gate is shown both ways, at the decision and again between the decision and the write.
+// recording writer. The switch in code is the real constant, on; only the off tests override it. Each gate is shown both ways, at the decision and again between the decision and the write.
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -14,8 +13,8 @@ import { HEAD, blocker, build, major, nit, outcomeOf } from '../publishStepRig.j
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE } from '../fixtures/github.js'
 
-/** A repository that approves, with the switch in code overridden on. */
-const APPROVE: Setup = { publish: 'post', approve: true, approvalSwitch: true }
+/** A repository that approves, with the real switch in code (on). */
+const APPROVE: Setup = { publish: 'post', approve: true }
 
 type Rig = ReturnType<typeof build>
 

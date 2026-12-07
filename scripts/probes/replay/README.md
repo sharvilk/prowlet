@@ -104,9 +104,9 @@ to answer about is the review itself: it would have been approved exactly when t
 | every other row | `needs-you` (any reason), `draft / gate_revise`, `draft / dropped_findings`, `silent / own_pull_request` all return before the approve test | no |
 
 Both rows were re-derived from `decideAfterWho` in `src/core/publication-policy.ts`: each earlier rule returns first, and
-after the `approvalEnabled && approvable` test only the nits row and the clean-PASS row are left. A verdict the panel's
+after the approval-gates test (`approvalWhy`) only the nits row and the clean-PASS row are left. A verdict the panel's
 own consistency check rejects (a forged PASS over a blocking finding) is not trusted and counts as false. If the policy
-ever returns `approve`, the measure throws instead of answering, because it was written for a policy that cannot approve.
+ever returns `approve`, the measure throws instead of answering, because its input carries no publish setting or approval facts, so an approval means the gates changed and the two rows must be re-derived.
 
 In a result line `wouldApprove` is the measure with an ordinary-file stand-in (content signals only); `policyWithRealFiles`
 is the decision with the entry's real changed files.

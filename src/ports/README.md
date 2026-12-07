@@ -462,8 +462,8 @@ read-only reader (`openStateReadOnly`) does not offer it. The claim-time gate's 
 
 The first time PRowlet reads a pull request of a watched repository it pins the repository's GitHub id (the number in
 `base.repo.id` of the pull request, as text), so a later read that brings another id (a repository deleted and made again under
-the same name) can be told from the one that was watched. Nothing compares them yet: the publication policy's
-repository check takes the id of an opt-in and approval is off, so today the pin is only recorded and shown.
+the same name) can be told from the one that was watched. The publication policy compares the opt-in's pinned
+repository id with the pull request's repository id as an approval gate: a mismatch is never approved.
 
 ```text
 repo_pins   repo           lower-case owner/name as the watcher keys it   (primary key)
