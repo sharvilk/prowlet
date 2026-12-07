@@ -629,10 +629,6 @@ describe('the notes that stop an approval', () => {
         notes.map((n) => n.text),
         renderPrStateLines(state),
       )
-      assert.ok(
-        notes.every((n) => n.reason !== '' && !n.reason.endsWith('.')),
-        'a reason is a clause',
-      )
     })
   }
 })

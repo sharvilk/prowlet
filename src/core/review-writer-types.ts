@@ -19,6 +19,14 @@ export type WriteFailureKind =
   | 'bad_response'
   | 'internal'
 
+/** Write failures after which GitHub may still have made the review, so the caller looks before it says it was not written. */
+export const AMBIGUOUS: ReadonlySet<WriteFailureKind> = new Set<WriteFailureKind>([
+  'network',
+  'server',
+  'bad_response',
+  'internal',
+])
+
 export type WriteFailure = {
   ok: false
   kind: WriteFailureKind

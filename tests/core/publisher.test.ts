@@ -87,6 +87,8 @@ const open: LivePull = {
   headSha: HEAD,
   labels: [],
   author: { login: 'riley', isBot: false },
+  requestedUsers: [OWNER],
+  requestedTeamIds: [],
 }
 
 const DRAFT: DraftInput['decision'] = { kind: 'draft', reason: 'gate_revise' }

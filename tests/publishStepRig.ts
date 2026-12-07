@@ -61,6 +61,8 @@ export type Setup = {
   reviews?: unknown
   /** The reviews list from its second read on (a lookup after a failed post); default what `reviews` says. */
   reviewsLater?: unknown
+  /** The reviews list from its third read on (the second lookup, after a wait); default what `reviewsLater` says. */
+  reviewsFinally?: unknown
   /** The pull request's own commit count; default the number of messages given (1 when none). */
   commitCount?: number | null
   /** Answers given, in order, to the first reads of the pull request (a status, or 'throws') before it answers normally. */
@@ -83,7 +85,7 @@ export type Setup = {
   /** What the state reader gives: a state, or a throw. Default: a state with nothing to say. */
   prState?: PrState | 'throws'
   /** What the pause switch and the configuration file say right before a Comment is submitted. */
-  pausedLater?: boolean
+  pausedLater?: boolean | 'throws'
   publishLater?: PublishMode | null
   /** The skip lists the configuration has right before a Comment is posted; the defaults are the built-in label and no author. */
   skipLabelsLater?: string[]
@@ -153,9 +155,14 @@ export function build(over: Setup = {}) {
     return json(200, all.slice((page - 1) * 100, page * 100))
   })
   let reviewReads = 0
-  gh.on(REVIEWS, () =>
-    json(200, (reviewReads++ > 0 ? over.reviewsLater : undefined) ?? over.reviews ?? []),
-  )
+  gh.on(REVIEWS, () => {
+    const nth = reviewReads++
+    const listed =
+      (nth >= 2 ? over.reviewsFinally : undefined) ??
+      (nth >= 1 ? over.reviewsLater : undefined) ??
+      over.reviews
+    return json(200, listed ?? [])
+  })
   const input: PublishStepInput = {
     job: {
       ...JOB,
@@ -170,7 +177,10 @@ export function build(over: Setup = {}) {
       over.prState === 'throws'
         ? Promise.reject(new Error('boom'))
         : Promise.resolve(over.prState ?? CLEAR_STATE),
-    pausedNow: () => over.pausedLater ?? false,
+    pausedNow: () => {
+      if (over.pausedLater === 'throws') throw new Error('the state cannot be read')
+      return over.pausedLater ?? false
+    },
     readPostSettings: () =>
       Promise.resolve(
         over.publishLater === null

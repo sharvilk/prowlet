@@ -230,13 +230,9 @@ function watcherState(store: State['store']): PublishStepInput['state'] {
   }
 }
 
-/** Whether the owner's own pause switch is on now; a database that cannot be read counts as paused, so nothing is posted on a guess. */
+/** Whether the owner's own pause switch is on now; it throws when the database cannot be read, which the check before a post takes for "could not be made". */
 function pausedNow(store: State['store']): boolean {
-  try {
-    return store.getState().paused
-  } catch {
-    return true
-  }
+  return store.getState().paused
 }
 
 /** What `config.toml` says now about posting on the repository; null when the file is missing or cannot be read, or is no longer valid. */

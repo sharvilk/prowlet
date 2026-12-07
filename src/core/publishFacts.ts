@@ -192,6 +192,8 @@ export async function readLivePull(
     headSha: p.headSha,
     labels: p.labels,
     author: p.author,
+    requestedUsers: p.requestedUsers,
+    requestedTeamIds: p.requestedTeamIds,
   }
 }
 

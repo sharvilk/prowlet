@@ -2996,7 +2996,7 @@ describe('the review panel in the run loop', () => {
     })
 
     it('the state database cannot be read', async () => {
-      keptDraft(await midReview((r) => (r.state.stateThrows = true)), /was paused/)
+      keptDraft(await midReview((r) => (r.state.stateThrows = true)), /check right before posting/)
     })
 
     it('the configuration now skips the author', async () => {

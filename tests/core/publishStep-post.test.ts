@@ -11,8 +11,10 @@ import { validateFindings } from '../../src/core/findings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { markerFor } from '../../src/core/marker.js'
 import { STATE_UNREAD_NOTE } from '../../src/core/prState.js'
+import { RETRY_AFTER_MS } from '../../src/core/publishFacts.js'
 import { NOT_POSTED_SUMMARIES } from '../../src/core/publisher.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
+import { MAYBE_POSTED_SUMMARY } from '../../src/core/publishStep.js'
 import type { PublishStepResult } from '../../src/core/publishStep.js'
 import { renderingProblems } from '../gfm.js'
 import { SMALL_DIFF } from '../findingFixtures.js'
@@ -28,6 +30,7 @@ import {
 } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE, TEAM_OTHER, sha } from '../fixtures/github.js'
+import type { PullOptions } from '../fixtures/github.js'
 
 const POST: Setup = { publish: 'post' }
 
@@ -131,13 +134,15 @@ describe('a repository that posts', () => {
     assert.equal(sent?.comments.length, 1)
   })
 
-  it('a clean review is a short Comment too, with the state’s reasons', async () => {
+  it('a clean review is a short Comment too, with the fixed reason and the notes that block an approval', async () => {
     const t = build({ ...POST, prState: { ...CLEAR_STATE, checks: 'failing' } })
     const step = await t.step()
     assert.equal(step.notification?.kind, 'posted')
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(
-      body.startsWith('No blocking findings. Not approved because: the checks have not passed.\n'),
+      body.startsWith(
+        'No blocking findings. Not approved because: approving is not switched on in PRowlet.\n',
+      ),
       body,
     )
     assert.ok(body.includes('\n- Not approvable until the checks pass.\n'), body)
@@ -304,15 +309,24 @@ describe('the pull request state in the body', () => {
     }
   })
 
-  it('notes that only advise are listed but are not the reason a Comment is not approved', async () => {
-    const t = build({
-      ...POST,
-      prState: { ...CLEAR_STATE, behind: true, requiresUpToDate: 'no', staleApprovalRule: 'off' },
-    })
-    await t.step()
-    const body = t.w.commented()[0]?.body ?? ''
+  it('notes that only matter to the owner are in a draft and never in a posted Comment', async () => {
+    const prState = {
+      ...CLEAR_STATE,
+      behind: true as const,
+      requiresUpToDate: 'no' as const,
+      staleApprovalRule: 'off' as const,
+    }
+    const posted = build({ ...POST, prState })
+    await posted.step()
+    const body = posted.w.commented()[0]?.body ?? ''
     assert.ok(body.includes('approving is not switched on in PRowlet'), body)
-    assert.ok(body.includes('The branch is behind its base.'), body)
+    assert.ok(!body.includes('The branch is behind its base.'), body)
+    assert.ok(!body.includes('does not dismiss approvals'), body)
+    const drafted = build({ publish: 'draft', prState, outcome: outcomeOf({ kept: [blocker()] }) })
+    await drafted.step()
+    const draftBody = drafted.w.created()[0]?.body ?? ''
+    assert.ok(draftBody.includes('The branch is behind its base.'), draftBody)
+    assert.ok(draftBody.includes('does not dismiss approvals'), draftBody)
   })
 })
 
@@ -339,6 +353,42 @@ describe('the last look before the Comment is posted changes after the decision'
       const t = build({ ...POST, ...found, pull: { head: HEAD, labels: ['wip'] }, ...later })
       assertKeptAsDraft(t, await t.step(), NOT_POSTED_SUMMARIES.skipped)
     }
+  })
+
+  it('the pause switch cannot be read: not posted, and it is not called a pause', async () => {
+    const t = build({ ...POST, ...found, pausedLater: 'throws' })
+    assertKeptAsDraft(t, await t.step(), NOT_POSTED_SUMMARIES.unreadable)
+  })
+
+  describe('the owner is still a requested reviewer', () => {
+    const asked = (pull: PullOptions, extra: Setup = {}) =>
+      build({
+        ...POST,
+        ...found,
+        pull: { head: HEAD, ...pull },
+        after: { head: HEAD, ...pull },
+        ...extra,
+      })
+
+    it('asked directly: posts', async () => {
+      assert.equal((await asked({ users: [OWNER] }).step()).notification?.kind, 'posted')
+    })
+
+    it('asked through a team the owner is on: posts', async () => {
+      const t = asked({ users: [], teams: [TEAM_CORE] })
+      assert.equal((await t.step()).notification?.kind, 'posted')
+    })
+
+    it('removed (asked of someone else only, or of a team the owner is not on): kept as a draft', async () => {
+      for (const pull of [
+        { users: ['someone-else'] },
+        { users: [], teams: [TEAM_OTHER] },
+        { users: [] },
+      ]) {
+        const t = asked(pull)
+        assertKeptAsDraft(t, await t.step(), NOT_POSTED_SUMMARIES.not_requested)
+      }
+    })
   })
 
   it('the head moves before the review is written: nothing is written, no notice', async () => {
@@ -402,32 +452,117 @@ describe('a Comment that may already be posted', () => {
     assert.equal(step.outcome?.kind, 'posted')
   })
 
-  it('a post whose answer was lost and that is not found is a failed write', async () => {
+  it('a lost answer is looked up again after one wait: found the second time, it is recorded as posted', async () => {
+    const t = build({ ...POST, ...found, reviewsFinally: [postedReview(910)] })
+    t.w.commentWith(() => ({ ok: false, kind: 'network', message: 'x' }))
+    const step = await t.step()
+    assert.deepEqual(t.sleeps, [RETRY_AFTER_MS])
+    assert.equal(step.notification?.kind, 'posted')
+    assert.equal(step.notification?.reviewId, '910')
+  })
+
+  it('a lost answer that is nowhere to be found says the Comment may be on the pull request', async () => {
     const t = build({ ...POST, ...found })
     t.w.commentWith(() => ({ ok: false, kind: 'server', message: 'x' }))
     const step = await t.step()
+    assert.deepEqual(t.sleeps, [RETRY_AFTER_MS], 'one wait, then one more look')
     assert.equal(step.notification?.kind, 'needs_you')
+    assert.equal(step.notification?.summary, MAYBE_POSTED_SUMMARY)
+    assert.equal(step.notification?.reviewId, null)
+  })
+
+  it('a definite refusal is a failed write, with no wait and no look-up', async () => {
+    const t = build({ ...POST, ...found })
+    t.w.commentWith(() => ({ ok: false, kind: 'forbidden', message: 'x' }))
+    const step = await t.step()
+    assert.deepEqual(t.sleeps, [])
     assert.equal(
       step.notification?.summary,
       'The review could not be written, so it needs your own review.',
     )
   })
 
-  it('a draft of this head already pending is adopted, and the notice says the Comment was not posted', async () => {
-    const pending = {
-      id: 77,
+  describe('a review the owner already has for the pull request is never posted beside', () => {
+    const pending = (id: number, head: string | null, login = OWNER) => ({
+      id,
       state: 'PENDING',
-      user: { login: OWNER },
-      body: `old\n\n${markerFor(HEAD)}`,
-    }
-    const t = build({ ...POST, ...found, reviews: [pending] })
-    t.w.commentWith(() => ({ ok: false, kind: 'pending_review_exists', message: 'x' }))
-    const step = await t.step()
-    assert.equal(t.w.created().length, 0)
-    assert.equal(step.notification?.kind, 'needs_you')
-    assert.equal(step.notification?.reviewId, '77')
-    assert.match(step.notification?.summary ?? '', /Comment was not posted/)
-    assert.equal(step.outcome?.kind, 'needs_you')
+      user: { login },
+      body: head === null ? 'the owner’s own notes' : `old\n\n${markerFor(head)}`,
+    })
+
+    it('this head’s own pending draft is recorded as the draft: no post, and the notice says why', async () => {
+      const t = build({ ...POST, ...found, reviews: [pending(77, HEAD)] })
+      const step = await t.step()
+      assert.deepEqual(t.w.calls, [])
+      assert.equal(step.notification?.kind, 'needs_you')
+      assert.equal(step.notification?.reviewId, '77')
+      assert.match(
+        step.notification?.summary ?? '',
+        /already pending, so the Comment was not posted/,
+      )
+      assert.deepEqual(step.outcome, {
+        kind: 'needs_you',
+        reviewId: 77,
+        postedHead: HEAD,
+        repositoryId: '5001',
+      })
+    })
+
+    it('an earlier head’s draft gets the earlier-draft notice and no outcome row', async () => {
+      const t = build({ ...POST, ...found, reviews: [pending(78, sha(0xee))] })
+      const step = await t.step()
+      assert.deepEqual(t.w.calls, [])
+      assert.match(step.notification?.summary ?? '', /earlier PRowlet draft/)
+      assert.equal(step.notification?.reviewId, null)
+      assert.equal(step.outcome, undefined)
+    })
+
+    it('the owner’s own review in progress gets the not-ours notice', async () => {
+      const t = build({ ...POST, ...found, reviews: [pending(79, null)] })
+      const step = await t.step()
+      assert.deepEqual(t.w.calls, [])
+      assert.match(step.notification?.summary ?? '', /did not make is already on the pull request/)
+    })
+
+    it('someone else’s pending review is not the owner’s: the Comment is posted', async () => {
+      const t = build({ ...POST, ...found, reviews: [pending(80, HEAD, 'someone-else')] })
+      assert.equal((await t.step()).notification?.kind, 'posted')
+      assert.equal(t.w.commented().length, 1)
+    })
+
+    it('no pending review: the Comment is posted', async () => {
+      const t = build({ ...POST, ...found, reviews: [] })
+      assert.equal((await t.step()).notification?.kind, 'posted')
+    })
+
+    it('a draft decision does not look first: it relies on the refusal, as before', async () => {
+      const t = build({ publish: 'draft', ...found, reviews: [pending(77, HEAD)] })
+      t.w.createWith(() => ({ ok: false, kind: 'pending_review_exists', message: 'x' }))
+      const step = await t.step()
+      assert.equal(step.notification?.reviewId, '77')
+      assert.equal(step.notification?.kind, 'draft_ready')
+    })
+
+    it('a draft a Comment was just turned into, whose answer was lost, keeps the reason it was turned into one', async () => {
+      const t = build({
+        ...POST,
+        ...found,
+        pausedLater: true,
+        reviewsLater: [pending(81, HEAD)],
+      })
+      t.w.createWith(() => ({ ok: false, kind: 'network', message: 'x' }))
+      const step = await t.step()
+      assert.equal(step.notification?.reviewId, '81')
+      assert.equal(step.notification?.summary, NOT_POSTED_SUMMARIES.paused)
+    })
+
+    it('a Comment refused because a draft appeared meanwhile is recorded as that draft', async () => {
+      const t = build({ ...POST, ...found, reviewsLater: [pending(82, HEAD)] })
+      t.w.commentWith(() => ({ ok: false, kind: 'pending_review_exists', message: 'x' }))
+      const step = await t.step()
+      assert.equal(step.notification?.reviewId, '82')
+      assert.match(step.notification?.summary ?? '', /already pending/)
+    })
   })
 })
 
