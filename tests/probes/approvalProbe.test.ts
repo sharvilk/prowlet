@@ -30,8 +30,8 @@ const error = (argv: string[]): string => {
 
 describe('the approval probe: which repositories it touches', () => {
   it('takes a repository whose name ends in -approval-test, with the defaults for the wait', () => {
-    assert.deepEqual(ok(args('Sharvilk/Scratch-approval-test')), {
-      repo: 'sharvilk/scratch-approval-test',
+    assert.deepEqual(ok(args('Owl/Scratch-approval-test')), {
+      repo: 'owl/scratch-approval-test',
       number: 7,
       waitMinutes: 10,
       pollSeconds: 15,

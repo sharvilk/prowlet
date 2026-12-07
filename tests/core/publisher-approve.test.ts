@@ -14,7 +14,7 @@ import { finding } from '../findingFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
-const OWNER = 'sharvilk'
+const OWNER = 'owl-owner'
 const REPO = 'octo/hello-world'
 const MARKER = markerFor(HEAD) ?? ''
 
@@ -108,7 +108,7 @@ describe('an approval', () => {
       { ...OPEN, state: 'closed' as const },
       { ...OPEN, merged: true },
       { ...OPEN, draft: true },
-      { ...OPEN, author: { login: 'SharvilK', isBot: false } },
+      { ...OPEN, author: { login: 'Owl-Owner', isBot: false } },
     ]) {
       const { input, w, order } = approval({}, fakeWriter(), [], live)
       const r = await publish(input)

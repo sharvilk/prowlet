@@ -307,6 +307,27 @@ describe('a pull request that closed', () => {
     assert.deepEqual(r.gh.paths(), [], 'a reopened pull request has no approval left to take back')
   })
 
+  it('reopened later: the approval was taken back at the close, so there is nothing to dismiss or ask about', async () => {
+    const r = rig()
+    r.pulls.set(1, { state: 'closed' })
+    r.reviews.set(1, [approvedReview()])
+    speak(1, 'approved', OLD)
+    await headMovePass(r.deps)
+    assert.equal(r.w.dismissed().length, 1)
+    // the pull request is reopened at the same head, and its approval is already dismissed on GitHub
+    r.pulls.set(1, { head: OLD })
+    r.reviews.set(1, [approvedReview(4242, OLD, 'DISMISSED')])
+    r.gh.clear()
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.pulls, report.withdrawn, report.notified], [0, 0, 0])
+    assert.equal(r.w.dismissed().length, 1, 'no second dismissal')
+    assert.deepEqual(
+      r.gh.paths(),
+      [],
+      'nothing is read for a pull request PRowlet has no outcome on',
+    )
+  })
+
   it('merged: forgotten, no dismissal', async () => {
     const r = rig()
     r.pulls.set(1, { state: 'closed', merged: true })
