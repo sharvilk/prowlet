@@ -604,7 +604,7 @@ function posted(
   reviewId: number,
   note = 'posted a Comment review',
   notApprovedWhy?: NotApprovedWhy,
-  heldSentence?: string,
+  notApprovedText?: string,
 ): PublishStepResult {
   // A Comment held back from approval by the pull request's state alone leaves a hold the head-move pass re-decides.
   const decision = p.decision
@@ -615,7 +615,9 @@ function posted(
       kind: 'posted',
       counts: countsOf(p.findings, true),
       // The Comment words this reason neutrally for the author; the owner is told the exact one.
-      ...(heldSentence === undefined ? {} : { summary: `Not approved because: ${heldSentence}.` }),
+      ...(notApprovedText === undefined
+        ? {}
+        : { summary: `Not approved because: ${notApprovedText}.` }),
     }),
     ...outcomeFor(input, p, 'posted', reviewId, holds ? { holdsApproval: true } : {}),
     note: `${note} as review ${reviewId}`,

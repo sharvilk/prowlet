@@ -41,7 +41,11 @@ describe('withdrawing an approval', () => {
   it('the messages are three different fixed sentences that name no one and nothing from the pull request', () => {
     const messages = Object.values(WITHDRAW_MESSAGES)
     assert.equal(new Set(messages).size, 3)
-    for (const message of messages) assert.match(message, /^PRowlet withdrew its approval because /)
+    for (const message of messages) {
+      assert.match(message, /^PRowlet withdrew its approval because /)
+      assert.doesNotMatch(message, /\byou\b/i)
+      assert.doesNotMatch(message, /\breviewer\b/i)
+    }
   })
 
   it('is only ok when GitHub says DISMISSED', async () => {

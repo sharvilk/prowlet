@@ -17,7 +17,7 @@ export const WITHDRAW_MESSAGES: Readonly<Record<WithdrawReason, string>> = {
   head_moved_approval_proven:
     'PRowlet withdrew its approval because the pull request changed after the approval.',
   stopped_approval_proven:
-    'PRowlet withdrew its approval because the reviewer asked it to stop approving this pull request.',
+    'PRowlet withdrew its approval because it was told to stop approving this pull request.',
   closed_approval_proven:
     'PRowlet withdrew its approval because the pull request was closed without merging.',
 }

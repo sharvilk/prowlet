@@ -1306,14 +1306,13 @@ can stop on them reads nothing (the head-move pass does that for a held approval
 `author`, so a new reason fails to compile until someone decides who reads it. Only reasons about the pull request
 itself (`author`) keep their exact sentence, so its author can act; reasons about the owner's settings (`settings`) and
 about PRowlet's own workings the author cannot act on (`left_to_reviewer`: `dropped`, `unspecified`, `lens`,
-`not_logged`, `approval_failed`) post one fixed clause that names no setting and never says "you". The owner still gets
-the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact sentence>.` as
-its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A `posted`
-notification for a Comment that was found already posted carries no summary, because the reason is not known on that
-path. A state note about the owner's own configuration (the stale-approval rule) is marked `ownerSide` and a posted
-Comment never lists it, even while it blocks; a draft lists every note.
-`state` is last on purpose: a review that
-comes back `state` was blocked by the pull request's state alone, which is the one block that can lift by itself, so only a
+`unreadable`, `not_logged`, `approval_failed`) post one fixed clause that names no setting and never says "you". The
+owner still gets the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact
+sentence>.` as its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A
+`posted` notification for a Comment that was found already posted carries no summary, because the reason is not known on
+that path. A state note about the owner's own configuration (the stale-approval rule) is marked `ownerSide` and a posted
+Comment never lists it, even while it blocks; a draft lists every note. `state` is last on purpose: a review that comes
+back `state` was blocked by the pull request's state alone, which is the one block that can lift by itself, so only a
 `state` Comment leaves a hold for the head-move pass. The base branch is compared with the state's own `baseRef` against
 the branch the review was made against (the job's `baseRef`); a hold whose base moved ends.
 
