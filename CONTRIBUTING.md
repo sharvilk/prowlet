@@ -69,8 +69,12 @@ because the tools would then judge something else. Never skip it with `--no-veri
 These are what PRowlet promises its users. A pull request that loosens one is declined, and each has tests that fail
 when it is loosened:
 
-- **It never approves a pull request.** Approval is switched off in code, not by a setting: the publisher cannot
-  produce an approving review, whatever the review's findings say.
+- **Approval is built and switched off in code, and nothing requests changes.** `APPROVAL_ENABLED` (in
+  `src/core/approvalSwitch.ts`) is `false`, so no approval is produced, whatever a review's findings or a setting say. It
+  changes only in a change of its own that the owner approves, after the live test. Every path behind it stays gated:
+  the repository's `approve = true` with `publish = "post"`, the owner's `prowlet approvals` switch, a clean review,
+  the pull request's state, and the last look right before the write. The writer's calls are pinned, and none can
+  request changes.
 - **It posts only where its owner says so.** A repository gets a posted Comment review only with `publish = "post"` in
   its `[repos]` entry; everywhere else, and for every reason that needs its owner, it leaves one private pending draft
   only its owner sees. It never requests changes. The GitHub writer makes its review calls and nothing else.

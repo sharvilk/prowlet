@@ -7,7 +7,7 @@ implementations that touch the machine. The older ports (clock, random, process,
 ```text
  src/core/command-*.ts ──use──► AppPorts ◄─implements── app.ts ──► config.toml, state.db, lockfile.ts, reviewRunner.ts
  src/core/watcher.ts ──uses──► GithubHttp ◄─implements── github-http.ts ──► api.github.com   (GET only)
- (the publish step: a draft, or a review posted as a Comment) ──► CommentWriter ◄─implements── githubWriter.ts ──► api.github.com   (four review writes)
+ (the publish step: a draft, a Comment or, behind every gate, an approval; the head-move pass: a dismissal and a held approval) ──► ApprovalWriter / WithdrawWriter ◄─implements── githubWriter.ts ──► api.github.com   (three review routes)
         │                                                     │ asks for a token
         │                                                     ▼
         │                                  TokenSource ◄── gh-token.ts ──► `gh auth token` (process port)
@@ -27,11 +27,12 @@ contains the token. A caller may pass an abort signal with a read (the notificat
 ## githubWriter.ts: the review writer
 
 `githubWriter({ tokens })` is the only code that writes to GitHub. It is a separate port from `github-http.ts`, which
-stays GET only, and it takes a token source of the same kind: `app.writer()` (which hands out only `createPendingReview` and `createCommentReview`, whatever the writer it wraps can do; neither takes an event, and `createCommentReview` sends `COMMENT`, so approval, a request for changes, submitting, dismissal and deletion are out of reach at run time as well as in the type) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
-types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft and, on a repository that posts, to post a Comment in one request; no `src/` file outside this one and the type file names the submit, dismiss and delete calls (`tests/lint/writer-calls.test.ts`), or the words APPROVE and REQUEST_CHANGES (`tests/lint/review-event-words.test.ts`).
+stays GET only, and it takes a token source of the same kind: `app.approvalWriter()` (the one writer the app hands out, whatever the writer it wraps can do: `createPendingReview`, `createCommentReview`, `createApprovalReview` and `dismissReview`, and nothing else; no call takes an event from its caller, so a request for changes, a submit and a delete are out of reach at run time as well as in the type; the publish step and the head-move pass hold it) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
+types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft, on a repository that posts to post a Comment in one request, and, behind every gate and still switched off in the program, to approve; no `src/` file outside this one and the type file names `submitReview` or `deletePendingReview`, `createApprovalReview` is named only by the publisher, `core/approvalHolds.ts` and `app.ts`, `dismissReview` only by `withdraw.ts` and `app.ts` (`tests/lint/writer-calls.test.ts`), the word APPROVE appears only in this file and REQUEST_CHANGES in no `src/` file at all (`tests/lint/review-event-words.test.ts`).
 
 ```text
- caller ──► ReviewWriter ──validate──► one of four requests ──► https://api.github.com (fixed host, no redirects)
+ caller ──► ReviewWriter ──validate──► one of three requests ──► https://api.github.com (fixed host, no redirects)
+              (create, dismiss, delete: the create route serves the draft, the Comment and the approval)
               │  bad input: refused here, nothing sent
               └─ every reply (or none) becomes { ok: true, ... } or { ok: false, kind, message, status? }
 ```
@@ -40,7 +41,7 @@ types it implements are in [../core/review-writer-types.ts](../core/review-write
 | --- | --- | --- | --- |
 | `createPendingReview` | `POST /repos/{owner}/{name}/pulls/{n}/reviews` | `commit_id`, `body`, `comments` (each `path`, `line`, `side`, `body`, and `start_line` and `start_side` for a range); no `event` | `{ ok: true, reviewId }` |
 | `createCommentReview` | the same request | the same fields and the fixed `event: "COMMENT"` (no input can change it); the reply must say `COMMENTED` for the commit sent, else it is a `bad_response` that carries the review's id | `{ ok: true, reviewId }` |
-| `submitReview` | `POST .../reviews/{id}/events` | `event`: `COMMENT` or `APPROVE` | `{ ok: true, reviewId, state }` |
+| `createApprovalReview` | the same request | the same fields and the fixed `event: "APPROVE"` (no input can change it); the reply must say `APPROVED` for the commit sent, else it is a `bad_response` that carries the review's id | `{ ok: true, reviewId }` |
 | `dismissReview` | `PUT .../reviews/{id}/dismissals` | `message` | `{ ok: true, reviewId, state }` |
 | `deletePendingReview` | `DELETE .../reviews/{id}` | nothing | `{ ok: true }` |
 
@@ -53,7 +54,7 @@ in his own review box on the pull request, for him to submit. `createPendingRevi
 mismatch); anything else is a `bad_response` that carries the review's id, so the caller knows something was posted: a
 pending one can be deleted; one that came back submitted cannot (an `APPROVED` one can be dismissed, a `COMMENTED` one
 only edited by hand).
-`REQUEST_CHANGES` is not available: `submitReview` refuses it before sending anything. Whether to dismiss is the
+`REQUEST_CHANGES` is not available: nothing takes an event from its caller (there is no submit call: the one that took an event was removed as unused); a fuzz test over every call and thousands of inputs checks that the only events ever sent are `COMMENT` and `APPROVE`. Whether to dismiss is the
 caller's call; `dismissReview` and `deletePendingReview` act on the id they are given and GitHub refuses a delete of a
 submitted review.
 
@@ -122,7 +123,7 @@ ignored when looking for `fetch`):
   would be a real write with his rights. No code in `src` passes `push` to git today; that was checked by hand, not by
   this test. The fix, not built yet: an allow-list of the program names passed to `processes.run` and `programs.find`.
 - `github-http.ts` may name a `method` only as `method: 'GET',` and has no `body:` key.
-- `githubWriter.ts` has exactly the four review routes in its `ROUTES` table (compared whole, whitespace and trailing
+- `githubWriter.ts` has exactly the three review routes (create, dismiss, remove) in its `ROUTES` table (compared whole, whitespace and trailing
   commas ignored); outside the table it names no `method` (except the line that passes the table's method on and the
   type that carries it) and no endpoint path.
 - `notifyWebhook.ts` has exactly one `method` line, `method: 'POST',`.
@@ -131,7 +132,7 @@ ignored when looking for `fetch`):
 | File | Allowed | Why |
 | --- | --- | --- |
 | `ports/github-http.ts` | `fetch` | the read-only GitHub client, GET only |
-| `ports/githubWriter.ts` | `fetch` | the review writer's four routes |
+| `ports/githubWriter.ts` | `fetch` | the review writer's three routes |
 | `ports/notifyWebhook.ts` | `fetch` | the notifier's one POST, to the owner's own address, never to GitHub |
 | `ports/process.ts` | `child_process` | the one place programs are started; ESLint forbids it everywhere else |
 | `ports/gh-token.ts` | `gh` on its one `auth token` line | asks the owner's `gh` for the sign-in token |
@@ -183,8 +184,8 @@ the work done and does not fail with `duplicate column name`. A
 database from an earlier version is upgraded in place when it is opened; its rows keep their meaning (a version 1
 pending row was listed by the first-start search). Version 2 added the pending-check columns, the claim counters and
 the `dropped` job state (SQLite cannot change a CHECK, so the migration rebuilds the `jobs` table and copies its rows,
-ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). A database at version 12 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
-The tables after version 12:
+ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). Version 13 added the `approval_log` and `approval_holds` tables and `jobs.approval_settled_at` (the approval path). A database at version 13 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
+The tables after version 13:
 
 ```text
 kv         key, value (JSON)            the watcher's small values, one key per field of the watcher's state, listed
@@ -239,6 +240,14 @@ pass_usage id, job_id, attempt, pass,    what each claude run of a review attemp
            cache_write_tokens,
            cost_usd, turns, duration_ms,
            api_duration_ms, models
+approval_log  repo, number, head_sha     the record written before an approval is posted; (repo, number, head_sha) is the
+              (primary key), logged_at   primary key, so a head is never approved twice (below)
+approval_holds job_id (primary key), kind a posted Comment whose approval the pull request's state alone held back (held), or an
+              held|unconfirmed, repo,    approval whose write was not confirmed (unconfirmed); open while settled_at is null,
+              number, head_sha,          due when next_check_at has come (below)
+              base_ref, repository_id,
+              held_at, next_check_at,
+              settled_at
 ```
 
 ### Usage (version 11)
@@ -278,7 +287,7 @@ have an outcome and are not forgotten serves `listOutcomes` and `forgetOutcomes`
 sort for the newest-first order.
 
 `finish(id, state, now, findings, dry, notification, outcome?)` takes an optional trailing
-`outcome` `{ kind, reviewId, postedHead, repositoryId }`. It is written in the same transaction as the state and only when
+`outcome` `{ kind, reviewId, postedHead, repositoryId, holdsApproval? }`; `holdsApproval: true` (only on a `posted` outcome) also writes an approval hold in the same transaction (below). It is written in the same transaction as the state and only when
 the job row actually changed (the job was still `reviewing`), with `outcome_at = now`; a job that was no longer being
 reviewed gets neither. Callers that pass no outcome are unchanged. An outcome is accepted only with the `done` state and
 not for a dry run (a dry run publishes nothing, so there is nothing to record); the outcome is an object, and `now` must
@@ -297,6 +306,41 @@ forgetOutcomes(repo, number, now)  sets outcome_forgotten_at on that pull reques
                                  not already forgotten; returns how many; deletes nothing
 ```
 
+### The approval record and the holds (version 13)
+
+Migration 13 adds two tables and a column for the approval path (migration 12 is untouched). A version 12 database gains them and keeps every row.
+
+```text
+approval_log      one row per (repo, number, head_sha), primary key on all three; logged_at (ms)
+                  written BEFORE an approval is posted, never removed: a head that has a row is never approved again, and an
+                  APPROVED review is claimed as PRowlet's own only when its head has a row (the owner could send PRowlet's draft as an approval by hand).
+approval_holds    one row per job (job_id primary key): kind held|unconfirmed, repo, number, head_sha, base_ref, repository_id,
+                  held_at, next_check_at, settled_at.  `held`: a posted Comment whose approval the pull request's state alone held back.
+                  `unconfirmed`: an approval whose write was not confirmed. Open while settled_at is NULL; due when next_check_at <= now.
+jobs.approval_settled_at   set when an approved outcome was withdrawn or found already dismissed: the head-move pass reads its reviews no more
+```
+
+```text
+logApproval(repo, number, headSha, now)   INSERT OR IGNORE: 'logged' the first time, 'already' for a head that has a row.
+                                          A bad repo, number, head (40 lower-case hex) or time is a StoreError before any SQL.
+approvalLogged(repo, number, headSha)     whether the head has a row
+listApprovalHolds(limit, now)             the open holds that are due, in due order (next_check_at, then job id), at most `limit`
+deferApprovalHold(jobId, nextCheckAt)     postpones a hold; it stays open (the pass backs off: every pass for the first hour, then every 30 minutes)
+leaveApprovalUnconfirmed(jobId, now)      a held approval becomes `unconfirmed`, due at once
+settleApprovalHold(jobId, now)            sets settled_at on an open hold; never deletes
+markApprovalSettled(jobId, now)           sets jobs.approval_settled_at once
+recordApproval(jobId, reviewId, now, notification?)
+                                          one transaction: the job's outcome becomes `approved` with the review id and
+                                          outcome_at = now (only from a live `posted` or `needs_you` outcome, not forgotten), the hold is
+                                          settled, the notification (if any) is written; true when the outcome changed
+```
+
+`finish` writes a `held` row when the outcome says `holdsApproval` (a `posted` outcome) and an `unconfirmed` row when it says
+`unconfirmedApproval` (a `needs_you` outcome), in the same transaction; both at once, or either on another kind, is a StoreError.
+`listOutcomePulls` puts a pull request with an approved outcome that is not settled first, so a busy queue cannot starve a withdrawal.
+A crash between `logApproval` and the post leaves a row and no approval: the next attempt sees `already` and only looks for the review. After a
+failure that surely made no review the row stays too, so a head gets one approval attempt. The owner's `approvalsOff` switch is one more key of the state.
+
 Worked example:
 
 ```text
@@ -311,7 +355,7 @@ listOutcomes('acme/api', 412)  -> []        the row is still in `jobs`, only hid
 ```
 
 Errors (`StoreError`), raised before anything is written, so the job stays `reviewing` and no column changes: "an outcome
-must be approved, needs_you, draft or posted"; "only a needs_you outcome may have no review id"; "an outcome review id must be a
+must be approved, needs_you, draft or posted"; "only a posted outcome can hold an approval" (`holdsApproval` on another kind, or not `true`); "only a needs_you outcome may have no review id"; "an outcome review id must be a
 positive integer" (zero, negative, fractional or beyond the safe integers); "an outcome posted head must be 40 lower-case
 hex characters"; "an outcome repository id must not be empty" (a blank one counts as empty); "an outcome must be an
 object"; "an outcome can only be recorded with the done state"; "a dry run cannot record an outcome"; "the time must be a
@@ -344,7 +388,7 @@ search-only), `modeReason`, `notificationsProbeAt`, `login`, `teamIds`, `identit
 limit, whether the time came from the message or from a back-off, how many re-limits in a row, whether the check at the end of the wait was answered and how many checks failed; empty before any limit and after a review worked),
 `throttle` (rate-limit signals without a usage limit in a row, and when reviews are held until; empty after a review worked), `adminPause` (when an administrator's switch-off was first seen in the episode; empty after a review worked),
 `lastUnrecognisedFailure` (the newest failed run whose output was not recognised: when, the job, the failure kind and a bounded cleaned tail of what Claude printed; overwritten each time, shown by `prowlet log --failure`), `lastLimitTail` (the same, for the newest recognised usage limit; overwritten each time, shown by `prowlet log --failure` after the first),
-`paused` (the owner's pause switch, or PRowlet's own after the usage limit came back five times in a row), `pausedAt` (when it was turned on; null while off), `pausedFor` (`usage-limit` when PRowlet paused itself; null for the owner's pause), `breaker` (the circuit breaker
+`approvalsOff` (the owner's approval switch, set by `prowlet approvals off`: false until turned off, and a stored value that is not exactly false counts as off), `paused` (the owner's pause switch, or PRowlet's own after the usage limit came back five times in a row), `pausedAt` (when it was turned on; null while off), `pausedFor` (`usage-limit` when PRowlet paused itself; null for the owner's pause), `breaker` (the circuit breaker
 over ordinary review failures: the streak, the trips, when reviews are held until, whether the condition was
 raised; empty after a review worked), `lastReview` (when the last review finished and whether it was a dry run),
 `lastServerAttempt` (the time of the last claim-time 5xx that counted as an attempt, for the whole queue, and whether a whole claim, every one of its GitHub reads, has worked since),
@@ -646,7 +690,7 @@ the job goes back with no attempt counted.
 `nodeApp({ env, home, processes, clock, selfPid, rng? })` builds the `AppPorts` the commands use: the paths
 (`<state folder>/config.toml`, `state.db`, `prowlet.lock`, `prowlet.log` and the `clones` folder; the folder is `~/.prowlet`, or
 `$PROWLET_HOME` when that is an absolute path), `cloneStoreBytes` (the store's size, for `status`), `readConfig` (missing, unreadable, or its text, at most 256 KiB), the state database, the lock, GitHub
-(read-only, one instance, the token from `gh`), the review writer (`writer()`: built on first use, one instance, from the same `tokens()` object as `github()`), the process-table session detector and the reviewer above. `src/index.ts`
+(read-only, one instance, the token from `gh`), the review writer (`approvalWriter()`: built on first use, one instance, from the same `tokens()` object as `github()`), the process-table session detector and the reviewer above. `src/index.ts`
 is the only caller. `workspaceLeftovers` (in `workspace.ts`) counts the `run-*` and `check-*` folders under `<temp>/prowlet-workspaces` and adds up their
 disk space, for `doctor`; it returns `null` when a folder cannot be read, never deletes anything, and treats a missing
 folder as none.
@@ -758,5 +802,5 @@ not treated as PRowlet's own.
 ## Tests
 
 `tests/ports/` runs these against fakes and real SQLite; `tests/lint/github-read-only.test.ts` reads the source and
-fails if a write method or write endpoint appears anywhere in `src` outside the review writer's four routes (and the
+fails if a write method or write endpoint appears anywhere in `src` outside the review writer's three routes (and the
 notifier's one webhook POST).

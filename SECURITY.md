@@ -39,8 +39,14 @@ Comment review. A report is in scope when it concerns:
 - **The pre-trust scan**: a pull request title, description, commit message, diff or `REVIEW.md` that steers the
   review, or hides text from it, and gets past the scan that sends such a pull request to its owner without a draft.
 - **The review sandbox**: a way for a review pass to read a credential folder or any path outside its checkout.
-- **The publisher**: any way PRowlet could approve a pull request, request changes, post a review on a repository whose
-  `publish` is not `post` (or while PRowlet is paused), or write to GitHub beyond its review calls.
+- **The publisher**: any way PRowlet could approve a pull request while the switch in code is off or a gate does not
+  hold (the repository's `approve` and `publish = "post"`, the owner's switch, the pull request's state, the last look),
+  approve one it should not (a request that came through a team may be approved: that is intended), request changes, post a
+  review on a repository whose `publish` is not `post` (or while PRowlet is paused), or write to GitHub beyond its review
+  calls and the dismissal of its own approval.
+- **The approval and its withdrawal**: any way to make PRowlet dismiss a review that is not its own approval, to make it
+  approve a head twice, or to leave an approval standing after the head moved, the owner told it to stop, or the
+  pull request closed.
 - **The published package**: a file in the npm tarball that holds a secret or a private path, or a release that does not
   match its source.
 

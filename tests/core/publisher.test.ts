@@ -64,7 +64,7 @@ function fakeWriter(
       )
     },
     createCommentReview: refuse('createCommentReview'),
-    submitReview: refuse('submitReview'),
+    createApprovalReview: refuse('createApprovalReview'),
     dismissReview: refuse('dismissReview'),
     deletePendingReview: refuse('deletePendingReview'),
   }
@@ -89,6 +89,7 @@ const open: LivePull = {
   author: { login: 'riley', isBot: false },
   requestedUsers: [OWNER],
   requestedTeamIds: [],
+  repositoryId: '5001',
 }
 
 const DRAFT: DraftInput['decision'] = { kind: 'draft', reason: 'gate_revise' }
@@ -140,7 +141,6 @@ describe('publish: what each decision does', () => {
           : () => Promise.reject(new Error('a second read'))
       },
       createCommentReview: rec.writer.createCommentReview,
-      submitReview: rec.writer.submitReview,
       dismissReview: rec.writer.dismissReview,
       deletePendingReview: rec.writer.deletePendingReview,
     }
@@ -217,13 +217,13 @@ describe('publish: what each decision does', () => {
     assert.equal(reads.length, 0)
   })
 
-  it('never approves: an approve decision writes nothing and calls nothing', async () => {
+  it('an approve decision without the pieces an approval needs is refused: nothing is written or called', async () => {
     const { input, rec, reads } = build({
       decision: { kind: 'approve', reason: 'clean_pass_opted_in' },
     })
     const r = await publish(input)
-    assert.equal(r.kind, 'approval_not_enabled')
-    assert.equal(r.sentence, SENTENCES.approval_not_enabled)
+    assert.equal(r.kind, 'bad_input')
+    assert.equal(r.sentence, SENTENCES.bad_input)
     assert.equal(rec.creates.length, 0)
     assert.deepEqual(rec.other, [])
     assert.equal(reads.length, 0)

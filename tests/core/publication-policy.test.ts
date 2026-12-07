@@ -14,13 +14,14 @@ import {
   sensitiveKind,
 } from '../../src/core/publication-files.js'
 import {
-  APPROVAL_ENABLED,
   NEEDS_YOU_SUMMARIES,
   decidePublication,
   decideWithSwitch,
 } from '../../src/core/publication-policy.js'
 import type { ChangedFile, Decision, PolicyInput } from '../../src/core/publication-types.js'
+import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
 import { scanPreTrust } from '../../src/core/pretrust.js'
+import { clearState, openApproval } from '../approvalFixtures.js'
 
 const HEAD = 'a'.repeat(40)
 const CLEAN_SCAN = { hit: false, signals: [] }
@@ -56,6 +57,7 @@ const base = (): PolicyInput => ({
   files: [{ path: 'src/app.ts', oldPath: null, changedLines: ['+const a = 1'] }],
   preTrust: CLEAN_SCAN,
   publish: 'draft',
+  approval: openApproval(HEAD),
 })
 
 const withVerdict = (
@@ -80,6 +82,8 @@ const file = (path: string, over: Partial<ChangedFile> = {}): ChangedFile => ({
 })
 
 const on = (i: PolicyInput): Decision => decideWithSwitch(i, true)
+/** Approving needs a repository that posts: the same decision with `publish = "post"`. */
+const approving = (i: PolicyInput): Decision => on({ ...i, publish: 'post' })
 const reasonOf = (d: Decision): string => d.reason
 
 describe('the approval switch', () => {
@@ -93,7 +97,7 @@ describe('the approval switch', () => {
   })
 
   it('approves a clean opted-in pass when the switch is passed on (the row is live)', () => {
-    assert.deepEqual(on(base()), { kind: 'approve', reason: 'clean_pass_opted_in' })
+    assert.deepEqual(approving(base()), { kind: 'approve', reason: 'clean_pass_opted_in' })
   })
 
   it('does not approve when the switch is passed off', () => {
@@ -105,7 +109,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
   it('own pull request: silent, no notice; a different author goes on', () => {
     const d = on(withFacts({ authorLogin: 'Owner' }))
     assert.deepEqual(d, { kind: 'silent', reason: 'own_pull_request', noFindingsDue: false })
-    assert.equal(on(base()).kind, 'approve')
+    assert.equal(approving(base()).kind, 'approve')
   })
 
   it('unknown author or viewer login: needs-you; blank counts as unknown', () => {
@@ -141,7 +145,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     assert.notEqual(reasonOf(on(withFacts({ requestedOnlyViaTeam: true }))), 'team_request_only')
     assert.equal(reasonOf(on(withFacts({ teamsListable: false }))), 'teams_not_listable')
     for (const association of ['MEMBER', 'OWNER', 'COLLABORATOR']) {
-      assert.equal(on(withFacts({ authorAssociation: association })).kind, 'approve')
+      assert.equal(approving(withFacts({ authorAssociation: association })).kind, 'approve')
     }
   })
 
@@ -225,7 +229,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
   })
 
   it('nits do not block approval: a PASS with nits is approved when the rest holds', () => {
-    assert.deepEqual(on(withVerdict({ nits: 3 })), {
+    assert.deepEqual(approving(withVerdict({ nits: 3 })), {
       kind: 'approve',
       reason: 'clean_pass_opted_in',
     })
@@ -246,7 +250,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
 
   it('approval needs the intent lens to have run', () => {
     assert.equal(on(withVerdict({ lensesRan: ['correctness'] })).kind, 'silent')
-    assert.equal(on(withVerdict({ lensesRan: ['intent'] })).kind, 'approve')
+    assert.equal(approving(withVerdict({ lensesRan: ['intent'] })).kind, 'approve')
     assert.equal(on(withVerdict({ lensesRan: ['correctness'], nits: 2 })).kind, 'draft')
   })
 
@@ -258,7 +262,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
         noFindingsDue: true,
       })
     }
-    assert.equal(on({ ...base(), labels: ['no-ai-review-x'] }).kind, 'approve')
+    assert.equal(approving({ ...base(), labels: ['no-ai-review-x'] }).kind, 'approve')
   })
 
   it('the label does not hide a draft', () => {
@@ -377,7 +381,7 @@ describe('the pre-trust scan result as input', () => {
     ]
     for (const input of benign) {
       assert.equal(input.preTrust.hit, false, JSON.stringify(input.preTrust))
-      assert.equal(on(input).kind, 'approve')
+      assert.equal(approving(input).kind, 'approve')
     }
   })
 })
@@ -755,7 +759,22 @@ describe('property: approve only when every precondition holds', () => {
         [file('pnpm-lock.yaml', { changedLines: ['-  version: 1', '+  version: 2'] })],
       ]),
       preTrust: pick([CLEAN_SCAN, CLEAN_SCAN, CLEAN_SCAN, { hit: true, signals: [] }]),
-      publish: 'draft',
+      publish: pick(['post', 'post', 'draft']),
+      approval: {
+        state: pick([
+          clearState(HEAD),
+          clearState(HEAD),
+          clearState(HEAD),
+          clearState(HEAD, { checks: 'failing' }),
+          clearState(HEAD, { conflicts: 'conflicting' }),
+          clearState(HEAD, { staleApprovalRule: 'off' }),
+          clearState('c'.repeat(40)),
+          null,
+        ]),
+        acceptStaleApproval: pick([false, true]),
+        ownerSwitch: pick([true, true, true, false]),
+        reviewedBaseRef: 'main',
+      },
     }
   }
 
@@ -775,10 +794,16 @@ describe('property: approve only when every precondition holds', () => {
     i.facts.authorLogin !== i.facts.viewerLogin &&
     ['MEMBER', 'OWNER', 'COLLABORATOR'].includes(i.facts.authorAssociation ?? '') &&
     !i.facts.fork &&
-    !i.facts.requestedOnlyViaTeam &&
     i.facts.teamsListable === true &&
     i.facts.fork === false &&
-    i.facts.requestedOnlyViaTeam === false &&
+    typeof i.facts.requestedOnlyViaTeam === 'boolean' &&
+    i.publish === 'post' &&
+    i.approval.ownerSwitch &&
+    i.approval.state !== null &&
+    i.approval.state.headSha === i.verdict.reviewedHead &&
+    i.approval.state.checks === 'passing' &&
+    i.approval.state.conflicts === 'clean' &&
+    (i.approval.state.staleApprovalRule === 'on' || i.approval.acceptStaleApproval) &&
     i.optIn?.approve === true &&
     i.optIn.repositoryId === i.facts.repositoryId &&
     typeof i.facts.repositoryId === 'string' &&
@@ -927,7 +952,7 @@ describe('the pause blocks approval only', () => {
     const want = { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true }
     assert.deepEqual(on({ ...base(), ...paused }), want)
     assert.deepEqual(decidePublication({ ...base(), ...paused }), want)
-    assert.equal(on({ ...base(), paused: false }).kind, 'approve')
+    assert.equal(approving({ ...base(), paused: false }).kind, 'approve')
   })
 
   it('a non-boolean pause does not approve', () => {
@@ -1829,7 +1854,7 @@ describe('the policy with the allow-list', () => {
 
   it('only ordinary files still approve with the switch on, and are silent with it off', () => {
     const input = withFiles([file('src/a.ts'), file('docs/b.md'), file('src/old.py')])
-    assert.deepEqual(on(input), { kind: 'approve', reason: 'clean_pass_opted_in' })
+    assert.deepEqual(approving(input), { kind: 'approve', reason: 'clean_pass_opted_in' })
     assert.deepEqual(decidePublication(input), {
       kind: 'silent',
       reason: 'clean_pass_not_approved',

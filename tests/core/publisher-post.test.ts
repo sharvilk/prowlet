@@ -6,11 +6,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import type { Finding } from '../../src/core/findings.js'
+import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
 import { markerFor } from '../../src/core/marker.js'
 import type { StateNote } from '../../src/core/prState.js'
 import {
   NOT_POSTED_SUMMARIES,
-  NOT_SWITCHED_ON,
   SENTENCES,
   asCleanedFinding,
   countLine,
@@ -46,13 +46,18 @@ const open: LivePull = {
   author: { login: 'riley', isBot: false },
   requestedUsers: [OWNER],
   requestedTeamIds: [],
+  repositoryId: '5001',
 }
 
 const note = (text: string, blocks = true): StateNote => ({ text, blocks })
 const CHECKS = note('Not approvable until the checks pass.')
 
 const COMMENT: CommentInput['decision'] = { kind: 'comment', reason: 'findings' }
-const NO_BLOCKING: CommentInput['decision'] = { kind: 'comment', reason: 'no_blocking' }
+const NO_BLOCKING: CommentInput['decision'] = {
+  kind: 'comment',
+  reason: 'no_blocking',
+  notApproved: 'switch_off',
+}
 const DRAFT: DraftInput['decision'] = { kind: 'draft', reason: 'gate_revise' }
 
 type Fake = ReturnType<typeof fakeWriter>
@@ -124,7 +129,6 @@ describe('the body and footer of a posted review', () => {
     const result = await publish(input)
     assert.equal(result.kind, 'posted')
     assert.equal(w.created().length, 0, 'nothing is left pending')
-    assert.deepEqual(w.submitted(), [], 'and nothing is submitted separately')
     assert.equal(
       bodyOf(w.commented()[0]),
       [
@@ -177,7 +181,7 @@ describe('the body and footer of a posted review', () => {
     assert.equal(
       bodyOf(w.commented()[0]),
       [
-        `No blocking findings. Not approved because: ${NOT_SWITCHED_ON}.`,
+        `No blocking findings. Not approved because: ${NOT_APPROVED_SENTENCES.switch_off}.`,
         '1 nit; comments on the changed lines: 1, and the rest are listed below.',
         '',
         '- Not approvable until the checks pass.',
@@ -199,9 +203,24 @@ describe('the body and footer of a posted review', () => {
     assert.equal((await publish(input)).kind, 'posted')
     assert.ok(
       bodyOf(w.commented()[0]).startsWith(
-        `No blocking findings. Not approved because: ${NOT_SWITCHED_ON}.\n`,
+        `No blocking findings. Not approved because: ${NOT_APPROVED_SENTENCES.switch_off}.\n`,
       ),
     )
+  })
+
+  it('a short Comment decided without a reason says so neutrally, never that approving is switched off', async () => {
+    const { input, w } = comment({
+      decision: { kind: 'comment', reason: 'no_blocking' },
+      findings: { blocking: [], questions: [], dropped: [], nits: [] },
+    })
+    assert.equal((await publish(input)).kind, 'posted')
+    const body = bodyOf(w.commented()[0])
+    assert.ok(
+      body.startsWith(
+        `No blocking findings. Not approved because: ${NOT_APPROVED_SENTENCES.unspecified}.\n`,
+      ),
+    )
+    assert.ok(!body.includes(NOT_APPROVED_SENTENCES.switch_off))
   })
 
   it('golden: a draft lists refuted findings as refuted, with its own footer', async () => {
@@ -584,7 +603,6 @@ describe('no input can produce an approval or a request for changes', () => {
         )
         assert.ok(!('event' in (call.input as object)), `run ${i}`)
       }
-      assert.deepEqual(w.submitted(), [])
       assert.ok(!JSON.stringify(w.calls).match(/APPROVE|REQUEST_CHANGES/))
     }
     assert.ok(posted > 20, 'the random runs reach the post often enough to mean something')

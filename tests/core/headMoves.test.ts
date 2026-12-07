@@ -127,11 +127,20 @@ describe('head moves: facts (rule 2)', () => {
 })
 
 describe('head moves: closed and merged (rule 3)', () => {
-  it('forgets a closed pull request even with a standing approval', () => {
-    for (const state of ['closed', 'merged'] as const) {
-      const d = one([record()], [facts({ state })])
+  it('forgets a merged pull request even with a standing approval', () => {
+    const d = one([record()], [facts({ state: 'merged' })])
+    assert.deepEqual([d.kind, d.reason], ['forget', 'closed_or_merged'])
+  })
+
+  it('takes back a proven approval on a pull request closed without merging, and forgets it when it cannot', () => {
+    const proven = one([record()], [facts({ state: 'closed' })])
+    assert.deepEqual([proven.kind, proven.reason], ['withdraw', 'closed_approval_proven'])
+    for (const reviews of [[], [review({ state: 'DISMISSED' })], [review({ authorLogin: 'x' })]]) {
+      const d = one([record()], [facts({ state: 'closed', reviews })])
       assert.deepEqual([d.kind, d.reason], ['forget', 'closed_or_merged'])
     }
+    const draft = one([record({ kind: 'draft', reviewId: 502 })], [facts({ state: 'closed' })])
+    assert.equal(draft.kind, 'forget')
   })
 
   it('forgets before judging a malformed stored head', () => {
@@ -140,6 +149,37 @@ describe('head moves: closed and merged (rule 3)', () => {
 
   it('an open pull request is not forgotten', () => {
     assert.notEqual(one([record()], [facts()]).kind, 'forget')
+  })
+})
+
+describe('head moves: told to stop', () => {
+  it('takes back a proven approval of the unchanged head when the owner said stop', () => {
+    const d = one([record()], [facts({ headSha: OLD, stop: true })])
+    assert.deepEqual([d.kind, d.reason], ['withdraw', 'stopped_approval_proven'])
+  })
+
+  it('does nothing without a stop, for an approval already dismissed, and for other kinds', () => {
+    assert.equal(one([record()], [facts({ headSha: OLD })]).kind, 'none')
+    const dismissed = one(
+      [record()],
+      [facts({ headSha: OLD, stop: true, reviews: [review({ state: 'DISMISSED' })] })],
+    )
+    assert.deepEqual([dismissed.kind, dismissed.reason], ['none', 'already_dismissed'])
+    const draft = one(
+      [record({ kind: 'draft', reviewId: 502 })],
+      [facts({ headSha: OLD, stop: true })],
+    )
+    assert.deepEqual([draft.kind, draft.reason], ['none', 'head_unchanged'])
+  })
+
+  it('a stop it cannot prove goes to the owner, never to a withdraw', () => {
+    const d = one([record()], [facts({ headSha: OLD, stop: true, reviews: [] })])
+    assert.deepEqual([d.kind, d.reason], ['needs_you', 'approval_review_missing'])
+  })
+
+  it('a stop that is not a boolean fails closed', () => {
+    const d = one([record()], [facts({ headSha: OLD, stop: 'yes' as unknown as boolean })])
+    assert.deepEqual([d.kind, d.reason], ['needs_you', 'facts_malformed'])
   })
 })
 
@@ -572,6 +612,7 @@ describe('head moves: nothing but a bounded withdraw writes (rule 7)', () => {
             state: pick(['open', 'open', 'open', 'closed', 'merged'] as const),
             isDraft: rand() < 0.3,
             headSha: pick([NEW, NEW, NEW, NEW, NEW, NEW.toUpperCase(), OLD, '']),
+            stop: rand() < 0.2,
             reviews,
           })
         }
@@ -600,9 +641,11 @@ describe('head moves: nothing but a bounded withdraw writes (rule 7)', () => {
           assert.equal(d.repo, d.record.repo)
           assert.equal(d.number, d.record.number)
           const f = fs.find((x) => x.number === d.number)
-          assert.ok(
-            f !== undefined && f.state === 'open' && f.repositoryId === d.record.repositoryId,
-          )
+          assert.ok(f !== undefined && f.repositoryId === d.record.repositoryId)
+          // closed without merging only for the closed rule, open only for the other two
+          assert.equal(f.state === 'closed', d.reason === 'closed_approval_proven')
+          assert.ok(f.state === 'open' || f.state === 'closed')
+          if (d.reason === 'stopped_approval_proven') assert.equal(f.stop, true)
           assert.ok(f.reviews.some((r) => r.id === d.reviewId && r.state === 'APPROVED'))
         } else if (d.kind === 're_review') {
           reReviews++

@@ -1,29 +1,41 @@
-// The head-move pass: for the pull requests PRowlet spoke on, notice that the head moved since and
-// do what the owner chose for each stored outcome. `decideHeadMoves` (headMoves.ts) decides; this
-// module reads and applies. It holds no writer: the only things it changes are PRowlet's own state
-// database (forget an outcome, queue a re-review, raise a notification, add a history line), and
-// every GitHub read goes through the read-only port.
+// The head-move pass: for the pull requests PRowlet spoke on, notice that the head moved since (or that
+// the owner told it to stop, or that the pull request closed) and do what the owner chose for each stored
+// outcome. `decideHeadMoves` (headMoves.ts) decides; this module reads and applies. Its two writes on GitHub
+// are the dismissal of PRowlet's own approval (withdraw.ts) and the approval of a held review once the pull
+// request's state allows it (publisher.ts); every other change is to PRowlet's own state database (forget an
+// outcome, queue a re-review, raise a notification, add a history line), and every GitHub read goes through the
+// read-only port.
 //
-//   store.listOutcomePulls(50) ─► per pull request:
-//        listOutcomes ─► records            one pull read ─► facts (no reviews in the facts: no approval exists)
-//                  └────────────┬───────────────────────────┘
-//                         decideHeadMoves
-//                               │
+//   listOutcomePulls(50) + listApprovalHolds(50) ─► per pull request:
+//        listOutcomes ─► records       one pull read ─► facts       the viewer's reviews, read only when an
+//                  └──────────────────────┬──────────────────────  approved record may need withdrawing
+//                                  decideHeadMoves
+//                                         │
 //        forget ─────► forgetOutcomes (hides the rows, deletes nothing)
 //        re_review ──► one queued job for the new head, flagged `rereview` (never a head with a job already);
 //                      held while PRowlet's own earlier draft is still pending, and after a needs-you not
 //                      queued once the owner is off the reviewer list without having reviewed it (one reviews read)
 //        needs_you ──► one notification per record, fixed sentence
 //        wait, none ─► nothing
-//        withdraw ───► never applied: a history line says so
+//        withdraw ───► dismiss the approval (head moved, told to stop, closed unmerged); a failed dismissal raises a
+//                      needs-you notification and is tried again at the next pass; a closed pull request is then forgotten
+//
+//   each open approval hold (a Comment held back from approval by the pull request's state alone), same head:
+//        gone, moved, owner not asked ─► the hold ends
+//        every gate over facts read now holds ─► the approval record, one approval, the outcome becomes `approved`
+//        a gate does not hold ─► the hold waits for the next pass (no model pass, no new review)
 //
 // A GitHub read that fails is soft: the pull request is skipped this pass and tried again at the
 // next one, with one fixed history line per pass naming how many. Nothing from GitHub or the model
 // reaches a notification sentence or a history line: only fixed words, and the pull request's own
 // title in the notification's title field, as every other notification carries it.
 
+import { NO_APPROVE_LABEL, hasLabel, onSkipList } from './approvalGates.js'
+import { HOLDS_PER_PASS, holdNeedsRead, nextHoldCheck, reDecideHold } from './approvalHolds.js'
+import type { ApprovalPassDeps, HoldEnv } from './approvalHolds.js'
 import { stillRequested } from './gate.js'
-import { getPull } from './github-api.js'
+import { getPullWithText } from './github-api.js'
+import type { PullWithText } from './github-api.js'
 import { GithubError } from './github-errors.js'
 import { decideHeadMoves } from './headMoves.js'
 import type {
@@ -32,16 +44,22 @@ import type {
   HeadMoveMalformedReason,
   HeadMoveNeedsYouReason,
   HeadMoveRecord,
+  HeadMoveReview,
 } from './headMoves.js'
 import { asciiLower } from './marker.js'
-import { findViewerReviews } from './publishFacts.js'
+import { findViewerReviews, listReviews } from './publishFacts.js'
 import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
-import type { GithubHttp, StoredOutcome, WatchStore } from './watch-ports.js'
+import type { PostSettings } from './watch-scope.js'
+import { withdrawApproval } from './withdraw.js'
+import type { WithdrawReason } from './withdraw.js'
+import type { GithubHttp, StoredApprovalHold, StoredOutcome, WatchStore } from './watch-ports.js'
 import type { HistoryEvent, PullFacts, QueuedJob } from './watch-types.js'
 
 /** The most pull requests one pass looks at. */
 export const MAX_PULLS_PER_PASS = 50
+/** Of those, the places kept for pull requests with no unsettled approval, so approvals never starve the rest. */
+export const NON_APPROVAL_RESERVE = 20
 
 /** How often `start` runs the pass. */
 export const HEAD_MOVE_EVERY_MS = 5 * 60_000
@@ -58,6 +76,15 @@ export type HeadMovePassDeps = {
     | 'listOutcomePulls'
     | 'listOutcomes'
     | 'forgetOutcomes'
+    | 'listApprovalHolds'
+    | 'settleApprovalHold'
+    | 'deferApprovalHold'
+    | 'leaveApprovalUnconfirmed'
+    | 'markApprovalSettled'
+    | 'recordApproval'
+    | 'logApproval'
+    | 'approvalLogged'
+    | 'getPin'
     | 'getCheck'
     | 'saveCheck'
     | 'listJobs'
@@ -65,13 +92,24 @@ export type HeadMovePassDeps = {
     | 'addEvent'
   >
   clock: Clock
+  approval?: ApprovalPassDeps
+  /**
+   * Replaces the switch in code (`codeSwitch`) for the re-decision of a held approval. Only tests pass it, through
+   * `Ports.approvalSwitchOverride` (`tests/lint/policy-switch-override.test.ts` pins where it may be named).
+   */
+  approvalSwitchOverride?: boolean
   /** A dry run queues nothing and raises nothing: it writes one history line saying what it would have done. */
   dry: boolean
   /**
    * What the last pass logged, kept by the caller and updated by the pass, so a line that would repeat
    * is not written again until it changes. A caller without one logs every time.
    */
-  memory?: { unread: string; dry: string; wait: string; removed?: Set<string> }
+  memory?: {
+    unread: string
+    dry: string
+    wait: string
+    removed?: Set<string>
+  }
 }
 
 export type HeadMovePassReport = {
@@ -85,6 +123,12 @@ export type HeadMovePassReport = {
   /** In a dry run: the re-reviews and needs-you notices it would have made. */
   wouldQueue: number
   wouldNotify: number
+  /** Approvals dismissed, and held approvals posted. */
+  withdrawn: number
+  approved: number
+  /** In a dry run: the dismissals and approvals it would have made. */
+  wouldWithdraw: number
+  wouldApprove: number
 }
 
 const OWNER_REVIEW = 'so it needs your own review.'
@@ -114,16 +158,33 @@ function sentenceFor(reason: HeadMoveNeedsYouReason | HeadMoveMalformedReason): 
     : NEEDS_YOU_SENTENCES[reason]
 }
 
-const DRY_LINE = (queue: number, notify: number, reasons: string[]): string =>
-  `head moves (dry run): would queue ${queue} ${queue === 1 ? 're-review' : 're-reviews'} and raise ${notify} ${notify === 1 ? 'needs-you notice' : 'needs-you notices'}${
+const DRY_LINE = (report: HeadMovePassReport, reasons: string[]): string => {
+  const { wouldQueue: queue, wouldNotify: notify, wouldWithdraw, wouldApprove } = report
+  const approvals =
+    wouldWithdraw + wouldApprove === 0
+      ? ''
+      : `, dismiss ${wouldWithdraw} ${wouldWithdraw === 1 ? 'approval' : 'approvals'} and post ${wouldApprove} held ${wouldApprove === 1 ? 'approval' : 'approvals'}`
+  return `head moves (dry run): would queue ${queue} ${queue === 1 ? 're-review' : 're-reviews'} and raise ${notify} ${notify === 1 ? 'needs-you notice' : 'needs-you notices'}${approvals}${
     reasons.length === 0 ? '' : ` (${reasons.join(', ')})`
-  }; nothing was queued or raised`
+  }; nothing was queued or raised${approvals === '' ? '' : ' or written'}`
+}
 const WAIT_LINE = (n: number): string =>
   `head moves: ${n} ${n === 1 ? 're-review waits' : 're-reviews wait'} because PRowlet's earlier draft is still pending`
 const UNREAD_LINE = (n: number): string =>
   `head moves: ${n} ${n === 1 ? 'pull request' : 'pull requests'} could not be checked; tried again at the next pass`
-const WITHDRAW_LINE =
-  'head moves: a withdrawal was asked for and is not carried out by this version'
+const WITHDRAWN_LINES: Readonly<Record<WithdrawReason, string>> = {
+  head_moved_approval_proven: 'the head moved after PRowlet approved: its approval was dismissed',
+  stopped_approval_proven:
+    'you told PRowlet to stop approving this pull request: its approval was dismissed',
+  closed_approval_proven:
+    'the pull request was closed without merging: PRowlet dismissed its approval',
+}
+const WITHDRAW_FAILED_LINE =
+  'PRowlet could not dismiss its approval on this pull request; it tries again at the next pass'
+const WITHDRAW_FAILED_SENTENCE =
+  'PRowlet could not take back its approval of this pull request, so check it yourself; it tries again at the next pass.'
+const NO_WRITER_LINE =
+  'head moves: a withdrawal was asked for, and this run has no writer to carry it out'
 const QUEUED_LINE = 'the head moved after PRowlet spoke: a fresh review is queued'
 const NEEDS_YOU_LINE = 'the head moved and PRowlet could not act on its own: it needs you'
 const FORGOT_LINE = 'the pull request is closed or merged: PRowlet stopped watching its outcome'
@@ -164,12 +225,12 @@ const SHARED_FAULT: ReadonlySet<string> = new Set([
   'rate_limited',
 ])
 
-type Read = { ok: true; pull: PullFacts } | { ok: false; stopPass: boolean }
+type Read = ({ ok: true } & PullWithText) | { ok: false; stopPass: boolean }
 
 async function read(http: GithubHttp, repo: string, number: number): Promise<Read> {
   try {
-    const pull = await getPull(http, repo, number)
-    return pull === null ? { ok: false, stopPass: false } : { ok: true, pull }
+    const got = await getPullWithText(http, repo, number)
+    return got === null ? { ok: false, stopPass: false } : { ok: true, ...got }
   } catch (error) {
     return { ok: false, stopPass: error instanceof GithubError && SHARED_FAULT.has(error.kind) }
   }
@@ -346,13 +407,153 @@ async function apply(c: PullContext, decision: HeadMoveDecision): Promise<void> 
     case 'needs_you':
       raiseNeedsYou(c, decision)
       return
-    case 'withdraw':
-      c.log({ repo, number, headSha: null, detail: WITHDRAW_LINE })
-      return
-    case 'wait':
     case 'none':
+      // an approval found already dismissed needs no more reads
+      if (decision.reason === 'already_dismissed') settledApproval(c, decision.record)
+      return
+    case 'withdraw':
+    case 'wait':
       return
   }
+}
+
+/** Remembers, in the state database, that this record's approval is gone, so its reviews are not read again. */
+function settledApproval(c: PullContext, record: HeadMoveRecord): void {
+  const jobId = jobIdOf(c, record)
+  if (jobId !== null) c.deps.store.markApprovalSettled(jobId, c.deps.clock.now())
+}
+
+/**
+ * Applies one pull request's decisions in this order: every withdrawal first, then the rest. A pull request is not
+ * forgotten while a proven withdrawal for it is unresolved (the dismissal failed), so the next pass tries again; once
+ * every withdrawal is done, a pull request closed without merging is forgotten.
+ */
+async function applyAll(c: PullContext, decisions: HeadMoveDecision[]): Promise<void> {
+  let unresolved = false
+  let closedWithdrawn = false
+  for (const decision of decisions) {
+    if (decision.kind !== 'withdraw') continue
+    const done = await applyWithdraw(c, decision)
+    if (!done) unresolved = true
+    else if (decision.reason === 'closed_approval_proven' && !c.deps.dry) closedWithdrawn = true
+  }
+  for (const decision of decisions) {
+    if (decision.kind === 'withdraw') continue
+    if (decision.kind === 'forget' && unresolved) continue
+    await apply(c, decision)
+  }
+  if (closedWithdrawn && !unresolved) {
+    c.deps.store.forgetOutcomes(c.repo, c.number, c.deps.clock.now())
+  }
+}
+
+/** A notification for a job with a fixed sentence; one episode, so a later pass that fails the same way raises nothing more. */
+function raiseNotice(
+  c: PullContext,
+  jobId: number,
+  headSha: string,
+  sentence: string,
+  episode: string,
+): void {
+  const { store, clock } = c.deps
+  const base = needsYouNotification(
+    { jobId, repo: c.repo, number: c.number, headSha, title: c.pull.title },
+    sentence,
+    clock.now(),
+    false,
+  )
+  if (store.raiseNotification({ ...base, episode }) !== null) c.report.notified++
+}
+
+/**
+ * Dismisses PRowlet's own approval, proven by the rules to be its approval of the stored head. A pull request closed
+ * without merging is forgotten once the dismissal is done. A failed dismissal is loud (a needs-you notification, once)
+ * and the approval stays recorded, so the next pass decides to withdraw it again.
+ */
+async function applyWithdraw(
+  c: PullContext,
+  decision: Extract<HeadMoveDecision, { kind: 'withdraw' }>,
+): Promise<boolean> {
+  const { repo, number } = c
+  const approval = c.deps.approval
+  if (approval === undefined) {
+    c.log({ repo, number, headSha: null, detail: NO_WRITER_LINE })
+    return false
+  }
+  if (c.deps.dry) {
+    c.report.wouldWithdraw++
+    return true
+  }
+  const done = await withdrawApproval(approval.writer(), {
+    repo,
+    number,
+    reviewId: decision.reviewId,
+    why: decision.reason,
+  })
+  const jobId = jobIdOf(c, decision.record)
+  if (!done.ok) {
+    c.log({ repo, number, headSha: null, detail: WITHDRAW_FAILED_LINE })
+    if (jobId !== null) {
+      raiseNotice(
+        c,
+        jobId,
+        decision.record.postedHead,
+        WITHDRAW_FAILED_SENTENCE,
+        `withdraw_failed:${jobId}`,
+      )
+    }
+    return false
+  }
+  c.report.withdrawn++
+  settledApproval(c, decision.record)
+  c.log({ repo, number, headSha: null, detail: WITHDRAWN_LINES[decision.reason] })
+  return true
+}
+
+/** Whether the owner told PRowlet to stop approving here: a no-approve or skip label, a skipped author, or a repository that no longer approves. */
+function toldToStop(pull: PullFacts, settings: PostSettings): boolean {
+  return (
+    !settings.approve ||
+    settings.publish !== 'post' ||
+    hasLabel(pull.labels, [NO_APPROVE_LABEL]) ||
+    onSkipList(settings, { labels: pull.labels, authorLogin: pull.author.login })
+  )
+}
+
+/**
+ * The facts for the rules, with what an approved record needs: the viewer's reviews (read only when the head moved,
+ * the pull request closed or the owner told PRowlet to stop, and the approval is not already recorded as withdrawn)
+ * and the stop signal. Null when a read the rules need failed, so the pull request waits for the next pass.
+ * Without approval dependencies the facts carry no reviews, as before.
+ */
+async function withApprovalFacts(
+  deps: HeadMovePassDeps,
+  pull: PullFacts,
+  outcomes: readonly StoredOutcome[],
+  facts: HeadMoveFacts,
+  login: string,
+): Promise<HeadMoveFacts | null> {
+  const { approval } = deps
+  const approved = outcomes.filter((o) => o.kind === 'approved' && o.reviewId !== null)
+  if (approval === undefined || approved.length === 0) return facts
+  const open = facts.state === 'open'
+  let stop = false
+  if (open) {
+    const settings = await approval.readSettings(pull.repo)
+    stop = settings !== null && toldToStop(pull, settings)
+  }
+  const pending = approved.filter((o) => !o.approvalSettled)
+  const moved = pending.some((o) => asciiLower(o.postedHead) !== asciiLower(pull.headSha))
+  const synthetic: HeadMoveReview[] = approved
+    .filter((o) => o.approvalSettled && o.reviewId !== null)
+    .map((o) => ({ id: o.reviewId as number, authorLogin: login, state: 'DISMISSED', body: null }))
+  if (pending.length === 0 || !(moved || stop || facts.state === 'closed')) {
+    return { ...facts, reviews: synthetic, stop }
+  }
+  const listed = await listReviews(deps.http, pull.repo, pull.number)
+  if (listed === null) return null
+  const known = new Set(listed.map((r) => r.id))
+  return { ...facts, reviews: [...listed, ...synthetic.filter((r) => !known.has(r.id))], stop }
 }
 
 /** Runs one pass. It never throws: a fault ends as one fixed history line, and the pull request waits for the next pass. */
@@ -365,6 +566,10 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
     unread: 0,
     wouldQueue: 0,
     wouldNotify: 0,
+    withdrawn: 0,
+    approved: 0,
+    wouldWithdraw: 0,
+    wouldApprove: 0,
   }
   const { store, clock } = deps
   const log = (event: Omit<HistoryEvent, 'kind'>): void => {
@@ -376,9 +581,22 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   }
   let pulls: { repo: string; number: number }[]
   let login: string | null
+  let holds: StoredApprovalHold[] = []
   try {
     login = store.getState().login
-    pulls = store.listOutcomePulls(MAX_PULLS_PER_PASS)
+    pulls = store.listOutcomePulls(MAX_PULLS_PER_PASS, NON_APPROVAL_RESERVE)
+    if (deps.approval !== undefined) {
+      holds = store.listApprovalHolds(HOLDS_PER_PASS, clock.now())
+      // a pull request with a hold but no approved or needs-you outcome is looked at too
+      const seen = new Set(pulls.map((p) => `${asciiLower(p.repo)}#${p.number}`))
+      for (const hold of holds) {
+        const key = `${asciiLower(hold.repo)}#${hold.number}`
+        if (!seen.has(key)) {
+          seen.add(key)
+          pulls.push({ repo: hold.repo, number: hold.number })
+        }
+      }
+    }
   } catch {
     return report
   }
@@ -396,11 +614,41 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   const reasons = new Set<string>()
   const waiting = { count: 0 }
 
+  const holdEnv: HoldEnv | null =
+    deps.approval === undefined
+      ? null
+      : {
+          http: deps.http,
+          store,
+          clock,
+          approval: deps.approval,
+          switchOverride: deps.approvalSwitchOverride,
+          dry: deps.dry,
+          login,
+          report,
+          log,
+        }
+
   for (const [at, { repo, number }] of pulls.entries()) {
     report.pulls++
     try {
       const outcomes = store.listOutcomes(repo, number)
-      if (outcomes.length === 0) continue
+      const pullHolds = holds.filter(
+        (h) => asciiLower(h.repo) === asciiLower(repo) && h.number === number,
+      )
+      if (outcomes.length === 0) {
+        // a hold whose outcome was forgotten has nothing left to approve
+        for (const hold of pullHolds) store.settleApprovalHold(hold.jobId, clock.now())
+        continue
+      }
+      // A held approval that a local gate stops (a switch, the pause, the repository's settings) costs no read: it waits.
+      const readHolds: StoredApprovalHold[] = []
+      for (const hold of pullHolds) {
+        if (holdEnv !== null && (await holdNeedsRead(holdEnv, hold))) readHolds.push(hold)
+        else if (!deps.dry) store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, clock.now()))
+      }
+      const decidesOutcomes = outcomes.some((o) => o.kind === 'approved' || o.kind === 'needs_you')
+      if (!decidesOutcomes && readHolds.length === 0) continue
       const got = await read(deps.http, repo, number)
       const facts = got.ok ? toFacts(got.pull) : null
       if (!got.ok || facts === null || asciiLower(got.pull.repo) !== asciiLower(repo)) {
@@ -413,6 +661,11 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         continue
       }
       const records = outcomes.map(toRecord)
+      const enriched = await withApprovalFacts(deps, got.pull, outcomes, facts, login)
+      if (enriched === null) {
+        unread.push(`${repo}#${number}`)
+        continue
+      }
       const c: PullContext = {
         deps,
         report,
@@ -428,10 +681,20 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         allJobs,
         log,
       }
-      for (const decision of decideHeadMoves({ records, facts: [facts], viewerLogin: login })) {
-        await apply(c, decision)
+      await applyAll(c, decideHeadMoves({ records, facts: [enriched], viewerLogin: login }))
+      let limited = false
+      for (const hold of readHolds) {
+        if (holdEnv !== null && (await reDecideHold(holdEnv, hold, got)) === 'stop') {
+          limited = true
+          break
+        }
       }
       jobs = undefined
+      if (limited) {
+        // GitHub is rate limiting: the rest would fail the same way
+        for (const rest of pulls.slice(at + 1)) unread.push(`${rest.repo}#${rest.number}`)
+        break
+      }
     } catch {
       unread.push(`${repo}#${number}`)
     }
@@ -450,9 +713,9 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   if (memory !== undefined) memory.wait = waitLine
   if (deps.dry) {
     const line =
-      report.wouldQueue + report.wouldNotify === 0
+      report.wouldQueue + report.wouldNotify + report.wouldWithdraw + report.wouldApprove === 0
         ? ''
-        : DRY_LINE(report.wouldQueue, report.wouldNotify, [...reasons].sort())
+        : DRY_LINE(report, [...reasons].sort())
     if (line !== '' && (memory === undefined || memory.dry !== line)) {
       log({ repo: null, number: null, headSha: null, detail: line })
     }

@@ -74,14 +74,36 @@ export type NewOutcome = {
   reviewId: number | null
   postedHead: string
   repositoryId: string
+  /** A `posted` outcome whose approval was held back by the pull request's state alone: the head-move pass re-decides it. */
+  holdsApproval?: true
+  /** A `needs_you` outcome whose approval may have been posted without being confirmed: the head-move pass reconciles it. */
+  unconfirmedApproval?: true
 }
 
-export type StoredOutcome = NewOutcome & {
+/** An approval waiting for the pull request's state to allow it (`held`), or one whose write was not confirmed (`unconfirmed`). */
+export type StoredApprovalHold = {
+  jobId: number
+  kind: 'held' | 'unconfirmed'
+  repo: string
+  number: number
+  headSha: string
+  /** The branch the review was made against. */
+  baseRef: string
+  repositoryId: string
+  heldAt: number
+  nextCheckAt: number
+  /** The review the job's outcome names: the Comment, or the private draft kept after an ambiguous approval. Never the approval itself. */
+  reviewId: number | null
+}
+
+export type StoredOutcome = Omit<NewOutcome, 'holdsApproval' | 'unconfirmedApproval'> & {
   jobId: number
   repo: string
   number: number
   /** Milliseconds since 1970, when the outcome was recorded. */
   outcomeAt: number
+  /** An approved outcome whose approval was withdrawn or found already dismissed: its reviews are not read again. */
+  approvalSettled: boolean
 }
 
 /** The outbox in the state database (see notifications.ts). Every method is one transaction. */
@@ -204,10 +226,38 @@ export type WatchStore = NotificationStore & {
   listRereviews(): { repo: string; number: number; count: number }[]
   /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
   listOutcomes(repo: string, number: number): StoredOutcome[]
-  /** Pull requests with a not-forgotten approved or needs_you outcome, newest outcome first; `limit` is a positive integer (else a `StoreError`). */
-  listOutcomePulls(limit: number): { repo: string; number: number }[]
+  /** Pull requests with a not-forgotten approved or needs_you outcome, newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */
+  listOutcomePulls(limit: number, reserve?: number): { repo: string; number: number }[]
   /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
   forgetOutcomes(repo: string, number: number, now: number): number
+  /**
+   * Writes the approval record for one head before the approval is posted: `logged` the first time, `already`
+   * when this head has a record (an earlier attempt, so a second approval is never made). Never removed.
+   */
+  logApproval(repo: string, number: number, headSha: string, now: number): 'logged' | 'already'
+  /** Whether an approval record exists for this head: PRowlet counts an `APPROVED` review as its own only then. */
+  approvalLogged(repo: string, number: number, headSha: string): boolean
+  /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
+  listApprovalHolds(limit: number, now: number): StoredApprovalHold[]
+  /** Postpones a hold's next check; it stays open. */
+  deferApprovalHold(jobId: number, nextCheckAt: number): void
+  /** An approval was posted and not confirmed: the hold becomes `unconfirmed` and is reconciled by later passes. */
+  leaveApprovalUnconfirmed(jobId: number, now: number): void
+  /** The hold no longer applies (head moved, closed, or approved elsewhere): it is not listed again. */
+  settleApprovalHold(jobId: number, now: number): void
+  /** The job's approval was withdrawn or found already dismissed: the head-move pass stops reading its reviews. */
+  markApprovalSettled(jobId: number, now: number): void
+  /**
+   * The review was approved: its job's outcome becomes `approved` with the review id, its hold is settled and
+   * the notification (if any) is written, in one transaction. False when the job's outcome was no longer a live `posted` or `needs_you` one,
+   * or when `reviewId` is the review the outcome already names (the kept draft, which the owner may have sent by hand).
+   */
+  recordApproval(
+    jobId: number,
+    reviewId: number,
+    now: number,
+    notification?: NewNotification,
+  ): boolean
   /**
    * A claimed job whose review was stopped from outside (not its fault, not the seat's): back to
    * queued with no attempt counted, and the review taken back off `day`'s count, in one transaction.

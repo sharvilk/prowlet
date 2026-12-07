@@ -1,0 +1,507 @@
+// The approvals the head-move pass settles over time: a Comment whose approval the pull request's state alone held
+// back (`held`), and an approval whose write was not confirmed (`unconfirmed`). The pass reads each pull request once
+// and hands it here with its due holds; this module decides, writes the record and the approval, and keeps the
+// bookkeeping. It is the only place besides the publisher that names the approval call.
+//
+//   held hold, due ─► local gates (switches, pause, config approve/publish, pin)  no GitHub read yet
+//        │              a gate does not hold ─► back off, nothing read
+//        ▼              the pull request (the pass's own read) ─► gone / closed / moved / owner not asked ─► settled
+//   state read once ─► approvalBlock over the pull request, settings, state ─► a gate does not hold ─► back off
+//        │                                        base moved ─► settled
+//        ▼
+//   pre-trust scan of the live title and description ─► a hit: settled, needs-you
+//   the owner's own newer review (not PRowlet's) ─► settled, no approval
+//   logApproval ─► createApprovalReview ─► recordApproval (the job's outcome becomes `approved`)
+//        a lost answer ─► wait once, look again ─► found: record   not found: `unconfirmed`
+//
+//   unconfirmed hold ─► an APPROVED review for the head with an approval record ─► recorded as the approval (a later
+//        pass withdraws it if the head moved or the pull request closed); not found once the pull request
+//        closed or moved, or after a day ─► settled
+//
+// Backoff: a hold is looked at every pass for its first hour and every 30 minutes after that, and never dropped while
+// the pull request is open at the same head and the owner is asked. At most HOLDS_PER_PASS holds are looked at per pass,
+// in due order, so every hold gets its turn.
+
+import {
+  APPROVED_HEADLINE,
+  approvalBlock,
+  approvalFactsNow,
+  localApprovalBlock,
+} from './approvalGates.js'
+import type { NotApprovedWhy } from './approvalGates.js'
+import { approvalsOn, codeSwitch } from './approvalSwitch.js'
+import { GithubError } from './github-errors.js'
+import type { PullWithText } from './github-api.js'
+import { asciiLower, markerFor } from './marker.js'
+import { needsYouNotification, publisherNotification } from './notifications.js'
+import type { Clock } from './ports.js'
+import { scanPreTrust } from './pretrust.js'
+import type { PrState } from './prState.js'
+import { footerFirstLine } from './publisher.js'
+import { TRUSTED_ASSOCIATIONS } from './publication-policy.js'
+import { RETRY_AFTER_MS, findViewerReviews, viewerHistory } from './publishFacts.js'
+import type { ViewerHistory } from './publishFacts.js'
+import { AMBIGUOUS, type PassWriter, type WriteFailureKind } from './review-writer-types.js'
+import { USER_LOGIN } from './github-parse.js'
+import type { GithubHttp, StoredApprovalHold, WatchStore } from './watch-ports.js'
+import type { PostSettings } from './watch-scope.js'
+import type { HistoryEvent } from './watch-types.js'
+
+/** The most holds one pass looks at. */
+export const HOLDS_PER_PASS = 10
+/** A hold is looked at at every pass for this long after it was made, and less often after. */
+export const HOLD_EVERY_PASS_FOR_MS = 60 * 60_000
+export const HOLD_LATER_EVERY_MS = 30 * 60_000
+/** An unconfirmed approval nobody finds is given up on after this long. */
+export const UNCONFIRMED_GIVE_UP_MS = 24 * 60 * 60_000
+
+const APPROVED_LINE = 'the pull request state now allows it: PRowlet approved the reviewed commit'
+const SETTLED_LINES = {
+  gone: 'the held approval ended: the pull request closed, moved or no longer asks for you',
+  base: 'the held approval ended: the pull request now targets another base branch',
+  untrusted:
+    'the held approval ended: the author or the head repository no longer qualifies for an approval',
+  newer: 'the held approval ended: you reviewed the pull request yourself',
+  hit: 'the held approval ended: the pull request text now has hidden characters or phrases aimed at an AI reviewer',
+  unconfirmed: 'an approval that was not confirmed was not found: nothing to take back',
+} as const
+const APPROVAL_FAILED_LINE = 'the approval of a held review could not be posted'
+const APPROVAL_FAILED_SENTENCE =
+  'PRowlet could not post its approval of this pull request, so it needs your own review.'
+const APPROVAL_UNCONFIRMED_SENTENCE =
+  'PRowlet may already have approved this pull request but could not confirm it, so check the pull request.'
+export const APPROVAL_UNRECORDED_SENTENCE =
+  'PRowlet approved this pull request but could not record it, so a later push will not take the approval back: check the pull request.'
+const PRETRUST_SENTENCE =
+  'The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.'
+const NEWER_REVIEW_SENTENCE =
+  'You reviewed the pull request yourself after PRowlet held its approval back, so PRowlet did not approve it.'
+
+/** What the pass needs to withdraw an approval and to approve a held review; without it the pass changes nothing on GitHub. */
+export type ApprovalPassDeps = {
+  /** Built only when a write is about to happen: a dry pass, or one with nothing to write, never builds it. */
+  writer: () => PassWriter
+  /** The pull request's state at its current head (`readPrState`); it may throw, which holds the approval back (a rate limit stops the pass). */
+  readState: (repo: string, number: number) => Promise<PrState>
+  /** config.toml read afresh for the repository; null when it cannot be read. */
+  readSettings: (repo: string) => Promise<PostSettings | null>
+  /** Waits before the one look-again after a lost answer; absent means no wait. */
+  sleep?: (ms: number) => Promise<void>
+}
+
+/** What the hold logic needs of the pass. */
+export type HoldEnv = {
+  http: GithubHttp
+  store: Pick<
+    WatchStore,
+    | 'getState'
+    | 'getPin'
+    | 'logApproval'
+    | 'approvalLogged'
+    | 'recordApproval'
+    | 'settleApprovalHold'
+    | 'deferApprovalHold'
+    | 'leaveApprovalUnconfirmed'
+    | 'raiseNotification'
+  >
+  clock: Clock
+  approval: ApprovalPassDeps
+  /** Replaces the switch in code; only tests pass it (see `codeSwitch`). */
+  switchOverride: boolean | undefined
+  dry: boolean
+  login: string
+  report: { approved: number; wouldApprove: number; notified: number }
+  log: (event: Omit<HistoryEvent, 'kind'>) => void
+}
+
+/** What `postHeldApproval` needs: the commit that was reviewed and the pull request it is on. */
+export type HeldApproval = {
+  repo: string
+  number: number
+  /** The commit the review read: 40 lower-case hex digits. */
+  head: string
+  ownerLogin: string
+  writer: Pick<PassWriter, 'createApprovalReview'>
+}
+
+export type HeldApprovalResult =
+  { ok: true; reviewId: number } | { ok: false; kind: WriteFailureKind | 'bad_input' }
+
+/**
+ * The approval of a review whose approval the head-move pass is giving after the state allowed it: one
+ * `createApprovalReview` pinned to the reviewed head with no inline comments, a fixed body and the head's marker, so a
+ * later push can prove it is PRowlet's own.
+ */
+export async function postHeldApproval(input: HeldApproval): Promise<HeldApprovalResult> {
+  const marker = markerFor(input.head)
+  if (marker === null || !USER_LOGIN.test(input.ownerLogin)) return { ok: false, kind: 'bad_input' }
+  const body = [
+    APPROVED_HEADLINE,
+    '',
+    'What held the approval back (the checks, a merge conflict or a branch that was behind) no longer does.',
+    '',
+    footerFirstLine(input.ownerLogin, input.head, true),
+    '',
+    marker,
+  ].join('\n')
+  try {
+    const res = await input.writer.createApprovalReview({
+      repo: input.repo,
+      number: input.number,
+      commitId: input.head,
+      body,
+      comments: [],
+    })
+    return res.ok ? { ok: true, reviewId: res.reviewId } : { ok: false, kind: res.kind }
+  } catch {
+    return { ok: false, kind: 'internal' }
+  }
+}
+
+/** When a hold is looked at next, after a look that changed nothing. */
+export function nextHoldCheck(hold: Pick<StoredApprovalHold, 'heldAt'>, now: number): number {
+  return now - hold.heldAt < HOLD_EVERY_PASS_FOR_MS ? now : now + HOLD_LATER_EVERY_MS
+}
+
+type Local = { block: NotApprovedWhy | null; settings: PostSettings | null }
+
+/** The gates that need nothing from GitHub: the switches, the pause, the repository's approve and publish, its pin. */
+async function localGates(env: HoldEnv, hold: StoredApprovalHold): Promise<Local> {
+  let ownerSwitch: boolean
+  let paused: boolean
+  let pin: string | null
+  try {
+    const watcher = env.store.getState()
+    ownerSwitch = approvalsOn(watcher)
+    paused = watcher.paused
+    pin = env.store.getPin(hold.repo)
+  } catch {
+    return { block: 'unreadable', settings: null }
+  }
+  const settings = await env.approval.readSettings(hold.repo)
+  if (settings === null) return { block: 'unreadable', settings }
+  const block = localApprovalBlock({
+    codeSwitch: codeSwitch(env.switchOverride),
+    ownerSwitch,
+    optedIn: settings.approve && pin !== null && pin === hold.repositoryId,
+    posting: settings.publish === 'post',
+    paused,
+  })
+  return { block, settings }
+}
+
+/** What `holdNeedsRead` found, kept so the re-decision of the same hold in the same pass does not read the settings again. */
+const looked = new WeakMap<StoredApprovalHold, Local>()
+
+/** Whether the pass has to read the pull request for this hold: an unconfirmed approval always, a held one only when the local gates hold. */
+export async function holdNeedsRead(env: HoldEnv, hold: StoredApprovalHold): Promise<boolean> {
+  if (hold.kind === 'unconfirmed') return true
+  const local = await localGates(env, hold)
+  looked.set(hold, local)
+  return local.block === null
+}
+
+function notice(env: HoldEnv, hold: StoredApprovalHold, title: string, sentence: string): void {
+  const base = needsYouNotification(
+    {
+      jobId: hold.jobId,
+      repo: hold.repo,
+      number: hold.number,
+      headSha: hold.headSha,
+      title,
+    },
+    sentence,
+    env.clock.now(),
+    false,
+  )
+  if (env.store.raiseNotification({ ...base, episode: `approval:${hold.jobId}` }) !== null) {
+    env.report.notified++
+  }
+}
+
+function logLine(env: HoldEnv, hold: StoredApprovalHold, detail: string): void {
+  env.log({ repo: hold.repo, number: hold.number, headSha: hold.headSha, detail })
+}
+
+/** The review GitHub holds as PRowlet's approval of the head: APPROVED, with the head's marker, and only with an approval record. */
+async function approvalOnGithub(env: HoldEnv, hold: StoredApprovalHold): Promise<number | null> {
+  if (!env.store.approvalLogged(hold.repo, hold.number, hold.headSha)) return null
+  // the private draft kept after an ambiguous write carries this head's marker too: the owner may have sent it as an Approve
+  const found = await findViewerReviews(
+    env.http,
+    hold.repo,
+    hold.number,
+    env.login,
+    hold.headSha,
+    hold.reviewId,
+  )
+  return found.approvedForHead
+}
+
+/** An approval of the held head exists on GitHub: record it as the job's outcome and tell the owner. */
+function recordApproval(
+  env: HoldEnv,
+  hold: StoredApprovalHold,
+  title: string,
+  reviewId: number,
+): boolean {
+  const now = env.clock.now()
+  const id = String(reviewId)
+  const notification = /^[0-9]{1,15}$/.test(id)
+    ? publisherNotification(
+        {
+          kind: 'approved',
+          job: {
+            jobId: hold.jobId,
+            repo: hold.repo,
+            number: hold.number,
+            headSha: hold.headSha,
+            title,
+          },
+          reviewId: id,
+          dry: false,
+        },
+        now,
+      )
+    : undefined
+  if (!env.store.recordApproval(hold.jobId, reviewId, now, notification)) {
+    // The approval is on GitHub and PRowlet cannot track it: it is not counted as approved, and the owner is told.
+    notice(env, hold, title, APPROVAL_UNRECORDED_SENTENCE)
+    logLine(env, hold, 'an approval was posted but could not be recorded')
+    return false
+  }
+  env.report.approved++
+  logLine(env, hold, APPROVED_LINE)
+  return true
+}
+
+const settle = (env: HoldEnv, hold: StoredApprovalHold, line: string): void => {
+  env.store.settleApprovalHold(hold.jobId, env.clock.now())
+  logLine(env, hold, line)
+}
+
+/** `stop` says the pass should end: GitHub is rate limiting. */
+export type HoldResult = 'done' | 'stop'
+
+/** One unconfirmed approval: look for it, record it when found, and give up when the pull request moved on or a day passed. */
+async function reconcile(
+  env: HoldEnv,
+  hold: StoredApprovalHold,
+  live: PullWithText,
+): Promise<HoldResult> {
+  const { pull } = live
+  const sleep = env.approval.sleep
+  let found = await approvalOnGithub(env, hold)
+  const moved =
+    pull.state !== 'open' || pull.merged || asciiLower(pull.headSha) !== asciiLower(hold.headSha)
+  if (found === null && moved && sleep !== undefined) {
+    await sleep(RETRY_AFTER_MS)
+    found = await approvalOnGithub(env, hold)
+  }
+  if (found !== null) {
+    if (!env.dry) recordApproval(env, hold, pull.title, found)
+    return 'done'
+  }
+  if (env.dry) return 'done'
+  if (moved || env.clock.now() - hold.heldAt > UNCONFIRMED_GIVE_UP_MS) {
+    settle(env, hold, SETTLED_LINES.unconfirmed)
+  } else env.store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, env.clock.now()))
+  return 'done'
+}
+
+/**
+ * One due hold, over the pull request the pass already read (`live`, null when it could not be read). The caller has
+ * checked `holdNeedsRead`; an unreadable pull request leaves the hold for the next pass.
+ */
+export async function reDecideHold(
+  env: HoldEnv,
+  hold: StoredApprovalHold,
+  live: PullWithText,
+): Promise<HoldResult> {
+  if (hold.kind === 'unconfirmed') return reconcile(env, hold, live)
+  const { pull } = live
+  const { store, clock } = env
+  const open = pull.state === 'open' && !pull.merged
+  if (!open || asciiLower(pull.headSha) !== asciiLower(hold.headSha)) {
+    if (!env.dry) settle(env, hold, SETTLED_LINES.gone)
+    return 'done'
+  }
+  const defer = (): void => {
+    if (!env.dry) store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, clock.now()))
+  }
+  // The author and the head repository are read from the live pull request, as the publish step reads them.
+  if (
+    !live.approval.ok ||
+    !TRUSTED_ASSOCIATIONS.has(live.approval.facts.authorAssociation) ||
+    live.approval.facts.fork
+  ) {
+    if (!env.dry) settle(env, hold, SETTLED_LINES.untrusted)
+    return 'done'
+  }
+
+  // A team request counts as the owner's only when the owner's teams can be listed.
+  const { login, teamIds } = store.getState()
+  const asked =
+    pull.requestedUsers.some((u) => asciiLower(u) === asciiLower(login ?? '')) ||
+    (teamIds !== null && pull.requestedTeamIds.some((id) => teamIds.includes(id)))
+  let history: ViewerHistory | null = null
+  const readHistory = async (): Promise<ViewerHistory> => {
+    history ??= await viewerHistory(
+      env.http,
+      hold.repo,
+      hold.number,
+      env.login,
+      hold.headSha,
+      hold.heldAt,
+    )
+    return history
+  }
+  if (!asked) {
+    // GitHub takes the owner off the requested reviewers once PRowlet's Comment is posted, so that alone does not end
+    // the hold: it ends when the owner's latest review is not PRowlet's Comment, or one of his own came after it.
+    const seen = await readHistory()
+    if (seen.kind === 'unreadable') {
+      defer()
+      return 'done'
+    }
+    if (seen.byHandSince) {
+      if (!env.dry) {
+        settle(env, hold, SETTLED_LINES.newer)
+        notice(env, hold, pull.title, NEWER_REVIEW_SENTENCE)
+      }
+      return 'done'
+    }
+    if (!seen.latestIsProwletComment) {
+      if (!env.dry) settle(env, hold, SETTLED_LINES.gone)
+      return 'done'
+    }
+  }
+
+  const known = looked.get(hold)
+  looked.delete(hold)
+  const local = known ?? (await localGates(env, hold))
+  if (local.block !== null || local.settings === null) {
+    defer()
+    return 'done'
+  }
+  let state: PrState | null = null
+  try {
+    state = await env.approval.readState(hold.repo, hold.number)
+  } catch (error) {
+    // A rate limit ends the pass, as the pass's own reads do; any other failure is a gate that does not hold.
+    if (error instanceof GithubError && error.kind === 'rate_limited') return 'stop'
+  }
+  const watcher = store.getState()
+  const gates = approvalFactsNow({
+    codeSwitch: codeSwitch(env.switchOverride),
+    ownerSwitch: approvalsOn(watcher),
+    settings: local.settings,
+    pin: store.getPin(hold.repo),
+    paused: watcher.paused,
+    pull: {
+      headSha: pull.headSha,
+      labels: pull.labels,
+      authorLogin: pull.author.login,
+      repositoryId: pull.repositoryId,
+      closed: false,
+    },
+    requested: true,
+    // the held review had its intent lens: only such a review is held
+    intentRan: true,
+    reviewedHead: hold.headSha,
+    reviewedBaseRef: hold.baseRef,
+    state,
+  })
+  const why = approvalBlock(gates)
+  if (why === 'base_moved') {
+    if (!env.dry) settle(env, hold, SETTLED_LINES.base)
+    return 'done'
+  }
+  if (why !== null) {
+    defer()
+    return 'done'
+  }
+
+  // The text can have changed since the review: the scan runs again over the live title and description, and a hit ends the hold.
+  const scan = scanPreTrust({
+    title: live.rawTitle,
+    body: live.rawBody,
+    commitMessages: [],
+    diff: '',
+  })
+  if (scan.hit || scan.signals.length > 0) {
+    if (!env.dry) {
+      settle(env, hold, SETTLED_LINES.hit)
+      notice(env, hold, pull.title, PRETRUST_SENTENCE)
+    }
+    return 'done'
+  }
+
+  if (env.dry) {
+    env.report.wouldApprove++
+    return 'done'
+  }
+  // The owner's own newer review stands: an approval never goes over it.
+  const reviewed = await readHistory()
+  if (reviewed.kind === 'unreadable') {
+    defer()
+    return 'done'
+  }
+  if (reviewed.byHandSince) {
+    settle(env, hold, SETTLED_LINES.newer)
+    notice(env, hold, pull.title, NEWER_REVIEW_SENTENCE)
+    return 'done'
+  }
+  return approve(env, hold, pull.title)
+}
+
+/** The record, then the approval, then the outcome: one attempt per head. */
+async function approve(env: HoldEnv, hold: StoredApprovalHold, title: string): Promise<HoldResult> {
+  const { store, clock } = env
+  const unconfirmed = (): void => {
+    store.leaveApprovalUnconfirmed(hold.jobId, clock.now())
+    notice(env, hold, title, APPROVAL_UNCONFIRMED_SENTENCE)
+    logLine(env, hold, APPROVAL_FAILED_LINE)
+  }
+  // The writer is built before the record is written: a failure here leaves no record behind.
+  let writer: PassWriter
+  try {
+    writer = env.approval.writer()
+  } catch {
+    store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, clock.now()))
+    return 'done'
+  }
+  if (store.logApproval(hold.repo, hold.number, hold.headSha, clock.now()) === 'already') {
+    // An earlier attempt wrote the record: only look for its approval.
+    const existing = await approvalOnGithub(env, hold)
+    if (existing === null) unconfirmed()
+    else recordApproval(env, hold, title, existing)
+    return 'done'
+  }
+  const posted = await postHeldApproval({
+    repo: hold.repo,
+    number: hold.number,
+    head: hold.headSha,
+    ownerLogin: env.login,
+    writer,
+  })
+  if (posted.ok) {
+    recordApproval(env, hold, title, posted.reviewId)
+    return 'done'
+  }
+  if (AMBIGUOUS.has(posted.kind as WriteFailureKind)) {
+    // GitHub may have made the approval: wait once and look again, as the publish step does.
+    let existing = await approvalOnGithub(env, hold)
+    if (existing === null && env.approval.sleep !== undefined) {
+      await env.approval.sleep(RETRY_AFTER_MS)
+      existing = await approvalOnGithub(env, hold)
+    }
+    if (existing === null) unconfirmed()
+    else recordApproval(env, hold, title, existing)
+    return 'done'
+  }
+  store.settleApprovalHold(hold.jobId, clock.now())
+  notice(env, hold, title, APPROVAL_FAILED_SENTENCE)
+  logLine(env, hold, APPROVAL_FAILED_LINE)
+  return 'done'
+}

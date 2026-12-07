@@ -13,11 +13,32 @@ export type RepoSettings = {
   /** Review requests made to one of the owner's teams count (the owner's own requests always do). */
   teams: boolean
   approve: boolean
+  /**
+   * The owner accepts an approval on a base branch that does not dismiss approvals on new commits (or whose
+   * rule could not be read). Without it, such a repository never gets an approval.
+   */
+  acceptStaleApproval: boolean
   /** `post` submits a Comment review under the owner's name; `draft` (the default) leaves a private draft. */
   publish: PublishMode
 }
 
-export const DEFAULT_REPO_SETTINGS: RepoSettings = { teams: true, approve: false, publish: 'draft' }
+/** What `config.toml` says now about one repository, for the last look before a write and for the head-move pass. */
+export type PostSettings = {
+  publish: PublishMode
+  /** The repository's `approve = true`. */
+  approve: boolean
+  /** The repository's `accept_stale_approval = true`. */
+  acceptStaleApproval: boolean
+  skipLabels: readonly string[]
+  skipAuthors: readonly string[]
+}
+
+export const DEFAULT_REPO_SETTINGS: RepoSettings = {
+  teams: true,
+  approve: false,
+  acceptStaleApproval: false,
+  publish: 'draft',
+}
 
 export const NO_AI_REVIEW_LABEL = 'no-ai-review'
 
@@ -43,7 +64,7 @@ export const PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?:\*|[A-Za-z0-9._-]
 const KNOWN = {
   top: ['watch', 'repos', 'skip'],
   watch: ['allow', 'safety_net_search_minutes'],
-  repo: ['teams', 'approve', 'publish'],
+  repo: ['teams', 'approve', 'accept_stale_approval', 'publish'],
   skip: ['labels', 'authors'],
 }
 
@@ -119,11 +140,25 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
       const bad = unknownKey(value, KNOWN.repo)
       if (bad !== undefined) return fail(`unknown setting 'repos.${pattern}.${bad}'`)
       const settings: Partial<RepoSettings> = {}
-      for (const key of ['teams', 'approve'] as const) {
+      const switches = [
+        ['teams', 'teams'],
+        ['approve', 'approve'],
+        ['accept_stale_approval', 'acceptStaleApproval'],
+      ] as const
+      for (const [key, field] of switches) {
         const v = value[key]
         if (v === undefined) continue
+        // Approval is an explicit choice for one repository, never for everything an owner has.
+        if (
+          pattern.endsWith('/*') &&
+          (key === 'accept_stale_approval' || (key === 'approve' && v === true))
+        ) {
+          return fail(
+            `'repos.${pattern}.${key}' is not allowed on an owner/* entry: approval is a choice for one named repository`,
+          )
+        }
         if (typeof v !== 'boolean') return fail(`'repos.${pattern}.${key}' must be true or false`)
-        settings[key] = v
+        settings[field] = v
       }
       const publish = value['publish']
       if (publish !== undefined) {

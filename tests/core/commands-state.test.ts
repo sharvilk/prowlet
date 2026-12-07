@@ -141,7 +141,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
     github: () => gh,
-    writer: () => writerDouble.writer,
+    approvalWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
     cloneStoreBytes: () =>
@@ -967,6 +967,82 @@ describe('prowlet pause and resume', () => {
       store.listEvents(9).map((e) => e.kind),
       ['paused', 'resumed'],
     )
+  })
+})
+
+describe('prowlet approvals', () => {
+  const CONFIG_WITH = `${WATCH_ALL}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n[repos."acme/web"]\napprove = true\n[repos."acme/docs"]\npublish = "post"\n`
+
+  it('turns the switch off and on in the database, says so once, and records both changes', async () => {
+    const h = harness()
+    assert.equal(store.getState().approvalsOff, false)
+    assert.equal((await h.run('approvals', 'on')).out, 'approvals are already on\n')
+    const off = await h.run('approvals', 'off')
+    assert.equal(off.code, 0)
+    assert.equal(off.out, 'approvals are off: every would-be approval is a Comment from now on\n')
+    assert.equal(store.getState().approvalsOff, true)
+    assert.equal((await h.run('approvals', 'off')).out, 'approvals are already off\n')
+    const on = await h.run('approvals', 'on')
+    assert.equal(on.out, 'approvals are on: the other gates decide whether PRowlet approves\n')
+    assert.equal(store.getState().approvalsOff, false)
+    assert.deepEqual(
+      store.listEvents(9).map((e) => [e.kind, e.detail]),
+      [
+        ['approvals', 'you turned approvals off'],
+        ['approvals', 'you turned approvals on'],
+      ],
+    )
+  })
+
+  it('takes exactly one of off, on, status', async () => {
+    const h = harness()
+    for (const argv of [
+      ['approvals'],
+      ['approvals', 'maybe'],
+      ['approvals', 'on', 'off'],
+      ['approvals', ''],
+    ]) {
+      const { code, err } = await h.run(...argv)
+      assert.equal(code, 2, argv.join(' '))
+      assert.match(err, /usage: prowlet approvals off\|on\|status|first argument|must be one of/i)
+    }
+    assert.equal(store.getState().approvalsOff, false)
+  })
+
+  it('status shows the switch, the switch in code, and each repository that opts in', async () => {
+    const h = harness({ kind: 'text', text: CONFIG_WITH })
+    const on = await h.run('approvals', 'status')
+    assert.equal(on.code, 0)
+    assert.match(on.out, /^prowlet approvals\n/)
+    assert.match(on.out, /switch: on: approving is up to the other gates/)
+    assert.match(on.out, /in code: off: this PRowlet does not approve whatever is set here/)
+    assert.match(on.out, /repository acme\/api: posts; stale-approval rule accepted/)
+    assert.match(
+      on.out,
+      /repository acme\/web: leaves drafts \(needs publish = "post"\); needs the base branch to dismiss approvals/,
+    )
+    assert.doesNotMatch(
+      on.out,
+      /acme\/docs/,
+      'a repository that posts but does not approve is not listed',
+    )
+    await h.run('approvals', 'off')
+    assert.match(
+      (await h.run('approvals', 'status')).out,
+      /switch: off: every would-be approval is a Comment/,
+    )
+  })
+
+  it('status says so when no repository opts in, and reads nothing from GitHub', async () => {
+    const h = harness()
+    const { out } = await h.run('approvals', 'status')
+    assert.match(out, /repositories: none has approve = true in config.toml/)
+    assert.deepEqual(h.gh.calls, [])
+  })
+
+  it('is listed in the help with its three words', async () => {
+    const { out } = await harness().run('--help')
+    assert.match(out, /approvals off\|on\|status/)
   })
 })
 

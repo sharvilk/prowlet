@@ -1,0 +1,204 @@
+// The gates an approval has to pass, as one pure function over facts. The publication policy runs it
+// when a review ends; the publisher's last look and the head-move pass's re-decision run it again over
+// facts read fresh, so all three agree on what an approval needs. It reads nothing and writes nothing.
+//
+//   switches (code, owner) ─┐
+//   repository opt-in ──────┤
+//   pause, skip, request ───┤
+//   label, intent lens ─────┼─► approvalBlock ──► null (every gate holds) | the first gate that does not
+//   head ───────────────────┤
+//   pull request state ─────┤      state blockers: a conflict, checks not passing, a base that needs an
+//   stale-approval rule ────┘      up-to-date branch, merge gates, a draft or closed pull request
+//
+// Gates run in a fixed order and the first that fails is the answer, so the reason a short Comment gives
+// is always the first thing standing in the way. `state` is last: a review that comes back `state` was
+// blocked by the pull request's state alone, which is the only block that can lift by itself.
+
+import { asciiLower } from './marker.js'
+import { stateBlocks } from './prState.js'
+import type { PrState, StateNote } from './prState.js'
+import type { PostSettings } from './watch-scope.js'
+
+/** The first line of an approval's body; an `APPROVED` review without it is not claimed as PRowlet's approval. */
+export const APPROVED_HEADLINE = 'Approved by PRowlet: no blocking findings.'
+
+/** The label that keeps a pull request from being approved. */
+export const NO_APPROVE_LABEL = 'no-ai-approve'
+
+/** Every reason an otherwise clean review was not approved, in the order the gates run (the policy adds `dropped`, the publisher `not_logged`). */
+export const NOT_APPROVED_WHY = [
+  'switch_off',
+  'owner_switch_off',
+  'not_opted_in',
+  'not_posting',
+  'paused',
+  'skipped',
+  'not_requested',
+  'label',
+  'lens',
+  'closed',
+  'base_moved',
+  'head_moved',
+  'unreadable',
+  'stale_rule',
+  'state',
+  'dropped',
+  'not_logged',
+  'approval_failed',
+  'unspecified',
+] as const
+
+export type NotApprovedWhy = (typeof NOT_APPROVED_WHY)[number]
+
+/** The short Comment's reason for each; `state` is worded from the state notes (see `stateReason`). */
+export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = {
+  switch_off: 'approving is not switched on in PRowlet',
+  owner_switch_off: 'approvals are turned off (`prowlet approvals on` turns them back on)',
+  not_opted_in: 'approving is not turned on for this repository',
+  not_posting: 'this repository leaves private drafts, so PRowlet does not approve there',
+  paused: 'PRowlet is paused',
+  skipped: 'the pull request or its author is on a skip list',
+  not_requested: 'you are no longer a requested reviewer',
+  label: `the pull request has the ${NO_APPROVE_LABEL} label`,
+  lens: 'the intent check did not run',
+  closed: 'the pull request is closed',
+  base_moved:
+    'the pull request now targets another base branch than the one it was reviewed against',
+  head_moved: 'the pull request changed after it was reviewed',
+  unreadable: "the pull request's state could not be read",
+  stale_rule:
+    'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
+  state: "the pull request's state is not ready for an approval",
+  dropped: 'the verifier dropped a finding it could not confirm, which PRowlet leaves to you',
+  not_logged: 'PRowlet could not record the approval before posting it',
+  approval_failed: 'the approval could not be posted',
+  unspecified: 'PRowlet leaves approving this pull request to you',
+}
+
+export type ApprovalGateFacts = {
+  /** The switch in code, or the override a test passes. */
+  codeSwitch: boolean
+  /** The owner's `prowlet approvals` switch. */
+  ownerSwitch: boolean
+  /** The repository's entry says `approve = true` and its pinned id is the pull request's repository. */
+  optedIn: boolean
+  /** The repository's `publish` is `post`. */
+  posting: boolean
+  paused: boolean
+  /** A skip label or skipped author is on the pull request now. */
+  skipped: boolean
+  /** The owner is still a requested reviewer. */
+  requested: boolean
+  /** The pull request carries `no-ai-approve`. */
+  labelBlocks: boolean
+  /** The intent lens ran in the review. */
+  intentRan: boolean
+  /** The pull request is closed or merged. */
+  closed: boolean
+  /** The branch the review was made against. */
+  reviewedBaseRef: string
+  /** The head the review read. */
+  reviewedHead: string
+  /** The head the pull request has now. */
+  currentHead: string
+  /** The pull request's state at the reviewed head; null when it could not be read. */
+  state: PrState | null
+  /** The repository's `accept_stale_approval`. */
+  staleAcknowledged: boolean
+}
+
+/** The gates that need nothing from GitHub: the switches, the opt-in, publishing and the pause. They run first, so a caller can stop before it reads anything. */
+export function localApprovalBlock(
+  f: Pick<ApprovalGateFacts, 'codeSwitch' | 'ownerSwitch' | 'optedIn' | 'posting' | 'paused'>,
+): NotApprovedWhy | null {
+  if (!f.codeSwitch) return 'switch_off'
+  if (!f.ownerSwitch) return 'owner_switch_off'
+  if (!f.optedIn) return 'not_opted_in'
+  if (!f.posting) return 'not_posting'
+  if (f.paused) return 'paused'
+  return null
+}
+
+/** The first gate that does not hold, or null when every one does. */
+export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
+  const local = localApprovalBlock(f)
+  if (local !== null) return local
+  if (f.skipped) return 'skipped'
+  if (!f.requested) return 'not_requested'
+  if (f.labelBlocks) return 'label'
+  if (!f.intentRan) return 'lens'
+  if (f.closed) return 'closed'
+  if (f.state !== null && f.state.baseRef !== f.reviewedBaseRef) return 'base_moved'
+  if (f.currentHead !== f.reviewedHead) return 'head_moved'
+  if (f.state === null) return 'unreadable'
+  if (f.state.headSha !== f.reviewedHead) return 'head_moved'
+  if (f.state.staleApprovalRule !== 'on' && !f.staleAcknowledged) return 'stale_rule'
+  if (stateBlocks(f.state).length > 0) return 'state'
+  return null
+}
+
+/** Whether the pull request carries a label from the list (names compared without regard to ASCII case). */
+export const hasLabel = (labels: readonly string[], wanted: readonly string[]): boolean =>
+  labels.some((l) => wanted.some((w) => asciiLower(w) === asciiLower(l)))
+
+/** Whether the pull request or its author is on a skip list of the configuration. */
+export const onSkipList = (
+  settings: Pick<PostSettings, 'skipLabels' | 'skipAuthors'>,
+  pull: { labels: readonly string[]; authorLogin: string },
+): boolean =>
+  hasLabel(pull.labels, settings.skipLabels) ||
+  settings.skipAuthors.some((a) => asciiLower(a) === asciiLower(pull.authorLogin))
+
+/** What the facts for the gates are made from: the settings in force, the pull request as it is, and what was reviewed. */
+export type ApprovalFactsInput = {
+  codeSwitch: boolean
+  ownerSwitch: boolean
+  settings: Pick<
+    PostSettings,
+    'approve' | 'publish' | 'acceptStaleApproval' | 'skipLabels' | 'skipAuthors'
+  >
+  /** The repository id pinned when the repository was first read; null when none. */
+  pin: string | null
+  paused: boolean
+  pull: {
+    headSha: string
+    labels: readonly string[]
+    authorLogin: string
+    repositoryId: string | null
+    closed: boolean
+  }
+  /** Whether the owner is still a requested reviewer; a decision-time look leaves it true (the claim checked it). */
+  requested?: boolean
+  reviewedHead: string
+  reviewedBaseRef: string
+  intentRan: boolean
+  state: PrState | null
+}
+
+/** The one mapping from what a caller read to the gates' facts: the policy, the publisher's last look and the head-move pass all use it. */
+export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
+  return {
+    codeSwitch: i.codeSwitch,
+    ownerSwitch: i.ownerSwitch,
+    optedIn: i.settings.approve && i.pin !== null && i.pin === i.pull.repositoryId,
+    posting: i.settings.publish === 'post',
+    paused: i.paused,
+    skipped: onSkipList(i.settings, i.pull),
+    requested: i.requested ?? true,
+    labelBlocks: hasLabel(i.pull.labels, [NO_APPROVE_LABEL]),
+    intentRan: i.intentRan,
+    closed: i.pull.closed,
+    reviewedBaseRef: i.reviewedBaseRef,
+    reviewedHead: i.reviewedHead,
+    currentHead: i.pull.headSha,
+    state: i.state,
+    staleAcknowledged: i.settings.acceptStaleApproval,
+  }
+}
+
+/** The sentence for a short Comment's reason; for `state` the first blocking note's own clause. */
+export function notApprovedSentence(why: NotApprovedWhy, notes: readonly StateNote[]): string {
+  if (why !== 'state') return NOT_APPROVED_SENTENCES[why]
+  const first = notes.find((note) => note.blocks && note.because !== undefined)
+  return first?.because ?? NOT_APPROVED_SENTENCES.state
+}

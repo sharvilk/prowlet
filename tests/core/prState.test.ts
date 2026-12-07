@@ -612,7 +612,22 @@ describe('the notes that stop an approval', () => {
     ['behind a base that does not require it: advice only', { behind: true }, false],
     ['behind a base that requires it', { behind: true, requiresUpToDate: 'yes' }, true],
     ['behind with the requirement unknown', { behind: true, requiresUpToDate: 'unknown' }, true],
-    ['the up-to-date rule unknown', { requiresUpToDate: 'unknown' }, true],
+    [
+      'the up-to-date rule unknown, branch not behind: advice only',
+      { requiresUpToDate: 'unknown' },
+      false,
+    ],
+    [
+      'the up-to-date rule unknown, branch behind',
+      { behind: true, requiresUpToDate: 'unknown' },
+      true,
+    ],
+    [
+      'the up-to-date rule unknown, behind unknown',
+      { behind: 'unknown', requiresUpToDate: 'unknown' },
+      true,
+    ],
+    ['behind unknown, base not requiring it: advice only', { behind: 'unknown' }, false],
     ['approvals kept after a push: advice only', { staleApprovalRule: 'off' }, false],
     ['the stale-approval rule unreadable: advice only', { staleApprovalRule: 'unreadable' }, false],
   ]

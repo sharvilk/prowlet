@@ -51,8 +51,10 @@ Each rule is the rule, then why, then the trap it prevents.
 PRowlet runs with its owner's GitHub token and Claude seat, on pull requests written by other people. These rules are
 what makes that safe, each has tests that fail when it is loosened, and a change must not weaken one:
 
-- **It never approves a pull request.** Approval is switched off in code (`src/core/publication-policy.ts` and the
-  publisher), not by a setting. No path may produce an approving review.
+- **It approves only once its owner switches approval on, and only behind every gate.** Approval is switched off in
+  code (`APPROVAL_ENABLED`), not by a setting. When on, only the publisher writes an approving review, only after
+  `approvalBlock` and the last look pass on a repository with `approve = true` and `publish = "post"`; only
+  `withdraw.ts` dismisses, and only PRowlet's own approval. Nothing requests changes.
 - **It posts only where its owner says so.** A repository gets a posted Comment review only with `publish = "post"` in
   its `[repos]` entry; everywhere else, and for every reason that needs its owner, it leaves one private pending draft
   only its owner sees. It never requests changes. The GitHub writer makes its review calls and nothing else.

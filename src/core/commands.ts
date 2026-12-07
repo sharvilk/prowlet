@@ -2,6 +2,7 @@
 // nothing can name a command the router does not know. A command joins the table with a
 // `handler` when it is built; until then it is listed and answers that it is not built.
 
+import { approvalsCommand } from './command-approvals.js'
 import { doctorCommand } from './command-doctor.js'
 import { initCommand } from './command-init.js'
 import { logCommand } from './command-log.js'
@@ -127,6 +128,13 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'resume',
     summary: 'start reviewing again',
     handler: resumeCommand,
+  },
+  {
+    name: 'approvals',
+    synopsis: 'approvals off|on|status',
+    summary: 'turn approving off or on at any time, or show where it stands',
+    choices: ['off', 'on', 'status'],
+    handler: approvalsCommand,
   },
   {
     name: 'log',

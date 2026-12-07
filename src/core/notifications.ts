@@ -216,6 +216,15 @@ export function dryPostedNotification(
   return { ...forJob('posted', job), ...base(now), counts, dry: true }
 }
 
+/** What a dry run records for a review that would have been approved: an `approved` row that is never sent and has no review id. */
+export function dryApprovedNotification(
+  job: NotifiedJob,
+  counts: FindingCounts,
+  now: number,
+): NewNotification {
+  return { ...forJob('approved', job), ...base(now), counts, dry: true }
+}
+
 /** A job given up while it was being prepared for review, whatever the cause; no review ran. The sentence is fixed and never carries GitHub's text. */
 export function claimFailedNotification(
   job: NotifiedJob,

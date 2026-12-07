@@ -138,7 +138,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       github: () => {
         throw new Error('no GitHub in this test')
       },
-      writer: () => {
+      approvalWriter: () => {
         throw new Error('no review writer in this test')
       },
       sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),

@@ -1388,23 +1388,25 @@ describe('the outcome columns', () => {
     }
     assert.equal(row['rereview'], 0)
     delete row['rereview']
+    assert.equal(row['approval_settled_at'], null)
+    delete row['approval_settled_at']
     assert.deepEqual(row, before)
   })
 
-  it('reaches version 12 on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 12)
+  it('reaches version 13 on a fresh file, and a file from a newer version is still refused', async () => {
+    assert.equal(MIGRATIONS.length, 13)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      12,
+      13,
     )
     raw.close()
-    const newer = join(dir, 'newer13.db')
+    const newer = join(dir, 'newer14.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 13')
+    other.exec('PRAGMA user_version = 14')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -1435,7 +1437,7 @@ describe('the outcome columns', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      12,
+      13,
     )
     after.close()
     // opening again is a no-op and keeps the row
@@ -1492,7 +1494,7 @@ describe('the outcome columns', () => {
     )
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      12,
+      13,
     )
     assert.equal(
       after.prepare(`SELECT name FROM sqlite_master WHERE name = 'notifications_unsent'`).all()
@@ -1767,13 +1769,46 @@ describe('the outcome columns', () => {
       postedHead: HEAD,
       repositoryId: 'R_kgDOabc',
       outcomeAt: 300,
+      approvalSettled: false,
     })
     assert.equal(store.forgetOutcomes('acme/api', 1, 700), 3)
     assert.deepEqual(store.listOutcomes('acme/api', 1), [])
     store.close()
   })
 
-  it('lists each pull request once for approved and needs_you outcomes, newest first, up to the limit', async () => {
+  it('keeps places for needs-you pull requests when approvals alone would fill the list', async () => {
+    const store = await openWatchStore(':memory:')
+    let at = 100
+    const add = (number: number, kind: OutcomeKind): void => {
+      const id = claim(store, number, at, String(number % 10).repeat(40))
+      store.finish(
+        id,
+        'done',
+        at,
+        0,
+        false,
+        undefined,
+        outcome({ kind, reviewId: kind === 'needs_you' ? null : at }),
+      )
+      at++
+    }
+    for (let n = 1; n <= 6; n++) add(n, 'approved')
+    add(7, 'needs_you')
+    add(8, 'needs_you')
+    const numbers = (limit: number, reserve?: number): number[] =>
+      store.listOutcomePulls(limit, reserve).map((p) => p.number)
+    assert.deepEqual(numbers(4), [6, 5, 4, 3], 'without a reserve approvals starve the rest')
+    assert.deepEqual(numbers(4, 2), [6, 5, 8, 7], 'two places go to the others')
+    assert.deepEqual(
+      numbers(4, 3),
+      [6, 8, 7, 5],
+      'unused places are not wasted: never more than the limit',
+    )
+    assert.deepEqual(numbers(20, 2), [6, 5, 4, 3, 2, 1, 8, 7], 'a short list is whole')
+    store.close()
+  })
+
+  it('lists each pull request once for approved and needs_you outcomes, a standing approval first and then newest first, up to the limit', async () => {
     const store = await openWatchStore(':memory:')
     const finishWith = (
       number: number,
@@ -1798,17 +1833,29 @@ describe('the outcome columns', () => {
     finishWith(2, '1'.repeat(40), 300, 'draft') // drafts are not listed
     finishWith(3, '1'.repeat(40), 200, 'needs_you', 'acme/web')
     finishWith(4, '1'.repeat(40), 250, 'approved')
+    // a pull request with an approval that has not been withdrawn comes first, so a busy queue cannot starve it of its withdrawal
+    assert.deepEqual(store.listOutcomePulls(10), [
+      { repo: 'acme/api', number: 4 },
+      { repo: 'acme/api', number: 1 },
+      { repo: 'acme/web', number: 3 },
+    ])
+    assert.deepEqual(store.listOutcomePulls(2), [
+      { repo: 'acme/api', number: 4 },
+      { repo: 'acme/api', number: 1 },
+    ])
+    // once an approval is recorded as withdrawn it loses the priority: newest outcome first again
+    const first = store.listOutcomes('acme/api', 1).find((o) => o.kind === 'approved')
+    assert.ok(first)
+    store.markApprovalSettled(first.jobId, 300)
     assert.deepEqual(store.listOutcomePulls(10), [
       { repo: 'acme/api', number: 4 },
       { repo: 'acme/web', number: 3 },
       { repo: 'acme/api', number: 1 },
     ])
-    assert.deepEqual(store.listOutcomePulls(2), [
-      { repo: 'acme/api', number: 4 },
-      { repo: 'acme/web', number: 3 },
-    ])
     store.forgetOutcomes('acme/api', 4, 400)
     assert.deepEqual(store.listOutcomePulls(1), [{ repo: 'acme/web', number: 3 }])
+    assert.throws(() => store.listOutcomePulls(2, 3), /reserve/)
+    assert.throws(() => store.listOutcomePulls(2, -1), /reserve/)
     for (const limit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       assert.throws(
         () => store.listOutcomePulls(limit),
@@ -2437,5 +2484,339 @@ describe('the repository pins', () => {
       8,
     )
     still.close()
+  })
+})
+
+describe('the approval record and the holds', () => {
+  type Store = Awaited<ReturnType<typeof openWatchStore>>
+  const HEAD = 'c'.repeat(40)
+  const finished = (store: Store, number: number, hold: boolean | undefined): number => {
+    store.saveCheck(check({ number }), job({ number, headSha: HEAD }))
+    const claimed = store.claimNext(100)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', 200, 0, false, undefined, {
+      kind: 'posted',
+      reviewId: 4242,
+      postedHead: HEAD,
+      repositoryId: '5001',
+      ...(hold === true ? { holdsApproval: true as const } : {}),
+    })
+    return claimed.id
+  }
+
+  it('is its own migration 13: migration 12 is as it was', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(MIGRATIONS.length, 13)
+    assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
+    assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
+    store.close()
+  })
+
+  it('logs a head once: the first call logs, every later one says already, for exactly that head', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(store.logApproval('acme/api', 1, HEAD, 10), 'logged')
+    assert.equal(store.logApproval('acme/api', 1, HEAD, 20), 'already')
+    assert.equal(store.logApproval('acme/api', 1, 'd'.repeat(40), 20), 'logged', 'another head')
+    assert.equal(store.logApproval('acme/api', 2, HEAD, 20), 'logged', 'another pull request')
+    assert.equal(store.logApproval('acme/web', 1, HEAD, 20), 'logged', 'another repository')
+    store.close()
+  })
+
+  it('keeps the record across a close and reopen, so a restart never approves a head twice', async () => {
+    const path = join(dir, 'approvals.db')
+    const first = await openWatchStore(path)
+    assert.equal(first.logApproval('acme/api', 1, HEAD, 10), 'logged')
+    first.close()
+    const second = await openWatchStore(path)
+    assert.equal(second.logApproval('acme/api', 1, HEAD, 20), 'already')
+    second.close()
+  })
+
+  it('refuses a bad head, repository, number or time before writing anything', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const [repo, number, head, at] of [
+      ['acme/api', 1, 'abc', 10],
+      ['acme/api', 1, HEAD.toUpperCase(), 10],
+      ['', 1, HEAD, 10],
+      ['acme/api', 0, HEAD, 10],
+      ['acme/api', 1, HEAD, -1],
+    ] as [string, number, string, number][]) {
+      assert.throws(() => store.logApproval(repo, number, head, at))
+    }
+    assert.equal(
+      store.logApproval('acme/api', 1, HEAD, 10),
+      'logged',
+      'nothing was written by the refusals',
+    )
+    store.close()
+  })
+
+  it('writes a hold with a posted outcome, in the same transaction, and only when asked', async () => {
+    const store = await openWatchStore(':memory:')
+    const held = finished(store, 1, true)
+    finished(store, 2, undefined)
+    assert.deepEqual(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER), [
+      {
+        jobId: held,
+        kind: 'held',
+        repo: 'acme/api',
+        number: 1,
+        headSha: HEAD,
+        baseRef: 'main',
+        repositoryId: '5001',
+        heldAt: 200,
+        nextCheckAt: 200,
+        reviewId: 4242,
+      },
+    ])
+    store.close()
+  })
+
+  it('refuses a hold on any other outcome kind, and a hold that is not true', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1, headSha: HEAD }))
+    const claimed = store.claimNext(100)
+    assert.ok(claimed)
+    for (const bad of [
+      { kind: 'draft', holdsApproval: true },
+      { kind: 'approved', holdsApproval: true },
+      { kind: 'needs_you', holdsApproval: true },
+      { kind: 'posted', holdsApproval: false },
+    ] as const) {
+      assert.throws(() =>
+        store.finish(claimed.id, 'done', 200, 0, false, undefined, {
+          reviewId: 1,
+          postedHead: HEAD,
+          repositoryId: '5001',
+          ...bad,
+        } as never),
+      )
+    }
+    assert.deepEqual(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER), [])
+    store.close()
+  })
+
+  it('lists open holds oldest first with a bound, and settles one for good', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = finished(store, 1, true)
+    const b = finished(store, 2, true)
+    assert.deepEqual(
+      store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).map((h) => h.jobId),
+      [a, b],
+    )
+    assert.equal(store.listApprovalHolds(1, Number.MAX_SAFE_INTEGER).length, 1)
+    assert.throws(() => store.listApprovalHolds(0, Number.MAX_SAFE_INTEGER))
+    store.settleApprovalHold(a, 300)
+    store.settleApprovalHold(a, 400)
+    assert.deepEqual(
+      store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).map((h) => h.jobId),
+      [b],
+    )
+    store.close()
+  })
+
+  it('records an approval over a held outcome: the kind, the review, the time and the notice, and settles the hold', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = finished(store, 1, true)
+    const notice: NewNotification = {
+      kind: 'approved',
+      jobId: id,
+      repo: 'acme/api',
+      number: 1,
+      headSha: HEAD,
+      title: 't',
+      summary: null,
+      counts: null,
+      reviewId: '9001',
+      condition: null,
+      episode: null,
+      dry: false,
+      createdAt: 300,
+    }
+    assert.equal(store.recordApproval(id, 9001, 300, notice), true)
+    const [o] = store.listOutcomes('acme/api', 1)
+    assert.deepEqual(
+      [o?.kind, o?.reviewId, o?.outcomeAt, o?.postedHead],
+      ['approved', 9001, 300, HEAD],
+    )
+    assert.deepEqual(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER), [])
+    assert.equal(store.listRecent(10).filter((n) => n.kind === 'approved').length, 1)
+    assert.deepEqual(
+      store.listOutcomePulls(10),
+      [{ repo: 'acme/api', number: 1 }],
+      'an approved outcome is listed for the head-move pass',
+    )
+    assert.equal(
+      store.recordApproval(id, 9002, 400),
+      false,
+      'only a live posted outcome is promoted',
+    )
+    assert.equal(store.listOutcomes('acme/api', 1)[0]?.reviewId, 9001)
+    store.close()
+  })
+
+  it('never claims the review the outcome already names (the kept draft) as the approval, but still settles the hold', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = finished(store, 1, true)
+    assert.equal(store.recordApproval(id, 4242, 300), false)
+    assert.equal(store.listOutcomes('acme/api', 1)[0]?.kind, 'posted')
+    assert.deepEqual(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER), [])
+    const other = finished(store, 2, true)
+    assert.equal(store.recordApproval(other, 4243, 300), true, 'another review id is promoted')
+    store.close()
+  })
+
+  it('does not promote a forgotten or another kind of outcome, but still settles the hold', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = finished(store, 1, true)
+    store.forgetOutcomes('acme/api', 1, 250)
+    assert.equal(store.recordApproval(id, 9001, 300), false)
+    assert.deepEqual(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER), [])
+    assert.deepEqual(store.listOutcomes('acme/api', 1), [])
+    assert.throws(() => store.recordApproval(id, 0, 300))
+    assert.throws(() => store.recordApproval(id, 1.5, 300))
+    store.close()
+  })
+
+  it('a database at version 12, as main has it, gains the approval tables and keeps every job', async () => {
+    const path = join(dir, 'v12-approval.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 12)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 12')
+    raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, findings, dry, created_at, updated_at, outcome, review_id, posted_head, repository_id, outcome_at)
+              VALUES ('acme/api', 1, '${HEAD}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'done', 'search', 1, 0, 0, 5, 6, 'posted', 77, '${HEAD}', '5001', 9)`)
+    const before = raw.prepare('SELECT * FROM jobs').all()
+    const tables = (db: InstanceType<typeof DatabaseSync>): string[] =>
+      (
+        db
+          .prepare(
+            `SELECT name FROM sqlite_master WHERE name IN ('approval_log', 'approval_holds')`,
+          )
+          .all() as { name: string }[]
+      ).map((r) => r.name)
+    assert.deepEqual(tables(raw), [])
+    raw.close()
+    const store = await openWatchStore(path)
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId, o.approvalSettled]),
+      [['posted', 77, false]],
+    )
+    assert.equal(store.logApproval('acme/api', 1, HEAD, 10), 'logged')
+    store.close()
+    const after = new DatabaseSync(path)
+    assert.deepEqual(tables(after).sort(), ['approval_holds', 'approval_log'])
+    const row = after.prepare('SELECT * FROM jobs').all()[0] as Record<string, unknown>
+    assert.equal(row['approval_settled_at'], null)
+    delete row['approval_settled_at']
+    assert.deepEqual(row, before[0])
+    assert.equal(
+      (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      13,
+    )
+    after.close()
+  })
+
+  it('writes an unconfirmed approval with a needs_you outcome, and refuses it on any other kind or beside a hold', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1, headSha: HEAD }))
+    const claimed = store.claimNext(100)
+    assert.ok(claimed)
+    const base = { reviewId: 5, postedHead: HEAD, repositoryId: '5001' }
+    for (const bad of [
+      { kind: 'posted', unconfirmedApproval: true },
+      { kind: 'draft', unconfirmedApproval: true },
+      { kind: 'needs_you', unconfirmedApproval: false },
+      { kind: 'needs_you', unconfirmedApproval: true, holdsApproval: true },
+    ] as const) {
+      assert.throws(() =>
+        store.finish(claimed.id, 'done', 200, 0, false, undefined, { ...base, ...bad } as never),
+      )
+    }
+    store.finish(claimed.id, 'done', 200, 0, false, undefined, {
+      ...base,
+      kind: 'needs_you',
+      unconfirmedApproval: true,
+    })
+    assert.deepEqual(
+      store.listApprovalHolds(10, 200).map((h) => [h.jobId, h.kind]),
+      [[claimed.id, 'unconfirmed']],
+    )
+    // a needs_you outcome can be promoted by a found approval
+    assert.equal(store.recordApproval(claimed.id, 6, 300), true)
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
+      [['approved', 6]],
+    )
+    store.close()
+  })
+
+  it('lists only the holds that are due, in due order, and a deferred one comes back when its time does', async () => {
+    const store = await openWatchStore(':memory:')
+    const a = finished(store, 1, true)
+    const b = finished(store, 2, true)
+    assert.deepEqual(
+      store.listApprovalHolds(10, 199),
+      [],
+      'nothing is due before the hold was made',
+    )
+    assert.deepEqual(
+      store.listApprovalHolds(10, 200).map((h) => h.jobId),
+      [a, b],
+    )
+    store.deferApprovalHold(a, 900)
+    assert.deepEqual(
+      store.listApprovalHolds(10, 500).map((h) => h.jobId),
+      [b],
+    )
+    assert.deepEqual(
+      store.listApprovalHolds(10, 900).map((h) => h.jobId),
+      [b, a],
+      'due order: the one deferred is later',
+    )
+    assert.throws(() => store.listApprovalHolds(10, -1))
+    assert.throws(() => store.deferApprovalHold(a, -5))
+    store.close()
+  })
+
+  it('turns a held approval into an unconfirmed one, which stays open', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = finished(store, 1, true)
+    store.deferApprovalHold(id, 5_000)
+    store.leaveApprovalUnconfirmed(id, 300)
+    assert.deepEqual(
+      store.listApprovalHolds(10, 300).map((h) => [h.jobId, h.kind, h.nextCheckAt]),
+      [[id, 'unconfirmed', 300]],
+    )
+    store.settleApprovalHold(id, 400)
+    store.leaveApprovalUnconfirmed(id, 500)
+    assert.deepEqual(store.listApprovalHolds(10, 600), [], 'a settled hold is not reopened')
+    store.close()
+  })
+
+  it('knows which heads have an approval record, and keeps a withdrawn approval marked', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD), false)
+    store.logApproval('acme/api', 1, HEAD, 10)
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD), true)
+    assert.equal(store.approvalLogged('acme/api', 1, 'd'.repeat(40)), false)
+    assert.equal(store.approvalLogged('acme/api', 2, HEAD), false)
+    assert.throws(() => store.approvalLogged('acme/api', 1, 'abc'))
+    const id = finished(store, 3, undefined)
+    assert.equal(store.listOutcomes('acme/api', 3)[0]?.approvalSettled, false)
+    store.markApprovalSettled(id, 50)
+    store.markApprovalSettled(id, 60)
+    assert.equal(store.listOutcomes('acme/api', 3)[0]?.approvalSettled, true)
+    store.close()
+  })
+
+  it('the owner’s switch is a stored value: unset is on, off is kept, and a damaged value is not on', async () => {
+    const store = await openWatchStore(':memory:')
+    assert.equal(store.getState().approvalsOff, false)
+    store.patchState({ approvalsOff: true })
+    assert.equal(store.getState().approvalsOff, true)
+    store.patchState({ approvalsOff: false })
+    assert.equal(store.getState().approvalsOff, false)
+    store.close()
   })
 })

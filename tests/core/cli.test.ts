@@ -47,6 +47,7 @@ describe('help', () => {
         'replies',
         'pause',
         'resume',
+        'approvals',
         'log',
         'stats',
         'doctor',

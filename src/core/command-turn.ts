@@ -27,18 +27,21 @@ import { resolveConfigFile } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
 import { engineReason, failureSentence, shortSha, watchFailureSentence } from './history.js'
+import { APPROVAL_UNRECORDED_SENTENCE } from './approvalHolds.js'
 import {
   conditionNotification,
   failedNotification,
+  needsYouNotification,
   outsideReadNotification,
   reviewMdHitNotification,
   tooBigNotification,
   unreadableTreeNotification,
 } from './notifications.js'
 import type { NotifiedJob } from './notifications.js'
+import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
 import { publishStep, stepEvents } from './publishStep.js'
-import type { PostSettings, PublishStepInput, PublishStepResult } from './publishStep.js'
+import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
 import type { SchedulingCondition } from './scheduling.js'
@@ -47,6 +50,7 @@ import { MAX_CLAIM_ATTEMPTS, claimReviewJob, failedItsJob } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
 import type { StopSignal } from './ports.js'
 import { resolveRepo } from './watch-scope.js'
+import type { PostSettings } from './watch-scope.js'
 import { MAX_EVENTS } from './watch-types.js'
 import type { FailureKind, HistoryEvent } from './watch-types.js'
 import { formatLocal, localDay } from './zonedTime.js'
@@ -236,19 +240,63 @@ function pausedNow(store: State['store']): boolean {
 }
 
 /** What `config.toml` says now about posting on the repository; null when the file is missing or cannot be read, or is no longer valid. */
-async function postSettingsNow({ context }: State, repo: string): Promise<PostSettings | null> {
+export async function postSettingsNow(
+  { context }: State,
+  repo: string,
+): Promise<PostSettings | null> {
   try {
     const { app } = context.ports
     const resolved = resolveConfigFile(app, await app.readConfig())
     if (resolved === null || !resolved.ok) return null
     const { watch } = resolved.config
+    const { settings } = resolveRepo(watch, repo)
     return {
-      publish: resolveRepo(watch, repo).settings.publish,
+      publish: settings.publish,
+      approve: settings.approve,
+      acceptStaleApproval: settings.acceptStaleApproval,
       skipLabels: watch.skipLabels,
       skipAuthors: watch.skipAuthors,
     }
   } catch {
     return null
+  }
+}
+
+/** The owner's approval switch as the publish step starts; a database that cannot be read counts as off. */
+function approvalsOnAtStart(store: State['store']): boolean {
+  try {
+    return approvalsOn(store.getState())
+  } catch {
+    return false
+  }
+}
+
+/** What the publish step reads of the repository's approval settings, as of this turn. */
+function approvalStepInput(
+  store: State['store'],
+  config: WatchDeps['config'],
+  target: { repo: string; number: number; headSha: string },
+  now: () => number,
+  switchOverride: boolean | undefined,
+): PublishStepInput['approval'] {
+  const { repo } = target
+  const { settings } = resolveRepo(config, repo)
+  let pin: string | null = null
+  try {
+    pin = store.getPin(repo)
+  } catch {
+    // an unreadable pin leaves the repository not opted in
+  }
+  return {
+    approve: settings.approve,
+    repositoryPin: pin,
+    acceptStaleApproval: settings.acceptStaleApproval,
+    ownerSwitch: approvalsOnAtStart(store),
+    pinNow: () => store.getPin(repo),
+    ownerSwitchNow: () => approvalsOn(store.getState()),
+    logApproval: () => store.logApproval(repo, target.number, target.headSha, now()),
+    approvalLogged: () => store.approvalLogged(repo, target.number, target.headSha),
+    ...(switchOverride === undefined ? {} : { switchOverride }),
   }
 }
 
@@ -275,6 +323,7 @@ function finishReviewed(
   dry: boolean,
   step: PublishStepResult,
   now: number,
+  notified: NotifiedJob,
 ): void {
   const { store } = state
   const events = stepEvents(step, target)
@@ -315,6 +364,15 @@ function finishReviewed(
         ...target,
         detail: `the outcome of this review was not recorded${where}`,
       })
+      // An approval PRowlet cannot track is not taken back by a later push: the owner is told, as for a held approval.
+      if (step.outcome.kind === 'approved') {
+        settle(() =>
+          store.raiseNotification({
+            ...needsYouNotification(notified, APPROVAL_UNRECORDED_SENTENCE, now, dry),
+            episode: `approval:${jobId}`,
+          }),
+        )
+      }
     }
   }
   if (
@@ -435,17 +493,24 @@ export async function claimAndReview(
       dry,
       state: watcherState(store),
       publish: resolveRepo(deps.config, target.repo).settings.publish,
+      approval: approvalStepInput(
+        store,
+        deps.config,
+        target,
+        () => clock.now(),
+        context.ports.approvalSwitchOverride,
+      ),
       readState: (repo, number) => readPrState(deps.http, repo, number),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
       notified,
       now: clock.now(),
       http: deps.http,
-      writer: () => app.writer(),
+      writer: () => app.approvalWriter(),
       sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
     })
     const doneAt = clock.now()
-    finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt)
+    finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt, notified)
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
     const dryNote = dry ? ` (${DRY_NOTE})` : ''
     const note = step.note === '' ? '' : `; ${step.note}`

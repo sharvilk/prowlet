@@ -7,6 +7,7 @@ import { describe, it } from 'node:test'
 
 import { decidePublication } from '../../src/core/publication-policy.js'
 import type { Decision, PolicyInput } from '../../src/core/publication-types.js'
+import { openApproval } from '../approvalFixtures.js'
 
 const HEAD = 'a'.repeat(40)
 
@@ -41,6 +42,7 @@ const base = (publish: 'post' | 'draft' = 'draft'): PolicyInput => ({
   files: [{ path: 'src/app.ts', oldPath: null, changedLines: ['+const a = 1'] }],
   preTrust: { hit: false, signals: [] },
   publish,
+  approval: openApproval(HEAD),
 })
 
 type Change = (input: PolicyInput) => PolicyInput
@@ -68,19 +70,19 @@ describe('the outcomes, on a repository that posts and on one that drafts', () =
     [
       'a clean pass',
       verdict({}),
-      { kind: 'comment', reason: 'no_blocking' },
+      { kind: 'comment', reason: 'no_blocking', notApproved: 'switch_off' },
       { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true },
     ],
     [
       'a pass with nits only',
       verdict({ nits: 2 }),
-      { kind: 'comment', reason: 'no_blocking' },
+      { kind: 'comment', reason: 'no_blocking', notApproved: 'switch_off' },
       { kind: 'draft', reason: 'nits' },
     ],
     [
       'a pass whose only above-nit findings the verifier dropped (refuted): not posted, nothing blocks',
       verdict({ dropped: 2 }),
-      { kind: 'comment', reason: 'no_blocking' },
+      { kind: 'comment', reason: 'no_blocking', notApproved: 'switch_off' },
       { kind: 'draft', reason: 'dropped_findings' },
     ],
     [
@@ -137,7 +139,7 @@ describe('the outcomes, on a repository that posts and on one that drafts', () =
     [
       'a clean pass from a team request',
       facts({ requestedOnlyViaTeam: true }),
-      { kind: 'comment', reason: 'no_blocking' },
+      { kind: 'comment', reason: 'no_blocking', notApproved: 'switch_off' },
       { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true },
     ],
   ]

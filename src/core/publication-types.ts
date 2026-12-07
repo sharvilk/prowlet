@@ -1,5 +1,7 @@
 // The types of the publication policy: what it is given and what it decides. No behaviour here.
 
+import type { NotApprovedWhy } from './approvalGates.js'
+import type { PrState } from './prState.js'
 import type { PreTrustResult } from './pretrust.js'
 import type { PublishMode } from './watch-scope.js'
 
@@ -72,6 +74,18 @@ export type ChangedFile = {
   changedLines: string[] | null
 }
 
+/** What an approval needs besides the review itself: the pull request's state and the two acknowledgements. */
+export type ApprovalInput = {
+  /** The pull request's state at its current head; null when it could not be read. */
+  state: PrState | null
+  /** The repository's `accept_stale_approval`: the owner accepts an approval that outlives a new push. */
+  acceptStaleApproval: boolean
+  /** The owner's `prowlet approvals` switch. */
+  ownerSwitch: boolean
+  /** The branch the pull request targeted when the review read it; the state must still say so. */
+  reviewedBaseRef: string
+}
+
 export type PolicyInput = {
   verdict: ReviewVerdict
   /** The pull request's head commit now. */
@@ -84,6 +98,7 @@ export type PolicyInput = {
   preTrust: PreTrustResult
   /** What the repository's `publish` setting says. Only the exact string `post` posts, and not while paused; anything else is a draft. */
   publish: PublishMode
+  approval: ApprovalInput
 }
 
 export type SilentReason = 'own_pull_request' | 'clean_pass_not_approved'
@@ -115,7 +130,7 @@ export type DraftReason = 'gate_revise' | 'dropped_findings' | 'nits'
 
 /**
  * `findings`: a finding above a nit stands or a question is open, so the Comment carries it.
- * `no_blocking`: nothing above a nit; the Comment is the short "No blocking findings" one.
+ * `no_blocking`: nothing above a nit; the Comment is the short "No blocking findings" one, and says why it is not an approval.
  */
 export type CommentReason = 'findings' | 'no_blocking'
 
@@ -136,7 +151,7 @@ export type Decision =
       draftAllowed: boolean
     }
   | { kind: 'draft'; reason: DraftReason }
-  | { kind: 'comment'; reason: CommentReason }
+  | { kind: 'comment'; reason: CommentReason; notApproved?: NotApprovedWhy }
   | { kind: 'approve'; reason: ApproveReason }
 
 export type SensitiveKind =

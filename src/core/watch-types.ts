@@ -210,6 +210,11 @@ export type WatchState = {
   lastUnrecognisedFailure: UnrecognisedFailure | null
   /** The raw text of the newest recognised usage limit, kept the same way; null before any. Overwritten, never grows. */
   lastLimitTail: UnrecognisedFailure | null
+  /**
+   * The owner turned approvals off (`prowlet approvals off`): every would-be approval is a Comment at once. False
+   * until then; a stored value that is not `false` counts as off.
+   */
+  approvalsOff: boolean
   /** The owner paused reviewing (`prowlet pause`): the watcher still queues, nothing is reviewed until `resume`. */
   paused: boolean
   /** When it was paused (ms); null while not paused. */
@@ -258,6 +263,7 @@ export type EventKind =
   | 'requested'
   | 'paused'
   | 'resumed'
+  | 'approvals'
   | 'config_unreadable'
   | 'head_move'
 
@@ -344,6 +350,7 @@ export const INITIAL_WATCH_STATE: WatchState = {
   adminPause: null,
   lastUnrecognisedFailure: null,
   lastLimitTail: null,
+  approvalsOff: false,
   paused: false,
   pausedAt: null,
   pausedFor: null,

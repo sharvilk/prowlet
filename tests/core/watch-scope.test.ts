@@ -57,14 +57,66 @@ describe('the allow-list', () => {
     assert.deepEqual(resolveRepo(config, 'acme/api').settings, {
       teams: true,
       approve: true,
+      acceptStaleApproval: false,
       publish: 'draft',
     })
     assert.deepEqual(resolveRepo(config, 'acme/web').settings, {
       teams: false,
       approve: false,
+      acceptStaleApproval: false,
       publish: 'draft',
     })
     assert.equal(DEFAULT_REPO_SETTINGS.approve, false)
+    assert.equal(DEFAULT_REPO_SETTINGS.acceptStaleApproval, false)
+  })
+
+  it('accept_stale_approval is the repository’s own key: false until it says true, and an exact entry repeats it', () => {
+    const config = ok({
+      repos: {
+        'acme/*': { publish: 'post' },
+        'acme/api': { approve: true },
+        'acme/web': { accept_stale_approval: true },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/docs').settings.acceptStaleApproval, false)
+    assert.equal(resolveRepo(config, 'acme/docs').settings.publish, 'post')
+    assert.equal(
+      resolveRepo(config, 'acme/api').settings.acceptStaleApproval,
+      false,
+      'an exact entry replaces the wildcard as a whole',
+    )
+    assert.equal(resolveRepo(config, 'acme/web').settings.acceptStaleApproval, true)
+    assert.equal(
+      resolveRepo(config, 'acme/web').settings.approve,
+      false,
+      'it does not turn approving on',
+    )
+    assert.equal(
+      resolveRepo(ok({ watch: { allow: 'all' } }), 'x/y').settings.acceptStaleApproval,
+      false,
+    )
+  })
+
+  it('refuses approve = true and accept_stale_approval on an owner/* entry: approval is a choice for one named repository', () => {
+    assert.match(
+      error({ repos: { 'acme/*': { approve: true } } }),
+      /'repos\.acme\/\*\.approve' is not allowed on an owner\/\* entry/,
+    )
+    for (const v of [true, false]) {
+      assert.match(
+        error({ repos: { 'acme/*': { accept_stale_approval: v } } }),
+        /accept_stale_approval' is not allowed on an owner\/\* entry/,
+      )
+    }
+    // what stays allowed on a wildcard: teams, publish, and approve = false
+    const ok2 = ok({ repos: { 'acme/*': { teams: false, publish: 'post', approve: false } } })
+    assert.equal(resolveRepo(ok2, 'acme/api').settings.publish, 'post')
+    assert.equal(resolveRepo(ok2, 'acme/api').settings.approve, false)
+    // and an exact entry may approve
+    assert.equal(
+      resolveRepo(ok({ repos: { 'acme/api': { approve: true } } }), 'acme/api').settings.approve,
+      true,
+    )
   })
 
   it('posts only where a repository says publish = "post"; absent means draft', () => {
@@ -134,6 +186,13 @@ describe('the allow-list', () => {
     assert.match(error({ repos: { '*/*': {} } }), /not a repository/)
     assert.match(error({ repos: { acme: {} } }), /not a repository/)
     assert.match(error({ repos: { 'acme/api': { approve: 'yes' } } }), /true or false/)
+    for (const bad of ['yes', 'true', 1, 0, null, [true]]) {
+      assert.match(
+        error({ repos: { 'acme/api': { accept_stale_approval: bad } } }),
+        /repos\.acme\/api\.accept_stale_approval' must be true or false/,
+        String(bad),
+      )
+    }
     assert.match(error({ repos: { 'acme/api': { lane: 'draft' } } }), /repos\.acme\/api\.lane/)
     for (const bad of ['approve', 'POST', 'Draft', '', true, false, 1, null, ['post']]) {
       assert.match(

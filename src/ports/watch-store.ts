@@ -304,6 +304,36 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE notifications_next RENAME TO notifications;
   CREATE INDEX notifications_unsent ON notifications (notified_at, id);
   `,
+  // Version 13: the approval path. `approval_log` is the record written before an approval is posted (one row per
+  // head, never removed, so a head is never approved twice). `approval_holds` holds a posted Comment whose approval
+  // the pull request's state alone held back (`held`), or an approval whose write was not confirmed (`unconfirmed`),
+  // with the time its next check is due. `jobs.approval_settled_at` says an approved outcome was withdrawn or found
+  // already dismissed, so the head-move pass stops reading its reviews.
+  `
+  ALTER TABLE jobs ADD COLUMN approval_settled_at INTEGER;
+
+  CREATE TABLE approval_log (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    logged_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number, head_sha)
+  );
+
+  CREATE TABLE approval_holds (
+    job_id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('held', 'unconfirmed')),
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_ref TEXT NOT NULL,
+    repository_id TEXT NOT NULL,
+    held_at INTEGER NOT NULL,
+    next_check_at INTEGER NOT NULL,
+    settled_at INTEGER
+  );
+  CREATE INDEX approval_holds_due ON approval_holds (next_check_at, job_id) WHERE settled_at IS NULL;
+  `,
 ]
 
 function nullable(value: unknown): number | null {
@@ -358,7 +388,7 @@ function toPassUsage(row: Row): StoredPassUsage {
 }
 
 /** The statements behind `listOutcomes` and `forgetOutcomes`; exported so a test can read their query plans. */
-export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, posted_head, repository_id, outcome_at FROM jobs
+export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, posted_head, repository_id, outcome_at, approval_settled_at FROM jobs
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL
          ORDER BY outcome_at, id`
 
@@ -384,6 +414,12 @@ function checkNumber(number: unknown): void {
 function checkNow(now: unknown): void {
   if (typeof now !== 'number' || !Number.isSafeInteger(now) || now < 0) {
     throw new StoreError('the time must be a non-negative integer')
+  }
+}
+
+function checkHead(head: unknown): void {
+  if (typeof head !== 'string' || !HEAD_PATTERN.test(head)) {
+    throw new StoreError('an approval head must be 40 lower-case hex characters')
   }
 }
 
@@ -481,6 +517,21 @@ function checkOutcome(outcome: NewOutcome): void {
   if (typeof outcome.repositoryId !== 'string' || outcome.repositoryId.trim() === '') {
     throw new StoreError('an outcome repository id must not be empty')
   }
+  if (
+    outcome.holdsApproval !== undefined &&
+    (outcome.holdsApproval !== true || outcome.kind !== 'posted')
+  ) {
+    throw new StoreError('only a posted outcome can hold an approval')
+  }
+  if (
+    outcome.unconfirmedApproval !== undefined &&
+    (outcome.unconfirmedApproval !== true || outcome.kind !== 'needs_you')
+  ) {
+    throw new StoreError('only a needs_you outcome can leave an approval unconfirmed')
+  }
+  if (outcome.holdsApproval !== undefined && outcome.unconfirmedApproval !== undefined) {
+    throw new StoreError('an outcome is held or unconfirmed, not both')
+  }
 }
 
 const PIN_PATTERN = /^[0-9]{1,20}$/
@@ -509,6 +560,8 @@ function toOutcome(row: Row): StoredOutcome {
     postedHead: row['posted_head'] as string,
     repositoryId: row['repository_id'] as string,
     outcomeAt: row['outcome_at'] as number,
+    approvalSettled:
+      row['approval_settled_at'] !== null && row['approval_settled_at'] !== undefined,
   }
 }
 
@@ -1051,7 +1104,143 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             id,
           )
         }
+        const holdKind =
+          outcome?.holdsApproval === true
+            ? 'held'
+            : outcome?.unconfirmedApproval === true
+              ? 'unconfirmed'
+              : null
+        if (changed > 0 && outcome !== undefined && holdKind !== null) {
+          run(
+            `INSERT OR IGNORE INTO approval_holds
+               (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at)
+             SELECT id, ?, repo, number, ?, base_ref, ?, ?, ? FROM jobs WHERE id = ?`,
+            holdKind,
+            outcome.postedHead,
+            outcome.repositoryId,
+            now,
+            now,
+            id,
+          )
+        }
         if (changed > 0 && notification !== undefined) insertNotification(notification, null)
+      })
+    },
+
+    logApproval(repo, number, headSha, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      checkHead(headSha)
+      const added = run(
+        'INSERT OR IGNORE INTO approval_log (repo, number, head_sha, logged_at) VALUES (?, ?, ?, ?)',
+        repo,
+        number,
+        headSha,
+        now,
+      )
+      return added > 0 ? 'logged' : 'already'
+    },
+
+    approvalLogged(repo, number, headSha) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkHead(headSha)
+      return (
+        get(
+          'SELECT 1 AS found FROM approval_log WHERE repo = ? AND number = ? AND head_sha = ?',
+          repo,
+          number,
+          headSha,
+        ) !== undefined
+      )
+    },
+
+    listApprovalHolds(limit, now) {
+      if (!Number.isSafeInteger(limit) || limit <= 0) {
+        throw new StoreError('the limit must be a positive integer')
+      }
+      checkNow(now)
+      return all(
+        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at,
+                j.review_id AS review_id
+         FROM approval_holds h JOIN jobs j ON j.id = h.job_id
+         WHERE h.settled_at IS NULL AND h.next_check_at <= ?
+         ORDER BY h.next_check_at, h.job_id LIMIT ?`,
+        now,
+        limit,
+      ).map((r) => ({
+        jobId: r['job_id'] as number,
+        kind: r['kind'] as 'held' | 'unconfirmed',
+        repo: r['repo'] as string,
+        number: r['number'] as number,
+        headSha: r['head_sha'] as string,
+        baseRef: r['base_ref'] as string,
+        repositoryId: r['repository_id'] as string,
+        heldAt: r['held_at'] as number,
+        nextCheckAt: r['next_check_at'] as number,
+        reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
+      }))
+    },
+
+    deferApprovalHold(jobId, nextCheckAt) {
+      checkNow(nextCheckAt)
+      run(
+        'UPDATE approval_holds SET next_check_at = ? WHERE job_id = ? AND settled_at IS NULL',
+        nextCheckAt,
+        jobId,
+      )
+    },
+
+    leaveApprovalUnconfirmed(jobId, now) {
+      checkNow(now)
+      run(
+        `UPDATE approval_holds SET kind = 'unconfirmed', next_check_at = ? WHERE job_id = ? AND settled_at IS NULL`,
+        now,
+        jobId,
+      )
+    },
+
+    settleApprovalHold(jobId, now) {
+      checkNow(now)
+      run(
+        'UPDATE approval_holds SET settled_at = ? WHERE job_id = ? AND settled_at IS NULL',
+        now,
+        jobId,
+      )
+    },
+
+    markApprovalSettled(jobId, now) {
+      checkNow(now)
+      run(
+        'UPDATE jobs SET approval_settled_at = ? WHERE id = ? AND approval_settled_at IS NULL',
+        now,
+        jobId,
+      )
+    },
+
+    recordApproval(jobId, reviewId, now, notification) {
+      checkNow(now)
+      if (!Number.isSafeInteger(reviewId) || reviewId <= 0) {
+        throw new StoreError('an outcome review id must be a positive integer')
+      }
+      return transaction(() => {
+        const changed = run(
+          `UPDATE jobs SET outcome = 'approved', review_id = ?, outcome_at = ?
+           WHERE id = ? AND outcome IN ('posted', 'needs_you') AND outcome_forgotten_at IS NULL
+             AND (review_id IS NULL OR review_id <> ?)`,
+          reviewId,
+          now,
+          jobId,
+          reviewId,
+        )
+        run(
+          'UPDATE approval_holds SET settled_at = ? WHERE job_id = ? AND settled_at IS NULL',
+          now,
+          jobId,
+        )
+        if (changed > 0 && notification !== undefined) insertNotification(notification, null)
+        return changed > 0
       })
     },
 
@@ -1096,16 +1285,47 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_OUTCOMES_SQL, repo, number).map(toOutcome)
     },
 
-    listOutcomePulls(limit) {
+    listOutcomePulls(limit, reserve = 0) {
       if (!Number.isSafeInteger(limit) || limit <= 0) {
         throw new StoreError('the limit must be a positive integer')
       }
-      return all(
-        `SELECT repo, number FROM jobs
-         WHERE outcome IN ('approved', 'needs_you') AND outcome_forgotten_at IS NULL
-         GROUP BY repo, number ORDER BY MAX(outcome_at) DESC, repo, number LIMIT ?`,
-        limit,
-      ).map((r) => ({ repo: r['repo'] as string, number: r['number'] as number }))
+      if (!Number.isSafeInteger(reserve) || reserve < 0 || reserve > limit) {
+        throw new StoreError('the reserve must be an integer from 0 to the limit')
+      }
+      const rows = (having: string, max: number): { repo: string; number: number }[] =>
+        all(
+          `SELECT repo, number FROM jobs
+           WHERE outcome IN ('approved', 'needs_you') AND outcome_forgotten_at IS NULL
+           GROUP BY repo, number
+           ${having}
+           ORDER BY MAX(outcome = 'approved' AND approval_settled_at IS NULL) DESC, MAX(outcome_at) DESC, repo, number
+           LIMIT ?`,
+          max,
+        ).map((r) => ({ repo: r['repo'] as string, number: r['number'] as number }))
+      const ordered = rows('', limit)
+      if (reserve === 0) return ordered
+      // pulls with an unsettled approval come first, but `reserve` places go to the others, so they are never starved
+      const result = ordered.slice(0, limit - reserve)
+      const key = (p: { repo: string; number: number }): string => `${p.repo}#${p.number}`
+      const seen = new Set(result.map(key))
+      let added = 0
+      for (const p of rows(
+        `HAVING MAX(outcome = 'approved' AND approval_settled_at IS NULL) = 0`,
+        reserve,
+      )) {
+        if (added < reserve && !seen.has(key(p))) {
+          seen.add(key(p))
+          result.push(p)
+          added++
+        }
+      }
+      for (const p of ordered.slice(limit - reserve)) {
+        if (result.length < limit && !seen.has(key(p))) {
+          seen.add(key(p))
+          result.push(p)
+        }
+      }
+      return result
     },
 
     forgetOutcomes(repo, number, now) {
