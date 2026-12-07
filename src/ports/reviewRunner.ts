@@ -42,6 +42,7 @@ import { pathEntries } from '../core/pathEnv.js'
 import { runPanel } from '../core/panel.js'
 import { scanPreTrust } from '../core/pretrust.js'
 import type { ProcessPort, ProgramFinder, Rng } from '../core/ports.js'
+import type { Timeouts } from '../core/giveUp.js'
 import type { Limits } from '../core/limits.js'
 import {
   GITHUB_COMMIT_LIST_MAX,
@@ -50,7 +51,6 @@ import {
 } from '../core/publishFacts.js'
 import type { Sleep } from '../core/publishFacts.js'
 import type { ReviewRunner } from '../core/reviewRecord.js'
-import { CLONE_TIMEOUT_MS, NETWORK_TIMEOUT_MS } from '../core/runner.js'
 import type { WorkspacePort } from '../core/runner.js'
 import type { GithubHttp } from '../core/watch-ports.js'
 import type { ReviewJob, ReviewMd } from '../core/watch-types.js'
@@ -135,6 +135,8 @@ export function gitReviewRunner(deps: {
   maxClonesBytes: number | null
   /** The owner's `[limits]`: each null until set. */
   limits: Limits
+  /** How long a first clone and a fetch may take before git is ended. */
+  timeouts: Pick<Timeouts, 'gitNetworkMs' | 'cloneMs'>
   /** GitHub, read-only: the description and the commit messages come from it. */
   github: () => GithubHttp
   /** The shuffle that hides which lens found what. */
@@ -359,7 +361,7 @@ export function gitReviewRunner(deps: {
               ...(signal ? { signal } : {}),
               credential: auth.args,
               cwd: ownerDir,
-              timeoutMs: CLONE_TIMEOUT_MS,
+              timeoutMs: deps.timeouts.cloneMs,
             },
           )
           aborted = cloned.aborted || signal?.aborted === true
@@ -408,7 +410,7 @@ export function gitReviewRunner(deps: {
       return git(dir, fetchArgs(refspec), {
         ...(signal ? { signal } : {}),
         credential: auth.args,
-        timeoutMs: NETWORK_TIMEOUT_MS,
+        timeoutMs: deps.timeouts.gitNetworkMs,
       })
     }
 

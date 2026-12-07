@@ -11,6 +11,7 @@ import { parseFindings, parseVerdicts } from '../../src/core/passOutput.js'
 import { runPanel } from '../../src/core/panel.js'
 import type { PanelRequest } from '../../src/core/panel.js'
 import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
+import { DEFAULT_RETRIES, DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import { createScheduling } from '../../src/core/scheduling.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
@@ -69,6 +70,8 @@ function outcomeOf(
     sessions: { detect: async () => 'closed' },
     config: { ...DEFAULT_SCHEDULE, timeZone: 'America/Los_Angeles' },
     limits: NO_LIMITS,
+    timeouts: DEFAULT_TIMEOUTS,
+    retries: DEFAULT_RETRIES,
     rng: { next: () => 0 },
   })
   store.saveCheck(

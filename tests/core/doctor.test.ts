@@ -707,6 +707,31 @@ describe('doctor: config.toml and the state folder', () => {
     )
   })
 
+  it('reports which limits, timeouts and tries are set, and that all others are off', async () => {
+    const plain = await machine({
+      files: { [CONFIG]: '[schedule]\nquiet_hours = "22:00-07:00"\n' },
+    })
+    plain.files.files.get(CONFIG)!.mode = 0o600
+    const none = (await plain.checks()).by('limits.set')
+    assert.equal(none.status, 'ok')
+    assert.match(none.message, /No limit is set/)
+
+    const text =
+      '[limits]\nmax_diff_chars = 900000\n[timeouts]\nlens_minutes = 20\n[retries]\nclaim_attempts = 3\n[clones]\nmax_gib = 50\n'
+    const set = await machine({ files: { [CONFIG]: text } })
+    set.files.files.get(CONFIG)!.mode = 0o600
+    const named = (await set.checks()).by('limits.set')
+    assert.equal(named.status, 'ok')
+    assert.match(
+      named.message,
+      /Set in `config.toml`: clones.max_gib = 50, max_diff_chars = 900000, lens_minutes = 20\./,
+    )
+    assert.ok(
+      !named.message.includes('claim_attempts'),
+      'a value equal to the built-in one is not listed',
+    )
+  })
+
   it('a state folder others can enter fails; a missing one warns', async () => {
     const open = await machine({ modes: { [`${HOME}/.prowlet`]: 0o755 } })
     const s = (await open.checks()).by('state.mode')

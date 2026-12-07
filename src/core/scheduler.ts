@@ -18,6 +18,7 @@ import type { PanelOptions } from './panel.js'
 import type { ReviewOptions } from './runner.js'
 import { DEFAULT_REVIEW_OPTIONS } from './runner.js'
 import type { InteractiveState } from './interactive.js'
+import type { Timeouts } from './giveUp.js'
 import type { Limits } from './limits.js'
 import { REVIEW_MODEL } from './usage.js'
 import type { UsagePause } from './usageLimit.js'
@@ -178,6 +179,7 @@ export function reviewOptionsFor(
 export function panelOptionsFor(
   config: Pick<ScheduleConfig, 'reviewBudgetUsd'> & Partial<Pick<ScheduleConfig, 'reviewModel'>>,
   limits: Pick<Limits, 'maxVerifiedFindings'>,
+  timeouts: Pick<Timeouts, 'lensMs' | 'crossMs' | 'verifyMs'>,
   base: PanelOptions = DEFAULT_PANEL_OPTIONS,
 ): PanelOptions {
   const budget = config.reviewBudgetUsd
@@ -186,6 +188,9 @@ export function panelOptionsFor(
     totalBudgetUsd: budget,
     model: config.reviewModel ?? null,
     maxVerifiedFindings: limits.maxVerifiedFindings,
+    lensTimeoutMs: timeouts.lensMs,
+    crossTimeoutMs: timeouts.crossMs,
+    verifyTimeoutMs: timeouts.verifyMs,
   }
 }
 

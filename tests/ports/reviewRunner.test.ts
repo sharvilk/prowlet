@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
 import type { ProcessPort, ProgramFinder, Ran } from '../../src/core/ports.js'
+import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import type { Limits } from '../../src/core/limits.js'
 import { DEFAULT_PANEL_OPTIONS } from '../../src/core/panel.js'
@@ -169,6 +170,7 @@ async function world(
       clonesDir,
       maxClonesBytes: 1024 ** 3,
       limits: NO_LIMITS,
+      timeouts: DEFAULT_TIMEOUTS,
       claudeFile: claude,
       remoteUrl: () => `file://${origin}`,
       github: () => githubFor(),
@@ -201,6 +203,7 @@ type Call = {
   env: Readonly<Record<string, string | undefined>>
   cwd: string
   stdoutCap?: number | undefined
+  timeoutMs?: number | undefined
 }
 
 const subcommand = (args: readonly string[]): string | undefined =>
@@ -215,7 +218,13 @@ function recording(intercept?: (call: Call) => Promise<Ran | undefined> | Ran | 
       args: readonly string[],
       options: Parameters<typeof nodeProcesses.run>[2],
     ) => {
-      const call = { args, env: options.env, cwd: options.cwd, stdoutCap: options.stdoutCap }
+      const call = {
+        args,
+        env: options.env,
+        cwd: options.cwd,
+        stdoutCap: options.stdoutCap,
+        timeoutMs: options.timeoutMs,
+      }
       if (file === 'git') {
         calls.push(call)
         const answer = await intercept?.(call)
@@ -292,6 +301,7 @@ describe('running the engine on a queued job', () => {
       clonesDir: w.clonesDir,
       maxClonesBytes: 1024 ** 3,
       limits: NO_LIMITS,
+      timeouts: DEFAULT_TIMEOUTS,
       github: () => githubFor(),
       rng: { next: () => 0 },
     })(w.job(), DEFAULT_PANEL_OPTIONS)
@@ -703,6 +713,20 @@ describe('running the engine on a queued job', () => {
     assert.ok(!result.ok)
     assert.equal(result.failure.detail, 'the pull request has no usable commit ids')
     assert.equal(rec.calls.length, 0)
+  })
+
+  it('gives git the clone and fetch timeouts from [timeouts]', async () => {
+    const w = await world('timeouts')
+    const rec = recording()
+    await w.runner({
+      processes: rec.processes,
+      timeouts: { gitNetworkMs: 12_345, cloneMs: 67_890 },
+    })(w.job(), DEFAULT_PANEL_OPTIONS)
+    const clone = rec.calls.find((c) => c.args.includes('clone'))
+    const fetches = rec.calls.filter((c) => c.args.includes('fetch'))
+    assert.equal(clone?.timeoutMs, 67_890)
+    assert.ok(fetches.length > 0)
+    assert.ok(fetches.every((c) => c.timeoutMs === 12_345))
   })
 
   it('ends a diff past max_diff_chars as too big, ending git early and never sending half of it', async () => {

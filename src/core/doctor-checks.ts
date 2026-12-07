@@ -9,7 +9,7 @@
 //
 // A broad token is reported as a warning (`BROAD_TOKEN_RESULT` below).
 
-import { describeIssue } from './config.js'
+import { describeIssue, describeSettings } from './config.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { approvalChecks } from './doctor-approval.js'
 import { settingsChecks } from './doctor-settings.js'
@@ -285,6 +285,16 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
             model === null
               ? 'Reviews run on your default Claude model (`review_model` is not set).'
               : `Reviews run on the model \`${model}\` (\`review_model\` in \`config.toml\`).`,
+          ),
+        )
+        const set = describeSettings(resolved.config)
+        out.push(
+          result(
+            'limits.set',
+            'ok',
+            set.length === 0
+              ? 'No limit is set in `config.toml`: PRowlet holds nothing back, and its timeouts and tries are the built-in ones.'
+              : `Set in \`config.toml\`: ${set.join(', ')}. Every other limit is off, and every other timeout and try count is the built-in one.`,
           ),
         )
       }

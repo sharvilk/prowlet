@@ -11,6 +11,8 @@
 
 import { isBaseline } from './baseline.js'
 import { GithubError } from './github-errors.js'
+import { DEFAULT_RETRIES } from './giveUp.js'
+import type { Retries } from './giveUp.js'
 import {
   SEARCH_MAX_PAGES,
   SEARCH_PAGE_SIZE,
@@ -50,6 +52,8 @@ export type WatchDeps = {
   store: WatchStore
   clock: Clock
   config: WatchConfig
+  /** When to give up on a job or a read; the built-in tries when left out. */
+  retries?: Pick<Retries, 'claimAttempts' | 'readAttempts'>
 }
 
 /** Things that happened which the person may want to read about, once. */
@@ -92,10 +96,6 @@ const SINCE_OVERLAP_MS = 2 * 60_000
 const IDENTITY_MAX_AGE_MS = 24 * 60 * 60_000
 /** In search-only mode, how often the notifications API is tried again. */
 const NOTIFICATIONS_REPROBE_MS = 60 * 60_000
-/** The most times claiming a job may fail for a reason specific to it before it is given up on. */
-export const MAX_CLAIM_ATTEMPTS = 3
-/** How many failed reads of one pending pull request are tried before it is settled as unreadable. */
-export const MAX_READ_ATTEMPTS = 3
 /** A failure that makes every other request pointless this pass. */
 const GLOBAL_FAILURES: ReadonlySet<WatchFailure['kind']> = new Set([
   'auth',
@@ -456,7 +456,9 @@ async function confirmOne(
     if (error instanceof GithubError && (error.kind === 'server' || error.kind === 'bad_request')) {
       // A fault with this pull request alone must not slow the watcher for everything else: it
       // stays pending, is counted, and is settled as unreadable after a few tries.
-      if (store.noteReadFailure(p.repo, p.number) >= MAX_READ_ATTEMPTS) {
+      if (
+        store.noteReadFailure(p.repo, p.number) >= (deps.retries ?? DEFAULT_RETRIES).readAttempts
+      ) {
         skip('unreadable', { detail: error.message })
       }
       return false
@@ -707,7 +709,7 @@ async function prepareClaimed(
         job.id,
         now,
         reason,
-        MAX_CLAIM_ATTEMPTS,
+        (deps.retries ?? DEFAULT_RETRIES).claimAttempts,
         claimFailedNotification(
           {
             jobId: job.id,

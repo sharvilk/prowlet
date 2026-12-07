@@ -2,6 +2,12 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { describeIssue, resolveConfig } from '../../src/core/config.js'
+import {
+  DEFAULT_RETRIES,
+  DEFAULT_TIMEOUTS,
+  RETRY_KEYS,
+  TIMEOUT_KEYS,
+} from '../../src/core/giveUp.js'
 import { LIMIT_KEYS, NO_LIMITS } from '../../src/core/limits.js'
 import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
 import { DEFAULT_WATCH_CONFIG } from '../../src/core/watch-scope.js'
@@ -66,6 +72,16 @@ describe('the configuration file', () => {
       'the clone store has no size limit unless set',
     )
     assert.deepEqual(config.limits, NO_LIMITS, 'no limit is on unless the owner sets it')
+    assert.deepEqual(
+      config.timeouts,
+      DEFAULT_TIMEOUTS,
+      'the give-up timeouts keep their built-in values',
+    )
+    assert.deepEqual(
+      config.retries,
+      DEFAULT_RETRIES,
+      'the give-up tries keep their built-in values',
+    )
     assert.equal(config.schedule.waitForInteractive, false, 'reviews do not wait for his sessions')
   })
 
@@ -259,5 +275,57 @@ describe('the [limits] table', () => {
       "line 2: 'limits.max_diff_lines': unknown setting",
     ])
     assert.deepEqual(problems('limits = 5\n'), ["line 1: 'limits': 'limits' must be a table"])
+  })
+})
+
+describe('the [timeouts] and [retries] tables', () => {
+  it('keep today’s values: 10, 5 and 5 minutes for the passes, 10 and 30 for git, 3, 3 and 5 tries', () => {
+    assert.deepEqual(DEFAULT_TIMEOUTS, {
+      lensMs: 10 * 60_000,
+      crossMs: 5 * 60_000,
+      verifyMs: 5 * 60_000,
+      gitNetworkMs: 10 * 60_000,
+      cloneMs: 30 * 60_000,
+    })
+    assert.deepEqual(DEFAULT_RETRIES, { claimAttempts: 3, readAttempts: 3, usageLimitRepeats: 5 })
+    assert.deepEqual(load('[timeouts]\n[retries]\n').timeouts, DEFAULT_TIMEOUTS)
+    assert.deepEqual(load('[timeouts]\n[retries]\n').retries, DEFAULT_RETRIES)
+  })
+
+  for (const [field, key] of Object.entries(TIMEOUT_KEYS)) {
+    it(`reads ${key} as minutes above 0`, () => {
+      const read = (text: string) => load(text).timeouts[field as keyof typeof DEFAULT_TIMEOUTS]
+      assert.equal(read(`[timeouts]\n${key} = 90\n`), 90 * 60_000)
+      assert.equal(read(`[timeouts]\n${key} = 0.5\n`), 30_000)
+      assert.equal(read(`[timeouts]\n${key} = 100000\n`), 100000 * 60_000, 'no ceiling')
+      for (const bad of ['0', '-1', '"5"', 'true']) {
+        assert.deepEqual(problems(`[timeouts]\n${key} = ${bad}\n`), [
+          `line 2: 'timeouts.${key}': must be a number of minutes above 0`,
+        ])
+      }
+    })
+  }
+
+  for (const [field, key] of Object.entries(RETRY_KEYS)) {
+    it(`reads ${key} as a whole number of tries, 1 or more`, () => {
+      const read = (text: string) => load(text).retries[field as keyof typeof DEFAULT_RETRIES]
+      assert.equal(read(`[retries]\n${key} = 1\n`), 1)
+      assert.equal(read(`[retries]\n${key} = 50\n`), 50)
+      for (const bad of ['0', '-1', '2.5', '"3"', 'true']) {
+        assert.deepEqual(problems(`[retries]\n${key} = ${bad}\n`), [
+          `line 2: 'retries.${key}': must be a whole number, 1 or more`,
+        ])
+      }
+    })
+  }
+
+  it('refuse a key nobody reads and a table of the wrong shape', () => {
+    assert.deepEqual(problems('[timeouts]\nreviewer_minutes = 10\n'), [
+      "line 2: 'timeouts.reviewer_minutes': unknown setting",
+    ])
+    assert.deepEqual(problems('[retries]\nbreaker = 3\n'), [
+      "line 2: 'retries.breaker': unknown setting",
+    ])
+    assert.deepEqual(problems('timeouts = 5\n'), ["line 1: 'timeouts': 'timeouts' must be a table"])
   })
 })

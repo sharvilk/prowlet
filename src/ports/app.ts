@@ -203,6 +203,7 @@ export function nodeApp(deps: {
         stateFolderReal: () => realStateFolder(paths.folder),
         maxClonesBytes: config.clones.maxGib === null ? null : config.clones.maxGib * 1024 ** 3,
         limits: config.limits,
+        timeouts: config.timeouts,
         github: () => app.github(),
         rng: deps.rng ?? systemRng,
       }),

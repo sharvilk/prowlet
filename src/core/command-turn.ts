@@ -46,7 +46,7 @@ import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
 import type { SchedulingCondition } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
-import { MAX_CLAIM_ATTEMPTS, claimReviewJob, failedItsJob } from './watcher.js'
+import { claimReviewJob, failedItsJob } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
 import type { StopSignal } from './ports.js'
 import { resolveRepo } from './watch-scope.js'
@@ -627,7 +627,7 @@ export async function claimAndReview(
       kind: 'review_failed',
       ...target,
       detail: givenUp
-        ? `review failed: ${failure.detail}; given up after ${MAX_CLAIM_ATTEMPTS} attempts; reviews are paused${until}`
+        ? `review failed: ${failure.detail}; given up after ${config.retries.claimAttempts} attempts; reviews are paused${until}`
         : `review failed: ${failure.detail}; reviews are paused${until}`,
     })
     if (scheduling.takeBreakerAlert()) {
@@ -645,8 +645,8 @@ export async function claimAndReview(
     )
     return { code: EXIT_FAILED, ran: true }
   }
-  const final = store.releaseClaim(job.jobId, now, reason, MAX_CLAIM_ATTEMPTS, failed)
-  const detail = `review failed: ${failure.detail}${final === 'failed' ? `; given up after ${MAX_CLAIM_ATTEMPTS} attempts` : ''}`
+  const final = store.releaseClaim(job.jobId, now, reason, config.retries.claimAttempts, failed)
+  const detail = `review failed: ${failure.detail}${final === 'failed' ? `; given up after ${config.retries.claimAttempts} attempts` : ''}`
   log({ kind: 'review_failed', ...target, detail })
   say(
     `${prefix}; review: ${label} failed: ${failureSentence(reason)}${final === 'failed' ? '; given up' : '; it stays queued'}`,

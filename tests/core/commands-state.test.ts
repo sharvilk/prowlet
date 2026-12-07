@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { EXIT, main } from '../../src/core/cli.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
-import { MAX_CLAIM_ATTEMPTS } from '../../src/core/watcher.js'
+import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
 import type { AppPorts, ConfigFile, Ports, StopSignal } from '../../src/core/ports.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
@@ -389,6 +389,19 @@ describe('prowlet status', () => {
     )
     h.setCloneBytes(new Error('x'))
     assert.match((await h.run('status')).out, /clone store could not be measured; limit 2 GiB/)
+  })
+
+  it('lists the limits, timeouts and tries that are set, and nothing when none is', async () => {
+    const none = harness()
+    assert.ok(!(await none.run('status')).out.includes('limits '))
+    const h = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[limits]\nmax_diff_chars = 900000\n[timeouts]\nclone_minutes = 45\n`,
+    })
+    assert.match(
+      (await h.run('status')).out,
+      /\n {2}limits {7}max_diff_chars = 900000 · clone_minutes = 45\n/,
+    )
   })
 
   it('shows the size of the clone store with no limit when max_gib is not set or is 0', async () => {
@@ -1216,16 +1229,29 @@ describe('prowlet run --once', () => {
     assert.deepEqual(h.reviewed, [])
   })
 
+  it('gives the job up after the first failure when [retries] claim_attempts is 1', async () => {
+    const h = harness({ kind: 'text', text: `${WATCH_ALL}[retries]\nclaim_attempts = 1\n` })
+    enqueue(1)
+    h.setReviewer(() => Promise.resolve(failResult('timeout', 'ran out of time')))
+    const { out } = await h.run('run', '--once')
+    assert.match(out, /failed: the review ran out of time; given up\n$/)
+    assert.deepEqual([store.listJobs()[0]?.state, store.listJobs()[0]?.attempts], ['failed', 1])
+    assert.match(
+      store.listEvents(20).at(-1)?.detail ?? '',
+      /review failed: ran out of time; given up after 1 attempts/,
+    )
+  })
+
   it('records an ordinary failure as an attempt, and gives the job up after the third', async () => {
     const h = harness()
     enqueue(1)
     h.setReviewer(() => Promise.resolve(failResult('timeout', 'ran out of time')))
-    for (let attempt = 1; attempt <= MAX_CLAIM_ATTEMPTS; attempt++) {
+    for (let attempt = 1; attempt <= DEFAULT_RETRIES.claimAttempts; attempt++) {
       const { code, out } = await h.run('run', '--once')
       assert.equal(code, 1)
       assert.equal(
         out,
-        `pass: nothing new; review: acme/api#1 failed: the review ran out of time${attempt === MAX_CLAIM_ATTEMPTS ? '; given up' : '; it stays queued'}\n`,
+        `pass: nothing new; review: acme/api#1 failed: the review ran out of time${attempt === DEFAULT_RETRIES.claimAttempts ? '; given up' : '; it stays queued'}\n`,
       )
     }
     const failed = store.listJobs()[0]

@@ -30,11 +30,6 @@ export const RESET_MARGIN_MAX_MS = 180_000
 /** The wait when a limit gives no usable time: 15 minutes, doubling per consecutive hit, up to 3 hours. */
 export const BACKOFF_FIRST_MS = 15 * 60_000
 export const BACKOFF_MAX_MS = 3 * 3_600_000
-/**
- * Re-limits in a row (a pause that ended and was limited again straight away, by the check or by a
- * review) after which PRowlet stops reviewing by itself and waits for `prowlet resume`.
- */
-export const MAX_RELIMITS = 5
 /** The waits before the first, second and third retry of a failed check; later retries keep the last. */
 export const CHECK_RETRY_MS: readonly number[] = [2 * 60_000, 4 * 60_000, 8 * 60_000]
 /** Consecutive hits older than this start the count again. */
@@ -73,7 +68,7 @@ export type UsagePause = {
   until: number
   /** Limits hit in a row, for the back-off; cleared by the next review that works. */
   hits: number
-  /** Limits in a row that came straight after an earlier pause ended (0 for the first); `MAX_RELIMITS` makes PRowlet stop by itself. */
+  /** Limits in a row that came straight after an earlier pause ended (0 for the first); `[retries] usage_limit_repeats` makes PRowlet stop by itself. */
   relimits: number
   /** True once the check at the end of the wait has been answered (or the wait was let go after repeated failed checks): reviews may start. */
   cleared: boolean
@@ -269,7 +264,7 @@ function scopeHours(scope: string): number | null {
  * The pause a limit hit starts. With a reset time in the message the queue waits until the reset plus
  * a random one to three minutes; without one, it backs off. When the same pause is hit again straight
  * after, the longer of the two waits wins, so a wrongly read time cannot make the queue spin. The
- * back-off stops growing at `BACKOFF_MAX_MS`; what ends the waiting for good is `MAX_RELIMITS`.
+ * back-off stops growing at `BACKOFF_MAX_MS`; what ends the waiting for good is `[retries] usage_limit_repeats` (5 unless set), counted by the caller.
  *
  * A stated time is not believed, and the back-off is used instead, when the clock reading went by
  * in the last `STALE_RESET_MS` (the reset is already past, so the "next" one would be a day away)

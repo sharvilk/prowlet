@@ -9,6 +9,8 @@ import type { PanelDeps, PanelRequest } from '../../src/core/panel.js'
 import type { ClearCheck, WorkspacePort } from '../../src/core/runner.js'
 import { DEFAULT_SCHEDULE } from '../../src/core/scheduler.js'
 import type { ScheduleConfig } from '../../src/core/scheduler.js'
+import { DEFAULT_RETRIES, DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
+import type { Retries, Timeouts } from '../../src/core/giveUp.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import { createScheduling } from '../../src/core/scheduling.js'
 import type { Scheduling, SchedulingCondition, SessionDetector } from '../../src/core/scheduling.js'
@@ -70,6 +72,7 @@ const enqueue = (number: number): void => {
 function setup(
   over: Partial<ScheduleConfig> = {},
   detected: () => ReturnType<SessionDetector['detect']> = async () => 'closed',
+  tune: { retries?: Retries; timeouts?: Timeouts } = {},
 ) {
   const conditions: SchedulingCondition[] = []
   const clock = fixedClock(NOON)
@@ -88,6 +91,8 @@ function setup(
     sessions,
     config: { ...DEFAULT_SCHEDULE, timeZone: LA, waitForInteractive: true, ...over },
     limits: NO_LIMITS,
+    timeouts: tune.timeouts ?? DEFAULT_TIMEOUTS,
+    retries: tune.retries ?? DEFAULT_RETRIES,
     rng: { next: () => 0 },
     clearCheck: async () => {
       checks.calls++
@@ -273,6 +278,31 @@ describe('a usage limit', () => {
     scheduling.recordSuccess()
     store.finish(claimed.id, 'done', clock.now())
     assert.equal(store.getState().usageLimit, null)
+  })
+
+  it('pauses PRowlet itself after usage_limit_repeats limits in a row when it is set, and the panel follows [timeouts]', async () => {
+    const tune = {
+      retries: { ...DEFAULT_RETRIES, usageLimitRepeats: 2 },
+      timeouts: { ...DEFAULT_TIMEOUTS, lensMs: 111, crossMs: 222, verifyMs: 333 },
+    }
+    const { scheduling, clock, conditions } = setup({}, async () => 'closed', tune)
+    enqueue(1)
+    enqueue(2)
+    const hit = limitFailure(LIMIT_WITHOUT_TIME)
+    const results: string[] = []
+    for (let n = 1; n <= 3; n++) {
+      clock.set((scheduling.activePause()?.until ?? clock.now()) + 1000)
+      const claimed = store.claimNext(clock.now())
+      assert.ok(claimed)
+      results.push(scheduling.onFailure(claimed.id, scheduling.recordStart(), hit))
+    }
+    assert.deepEqual(results, ['paused', 'paused', 'gave-up'])
+    assert.deepEqual(conditions, [{ kind: 'usage-limit-gave-up', scope: '', relimits: 2 }])
+    const options = scheduling.panelOptions()
+    assert.deepEqual(
+      [options.lensTimeoutMs, options.crossTimeoutMs, options.verifyTimeoutMs],
+      [111, 222, 333],
+    )
   })
 
   it('backs off 15, 30, 60, 120, 180 minutes, and the limit coming back five times in a row (the sixth limit) pauses PRowlet itself, keeping the queue', async () => {
@@ -523,6 +553,8 @@ describe('throttle, administrator switch-off and the clear check', () => {
         sessions: { detect: async () => 'closed' },
         config: { ...DEFAULT_SCHEDULE, timeZone: LA },
         limits: NO_LIMITS,
+        timeouts: DEFAULT_TIMEOUTS,
+        retries: DEFAULT_RETRIES,
         rng: { next: () => draw },
       })
       enqueue(1)
@@ -637,6 +669,8 @@ describe('throttle, administrator switch-off and the clear check', () => {
         sessions: { detect: async () => 'closed' },
         config: { ...DEFAULT_SCHEDULE, timeZone: LA },
         limits: NO_LIMITS,
+        timeouts: DEFAULT_TIMEOUTS,
+        retries: DEFAULT_RETRIES,
         rng: { next: () => 0 },
         clearCheck: () => Promise.reject(new Error('boom')),
       })
@@ -653,6 +687,8 @@ describe('throttle, administrator switch-off and the clear check', () => {
         sessions: { detect: async () => 'closed' },
         config: { ...DEFAULT_SCHEDULE, timeZone: LA },
         limits: NO_LIMITS,
+        timeouts: DEFAULT_TIMEOUTS,
+        retries: DEFAULT_RETRIES,
         rng: { next: () => 0 },
       })
       const action = await status.nextAction()
@@ -689,6 +725,8 @@ describe('stop requests and old throttles', () => {
       sessions: { detect: async () => 'closed' },
       config: { ...DEFAULT_SCHEDULE, timeZone: LA },
       limits: NO_LIMITS,
+      timeouts: DEFAULT_TIMEOUTS,
+      retries: DEFAULT_RETRIES,
       rng: { next: () => 0 },
       stop: stop.signal,
       clearCheck: async (signal) => {

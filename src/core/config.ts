@@ -13,6 +13,7 @@
 //   [notify]     macos (true or false), webhook ("" or an address)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
+//   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:
 // all errors. Nothing here repeats a value in a message. An empty file (or none) gives the defaults:
@@ -20,7 +21,15 @@
 
 import { parseToml } from './toml.js'
 import type { TomlTable, TomlValue } from './toml.js'
-import { resolveLimits, LIMIT_KEYS, readCount } from './limits.js'
+import {
+  RETRY_KEYS,
+  TIMEOUT_KEYS,
+  describeGiveUp,
+  resolveRetries,
+  resolveTimeouts,
+} from './giveUp.js'
+import type { Retries, Timeouts } from './giveUp.js'
+import { LIMIT_KEYS, describeLimits, readCount, resolveLimits } from './limits.js'
 import type { Limits } from './limits.js'
 import { resolveScheduleConfig } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
@@ -37,6 +46,8 @@ export type ProwletConfig = {
   notify: NotifySettings
   clones: CloneSettings
   limits: Limits
+  timeouts: Timeouts
+  retries: Retries
 }
 
 /** PRowlet's own clone store: a new clone is refused once the store is this large; null for no limit. */
@@ -53,7 +64,17 @@ export type ConfigIssue = {
 export type ConfigResult =
   { ok: true; config: ProwletConfig } | { ok: false; issues: ConfigIssue[] }
 
-const TOP_LEVEL = ['watch', 'repos', 'skip', 'schedule', 'notify', 'clones', 'limits']
+const TOP_LEVEL = [
+  'watch',
+  'repos',
+  'skip',
+  'schedule',
+  'notify',
+  'clones',
+  'limits',
+  'timeouts',
+  'retries',
+]
 /** The keys a syntax error may name: text from the file is never put in a message otherwise. */
 const KNOWN_KEYS = new Set([
   ...TOP_LEVEL,
@@ -70,6 +91,8 @@ const KNOWN_KEYS = new Set([
   'notify.webhook',
   'clones.max_gib',
   ...Object.values(LIMIT_KEYS).map((key) => `limits.${key}`),
+  ...Object.values(TIMEOUT_KEYS).map((key) => `timeouts.${key}`),
+  ...Object.values(RETRY_KEYS).map((key) => `retries.${key}`),
 ])
 const NOTIFY_KEYS = ['macos', 'webhook']
 export const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
@@ -179,11 +202,36 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
   if (limitsTable !== undefined && !isTable(limitsTable)) add('limits', "'limits' must be a table")
   else limits = resolveLimits(limitsTable, add)
 
+  let timeouts = resolveTimeouts(undefined, add)
+  const timeoutsTable = root['timeouts']
+  if (timeoutsTable !== undefined && !isTable(timeoutsTable))
+    add('timeouts', "'timeouts' must be a table")
+  else timeouts = resolveTimeouts(timeoutsTable, add)
+
+  let retries = resolveRetries(undefined, add)
+  const retriesTable = root['retries']
+  if (retriesTable !== undefined && !isTable(retriesTable))
+    add('retries', "'retries' must be a table")
+  else retries = resolveRetries(retriesTable, add)
+
   if (issues.length > 0 || schedule === undefined) {
     issues.sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity))
     return { ok: false, issues }
   }
-  return { ok: true, config: { watch, schedule, notify, clones, limits } }
+  return { ok: true, config: { watch, schedule, notify, clones, limits, timeouts, retries } }
+}
+
+/**
+ * The limits, timeouts and tries the owner has set, as `key = value` text (a timeout or a try count
+ * only when it differs from the built-in one). Empty when nothing is set: `status` and `doctor` show it.
+ */
+export function describeSettings(config: ProwletConfig): string[] {
+  const clones = config.clones.maxGib === null ? [] : [`clones.max_gib = ${config.clones.maxGib}`]
+  return [
+    ...clones,
+    ...describeLimits(config.limits),
+    ...describeGiveUp(config.timeouts, config.retries),
+  ]
 }
 
 /** One line per issue, in fixed wording: `line 12: 'notify.macos': must be true or false`. */

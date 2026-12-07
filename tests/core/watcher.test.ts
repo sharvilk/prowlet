@@ -791,6 +791,17 @@ describe('one pull request that GitHub refuses', () => {
 })
 
 describe('one pull request that keeps failing to be read', () => {
+  it('settles a pull request as unreadable after the first failed read when read_attempts is 1', async () => {
+    const e = env()
+    e.deps.retries = { claimAttempts: 3, readAttempts: 1 }
+    e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' })
+    e.gh.on('/repos/acme/api/pulls/1', json(500, { message: 'Server Error' }))
+    const report = await watchOnce(e.deps)
+    assert.equal(report.failure, undefined)
+    assert.equal(store.getCheck('acme/api', 1)?.reason, 'unreadable')
+    assert.equal(store.countPending(), 0)
+  })
+
   it('does not slow the watcher for the rest: others are queued, and it is settled as unreadable after three tries', async () => {
     const e = env()
     e.hits.push({ number: 1, updatedAt: '2026-11-25T08:00:00Z' }, { number: 2 })

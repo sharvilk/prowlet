@@ -86,7 +86,13 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
 
   // What the loop uses this turn; `turn()` replaces it when config.toml changed.
   let state = first
-  let deps: WatchDeps = { http: app.github(), store, clock, config: state.config.watch }
+  let deps: WatchDeps = {
+    http: app.github(),
+    store,
+    clock,
+    config: state.config.watch,
+    retries: state.config.retries,
+  }
   const build = (): Scheduling =>
     createScheduling({
       clock,
@@ -94,6 +100,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       sessions: app.sessions(),
       config: state.config.schedule,
       limits: state.config.limits,
+      timeouts: state.config.timeouts,
+      retries: state.config.retries,
       rng,
       // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, and the review model.
       clearCheck: app.clearCheck(
@@ -132,10 +140,15 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     if (read.kind === 'text') sawFile = true
     if (JSON.stringify(config) === JSON.stringify(state.config)) return
     const scheduleChanged =
-      JSON.stringify([config.schedule, config.limits]) !==
-      JSON.stringify([state.config.schedule, state.config.limits])
+      JSON.stringify([config.schedule, config.limits, config.timeouts, config.retries]) !==
+      JSON.stringify([
+        state.config.schedule,
+        state.config.limits,
+        state.config.timeouts,
+        state.config.retries,
+      ])
     state = { ...state, config }
-    deps = { ...deps, config: config.watch }
+    deps = { ...deps, config: config.watch, retries: config.retries }
     if (scheduleChanged) scheduling = build()
   }
 
