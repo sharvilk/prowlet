@@ -1,0 +1,174 @@
+// Synthetic payloads for the pull request state reader, shaped like what GitHub answered on a
+// protected repository (every name invented: `acme/api`, `acme/web`, made-up commits and checks).
+
+import type { HttpResponse } from '../../src/core/watch-ports.js'
+import { FakeGithub, json } from '../fake-github.js'
+import type { Reply } from '../fake-github.js'
+
+export const REPO = 'acme/api'
+export const NUMBER = 7
+export const HEAD = 'c0ffee'.repeat(6) + 'abcd'
+export const PULL_PATH = `/repos/${REPO}/pulls/${NUMBER}$`
+
+export const REQUIRED = ['build / compile', 'build / unit', 'lint / style', 'security / audit']
+
+/** A pull request answer: the fields the reader uses, plus some it ignores. */
+export const pullBody = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  number: NUMBER,
+  state: 'open',
+  draft: false,
+  mergeable: true,
+  mergeable_state: 'blocked',
+  rebaseable: true,
+  head: { sha: HEAD, ref: 'feature/retry' },
+  base: { ref: 'main', sha: 'a'.repeat(40) },
+  ...over,
+})
+
+export const conflictedPull = pullBody({
+  mergeable: false,
+  mergeable_state: 'dirty',
+  rebaseable: false,
+})
+
+export const run = (name: string, status: string, conclusion: string | null, id: number) => ({
+  id,
+  name,
+  status,
+  conclusion,
+  head_sha: HEAD,
+})
+
+/** Five successful and three skipped runs, none of them one of the required contexts. */
+export const observedRuns = {
+  total_count: 8,
+  check_runs: [
+    ...['docs', 'types', 'bundle', 'e2e', 'coverage'].map((n, i) =>
+      run(`checks / ${n}`, 'completed', 'success', 100 + i),
+    ),
+    ...['deploy', 'notify', 'preview'].map((n, i) =>
+      run(`optional / ${n}`, 'completed', 'skipped', 200 + i),
+    ),
+  ],
+}
+
+export const status = (context: string, state: string, id: number) => ({
+  id,
+  context,
+  state,
+  description: 'x',
+})
+
+/** Twelve statuses, four of them the required contexts. */
+export const observedStatus = {
+  state: 'success',
+  total_count: 12,
+  statuses: [
+    ...REQUIRED.map((c, i) => status(c, 'success', 300 + i)),
+    ...Array.from({ length: 8 }, (_, i) => status(`extra / job-${i}`, 'success', 400 + i)),
+  ],
+}
+
+export const observedRules = [
+  { type: 'deletion', ruleset_source_type: 'Repository', ruleset_id: 1 },
+  { type: 'non_fast_forward', ruleset_source_type: 'Repository', ruleset_id: 1 },
+  {
+    type: 'pull_request',
+    ruleset_source_type: 'Repository',
+    parameters: {
+      dismiss_stale_reviews_on_push: false,
+      require_code_owner_review: true,
+      require_last_push_approval: false,
+      required_approving_review_count: 1,
+    },
+  },
+  {
+    type: 'required_status_checks',
+    ruleset_source_type: 'Repository',
+    parameters: {
+      required_status_checks: REQUIRED.map((context) => ({ context })),
+      strict_required_status_checks_policy: false,
+    },
+  },
+]
+
+export const rulesWith = (
+  pullRequest: Record<string, unknown> | null,
+  checks: { contexts: string[]; strict?: boolean } | null,
+): unknown[] => [
+  ...(pullRequest === null ? [] : [{ type: 'pull_request', parameters: pullRequest }]),
+  ...(checks === null
+    ? []
+    : [
+        {
+          type: 'required_status_checks',
+          parameters: {
+            required_status_checks: checks.contexts.map((context) => ({ context })),
+            strict_required_status_checks_policy: checks.strict ?? false,
+          },
+        },
+      ]),
+]
+
+export const copilotOnlyRules = [{ type: 'copilot_code_review' }]
+
+export const notProtected = json(404, { message: 'Branch not protected' })
+export const notAdmin = json(404, { message: 'Not Found' })
+
+export const classicBody = (
+  over: {
+    dismiss?: boolean
+    lastPush?: boolean
+    contexts?: string[]
+    strict?: boolean
+    reviews?: boolean
+  } = {},
+): unknown => ({
+  ...(over.contexts === undefined
+    ? {}
+    : { required_status_checks: { strict: over.strict ?? false, contexts: over.contexts } }),
+  ...(over.reviews === false
+    ? {}
+    : {
+        required_pull_request_reviews: {
+          dismiss_stale_reviews: over.dismiss ?? false,
+          require_last_push_approval: over.lastPush ?? false,
+        },
+      }),
+})
+
+export const reviewersWithTeam = {
+  users: [],
+  teams: [{ slug: 'platform-reviewers', name: 'Platform reviewers' }],
+}
+
+export type Scenario = {
+  pull?: Reply
+  rules?: Reply
+  classic?: Reply
+  runs?: Reply
+  status?: Reply
+  reviewers?: Reply
+  repo?: string
+}
+
+const ok = (body: unknown, headers: Record<string, string> = {}): HttpResponse =>
+  json(200, body, headers)
+
+/** A scripted GitHub for one pull request; the defaults are the observed protected repository. */
+export function scenario(s: Scenario = {}): FakeGithub {
+  const repo = s.repo ?? REPO
+  const gh = new FakeGithub()
+  gh.on(`/repos/${repo}/pulls/${NUMBER}$`, s.pull ?? ok(pullBody()))
+  gh.on(`/repos/${repo}/rules/branches/main`, s.rules ?? ok(observedRules))
+  gh.on(`/repos/${repo}/branches/main/protection`, s.classic ?? notAdmin)
+  gh.on(`/repos/${repo}/commits/${HEAD}/check-runs`, s.runs ?? ok(observedRuns))
+  gh.on(`/repos/${repo}/commits/${HEAD}/status`, s.status ?? ok(observedStatus))
+  gh.on(
+    `/repos/${repo}/pulls/${NUMBER}/requested_reviewers`,
+    s.reviewers ?? ok({ users: [], teams: [] }),
+  )
+  return gh
+}
+
+export { ok }

@@ -34,7 +34,7 @@ const TEAM_MAX_PAGES = 5
 
 const DEFAULT_SECONDARY_WAIT_MS = 60_000
 
-function messageOf(body: unknown): string {
+export function messageOf(body: unknown): string {
   if (typeof body === 'object' && body !== null && !Array.isArray(body)) {
     const m = (body as Record<string, unknown>)['message']
     if (typeof m === 'string') return cleanText(m, 200)
@@ -58,7 +58,7 @@ export function rateLimitWait(res: HttpResponse): number | null {
 }
 
 /** Sends a read and turns every refusal into a `GithubError`. `allow` lists statuses the caller handles itself. */
-async function read(
+export async function read(
   http: GithubHttp,
   path: string,
   options: GetOptions = {},

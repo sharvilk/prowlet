@@ -9,6 +9,8 @@ purpose, as real ones do, to show the parsers ignore what they do not need.
 `../fake-github.ts` is a scripted GitHub that answers by path prefix, records every request and fails the test on one
 the test did not expect. It implements the same read-only port as the real one, which has only `get`.
 
+`prState.ts` holds the payloads for the pull request state reader (a conflicted pull, a conflict-free pull blocked only by a missing review, check runs, a combined status, effective rules, classic protection answers, requested reviewers) and `scenario()`, a scripted GitHub for one pull request. Every name in it is made up (`acme/api`, `build / compile`, a repeated-pattern commit id).
+
 ## stream/: synthetic `claude` streams
 
 `stream/*.ndjson` are what `claude -p --output-format stream-json --verbose` prints, one JSON object per line: an `init`

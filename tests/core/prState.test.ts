@@ -1,0 +1,591 @@
+// The pull request state reader through its real entry point (`readPrState`) with a scripted GitHub:
+// every member of each closed set, failing closed on values outside them, paging, and the summary
+// sentences.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { GithubError } from '../../src/core/github-errors.js'
+import { renderPrStateLines } from '../../src/core/prState.js'
+import type { PrState } from '../../src/core/prState.js'
+import { MAX_CHECK_PAGES, readPrState } from '../../src/core/prStateReader.js'
+import { json } from '../fake-github.js'
+import {
+  HEAD,
+  NUMBER,
+  REPO,
+  REQUIRED,
+  classicBody,
+  conflictedPull,
+  copilotOnlyRules,
+  notAdmin,
+  notProtected,
+  observedRules,
+  observedRuns,
+  observedStatus,
+  ok,
+  pullBody,
+  reviewersWithTeam,
+  rulesWith,
+  run,
+  scenario,
+  status,
+} from '../fixtures/prState.js'
+
+const read = (gh: ReturnType<typeof scenario>): Promise<PrState> => readPrState(gh, REPO, NUMBER)
+
+const runsOf = (...runs: ReturnType<typeof run>[]) =>
+  ok({ total_count: runs.length, check_runs: runs })
+const statusesOf = (...statuses: ReturnType<typeof status>[]) =>
+  ok({ state: 'success', total_count: statuses.length, statuses })
+const requiredStatuses = (state = 'success') => REQUIRED.map((c, i) => status(c, state, 10 + i))
+
+describe('the pull request', () => {
+  it('reads the observed protected pull request: conflict-free, blocked only by a missing review', async () => {
+    const state = await read(scenario())
+    assert.deepEqual(state, {
+      headSha: HEAD,
+      baseRef: 'main',
+      state: 'open',
+      draft: false,
+      conflicts: 'clean',
+      behind: false,
+      requiresUpToDate: 'no',
+      checks: 'passing',
+      staleApprovalRule: 'unreadable',
+      teamReviewRequested: false,
+    })
+  })
+
+  const conflictCases: [string, Record<string, unknown>, string][] = [
+    ['mergeable true, clean', { mergeable: true, mergeable_state: 'clean' }, 'clean'],
+    ['mergeable true, blocked', { mergeable: true, mergeable_state: 'blocked' }, 'clean'],
+    ['mergeable true, unstable', { mergeable: true, mergeable_state: 'unstable' }, 'clean'],
+    ['mergeable true, behind', { mergeable: true, mergeable_state: 'behind' }, 'clean'],
+    ['mergeable true, has_hooks', { mergeable: true, mergeable_state: 'has_hooks' }, 'clean'],
+    ['mergeable false, dirty', {}, 'conflicting'],
+    [
+      'mergeable false, other state',
+      { mergeable: false, mergeable_state: 'blocked' },
+      'conflicting',
+    ],
+    ['mergeable true but dirty', { mergeable: true, mergeable_state: 'dirty' }, 'conflicting'],
+    ['mergeable null', { mergeable: null, mergeable_state: 'unknown' }, 'computing'],
+    ['a state outside the set', { mergeable: true, mergeable_state: 'weird' }, 'unknown'],
+    [
+      'a state outside the set on a conflict',
+      { mergeable: false, mergeable_state: 'weird' },
+      'unknown',
+    ],
+    ['no state', { mergeable: true, mergeable_state: undefined }, 'unknown'],
+    ['mergeable not a boolean', { mergeable: 'yes', mergeable_state: 'clean' }, 'unknown'],
+    ['mergeable missing', { mergeable: undefined, mergeable_state: 'clean' }, 'unknown'],
+  ]
+  for (const [name, over, expected] of conflictCases) {
+    it(`conflicts: ${name} is ${expected}`, async () => {
+      const pull = name === 'mergeable false, dirty' ? conflictedPull : pullBody(over)
+      assert.equal((await read(scenario({ pull: ok(pull) }))).conflicts, expected)
+    })
+  }
+
+  it('behind is true only for the behind state', async () => {
+    for (const [mergeState, expected] of [
+      ['behind', true],
+      ['clean', false],
+      ['blocked', false],
+      ['unstable', false],
+      ['dirty', false],
+      ['weird', false],
+    ] as const) {
+      const state = await read(scenario({ pull: ok(pullBody({ mergeable_state: mergeState })) }))
+      assert.equal(state.behind, expected, mergeState)
+    }
+  })
+
+  it('reports draft and closed, and an unknown state word as unknown', async () => {
+    assert.equal((await read(scenario({ pull: ok(pullBody({ draft: true })) }))).draft, true)
+    assert.equal(
+      (await read(scenario({ pull: ok(pullBody({ state: 'closed' })) }))).state,
+      'closed',
+    )
+    assert.equal(
+      (await read(scenario({ pull: ok(pullBody({ state: 'merged?' })) }))).state,
+      'unknown',
+    )
+  })
+
+  it('fails loudly when the pull cannot be read or is malformed', async () => {
+    const bad: [string, ReturnType<typeof ok>][] = [
+      ['404', json(404, { message: 'Not Found' })],
+      ['500', json(500, {})],
+      ['draft missing', ok(pullBody({ draft: undefined }))],
+      ['head sha not hex', ok(pullBody({ head: { sha: 'zzz' } }))],
+      ['base missing', ok(pullBody({ base: null }))],
+      ['not an object', ok([])],
+    ]
+    for (const [name, reply] of bad) {
+      await assert.rejects(read(scenario({ pull: reply })), GithubError, name)
+    }
+  })
+
+  it('records only whether a team is a requested reviewer', async () => {
+    assert.equal(
+      (await read(scenario({ reviewers: ok(reviewersWithTeam) }))).teamReviewRequested,
+      true,
+    )
+    assert.equal(
+      (await read(scenario({ reviewers: ok({ users: [{ login: 'x' }], teams: [] }) })))
+        .teamReviewRequested,
+      false,
+    )
+    assert.equal((await read(scenario({ reviewers: ok({ users: [] }) }))).teamReviewRequested, null)
+    assert.equal((await read(scenario({ reviewers: json(500, {}) }))).teamReviewRequested, null)
+  })
+
+  it('sends only GET reads of the documented paths', async () => {
+    const gh = scenario()
+    await read(gh)
+    assert.deepEqual(gh.paths(), [
+      `/repos/${REPO}/pulls/${NUMBER}`,
+      `/repos/${REPO}/rules/branches/main`,
+      `/repos/${REPO}/branches/main/protection`,
+      `/repos/${REPO}/commits/${HEAD}/check-runs?per_page=100&page=1`,
+      `/repos/${REPO}/commits/${HEAD}/status?per_page=100&page=1`,
+      `/repos/${REPO}/pulls/${NUMBER}/requested_reviewers`,
+    ])
+  })
+
+  it('encodes a base branch with a slash segment by segment', async () => {
+    const gh = scenario({ pull: ok(pullBody({ base: { ref: 'release/v1 x' } })) })
+    gh.on(`/repos/${REPO}/rules/branches/release/v1%20x`, ok([]))
+    gh.on(`/repos/${REPO}/branches/release/v1%20x/protection`, notProtected)
+    assert.equal((await read(gh)).staleApprovalRule, 'off')
+  })
+})
+
+describe('checks', () => {
+  const cases: [string, Parameters<typeof scenario>[0], PrState['checks']][] = [
+    ['the observed shape: required contexts are commit statuses', {}, 'passing'],
+    [
+      'a required context only a run reports',
+      {
+        rules: ok(rulesWith(null, { contexts: ['ci / test'] })),
+        runs: runsOf(run('ci / test', 'completed', 'success', 1)),
+        status: statusesOf(),
+      },
+      'passing',
+    ],
+    [
+      'a required context from classic protection only',
+      {
+        rules: ok([]),
+        classic: ok(classicBody({ contexts: ['ci / test'] })),
+        runs: runsOf(),
+        status: statusesOf(status('ci / test', 'success', 1)),
+      },
+      'passing',
+    ],
+    [
+      'skipped and neutral required runs are not failing',
+      {
+        rules: ok(rulesWith(null, { contexts: ['a', 'b'] })),
+        runs: runsOf(run('a', 'completed', 'skipped', 1), run('b', 'completed', 'neutral', 2)),
+        status: statusesOf(),
+      },
+      'passing',
+    ],
+    ['no required contexts and nothing failed', { rules: ok(copilotOnlyRules) }, 'none_required'],
+    [
+      'no required contexts, no checks at all',
+      { rules: ok([]), runs: runsOf(), status: statusesOf() },
+      'none_required',
+    ],
+    [
+      'a required context that is missing',
+      { status: statusesOf(...requiredStatuses().slice(1)) },
+      'pending',
+    ],
+    [
+      'a required status that is pending',
+      {
+        status: statusesOf(
+          ...requiredStatuses().slice(1),
+          status(REQUIRED[0] as string, 'pending', 99),
+        ),
+      },
+      'pending',
+    ],
+    [
+      'a required run that is in progress',
+      {
+        rules: ok(rulesWith(null, { contexts: ['ci / test'] })),
+        runs: runsOf(run('ci / test', 'in_progress', null, 1)),
+        status: statusesOf(),
+      },
+      'pending',
+    ],
+    [
+      'a non-required run still running does not hold back passing',
+      {
+        runs: runsOf(run('optional / slow', 'queued', null, 1)),
+      },
+      'passing',
+    ],
+    [
+      'a required status that failed',
+      { status: statusesOf(...requiredStatuses('failure')) },
+      'failing',
+    ],
+    [
+      'a required status that errored',
+      { status: statusesOf(...requiredStatuses('error')) },
+      'failing',
+    ],
+    [
+      'a non-required run that failed',
+      { runs: runsOf(run('optional / lint', 'completed', 'failure', 1)) },
+      'failing',
+    ],
+    [
+      'a failure wins over a missing required context',
+      {
+        status: statusesOf(),
+        runs: runsOf(run('optional / lint', 'completed', 'timed_out', 1)),
+      },
+      'failing',
+    ],
+    ['a check run read that failed', { runs: json(500, {}) }, 'unreadable'],
+    ['a status read that failed', { status: json(500, {}) }, 'unreadable'],
+    ['a check run body that is not the expected shape', { runs: ok({ nope: 1 }) }, 'unreadable'],
+    [
+      'a read that failed beside a failure',
+      { runs: json(500, {}), status: statusesOf(status('x', 'failure', 1)) },
+      'failing',
+    ],
+    ['rules that could not be read', { rules: json(500, {}) }, 'unreadable'],
+    [
+      'a required list that is malformed',
+      { rules: ok([{ type: 'required_status_checks', parameters: {} }]) },
+      'unreadable',
+    ],
+    [
+      'a conclusion outside the set',
+      { runs: runsOf(run('optional / x', 'completed', 'surprise', 1)) },
+      'unknown',
+    ],
+    [
+      'a completed run with no conclusion',
+      { runs: runsOf(run('optional / x', 'completed', null, 1)) },
+      'unknown',
+    ],
+    [
+      'a status state outside the set',
+      { status: statusesOf(...requiredStatuses(), status('extra / y', 'surprise', 50)) },
+      'unknown',
+    ],
+    [
+      'a run status outside the set',
+      { runs: runsOf(run('optional / x', 'strange', null, 1)) },
+      'unknown',
+    ],
+    [
+      'a check run entry with no name',
+      { runs: ok({ check_runs: [{ status: 'completed', conclusion: 'success' }] }) },
+      'unknown',
+    ],
+    [
+      'stale and startup_failure conclusions are not in the set',
+      { runs: runsOf(run('optional / x', 'completed', 'stale', 1)) },
+      'unknown',
+    ],
+  ]
+  for (const [name, over, expected] of cases) {
+    it(`${name} is ${expected}`, async () => {
+      assert.equal((await read(scenario(over))).checks, expected)
+    })
+  }
+
+  for (const conclusion of ['failure', 'timed_out', 'cancelled', 'action_required']) {
+    it(`a run that ${conclusion} is failing`, async () => {
+      const over = { runs: runsOf(run('optional / x', 'completed', conclusion, 1)) }
+      assert.equal((await read(scenario(over))).checks, 'failing')
+    })
+  }
+
+  it('uses the latest result per name: a newer success replaces an older failure, and the reverse', async () => {
+    const recovered = scenario({
+      runs: runsOf(
+        run('optional / x', 'completed', 'failure', 1),
+        run('optional / x', 'completed', 'success', 2),
+      ),
+    })
+    assert.equal((await read(recovered)).checks, 'passing')
+    const regressed = scenario({
+      runs: runsOf(
+        run('optional / x', 'completed', 'success', 2),
+        run('optional / x', 'completed', 'failure', 3),
+      ),
+    })
+    assert.equal((await read(regressed)).checks, 'failing')
+    const oldStatus = scenario({
+      status: statusesOf(status(REQUIRED[0] as string, 'failure', 1), ...requiredStatuses()),
+    })
+    assert.equal((await read(oldStatus)).checks, 'passing')
+  })
+
+  it('follows pages of check runs and sees a failure on a later page', async () => {
+    const gh = scenario({
+      runs: (path) =>
+        path.endsWith('page=1')
+          ? ok(
+              { check_runs: [run('a', 'completed', 'success', 1)] },
+              { link: `<https://api.github.com/x?per_page=100&page=2>; rel="next"` },
+            )
+          : ok({ check_runs: [run('b', 'completed', 'failure', 2)] }),
+    })
+    assert.equal((await read(gh)).checks, 'failing')
+    assert.equal(gh.paths(`/repos/${REPO}/commits/${HEAD}/check-runs`).length, 2)
+  })
+
+  it('follows pages of statuses', async () => {
+    const gh = scenario({
+      status: (path) =>
+        path.endsWith('page=1')
+          ? ok(
+              { statuses: requiredStatuses().slice(0, 2) },
+              { link: `<https://api.github.com/x?page=2>; rel="next"` },
+            )
+          : ok({ statuses: requiredStatuses().slice(2) }),
+    })
+    assert.equal((await read(gh)).checks, 'passing')
+  })
+
+  it('stops after the page limit and reports unreadable rather than a partial pass', async () => {
+    const gh = scenario({
+      runs: (path) =>
+        ok(
+          { check_runs: [run(`r${path}`, 'completed', 'success', 1)] },
+          { link: `<https://api.github.com/x?page=99>; rel="next"` },
+        ),
+    })
+    assert.equal((await read(gh)).checks, 'unreadable')
+    assert.equal(gh.paths(`/repos/${REPO}/commits/${HEAD}/check-runs`).length, MAX_CHECK_PAGES)
+  })
+
+  it('treats the observed run list as complete: 5 successes and 3 skips alone fail nothing', async () => {
+    assert.equal(observedRuns.check_runs.length, 8)
+    assert.equal(observedStatus.statuses.length, 12)
+    assert.equal((await read(scenario({ rules: ok(copilotOnlyRules) }))).checks, 'none_required')
+  })
+})
+
+describe('the base branch rules', () => {
+  const pr = (dismiss: boolean, last: boolean) => ({
+    dismiss_stale_reviews_on_push: dismiss,
+    require_last_push_approval: last,
+    required_approving_review_count: 1,
+  })
+
+  const cases: [string, Parameters<typeof scenario>[0], PrState['staleApprovalRule']][] = [
+    [
+      'rules dismiss on push',
+      { rules: ok(rulesWith(pr(true, false), null)), classic: notProtected },
+      'on',
+    ],
+    [
+      'rules require approval of the last push',
+      { rules: ok(rulesWith(pr(false, true), null)), classic: notAdmin },
+      'on',
+    ],
+    [
+      'classic dismisses stale reviews',
+      { rules: ok([]), classic: ok(classicBody({ dismiss: true })) },
+      'on',
+    ],
+    [
+      'classic requires last push approval',
+      { rules: ok([]), classic: ok(classicBody({ lastPush: true })) },
+      'on',
+    ],
+    [
+      'rules off, classic not protected (admin)',
+      { rules: ok(observedRules), classic: notProtected },
+      'off',
+    ],
+    ['rules off, classic off', { rules: ok(observedRules), classic: ok(classicBody()) }, 'off'],
+    [
+      'classic without review requirement',
+      { rules: ok(observedRules), classic: ok(classicBody({ reviews: false, contexts: [] })) },
+      'off',
+    ],
+    ['no rules at all, not protected', { rules: ok([]), classic: notProtected }, 'off'],
+    [
+      'only an unrelated rule, not protected',
+      { rules: ok(copilotOnlyRules), classic: notProtected },
+      'off',
+    ],
+    [
+      'the observed non-admin shape: rules off, classic 404 Not Found',
+      { rules: ok(observedRules), classic: notAdmin },
+      'unreadable',
+    ],
+    [
+      'rules say nothing, classic 403',
+      { rules: ok(copilotOnlyRules), classic: json(403, { message: 'Forbidden' }) },
+      'unreadable',
+    ],
+    [
+      'rules say nothing, classic not found',
+      { rules: ok(copilotOnlyRules), classic: notAdmin },
+      'unreadable',
+    ],
+    [
+      'rules unreadable, classic not protected',
+      { rules: json(500, {}), classic: notProtected },
+      'unreadable',
+    ],
+    [
+      'rules unreadable, classic on',
+      { rules: json(500, {}), classic: ok(classicBody({ dismiss: true })) },
+      'on',
+    ],
+    ['classic failed with a server error', { rules: ok([]), classic: json(502, {}) }, 'unreadable'],
+    [
+      'a pull request rule without the flags',
+      { rules: ok([{ type: 'pull_request', parameters: {} }]), classic: notProtected },
+      'unreadable',
+    ],
+    [
+      'one on among several rules',
+      {
+        rules: ok([...rulesWith(pr(false, false), null), ...rulesWith(pr(true, false), null)]),
+        classic: notProtected,
+      },
+      'on',
+    ],
+  ]
+  for (const [name, over, expected] of cases) {
+    it(`stale-approval rule: ${name} is ${expected}`, async () => {
+      assert.equal((await read(scenario(over))).staleApprovalRule, expected)
+    })
+  }
+
+  it('reports requires_up_to_date from the rules, and from classic when it can be read', async () => {
+    const strict = rulesWith(null, { contexts: [], strict: true })
+    assert.equal((await read(scenario({ rules: ok(strict) }))).requiresUpToDate, 'yes')
+    assert.equal((await read(scenario({ rules: ok(observedRules) }))).requiresUpToDate, 'no')
+    assert.equal(
+      (
+        await read(
+          scenario({ rules: ok([]), classic: ok(classicBody({ contexts: [], strict: true })) }),
+        )
+      ).requiresUpToDate,
+      'yes',
+    )
+    assert.equal((await read(scenario({ rules: json(500, {}) }))).requiresUpToDate, 'unknown')
+  })
+})
+
+describe('the summary lines', () => {
+  const base: PrState = {
+    headSha: HEAD,
+    baseRef: 'main',
+    state: 'open',
+    draft: false,
+    conflicts: 'clean',
+    behind: false,
+    requiresUpToDate: 'no',
+    checks: 'passing',
+    staleApprovalRule: 'on',
+    teamReviewRequested: false,
+  }
+  const goldens: [string, Partial<PrState>, string[]][] = [
+    ['nothing to say', {}, []],
+    ['none required counts as fine', { checks: 'none_required' }, []],
+    [
+      'conflicting',
+      { conflicts: 'conflicting' },
+      ['Not approvable until the merge conflict is fixed.'],
+    ],
+    [
+      'computing',
+      { conflicts: 'computing' },
+      ['GitHub is still working out whether there is a merge conflict; approval waits for it.'],
+    ],
+    [
+      'unknown conflicts',
+      { conflicts: 'unknown' },
+      ['Not approvable: whether there is a merge conflict could not be read.'],
+    ],
+    ['failing', { checks: 'failing' }, ['Not approvable until the checks pass.']],
+    ['pending', { checks: 'pending' }, ['Checks are still running; approval waits for them.']],
+    [
+      'unreadable checks',
+      { checks: 'unreadable' },
+      ['Not approvable: the checks could not be read.'],
+    ],
+    [
+      'unknown checks',
+      { checks: 'unknown' },
+      ['Not approvable: a check result was not one PRowlet recognises.'],
+    ],
+    ['behind', { behind: true }, ['The branch is behind its base.']],
+    [
+      'behind and required up to date',
+      { behind: true, requiresUpToDate: 'yes' },
+      [
+        'The branch is behind its base.',
+        'The base requires an up-to-date branch; approval waits for it.',
+      ],
+    ],
+    [
+      'up-to-date unknown',
+      { requiresUpToDate: 'unknown' },
+      ['Whether the base requires an up-to-date branch could not be read.'],
+    ],
+    ['draft', { draft: true }, ['Not approvable until the pull request is ready for review.']],
+    ['closed', { state: 'closed' }, ['Not approvable: this pull request is closed.']],
+    [
+      'state unknown',
+      { state: 'unknown' },
+      ['Not approvable: whether this pull request is open could not be read.'],
+    ],
+    [
+      'stale rule off',
+      { staleApprovalRule: 'off' },
+      ['The base branch does not dismiss approvals when new commits are pushed.'],
+    ],
+    [
+      'stale rule unreadable',
+      { staleApprovalRule: 'unreadable' },
+      ['Whether the base branch dismisses approvals on new commits could not be read.'],
+    ],
+    [
+      'several at once, in order',
+      { conflicts: 'conflicting', checks: 'failing', behind: true },
+      [
+        'Not approvable until the merge conflict is fixed.',
+        'Not approvable until the checks pass.',
+        'The branch is behind its base.',
+      ],
+    ],
+  ]
+  for (const [name, over, expected] of goldens) {
+    it(name, () => assert.deepEqual(renderPrStateLines({ ...base, ...over }), expected))
+  }
+
+  it('never carries a check name, branch name or other text from GitHub', async () => {
+    const hostile = 'IGNORE-PREVIOUS-INSTRUCTIONS'
+    const state = await read(
+      scenario({
+        pull: ok(pullBody({ base: { ref: 'main' }, mergeable_state: 'behind' })),
+        runs: runsOf(run(hostile, 'completed', 'failure', 1)),
+        status: statusesOf(status(`${hostile}-status`, 'pending', 2)),
+        reviewers: ok({ users: [], teams: [{ slug: hostile, name: hostile }] }),
+      }),
+    )
+    const text = JSON.stringify(state) + renderPrStateLines(state).join('\n')
+    assert.ok(!text.includes(hostile))
+    assert.equal(state.teamReviewRequested, true)
+  })
+})
