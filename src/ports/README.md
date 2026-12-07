@@ -576,7 +576,10 @@ GitHub and `rng` is the shuffle that hides which lens found what (`systemRng` un
                                                                  characters the pre-trust scan reads ─► failure `too-big`, no retry,
                                                                  before any pass (a cut scan is a hit that can never be posted)
     ─► git diff --name-only -z <base>...<head>                   the changed files as git lists them (new path of a rename);
-                                                                 a failure ─► `checkout-failed`, "git could not list the changed files"
+                                                                 a list cut at the output cap ─► `too-big` before any pass, "the pull
+                                                                 request changes more files than PRowlet can list for one review;
+                                                                 review it yourself"; any other failure ─► `checkout-failed`, "git
+                                                                 could not list the changed files"
     ─► capPullText: description `prompt_body_chars`, each commit message `prompt_commit_chars`, all messages `prompt_commits_total_chars`, only when set (cut lines, never inside a character;
                     the intent prompt's labels say when a cut was made)
     ─► runPanel(deps + rng, { repoDir, commit, title, body, commitMessages, diff, changedFiles }, panelOptions, signal)

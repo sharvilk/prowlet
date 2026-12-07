@@ -4,7 +4,7 @@
 //
 // Every key here is off until the owner sets it. What is not a setting: a limit GitHub or the
 // operating system forces (the review body size, the page size), the pre-trust scan's fixed sizes
-// and a review that asks for a prompt file, which each end a pull request as needs-you.
+// and a prompt `claude` had to save to a file (`prompt_as_file`), which each end a pull request as needs-you.
 // A key says what it holds back:
 //
 //   max_diff_chars               a diff longer than this is not reviewed: it ends as "too big" and asks the owner
