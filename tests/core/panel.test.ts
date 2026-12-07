@@ -2646,6 +2646,56 @@ describe('runPanel: the top-up pass', () => {
       assert.equal(panel.passRecords.at(-1)?.forbiddenRefused, 1)
     })
 
+    describe('a forbidden call the sandbox did not refuse, in a top-up that then fails another way', () => {
+      const bash = (ok: boolean) => ({ tool: 'Bash', input: { command: 'echo hi' }, ok })
+      /** The stream with the answer to its second call (the Bash call) cut out. */
+      const withoutBashResult = (text: string): string =>
+        text
+          .split('\n')
+          .filter((line) => !line.includes('"tool_use_id":"t1"'))
+          .join('\n')
+      const cases: [string, string, Record<string, unknown>][] = [
+        [
+          'the call worked and the run timed out',
+          streamOf([readOf(`${ROOT}/src/b.ts`), bash(true)]),
+          { timedOut: true },
+        ],
+        [
+          'the call has no result and the output was cut',
+          withoutBashResult(streamOf([readOf(`${ROOT}/src/b.ts`), bash(true)])),
+          { truncated: true },
+        ],
+      ]
+      for (const [name, stdout, over] of cases) {
+        it(`ends the review as forbidden-tool when ${name}`, async () => {
+          const { deps, calls } = setup([...lensesWithNit(), { stdout, over }])
+          const result = await runPanel(deps, request)
+          assert.ok(!result.ok)
+          if (result.ok) return
+          assert.equal(result.stage, 'top-up')
+          assert.equal(result.failure.kind, 'forbidden-tool')
+          assert.equal(calls.length, 3)
+        })
+      }
+
+      it('ends the review as forbidden-tool when a lens breaches and then times out', async () => {
+        const stdout = streamOf([bash(true)])
+        const { deps } = setup([{ stdout, over: { timedOut: true } }])
+        const result = await runPanel(deps, request)
+        assert.ok(!result.ok)
+        if (result.ok) return
+        assert.equal(result.failure.kind, 'forbidden-tool')
+      })
+
+      it('leaves a cancelled top-up as aborted', async () => {
+        const stdout = streamOf([readOf(`${ROOT}/src/b.ts`), bash(true)])
+        const { deps } = setup([...lensesWithNit(), { stdout, over: { aborted: true } }])
+        const result = await runPanel(deps, request)
+        assert.ok(!result.ok)
+        if (!result.ok) assert.equal(result.failure.kind, 'aborted')
+      })
+    })
+
     it('ends the review when the top-up made a forbidden call the sandbox did not refuse', async () => {
       const control = setup([fixture('forbidden-tool')])
       const inLens = await runPanel(control.deps, request)

@@ -2160,11 +2160,15 @@ a webhook that is not `https://`, has a login, or is a GitHub address, a `[clone
   list, which means "open it once"; every other file lists its uncovered hunks, opened or not.
 - A failed top-up costs coverage, not the review: the gate then stops on `coverage_gap` with the lenses' findings, as a
   review with no top-up would. The job is not retried, so the lenses are not paid for twice. The failed pass is still
-  charged (its reported cost, else its whole share), recorded as a pass, and a forbidden call it made and was refused
+  charged (the cost its failed run reported when that was above 0, else, when a budget is set, its whole share; with no
+  budget it is charged nothing), recorded as a pass, and a forbidden call it made and was refused
   still counts toward `forbidden_tool_attempt`.
-- These still end the review, as for any pass, and the attempt is tried again later: the outside-read tripwire, an abort
-  or cancel, `forbidden-tool` (a call outside the sandbox's tools that was not refused), `prompt-too-large` (the pull
-  request really is too big) and the limits that pause the service (`usage-limit`, `throttle`, `admin-pause`).
+- These still end the review, as for any pass, and what happens to the job differs by kind:
+  - an abort or cancel, and the limits that pause the service (`usage-limit`, `throttle`, `admin-pause`), put the job
+    back in the queue;
+  - `forbidden-tool` (a call outside the sandbox's tools that was not refused, also when the pass then failed another
+    way: a time-out, a cut stream, a kill) counts an attempt and goes to the circuit breaker, so it is retried;
+  - the outside-read tripwire and `prompt-too-large` end the job and notify the owner: they are never retried.
 - Its budget is its weight's share of what the lenses left; it is not reserved ahead of them.
 
 ## The review panel files

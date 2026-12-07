@@ -77,8 +77,9 @@ unopened, the cross-examination and the verifier). The correctness and intent le
 and the scrutiny lens its risky ones; if some files or changed lines are still unopened after the lenses, one extra
 short top-up pass opens just those (never more than one per review). A review whose files are still unopened after the
 top-up, or whose top-up failed in an ordinary way (a time-out, an unusable answer), goes to you as needs-you; a top-up
-that hit a hard failure (a stop you asked for, a read outside the checkout, a tool the sandbox does not allow, a pull
-request too big, or a limit that pauses the service) fails the attempt, which is tried again later. A pull request that gets new commits can be
+that hit a hard failure fails the attempt. A stop you asked for and the limits that pause the service put the job back
+in the queue, and a tool the sandbox does not allow is retried through the circuit breaker; a read outside the
+checkout and a prompt too large for the model end the job and tell you, and are not retried. A pull request that gets new commits can be
 reviewed again, so a busy repository costs more. There is no spending cap by default. In `config.toml`, under
 `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and `max_reviews_per_day` caps the
 reviews in a day. `prowlet pause` stops starting reviews at any time.

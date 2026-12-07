@@ -13,7 +13,7 @@
 //        │   any finding above a nit?  no ─► skip 4 and 5
 //        ▼
 //   4 cross-examination: one call over all findings, anonymous ─► agree / dispute, own severity
-//   5 verifier: one call over the findings above a nit (at most 20 of them), shown the lens's
+//   5 verifier: one call over the findings above a nit (all of them, unless `max_verified_findings` is set), shown the lens's
 //     severity, never the examiner's ─► confirmed / refuted / unsure
 //        ▼
 //   code: group findings of different lenses on overlapping lines (display only), coverage of every
@@ -63,6 +63,7 @@ import type { ReviewDeps } from './runner.js'
 import { DEFAULT_TIMEOUTS } from './giveUp.js'
 import { foldName } from './sanitize.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from './tripwire.js'
+import { FORBIDDEN_UNREFUSED_DETAIL } from './streamRun.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
 import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
@@ -499,6 +500,16 @@ async function runPasses(
         const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)
         if (charged > 0) tripped.failure.spentUsd = charged
         return { ...tripped, ...extra }
+      }
+      // A call outside the sandbox's tools that was not refused (or whose result never arrived) is a breach whatever
+      // else went wrong with the pass: the stream is only judged for it when it parses whole.
+      if (
+        failure.kind !== 'aborted' &&
+        (toolCalls ?? []).some((call) => call.forbidden === true && call.ok !== false)
+      ) {
+        const breached = fail('forbidden-tool', FORBIDDEN_UNREFUSED_DETAIL)
+        if (charged > 0) breached.failure.spentUsd = charged
+        return { ...breached, ...extra }
       }
       return {
         ok: false,
