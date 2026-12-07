@@ -6,200 +6,26 @@ import { describe, it } from 'node:test'
 
 import { changedFilesOf } from '../../src/core/changedFiles.js'
 import { NO_SIGNALS } from '../../src/core/findings.js'
-import type { Finding } from '../../src/core/findings.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { MAX_COMMIT_MESSAGES } from '../../src/core/publishFacts.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
-import { publishStep } from '../../src/core/publishStep.js'
-import type { PublishStepInput, PublishStepResult } from '../../src/core/publishStep.js'
 import type { CommentWriter, WriteFailureKind } from '../../src/core/review-writer-types.js'
-import type { PrState } from '../../src/core/prState.js'
-import type { PublishMode } from '../../src/core/watch-scope.js'
-import type { ReviewJob } from '../../src/core/watch-types.js'
-import { FakeGithub, json } from '../fake-github.js'
+import { json } from '../fake-github.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
-import { fakeWriter } from '../fakeWriter.js'
-import { panelRun } from '../panelFixtures.js'
-import type { PanelRun, PanelRunSpec } from '../panelFixtures.js'
+import {
+  DELETION_DIFF,
+  HEAD,
+  PULL,
+  WORKFLOW_DIFF,
+  blocker,
+  build,
+  major,
+  nit,
+  outcomeOf,
+  reasonOf,
+} from '../publishStepRig.js'
+import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE, pullJson, sha } from '../fixtures/github.js'
-import type { PullOptions } from '../fixtures/github.js'
-
-const HEAD = sha(0xa1)
-const NOW = 5_000_000
-const PULL = '/repos/acme/api/pulls/1$'
-const COMMITS = '/repos/acme/api/pulls/1/commits'
-const REVIEWS = '/repos/acme/api/pulls/1/reviews'
-
-const WORKFLOW_DIFF = [
-  'diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml',
-  'index 111..222 100644',
-  '--- a/.github/workflows/ci.yml',
-  '+++ b/.github/workflows/ci.yml',
-  '@@ -1,2 +1,3 @@',
-  ' name: ci',
-  '+on: push',
-  ' jobs:',
-  '',
-].join('\n')
-
-const JOB: ReviewJob = {
-  jobId: 1,
-  repo: { owner: 'acme', name: 'api' },
-  number: 1,
-  headSha: HEAD,
-  baseSha: sha(0xb1),
-  baseRef: 'main',
-  title: 'a title',
-  author: 'sam-author',
-  via: 'user',
-  defaultBranch: 'main',
-}
-
-const outcomeOf = (o: PanelRunSpec = {}): PanelRun => panelRun({ ...o, head: HEAD })
-
-/** A failure to answer a read with: a thrown error, a status, or a status with headers. */
-type Flaky = 'throws' | number | { status: number; headers: Record<string, string> }
-
-type Setup = {
-  /** The pull request as first read, and as read again right before writing. */
-  pull?: PullOptions | 'throws' | 'missing' | 'junk'
-  after?: PullOptions | 'throws' | 'gone' | undefined
-  commits?: unknown
-  reviews?: unknown
-  /** The pull request's own commit count; default the number of messages given (1 when none). */
-  commitCount?: number | null
-  /** Answers given, in order, to the first reads of the pull request (a status, or 'throws') before it answers normally. */
-  pullFlaky?: Flaky[]
-  /** The same, for the re-read right before writing. */
-  afterFlaky?: Flaky[]
-  commitsFlaky?: Flaky[]
-  outcome?: PanelRun
-  /** The text the panel's reviewer read, when it differs from what the publish step reads. */
-  panelText?: { body: string; commitMessages: string[] }
-  /** The title the queued job carries, which is the title the panel read. */
-  jobTitle?: string
-  login?: string | null
-  teamIds?: number[] | null
-  paused?: boolean
-  via?: ReviewJob['via']
-  dry?: boolean
-  /** The repository's `publish` setting at the start of the turn; default draft. */
-  publish?: PublishMode
-  /** What the state reader gives: a state, or a throw. Default: a state with nothing to say. */
-  prState?: PrState | 'throws'
-  /** What the pause switch and the configuration file say right before a Comment is submitted. */
-  pausedLater?: boolean
-  publishLater?: PublishMode | null
-}
-
-/** A pull request whose state has nothing to report. */
-export const CLEAR_STATE: PrState = {
-  headSha: HEAD,
-  baseRef: 'main',
-  state: 'open',
-  draft: false,
-  conflicts: 'clean',
-  behind: false,
-  requiresUpToDate: 'no',
-  checks: 'passing',
-  mergeGates: false,
-  checkUnclassified: false,
-  staleApprovalRule: 'on',
-}
-
-function build(over: Setup = {}) {
-  const gh = new FakeGithub()
-  const w = fakeWriter()
-  const built = { writers: 0 }
-  let reads = 0
-  const first = over.pull ?? { head: HEAD }
-  const sleeps: number[] = []
-  const flaky = (list: Flaky[] | undefined) => {
-    const next = list?.shift()
-    if (next === 'throws') throw new Error('boom')
-    if (next === undefined) return undefined
-    return typeof next === 'number'
-      ? json(next, { message: 'x' })
-      : json(next.status, { message: 'x' }, next.headers)
-  }
-  const given = Array.isArray(over.commits) ? over.commits.length : 1
-  const count = over.commitCount === undefined ? given : over.commitCount
-  gh.on(PULL, () => {
-    const failed = flaky(reads > 0 ? over.afterFlaky : over.pullFlaky)
-    if (failed !== undefined) return failed
-    const second = reads++ > 0
-    const wanted = second ? (over.after ?? first) : first
-    if (wanted === 'throws') throw new Error('boom')
-    if (wanted === 'missing' || wanted === 'gone') return json(404, { message: 'Not Found' })
-    if (wanted === 'junk') return json(200, { nothing: 'useful' })
-    const body = pullJson({ head: HEAD, ...wanted }) as Record<string, unknown>
-    if (count === null) delete body['commits']
-    else body['commits'] = count
-    return json(200, body)
-  })
-  gh.on(COMMITS, (path) => {
-    const failed = flaky(over.commitsFlaky)
-    if (failed !== undefined) return failed
-    const all = over.commits ?? [{ commit: { message: 'a change' } }]
-    if (!Array.isArray(all)) return json(200, all)
-    const page = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1)
-    return json(200, all.slice((page - 1) * 100, page * 100))
-  })
-  gh.on(REVIEWS, () => json(200, over.reviews ?? []))
-  const input: PublishStepInput = {
-    job: {
-      ...JOB,
-      via: over.via ?? 'user',
-      ...(over.jobTitle === undefined ? {} : { title: over.jobTitle }),
-    },
-    ...(over.outcome ?? outcomeOf()),
-    ...(over.panelText === undefined ? {} : { pullText: over.panelText }),
-    dry: over.dry ?? false,
-    publish: over.publish ?? 'draft',
-    readState: () =>
-      over.prState === 'throws'
-        ? Promise.reject(new Error('boom'))
-        : Promise.resolve(over.prState ?? CLEAR_STATE),
-    pausedNow: () => over.pausedLater ?? false,
-    publishNow: () =>
-      Promise.resolve(
-        over.publishLater === undefined ? (over.publish ?? 'draft') : over.publishLater,
-      ),
-    state: {
-      login: over.login === undefined ? OWNER : over.login,
-      teamIds: over.teamIds === undefined ? [TEAM_CORE] : over.teamIds,
-      paused: over.paused ?? false,
-    },
-    notified: { jobId: 1, repo: 'acme/api', number: 1, headSha: HEAD, title: 'a title' },
-    now: NOW,
-    http: gh,
-    writer: () => {
-      built.writers++
-      return w.writer
-    },
-    sleep: (ms) => {
-      sleeps.push(ms)
-      return Promise.resolve()
-    },
-  }
-  return { input, gh, w, built, sleeps, step: () => publishStep(input) }
-}
-
-const reasonOf = (step: PublishStepResult): string | undefined =>
-  /\((\w+)\)(?: as review \d+)?$/.exec(step.note)?.[1]
-const blocker = (id = 'b1'): Finding => finding(id, { severity: 'blocker' })
-const nit = (id = 'n1'): Finding => finding(id, { severity: 'nit' })
-const major = (id = 'm1'): Finding => finding(id, { severity: 'major' })
-
-const DELETION_DIFF = [
-  'diff --git a/old.txt b/old.txt',
-  'deleted file mode 100644',
-  '--- a/old.txt',
-  '+++ /dev/null',
-  '@@ -1 +0,0 @@',
-  '-gone',
-  '',
-].join('\n')
 
 describe('the panel verdict', () => {
   const verdictFor = (o: Parameters<typeof outcomeOf>[0]) => {

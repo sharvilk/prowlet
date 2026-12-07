@@ -2897,6 +2897,40 @@ describe('the review panel in the run loop', () => {
     assert.ok(body.includes('Reviewed from the diff only: none.'), body)
   })
 
+  it('a repository that says publish = "post" gets a Comment review, announced as posted; one that says draft gets a draft', async () => {
+    const post = rig()
+    post.state.config = `${CONFIG}[repos."acme/api"]\npublish = "post"\n`
+    enqueue(1)
+    withPanel(post, { kept: [finding('f1')] })
+    const { out } = await post.run('run', '--once')
+    assert.match(out, /posted a Comment review as review 4242\n$/)
+    assert.deepEqual(kinds(), ['posted'])
+    assert.deepEqual(
+      post.writerDouble.calls.map((c) => c.method),
+      ['createPendingReview', 'submitReview'],
+    )
+    assert.deepEqual(
+      post.writerDouble.submitted().map((s) => s.event),
+      ['COMMENT'],
+    )
+    const body = post.writerDouble.created()[0]?.body ?? ''
+    assert.ok(body.includes('Posted by PRowlet for @'), body)
+    assert.ok(body.includes('\n- Not approvable: the checks could not be read.\n'), body)
+
+    store.close()
+    store = await openWatchStore(':memory:')
+    const draft = rig()
+    draft.state.config = `${CONFIG}[repos."acme/api"]\npublish = "draft"\n`
+    enqueue(1)
+    withPanel(draft, { kept: [finding('f1')] })
+    await draft.run('run', '--once')
+    assert.deepEqual(kinds(), ['draft_ready'])
+    assert.deepEqual(
+      draft.writerDouble.calls.map((c) => c.method),
+      ['createPendingReview'],
+    )
+  })
+
   it('a STOP on an unread file goes to the owner with the draft beside it, and never approves', async () => {
     const r = rig()
     enqueue(1)

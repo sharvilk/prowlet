@@ -59,8 +59,9 @@ them; only requests that arrive afterwards are reviewed automatically. `prowlet 
 ## What it posts
 
 - One private pending draft review per pull request. Only you can see it until you edit it and send it.
-- A short footer on the draft: it was drafted with PRowlet and names you as the sender, which review passes ran, and which files were not opened.
-- It never approves a pull request.
+- On a repository where you set `publish = "post"` in `config.toml`, a Comment review submitted in your name instead: findings above a nit (inline where they anchor), questions for findings it could not settle, or a short "No blocking findings" Comment. Nothing is posted anywhere you have not named, and a needs-you pull request (a fork, a workflow change, hidden text, and the rest) still gets only a private draft and a notice.
+- A short footer on the review: whether PRowlet posted it for you or drafted it for you to send, which review passes ran, and which files were reviewed from the diff only. The body also says what the pull request's state is (conflicts, checks, whether it is behind).
+- It never approves a pull request and never requests changes.
 - Your own pull requests are skipped.
 
 What leaves your machine: each review sends the pull request's code to Anthropic through your own `claude`.

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { GithubError } from '../../src/core/github-errors.js'
-import { renderPrStateLines } from '../../src/core/prState.js'
+import { blockingStateLines, renderPrStateLines } from '../../src/core/prState.js'
 import type { PrState } from '../../src/core/prState.js'
 import { MAX_CHECK_PAGES, readPrState } from '../../src/core/prStateReader.js'
 import { json } from '../fake-github.js'
@@ -587,4 +587,45 @@ describe('the summary lines', () => {
     const text = JSON.stringify(state) + renderPrStateLines(state).join('\n')
     assert.ok(!text.includes(hostile))
   })
+})
+
+describe('the lines that stop an approval', () => {
+  const clear: PrState = {
+    headSha: HEAD,
+    baseRef: 'main',
+    state: 'open',
+    draft: false,
+    conflicts: 'clean',
+    behind: false,
+    requiresUpToDate: 'no',
+    checks: 'passing',
+    mergeGates: false,
+    checkUnclassified: false,
+    staleApprovalRule: 'on',
+  }
+  const rows: [string, Partial<PrState>, boolean][] = [
+    ['a clear state', {}, false],
+    ['a failing check', { checks: 'failing' }, true],
+    ['a merge conflict', { conflicts: 'conflicting' }, true],
+    ['a closed pull request', { state: 'closed' }, true],
+    ['a draft', { draft: true }, true],
+    ['behind a base that does not require it: advice only', { behind: true }, false],
+    ['behind a base that requires it', { behind: true, requiresUpToDate: 'yes' }, true],
+    ['behind with the requirement unknown', { behind: true, requiresUpToDate: 'unknown' }, true],
+    ['the up-to-date rule unknown', { requiresUpToDate: 'unknown' }, true],
+    ['approvals kept after a push: advice only', { staleApprovalRule: 'off' }, false],
+    ['the stale-approval rule unreadable: advice only', { staleApprovalRule: 'unreadable' }, false],
+  ]
+  for (const [name, change, blocks] of rows) {
+    it(`${name}: ${blocks ? 'blocks' : 'does not block'}`, () => {
+      const state = { ...clear, ...change }
+      const lines = blockingStateLines(state)
+      assert.equal(lines.length > 0, blocks, lines.join(' | '))
+      const all = renderPrStateLines(state)
+      assert.ok(
+        lines.every((line) => all.includes(line)),
+        'every blocking line is a rendered line',
+      )
+    })
+  }
 })

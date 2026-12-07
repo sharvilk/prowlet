@@ -382,14 +382,12 @@ $ prowlet run --once
 pass: nothing new; review: acme/api#9 failed: the review ran out of time; it stays queued
 ```
 
-After the review, the publish step decides what it is worth and, for a private draft, writes it ("Publishing a review" in
+After the review, the publish step decides what it is worth and writes it, as a private draft or, only on a repository that says `publish = "post"`, as a Comment review ("Publishing a review" in
 `core/README.md` has the whole flow, every outcome and every failure). The words after the findings count say what happened:
-`left a private draft (<reason>) as review <id>`, `left a private draft and it needs you (<reason>) as review <id>`, `needs you, no draft (<reason>)`,
+`left a private draft (<reason>) as review <id>`, `left a private draft and it needs you (<reason>) as review <id>`, `posted a Comment review as review <id>`, `the Comment was not posted (<why>); left a private draft as review <id>`, `needs you, no draft (<reason>)`,
 `found its own pending review on the pull request and recorded it as review <id>`, or a fixed sentence such as
 `nothing was written: the pull request is closed or merged`. A reason is a fixed code of the publication policy, never text from
-the pull request or the model. The only thing PRowlet writes to GitHub is one private pending review per head (a draft only the
-owner sees, with a footer saying PRowlet drafted it); it never submits, approves, dismisses or deletes one, and the approve
-call is switched off.
+the pull request or the model. PRowlet writes one review per head: a private pending draft only the owner sees (with a footer saying PRowlet drafted it) or, where the owner turned posting on for the repository, that review submitted as a Comment (footer: posted by PRowlet for the owner). It never approves, requests changes, dismisses or deletes one, and the approve call is switched off.
 
 `--dry` makes the review and records it, and posts nothing: the job ends `done` with its findings count, the summary
 line and the history row end `(dry run: nothing posted)` followed by what the review would have done (`would leave a private
@@ -528,8 +526,10 @@ webhook (up to about 22 s) never delays a pass or a review. What is sent, and wh
 | --- | --- | --- |
 | a review ends `failed` for good | its three attempts ran out, or the circuit breaker gave it up | `failed` |
 | a review finds nothing | a clean pull request, so no draft is made, when the policy has no other reason to need you | `no_findings` |
-| a private draft was left | the publish step wrote one pending review (a blocker, a dropped finding or a nit) | `draft_ready` with the review id |
-| a pull request needs the owner | the policy says so (a sensitive file, an outside author, a fork, a team-only request, hidden text, a redaction, and the rest): with the draft's review id when a draft was left, with none when not | `needs_you` |
+| a private draft was left | the publish step wrote one pending review (a finding, a question or a nit) | `draft_ready` with the review id |
+| a review was posted | the publish step submitted a Comment review (only where `publish = "post"`) | `posted` ("Review posted") with the review id |
+| a pull request needs the owner | the policy says so (a sensitive file, an outside author, a fork, hidden text, a redaction, and the rest): with the draft's review id when a draft was left, with none when not | `needs_you` |
+| a Comment could not be posted | the pull request moved, PRowlet was paused or the repository stopped posting before the submit, or GitHub refused it: the review stays a private draft | `needs_you`, with the review id |
 | the draft could not be written | GitHub refused or could not be reached when the draft was written | `needs_you`, no review id |
 | a review's diff is too big for one review | the turn ends the job at once, with no retry | `needs_you`, no review id |
 | a pull request's files cannot be checked out, or instruction files are left after cleaning | a name past the file system's limit (`unreadable-tree`) or `sanitize-failed`: the turn ends the job at once, with no retry and the breaker untouched; the sentence is fixed and ends `review it yourself` | `needs_you`, no review id |

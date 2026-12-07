@@ -12,12 +12,32 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `publish = "post"` in a `[repos."owner/name"]` entry of `config.toml` (or an `owner/*` entry; the exact entry wins)
+  makes PRowlet submit its review as a Comment under your name on that repository, instead of leaving a private draft.
+  Findings above a nit go inline where they anchor and the rest in the body; findings the cross-check disputed but
+  could not disprove are posted as questions; a review with nothing above a nit becomes a short "No blocking findings.
+  Not approved because: ..." Comment. A pull request that needs you (a fork, a workflow change, hidden text, and the
+  rest) still gets a private draft and a notice, and a Comment is posted only if the pull request's head is unchanged,
+  PRowlet is not paused and the repository still says `post` right before it is sent; otherwise the review stays a
+  private draft. The default is `"draft"`, there is no top-level setting, and nothing is approved or marked as
+  requesting changes. A new `posted` notification ("Review posted") announces each one.
 - `prowlet doctor` reports, for each repository with `approve = true`, whether its default branch dismisses stale
   approvals on a new push (or requires approval of the most recent push), read-only from the branch's rulesets and
   protection. Off or unreadable is a warning: approving there will need your acknowledgement for that repository.
 - A read-only pull request state reader (conflicts, the checks on the exact head commit, whether the branch is behind,
-  and the base branch's stale-approval rule), which a later change uses before it posts or approves. Nothing it reads
-  changes what PRowlet posts yet.
+  and the base branch's stale-approval rule). Every review body, draft or posted, now lists what it reads as a few
+  fixed sentences (or says the state could not be read); a later change uses it before it approves.
+
+### Changed
+
+- A review requested only through one of your teams is now reviewed like a direct request instead of being held for
+  you; its body says in one line that it was given because the team was asked, naming the team.
+- The review summary's first line counts findings by severity (`2 minor findings and 1 question`) instead of calling
+  everything above a nit blocking, and findings the verifier could not disprove are worded as questions, in drafts too.
+- The footer says `Reviewed from the diff only:` where it said `Files not opened:` (deleted and exempt binary files are
+  still listed, and named as such), and no longer carries the line about an earlier approval standing.
+- The state database moves to schema 12 (the `posted` notification kind); an older PRowlet refuses a database that
+  has been opened by this version.
 
 ## [0.1.0-beta.3] - 2026-12-06
 

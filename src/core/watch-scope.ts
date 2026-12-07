@@ -8,8 +8,6 @@ import type { RepoKey } from './watch-types.js'
 /** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
 export type PublishMode = 'post' | 'draft'
 
-export const PUBLISH_MODES: readonly PublishMode[] = ['post', 'draft']
-
 /** Per-repository settings. Approval stays off until a repository's own entry turns it on; posting too. */
 export type RepoSettings = {
   /** Review requests made to one of the owner's teams count (the owner's own requests always do). */

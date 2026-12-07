@@ -7,7 +7,7 @@ implementations that touch the machine. The older ports (clock, random, process,
 ```text
  src/core/command-*.ts ──use──► AppPorts ◄─implements── app.ts ──► config.toml, state.db, lockfile.ts, reviewRunner.ts
  src/core/watcher.ts ──uses──► GithubHttp ◄─implements── github-http.ts ──► api.github.com   (GET only)
- (the publish step, drafts only) ──► DraftWriter ◄─implements── githubWriter.ts ──► api.github.com   (four review writes)
+ (the publish step: drafts, and a draft submitted as a Comment) ──► CommentWriter ◄─implements── githubWriter.ts ──► api.github.com   (four review writes)
         │                                                     │ asks for a token
         │                                                     ▼
         │                                  TokenSource ◄── gh-token.ts ──► `gh auth token` (process port)
@@ -27,8 +27,8 @@ contains the token. A caller may pass an abort signal with a read (the notificat
 ## githubWriter.ts: the review writer
 
 `githubWriter({ tokens })` is the only code that writes to GitHub. It is a separate port from `github-http.ts`, which
-stays GET only, and it takes a token source of the same kind: `app.writer()` (which hands out only `createPendingReview`, whatever the writer it wraps can do, so submit, dismiss and delete are out of reach at run time as well as in the type) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
-types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it, only for a private draft, and no `src/` file outside this one and the type file names the submit, dismiss and delete calls (`tests/lint/writer-calls.test.ts`).
+stays GET only, and it takes a token source of the same kind: `app.writer()` (which hands out only `createPendingReview` and `submitComment`, whatever the writer it wraps can do; `submitComment` is `submitReview` with the event fixed to `COMMENT`, so approval, a request for changes, dismissal and deletion are out of reach at run time as well as in the type) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
+types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft and, on a repository that posts, to submit that draft as a Comment; no `src/` file outside this one and the type file (which holds the Comment-only view, `commentWriter`) names the submit, dismiss and delete calls (`tests/lint/writer-calls.test.ts`).
 
 ```text
  caller ──► ReviewWriter ──validate──► one of four requests ──► https://api.github.com (fixed host, no redirects)
@@ -163,7 +163,7 @@ fields follow GitHub's REST documentation, the 422 message texts are guesses.
 
 `githubWriter({ tokens })` is the only code that writes to GitHub. It is a separate port from `github-http.ts`, which
 stays GET only, and it takes the same token source, so the token is the owner's, asked of `gh` and held in memory. The
-types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it, only for a private draft.
+types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft and, on a repository that posts, to submit that draft as a Comment.
 
 ```text
  caller ──► ReviewWriter ──validate──► one of four requests ──► https://api.github.com (fixed host, no redirects)
@@ -317,8 +317,8 @@ the work done and does not fail with `duplicate column name`. A
 database from an earlier version is upgraded in place when it is opened; its rows keep their meaning (a version 1
 pending row was listed by the first-start search). Version 2 added the pending-check columns, the claim counters and
 the `dropped` job state (SQLite cannot change a CHECK, so the migration rebuilds the `jobs` table and copies its rows,
-ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table.
-The tables after version 11:
+ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` notification kind (SQLite cannot widen a CHECK, so the migration rebuilds the `notifications` table with the same columns and rows). A database at version 12 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
+The tables after version 12:
 
 ```text
 kv         key, value (JSON)            the watcher's small values, one key per field of the watcher's state, listed
@@ -350,7 +350,7 @@ events     id, at, kind, repo,          the history `prowlet log` shows: a kind,
            number, head_sha, detail     fixed sentence (never text from a pull request or from the model); only the
                                         newest 1,000 rows are kept: a row past that is removed as a new one is added
 notifications id, job_id, kind,       the notification outbox, one row per item the owner is to be told about (the wiring is in
-           repo, number, head_sha,    ../NOTIFIER.md): kind draft_ready|needs_you|no_findings|approved|failed|reminder,
+           repo, number, head_sha,    ../NOTIFIER.md): kind draft_ready|needs_you|no_findings|posted|approved|failed|reminder,
            title, summary, counts     the pull request (null for a condition), title and one-line summary (fixed text or
            (JSON), review_id,         the pull request's title), counts, review_id (digits; the pending review),
            condition, episode,        condition breaker|usage_limit (PRowlet itself needs the owner), episode (unique:

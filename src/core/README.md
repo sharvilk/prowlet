@@ -968,18 +968,19 @@ runs before the model and does not depend on it. It never repairs or rewrites th
 ## The publication policy (`publication-policy.ts`)
 
 `decidePublication(input)` decides what happens to a finished review: nothing visible, a notice that it needs
-the owner, a private draft, or an approval. It is pure: it reads one input and returns one decision, with no
+the owner, a private draft, a Comment review, or an approval. It is pure: it reads one input and returns one decision, with no
 GitHub call, no store and no clock. The publish step (`publishStep.ts`, below) builds its input from a review and a pull
-request, calls it with approval off (`optIn = { approve: false, repositoryId: null }`), and acts on the decision through the publisher (`publisher.ts`).
+request, calls it with approval off (`optIn = { approve: false, repositoryId: null }`) and with the repository's `publish` setting, and acts on the decision through the publisher (`publisher.ts`).
 
 ```text
  verdict (gate, reasons, counts, heads) ─┐
  pull request facts (logins, association,│
    fork, team-only, repository id)       │
- opt-in (approve, repository id)         ├─► decidePublication ─► silent | needs-you | draft | approve
+ opt-in (approve, repository id)         ├─► decidePublication ─► silent | needs-you | draft | comment | approve
  labels, paused                          │         │
- changed files (+ changed lines)         │         └─ approve is only reachable when APPROVAL_ENABLED is true
- pre-trust scan result                  ─┘
+ changed files (+ changed lines)         │         ├─ comment is only reachable when publish is exactly "post"
+ pre-trust scan result                   │         └─ approve is only reachable when APPROVAL_ENABLED is true
+ publish ("post", else a draft)         ─┘
 ```
 
 Files: `publication-types.ts` (the input and the decision), `publication-policy.ts` (the rules),
@@ -991,15 +992,15 @@ They run in this order and the first that matches decides. A row only fires when
 The last column says whether a needs-you decision may still carry a private draft beside the notice (the
 `draftAllowed` flag): the owner's words for the fixed files are "you can post comments but no approval", and a
 review that is not fully confident becomes "a private draft and a needs-you notice". It is false wherever the
-input, the author or the review itself is in doubt. The four rows about who asked or wrote (outside contributor,
-fork, team-only, teams not listable) come after rows 1 to 8 (a malformed input, an own pull request, an unknown gate and the like still come first) and
+input, the author or the review itself is in doubt. The three rows about who asked or wrote (outside contributor,
+fork, teams not listable) come after rows 1 to 8 (a malformed input, an own pull request, an unknown gate and the like still come first) and
 then keep their own reason whatever rows 13 onward would say. Their draft flag is true only when both hold: the review has something to show (`blocking`, `dropped` or `nits` above zero), and the same pull
 request from a trusted requester would itself get a draft, an approval or a needs-you whose own draft flag is true.
 The code decides that by running rows 13 onward on the same input (`decideAfterWho`). So a fork with a nit and a
 pre-trust hit, a redaction, a forbidden tool call, a moved head, a repository mismatch, too big a diff or a PASS with a
 blocking finding gets no draft, while a fork with a nit and a clean PASS, a REVISE, a STOP, gate reasons or a
 sensitive file does (those rows allow a draft for a trusted requester too). Files outside the ordinary set (row 22a)
-use the findings rule too. Row 24 is settled: a dropped finding leaves a draft whether or not approval is turned on.
+use the findings rule too. Row 24 is settled: a dropped finding leaves a draft (or, where the repository posts, a Comment with the finding as a question) whether or not approval is turned on.
 Migrations, secrets and infrastructure on the fixed list still matter, and for exactly this reason: written as
 ordinary code (`app/migrations/0002_auto.py`, `src/secrets.ts`, `infra/app.ts`) they pass the allow-list, so only the
 fixed list sends them to the owner.
@@ -1016,7 +1017,7 @@ fixed list sends them to the owner.
 | 8 | The changed-file list is empty | needs-you | `files_unknown` | no |
 | 9 | The author association is missing or not `MEMBER`, `OWNER` or `COLLABORATOR` | needs-you | `untrusted_author` | with findings, and a sound review |
 | 10 | The head is in a fork | needs-you | `fork` | with findings, and a sound review |
-| 11 | The request reached the owner only through a team | needs-you | `team_request_only` | with findings, and a sound review |
+| 11 | (no row: a request that reached the owner only through a team is treated like a direct one; the review says so in one line, see "Publishing a review") | - | - | - |
 | 12 | The owner's teams could not be listed | needs-you | `teams_not_listable` | with findings, and a sound review |
 | 13 | The repository id differs from the one the opt-in was recorded for, is unknown while an opt-in id is recorded, or an approve opt-in has no recorded id | needs-you | `repository_mismatch` | no |
 | 14 | The head now is not the head the review read | needs-you | `head_moved` | no |
@@ -1029,17 +1030,30 @@ fixed list sends them to the owner.
 | 21 | The gate is STOP | needs-you | `gate_stop` | yes |
 | 22 | A changed file is on the fixed list (below) | needs-you | `sensitive_files` | yes |
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
-| 23 | The gate is REVISE | draft | `gate_revise` | - |
-| 24 | PASS with a dropped finding above a nit | draft (the draft shows what was dropped) | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
+| 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or is disputed | `gate_revise` | - |
+| 24 | PASS with a dropped finding above a nit | draft (the draft shows what was dropped), or comment (`findings`, the finding posted as a question) when the repository posts | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 25 | PASS with no blocking or dropped findings, `optIn.approve` exactly `true`, the queue not paused (exactly `false`), the label absent, not a fork, a direct request, teams listable, both repository ids non-empty and equal, the `intent` lens among the lenses that ran, and `APPROVAL_ENABLED` true. Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) | comment (`no_blocking`) | - | - |
 | 26 | PASS with nits that row 25 did not approve (switch off, not opted in, paused, labelled, or no `intent` lens) | draft | `nits` | - |
 | 27 | Any other clean PASS | silent, and a "no findings" notice is due | `clean_pass_not_approved` | - |
+
+**Where the repository posts.** `publish` is read from the repository's `[repos."owner/name"]` entry (see the
+allow-list section) and is `post` only when it is exactly that string; anything else, or nothing, is a draft, so the
+rows above run as they always did. With `post`, rows 23, 24, 25a and 26 and 27 give a `comment` decision instead of a draft or
+silence: `findings` when something above a nit stands or was disputed and not disproved, `no_blocking` otherwise. The
+comment decision also carries `questions`, the number of disputed findings (the verifier could not disprove what the
+cross-examination disputed): they are posted as questions and counted, so that a later approval step can refuse to
+approve while one is open. A REVISE with nothing above a nit to show stays a draft even where the repository posts, so a
+review is never called "no blocking findings" when its gate said otherwise. Every needs-you row above is unchanged: it
+holds the same private draft and notice whatever `publish` says, and a fork or an outside author with findings keeps its
+draft where the rest of the review would have been posted. A security finding has no row of its own: it is a finding
+like any other, posted with its severity.
 
 Row 14 never approves a moved head. The publisher is expected to start a fresh review instead of posting
 anything for the old one. Redactions (row 17) sit above the rows that allow a draft, so a redacted review is never
 posted as a draft. The pause (`prowlet pause`) is one of the things that stop approval, and only that: a paused
 queue still drafts and still sends notices, and a paused clean PASS is silent with the "no findings" notice due.
-The pause is read as a plain boolean here; the approve call, not built yet (the publisher only drafts), must re-read it at submit time. The label
+The pause is read as a plain boolean here; the publish step re-reads it right before it submits a Comment (see "Publishing a review"), and an approval, not built yet, will have to do the same. The label
 `no-ai-approve` (any case) is another: it only removes the approval in row 25, and a draft is still a draft (a labelled or paused PASS with nits is the row 26 draft, never silent).
 
 Inputs are checked strictly and fail closed. Approval needs `fork === false`, `requestedOnlyViaTeam === false`,
@@ -1060,7 +1074,6 @@ No text from the model or from the pull request is ever in a decision.
 | `unknown_viewer` | Your own account could not be identified, so it needs your own review. |
 | `untrusted_author` | The author is not a member, owner or collaborator of the repository, so it needs your own review. |
 | `fork` | The pull request comes from a fork, so it needs your own review. |
-| `team_request_only` | You were asked only through a team, so it needs your own review. |
 | `teams_not_listable` | Your teams could not be listed, so a team-only request could not be ruled out and it needs your own review. |
 | `repository_mismatch` | The repository is not the one the approval opt-in was recorded for, so it needs your own review. |
 | `head_moved` | The pull request changed after the review read it, so it needs a fresh look. |
@@ -1308,32 +1321,53 @@ author (`login`, `isBot`) has the wrong type, is `facts_failed`.
   Decision ──► publish ──► silent .................. no write
                  │         needs-you, no draft ..... no write
                  │         approve ................. no write ("approval not enabled")
-                 │         draft / needs-you+draft:
+                 │         draft / needs-you+draft / comment:
                  │            readPull (fresh) ──► gone / other pull request / closed / draft / head moved / own PR ──► no write
                  │            createPendingReview(commit = reviewed head, inline comments, body)
                  │              ├─ line_not_in_diff ──► ONE retry, every comment moved into the body
                  │              ├─ pending_review_exists ──► needs-you, no delete
                  │              └─ any other failure ──► write_failed (kind only)
+                 │            comment only, after the create:
+                 │              stillWanted (not paused, the repository still says post) ──► no: kept_as_draft
+                 │              readPull again (still open, not a draft, head = reviewed head)  ──► no: kept_as_draft
+                 │              submitComment ──► posted      (a failed submit: submit_failed, the review stays a draft)
                  ▼
             PublishOutcome (closed union, fixed sentences)
 ```
 
 What it writes: one `createPendingReview` call (no `event`, so GitHub keeps it as a draft), pinned to the
-reviewed commit. Blocking findings and nits that sit on a changed line go inline, blocking first, up to the
-writer's `MAX_COMMENTS`; the rest, every dropped finding (always shown, so none is lost) and every nit that
-cannot be anchored go in the body. The body ends with the footer, `Drafted with PRowlet, checked and sent by
-@<owner> · reviewed at <sha>`, then a line naming the lenses that ran, a line naming the files not opened
-(binaries and hash-only lockfiles), a line saying an approval given earlier stands until the next poll, and
-last the hidden marker `<!-- prowlet:reviewed-head=<sha> -->` (see the marker section above). The marker is
+reviewed commit. For a `comment` decision the same pending review is then submitted with `submitComment`, whose
+event is fixed to `COMMENT` (the writer the publisher gets has no call that takes an event, so no approval and no
+request for changes can leave it). The step before the submit asks `stillWanted` (supplied by the publish step: PRowlet
+is not paused, and `config.toml` still says `publish = "post"` for the repository) and reads the pull request once more
+(open, not a draft, head still the reviewed head). If any answer is no, or cannot be had, nothing is posted and the
+pending review stays a private draft for the owner (`kept_as_draft`, with the fixed reason `head_moved`, `paused`,
+`setting_changed` or `unreadable`); a submit GitHub refuses leaves it a draft too (`submit_failed`).
+Findings above a nit and nits that sit on a changed line go inline, highest first, up to the
+writer's `MAX_COMMENTS`; the rest, every disputed finding (always shown, so none is lost; worded as a question: its
+heading is `Question (<severity>): <title>` and its text opens with a fixed sentence asking whether it is a problem)
+and every finding that cannot be anchored go in the body. The body starts with the summary line, which counts the
+findings by severity, highest first, then questions and nits: `PRowlet found 2 minor findings and 1 question; comments
+on the changed lines: 1, and the rest are listed below.` (a short Comment with nothing above a nit starts
+`No blocking findings. Not approved because: <reason>.`, where the reason is the pull request state's blocking lines
+when there are any, else `approving is not switched on in PRowlet`). Then, when they apply, one line saying the review
+was given because a team was asked (``Reviewed because the `<slug>` team was asked for review.``, or `a team you are on`
+when the slug cannot be read) and the pull request's state lines as a list. The body ends with the footer, `Posted by
+PRowlet for @<owner> · reviewed at <sha>` for a Comment or `Drafted with PRowlet, checked and sent by @<owner> ·
+reviewed at <sha>` for a draft, then a line naming the lenses that ran, a line `Reviewed from the diff only: ...`
+naming the files no Read opened in full, the deleted files (`(deleted)`) and the exempt binary files (`(binary, not
+opened)`), and last the hidden marker `<!-- prowlet:reviewed-head=<sha> -->` (see the marker section above). The marker is
 added after all other text is final and is the last non-blank line, which is the only place `readMarker`
-counts it. A body over about 60,000 characters keeps as many full items as fit (dropped findings first, then blocking,
+counts it. A body over about 60,000 characters keeps as many full items as fit (questions first, then findings,
 then nits) and lists the rest by title under a fixed line, `N findings are shown by title only because the
 review is too long.`; nothing is cut without saying so. When even every title and the footer do not fit, the
 outcome is `review_too_long` and nothing is written.
 
-What it never writes: no `submitReview` (an approval or any other submit), no `dismissReview`, no
-`deletePendingReview`. An `approve` decision returns `approval_not_enabled` and calls nothing. The fake writer
-in the tests records any call to another method, and four tests assert that there are none.
+What it never writes: no approval, no request for changes, no `dismissReview`, no `deletePendingReview`. An
+`approve` decision returns `approval_not_enabled` and calls nothing. The fake writer in the tests records every call,
+and a property test over random decisions, findings and checks asserts that the only submission that ever reaches it is
+`COMMENT`; `tests/lint/writer-calls.test.ts` keeps every file outside the writer and its type file from naming the
+review calls.
 
 Text safety: findings are accepted only as `CleanedFinding`, made by `asCleanedFinding`, which re-runs the
 validator's cleaning over the title, body, evidence and suggestion and rejects anything that would change
@@ -1382,18 +1416,22 @@ Comment refusals: GitHub's refusal for a line outside the diff does not name the
 is reported as `write_failed`. Over `MAX_COMMENTS` (in `review-writer-types.ts`, shared with the writer) the
 first ones stay inline and the rest join the body.
 
-Example: a revise verdict with one blocking finding on `src/a.ts:11`, one dropped finding and one nit that
+Example: a revise verdict on a repository that posts, with one finding on `src/a.ts:11`, one disputed finding and one nit that
 cannot be anchored becomes one inline comment (`**major: <title>**`, a blank line, then the finding's body) plus the body.
 Each listed item shows its body indented beneath it, until the review is too long and the rest are listed by title only:
 
 ```
-PRowlet found 1 blocking finding, 1 dropped finding and 1 nit; comments on the changed lines: 1, and the rest are listed below.
+PRowlet found 1 major finding, 1 question and 1 nit; comments on the changed lines: 1, and the rest are listed below.
 
-**Dropped by the verifier, shown so none is lost**
+- Checks are still running; approval waits for them.
 
-- `src/b.ts:3` **minor: <title>**
+**Questions, listed here**
 
-  <body of the dropped finding>
+- `src/b.ts:3` **Question (minor): <title>**
+
+  A cross-check disputed this and PRowlet could not rule it out. Could you confirm whether it is a problem?
+
+  <body of the disputed finding>
 
 **Nits, listed here**
 
@@ -1401,15 +1439,14 @@ PRowlet found 1 blocking finding, 1 dropped finding and 1 nit; comments on the c
 
   <body of the nit>
 
-Drafted with PRowlet, checked and sent by @owner · reviewed at 0123...4567
+Posted by PRowlet for @owner · reviewed at 0123...4567
 Lenses that ran: `correctness`, `security`.
-Files not opened: `logo.png`.
-An approval given earlier stands until the next poll.
+Reviewed from the diff only: `logo.png` (binary, not opened).
 
 <!-- prowlet:reviewed-head=0123...4567 -->
 ```
 
-Tests: `tests/core/publisher.test.ts` (each decision, the fresh read, input refusals, a table that sets every field of
+Tests: `tests/core/publisher-post.test.ts` (golden bodies and footers for a posted Comment, a short Comment and a draft, the count line, the team line, the check before the submit, the property that only `COMMENT` is ever submitted, and the real writer over documented reply shapes), `tests/core/publisher.test.ts` (each decision, the fresh read, input refusals, a table that sets every field of
 the input, the decision, the job, the reader's answer and a finding, one at a time, to null, missing, numbers, booleans,
 strings and lists, a count that each input field is read once, the cleaning guard, the
 retry and the cap, the pending review, two tests through the real writer over documented reply shapes, and a
@@ -1438,11 +1475,14 @@ It never throws: a fault inside it ends as a needs-you notice.
  changedFilesOf(diff)  scanPreTrust(title, description, commits, diff), and again over the job's title and the uncut description and commits the panel's reviewer read
                         (`pullText` on the review result); a hit in either counts
         ▼
- decidePublication(optIn = { approve: false, repositoryId: null })
+ decidePublication(optIn = { approve: false, repositoryId: null }, publish = the repository's setting this turn)
         │
         ├─ --dry ──► decide and record only: a dry notification row, no outcome row, a history sentence; the writer is never built
         └─ live ──► silent                      no write; `no_findings` when the pass was clean, nothing for the owner's own pull request
+                    (every review that is written first reads the pull request's state: readPrState ─► renderPrStateLines for the body; a failed
+                     read, or a state for another head, is the one line `The pull request's state could not be read.` and never stops the review)
                     draft / needs-you+draft     GET pull again, then one pending review (one retry with the comments moved into the body if GitHub refuses a line) (the publisher), counts: every finding in it
+                    comment                     the same pending review, then the last look and the submit as a Comment (the publisher)
                     needs-you, no draft         no write; a `needs_you` notice with the policy's fixed sentence
         ▼
  finish(done, findings, dry, notification, outcome)      one transaction; claimAndReview is its only caller
@@ -1455,9 +1495,11 @@ What each decision does (live run). The notification and the outcome row are wri
 | silent, clean pass | none | `no_findings` | none |
 | silent, the owner's own pull request | none | none | none |
 | draft (`gate_revise`, `dropped_findings`, `nits`) | `createPendingReview` once | `draft_ready` with the review id and the counts | `draft`, the review id, the reviewed head, the repository id |
-| needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files`, and, when the review has findings, `files_not_ordinary`, and the four who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
+| comment (`findings`, `no_blocking`), submitted | `createPendingReview`, then `submitComment` (event `COMMENT`) | `posted` ("Review posted") with the review id and the counts (findings by severity, disputed ones as `question`) | none: nothing is left pending, so there is nothing for the head-move pass to follow |
+| comment, the last look said no (head moved, paused, the repository stopped posting, the check could not be made) or the submit failed | `createPendingReview` once; the review stays pending | `needs_you` with the review id and a fixed sentence saying the Comment was not posted and the review is a private draft | `needs_you`, the review id |
+| needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files`, and, when the review has findings, `files_not_ordinary`, and the three who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
 | needs-you, a draft allowed but no finding to post | none: the notice stands in for the draft | `needs_you`, no review id | `needs_you`, no review id |
-| needs-you, no draft allowed (every other reason, and those five without findings, or the four who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
+| needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
 | approve | unreachable: approval is switched off | none | none |
 
 An outcome row is written only when the repository id is known (the pull request could be read); without it the row
@@ -1467,7 +1509,13 @@ written. A dry run still makes the reads: they are what makes the recorded decis
 review's own line plus fixed words and the policy's reason code, for example
 `review done: 3 findings (dry run: nothing posted); would leave a private draft (gate_revise)`; the other words are
 `would leave a private draft and tell you it needs you`, `would tell you it needs you, with no draft`,
-`would tell you there were no findings` and `would stay silent`.
+`would tell you there were no findings` and `would stay silent`; a Comment decision records a dry `posted` row and `would post a Comment review (findings)`.
+
+A request that reached the owner only through a team is reviewed like a direct one. Its body carries one line naming the
+team by the slug GitHub gives for the first requested team the owner is on (`requested_teams`); the slug is cleaned like
+other GitHub text (control characters removed, 100 characters) and must then be a plain team name (letters, digits,
+`_`, `.`, `-`), or the line says `a team you are on`. The slug appears only in that one body line, in a code span: it is
+never in a notification, a history line or any other sentence for the owner.
 
 Every failure, and what the owner sees (a sentence is always PRowlet's own; nothing from the model, the pull request or
 GitHub is put into one):
@@ -1479,7 +1527,9 @@ GitHub is put into one):
 | the review text will not pass the cleaning a second time, or the panel's result contradicts itself | `needs_you` notice, no outcome row, no read | `The review result could not be read, so it needs your own review.` |
 | the commit list could not be read in full: a page failed, or the messages read do not number the pull request's own commit count (the count changed since the review's own read, or there is none: the review itself refuses a pull request with more than 250 commits) | pre-trust hit: `needs_you`, no draft | `PRowlet could not read the pull request's full commit list, so it needs your own review.` (when the text itself has no hit; a hit in the text gets the scan's own `The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.`) |
 | the head moved before the decision | `needs_you`, no draft | the policy's `head_moved` sentence |
-| the pull request is closed, merged, a draft, gone, unreadable a second time, or its head moved after the decision | nothing written, no notice, no outcome row | a history sentence (`nothing was written: the pull request is closed or merged`, and its siblings) |
+| the pull request is closed, merged, a draft, gone, unreadable a second time, or its head moved after the decision and before anything was written | nothing written, no notice, no outcome row | a history sentence (`nothing was written: the pull request is closed or merged`, and its siblings) |
+| a Comment was decided and the pending review is made, but the pull request moved, closed or became a draft, PRowlet was paused, the repository's `publish` is no longer `post` (or `config.toml` cannot be read), or the pull request cannot be read again | nothing is submitted; a `needs_you` notice with the review id and a `needs_you` outcome | `The pull request changed before the Comment could be posted, so the review stays a private draft; it needs a fresh look.`, `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.` or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
+| a Comment was decided and GitHub refuses the submit | the same, with the failure kind in the history line | `The Comment could not be submitted, so the review stays a private draft for you to send.` |
 | the write failed (rate limit, 5xx, network, token, auth, GitHub refusing a comment) | `needs_you` notice and a `needs_you` outcome with no review id; the job is done and is not retried | `The draft could not be written, so it needs your own review.` and the failure kind in the history line |
 | the review is too long to post even by title | the same, nothing written | `The review is too long to post as a draft, so it needs your own review.` |
 | the publisher refuses its input (a login with a character the footer does not take, such as a leading underscore or a space) | the same, and one extra history sentence naming a PRowlet fault | `PRowlet could not post the draft (the publisher refused its input), so it needs your own review.` |
@@ -1512,8 +1562,10 @@ have started himself is never taken over.
 Known limits:
 
 - A crash after the GitHub write costs one extra paid review: the panel's result is not stored, so the review runs again before the draft is found and recorded.
-- Approval cannot happen. `APPROVAL_ENABLED` is false and nothing flips it; the verdict does carry the `intent` lens when it ran, so the switch is the only thing standing in the way. Nothing in `src/` outside the review writer's own file and the file that declares its type names `submitReview`, `dismissReview` or `deletePendingReview`.
-- The draft's footer lists the lenses that ran and the files not opened (deleted files, exempt media and font files, and required files no Read opened in full). `Files not opened: none.` means the panel's coverage proof found every required file read in full, not that the footer proves it: the footer's list is capped at 50 files followed by `and N more`, and is not the coverage record. A panel STOP (an unread or binary or twin-path file, no Read, a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
+- Approval cannot happen. `APPROVAL_ENABLED` is false and nothing flips it; the verdict does carry the `intent` lens when it ran, so the switch is the only thing standing in the way. Nothing in `src/` outside the review writer's own file and the file that declares its type names `submitReview`, `dismissReview` or `deletePendingReview`, and the only submit the publish step's writer offers is pinned to `COMMENT`.
+- The last look is a check, not a lock: the pull request can still move between it and GitHub receiving the submit. The submit names no commit (GitHub attaches a review to the commit the pending review was made on, the reviewed head), so a Comment that lands just after a push still reads as a review of the reviewed head.
+- A posted review leaves no outcome row, so a later push gets no follow-up from the head-move pass; the owner is a requested reviewer again only if someone re-requests, and then the watcher queues a new review as for any request.
+- The footer lists the lenses that ran and the files reviewed from the diff only (deleted files, exempt media and font files, and required files no Read opened in full). `Reviewed from the diff only: none.` means the panel's coverage proof found every required file read in full, not that the footer proves it: the footer's list is capped at 50 files followed by `and N more`, and is not the coverage record. A panel STOP (an unread or binary or twin-path file, no Read, a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
 - A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun (its reads of the pull request, its commits and its reviews, and its one write), a stop no longer stops it: the step finishes, including any draft it decided to write, the job is recorded `done`, and the run then exits.
 - While PRowlet's draft for an earlier head is still pending, the owner is still a requested reviewer (a pending review is not a review), so every new head is queued and reviewed in full, and that paid review cannot be posted: GitHub allows one pending review per account per pull request. Each such head raises the earlier-draft notice once. The refused review records no outcome, so it never becomes the newest record, and the head-move pass adds no re-review of its own for that draft: a newest draft record waits for a re-request, and for a newest needs-you record that came with a draft the pass reads the pull request's reviews first and waits while a PRowlet draft is pending. This does not change the watcher's queueing above: while the owner is still a requested reviewer, each new head is still reviewed once and cannot be posted. A newest needs-you item with no draft (one that wrote nothing, or one recorded after the pending reviews could not be read) is re-reviewed on a later push only while the owner is still a requested reviewer or reviewed the pull request himself; once someone removed him without his review, no later push is re-reviewed. The head already reviewed is not reviewed again (a re-request is a duplicate; `prowlet review` says it was already reviewed). Deleting PRowlet's own earlier draft is not built yet.
 - A facts read that fails after the review goes to the owner as `needs_you`, whatever the cause, including a plain network error: the review is already paid for and is not repeated.
@@ -1777,7 +1829,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `toml.ts` | A strict reader for the part of TOML the configuration uses: tables, quoted and dotted keys, text in `"` or `'`, whole numbers, decimals, `true` and `false`, lists of text (over several lines, with comments). Anything else (arrays of tables, inline tables, multi-line text, dates, lists of numbers, hex, underscores in numbers) is an error that names the line (and the key only when it is a setting PRowlet knows) and never repeats a value. A stray line is reported as ``line N: a line that is not `key = value` ``; also refused: a list missing a comma across a line break, a table that dotted keys already defined and a header then reopens, a lone carriage return as a line break, a delete character in text, and a byte-order mark (`the file starts with a byte-order mark; save it as plain UTF-8`). A new dependency was not added: the subset is small, a general parser would accept syntax PRowlet must refuse, and a configuration that holds a webhook address is read by code that can be audited in one file. |
 | `config.ts` | `resolveConfig(text, systemTimeZone)`: the tree into `ProwletConfig`, or every problem as `{ key, line, message }`, sorted by line. An unknown key anywhere is an error; a string where a switch belongs (`macos = "true"`) is an error, never "off"; the webhook address goes through the notifier's own check and is never echoed. An empty file is the defaults: nothing watched. |
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
-| `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one private draft and hands back the rows `finish` records. |
+| `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment submitted from one where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
