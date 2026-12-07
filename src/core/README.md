@@ -1006,7 +1006,7 @@ The code decides that by running rows 13 onward on the same input (`decideAfterW
 pre-trust hit, a redaction, a forbidden tool call, a moved head, a repository mismatch, too big a diff or a PASS with a
 blocking finding gets no draft, while a fork with a nit and a clean PASS, a REVISE, a STOP, gate reasons or a
 sensitive file does (those rows allow a draft for a trusted requester too). Files outside the ordinary set (row 22a)
-use the findings rule too. Row 24 is settled: a dropped finding leaves a draft whether or not approval is turned on. Where the repository posts, a refuted finding is never posted (only a disputed one the verifier could not disprove is, as a question).
+use the findings rule too. Row 24 is settled: a dropped finding leaves a draft whether or not approval is turned on. Where the repository posts, a refuted finding is never posted (every finding the verifier could not disprove is, as a question).
 Migrations, secrets and infrastructure on the fixed list still matter, and for exactly this reason: written as
 ordinary code (`app/migrations/0002_auto.py`, `src/secrets.ts`, `infra/app.ts`) they pass the allow-list, so only the
 fixed list sends them to the owner.
@@ -1047,8 +1047,8 @@ fixed list sends them to the owner.
 allow-list section) and is `post` only when it is exactly that string; anything else, or nothing, is a draft, so the
 rows above run as they always did. With `post`, rows 23, 24, 25a and 26 and 27 give a `comment` decision instead of a draft or
 silence: `findings` when a finding above a nit stands or a question is open, `no_blocking` otherwise. A question is a
-finding the cross-examination disputed and the verifier was unsure about, so could not disprove: the verdict counts them
-apart (`questions`, beside `dropped`, which holds the refuted ones and the unsure ones nobody disputed), they are posted
+finding the verifier was unsure about, so could not disprove, whatever the cross-examination said or whether it examined
+the finding: the verdict counts them apart (`questions`, beside `dropped`, which holds the refuted ones), they are posted
 as questions, and a later approval step can refuse to approve while one is open. A refuted finding is never posted. A
 paused queue behaves exactly as a repository that says `draft` (the policy reads `paused` as a plain boolean, strictly
 `false`, before it lets a repository post). A REVISE with nothing above a nit to show stays a draft even where the repository posts, so a
@@ -1450,7 +1450,7 @@ which). A reply to the Comment that is not a submitted review (`COMMENTED`, for 
 Comment whose answer may have been lost is looked up before it is called a failure: `lookUpPosted` lists the owner's
 reviews for one that carries this head's marker, and one found is the posted Comment.
 Findings above a nit and nits that sit on a changed line go inline, highest first, up to the
-writer's `MAX_COMMENTS`; the rest, every question (a finding the verifier could not disprove after the cross-examination disputed it; always shown, worded
+writer's `MAX_COMMENTS`; the rest, every question (a finding the verifier could not disprove; always shown, worded
 as a question: its heading is `Question (<severity>): <title>` and its text opens with a fixed sentence asking whether it
 is a problem) and every finding that cannot be anchored go in the body. A draft also lists the findings the verifier
 dropped, under `Refuted by the verifier, shown so none is lost`, each headed `Refuted (<severity>): <title>`; a Comment
@@ -1528,7 +1528,7 @@ Comment refusals: GitHub's refusal for a line outside the diff does not name the
 is reported as `write_failed`. Over `MAX_COMMENTS` (in `review-writer-types.ts`, shared with the writer) the
 first ones stay inline and the rest join the body.
 
-Example: a revise verdict on a repository that posts, with one finding on `src/a.ts:11`, one disputed finding and one nit that
+Example: a revise verdict on a repository that posts, with one finding on `src/a.ts:11`, one question and one nit that
 cannot be anchored becomes one inline comment (`**major: <title>**`, a blank line, then the finding's body) plus the body.
 Each listed item shows its body indented beneath it, until the review is too long and the rest are listed by title only:
 
@@ -1541,9 +1541,9 @@ PRowlet found 1 major finding, 1 question and 1 nit; comments on the changed lin
 
 - `src/b.ts:3` **Question (minor): <title>**
 
-  A cross-check disputed this and PRowlet could not rule it out. Could you confirm whether it is a problem?
+  PRowlet could not rule this out. Could you confirm whether it is a problem?
 
-  <body of the disputed finding>
+  <body of the question>
 
 **Nits, listed here**
 
@@ -1578,7 +1578,7 @@ It never throws: a fault inside it ends as a needs-you notice.
         ▼
  panelVerdict(panel)             gate: the chair's PASS, REVISE or STOP, as the panel decided it; a result that contradicts itself (a PASS with an unread file, a blocking nit, fewer than two passes) gives no verdict
         │                         reasons: the panel's own reasons without `surviving_finding` (that is the blocking count); a refused tool call is `forbidden_tool_attempt`, so the policy sends the pull request to its owner (steered_tool_call) and writes no draft
-        │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about and the examiner disputed, dropped = the rest the verifier dropped after reading the file (refuted, or unsure with no dispute)
+        │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about, dropped = the refuted ones the verifier dropped after reading the file
         │                         lenses: the lenses that ran   notOpened: deleted and exempt media files, plus required files no Read opened in full
         │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths removed from the model's text
         ▼

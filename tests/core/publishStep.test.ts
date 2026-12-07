@@ -34,6 +34,24 @@ describe('the panel verdict', () => {
     return v
   }
 
+  it('counts every unsure finding as a question and only the refuted ones as dropped', () => {
+    const cases: [string, Parameters<typeof outcomeOf>[0], number, number][] = [
+      ['unsure and disputed', { disputed: [major('a')] }, 1, 0],
+      ['unsure and agreed', { agreed: [major('a')] }, 1, 0],
+      ['unsure and not examined', { unexamined: [major('a')] }, 1, 0],
+      ['refuted and agreed', { refutedAgreed: [major('a')] }, 0, 1],
+      ['refuted and disputed', { refutedDisputed: [major('a')] }, 0, 1],
+      ['refuted, no examiner', { dropped: [major('a')] }, 0, 1],
+    ]
+    for (const [name, o, questions, dropped] of cases) {
+      const v = verdictFor(o)
+      assert.equal(v.verdict.questions, questions, name)
+      assert.equal(v.verdict.dropped, dropped, name)
+      assert.equal(v.findings.questions.length, questions, name)
+      assert.equal(v.findings.dropped.length, dropped, name)
+    }
+  })
+
   it("turns the panel's result into the chair's gate, the counts and the lenses that ran", () => {
     const table: [
       string,

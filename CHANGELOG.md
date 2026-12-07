@@ -14,8 +14,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - `publish = "post"` in a `[repos."owner/name"]` entry of `config.toml` (or an `owner/*` entry; the exact entry wins)
   makes PRowlet submit its review as a Comment under your name on that repository, instead of leaving a private draft.
-  Findings above a nit go inline where they anchor and the rest in the body; findings the cross-check disputed but
-  could not disprove (an unsure verdict on a disputed finding) are posted as questions, and refuted ones never; a
+  Findings above a nit go inline where they anchor and the rest in the body; findings the verifier could not
+  disprove (an unsure verdict) are posted as questions, and refuted ones never; a
   review with nothing above a nit becomes a short "No blocking findings. Not approved because: approving is not
   switched on in PRowlet." Comment. PRowlet looks at your reviews of the pull request before it posts, and never posts
   beside a pending review or a Comment it already made. A pull request that needs you (a fork, a workflow change, hidden text, and the
@@ -64,6 +64,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Every finding the verifier could not disprove is posted as a question; before, only those the cross-examination disputed.
 - A review requested only through one of your teams is now reviewed like a direct request instead of being held for
   you; its body says in one line that it was given because the team was asked, naming the team.
 - The review summary's first line counts findings by severity (`2 minor findings and 1 question`) instead of calling

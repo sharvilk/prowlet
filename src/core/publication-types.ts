@@ -19,13 +19,13 @@ export type ReviewVerdict = {
   /** Findings that block. */
   blocking: number
   /**
-   * Findings above a nit that the verifier dropped (refuted, or unsure) and that are not questions: shown
+   * Findings above a nit that the verifier dropped (refuted) and that are not questions: shown
    * in a draft, never posted in a Comment.
    */
   dropped: number
   /**
-   * Findings above a nit that the cross-examination disputed and the verifier could not disprove (an
-   * unsure verdict on a disputed finding): posted as questions, and counted so a later approval can block on them.
+   * Findings above a nit that the verifier could not disprove (an unsure verdict, whatever the
+   * cross-examination said): posted as questions, and counted so a later approval can block on them.
    */
   questions: number
   nits: number

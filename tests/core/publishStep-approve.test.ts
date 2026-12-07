@@ -255,6 +255,8 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     for (const outcome of [
       outcomeOf({ kept: [blocker()] }),
       outcomeOf({ disputed: [major('q')] }),
+      outcomeOf({ agreed: [major('q')] }),
+      outcomeOf({ unexamined: [major('q')] }),
     ]) {
       const t = build({ ...APPROVE, outcome })
       await t.step()
