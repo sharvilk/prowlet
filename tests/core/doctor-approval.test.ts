@@ -11,6 +11,7 @@ import { json, FakeGithub } from '../fake-github.js'
 import { fakePorts } from '../fakes.js'
 import { CONFIG, rig } from '../setup-rig.js'
 import {
+  branchBody,
   classicBody,
   copilotOnlyRules,
   notAdmin,
@@ -18,6 +19,7 @@ import {
   observedRules,
   ok,
   rulesWith,
+  rulesetOnlyBranch,
 } from '../fixtures/prState.js'
 
 const ACK = 'approval will need your acknowledgement for this repository'
@@ -32,6 +34,7 @@ function github(
     .on(`/repos/${repo}$`, ok({ default_branch: branch }))
     .on(`/repos/${repo}/rules/branches/${branch}`, rules)
     .on(`/repos/${repo}/branches/${branch}/protection`, classic)
+    .on(`/repos/${repo}/branches/${branch}$`, ok(branchBody('off', [])))
 }
 
 function checks(config: string | null, gh: FakeGithub): Promise<CheckResult[]> {
@@ -94,6 +97,13 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
       r?.message,
       `acme/api: whether its default branch dismisses approvals on new commits could not be read; ${ACK}.`,
     )
+  })
+
+  it('off for a ruleset-only branch when classic cannot be read but is not enabled', async () => {
+    const gh = github('acme/api', ok(observedRules), notAdmin)
+    gh.on('/repos/acme/api/branches/main$', ok(rulesetOnlyBranch))
+    assert.equal((await checks(ONE, gh))[0]?.status, 'warn')
+    assert.ok((await checks(ONE, gh))[0]?.message.includes('does not dismiss'))
   })
 
   it('unreadable when the repository itself cannot be read', async () => {

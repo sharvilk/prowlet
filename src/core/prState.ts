@@ -30,18 +30,21 @@ export type RequiresUpToDate = 'yes' | 'no' | 'unknown'
 export type PrState = {
   headSha: string
   baseRef: string
-  state: 'open' | 'closed' | 'unknown'
+  state: 'open' | 'closed'
   draft: boolean
   conflicts: Conflicts
-  /** A note only, unless `requiresUpToDate` is `yes`. */
-  behind: boolean
+  /**
+   * Whether the base has commits the head lacks. A note only when `requiresUpToDate` is `no`; a caller
+   * treats `unknown` as not approvable when `requiresUpToDate` is `yes` or `unknown`.
+   */
+  behind: boolean | 'unknown'
   requiresUpToDate: RequiresUpToDate
   checks: ChecksState
-  /** The base branch has rules that gate a merge without naming a check (workflows, code scanning, deployments, a merge queue). */
+  /** The base branch has rules that gate a merge without naming a check (workflows, code scanning, deployments). */
   mergeGates: boolean
+  /** A check run, status or required check could not be classified (an unrecognised word, an unnamed app). */
+  checkUnclassified: boolean
   staleApprovalRule: StaleApprovalRule
-  /** A team is among the requested reviewers; null when that could not be read. */
-  teamReviewRequested: boolean | null
 }
 
 /** What was read. Each read that may have failed is `null` or `unreadable`. */
@@ -52,10 +55,11 @@ export type PrStateInputs = {
   classic: ClassicFacts | 'none' | 'unreadable'
   /** The required checks the branch endpoint shows a non-admin; read only when classic is unreadable, null when that failed too. */
   branchRequired: RequiredCheck[] | null
+  /** Commits the base is ahead of the head, from the compare read; null when that read failed. */
+  behindBy: number | null
   /** The check runs and statuses on the head; `complete` is false when a read failed or was cut short. */
   checkRuns: Listing
   statuses: Listing
-  teamReviewRequested: boolean | null
 }
 
 export function classifyConflicts(pull: PullMergeFacts): Conflicts {
@@ -78,8 +82,8 @@ type Standing = 'ok' | 'running' | 'missing' | 'unknown'
 
 /**
  * Where one required check stands. With no app named, any run or status with that name counts. With
- * an app named, only a run from that app does: a status, or another app's run, does not satisfy it,
- * and a same-named run that names no app cannot be told apart, so it is `unknown`.
+ * an app named, only a run from that app does: another app's run does not satisfy it, and a same-named
+ * status or run that names no app cannot be told apart, so it is `unknown`.
  */
 function standing(
   required: RequiredCheck,
@@ -94,35 +98,52 @@ function standing(
   }
   const mine = runs.filter((e) => named(e) && e.app === required.appId)
   if (mine.length > 0) return worst(mine) === 'running' ? 'running' : 'ok'
-  return runs.some((e) => named(e) && e.app === null) ? 'unknown' : 'missing'
+  // a status carries no app, and a run that names none cannot be told apart: neither can be shown to be the pinned app's
+  return runs.some((e) => named(e) && e.app === null) || statuses.some(named)
+    ? 'unknown'
+    : 'missing'
 }
 
-export function classifyChecks(inputs: PrStateInputs): ChecksState {
+/** The `checks` set, and whether any result could not be classified (the cause of an `unknown`). */
+export function evaluateChecks(inputs: PrStateInputs): {
+  state: ChecksState
+  unclassified: boolean
+} {
   const runs = latestByName(inputs.checkRuns.entries)
   const statuses = latestByName(inputs.statuses.entries)
   const seen = [...runs, ...statuses]
-  if (seen.some((e) => e.outcome === 'fail')) return 'failing'
-  if (!inputs.checkRuns.complete || !inputs.statuses.complete) return 'unreadable'
-  if (seen.some((e) => e.outcome === 'unknown')) return 'unknown'
-
   const { rules, classic } = inputs
+  const classicRequired =
+    typeof classic === 'object' ? classic.required : classic === 'none' ? [] : inputs.branchRequired
+  const required = [...(rules?.required ?? []), ...(classicRequired ?? [])]
+  const stands = required.map((r) => standing(r, runs, statuses))
+  const unclassified = seen.some((e) => e.outcome === 'unknown') || stands.includes('unknown')
+  const done = (state: ChecksState): { state: ChecksState; unclassified: boolean } => ({
+    state,
+    unclassified,
+  })
+
+  if (seen.some((e) => e.outcome === 'fail')) return done('failing')
+  if (!inputs.checkRuns.complete || !inputs.statuses.complete) return done('unreadable')
+  if (seen.some((e) => e.outcome === 'unknown')) return done('unknown')
   if (
     rules === null ||
     rules.requiredMalformed ||
     (typeof classic === 'object' && classic.requiredMalformed)
   )
-    return 'unreadable'
-  if (rules.mergeGates) return 'unknown'
+    return done('unreadable')
+  if (rules.mergeGates) return done('unknown')
+  if (stands.includes('unknown')) return done('unknown')
+  if (stands.includes('missing') || stands.includes('running')) return done('pending')
+  // an optional check still running could fail after an approval; a deployment waiting for a person is left out
+  if (seen.some((e) => e.outcome === 'running' && !e.waiting)) return done('pending')
+  // classic protection and the branch endpoint both unreadable: classic's required checks are not known
+  if (classicRequired === null) return done('unreadable')
+  return done(required.length === 0 ? 'none_required' : 'passing')
+}
 
-  const classicRequired =
-    typeof classic === 'object' ? classic.required : classic === 'none' ? [] : inputs.branchRequired
-  const required = [...rules.required, ...(classicRequired ?? [])]
-  const stands = required.map((r) => standing(r, runs, statuses))
-  if (stands.includes('unknown')) return 'unknown'
-  if (stands.includes('missing') || stands.includes('running')) return 'pending'
-  // classic protection could not be read and neither could the branch endpoint: its required checks are not known
-  if (classicRequired === null) return 'unreadable'
-  return required.length === 0 ? 'none_required' : 'passing'
+export function classifyChecks(inputs: PrStateInputs): ChecksState {
+  return evaluateChecks(inputs).state
 }
 
 type Say = 'on' | 'off' | 'unreadable'
@@ -169,24 +190,32 @@ export function classifyRequiresUpToDate(
   rules: RulesFacts | null,
   classic: PrStateInputs['classic'],
 ): RequiresUpToDate {
-  if (rules?.strictPolicy === true || (typeof classic === 'object' && classic.strict)) return 'yes'
-  return rules === null || classic === 'unreadable' ? 'unknown' : 'no'
+  const classicStrict = typeof classic === 'object' ? classic.strict : false
+  if (rules?.strictPolicy === true || classicStrict === true) return 'yes'
+  if (rules === null || rules.strictPolicy === null) return 'unknown'
+  return classic === 'unreadable' || classicStrict === null ? 'unknown' : 'no'
+}
+
+export function classifyBehind(pull: PullMergeFacts, behindBy: number | null): boolean | 'unknown' {
+  if (pull.mergeableState === 'behind') return true
+  return behindBy === null ? 'unknown' : behindBy > 0
 }
 
 export function classifyPrState(inputs: PrStateInputs): PrState {
   const { pull, rules, classic } = inputs
+  const checks = evaluateChecks(inputs)
   return {
     headSha: pull.headSha,
     baseRef: pull.baseRef,
     state: pull.state,
     draft: pull.draft,
     conflicts: classifyConflicts(pull),
-    behind: pull.mergeableState === 'behind',
+    behind: classifyBehind(pull, inputs.behindBy),
     requiresUpToDate: classifyRequiresUpToDate(rules, classic),
-    checks: classifyChecks(inputs),
+    checks: checks.state,
     mergeGates: rules?.mergeGates ?? false,
+    checkUnclassified: checks.unclassified,
     staleApprovalRule: classifyStaleApprovalRule(rules, classic),
-    teamReviewRequested: inputs.teamReviewRequested,
   }
 }
 
@@ -205,24 +234,26 @@ const CHECK_LINES: Readonly<Record<Exclude<ChecksState, 'passing' | 'none_requir
 }
 
 const MERGE_GATE_LINE =
-  'Not approvable: the base branch has merge rules (workflows, code scanning, deployments or a merge queue) that PRowlet cannot check.'
+  'Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.'
 
 /** The lines about a pull request's state for a review's summary: fixed sentences, nothing from GitHub. */
 export function renderPrStateLines(state: PrState): string[] {
   const lines: string[] = []
   if (state.state === 'closed') lines.push('Not approvable: this pull request is closed.')
-  else if (state.state === 'unknown')
-    lines.push('Not approvable: whether this pull request is open could not be read.')
   if (state.draft) lines.push('Not approvable until the pull request is ready for review.')
   if (state.conflicts !== 'clean') lines.push(CONFLICT_LINES[state.conflicts])
-  if (state.checks === 'unknown' && state.mergeGates) lines.push(MERGE_GATE_LINE)
-  else if (state.checks !== 'passing' && state.checks !== 'none_required')
+  if (state.checks === 'unknown') {
+    if (state.checkUnclassified || !state.mergeGates) lines.push(CHECK_LINES.unknown)
+    if (state.mergeGates) lines.push(MERGE_GATE_LINE)
+  } else if (state.checks !== 'passing' && state.checks !== 'none_required')
     lines.push(CHECK_LINES[state.checks])
-  if (state.behind) {
+  if (state.behind === true) {
     lines.push('The branch is behind its base.')
     if (state.requiresUpToDate === 'yes')
       lines.push('The base requires an up-to-date branch; approval waits for it.')
   }
+  if (state.behind === 'unknown' && state.requiresUpToDate !== 'no')
+    lines.push('Whether the branch is behind its base could not be read.')
   if (state.requiresUpToDate === 'unknown')
     lines.push('Whether the base requires an up-to-date branch could not be read.')
   if (state.staleApprovalRule === 'off')

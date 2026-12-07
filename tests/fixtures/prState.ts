@@ -12,18 +12,35 @@ export const PULL_PATH = `/repos/${REPO}/pulls/${NUMBER}$`
 
 export const REQUIRED = ['build / compile', 'build / unit', 'lint / style', 'security / audit']
 
-/** A pull request answer: the fields the reader uses, plus some it ignores. */
-export const pullBody = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
-  number: NUMBER,
-  state: 'open',
-  draft: false,
-  mergeable: true,
-  mergeable_state: 'blocked',
-  rebaseable: true,
-  head: { sha: HEAD, ref: 'feature/retry' },
-  base: { ref: 'main', sha: 'a'.repeat(40) },
-  ...over,
-})
+/** A pull request answer: the fields the reader uses, plus the ones the shared pull parser needs. `head` and `base` merge into the defaults. */
+export const pullBody = (over: Record<string, unknown> = {}): Record<string, unknown> => {
+  const { head, base, ...rest } = over
+  return {
+    number: NUMBER,
+    title: 'Add the retry helper',
+    state: 'open',
+    draft: false,
+    mergeable: true,
+    mergeable_state: 'blocked',
+    rebaseable: true,
+    created_at: '2026-12-01T10:00:00Z',
+    user: { login: 'sam-author', type: 'User' },
+    labels: [],
+    requested_reviewers: [],
+    requested_teams: [{ id: 3, slug: 'platform-reviewers', name: 'Platform reviewers' }],
+    head: head === null ? null : { sha: HEAD, ref: 'feature/retry', ...(head as object) },
+    base:
+      base === null
+        ? null
+        : {
+            ref: 'main',
+            sha: 'a'.repeat(40),
+            repo: { id: 5001, full_name: REPO },
+            ...(base as object),
+          },
+    ...rest,
+  }
+}
 
 export const conflictedPull = pullBody({
   mergeable: false,
@@ -37,6 +54,7 @@ export const run = (
   conclusion: string | null,
   id: number,
   app?: number,
+  suite?: number,
 ) => ({
   id,
   name,
@@ -44,6 +62,7 @@ export const run = (
   conclusion,
   head_sha: HEAD,
   ...(app === undefined ? {} : { app: { id: app, slug: 'some-app' } }),
+  ...(suite === undefined ? {} : { check_suite: { id: suite } }),
 })
 
 /** Five successful and three skipped runs, none of them one of the required contexts. */
@@ -166,9 +185,14 @@ export const branchBody = (
   },
 })
 
-export const reviewersWithTeam = {
-  users: [],
-  teams: [{ slug: 'platform-reviewers', name: 'Platform reviewers' }],
+/** A branch protected by rulesets only: classic protection is not enabled. */
+export const rulesetOnlyBranch = {
+  name: 'main',
+  protected: true,
+  protection: {
+    enabled: false,
+    required_status_checks: { enforcement_level: 'off', contexts: [], checks: [] },
+  },
 }
 
 export type Scenario = {
@@ -178,7 +202,7 @@ export type Scenario = {
   branch?: Reply
   runs?: Reply
   status?: Reply
-  reviewers?: Reply
+  compare?: Reply
   repo?: string
 }
 
@@ -195,10 +219,7 @@ export function scenario(s: Scenario = {}): FakeGithub {
   gh.on(`/repos/${repo}/branches/main$`, s.branch ?? ok(branchBody('off', [])))
   gh.on(`/repos/${repo}/commits/${HEAD}/check-runs`, s.runs ?? ok(observedRuns))
   gh.on(`/repos/${repo}/commits/${HEAD}/status`, s.status ?? ok(observedStatus))
-  gh.on(
-    `/repos/${repo}/pulls/${NUMBER}/requested_reviewers`,
-    s.reviewers ?? ok({ users: [], teams: [] }),
-  )
+  gh.on(`/repos/${repo}/compare/`, s.compare ?? ok({ behind_by: 0, ahead_by: 2, status: 'ahead' }))
   return gh
 }
 

@@ -25,7 +25,6 @@ import {
   observedStatus,
   ok,
   pullBody,
-  reviewersWithTeam,
   rulesWith,
   run,
   scenario,
@@ -53,8 +52,8 @@ describe('the pull request', () => {
       requiresUpToDate: 'unknown',
       checks: 'passing',
       mergeGates: false,
+      checkUnclassified: false,
       staleApprovalRule: 'unreadable',
-      teamReviewRequested: false,
     })
   })
 
@@ -105,16 +104,13 @@ describe('the pull request', () => {
     }
   })
 
-  it('reports draft and closed, and an unknown state word as unknown', async () => {
+  it('reports draft and closed, and refuses a state word that is neither', async () => {
     assert.equal((await read(scenario({ pull: ok(pullBody({ draft: true })) }))).draft, true)
     assert.equal(
       (await read(scenario({ pull: ok(pullBody({ state: 'closed' })) }))).state,
       'closed',
     )
-    assert.equal(
-      (await read(scenario({ pull: ok(pullBody({ state: 'merged?' })) }))).state,
-      'unknown',
-    )
+    await assert.rejects(read(scenario({ pull: ok(pullBody({ state: 'merged?' })) })), GithubError)
   })
 
   it('fails loudly when the pull cannot be read or is malformed', async () => {
@@ -131,20 +127,6 @@ describe('the pull request', () => {
     }
   })
 
-  it('records only whether a team is a requested reviewer', async () => {
-    assert.equal(
-      (await read(scenario({ reviewers: ok(reviewersWithTeam) }))).teamReviewRequested,
-      true,
-    )
-    assert.equal(
-      (await read(scenario({ reviewers: ok({ users: [{ login: 'x' }], teams: [] }) })))
-        .teamReviewRequested,
-      false,
-    )
-    assert.equal((await read(scenario({ reviewers: ok({ users: [] }) }))).teamReviewRequested, null)
-    assert.equal((await read(scenario({ reviewers: json(500, {}) }))).teamReviewRequested, null)
-  })
-
   it('sends only GET reads of the documented paths', async () => {
     const gh = scenario()
     await read(gh)
@@ -153,9 +135,9 @@ describe('the pull request', () => {
       `/repos/${REPO}/rules/branches/main?per_page=100&page=1`,
       `/repos/${REPO}/branches/main/protection`,
       `/repos/${REPO}/branches/main`,
+      `/repos/${REPO}/compare/main...${HEAD}?per_page=1`,
       `/repos/${REPO}/commits/${HEAD}/check-runs?per_page=100&page=1`,
       `/repos/${REPO}/commits/${HEAD}/status?per_page=100&page=1`,
-      `/repos/${REPO}/pulls/${NUMBER}/requested_reviewers`,
     ])
   })
 
@@ -229,11 +211,19 @@ describe('checks', () => {
       'pending',
     ],
     [
-      'a non-required run still running does not hold back passing',
-      {
-        runs: runsOf(run('optional / slow', 'queued', null, 1)),
-      },
+      'a non-required run still running holds checks pending',
+      { runs: runsOf(run('optional / slow', 'queued', null, 1)) },
+      'pending',
+    ],
+    [
+      'a non-required deployment waiting for a person does not',
+      { runs: runsOf(run('optional / deploy', 'waiting', null, 1)) },
       'passing',
+    ],
+    [
+      'a non-required status still pending holds checks pending',
+      { status: statusesOf(...requiredStatuses(), status('extra / slow', 'pending', 50)) },
+      'pending',
     ],
     [
       'a required status that failed',
@@ -316,21 +306,29 @@ describe('checks', () => {
     })
   }
 
-  it('uses the latest result per name: a newer success replaces an older failure, and the reverse', async () => {
+  it('uses the latest result per job: in one suite a newer success replaces an older failure, and the reverse', async () => {
     const recovered = scenario({
       runs: runsOf(
-        run('optional / x', 'completed', 'failure', 1),
-        run('optional / x', 'completed', 'success', 2),
+        run('optional / x', 'completed', 'failure', 1, 15368, 70),
+        run('optional / x', 'completed', 'success', 2, 15368, 70),
       ),
     })
     assert.equal((await read(recovered)).checks, 'passing')
     const regressed = scenario({
       runs: runsOf(
-        run('optional / x', 'completed', 'success', 2),
-        run('optional / x', 'completed', 'failure', 3),
+        run('optional / x', 'completed', 'success', 2, 15368, 70),
+        run('optional / x', 'completed', 'failure', 3, 15368, 70),
       ),
     })
     assert.equal((await read(regressed)).checks, 'failing')
+    // the same job name in two workflows (two suites) of one app: a newer success elsewhere hides nothing
+    const otherSuite = scenario({
+      runs: runsOf(
+        run('optional / x', 'completed', 'failure', 1, 15368, 70),
+        run('optional / x', 'completed', 'success', 9, 15368, 71),
+      ),
+    })
+    assert.equal((await read(otherSuite)).checks, 'failing')
     const oldStatus = scenario({
       status: statusesOf(status(REQUIRED[0] as string, 'failure', 1), ...requiredStatuses()),
     })
@@ -504,8 +502,8 @@ describe('the summary lines', () => {
     requiresUpToDate: 'no',
     checks: 'passing',
     mergeGates: false,
+    checkUnclassified: false,
     staleApprovalRule: 'on',
-    teamReviewRequested: false,
   }
   const goldens: [string, Partial<PrState>, string[]][] = [
     ['nothing to say', {}, []],
@@ -554,11 +552,6 @@ describe('the summary lines', () => {
     ['draft', { draft: true }, ['Not approvable until the pull request is ready for review.']],
     ['closed', { state: 'closed' }, ['Not approvable: this pull request is closed.']],
     [
-      'state unknown',
-      { state: 'unknown' },
-      ['Not approvable: whether this pull request is open could not be read.'],
-    ],
-    [
       'stale rule off',
       { staleApprovalRule: 'off' },
       ['The base branch does not dismiss approvals when new commits are pushed.'],
@@ -589,11 +582,9 @@ describe('the summary lines', () => {
         pull: ok(pullBody({ base: { ref: 'main' }, mergeable_state: 'behind' })),
         runs: runsOf(run(hostile, 'completed', 'failure', 1)),
         status: statusesOf(status(`${hostile}-status`, 'pending', 2)),
-        reviewers: ok({ users: [], teams: [{ slug: hostile, name: hostile }] }),
       }),
     )
     const text = JSON.stringify(state) + renderPrStateLines(state).join('\n')
     assert.ok(!text.includes(hostile))
-    assert.equal(state.teamReviewRequested, true)
   })
 })

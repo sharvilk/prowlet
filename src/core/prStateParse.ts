@@ -3,17 +3,14 @@
 // shape that is wrong becomes `bad_response`, so nothing is guessed. No text from GitHub is kept
 // except the names of checks and contexts, which are only compared and never shown.
 
-import { GithubError } from './github-errors.js'
-import { MAX_BASE_REF_CHARS, arr, bad, bool, obj, str } from './github-parse.js'
-
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+import { arr, bad, obj, parsePull, str } from './github-parse.js'
 
 export type Mergeable = true | false | null | 'invalid'
 
 export type PullMergeFacts = {
   headSha: string
   baseRef: string
-  state: 'open' | 'closed' | 'unknown'
+  state: 'open' | 'closed'
   draft: boolean
   mergeable: Mergeable
   /** GitHub's `mergeable_state` when it is one of the known words, else null. */
@@ -32,26 +29,19 @@ export const MERGEABLE_STATES = [
 ] as const
 export type MergeableState = (typeof MERGEABLE_STATES)[number]
 
-function hasControl(text: string): boolean {
-  return [...text].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
-}
-
 export function parsePullMergeFacts(json: unknown): PullMergeFacts {
-  const pull = obj(json, 'pull')
-  const head = obj(pull['head'], 'pull.head')
-  const base = obj(pull['base'], 'pull.base')
-  const headSha = str(head, 'sha', 'pull.head').toLowerCase()
-  if (!SHA.test(headSha)) bad('pull.head.sha')
-  const baseRef = str(base, 'ref', 'pull.base')
-  if (baseRef.length > MAX_BASE_REF_CHARS || hasControl(baseRef)) bad('pull.base.ref')
-  const rawState = pull['state']
-  const mergeable = pull['mergeable']
-  const rawMergeState = pull['mergeable_state']
+  const pull = parsePull(json)
+  const raw = obj(json, 'pull')
+  // parsePull cleans control characters out of a branch name; a name that changed is not the branch asked about
+  const baseRef = str(obj(raw['base'], 'pull.base'), 'ref', 'pull.base')
+  if (baseRef !== pull.baseRef) bad('pull.base.ref')
+  const mergeable = raw['mergeable']
+  const rawMergeState = raw['mergeable_state']
   return {
-    headSha,
-    baseRef,
-    state: rawState === 'open' || rawState === 'closed' ? rawState : 'unknown',
-    draft: bool(pull, 'draft', 'pull'),
+    headSha: pull.headSha,
+    baseRef: pull.baseRef,
+    state: pull.state,
+    draft: pull.draft,
     mergeable:
       mergeable === true || mergeable === false || mergeable === null ? mergeable : 'invalid',
     mergeableState: (MERGEABLE_STATES as readonly unknown[]).includes(rawMergeState)
@@ -72,9 +62,11 @@ export type CheckEntry = {
   name: string
   app: number | null
   outcome: Outcome
-  /** Runs share a key when they have the same name and app; null for an entry that must never be merged. */
+  /** Entries share a key when they are the same job (suite, name and app) or the same status context; null for an entry that must never be merged. */
   key: string | null
   id: number
+  /** A check run whose status is `waiting` (a deployment waiting for a person). */
+  waiting: boolean
 }
 
 export const RUNNING_WORDS: readonly string[] = [
@@ -110,6 +102,7 @@ function entries(
   nameKey: string,
   outcomeOf: (item: Record<string, unknown>) => Outcome,
   appOf: (item: Record<string, unknown>) => number | null,
+  keyOf: (item: Record<string, unknown>, name: string, app: number | null) => string | null,
 ): CheckEntry[] {
   return list.map((item, index) => {
     const malformed = {
@@ -118,6 +111,7 @@ function entries(
       outcome: 'unknown' as const,
       key: null,
       id: -1,
+      waiting: false,
     }
     if (typeof item !== 'object' || item === null || Array.isArray(item)) return malformed
     const o = item as Record<string, unknown>
@@ -126,8 +120,15 @@ function entries(
     const id = o['id']
     const app = appOf(o)
     if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 0)
-      return { name, app, outcome: 'unknown', key: null, id: -1 }
-    return { name, app, outcome: outcomeOf(o), key: `${name}\u0000${app ?? ''}`, id }
+      return { name, app, outcome: 'unknown', key: null, id: -1, waiting: false }
+    return {
+      name,
+      app,
+      outcome: outcomeOf(o),
+      key: keyOf(o, name, app),
+      id,
+      waiting: o['status'] === 'waiting',
+    }
   })
 }
 
@@ -155,6 +156,14 @@ export function parseCheckRunsPage(json: unknown): Page {
         typeof o['app'] === 'object' && o['app'] !== null
           ? positiveId((o['app'] as Record<string, unknown>)['id'])
           : null,
+      // re-runs of a job stay in its suite; a run with no suite id is never merged with another
+      (o, name, app) => {
+        const suite =
+          typeof o['check_suite'] === 'object' && o['check_suite'] !== null
+            ? positiveId((o['check_suite'] as Record<string, unknown>)['id'])
+            : null
+        return suite === null ? null : `${suite}\u0000${name}\u0000${app ?? ''}`
+      },
     ),
     total: totalOf(body),
   }
@@ -169,15 +178,17 @@ export function parseStatusesPage(json: unknown): Page {
       'context',
       (o) => commitStatusOutcome(o['state']),
       () => null,
+      (_o, name) => `status\u0000${name}`,
     ),
     total: totalOf(body),
   }
 }
 
 /**
- * The newest entry for each name and app: the highest id, and the later one in the list on a tie.
- * Two apps' runs with one name are separate entries, so one app's success never hides another's
- * failure; an entry with no key is always kept.
+ * The newest entry for each job: the highest id, and the later one in the list on a tie. A job is a
+ * check run's suite, name and app (re-runs stay in their suite), or a status context. Runs of one
+ * name from different suites or apps are separate entries, so a newer success elsewhere never hides
+ * a failure; an entry with no key is always kept.
  */
 export function latestByName(all: readonly CheckEntry[]): CheckEntry[] {
   const latest = new Map<string, CheckEntry>()
@@ -201,7 +212,6 @@ export const MERGE_GATE_RULES: readonly string[] = [
   'workflows',
   'code_scanning',
   'required_deployments',
-  'merge_queue',
 ]
 
 /** What the branch rules say, with `null` where a value was missing or the wrong type. */
@@ -209,7 +219,8 @@ export type RulesFacts = {
   required: RequiredCheck[]
   /** A `required_status_checks` rule whose list could not be read: the required set is unknown. */
   requiredMalformed: boolean
-  strictPolicy: boolean
+  /** True when a rule requires an up-to-date branch; null when a rule's flag is missing or not a boolean. */
+  strictPolicy: boolean | null
   /** One entry per `pull_request` rule. */
   pullRequestRules: { dismissStale: boolean | null; lastPush: boolean | null }[]
   /** A rule that gates merging without naming a context is present. */
@@ -233,6 +244,8 @@ export function parseRules(json: unknown): RulesFacts {
     pullRequestRules: [],
     mergeGates: false,
   }
+  let strictSeen = false
+  let strictUnknown = false
   for (const item of arr(json, 'rules')) {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) bad('rules[]')
     const rule = item as Record<string, unknown>
@@ -258,7 +271,9 @@ export function parseRules(json: unknown): RulesFacts {
           facts.required.push({ context: o['context'], appId })
         else facts.requiredMalformed = true
       }
-      if (params?.['strict_required_status_checks_policy'] === true) facts.strictPolicy = true
+      const strict = params?.['strict_required_status_checks_policy']
+      if (strict === true) strictSeen = true
+      else if (typeof strict !== 'boolean') strictUnknown = true
     } else if (rule['type'] === 'pull_request') {
       facts.pullRequestRules.push({
         dismissStale:
@@ -267,6 +282,7 @@ export function parseRules(json: unknown): RulesFacts {
       })
     }
   }
+  facts.strictPolicy = strictSeen ? true : strictUnknown ? null : false
   return facts
 }
 
@@ -298,7 +314,8 @@ function requiredFromClassic(checks: Record<string, unknown>): RequiredCheck[] |
 export type ClassicFacts = {
   required: RequiredCheck[]
   requiredMalformed: boolean
-  strict: boolean
+  /** Null when `strict` is missing or not a boolean. */
+  strict: boolean | null
   /** Null when the protection has no pull request review requirement. */
   reviews: { dismissStale: boolean | null; lastPush: boolean | null } | null
 }
@@ -316,7 +333,7 @@ export function parseClassicProtection(json: unknown): ClassicFacts {
     if (typeof checks !== 'object' || Array.isArray(checks)) facts.requiredMalformed = true
     else {
       const c = checks as Record<string, unknown>
-      if (c['strict'] === true) facts.strict = true
+      facts.strict = typeof c['strict'] === 'boolean' ? c['strict'] : null
       const required = requiredFromClassic(c)
       if (required === null) facts.requiredMalformed = true
       else facts.required = required
@@ -334,42 +351,41 @@ export function parseClassicProtection(json: unknown): ClassicFacts {
   return facts
 }
 
+/** What the branch endpoint shows a caller who is not an admin about classic protection. */
+export type BranchFacts = {
+  /** False when classic protection is not enabled on the branch (it may still be protected by rulesets). */
+  enabled: boolean
+  required: RequiredCheck[]
+}
+
 /**
  * The required checks the branch endpoint (`GET .../branches/{branch}`) shows to a caller who is not
- * an admin: `protection.required_status_checks`, where an enforcement level of `off` means none.
- * It carries no `strict` flag and no review flags.
+ * an admin: `protection.required_status_checks`, where an enforcement level of `off` means none. It
+ * carries no `strict` flag and no review flags. A shape this does not expect (an enabled protection
+ * with no required-checks object, a level that is not text, an object with neither list) is
+ * `bad_response`, never an empty list.
  */
-export function parseBranchRequired(json: unknown): RequiredCheck[] {
+export function parseBranchRequired(json: unknown): BranchFacts {
   const branch = obj(json, 'branch')
   const protection = branch['protection']
   if (protection === undefined || protection === null) {
-    if (branch['protected'] === false) return []
+    if (branch['protected'] === false) return { enabled: false, required: [] }
     bad('branch.protection')
   }
   const p = obj(protection, 'branch.protection')
-  if (p['enabled'] === false) return []
-  const checks = p['required_status_checks']
-  if (checks === undefined || checks === null) return []
-  const c = obj(checks, 'branch.required_status_checks')
-  if (c['enforcement_level'] === 'off') return []
+  if (p['enabled'] === false) return { enabled: false, required: [] }
+  const c = obj(p['required_status_checks'], 'branch.required_status_checks')
+  const level = c['enforcement_level']
+  if (typeof level !== 'string') bad('branch.required_status_checks.enforcement_level')
+  if (level === 'off') return { enabled: true, required: [] }
+  if (c['contexts'] === undefined && c['checks'] === undefined) bad('branch.required_status_checks')
   const required = requiredFromClassic(c)
   if (required === null) bad('branch.required_status_checks')
-  return required
+  return { enabled: true, required }
 }
 
-/** True when a team is among the requested reviewers; null when the answer is not the expected shape. */
-export function parseTeamRequested(json: unknown): boolean | null {
-  try {
-    const teams = arr(obj(json, 'requested reviewers')['teams'], 'teams')
-    return teams.some(
-      (t) =>
-        typeof t === 'object' &&
-        t !== null &&
-        typeof (t as Record<string, unknown>)['slug'] === 'string' &&
-        (t as Record<string, unknown>)['slug'] !== '',
-    )
-  } catch (error) {
-    if (error instanceof GithubError) return null
-    throw error
-  }
+/** How many commits the base is ahead of the head, from a compare answer; null when it is not a whole number. */
+export function parseBehindBy(json: unknown): number | null {
+  const value = obj(json, 'compare')['behind_by']
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
 }

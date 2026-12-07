@@ -4,10 +4,10 @@
 //   GET /repos/{o}/{r}/pulls/{n}                         mergeable, mergeable_state, draft, state, head, base ref
 //   GET /repos/{o}/{r}/rules/branches/{base}             required checks, strict policy, pull request rule (paged)
 //   GET /repos/{o}/{r}/branches/{base}/protection        classic protection (needs admin; 404 or 403 = unreadable)
-//   GET /repos/{o}/{r}/branches/{base}                   only when classic protection is unreadable: the required checks a non-admin can see
+//   GET /repos/{o}/{r}/branches/{base}                   only when classic protection is unreadable: whether it is enabled and which checks it requires, as a non-admin sees them
 //   GET /repos/{o}/{r}/commits/{head}/check-runs         paged, compared with total_count
 //   GET /repos/{o}/{r}/commits/{head}/status             paged
-//   GET /repos/{o}/{r}/pulls/{n}/requested_reviewers     whether a team is asked
+//   GET /repos/{o}/{r}/compare/{base}...{head}           behind_by: is the head behind its base (per_page=1)
 //
 // and hands them to `classifyPrState` (prState.ts). The pull read fails loudly (a typed
 // `GithubError`: the pull request cannot be judged without it). Every other read is soft: a read that
@@ -22,14 +22,21 @@ import { classifyPrState, classifyStaleApprovalRule } from './prState.js'
 import type { PrState, PrStateInputs, StaleApprovalRule } from './prState.js'
 import {
   parseCheckRunsPage,
+  parseBehindBy,
   parseBranchRequired,
   parseClassicProtection,
   parsePullMergeFacts,
   parseRules,
   parseStatusesPage,
-  parseTeamRequested,
 } from './prStateParse.js'
-import type { ClassicFacts, Listing, Page, RequiredCheck, RulesFacts } from './prStateParse.js'
+import type {
+  BranchFacts,
+  ClassicFacts,
+  Listing,
+  Page,
+  RequiredCheck,
+  RulesFacts,
+} from './prStateParse.js'
 import type { GithubHttp } from './watch-ports.js'
 import type { RepoKey } from './watch-types.js'
 
@@ -68,7 +75,10 @@ async function readPages<T>(
       const res = await readGithub(http, `${path}?per_page=${PAGE_SIZE}&page=${page}`)
       const got = take(res.body)
       all.push(...got.items)
-      if (nextPage(linkOf(res.headers)) !== null) continue
+      const link = linkOf(res.headers)
+      if (nextPage(link) !== null) continue
+      // a next link that cannot be followed is not the last page
+      if (link !== undefined && /rel="next"/.test(link)) return { items: all, complete: false }
       if (!checkCount) return { items: all, complete: true }
       if (got.total !== null) return { items: all, complete: all.length >= got.total }
       return { items: all, complete: got.items.length < PAGE_SIZE }
@@ -99,12 +109,12 @@ async function readRules(
   }
 }
 
-/** The required checks a non-admin can see on the branch; null when that read failed. */
+/** What a non-admin can see of classic protection on the branch; null when that read failed. */
 async function readBranchRequired(
   http: GithubHttp,
   repo: RepoKey,
   branch: string,
-): Promise<RequiredCheck[] | null> {
+): Promise<BranchFacts | null> {
   const { owner, name } = splitRepoKey(repo)
   try {
     const res = await readGithub(http, `/repos/${owner}/${name}/branches/${branchPath(branch)}`)
@@ -154,13 +164,34 @@ async function readChecks(
   return { entries: read.items, complete: read.complete }
 }
 
-async function readTeamRequested(http: GithubHttp, path: string): Promise<boolean | null> {
+/** How many commits the base is ahead of the head; null when the compare read failed or is not a number. */
+async function readBehindBy(http: GithubHttp, path: string): Promise<number | null> {
   try {
-    return parseTeamRequested((await readGithub(http, path)).body)
+    return parseBehindBy((await readGithub(http, path)).body)
   } catch (error) {
     if (error instanceof GithubError) return null
     throw error
   }
+}
+
+/**
+ * Classic protection as far as it can be known. When it cannot be read (not an admin), the branch
+ * endpoint shows whether it is enabled and which checks it requires: a branch with it not enabled
+ * counts as having none, so rulesets alone decide; otherwise the required checks are taken from it.
+ */
+async function readClassicView(
+  http: GithubHttp,
+  repo: RepoKey,
+  branch: string,
+): Promise<{
+  classic: ClassicFacts | 'none' | 'unreadable'
+  branchRequired: RequiredCheck[] | null
+}> {
+  const classic = await readClassic(http, repo, branch)
+  if (classic !== 'unreadable') return { classic, branchRequired: null }
+  const seen = await readBranchRequired(http, repo, branch)
+  if (seen !== null && !seen.enabled) return { classic: 'none', branchRequired: null }
+  return { classic, branchRequired: seen === null ? null : seen.required }
 }
 
 /** The state of one pull request at its current head. Throws `GithubError` when the pull itself cannot be read. */
@@ -173,23 +204,22 @@ export async function readPrState(
   const base = `/repos/${owner}/${name}`
   const pull = parsePullMergeFacts((await readGithub(http, `${base}/pulls/${number}`)).body)
   const rules = await readRules(http, repo, pull.baseRef)
-  const classic = await readClassic(http, repo, pull.baseRef)
+  const { classic, branchRequired } = await readClassicView(http, repo, pull.baseRef)
   const inputs: PrStateInputs = {
     pull,
     rules,
     classic,
-    branchRequired:
-      classic === 'unreadable' ? await readBranchRequired(http, repo, pull.baseRef) : null,
+    branchRequired,
+    behindBy: await readBehindBy(
+      http,
+      `${base}/compare/${branchPath(pull.baseRef)}...${pull.headSha}?per_page=1`,
+    ),
     checkRuns: await readChecks(
       http,
       `${base}/commits/${pull.headSha}/check-runs`,
       parseCheckRunsPage,
     ),
     statuses: await readChecks(http, `${base}/commits/${pull.headSha}/status`, parseStatusesPage),
-    teamReviewRequested: await readTeamRequested(
-      http,
-      `${base}/pulls/${number}/requested_reviewers`,
-    ),
   }
   return classifyPrState(inputs)
 }
@@ -200,8 +230,6 @@ export async function readStaleApprovalRule(
   repo: RepoKey,
   branch: string,
 ): Promise<StaleApprovalRule> {
-  return classifyStaleApprovalRule(
-    await readRules(http, repo, branch),
-    await readClassic(http, repo, branch),
-  )
+  const rules = await readRules(http, repo, branch)
+  return classifyStaleApprovalRule(rules, (await readClassicView(http, repo, branch)).classic)
 }
