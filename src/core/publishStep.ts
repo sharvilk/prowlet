@@ -39,7 +39,7 @@ import { NEEDS_YOU_SUMMARIES, decidePublication } from './publication-policy.js'
 import type { Decision, PullFacts as PolicyFacts } from './publication-types.js'
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
-import { NOT_POSTED_SUMMARIES, publish } from './publisher.js'
+import { AMBIGUOUS, NOT_POSTED_SUMMARIES, publish } from './publisher.js'
 import type { LivePull, NotPostedWhy, PublishFindings, PublishOutcome } from './publisher.js'
 import {
   findPendingReview,
@@ -107,8 +107,6 @@ const UNEXPECTED_SUMMARY =
   'PRowlet could not decide what to post for this review, so it needs your own review.'
 const WRITE_FAILED_SUMMARY = 'The review could not be written, so it needs your own review.'
 const TOO_LONG_SUMMARY = 'The review is too long to post, so it needs your own review.'
-/** Write failures after which GitHub may still have created the review. */
-const AMBIGUOUS: ReadonlySet<string> = new Set(['network', 'server', 'bad_response', 'internal'])
 const ACCESS_SUMMARY =
   'GitHub refused PRowlet access to the pull request (a login or permission problem), so it needs your own review.'
 const EARLIER_DRAFT_SUMMARY =
@@ -392,14 +390,14 @@ function recorded(
       : decision.kind === 'comment'
         ? ADOPTED_DRAFT_SUMMARY
         : undefined
-  const needsYou = summary !== undefined
+  const heldForOwner = summary !== undefined
   return {
     notification: reviewNotification(input, reviewId, {
-      kind: needsYou ? 'needs_you' : 'draft_ready',
+      kind: heldForOwner ? 'needs_you' : 'draft_ready',
       counts,
       ...(summary === undefined ? {} : { summary }),
     }),
-    ...outcomeFor(input, p, needsYou ? 'needs_you' : 'draft', reviewId),
+    ...outcomeFor(input, p, heldForOwner ? 'needs_you' : 'draft', reviewId),
     note: `${note} as review ${reviewId}`,
     events: [],
     reviewId,

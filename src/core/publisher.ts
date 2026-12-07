@@ -754,7 +754,12 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
 }
 
 /** Write failures after which GitHub may still have made the review. */
-const AMBIGUOUS: ReadonlySet<string> = new Set(['network', 'server', 'bad_response', 'internal'])
+export const AMBIGUOUS: ReadonlySet<string> = new Set([
+  'network',
+  'server',
+  'bad_response',
+  'internal',
+])
 
 async function lookedUp(look: () => Promise<number | null>): Promise<number | null> {
   try {
