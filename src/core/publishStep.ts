@@ -1,5 +1,6 @@
 // The step between "the review ended" and "the job is recorded done": decide what the review is
-// worth on GitHub, write it if that is a private draft, and hand back what the store should record.
+// worth on GitHub, write it (a private draft, or a Comment where the repository posts), and hand back
+// what the store should record.
 // `claimAndReview` calls it from one place and is the only caller of `store.finish`; this module
 // never touches the store.
 //
@@ -13,7 +14,9 @@
 //        │
 //        ├─ dry ──► decide and record only: a dry notification row, a history sentence; no writer is built
 //        └─ live ─► draft / needs-you with draft: publish() ─► one createPendingReview
-//                   comment: publish() ─► createPendingReview, a last look (head, pause, setting), submit COMMENT
+//                   comment: what the owner already has for this head (a Comment, a pending review) ─► nothing is
+//                            posted beside it; else publish() ─► the last look (pull request, pause, setting, skip
+//                            lists, still requested) ─► one createCommentReview, or a draft when the look says no
 //                   everything else: no write, a notice (or nothing)
 //
 // The result is what `finish` records in one transaction: the notification row, the outcome row

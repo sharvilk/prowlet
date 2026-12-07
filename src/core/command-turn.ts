@@ -15,7 +15,7 @@
 //   one fixed summary line and an exit code (0 for a clean review, 1 for a failure)
 //
 // After an ok review, `publishStep` (publishStep.ts) decides what it is worth on GitHub and, in a live
-// run, writes at most one review: a private draft, or a Comment submitted from one (only where the repository
+// run, writes at most one review: a private draft, or a Comment posted in one request (only where the repository
 // says `publish = "post"`); the job is then closed by `finishReviewed` below, the only
 // caller of `store.finish`. With `dry` the review is made, the decision is made and recorded
 // (the job is `done`, the history and `status` say it was a dry run, the notification row is marked

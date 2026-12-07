@@ -1,5 +1,6 @@
 // The one place PRowlet writes to GitHub: four review calls, over the owner's token. A review is
-// created pending (no `event`), so it is a draft until he submits it. Each operation returns a
+// created pending (no `event`), so it is a draft until he submits it, or, through `createCommentReview`,
+// created and submitted as a Comment in the one request (the event is fixed). Each operation returns a
 // result and never throws (an unexpected error becomes the `internal` failure); every failure is
 // one fixed sentence and a kind, so nothing GitHub sends back (its message text, its errors, a
 // response body) ends up in a sentence. The token is fetched for each request, sent only as a header, and never logged or returned.

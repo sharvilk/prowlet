@@ -1001,7 +1001,7 @@ The code decides that by running rows 13 onward on the same input (`decideAfterW
 pre-trust hit, a redaction, a forbidden tool call, a moved head, a repository mismatch, too big a diff or a PASS with a
 blocking finding gets no draft, while a fork with a nit and a clean PASS, a REVISE, a STOP, gate reasons or a
 sensitive file does (those rows allow a draft for a trusted requester too). Files outside the ordinary set (row 22a)
-use the findings rule too. Row 24 is settled: a dropped finding leaves a draft (or, where the repository posts, a Comment with the finding as a question) whether or not approval is turned on.
+use the findings rule too. Row 24 is settled: a dropped finding leaves a draft whether or not approval is turned on. Where the repository posts, a refuted finding is never posted (only a disputed one the verifier could not disprove is, as a question).
 Migrations, secrets and infrastructure on the fixed list still matter, and for exactly this reason: written as
 ordinary code (`app/migrations/0002_auto.py`, `src/secrets.ts`, `infra/app.ts`) they pass the allow-list, so only the
 fixed list sends them to the owner.
@@ -1343,9 +1343,11 @@ reviewed commit. A `comment` decision is one `createCommentReview` call: the sam
 `COMMENT`, so the review is submitted at once and nothing is left pending. The writer the publisher gets has no call
 that takes an event, so no approval and no request for changes can leave it. Right before that call, after the pull
 request was read again and passed (open, not a draft, head still the reviewed head, not the owner's own), the publisher
-asks `beforeSubmit`, supplied by the publish step: PRowlet is not paused, `config.toml` read again still says
-`publish = "post"` for the repository, and neither the pull request's labels nor its author are on the skip lists. If
-the answer is a reason (`paused`, `setting_changed`, `skipped`, `unreadable`), nothing is posted and the same review is
+asks `beforeSubmit`, supplied by the publish step: PRowlet is not paused (an unreadable pause switch is `unreadable`, not
+`paused`), `config.toml` read again still says `publish = "post"` for the repository, neither the pull request's labels
+nor its author are on the skip lists, and the owner is still a requested reviewer, directly or through one of their teams
+(the same check the head-move pass uses; teams that cannot be listed count any requested team). If the answer is a
+reason (`paused`, `setting_changed`, `skipped`, `not_requested`, `unreadable`), nothing is posted and the same review is
 made as a private draft with the drafted footer (`kept_as_draft`; the owner is told with a needs-you notice that says
 which). A reply to the Comment that is not a submitted review (`COMMENTED`, for the commit sent) is a `bad_response`. A
 Comment whose answer may have been lost is looked up before it is called a failure: `lookUpPosted` lists the owner's
@@ -1358,10 +1360,11 @@ dropped, under `Refuted by the verifier, shown so none is lost`, each headed `Re
 never lists them. The body starts with the summary line, which counts the
 findings by severity, highest first, then questions, refuted findings (a draft only) and nits: `PRowlet found 2 minor findings and 1 question; comments
 on the changed lines: 1, and the rest are listed below.` (a short Comment, the policy's `no_blocking`, starts
-`No blocking findings. Not approved because: <reason>.`, where the reason is the clauses of the pull request state's
-blocking notes (`prState.ts` builds each note once, with its sentence, whether it blocks and a fixed clause), else `approving is not switched on in PRowlet`). Then, when they apply, one line saying the review
+`No blocking findings. Not approved because: approving is not switched on in PRowlet.`, the one reason while approval is
+switched off). Then, when they apply, one line saying the review
 was given because a team was asked (``Reviewed because the `<slug>` team was asked for review.``, or `a team you are on`
-when the slug cannot be read) and the pull request's state notes as a list. The body ends with the footer, `Posted by
+when the slug cannot be read) and the pull request's state notes as a list (`prState.ts` builds each note once, with its sentence and whether it blocks
+an approval; a posted Comment lists only the notes that block, a draft lists them all). The body ends with the footer, `Posted by
 PRowlet for @<owner> · reviewed at <sha>` for a Comment or `Drafted with PRowlet, checked and sent by @<owner> ·
 reviewed at <sha>` for a draft (anything left pending, such as a Comment the last look refused, gets the drafted footer), then a line naming the lenses that ran, a line `Reviewed from the diff only: ...`
 naming the files no Read opened in full, the deleted files (`(deleted)`) and the exempt binary files (`(binary, not
@@ -1491,7 +1494,7 @@ It never throws: a fault inside it ends as a needs-you notice.
                     (every review that is written first reads the pull request's state: readPrState ─► renderPrStateLines for the body; a failed
                      read, or a state for another head, is the one line `The pull request's state could not be read.` and never stops the review)
                     draft / needs-you+draft     GET pull again, then one pending review (one retry with the comments moved into the body if GitHub refuses a line) (the publisher), counts: every finding in it
-                    comment                     the same pending review, then the last look and the submit as a Comment (the publisher)
+                    comment                     first what the owner already has for this head (a posted Comment, a pending review), then the last look and one Comment request (the publisher)
                     needs-you, no draft         no write; a `needs_you` notice with the policy's fixed sentence
         ▼
  finish(done, findings, dry, notification, outcome)      one transaction; claimAndReview is its only caller
@@ -1506,7 +1509,8 @@ What each decision does (live run). The notification and the outcome row are wri
 | draft (`gate_revise`, `dropped_findings`, `nits`) | `createPendingReview` once | `draft_ready` with the review id and the counts | `draft`, the review id, the reviewed head, the repository id |
 | comment (`findings`, `no_blocking`), posted (or found already posted) | `createCommentReview` once | `posted` ("Review posted") with the review id and the counts (findings by severity, questions as `question`) | `posted`, the review id: a later push waits for a re-request, like after a draft, and an older needs-you record of the pull request no longer drives a re-review |
 | comment, the last look said no (paused, the repository stopped posting, a skip label or author, the check could not be made) | `createPendingReview` once; the review is a private draft | `needs_you` with the review id and a fixed sentence saying the Comment was not posted and the review is a private draft for the owner to send | `needs_you`, the review id |
-| comment, a draft of this head is already pending | none (the post is refused); the pending draft is recorded | `needs_you` with the review id and a sentence saying the Comment was not posted | `needs_you`, the review id |
+| comment, a pending review of this head's own is already there | none: PRowlet looks before it writes and does not post beside it; the pending draft is recorded | `needs_you` with the review id and a sentence saying the Comment was not posted | `needs_you`, the review id |
+| comment, an earlier head's draft, or the owner's own review in progress, is already pending | none | `needs_you`, no review id: the earlier-draft or the not-made-by-PRowlet sentence | none for an earlier head's draft (the earlier draft stays the newest record), `needs_you` for the owner's own review |
 | needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files`, and, when the review has findings, `files_not_ordinary`, and the three who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
 | needs-you, a draft allowed but no finding to post | none: the notice stands in for the draft | `needs_you`, no review id | `needs_you`, no review id |
 | needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
@@ -1538,7 +1542,7 @@ GitHub is put into one):
 | the commit list could not be read in full: a page failed, or the messages read do not number the pull request's own commit count (the count changed since the review's own read, or there is none: the review itself refuses a pull request with more than 250 commits) | pre-trust hit: `needs_you`, no draft | `PRowlet could not read the pull request's full commit list, so it needs your own review.` (when the text itself has no hit; a hit in the text gets the scan's own `The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.`) |
 | the head moved before the decision | `needs_you`, no draft | the policy's `head_moved` sentence |
 | the pull request is closed, merged, a draft, gone, unreadable a second time, or its head moved after the decision and before anything was written | nothing written, no notice, no outcome row | a history sentence (`nothing was written: the pull request is closed or merged`, and its siblings) |
-| a Comment was decided, but right before it was posted PRowlet was paused, the repository's `publish` is no longer `post`, the pull request got a skip label or its author is now skipped, or `config.toml` could not be read (missing, unreadable or no longer valid) or the pause switch could not be read | the review is left a private draft; a `needs_you` notice with the review id and a `needs_you` outcome | `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.`, `The pull request or its author is now on a skip list, so the review stays a private draft for you to send.` or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
+| a Comment was decided, but right before it was posted PRowlet was paused, the repository's `publish` is no longer `post`, the pull request got a skip label or its author is now skipped, the owner is no longer a requested reviewer, or `config.toml` could not be read (missing, unreadable or no longer valid) or the pause switch could not be read | the review is left a private draft; a `needs_you` notice with the review id and a `needs_you` outcome | `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.`, `The pull request or its author is now on a skip list, so the review stays a private draft for you to send.`, `You are no longer a requested reviewer of the pull request, so the review stays a private draft for you to send.` or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
 | a Comment was decided and an earlier Comment for this head is already on the pull request (a crash lost the record of it) | nothing is written; the review found is recorded as posted | a `posted` notification |
 | a Comment was decided and the owner's reviews cannot be read first | nothing is written; a `needs_you` notice, no review id | `PRowlet could not check the pull request's pending reviews, so it needs your own review.` |
 | a Comment was decided and GitHub refused it, or the answer was lost and the review is not among the owner's | a `needs_you` notice and a `needs_you` outcome with no review id | `The review could not be written, so it needs your own review.` |
@@ -1563,6 +1567,17 @@ still pending, so this review could not be posted; it needs your own review.`; o
 pending review that PRowlet did not make is already on the pull request, so it needs your own review.`; none listed for the account at all, `PRowlet could not find the pending review GitHub says is already on the pull request, so it needs your own review.`; a list that cannot
 be read, `PRowlet could not check the pull request's pending reviews, so it needs your own review.` A draft the owner may
 have started himself is never taken over.
+
+A Comment does not wait for GitHub to refuse a second review. Before it writes, the step lists the owner's reviews once
+and branches on what is there: a submitted review of this head (a Comment a crash lost the record of) is recorded as
+posted; this head's own pending draft is recorded as the draft, with a notice that the Comment was not posted; an
+earlier head's pending draft gets the earlier-draft notice (no outcome row); a pending review with no PRowlet marker,
+the owner's own in progress, gets the not-made-by-PRowlet notice; an unreadable list gets the could-not-check notice; only
+no pending review goes on to post. The same list is read after a Comment whose answer was lost (network, server, a reply
+that is not a review): a Comment found is recorded as posted; none found, PRowlet waits once (`RETRY_AFTER_MS`, the
+step's injected sleep) and looks again; still none, the notice says `The Comment may have been posted, but GitHub did not
+confirm it and PRowlet could not find it: check the pull request.` and not that it could not be written. A draft that a
+Comment was turned into (the last look said no) and whose answer was lost keeps the reason in its notice.
 
 ```text
  crash between the GitHub write and the store write
@@ -1842,7 +1857,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `toml.ts` | A strict reader for the part of TOML the configuration uses: tables, quoted and dotted keys, text in `"` or `'`, whole numbers, decimals, `true` and `false`, lists of text (over several lines, with comments). Anything else (arrays of tables, inline tables, multi-line text, dates, lists of numbers, hex, underscores in numbers) is an error that names the line (and the key only when it is a setting PRowlet knows) and never repeats a value. A stray line is reported as ``line N: a line that is not `key = value` ``; also refused: a list missing a comma across a line break, a table that dotted keys already defined and a header then reopens, a lone carriage return as a line break, a delete character in text, and a byte-order mark (`the file starts with a byte-order mark; save it as plain UTF-8`). A new dependency was not added: the subset is small, a general parser would accept syntax PRowlet must refuse, and a configuration that holds a webhook address is read by code that can be audited in one file. |
 | `config.ts` | `resolveConfig(text, systemTimeZone)`: the tree into `ProwletConfig`, or every problem as `{ key, line, message }`, sorted by line. An unknown key anywhere is an error; a string where a switch belongs (`macos = "true"`) is an error, never "off"; the webhook address goes through the notifier's own check and is never echoed. An empty file is the defaults: nothing watched. |
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
-| `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment submitted from one where the repository posts) and hands back the rows `finish` records. |
+| `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
