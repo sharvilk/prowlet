@@ -138,8 +138,8 @@ stops (what is left waits for the next pass, nothing is lost), and until GitHub'
 not run: the watch pass (the notifications poll included), held approvals, and the start of a new review. `prowlet
 status` and `prowlet log` say so. Two things never wait: a review already paid for is still posted, and an approval of
 PRowlet's is still taken back when its pull request moves, because that is a safety action: during the wait the
-head-move pass still runs about every 5 minutes, but only for the pull requests PRowlet has approved (or may have
-approved, when a write was not confirmed); the others are left unread until the reset. Unset, or `0`, means no reserve.
+head-move pass still runs about every 5 minutes, but only for the pull requests whose approval still stands (or may
+stand, when a write was not confirmed); the others are left unread until the reset. Unset, or `0`, means no reserve.
 A reserve at or above the budget GitHub gives your token (5,000 an hour for a personal token) holds the background
 checks for the whole hour; PRowlet does not refuse that setting, and `prowlet status` warns when it sees it happen
 (`doctor` cannot know your budget, because it reads no live GitHub headers). The reserve applies to `prowlet start` and

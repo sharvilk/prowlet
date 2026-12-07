@@ -669,8 +669,8 @@ ignored because its count is a separate small budget); `guard` sits on top of it
 the claim and the head-move pass, and while the reserve holds it sends nothing and throws the same `rate_limited` error
 GitHub's own limit produces, with `retryAfterMs` set to the time to the reset. Everything that already handles
 `rate_limited` therefore stops the way it does for the real limit: a stage or confirmation ends the pass, a claim puts
-its job back with no attempt counted, the head-move pass leaves the rest of its pull requests unread and a held approval
-stays due. The error carries `reserved: true` (and the `WatchFailure` it becomes carries `reserved`), so the reserve's own
+its job back with no attempt counted, the head-move pass leaves the rest of its pull requests unread and a held approval it
+skips is deferred to the reset. The error carries `reserved: true` (and the `WatchFailure` it becomes carries `reserved`), so the reserve's own
 refusal is told apart from a genuine GitHub 429, which keeps its "the check failed" row even if the reserve also holds.
 No second scheduler exists. `watch()` looks before it starts: while the reserve holds it does not run the watch pass,
 and `next()` (the scheduler) holds the start of a new review until the reset. The pass that trips the reserve, and every
@@ -695,8 +695,9 @@ own that is not yet settled (settled means already withdrawn or found dismissed)
 have landed), through the unguarded port. A moved head, a stop or a closed pull request therefore still dismisses the
 approval during the hold; those reads still cost about 2 requests each every 5 minutes, and GitHub's own limit still
 applies to them. Only an unconfirmed hold is re-decided for a standing pull request during the hold: a held approval
-(one waiting on a gate) stays due and is re-decided after the reset, because re-deciding it reads the pull request's
-state and can post an approval, which the reserve must not allow. Every other pull request, one whose approval is settled
+(one waiting on a gate) is not re-decided: it is deferred to the reset and re-decided then, because re-deciding it reads
+the pull request's state and can post an approval, which the reserve must not allow. Deferring it also keeps it out of
+the due list, so with `holds_per_pass` set held approvals left due cannot crowd an unconfirmed one out of the pass. Every other pull request, one whose approval is settled
 included, waits and is listed as unread, then read again after the reset.
 (3) Two reads feed no reading and are not guarded: the review runner's own read of the pull request (`reviewRunner.ts`, a
 raw `app.github()` call made for a review already claimed) and the notification sender (reminders).

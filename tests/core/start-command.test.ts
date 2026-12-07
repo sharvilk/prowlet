@@ -3779,6 +3779,7 @@ describe('the request reserve', () => {
 
   it('status reports the wait while a review is held by the reserve', async () => {
     const r = rig()
+    r.state.held = true
     enqueue(1)
     store.patchState({ requestReserve: { until: RESET, remaining: 42, limit: 500, budget: 5000 } })
     const { out } = await r.run('status')
@@ -3860,8 +3861,10 @@ describe('the request reserve', () => {
     it('is not shown by status while the service is not running', async () => {
       const r = rig()
       store.patchState({ requestReserve: LEFT })
+      enqueue(1)
       const { out } = await r.run('status')
       assert.match(out, /service\s+not running/)
+      assert.match(out, /next\s+ready to review the next pull request/)
       assert.doesNotMatch(out, /reserve_requests of/)
       assert.doesNotMatch(out, /your `reserve_requests` setting keeps/)
     })

@@ -19,6 +19,8 @@
 //               claim and review (one at a time; the loop does nothing else meanwhile)
 //                  ├─ reviewed ──────────────────────────────────────────────────────────────────┤
 //                  ├─ claim failed on GitHub ─► hold claims for the back-off, sleep ─────────────┤
+//                  ├─ claim refused by the request reserve ─► no back-off, back to the top ──────┤
+//                  │     (the scheduler then waits until the reset)
 //                  ├─ the pull request moved ─► sleep until the next poll ───────────────────────┤
 //                  └─ nothing to review ─► sleep a few seconds (or to the poll)                  ┘
 //

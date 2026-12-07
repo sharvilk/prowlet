@@ -654,7 +654,8 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
       // An approval of PRowlet's own that is not yet settled, or one whose write was not confirmed (it may be live), is a
       // safety matter: its reads never wait for the request reserve. Every other pull request is left unread while the
       // reserve holds, and so is a held approval on a standing one: only an unconfirmed hold is read for it.
-      const holding = deps.reserve !== undefined && deps.reserve.heldUntil() !== null
+      const heldUntil = deps.reserve?.heldUntil() ?? null
+      const holding = heldUntil !== null
       const standing =
         outcomes.some((o) => o.kind === 'approved' && !o.approvalSettled) ||
         pullHolds.some((h) => h.kind === 'unconfirmed')
@@ -665,16 +666,21 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
       const pullEnv: HoldEnv | null =
         holdEnv !== null && passDeps !== deps ? { ...holdEnv, http: passDeps.http } : holdEnv
       // A held approval that a local gate stops (a switch, the pause, the repository's settings) costs no read: it waits.
+      // A held approval the pass skips during the hold is deferred to the reset: left due, it would keep its place at the
+      // front of the due list and crowd an unconfirmed approval out of a capped pass.
       const readHolds: StoredApprovalHold[] = []
-      for (const hold of holding && standing
-        ? pullHolds.filter((h) => h.kind === 'unconfirmed')
-        : pullHolds) {
+      for (const hold of pullHolds) {
+        if (holding && standing && hold.kind !== 'unconfirmed') {
+          if (!deps.dry) store.deferApprovalHold(hold.jobId, heldUntil)
+          continue
+        }
         if (pullEnv !== null && (await holdNeedsRead(pullEnv, hold))) readHolds.push(hold)
         else if (!deps.dry) store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, clock.now()))
       }
       const decidesOutcomes = outcomes.some((o) => o.kind === 'approved' || o.kind === 'needs_you')
       if (!decidesOutcomes && readHolds.length === 0) continue
       if (holding && !standing) {
+        if (!deps.dry) for (const hold of readHolds) store.deferApprovalHold(hold.jobId, heldUntil)
         unread.push(`${repo}#${number}`)
         continue
       }

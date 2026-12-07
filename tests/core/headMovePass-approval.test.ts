@@ -1266,8 +1266,28 @@ describe('the request reserve', () => {
     assert.equal(r.w.dismissed().length, 2, 'the later standing pull request was reached')
     assert.equal(report.withdrawn, 2)
     assert.ok(
-      store.listApprovalHolds(10, T0).some((h) => h.jobId === held),
-      'the held approval stays due, not deferred',
+      !store.listApprovalHolds(10, T0).some((h) => h.jobId === held),
+      'the held approval is deferred to the reset',
+    )
+    assert.ok(
+      store.listApprovalHolds(10, RESET_S * 1000).some((h) => h.jobId === held),
+      'and is due again at the reset',
+    )
+  })
+
+  it('does not let stale held approvals crowd an unconfirmed one out of a capped pass', async () => {
+    const r = rig()
+    r.pulls.set(3, { head: OLD })
+    r.pulls.set(2, { head: NEW })
+    speak(3, 'posted', OLD, { hold: true, at: T0 - 3 * 60 * 60_000 })
+    speak(2, 'needs_you', OLD, { unconfirmed: true })
+    await holding(r)
+    const limits = { ...NO_LIMITS, holdsPerPass: 1 }
+    await headMovePass({ ...r.deps, limits })
+    await headMovePass({ ...r.deps, limits })
+    assert.ok(
+      r.gh.paths('/repos/acme/api/pulls/2').length > 0,
+      'the unconfirmed approval was read within two passes',
     )
   })
 

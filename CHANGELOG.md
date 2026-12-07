@@ -16,7 +16,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   response shows fewer left in the hour, the watch pass, its confirmations, the claim sweep, the head-move pass and held
   approvals stop, and the background checks (the notifications poll included) and new reviews wait for GitHub's hourly
   reset. A review already paid for is still posted, and during the wait the head-move pass still runs every few minutes
-  for the pull requests PRowlet approved (or may have approved), so an approval is still withdrawn when its head moves.
+  for the pull requests whose approval still stands (or may stand), so an approval is still withdrawn when its head moves.
   `prowlet status` shows the wait, `prowlet log` says when it began and ended, and `status` and `doctor` list the setting.
   A reserve at or above the budget GitHub gives your token (5,000 an hour for a personal token) holds the background
   checks for the whole hour; `status` says so while it happens.
