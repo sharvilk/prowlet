@@ -33,7 +33,7 @@ import type { GithubHttp } from './watch-ports.js'
 import type { RepoKey } from './watch-types.js'
 
 const PAGE_SIZE = 100
-/** Pages read of any paged list (check runs, statuses, rules); a longer list is reported as unreadable. Exported so the tests can build a list one page too long. */
+/** Pages read of any paged list (check runs, statuses, rules); a longer list is reported as unreadable. The tests use it to count the requests made before the reader stops. */
 export const MAX_LIST_PAGES = 10
 
 /** GitHub's message for a branch that has no classic protection (the caller was allowed to ask). */

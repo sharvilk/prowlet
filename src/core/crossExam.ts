@@ -12,7 +12,8 @@ import { fail } from './engineTypes.js'
 import type { Result } from './engineTypes.js'
 import { NO_SIGNALS, SEVERITIES, addSignals, scrubText } from './findings.js'
 import type { Severity, TextSignals } from './findings.js'
-import { REASON_LIMIT, ambiguousDetail, isRecord, readJson } from './passOutput.js'
+import { isRecord } from './jsonShape.js'
+import { REASON_LIMIT, ambiguousDetail, readJson } from './passOutput.js'
 
 export type Assessment = {
   stance: 'agree' | 'dispute'

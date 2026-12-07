@@ -5,7 +5,7 @@
 
 import { arr, obj } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
-import type { Json } from './jsonShape.js'
+import type { JsonObject } from './jsonShape.js'
 
 /** What one check run or commit status says, by name. */
 export type Outcome = 'ok' | 'fail' | 'running' | 'unknown'
@@ -65,9 +65,9 @@ const unreadable = (): CheckEntry => ({
 function entries(
   list: unknown[],
   nameKey: string,
-  outcomeOf: (item: Json) => Outcome,
-  appOf: (item: Json) => number | null,
-  keyOf: (item: Json, name: string, app: number | null) => string | null,
+  outcomeOf: (item: JsonObject) => Outcome,
+  appOf: (item: JsonObject) => number | null,
+  keyOf: (item: JsonObject, name: string, app: number | null) => string | null,
 ): CheckEntry[] {
   return list.map((item) => {
     if (!isRecord(item)) return unreadable()
@@ -93,7 +93,7 @@ export type Listing = { entries: CheckEntry[]; complete: boolean }
 export type Page = { entries: CheckEntry[]; total: number | null }
 
 /** The id of the object at `key`, when there is one and it carries a positive id. */
-const idAt = (o: Json, key: string): number | null => {
+const idAt = (o: JsonObject, key: string): number | null => {
   const inner = optionalRecord(o, key)
   return inner === null ? null : wholeNumber(inner['id'], 1)
 }

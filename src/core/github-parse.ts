@@ -5,7 +5,7 @@
 
 import { GithubError } from './github-errors.js'
 import { isRecord, wholeNumber } from './jsonShape.js'
-import type { Json } from './jsonShape.js'
+import type { JsonObject } from './jsonShape.js'
 import type { PullFacts, RepoKey } from './watch-types.js'
 
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
@@ -22,7 +22,7 @@ export function bad(what: string): never {
   throw new GithubError('bad_response', `GitHub sent something unexpected (${what})`)
 }
 
-export function obj(value: unknown, what: string): Json {
+export function obj(value: unknown, what: string): JsonObject {
   if (!isRecord(value)) bad(what)
   return value
 }
@@ -32,25 +32,25 @@ export function arr(value: unknown, what: string): unknown[] {
   return value
 }
 
-export function str(o: Json, key: string, what: string): string {
+export function str(o: JsonObject, key: string, what: string): string {
   const v = o[key]
   if (typeof v !== 'string' || v === '') bad(`${what}.${key}`)
   return v
 }
 
-function bool(o: Json, key: string, what: string): boolean {
+function bool(o: JsonObject, key: string, what: string): boolean {
   const v = o[key]
   if (typeof v !== 'boolean') bad(`${what}.${key}`)
   return v
 }
 
-function int(o: Json, key: string, what: string): number {
+function int(o: JsonObject, key: string, what: string): number {
   const v = wholeNumber(o[key])
   if (v === null) bad(`${what}.${key}`)
   return v
 }
 
-function timestamp(o: Json, key: string, what: string): string {
+function timestamp(o: JsonObject, key: string, what: string): string {
   const v = str(o, key, what)
   if (Number.isNaN(Date.parse(v))) bad(`${what}.${key}`)
   return v

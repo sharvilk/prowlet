@@ -254,7 +254,7 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
   }
 
   if (config.kind === 'found') {
-    const resolved = await resolveConfigFile(app, await app.readConfig())
+    const resolved = resolveConfigFile(app, await app.readConfig())
     if (resolved === null) {
       out.push(
         result(
