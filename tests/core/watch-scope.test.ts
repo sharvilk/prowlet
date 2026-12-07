@@ -57,35 +57,35 @@ describe('the allow-list', () => {
     assert.deepEqual(resolveRepo(config, 'acme/api').settings, {
       teams: true,
       approve: true,
-      acceptStaleApproval: false,
+      acceptStaleApproval: true,
       publish: 'draft',
     })
     assert.deepEqual(resolveRepo(config, 'acme/web').settings, {
       teams: false,
       approve: false,
-      acceptStaleApproval: false,
+      acceptStaleApproval: true,
       publish: 'draft',
     })
     assert.equal(DEFAULT_REPO_SETTINGS.approve, false)
-    assert.equal(DEFAULT_REPO_SETTINGS.acceptStaleApproval, false)
+    assert.equal(DEFAULT_REPO_SETTINGS.acceptStaleApproval, true)
   })
 
-  it('accept_stale_approval is the repository’s own key: false until it says true, and an exact entry repeats it', () => {
+  it('accept_stale_approval is the repository’s own key: true until it says false, and an exact entry repeats it', () => {
     const config = ok({
       repos: {
         'acme/*': { publish: 'post' },
         'acme/api': { approve: true },
-        'acme/web': { accept_stale_approval: true },
+        'acme/web': { accept_stale_approval: false },
       },
     })
-    assert.equal(resolveRepo(config, 'acme/docs').settings.acceptStaleApproval, false)
+    assert.equal(resolveRepo(config, 'acme/docs').settings.acceptStaleApproval, true)
     assert.equal(resolveRepo(config, 'acme/docs').settings.publish, 'post')
     assert.equal(
       resolveRepo(config, 'acme/api').settings.acceptStaleApproval,
-      false,
+      true,
       'an exact entry replaces the wildcard as a whole',
     )
-    assert.equal(resolveRepo(config, 'acme/web').settings.acceptStaleApproval, true)
+    assert.equal(resolveRepo(config, 'acme/web').settings.acceptStaleApproval, false)
     assert.equal(
       resolveRepo(config, 'acme/web').settings.approve,
       false,
@@ -93,7 +93,7 @@ describe('the allow-list', () => {
     )
     assert.equal(
       resolveRepo(ok({ watch: { allow: 'all' } }), 'x/y').settings.acceptStaleApproval,
-      false,
+      true,
     )
   })
 

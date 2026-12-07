@@ -50,7 +50,8 @@ function checks(config: string | null, gh: FakeGithub): Promise<CheckResult[]> {
   })
 }
 
-const ONE = '[repos."acme/api"]\napprove = true\n'
+const ONE = '[repos."acme/api"]\napprove = true\naccept_stale_approval = false\n'
+const DEFAULTED = '[repos."acme/api"]\napprove = true\n'
 
 describe('doctor: the stale-approval rule of approving repositories', () => {
   const dismiss = rulesWith(
@@ -91,7 +92,7 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
   })
 
   it('off with accept_stale_approval = true: ok, saying the acknowledgement allows it', async () => {
-    const config = `${ONE}accept_stale_approval = true\n`
+    const config = `${DEFAULTED}accept_stale_approval = true\n`
     const [r] = await checks(config, github('acme/api', ok(observedRules), notProtected))
     assert.deepEqual(r, {
       id: 'approval.stale.acme/api',
@@ -104,19 +105,26 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
   })
 
   it('unreadable with accept_stale_approval = true: ok too, and without it the fix says how to accept', async () => {
-    const config = `${ONE}accept_stale_approval = true\n`
+    const config = `${DEFAULTED}accept_stale_approval = true\n`
     const [accepted] = await checks(config, github('acme/api', ok(copilotOnlyRules), notAdmin))
     assert.equal(accepted?.status, 'ok')
     assert.ok(accepted?.message.includes('accept_stale_approval = true accepts that'))
     const [open] = await checks(ONE, github('acme/api', ok(copilotOnlyRules), notAdmin))
     assert.equal(open?.status, 'warn')
-    assert.ok(open?.fix?.includes('accept_stale_approval = true'), open?.fix ?? '')
+    assert.ok(open?.fix?.includes('accept_stale_approval = false'), open?.fix ?? '')
     const [off] = await checks(ONE, github('acme/api', ok(observedRules), notProtected))
-    assert.ok(off?.fix?.includes('accept_stale_approval = true'), off?.fix ?? '')
+    assert.ok(off?.fix?.includes('accept_stale_approval = false'), off?.fix ?? '')
+  })
+
+  it('off with the key absent: ok, saying it is accepted by default', async () => {
+    const [r] = await checks(DEFAULTED, github('acme/api', ok(observedRules), notProtected))
+    assert.equal(r?.status, 'ok')
+    assert.ok(r?.message.includes('accepted by default'), r?.message)
+    assert.equal(r?.fix, null)
   })
 
   it('on needs no acknowledgement and says nothing about one', async () => {
-    const config = `${ONE}accept_stale_approval = true\n`
+    const config = `${DEFAULTED}accept_stale_approval = true\n`
     const [r] = await checks(config, github('acme/api', ok(dismiss), notProtected))
     assert.equal(r?.message, 'acme/api: its default branch dismisses approvals on new commits.')
   })
@@ -156,7 +164,10 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
   it('is unreadable, with no request, for a repository name that is not a repository', async () => {
     for (const name of ['acme/..', 'acme/.']) {
       const gh = new FakeGithub()
-      const [r] = await checks(`[repos."${name}"]\napprove = true\n`, gh)
+      const [r] = await checks(
+        `[repos."${name}"]\napprove = true\naccept_stale_approval = false\n`,
+        gh,
+      )
       assert.equal(r?.id, `approval.stale.${name}`)
       assert.equal(r?.status, 'warn')
       assert.ok(r?.message.includes('could not be read'))

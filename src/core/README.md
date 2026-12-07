@@ -118,12 +118,12 @@ reads (the parsed `config.toml`):
 [watch]
 allow = "list"                       # "list" (default): only [repos.*] entries.  "all": every repository
                                      # where the owner's review is requested.
-safety_net_search_minutes = 5        # 1 to 1440
+safety_net_search_minutes = 5        # 1 or more
 
 [repos."acme/api"]                   # owner/name, or owner/* for a whole owner (teams and publish only); an exact entry beats a wildcard
 teams = false                        # requests made to the owner's teams do not count here (default true)
 approve = false                      # true: PRowlet may approve here, behind every gate (needs publish = "post"; off in code until the owner switches it on)
-accept_stale_approval = false        # true: approve even where a new push does not dismiss an approval (or the rule cannot be read)
+accept_stale_approval = true         # the default; false requires the base branch to dismiss approvals on a new push (an unreadable rule then blocks too)
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 
@@ -287,7 +287,7 @@ over ordinary review failures, below).
                                                                                      │ job back, no attempt, today's count taken back, reviews held
                                                                                      └ anything else: 'ordinary'; the caller releases the claim
 
- a `too-big` failure (the diff is over 500,000 characters or past git's 1 MiB output cap, or the pull request has more than 250 commits) never reaches onFailure: the
+ a `too-big` failure (the diff is over `max_diff_chars`, or the pull request has more commits than `max_commit_messages`, when those are set) never reaches onFailure: the
  turn ends the job at once as `failed` (one attempt, no retry), raises a `needs_you` notification in the same transaction
  and leaves the circuit breaker's streak and hold as they were; so do an `unreadable-tree` failure (git cannot write the commit's tree out, as for a file name past the file system's limit) and a `sanitize-failed` failure, each with a fixed sentence ending `review it yourself`, and so does a `review-md-hit` failure (steering or hidden text
  in the repository's `REVIEW.md`), whose notification carries a fixed sentence naming `REVIEW.md`, and so does an `outside-read` failure (the tripwire: a pass opened a path outside its checkout), whose notification carries a fixed sentence with no path in it
@@ -323,7 +323,7 @@ naming its key, never a silent default):
 
 | Key | Meaning | Default |
 | --- | --- | --- |
-| `max_reviews_per_day` | reviews started per local day; `0` is no cap | no cap |
+| `max_reviews_per_day` | reviews started per local day; `0` is no cap, and there is no upper bound | no cap |
 | `quiet_hours` | `"22:00-07:00"` in the owner's time, may cross midnight; `""` or `off` is none | none |
 | `time_zone` | IANA name; "today" and quiet hours are read in it | the system's zone |
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
@@ -2066,12 +2066,12 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 ```toml
 [watch]                        # what to look for
 allow = "list"                 # "list": only [repos]; "all": every repository where your review is requested
-safety_net_search_minutes = 5  # 1 to 1440
+safety_net_search_minutes = 5  # 1 or more
 
 [repos."acme/api"]             # owner/name or owner/*; per-repository settings
 teams = true                   # review requests made to your teams count
 approve = false                # approving needs publish = "post", the owner's switch (`prowlet approvals`) and the switch in code
-accept_stale_approval = false  # true accepts a base branch that keeps an approval after a push, and one whose rule cannot be read
+accept_stale_approval = true   # the default: accepts a base branch that keeps an approval after a push, and one whose rule cannot be read; false requires the branch rule
 publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 
 [skip]
@@ -2092,7 +2092,33 @@ macos = false
 webhook = ""
 
 [clones]                       # PRowlet's own clone store under the state folder
-max_gib = 20                   # a new clone is refused once the store is this big
+max_gib = 20                   # a new clone is refused once the store is this big; no limit unless set, 0 is none
+
+[limits]                       # limits.ts: every key off until set, 0 is none (a whole number)
+# max_diff_chars = 500000      # a longer diff ends as too big
+# max_verified_findings = 20   # more findings skip the verifier
+# max_commit_messages = 250    # more commits: not reviewed
+# pr_body_chars, commit_message_chars, commit_messages_chars, review_md_chars   cut the prompt's text
+# footer_files = 50
+# pulls_per_pass = 50          # head-move pass
+# non_approval_reserve = 20    # needs pulls_per_pass
+# holds_per_pass = 10
+# confirmations_per_pass = 200
+# claim_sweep = 10
+# history_events = 1000
+# notifications_kept = 1000
+
+[timeouts]                     # giveUp.ts: minutes above 0; the built-in value shown
+# lens_minutes = 10
+# cross_minutes = 5
+# verify_minutes = 5
+# git_network_minutes = 10
+# clone_minutes = 30
+
+[retries]                      # giveUp.ts: whole numbers, 1 or more; the built-in value shown
+# claim_attempts = 3
+# read_attempts = 3
+# usage_limit_repeats = 5
 ```
 
 The schedule settings live in `[schedule]`, not in `[watch]`: `[watch]` is what to discover (and the watcher rejects
@@ -2102,9 +2128,9 @@ nothing is never silently accepted.
 
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
-setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number from 0 (no cap) to 10000`),
+setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`; `retries.*`: `must be a whole number, 1 or more`; `limits.non_approval_reserve` without or above `pulls_per_pass`),
 a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
-`max_gib` that is not a whole number from 1 to 100000, or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
+`max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file is not an error.
 
 ## The review panel files
@@ -2114,7 +2140,7 @@ its files in this folder. All are pure: the passes run through the process port 
 
 | File | What it holds |
 | --- | --- |
-| `panel.ts` | `runPanel(deps, request, options)`: checks the diff against the cap and git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, the cross-examination and the verifier one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts, `diffCap`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`), `MAX_VERIFIED_FINDINGS` (20). The run loop calls it through `ports/reviewRunner.ts`. |
+| `panel.ts` | `runPanel(deps, request, options)`: checks the diff against the cap and git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, the cross-examination and the verifier one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]`, `diffCap`, default none and set by no key, `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS`: the rolling split of the total budget |

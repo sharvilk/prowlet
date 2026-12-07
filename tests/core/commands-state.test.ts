@@ -1063,7 +1063,7 @@ describe('prowlet approvals', () => {
     assert.match(on.out, /repository acme\/api: posts; stale-approval rule accepted/)
     assert.match(
       on.out,
-      /repository acme\/web: leaves drafts \(needs publish = "post"\); needs the base branch to dismiss approvals/,
+      /repository acme\/web: leaves drafts \(needs publish = "post"\); stale-approval rule accepted by default/,
     )
     assert.doesNotMatch(
       on.out,
