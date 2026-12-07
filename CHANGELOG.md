@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.4] - 2026-12-07
+
 ### Added
 
 - `publish = "post"` in a `[repos."owner/name"]` entry of `config.toml` (or an `owner/*` entry; the exact entry wins)
@@ -23,7 +25,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   PRowlet is not paused, the repository still says `post`, the pull request or its author is not on a skip list and you
   are still a requested reviewer right before it is sent; otherwise the review stays a
   private draft. The default is `"draft"`, there is no top-level setting, a paused PRowlet drafts, and nothing is
-  approved or marked as requesting changes. An exact `[repos]` entry replaces a wildcard entry as a whole, so it must
+  marked as requesting changes; approving is a separate opt-in for each repository (below). An exact `[repos]` entry replaces a wildcard entry as a whole, so it must
   repeat `publish = "post"`; two entries that differ only in case are refused. A new `posted` notification ("Review
   posted") announces each one, and a posted review makes a later push wait for a re-request, as a draft does.
 - `prowlet doctor` reports, for each repository with `approve = true`, whether its default branch dismisses stale
@@ -31,8 +33,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   protection. Off or unreadable is a warning: approving there will need your acknowledgement for that repository.
 - A read-only pull request state reader (conflicts, the checks on the exact head commit, whether the branch is behind,
   and the base branch's stale-approval rule). Every review body, draft or posted, now lists what it reads as a few
-  fixed sentences (or says the state could not be read); a later change uses it before it approves.
-
+  fixed sentences (or says the state could not be read), and approving uses it.
 - Approving is switched on: PRowlet can now approve a pull request, and only behind every gate. The switch in the program
   (`APPROVAL_ENABLED`) is on after the live test on a throwaway repository, and nothing approves until you opt a repository in.
   It approves only on a repository whose exact `[repos."owner/name"]` entry (a wildcard entry is refused) says `approve = true`
