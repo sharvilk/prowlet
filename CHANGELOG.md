@@ -66,6 +66,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A posted short Comment no longer names your settings or speaks to you: when a clean review is not approved for a reason about your setup, the public Comment says `approval is held by the reviewer's settings` (or `approving is left to the reviewer`), and the exact reason goes to your notification and your private drafts. Reasons about the pull request itself stay specific.
 - A review requested only through one of your teams is now reviewed like a direct request instead of being held for
   you; its body says in one line that it was given because the team was asked, naming the team.
 - The review summary's first line counts findings by severity (`2 minor findings and 1 question`) instead of calling

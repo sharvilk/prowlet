@@ -11,7 +11,12 @@
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
-import { APPROVED_HEADLINE, NOT_APPROVED_WHY, notApprovedSentence } from './approvalGates.js'
+import {
+  APPROVED_HEADLINE,
+  NOT_APPROVED_WHY,
+  notApprovedSentence,
+  publicNotApprovedSentence,
+} from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import type { Finding } from './findings.js'
 import { CATEGORIES, SEVERITIES, isAboveNit, scrubText } from './findings.js'
@@ -184,7 +189,7 @@ export type PublishOutcome =
       inline: number | null
       inBody: number | null
       sentence: string
-      /** Set when an approval was decided and held back, and why: the Comment went out in its place. */
+      /** Set on a short Comment, and why it is not an approval: the exact reason, which the Comment itself words for its author. */
       notApproved?: NotApprovedWhy
     }
   | { kind: 'kept_as_draft'; reviewId: number; why: NotPostedWhy; sentence: string }
@@ -430,10 +435,14 @@ function teamLine(team: { slug: string | null }): string {
 }
 
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
-function firstLines(input: ReadInput, sections: Sections): string[] {
+function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
   if (input.headline !== 'findings') {
-    const sentence = notApprovedSentence(input.notApproved, input.stateNotes)
+    // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
+    const sentence = (posted ? publicNotApprovedSentence : notApprovedSentence)(
+      input.notApproved,
+      input.stateNotes,
+    )
     const lines =
       input.headline === 'approved'
         ? [APPROVED_HEADLINE]
@@ -470,7 +479,7 @@ function render(
   full: ReadonlySet<CleanedFinding>,
   titleOnly: number,
 ): string {
-  const lines: string[] = firstLines(input, sections)
+  const lines: string[] = firstLines(input, sections, posted)
   if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
   if (input.team !== undefined) lines.push('', teamLine(input.team))
   // A posted Comment lists only the notes that stop an approval; the rest matter to the owner alone.
@@ -877,7 +886,9 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   const view: ReadInput =
     post === null ? shown : { ...shown, findings: { ...shown.findings, dropped: [] } }
   const why = keptWhy === null ? {} : { why: keptWhy }
-  const heldBy = approvalWhy === null ? {} : { notApproved: approvalWhy }
+  // Why a short Comment is not an approval, for the owner's notification (the Comment itself says it in public words).
+  const notApprovedNow = shown.headline === 'short' ? shown.notApproved : approvalWhy
+  const heldBy = notApprovedNow === null ? {} : { notApproved: notApprovedNow }
 
   let attempt = plan(view, false)
   let result = await write(view, attempt, marker, post)

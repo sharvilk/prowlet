@@ -131,7 +131,7 @@ describe('a repository that posts', () => {
     const sent = t.w.commented()[0]
     assert.ok(
       sent?.body.startsWith(
-        'No blocking findings. Not approved because: approving is not turned on for this repository.\n',
+        "No blocking findings. Not approved because: approval is held by the reviewer's settings.\n",
       ),
     )
     assert.equal(sent?.comments.length, 1)
@@ -144,7 +144,7 @@ describe('a repository that posts', () => {
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(
       body.startsWith(
-        'No blocking findings. Not approved because: approving is not turned on for this repository.\n',
+        "No blocking findings. Not approved because: approval is held by the reviewer's settings.\n",
       ),
       body,
     )
@@ -322,7 +322,7 @@ describe('the pull request state in the body', () => {
     const posted = build({ ...POST, prState })
     await posted.step()
     const body = posted.w.commented()[0]?.body ?? ''
-    assert.ok(body.includes('approving is not turned on for this repository'), body)
+    assert.ok(body.includes("approval is held by the reviewer's settings"), body)
     assert.ok(!body.includes('The branch is behind its base.'), body)
     assert.ok(!body.includes('does not dismiss approvals'), body)
     const drafted = build({ publish: 'draft', prState, outcome: outcomeOf({ kept: [blocker()] }) })

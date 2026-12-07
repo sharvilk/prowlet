@@ -44,7 +44,12 @@ import { panelVerdict } from './panelVerdict.js'
 import type { PanelResult } from './panelResult.js'
 import { scanPreTrust } from './pretrust.js'
 import type { PreTrustResult } from './pretrust.js'
-import { approvalBlock, approvalFactsNow, onSkipList } from './approvalGates.js'
+import {
+  approvalBlock,
+  approvalFactsNow,
+  notApprovedSentence,
+  onSkipList,
+} from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import { NEEDS_YOU_SUMMARIES, decideWithSwitch } from './publication-policy.js'
@@ -613,6 +618,10 @@ function posted(
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
       counts: countsOf(p.findings, true),
+      // The Comment words this reason neutrally for the author; the owner is told the exact one.
+      ...(heldBy === undefined
+        ? {}
+        : { summary: `Not approved because: ${notApprovedSentence(heldBy, [])}.` }),
     }),
     ...outcomeFor(input, p, 'posted', reviewId, holds ? { holdsApproval: true } : {}),
     note: `${note} as review ${reviewId}`,

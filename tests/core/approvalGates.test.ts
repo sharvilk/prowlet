@@ -7,9 +7,11 @@ import { describe, it } from 'node:test'
 import {
   NOT_APPROVED_SENTENCES,
   NOT_APPROVED_WHY,
+  NOT_APPROVED_VOICE,
   NO_APPROVE_LABEL,
   approvalBlock,
   notApprovedSentence,
+  publicNotApprovedSentence,
 } from '../../src/core/approvalGates.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from '../../src/core/approvalGates.js'
 import { stateNotes } from '../../src/core/prState.js'
@@ -184,6 +186,52 @@ describe('the approval gates', () => {
     const blocked = clearState(HEAD, { checks: 'failing', staleApprovalRule: 'off' })
     assert.equal(approvalBlock(open({ state: blocked })), 'stale_rule')
     assert.equal(approvalBlock(open({ state: blocked, staleAcknowledged: true })), 'state')
+  })
+})
+
+describe('what a posted Comment says in public', () => {
+  const SETTINGS = "approval is held by the reviewer's settings"
+  const OWNER_SIDE: NotApprovedWhy[] = [
+    'switch_off',
+    'owner_switch_off',
+    'not_opted_in',
+    'not_posting',
+    'paused',
+    'skipped',
+    'not_requested',
+    'stale_rule',
+  ]
+
+  it('every reason is classified, so a new one cannot be added without choosing who reads it', () => {
+    assert.deepEqual(Object.keys(NOT_APPROVED_VOICE).sort(), [...NOT_APPROVED_WHY].sort())
+  })
+
+  it('an owner-side reason posts the neutral clause and none of its own words', () => {
+    for (const why of OWNER_SIDE) {
+      const sentence = publicNotApprovedSentence(why, [])
+      assert.equal(sentence, SETTINGS, why)
+      assert.notEqual(sentence, NOT_APPROVED_SENTENCES[why], why)
+      assert.ok(!/prowlet approvals|\byou\b/i.test(sentence), why)
+    }
+  })
+
+  it('the two reasons that spoke to the owner post that approving is left to the reviewer', () => {
+    for (const why of ['dropped', 'unspecified'] as const) {
+      const sentence = publicNotApprovedSentence(why, [])
+      assert.equal(sentence, 'approving is left to the reviewer', why)
+      assert.ok(!/\byou\b/i.test(sentence), why)
+    }
+  })
+
+  it('an author-side reason keeps its exact sentence', () => {
+    const exact = NOT_APPROVED_WHY.filter(
+      (why) => !OWNER_SIDE.includes(why) && why !== 'dropped' && why !== 'unspecified',
+    )
+    assert.ok(exact.length > 0)
+    for (const why of exact)
+      assert.equal(publicNotApprovedSentence(why, []), notApprovedSentence(why, []), why)
+    const notes = stateNotes(clearState(HEAD, { checks: 'failing' }))
+    assert.equal(publicNotApprovedSentence('state', notes), 'the checks have not passed')
   })
 })
 
