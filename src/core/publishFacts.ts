@@ -218,8 +218,8 @@ export type ViewerReviews = {
 }
 
 /**
- * Looks at the viewer's pending reviews on the pull request. A pending review is visible only to its author,
- * so the list holds none of anyone else's; `readMarker` still insists the author is the viewer. PRowlet's own
+ * Looks at the viewer's pending reviews on the pull request. GitHub's help says a pending review is visible only to
+ * its author (not yet confirmed by a live probe), so the list should hold none of anyone else's; `readMarker` still insists the author is the viewer. PRowlet's own
  * review for `head` wins over any other that is listed. The same read also says whether the viewer has
  * submitted a review of their own.
  */

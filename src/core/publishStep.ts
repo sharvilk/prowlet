@@ -126,9 +126,9 @@ const NOT_OURS_SUMMARY =
   'A pending review that PRowlet did not make is already on the pull request, so it needs your own review.'
 const BAD_INPUT_SUMMARY =
   'PRowlet could not post the draft (the publisher refused its input), so it needs your own review.'
-/** Said when a pending review of this very head was already there, so the Comment was not posted. */
+/** Said when a pending review of this very head is there (from before, or left by a lost answer), so the Comment was not posted. */
 const ADOPTED_DRAFT_SUMMARY =
-  'A private draft of this review was already pending, so the Comment was not posted; the draft is yours to send.'
+  'A private draft of this review is pending, so the Comment was not posted; the draft is yours to send.'
 /** Said when a Comment was sent, GitHub's answer was lost twice over and the review was not found. */
 export const MAYBE_POSTED_SUMMARY =
   'The Comment may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.'

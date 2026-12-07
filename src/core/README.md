@@ -1583,7 +1583,7 @@ Comment was turned into (the last look said no) and whose answer was lost keeps 
  crash between the GitHub write and the store write
    job row: still `reviewing`, no outcome, no notification
    restart: releaseInterrupted ► job `queued` ► claim ► the whole review runs again (paid)
-            ► createPendingReview ► GitHub refuses (a pending review exists) ► the list shows PRowlet's own marker ► recorded, one review on GitHub
+            ► createPendingReview ► GitHub refuses (a pending review exists; expected from GitHub's one-pending-review rule, not yet probed live) ► the list shows PRowlet's own marker ► recorded, one review on GitHub
 ```
 
 Known limits:
