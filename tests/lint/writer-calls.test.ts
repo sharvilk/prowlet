@@ -1,6 +1,7 @@
-// With approval off, PRowlet leaves private drafts and nothing else: no code outside the review
-// writer's own file (and the file that declares its type) may name the three calls that submit,
-// dismiss or delete a review. It reads code, not comments, so a sentence that explains why is fine.
+// PRowlet writes a private draft, or a Comment where the owner says so, through two create calls and
+// nothing else: no code outside the review writer's own file (and the file that declares its type) may
+// name the three calls that submit, dismiss or delete a review. It reads code, not comments, so a
+// sentence that explains why is fine.
 
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'

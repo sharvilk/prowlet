@@ -33,11 +33,12 @@ The module is two halves: the pure decisions in `src/core/` and the two channels
 
 ## Where it sits in the product
 
-`prowlet start` calls the notifier (the wiring is below). The pull request publisher is built and merged (`src/core/publishStep.ts`); it builds its `draft_ready` and
-`needs_you` rows with `publisherNotification` and shares the outcome's transaction; `approved` waits for approval to be
-switched on.
+`prowlet start` calls the notifier (the wiring is below). The pull request publisher is built and merged (`src/core/publishStep.ts`); it builds its `draft_ready`,
+`needs_you` and `posted` rows with `publisherNotification` and shares the outcome's transaction; `approved` waits for
+approval to be switched on. `posted` ("Review posted") is raised when a Comment review was posted on a repository that
+says `publish = "post"`; it is not reminded, because nothing waits on the owner.
 
-A draft being ready, a decision that needs the owner, and "no findings" on a clean pull request all end in a
+A draft being ready, a Comment posted, a decision that needs the owner, and "no findings" on a clean pull request all end in a
 notification (macOS on a laptop, the webhook on a server); a draft or a decision that nobody has touched four hours
 after its notification gets exactly one reminder. This module takes an event in and gives results out; the outbox,
 the sender and the touched check around it are described under "How it is wired".

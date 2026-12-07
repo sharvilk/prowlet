@@ -73,8 +73,7 @@ when it is loosened:
   produce an approving review, whatever the review's findings say.
 - **It posts only where its owner says so.** A repository gets a posted Comment review only with `publish = "post"` in
   its `[repos]` entry; everywhere else, and for every reason that needs its owner, it leaves one private pending draft
-  only its owner sees. It never requests changes. PRowlet writes nothing else to GitHub than the publisher's review
-  calls.
+  only its owner sees. It never requests changes. The GitHub writer makes its review calls and nothing else.
 - **The pre-trust scan runs first.** The text a pull request's author wrote (title, description, commit messages, added
   lines, file names, the repository's `REVIEW.md`) is scanned for hidden characters and for phrases aimed at an AI
   reviewer before the model's output is trusted. A hit sends the pull request to its owner with no draft, and a scan

@@ -139,8 +139,9 @@ only adjust settings.
 `publish` is `"post"` or `"draft"`; anything else (a boolean, another word, a different case) is refused with a line
 naming the setting. Absent means `"draft"`, so an upgrade never starts posting under the owner's name on its own, and
 there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. The exact
-entry wins over the wildcard as a whole entry, like `teams`: an exact entry that does not name `publish` does not
-inherit it from the wildcard, it reads `"draft"`.
+entry wins over the wildcard as a whole entry, like `teams`: an exact entry replaces the wildcard entirely, so it must
+repeat `publish = "post"` to post, and one that does not name `publish` reads `"draft"`, the default. Two entries that
+differ only in case name one repository and are refused.
 
 ## The first start and the backlog
 
@@ -1031,7 +1032,7 @@ fixed list sends them to the owner.
 | 22 | A changed file is on the fixed list (below) | needs-you | `sensitive_files` | yes |
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or is disputed | `gate_revise` | - |
-| 24 | PASS with a dropped finding above a nit | draft (the draft shows what was dropped), or comment (`findings`, the finding posted as a question) when the repository posts | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
+| 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 25 | PASS with no blocking or dropped findings, `optIn.approve` exactly `true`, the queue not paused (exactly `false`), the label absent, not a fork, a direct request, teams listable, both repository ids non-empty and equal, the `intent` lens among the lenses that ran, and `APPROVAL_ENABLED` true. Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) | comment (`no_blocking`) | - | - |
 | 26 | PASS with nits that row 25 did not approve (switch off, not opted in, paused, labelled, or no `intent` lens) | draft | `nits` | - |
@@ -1040,10 +1041,12 @@ fixed list sends them to the owner.
 **Where the repository posts.** `publish` is read from the repository's `[repos."owner/name"]` entry (see the
 allow-list section) and is `post` only when it is exactly that string; anything else, or nothing, is a draft, so the
 rows above run as they always did. With `post`, rows 23, 24, 25a and 26 and 27 give a `comment` decision instead of a draft or
-silence: `findings` when something above a nit stands or was disputed and not disproved, `no_blocking` otherwise. The
-comment decision also carries `questions`, the number of disputed findings (the verifier could not disprove what the
-cross-examination disputed): they are posted as questions and counted, so that a later approval step can refuse to
-approve while one is open. A REVISE with nothing above a nit to show stays a draft even where the repository posts, so a
+silence: `findings` when a finding above a nit stands or a question is open, `no_blocking` otherwise. A question is a
+finding the cross-examination disputed and the verifier was unsure about, so could not disprove: the verdict counts them
+apart (`questions`, beside `dropped`, which holds the refuted ones and the unsure ones nobody disputed), they are posted
+as questions, and a later approval step can refuse to approve while one is open. A refuted finding is never posted. A
+paused queue behaves exactly as a repository that says `draft` (the policy reads `paused` as a plain boolean, strictly
+`false`, before it lets a repository post). A REVISE with nothing above a nit to show stays a draft even where the repository posts, so a
 review is never called "no blocking findings" when its gate said otherwise. Every needs-you row above is unchanged: it
 holds the same private draft and notice whatever `publish` says, and a fork or an outside author with findings keeps its
 draft where the rest of the review would have been posted. A security finding has no row of its own: it is a finding
@@ -1053,7 +1056,7 @@ Row 14 never approves a moved head. The publisher is expected to start a fresh r
 anything for the old one. Redactions (row 17) sit above the rows that allow a draft, so a redacted review is never
 posted as a draft. The pause (`prowlet pause`) is one of the things that stop approval, and only that: a paused
 queue still drafts and still sends notices, and a paused clean PASS is silent with the "no findings" notice due.
-The pause is read as a plain boolean here; the publish step re-reads it right before it submits a Comment (see "Publishing a review"), and an approval, not built yet, will have to do the same. The label
+The pause is read as a plain boolean here, and it also keeps a repository from posting: a paused queue drafts. The publish step reads it again right before it posts a Comment (see "Publishing a review"), and an approval, not built yet, will have to do the same. The label
 `no-ai-approve` (any case) is another: it only removes the approval in row 25, and a draft is still a draft (a labelled or paused PASS with nits is the row 26 draft, never silent).
 
 Inputs are checked strictly and fail closed. Approval needs `fork === false`, `requestedOnlyViaTeam === false`,
@@ -1323,38 +1326,44 @@ author (`login`, `isBot`) has the wrong type, is `facts_failed`.
                  │         approve ................. no write ("approval not enabled")
                  │         draft / needs-you+draft / comment:
                  │            readPull (fresh) ──► gone / other pull request / closed / draft / head moved / own PR ──► no write
-                 │            createPendingReview(commit = reviewed head, inline comments, body)
+                 │            comment only: beforeSubmit(live pull) ──► null: go   a reason: the same review is made a draft
+                 │            createCommentReview  (go)      one request, event COMMENT, nothing is left pending
+                 │            createPendingReview  (a draft, or a Comment the last look refused)
                  │              ├─ line_not_in_diff ──► ONE retry, every comment moved into the body
                  │              ├─ pending_review_exists ──► needs-you, no delete
+                 │              ├─ a Comment whose answer may be lost (network, server, bad_response, internal) ──► lookUpPosted
+                 │              │                                   found ──► posted     not found ──► write_failed
                  │              └─ any other failure ──► write_failed (kind only)
-                 │            comment only, after the create:
-                 │              stillWanted (not paused, the repository still says post) ──► no: kept_as_draft
-                 │              readPull again (still open, not a draft, head = reviewed head)  ──► no: kept_as_draft
-                 │              submitComment ──► posted      (a failed submit: submit_failed, the review stays a draft)
                  ▼
             PublishOutcome (closed union, fixed sentences)
 ```
 
-What it writes: one `createPendingReview` call (no `event`, so GitHub keeps it as a draft), pinned to the
-reviewed commit. For a `comment` decision the same pending review is then submitted with `submitComment`, whose
-event is fixed to `COMMENT` (the writer the publisher gets has no call that takes an event, so no approval and no
-request for changes can leave it). The step before the submit asks `stillWanted` (supplied by the publish step: PRowlet
-is not paused, and `config.toml` still says `publish = "post"` for the repository) and reads the pull request once more
-(open, not a draft, head still the reviewed head). If any answer is no, or cannot be had, nothing is posted and the
-pending review stays a private draft for the owner (`kept_as_draft`, with the fixed reason `head_moved`, `paused`,
-`setting_changed` or `unreadable`); a submit GitHub refuses leaves it a draft too (`submit_failed`).
+What it writes. A draft is one `createPendingReview` call (no `event`, so GitHub keeps it as a draft), pinned to the
+reviewed commit. A `comment` decision is one `createCommentReview` call: the same request with the event fixed to
+`COMMENT`, so the review is submitted at once and nothing is left pending. The writer the publisher gets has no call
+that takes an event, so no approval and no request for changes can leave it. Right before that call, after the pull
+request was read again and passed (open, not a draft, head still the reviewed head, not the owner's own), the publisher
+asks `beforeSubmit`, supplied by the publish step: PRowlet is not paused, `config.toml` read again still says
+`publish = "post"` for the repository, and neither the pull request's labels nor its author are on the skip lists. If
+the answer is a reason (`paused`, `setting_changed`, `skipped`, `unreadable`), nothing is posted and the same review is
+made as a private draft with the drafted footer (`kept_as_draft`; the owner is told with a needs-you notice that says
+which). A reply to the Comment that is not a submitted review (`COMMENTED`, for the commit sent) is a `bad_response`. A
+Comment whose answer may have been lost is looked up before it is called a failure: `lookUpPosted` lists the owner's
+reviews for one that carries this head's marker, and one found is the posted Comment.
 Findings above a nit and nits that sit on a changed line go inline, highest first, up to the
-writer's `MAX_COMMENTS`; the rest, every disputed finding (always shown, so none is lost; worded as a question: its
-heading is `Question (<severity>): <title>` and its text opens with a fixed sentence asking whether it is a problem)
-and every finding that cannot be anchored go in the body. The body starts with the summary line, which counts the
-findings by severity, highest first, then questions and nits: `PRowlet found 2 minor findings and 1 question; comments
-on the changed lines: 1, and the rest are listed below.` (a short Comment with nothing above a nit starts
-`No blocking findings. Not approved because: <reason>.`, where the reason is the pull request state's blocking lines
-when there are any, else `approving is not switched on in PRowlet`). Then, when they apply, one line saying the review
+writer's `MAX_COMMENTS`; the rest, every question (a finding the verifier could not disprove after the cross-examination disputed it; always shown, worded
+as a question: its heading is `Question (<severity>): <title>` and its text opens with a fixed sentence asking whether it
+is a problem) and every finding that cannot be anchored go in the body. A draft also lists the findings the verifier
+dropped, under `Refuted by the verifier, shown so none is lost`, each headed `Refuted (<severity>): <title>`; a Comment
+never lists them. The body starts with the summary line, which counts the
+findings by severity, highest first, then questions, refuted findings (a draft only) and nits: `PRowlet found 2 minor findings and 1 question; comments
+on the changed lines: 1, and the rest are listed below.` (a short Comment, the policy's `no_blocking`, starts
+`No blocking findings. Not approved because: <reason>.`, where the reason is the clauses of the pull request state's
+blocking notes (`prState.ts` builds each note once, with its sentence, whether it blocks and a fixed clause), else `approving is not switched on in PRowlet`). Then, when they apply, one line saying the review
 was given because a team was asked (``Reviewed because the `<slug>` team was asked for review.``, or `a team you are on`
-when the slug cannot be read) and the pull request's state lines as a list. The body ends with the footer, `Posted by
+when the slug cannot be read) and the pull request's state notes as a list. The body ends with the footer, `Posted by
 PRowlet for @<owner> · reviewed at <sha>` for a Comment or `Drafted with PRowlet, checked and sent by @<owner> ·
-reviewed at <sha>` for a draft, then a line naming the lenses that ran, a line `Reviewed from the diff only: ...`
+reviewed at <sha>` for a draft (anything left pending, such as a Comment the last look refused, gets the drafted footer), then a line naming the lenses that ran, a line `Reviewed from the diff only: ...`
 naming the files no Read opened in full, the deleted files (`(deleted)`) and the exempt binary files (`(binary, not
 opened)`), and last the hidden marker `<!-- prowlet:reviewed-head=<sha> -->` (see the marker section above). The marker is
 added after all other text is final and is the last non-blank line, which is the only place `readMarker`
@@ -1466,7 +1475,7 @@ It never throws: a fault inside it ends as a needs-you notice.
         ▼
  panelVerdict(panel)             gate: the chair's PASS, REVISE or STOP, as the panel decided it; a result that contradicts itself (a PASS with an unread file, a blocking nit, fewer than two passes) gives no verdict
         │                         reasons: the panel's own reasons without `surviving_finding` (that is the blocking count); a refused tool call is `forbidden_tool_attempt`, so the policy sends the pull request to its owner (steered_tool_call) and writes no draft
-        │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, dropped = above a nit the verifier refuted after reading the file
+        │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about and the examiner disputed, dropped = the rest the verifier dropped after reading the file (refuted, or unsure with no dispute)
         │                         lenses: the lenses that ran   notOpened: deleted and exempt media files, plus required files no Read opened in full
         │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths removed from the model's text
         ▼
@@ -1495,8 +1504,9 @@ What each decision does (live run). The notification and the outcome row are wri
 | silent, clean pass | none | `no_findings` | none |
 | silent, the owner's own pull request | none | none | none |
 | draft (`gate_revise`, `dropped_findings`, `nits`) | `createPendingReview` once | `draft_ready` with the review id and the counts | `draft`, the review id, the reviewed head, the repository id |
-| comment (`findings`, `no_blocking`), submitted | `createPendingReview`, then `submitComment` (event `COMMENT`) | `posted` ("Review posted") with the review id and the counts (findings by severity, disputed ones as `question`) | none: nothing is left pending, so there is nothing for the head-move pass to follow |
-| comment, the last look said no (head moved, paused, the repository stopped posting, the check could not be made) or the submit failed | `createPendingReview` once; the review stays pending | `needs_you` with the review id and a fixed sentence saying the Comment was not posted and the review is a private draft | `needs_you`, the review id |
+| comment (`findings`, `no_blocking`), posted (or found already posted) | `createCommentReview` once | `posted` ("Review posted") with the review id and the counts (findings by severity, questions as `question`) | `posted`, the review id: a later push waits for a re-request, like after a draft, and an older needs-you record of the pull request no longer drives a re-review |
+| comment, the last look said no (paused, the repository stopped posting, a skip label or author, the check could not be made) | `createPendingReview` once; the review is a private draft | `needs_you` with the review id and a fixed sentence saying the Comment was not posted and the review is a private draft for the owner to send | `needs_you`, the review id |
+| comment, a draft of this head is already pending | none (the post is refused); the pending draft is recorded | `needs_you` with the review id and a sentence saying the Comment was not posted | `needs_you`, the review id |
 | needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files`, and, when the review has findings, `files_not_ordinary`, and the three who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
 | needs-you, a draft allowed but no finding to post | none: the notice stands in for the draft | `needs_you`, no review id | `needs_you`, no review id |
 | needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
@@ -1528,9 +1538,11 @@ GitHub is put into one):
 | the commit list could not be read in full: a page failed, or the messages read do not number the pull request's own commit count (the count changed since the review's own read, or there is none: the review itself refuses a pull request with more than 250 commits) | pre-trust hit: `needs_you`, no draft | `PRowlet could not read the pull request's full commit list, so it needs your own review.` (when the text itself has no hit; a hit in the text gets the scan's own `The pull request text has hidden characters or phrases aimed at an AI reviewer, so it needs your own review.`) |
 | the head moved before the decision | `needs_you`, no draft | the policy's `head_moved` sentence |
 | the pull request is closed, merged, a draft, gone, unreadable a second time, or its head moved after the decision and before anything was written | nothing written, no notice, no outcome row | a history sentence (`nothing was written: the pull request is closed or merged`, and its siblings) |
-| a Comment was decided and the pending review is made, but the pull request moved, closed or became a draft, PRowlet was paused, the repository's `publish` is no longer `post` (or `config.toml` cannot be read), or the pull request cannot be read again | nothing is submitted; a `needs_you` notice with the review id and a `needs_you` outcome | `The pull request changed before the Comment could be posted, so the review stays a private draft; it needs a fresh look.`, `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.` or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
-| a Comment was decided and GitHub refuses the submit | the same, with the failure kind in the history line | `The Comment could not be submitted, so the review stays a private draft for you to send.` |
-| the write failed (rate limit, 5xx, network, token, auth, GitHub refusing a comment) | `needs_you` notice and a `needs_you` outcome with no review id; the job is done and is not retried | `The draft could not be written, so it needs your own review.` and the failure kind in the history line |
+| a Comment was decided, but right before it was posted PRowlet was paused, the repository's `publish` is no longer `post`, the pull request got a skip label or its author is now skipped, or `config.toml` could not be read (missing, unreadable or no longer valid) or the pause switch could not be read | the review is left a private draft; a `needs_you` notice with the review id and a `needs_you` outcome | `PRowlet was paused before the Comment could be posted, so the review stays a private draft for you to send.`, `The repository no longer posts reviews, so the review stays a private draft for you to send.`, `The pull request or its author is now on a skip list, so the review stays a private draft for you to send.` or `The check right before posting could not be made, so the review stays a private draft for you to send.` |
+| a Comment was decided and an earlier Comment for this head is already on the pull request (a crash lost the record of it) | nothing is written; the review found is recorded as posted | a `posted` notification |
+| a Comment was decided and the owner's reviews cannot be read first | nothing is written; a `needs_you` notice, no review id | `PRowlet could not check the pull request's pending reviews, so it needs your own review.` |
+| a Comment was decided and GitHub refused it, or the answer was lost and the review is not among the owner's | a `needs_you` notice and a `needs_you` outcome with no review id | `The review could not be written, so it needs your own review.` |
+| the write failed (rate limit, 5xx, network, token, auth, GitHub refusing a comment) | `needs_you` notice and a `needs_you` outcome with no review id; the job is done and is not retried | `The review could not be written, so it needs your own review.` and the failure kind in the history line |
 | the review is too long to post even by title | the same, nothing written | `The review is too long to post as a draft, so it needs your own review.` |
 | the publisher refuses its input (a login with a character the footer does not take, such as a leading underscore or a space) | the same, and one extra history sentence naming a PRowlet fault | `PRowlet could not post the draft (the publisher refused its input), so it needs your own review.` |
 | a pending review already exists | see below | |
@@ -1563,8 +1575,8 @@ Known limits:
 
 - A crash after the GitHub write costs one extra paid review: the panel's result is not stored, so the review runs again before the draft is found and recorded.
 - Approval cannot happen. `APPROVAL_ENABLED` is false and nothing flips it; the verdict does carry the `intent` lens when it ran, so the switch is the only thing standing in the way. Nothing in `src/` outside the review writer's own file and the file that declares its type names `submitReview`, `dismissReview` or `deletePendingReview`, and the only submit the publish step's writer offers is pinned to `COMMENT`.
-- The last look is a check, not a lock: the pull request can still move between it and GitHub receiving the submit. The submit names no commit (GitHub attaches a review to the commit the pending review was made on, the reviewed head), so a Comment that lands just after a push still reads as a review of the reviewed head.
-- A posted review leaves no outcome row, so a later push gets no follow-up from the head-move pass; the owner is a requested reviewer again only if someone re-requests, and then the watcher queues a new review as for any request.
+- The last look is a check, not a lock: the pull request can still move between it and GitHub receiving the Comment. The request names the reviewed commit (`commit_id`), so a Comment that lands just after a push is still a review of the head that was read, and GitHub shows it as made on an older commit.
+- A posted review records a `posted` outcome (job column `outcome`, store version 12). Like a draft's, it makes a later push wait for a re-request, and as the newest record of the pull request it stops an older needs-you record from queueing a re-review and posting again on every later push. Posting removes the owner from the requested reviewers, so a new review of the pull request needs a new request.
 - The footer lists the lenses that ran and the files reviewed from the diff only (deleted files, exempt media and font files, and required files no Read opened in full). `Reviewed from the diff only: none.` means the panel's coverage proof found every required file read in full, not that the footer proves it: the footer's list is capped at 50 files followed by `and N more`, and is not the coverage record. A panel STOP (an unread or binary or twin-path file, no Read, a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
 - A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun (its reads of the pull request, its commits and its reviews, and its one write), a stop no longer stops it: the step finishes, including any draft it decided to write, the job is recorded `done`, and the run then exits.
 - While PRowlet's draft for an earlier head is still pending, the owner is still a requested reviewer (a pending review is not a review), so every new head is queued and reviewed in full, and that paid review cannot be posted: GitHub allows one pending review per account per pull request. Each such head raises the earlier-draft notice once. The refused review records no outcome, so it never becomes the newest record, and the head-move pass adds no re-review of its own for that draft: a newest draft record waits for a re-request, and for a newest needs-you record that came with a draft the pass reads the pull request's reviews first and waits while a PRowlet draft is pending. This does not change the watcher's queueing above: while the owner is still a requested reviewer, each new head is still reviewed once and cannot be posted. A newest needs-you item with no draft (one that wrote nothing, or one recorded after the pending reviews could not be read) is re-reviewed on a later push only while the owner is still a requested reviewer or reviewed the pull request himself; once someone removed him without his review, no later push is re-reviewed. The head already reviewed is not reviewed again (a re-request is a duplicate; `prowlet review` says it was already reviewed). Deleting PRowlet's own earlier draft is not built yet.
@@ -1593,8 +1605,8 @@ outcome posts nothing, but `postedAt` orders every kind of record. The pass carr
 ```
 
 What the owner chose: PRowlet withdraws its own approval as soon as the head moves; it re-reviews by itself only
-where its earlier outcome was an approval or a needs-you item; a draft with findings waits until someone
-re-requests it. A re-review is a full, fresh review of the new head, never a carry-over.
+where its earlier outcome was an approval or a needs-you item; a draft with findings, or a posted Comment, waits
+until someone re-requests it. A re-review is a full, fresh review of the new head, never a carry-over.
 
 Each record gets one decision, and a pull request gets at most one `re_review` (or `wait`), decided by its newest
 record: the later `postedAt`, then the larger review id (none counts lowest), then needs_you over approved over
@@ -1638,7 +1650,7 @@ string method or arithmetic ever runs on a wrong type. Logins are compared as AS
 ```
 
 A record is well-formed when `repositoryId` is a non-empty string, `repo` is `owner/name`, `number` is a positive
-safe integer, `kind` is `approved`, `needs_you` or `draft`, `reviewId` is a positive safe integer (null only for
+safe integer, `kind` is `approved`, `needs_you`, `draft` or `posted`, `reviewId` is a positive safe integer (null only for
 `needs_you`), and `postedHead` and `postedAt` are strings. A facts entry needs string `repositoryId`, `repo`,
 `state` and `headSha`, a positive safe integer `number`, a boolean `isDraft` and an array `reviews`. A review needs
 a safe integer `id`, a string or null `authorLogin`, a string `state` and a string or null `body` (null is a body
@@ -1670,6 +1682,7 @@ If review 501 were by someone else, or showed a marker for another commit, the o
 | `none` | `head_unchanged` | Nothing; the head is the one PRowlet read |
 | `none` | `already_dismissed` | Nothing; the approval was already withdrawn (a re-review may still follow) |
 | `none` | `draft_waits_for_re_request` | Nothing until someone re-requests; a draft with findings is not re-reviewed on its own |
+| `none` | `posted_waits_for_re_request` | Nothing until someone re-requests; a posted Comment is not re-reviewed on its own, and as the newest record it stops an older needs-you record from doing so |
 | `none` | `superseded_by_newer_record` | Nothing; a newer record of the same pull request decides |
 | `none` | `duplicate_record` | Nothing; another record already names this review id |
 | `forget` | `closed_or_merged` | Nothing; no write, and a standing approval on a closed pull request is left |
@@ -1690,7 +1703,7 @@ If review 501 were by someone else, or showed a marker for another commit, the o
 | `needs_you` | `facts_malformed` | The facts for the pull request have a wrongly typed field; nothing is decided from them |
 | `needs_you` | `viewer_unknown` | The signed-in login was missing, empty or not a string, so ownership cannot be judged |
 | `needs_you` | `record_malformed` | A stored record with a wrongly typed or missing field; it is shown as stored |
-| `needs_you` | `record_kind_unknown` | A stored record whose kind is a string other than `approved`, `needs_you` or `draft` |
+| `needs_you` | `record_kind_unknown` | A stored record whose kind is a string other than `approved`, `needs_you`, `draft` or `posted` |
 
 When the newest record is an approval that came out as `needs_you`, nothing is re-reviewed: the owner settles it
 first. An older approval that came out as `needs_you` does not stop the re-review the newest record asks for; the
@@ -1781,7 +1794,7 @@ It writes one line of fixed words, with counts and reason codes only, when what 
 Known limits:
 
 - A stop request waits for the pass's reads to finish (the pass takes no stop signal): at most 50 pull request reads, plus up to five pages of reviews for each needs-you item it checks for PRowlet's earlier draft.
-- A re-review that records no outcome (a clean pass, which stays silent with a "no findings" notice; a pull request that cannot be read after the review; a head that moved during the review) leaves the earlier needs-you record the newest one, so the next push is re-reviewed again, once per head, until a review records a draft or a needs-you item or the pull request closes; `prowlet status` counts them.
+- A re-review that records no outcome (a clean pass, which stays silent with a "no findings" notice; a pull request that cannot be read after the review; a head that moved during the review) leaves the earlier needs-you record the newest one, so the next push is re-reviewed again, once per head, until a review records a draft, a posted Comment or a needs-you item or the pull request closes; `prowlet status` counts them.
 - The pass looks at no more than 50 pull requests, newest outcome first, so older ones can wait until newer ones are
   forgotten or get no outcome.
 - A re-review keeps the earlier job's `via` (`user`, `team` or `both`), not what GitHub lists now.
@@ -2020,7 +2033,11 @@ enabled classic protection cannot see its strict flag or review flags.
 
 ### The summary lines
 
-`renderPrStateLines(state)` returns the lines for a review's summary, one fixed sentence per condition, in this order:
+`stateNotes(state)` builds the notes once: each has its fixed sentence (`text`), whether the condition stops an approval
+(`blocks`; a branch that is behind a base that does not require it, and the stale-approval notes, only advise) and a
+fixed clause (`reason`) that a review which is not an approval gives after "Not approved because:". A state that could
+not be read at all is `STATE_UNREAD_NOTE`. `renderPrStateLines(state)` is the notes' texts, one fixed sentence per
+condition, in this order:
 state, draft, conflicts, checks, behind, up-to-date, stale-approval rule. A clear state returns an empty list. No check
 name, branch name or other text from GitHub is ever put in a sentence.
 

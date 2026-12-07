@@ -15,12 +15,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - `publish = "post"` in a `[repos."owner/name"]` entry of `config.toml` (or an `owner/*` entry; the exact entry wins)
   makes PRowlet submit its review as a Comment under your name on that repository, instead of leaving a private draft.
   Findings above a nit go inline where they anchor and the rest in the body; findings the cross-check disputed but
-  could not disprove are posted as questions; a review with nothing above a nit becomes a short "No blocking findings.
-  Not approved because: ..." Comment. A pull request that needs you (a fork, a workflow change, hidden text, and the
+  could not disprove (an unsure verdict on a disputed finding) are posted as questions, and refuted ones never; a
+  review with nothing above a nit becomes a short "No blocking findings. Not approved because: ..." Comment. A pull request that needs you (a fork, a workflow change, hidden text, and the
   rest) still gets a private draft and a notice, and a Comment is posted only if the pull request's head is unchanged,
-  PRowlet is not paused and the repository still says `post` right before it is sent; otherwise the review stays a
-  private draft. The default is `"draft"`, there is no top-level setting, and nothing is approved or marked as
-  requesting changes. A new `posted` notification ("Review posted") announces each one.
+  PRowlet is not paused, the repository still says `post` and the pull request or its author is not on a skip list right
+  before it is sent; otherwise the review stays a
+  private draft. The default is `"draft"`, there is no top-level setting, a paused PRowlet drafts, and nothing is
+  approved or marked as requesting changes. An exact `[repos]` entry replaces a wildcard entry as a whole, so it must
+  repeat `publish = "post"`; two entries that differ only in case are refused. A new `posted` notification ("Review
+  posted") announces each one, and a posted review makes a later push wait for a re-request, as a draft does.
 - `prowlet doctor` reports, for each repository with `approve = true`, whether its default branch dismisses stale
   approvals on a new push (or requires approval of the most recent push), read-only from the branch's rulesets and
   protection. Off or unreadable is a warning: approving there will need your acknowledgement for that repository.
@@ -36,8 +39,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   everything above a nit blocking, and findings the verifier could not disprove are worded as questions, in drafts too.
 - The footer says `Reviewed from the diff only:` where it said `Files not opened:` (deleted and exempt binary files are
   still listed, and named as such), and no longer carries the line about an earlier approval standing.
-- The state database moves to schema 12 (the `posted` notification kind); an older PRowlet refuses a database that
-  has been opened by this version.
+- The state database moves to schema 12 (the `posted` kind, for notifications and for a job's outcome); an older
+  PRowlet refuses a database that has been opened by this version.
 
 ## [0.1.0-beta.3] - 2026-12-06
 

@@ -7,7 +7,7 @@ implementations that touch the machine. The older ports (clock, random, process,
 ```text
  src/core/command-*.ts ──use──► AppPorts ◄─implements── app.ts ──► config.toml, state.db, lockfile.ts, reviewRunner.ts
  src/core/watcher.ts ──uses──► GithubHttp ◄─implements── github-http.ts ──► api.github.com   (GET only)
- (the publish step: drafts, and a draft submitted as a Comment) ──► CommentWriter ◄─implements── githubWriter.ts ──► api.github.com   (four review writes)
+ (the publish step: a draft, or a review posted as a Comment) ──► CommentWriter ◄─implements── githubWriter.ts ──► api.github.com   (four review writes)
         │                                                     │ asks for a token
         │                                                     ▼
         │                                  TokenSource ◄── gh-token.ts ──► `gh auth token` (process port)
@@ -27,8 +27,8 @@ contains the token. A caller may pass an abort signal with a read (the notificat
 ## githubWriter.ts: the review writer
 
 `githubWriter({ tokens })` is the only code that writes to GitHub. It is a separate port from `github-http.ts`, which
-stays GET only, and it takes a token source of the same kind: `app.writer()` (which hands out only `createPendingReview` and `submitComment`, whatever the writer it wraps can do; `submitComment` is `submitReview` with the event fixed to `COMMENT`, so approval, a request for changes, dismissal and deletion are out of reach at run time as well as in the type) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
-types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft and, on a repository that posts, to submit that draft as a Comment; no `src/` file outside this one and the type file (which holds the Comment-only view, `commentWriter`) names the submit, dismiss and delete calls (`tests/lint/writer-calls.test.ts`).
+stays GET only, and it takes a token source of the same kind: `app.writer()` (which hands out only `createPendingReview` and `createCommentReview`, whatever the writer it wraps can do; neither takes an event, and `createCommentReview` sends `COMMENT`, so approval, a request for changes, submitting, dismissal and deletion are out of reach at run time as well as in the type) builds it from `app.tokens()`, the one object the read (`app.github()`) uses, so both sign in as the same account (the reminder logic relies on that); `tests/ports/app.test.ts` checks that identity. The token is the owner's, asked of `gh` and held in memory. The
+types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft and, on a repository that posts, to post a Comment in one request; no `src/` file outside this one and the type file names the submit, dismiss and delete calls (`tests/lint/writer-calls.test.ts`), or the words APPROVE and REQUEST_CHANGES (`tests/lint/review-event-words.test.ts`).
 
 ```text
  caller ──► ReviewWriter ──validate──► one of four requests ──► https://api.github.com (fixed host, no redirects)
@@ -39,6 +39,7 @@ types it implements are in [../core/review-writer-types.ts](../core/review-write
 | Operation | Request | Sends | Result on success |
 | --- | --- | --- | --- |
 | `createPendingReview` | `POST /repos/{owner}/{name}/pulls/{n}/reviews` | `commit_id`, `body`, `comments` (each `path`, `line`, `side`, `body`, and `start_line` and `start_side` for a range); no `event` | `{ ok: true, reviewId }` |
+| `createCommentReview` | the same request | the same fields and the fixed `event: "COMMENT"` (no input can change it); the reply must say `COMMENTED` for the commit sent, else it is a `bad_response` that carries the review's id | `{ ok: true, reviewId }` |
 | `submitReview` | `POST .../reviews/{id}/events` | `event`: `COMMENT` or `APPROVE` | `{ ok: true, reviewId, state }` |
 | `dismissReview` | `PUT .../reviews/{id}/dismissals` | `message` | `{ ok: true, reviewId, state }` |
 | `deletePendingReview` | `DELETE .../reviews/{id}` | nothing | `{ ok: true }` |
@@ -163,7 +164,7 @@ fields follow GitHub's REST documentation, the 422 message texts are guesses.
 
 `githubWriter({ tokens })` is the only code that writes to GitHub. It is a separate port from `github-http.ts`, which
 stays GET only, and it takes the same token source, so the token is the owner's, asked of `gh` and held in memory. The
-types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft and, on a repository that posts, to submit that draft as a Comment.
+types it implements are in [../core/review-writer-types.ts](../core/review-writer-types.ts). The writer has no policy about when to write: the publish step (`core/publishStep.ts`) calls it for a private draft and, on a repository that posts, to post a Comment in one request.
 
 ```text
  caller ──► ReviewWriter ──validate──► one of four requests ──► https://api.github.com (fixed host, no redirects)
@@ -174,6 +175,7 @@ types it implements are in [../core/review-writer-types.ts](../core/review-write
 | Operation | Request | Sends | Result on success |
 | --- | --- | --- | --- |
 | `createPendingReview` | `POST /repos/{owner}/{name}/pulls/{n}/reviews` | `commit_id`, `body`, `comments` (each `path`, `line`, `side`, `body`, and `start_line` and `start_side` for a range); no `event` | `{ ok: true, reviewId }` |
+| `createCommentReview` | the same request | the same fields and the fixed `event: "COMMENT"` (no input can change it); the reply must say `COMMENTED` for the commit sent, else it is a `bad_response` that carries the review's id | `{ ok: true, reviewId }` |
 | `submitReview` | `POST .../reviews/{id}/events` | `event`: `COMMENT` or `APPROVE` | `{ ok: true, reviewId, state }` |
 | `dismissReview` | `PUT .../reviews/{id}/dismissals` | `message` | `{ ok: true, reviewId, state }` |
 | `deletePendingReview` | `DELETE .../reviews/{id}` | nothing | `{ ok: true }` |
@@ -317,7 +319,7 @@ the work done and does not fail with `duplicate column name`. A
 database from an earlier version is upgraded in place when it is opened; its rows keep their meaning (a version 1
 pending row was listed by the first-start search). Version 2 added the pending-check columns, the claim counters and
 the `dropped` job state (SQLite cannot change a CHECK, so the migration rebuilds the `jobs` table and copies its rows,
-ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` notification kind (SQLite cannot widen a CHECK, so the migration rebuilds the `notifications` table with the same columns and rows). A database at version 12 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
+ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). A database at version 12 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
 The tables after version 12:
 
 ```text
@@ -394,7 +396,7 @@ One outcome per reviewed head, because a job is one head. Rows from before versi
 
 ```text
 outcome               approved | needs_you | draft   an approval, a needs-you item that wrote nothing on GitHub,
-                                                     or a private (pending) draft
+                      | posted                       a private (pending) draft, or a Comment review posted for the owner
 review_id             integer, null only for         GitHub's id of the pending review PRowlet created for this head
                       needs_you                      (a needs_you outcome may carry one, or null)
 posted_head           40 lower-case hex              the head the review was posted against
@@ -445,7 +447,7 @@ listOutcomes('acme/api', 412)  -> []        the row is still in `jobs`, only hid
 ```
 
 Errors (`StoreError`), raised before anything is written, so the job stays `reviewing` and no column changes: "an outcome
-must be approved, needs_you or draft"; "only a needs_you outcome may have no review id"; "an outcome review id must be a
+must be approved, needs_you, draft or posted"; "only a needs_you outcome may have no review id"; "an outcome review id must be a
 positive integer" (zero, negative, fractional or beyond the safe integers); "an outcome posted head must be 40 lower-case
 hex characters"; "an outcome repository id must not be empty" (a blank one counts as empty); "an outcome must be an
 object"; "an outcome can only be recorded with the done state"; "a dry run cannot record an outcome"; "the time must be a
