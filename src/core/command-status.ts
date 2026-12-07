@@ -231,7 +231,8 @@ async function report({ config, store, context }: State): Promise<number> {
       ),
     )
   }
-  const reserveHold = readStoredReserve(state.requestReserve, now)
+  // A saved hold means a running service is holding; one left by a service that stopped says nothing.
+  const reserveHold = held.held ? readStoredReserve(state.requestReserve, now) : null
   if (reserveHold !== null) {
     const whole =
       reserveHold.budget !== null && reserveHold.limit >= reserveHold.budget

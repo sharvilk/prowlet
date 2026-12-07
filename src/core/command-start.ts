@@ -48,6 +48,7 @@ import {
   EXIT_BUSY,
   STOPPED,
   claimAndReview,
+  endReserveHold,
   logEvent,
   postSettingsNow,
   raiseCondition,
@@ -160,48 +161,27 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     if (scheduleChanged) scheduling = build()
   }
 
-  // The stored hold belongs to the process that wrote it; this one learns the budget from its own first response.
-  // A hold left by a stopped service gets its end row here, so a start row is never left without one.
-  if (store.getState().requestReserve !== null) {
-    store.patchState({ requestReserve: null })
-    if (!dry) {
-      logEvent(first, {
-        kind: 'request_reserve',
-        repo: null,
-        number: null,
-        headSha: null,
-        detail:
-          'the request reserve ended: the service restarted and counts the requests left afresh',
-      })
-    }
-  }
+  // The stored hold means "a running service is holding": one found at boot was left by a service that was killed.
+  endReserveHold(
+    first,
+    'the request reserve ended: the service restarted and counts the requests left afresh',
+  )
 
   // Keeps the stored hold (what `status` and the scheduler read) and the history in step with the reserve; returns the instant it holds until.
-  // A dry run keeps the stored hold (the scheduler reads it) but adds no history rows.
+  // A dry run saves its hold (the scheduler reads it), marked as dry, and adds no history rows for it.
   const syncReserve = (): number | null => {
     const until = reserve.heldUntil()
     const now = clock.now()
     const stored = readStoredReserve(store.getState().requestReserve, now)
     if (until === null) {
-      if (store.getState().requestReserve !== null) {
-        store.patchState({ requestReserve: null })
-        if (!dry) {
-          logEvent(state, {
-            kind: 'request_reserve',
-            repo: null,
-            number: null,
-            headSha: null,
-            detail: 'the request reserve is over: background checks run again',
-          })
-        }
-      }
+      endReserveHold(state, 'the request reserve is over: background checks run again')
       return null
     }
     if (stored?.until === until) return until
     const remaining = reserve.remaining() ?? 0
     const limit = state.config.limits.reserveRequests ?? 0
     const budget = reserve.budget()
-    store.patchState({ requestReserve: { until, remaining, limit, budget } })
+    store.patchState({ requestReserve: { until, remaining, limit, budget, dry } })
     const detail = `GitHub showed ${remaining} requests left this hour, under your reserve_requests of ${limit}: background checks wait until ${formatLocal(until, state.config.schedule.timeZone)}; a finished review is still posted and an approval is still withdrawn${budget !== null && limit >= budget ? `; your reserve is at or above the ${budget} requests an hour GitHub gives your token, so this holds the background checks for the whole hour` : ''}`
     if (!dry)
       logEvent(state, { kind: 'request_reserve', repo: null, number: null, headSha: null, detail })
@@ -298,5 +278,6 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     review: () => claimAndReview(state, deps, scheduling, prefix, stop, dry, observed),
   })
   await sender?.settled()
+  endReserveHold(state, 'the request reserve ended: the service stopped')
   return STOPPED
 }

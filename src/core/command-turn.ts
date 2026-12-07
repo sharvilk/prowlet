@@ -84,6 +84,19 @@ export function logEvent({ store, context }: State, event: HistoryEvent): void {
   store.addEvent(event, context.ports.clock.now())
 }
 
+/**
+ * Clears the saved request-reserve hold. A saved hold means "a running service is holding", so whoever finds one left
+ * (a service that was killed) clears it under the lock, and `start` clears it when its loop ends. The end row is
+ * written only for a hold that has a start row: a dry run's hold is saved without one.
+ */
+export function endReserveHold(state: State, detail: string): void {
+  const saved = state.store.getState().requestReserve
+  if (saved === null) return
+  state.store.patchState({ requestReserve: null })
+  if (saved.dry === true) return
+  logEvent(state, { kind: 'request_reserve', repo: null, number: null, headSha: null, detail })
+}
+
 /** Reviews a crash left half-done go back to queued, and their count off the day's cap. Call it once, under the lock, before anything is asked. */
 export function releaseInterruptedReviews(state: State): void {
   const { config, store, context } = state
@@ -224,9 +237,7 @@ export type TurnResult = {
   ran: boolean
   /** Claiming failed on GitHub's side: the loop backs off by this kind of failure. */
   claimFailure?: FailureKind
-  /** The wait the claim's refusal named (the request reserve's time to the reset); the loop never backs off for less. */
-  claimRetryAfterMs?: number
-  /** The claim was refused by the request reserve, not by GitHub: the loop waits for the reset and does not escalate its back-off. */
+  /** The claim was refused by the request reserve, not by GitHub: the scheduler holds claims until the reset, so the loop adds no back-off. */
   claimReserved?: true
   /** The review ended because the pull request moved: the job went behind the queue and the loop sleeps until the next poll. */
   moved?: boolean
@@ -436,7 +447,6 @@ export async function claimAndReview(
         ran: false,
         claimFailure: kind,
         claimReserved: true,
-        ...(error.retryAfterMs === undefined ? {} : { claimRetryAfterMs: error.retryAfterMs }),
       }
     }
     say(`${prefix}; no review: ${watchFailureSentence(kind)}; ${fate}`)

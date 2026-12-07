@@ -96,6 +96,26 @@ describe('when the reserve holds', () => {
     const held = s.reserve.heldUntil() ?? 0
     assert.ok(held > NOW && held <= NOW + 62 * 60_000, 'at most an hour and a little slack')
   })
+  it('never lets a malformed reset extend a window that is still live', async () => {
+    const s = setup(500)
+    s.answer(rate(100))
+    await s.observed.get('/x')
+    for (let i = 0; i < 3; i++) {
+      s.clock.set(NOW + (i + 1) * 60_000)
+      s.answer(rate(1, { 'x-ratelimit-reset': String(NOW / 1000 + 10 * 24 * 3600) }))
+      await s.observed.get('/x')
+    }
+    assert.equal(s.reserve.heldUntil(), RESET, 'the live window still ends when it did')
+    assert.equal(s.reserve.remaining(), 100)
+    s.clock.set(RESET + 1000)
+    assert.equal(s.reserve.heldUntil(), null, 'and ends')
+    s.answer(rate(1, { 'x-ratelimit-reset': String(NOW / 1000 + 10 * 24 * 3600) }))
+    await s.observed.get('/x')
+    assert.ok(
+      (s.reserve.heldUntil() ?? 0) > RESET,
+      'after the window passed a clamped one is taken once',
+    )
+  })
   it('keeps the lower count within one window, so an older answer arriving late cannot lift the hold', async () => {
     const s = setup(500)
     s.answer(rate(100))
@@ -109,7 +129,7 @@ describe('when the reserve holds', () => {
     const s = setup(500)
     s.answer(rate(100))
     await s.observed.get('/x')
-    s.answer(rate(4000, { 'x-ratelimit-reset': String(RESET_S + 3600) }))
+    s.answer(rate(4000, { 'x-ratelimit-reset': String(RESET_S + 1800) }))
     await s.observed.get('/x')
     assert.equal(s.reserve.remaining(), 4000)
     assert.equal(s.reserve.heldUntil(), null)
@@ -154,7 +174,7 @@ describe('when the reserve holds', () => {
     assert.equal(s.reserve.heldUntil(), null, 'the hour has reset')
     s.clock.set(NOW)
     assert.equal(s.reserve.heldUntil(), RESET)
-    s.answer(rate(4900, { 'x-ratelimit-reset': String(RESET_S + 3600) }))
+    s.answer(rate(4900, { 'x-ratelimit-reset': String(RESET_S + 1800) }))
     await s.observed.get('/x')
     assert.equal(s.reserve.heldUntil(), null)
   })
@@ -208,7 +228,8 @@ describe('the guard', () => {
 describe('the stored hold', () => {
   it('is read only while whole and ahead of now', () => {
     const stored = { until: NOW + 1000, remaining: 12, limit: 500, budget: 5000 }
-    assert.deepEqual(readStoredReserve(stored, NOW), stored)
+    assert.deepEqual(readStoredReserve(stored, NOW), { ...stored, dry: false })
+    assert.equal(readStoredReserve({ ...stored, dry: true }, NOW)?.dry, true)
     assert.equal(readStoredReserve({ ...stored, until: NOW }, NOW), null)
     assert.equal(readStoredReserve({ ...stored, budget: undefined }, NOW)?.budget, null)
     assert.equal(readStoredReserve({ until: NOW + 1000 }, NOW), null)

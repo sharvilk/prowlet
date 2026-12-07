@@ -78,11 +78,18 @@ export function createReserve(deps: { clock: Clock; limit: () => number | null }
       async get(path, options) {
         const res = await http.get(path, options)
         const seen = readRate(res.headers)
-        if (seen !== null)
-          reading = merge(reading, {
-            ...seen,
-            resetAt: Math.min(seen.resetAt, deps.clock.now() + RESET_CLAMP_MS),
-          })
+        if (seen !== null) {
+          const now = deps.clock.now()
+          const malformed = seen.resetAt > now + RESET_CLAMP_MS
+          // A malformed reset never extends a window that is still live: only a first reading, or one after the
+          // window has passed, may be cut to the clamp.
+          const live = reading !== null && reading.resetAt > now
+          if (!(malformed && live))
+            reading = merge(reading, {
+              ...seen,
+              resetAt: Math.min(seen.resetAt, now + RESET_CLAMP_MS),
+            })
+        }
         return res
       },
     }),
@@ -111,15 +118,22 @@ export type StoredReserve = {
   remaining: number
   limit: number
   budget: number | null
+  dry: boolean
 }
 
 /** The stored hold if it is whole and still ahead of `now`; null otherwise. */
 export function readStoredReserve(value: unknown, now: number): StoredReserve | null {
   if (typeof value !== 'object' || value === null) return null
-  const { until, remaining, limit, budget } = value as Record<string, unknown>
+  const { until, remaining, limit, budget, dry } = value as Record<string, unknown>
   if (typeof until !== 'number' || typeof remaining !== 'number' || typeof limit !== 'number')
     return null
   return Number.isFinite(until) && until > now
-    ? { until, remaining, limit, budget: typeof budget === 'number' ? budget : null }
+    ? {
+        until,
+        remaining,
+        limit,
+        budget: typeof budget === 'number' ? budget : null,
+        dry: dry === true,
+      }
     : null
 }

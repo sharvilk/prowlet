@@ -53,7 +53,6 @@ export type LoopDeps = {
   review(): Promise<{
     ran: boolean
     claimFailure?: FailureKind
-    claimRetryAfterMs?: number
     claimReserved?: true
     moved?: boolean
   }>
@@ -117,19 +116,17 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const turn = await deps.review()
     if (stop.aborted) return
     if (turn.claimFailure !== undefined) {
-      // The request reserve ends at a known time: wait for it, and do not let it escalate the back-off for real failures.
-      claimFailures = turn.claimReserved === true ? 0 : claimFailures + 1
+      if (turn.claimReserved === true) {
+        // The request reserve ends at a known time and the scheduler holds claims until then: no back-off of its own.
+        claimFailures = 0
+        continue
+      }
+      claimFailures++
       claimDelayMs = delayOf(
         nextDelayMs({
           pollSeconds: DEFAULT_POLL_SECONDS,
-          failure: {
-            kind: turn.claimFailure,
-            message: '',
-            ...(turn.claimRetryAfterMs === undefined
-              ? {}
-              : { retryAfterMs: turn.claimRetryAfterMs }),
-          },
-          consecutiveFailures: Math.max(1, claimFailures),
+          failure: { kind: turn.claimFailure, message: '' },
+          consecutiveFailures: claimFailures,
           rng,
         }),
       )

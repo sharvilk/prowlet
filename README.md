@@ -143,7 +143,7 @@ approved, when a write was not confirmed); the others are left unread until the 
 A reserve at or above the budget GitHub gives your token (5,000 an hour for a personal token) holds the background
 checks for the whole hour; PRowlet does not refuse that setting, and `prowlet status` warns when it sees it happen
 (`doctor` cannot know your budget, because it reads no live GitHub headers). The reserve applies to `prowlet start` and
-the service; a `prowlet run --once` you type is not held, and says so when the service is holding.
+the service; a `prowlet run --once` you type is not held.
 
 Reviews run on your default Claude model, which can be an expensive one. To choose another, set `review_model` under
 `[schedule]` in `config.toml`, to an alias such as `sonnet` or `opus[1m]`, or a full model name (up to 100 letters,

@@ -29,7 +29,6 @@
 
 import type { CommandContext } from './commands.js'
 import { passCounts, passEvents, watchFailureSentence } from './history.js'
-import { readStoredReserve } from './reserve.js'
 import { describeNextAction, reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import { watchOnce } from './watcher.js'
@@ -39,6 +38,7 @@ import type { State } from './command-common.js'
 import {
   STOPPED,
   claimAndReview,
+  endReserveHold,
   logEvent,
   raiseCondition,
   forgetIdentity,
@@ -66,6 +66,8 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
   forgetIdentity(state)
   releaseInterruptedReviews(state)
   requeueDryReviews(state, dry)
+  // Under the lock no service runs, so a saved hold was left by one that was killed: it must not hold this review back.
+  endReserveHold(state, 'the request reserve ended: the service that saved it is no longer running')
 
   const deps: WatchDeps = {
     http: app.github(),
@@ -74,12 +76,6 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
     config: config.watch,
     retries: config.retries,
     limits: config.limits,
-  }
-  // This run is not guarded by the request reserve: it says so when a service's hold is still current.
-  if (readStoredReserve(store.getState().requestReserve, clock.now()) !== null) {
-    say(
-      'the service is holding background checks for your request reserve; this run will spend requests',
-    )
   }
   const report = await watchOnce(deps)
   for (const event of passEvents(report)) logEvent(state, event)

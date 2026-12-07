@@ -612,6 +612,7 @@ and `underLock` there is the lock, signal and exit-code wrapper both commands sh
      run, claims held back? ─ yes ─► sleep until min(hold, nextPollAt) ───────────────────────────────────────┤
      run ─► claim and review ─┬─ reviewed ──► straight back to the top (a poll only if due) ──────────────────┤
                               ├─ claim failed on GitHub ─► hold claims for that failure's back-off, sleep ─────┤
+                              ├─ claim refused by the request reserve ─► no back-off, straight back to the top ─┤
                               ├─ the pull request moved ─► sleep to nextPollAt ────────────────────────────────┤
                               └─ nothing claimed ─► sleep min(5 s, to nextPollAt) ──────────────────────────────┘
 ```
@@ -676,22 +677,27 @@ and `next()` (the scheduler) holds the start of a new review until the reset. Th
 pass during the hold, is not answered with a failure (a failure would sleep the loop to the reset): `watch()` still runs
 the head-move pass when it is due (every 5 minutes), and tells the loop to wake at the earlier of the reset and the next
 head-move pass. A claim the reserve refuses (the hold began between the scheduler's answer and the claim) says it is the
-reserve, passes the time to the reset to the loop as its back-off hint, and does not count toward the claim back-off.
+reserve, and the loop adds no back-off of its own for it (the scheduler already holds claims until the reset, so the first
+review after the reset starts at once).
 
 The readings are defended against disorder. A response of the same hourly window keeps the lower `remaining`, so a late
 older answer cannot lift a hold; a newer `x-ratelimit-reset` replaces the window and an older one is ignored; a reset more
-than an hour and a little ahead (a malformed header) is cut to that, so a bad header cannot hold PRowlet for days. The
+than an hour and a little ahead (a malformed header) is cut to that, so a bad header cannot hold PRowlet for days, and while a window is still live such a header is ignored
+entirely, so one that stays malformed never extends the hold. The
 `x-ratelimit-limit` header (the hourly budget) is read too: a reserve at or above the budget GitHub gives your token
 (5,000 an hour for a personal token) holds the background checks for the whole hour, so the hold row and `prowlet status`
 say so. The setting is not refused, because no limit is set on the owner; `doctor` reads no live headers and cannot warn.
 
 *Not held back, on purpose.* (1) The publish step: a review that was claimed and paid for is posted (or approved) with the
 observed, unguarded port, and the approval writer is not guarded either. (2) Withdrawal: while the reserve holds, the
-head-move pass still runs on its 5-minute cadence and reads a pull request that has an approval of PRowlet's own, or an
-unconfirmed one (a write that may have landed: the same predicate as `holdNeedsRead`), through the unguarded port, and its
-state read for a held approval goes through it too. A moved head, a stop or a closed pull request therefore still
-dismisses the approval during the hold; those reads still cost about 2 requests each every 5 minutes, and GitHub's own
-limit still applies to them. Every other pull request waits and is listed as unread, then read again after the reset.
+head-move pass still runs on its 5-minute cadence and reads a pull request that stands: one with an approval of PRowlet's
+own that is not yet settled (settled means already withdrawn or found dismissed), or an unconfirmed hold (a write that may
+have landed), through the unguarded port. A moved head, a stop or a closed pull request therefore still dismisses the
+approval during the hold; those reads still cost about 2 requests each every 5 minutes, and GitHub's own limit still
+applies to them. Only an unconfirmed hold is re-decided for a standing pull request during the hold: a held approval
+(one waiting on a gate) stays due and is re-decided after the reset, because re-deciding it reads the pull request's
+state and can post an approval, which the reserve must not allow. Every other pull request, one whose approval is settled
+included, waits and is listed as unread, then read again after the reset.
 (3) Two reads feed no reading and are not guarded: the review runner's own read of the pull request (`reviewRunner.ts`, a
 raw `app.github()` call made for a review already claimed) and the notification sender (reminders).
 
@@ -699,14 +705,17 @@ raw `app.github()` call made for a review already claimed) and the notification 
 stage. A 304 is free but the pass cannot know that beforehand, and a 200 leads to reads that the reserve exists to stop,
 so the whole watch pass waits, the probe included. Nothing is lost: the saved cursor and ETag let the first pass after the
 reset pick up everything that arrived meanwhile. `prowlet run --once` and the notification sender (reminders) do not use
-the reserve; a single pass you start yourself is yours to run, and `run --once` prints one line saying the service is
-holding the background checks, so you know it will spend requests.
+the reserve; a single pass you start yourself is yours to run. The saved hold means "a running service is holding": `start`
+clears it when its loop ends, and `run --once` and `start` clear a leftover one at boot under the lock (a service that was
+killed leaves one), so a leftover hold neither holds a `run --once` review back nor shows in `status`, which shows the
+hold only while the service runs.
 
 *What the owner sees.* One history row (`request_reserve`) when the hold begins, naming the requests left, the reserve and
-the end time, and one when it ends; a pass the reserve stopped is not logged as a failed check. A hold left by a stopped
-service is cleared at boot and gets its own end row ("ended: the service restarted"), so a start row never lacks an end.
-`start --dry` keeps the stored hold (the scheduler reads it) and adds no history rows. While it holds, the state key
-`requestReserve` (`until`, `remaining`, `limit`, `budget`) is what `prowlet status` reads for its `condition` row and what
+the end time, and one when it ends; a pass the reserve stopped is not logged as a failed check. A service that stops ends its hold
+with a row ("ended: the service stopped"), and a hold left by a killed service is cleared at boot with its own end row, so a
+start row never lacks an end. A dry run saves its hold, marked `dry`, because the scheduler reads it, and adds neither a
+start nor an end row for it; a leftover real hold a dry run clears still gets its end row, and a leftover dry hold gets none. While it holds, the state key
+`requestReserve` (`until`, `remaining`, `limit`, `budget`, `dry`) is what `prowlet status` reads for its `condition` row and what
 the scheduler reads for the `request-reserve` wait; a stored hold whose time has passed is ignored. The row says an
 approval is still withdrawn when its pull request moves, which is true while the hold lasts because of the head-move run
 above. A mid-run edit of `reserve_requests` applies on the next check: removing it releases the hold.

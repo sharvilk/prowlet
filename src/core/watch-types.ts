@@ -206,8 +206,15 @@ export type WatchState = {
   usageLimit: UsagePause | null
   /** Rate-limit signals without a usage limit in a row (a throttle), and until when reviews are held for the latest; null when none. Cleared by a review that works. */
   throttle: { streak: number; until: number } | null
-  /** While `reserve_requests` holds the background passes: until when (ms), the requests GitHub showed as left, the reserve and GitHub's hourly budget when it said; null otherwise. */
-  requestReserve: { until: number; remaining: number; limit: number; budget: number | null } | null
+  /** While a running service holds the background passes for `reserve_requests`: until when (ms), the requests GitHub showed as left, the reserve and GitHub's hourly budget when it said; null otherwise. */
+  requestReserve: {
+    until: number
+    remaining: number
+    limit: number
+    budget: number | null
+    /** Saved by a dry run: it has no start row, so ending it writes no end row either. */
+    dry?: boolean
+  } | null
   /** Set once a run showed an administrator's switch-off: the one notification of the episode has been raised. Cleared by a review that works. */
   adminPause: { at: number } | null
   /** The newest failure whose output was not recognised as a usage limit, kept to learn real wordings; null before any. Overwritten, never grows. */

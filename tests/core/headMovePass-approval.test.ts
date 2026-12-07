@@ -1238,21 +1238,49 @@ describe('the request reserve', () => {
     assert.equal(found.unread, 0)
   })
 
-  it('reads the state of a held approval of an approved pull request through the port the reserve does not guard', async () => {
+  it('does not read a pull request whose approval was already settled, however old', async () => {
     const r = rig()
     r.pulls.set(1, { head: NEW })
-    r.reviews.set(1, [approvedReview()])
-    speak(1, 'approved', OLD)
+    const id = speak(1, 'approved', OLD)
+    store.markApprovalSettled(id, T0)
     await holding(r)
-    let guardedStateReads = 0
-    r.deps.approval = {
-      ...(r.deps.approval as NonNullable<typeof r.deps.approval>),
-      readState: () => {
-        guardedStateReads++
-        return Promise.reject(new GithubError('rate_limited', 'x', { reserved: true }))
-      },
-    }
-    await headMovePass(r.deps)
-    assert.equal(guardedStateReads, 0, 'the guarded state read is replaced for a standing approval')
+    const report = await headMovePass(r.deps)
+    assert.deepEqual(r.gh.paths('/repos/acme/api/pulls/1'), [])
+    assert.equal(report.unread, 1)
+  })
+
+  it('does not re-decide a held approval of a standing pull request during the hold, and still reaches the next standing one', async () => {
+    const r = rig()
+    const B = sha(0xb2)
+    r.pulls.set(1, { head: B })
+    r.pulls.set(2, { head: NEW })
+    r.reviews.set(1, [approvedReview()])
+    r.reviews.set(2, [approvedReview(5151)])
+    speak(1, 'approved', OLD)
+    const held = speak(1, 'posted', B, { hold: true, reviewId: 3232 })
+    speak(2, 'approved', OLD, { reviewId: 5151 })
+    await holding(r)
+    const report = await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [], 'nothing is approved during the hold')
+    assert.equal(r.mutable.stateReads, 0, 'the hold was not re-decided')
+    assert.equal(r.w.dismissed().length, 2, 'the later standing pull request was reached')
+    assert.equal(report.withdrawn, 2)
+    assert.ok(
+      store.listApprovalHolds(10, T0).some((h) => h.jobId === held),
+      'the held approval stays due, not deferred',
+    )
+  })
+
+  it('skips a pull request that does not stand, listed before one that does', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.pulls.set(2, { head: OLD })
+    speak(1, 'needs_you', OLD)
+    speak(2, 'needs_you', OLD, { unconfirmed: true })
+    await holding(r)
+    const report = await headMovePass(r.deps)
+    assert.deepEqual(r.gh.paths('/repos/acme/api/pulls/1'), [], 'left unread')
+    assert.ok(r.gh.paths('/repos/acme/api/pulls/2').length > 0, 'the unconfirmed one is read')
+    assert.equal(report.unread, 1)
   })
 })
