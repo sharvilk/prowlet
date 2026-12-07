@@ -4,11 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
-import {
-  MAX_NOTIFICATIONS,
-  noFindingsNotification,
-  publisherNotification,
-} from '../../src/core/notifications.js'
+import { noFindingsNotification, publisherNotification } from '../../src/core/notifications.js'
 import { failedNotification } from '../../src/core/notifications.js'
 import type { NewNotification } from '../../src/core/notifications.js'
 import type { RunUsage } from '../../src/core/usage.js'
@@ -1083,8 +1079,18 @@ describe('asking for a review, the history and the pause switch', () => {
     store.close()
   })
 
+  it('keeps every history row when history_events is not set', async () => {
+    const store = await openWatchStore(':memory:')
+    for (let n = 1; n <= 1005; n++) {
+      store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: `${n}` }, n)
+    }
+    assert.equal(store.listEvents(5000).length, 1005)
+    store.close()
+  })
+
   it('keeps the newest history rows only, oldest first, and stores the pause switch', async () => {
     const store = await openWatchStore(':memory:')
+    store.setRetention({ historyEvents: 1000, notificationsKept: null })
     for (let n = 1; n <= 1005; n++) {
       store.addEvent(
         { kind: 'pass', repo: null, number: null, headSha: null, detail: `row ${n}` },
@@ -1292,16 +1298,28 @@ describe('the notification outbox', () => {
     second.store.close()
   })
 
-  it('keeps the newest rows past the limit by removing handled ones, never a row still waiting', async () => {
+  it('keeps every handled notification when notifications_kept is not set', async () => {
     const store = await openWatchStore(':memory:')
-    const first = store.raiseNotification(note({ kind: 'needs_you', episode: 'waiting' }))
-    assert.ok(first)
-    for (let n = 0; n < MAX_NOTIFICATIONS + 5; n++) {
+    for (let n = 0; n < 1005; n++) {
       const id = store.raiseNotification(note({ episode: `e${n}` }))
       assert.ok(id)
       store.markSent(id, 200)
     }
-    assert.ok(store.listRecent(MAX_NOTIFICATIONS + 50).length <= MAX_NOTIFICATIONS + 1)
+    assert.equal(store.listRecent(5000).length, 1005)
+    store.close()
+  })
+
+  it('keeps the newest rows past the limit by removing handled ones, never a row still waiting', async () => {
+    const store = await openWatchStore(':memory:')
+    store.setRetention({ historyEvents: null, notificationsKept: 1000 })
+    const first = store.raiseNotification(note({ kind: 'needs_you', episode: 'waiting' }))
+    assert.ok(first)
+    for (let n = 0; n < 1005; n++) {
+      const id = store.raiseNotification(note({ episode: `e${n}` }))
+      assert.ok(id)
+      store.markSent(id, 200)
+    }
+    assert.ok(store.listRecent(1050).length <= 1001)
     assert.equal(store.listUnsent(200, 5)[0]?.id, first)
     store.close()
   })
@@ -1854,6 +1872,11 @@ describe('the outcome columns', () => {
     ])
     store.forgetOutcomes('acme/api', 4, 400)
     assert.deepEqual(store.listOutcomePulls(1), [{ repo: 'acme/web', number: 3 }])
+    assert.deepEqual(
+      store.listOutcomePulls(null, 3).map((p) => p.number),
+      store.listOutcomePulls(1000).map((p) => p.number),
+      'no limit lists every pull, and a reserve means nothing then',
+    )
     assert.throws(() => store.listOutcomePulls(2, 3), /reserve/)
     assert.throws(() => store.listOutcomePulls(2, -1), /reserve/)
     for (const limit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
@@ -1941,7 +1964,8 @@ describe('the outcome columns', () => {
         `finish now ${String(value)}`,
       )
     }
-    for (const value of [...badNumbers, '']) {
+    // null is the no-limit value, so it is not a wrong type here
+    for (const value of [...badNumbers.filter((v) => v !== null), '']) {
       assert.throws(
         () => store.listOutcomePulls(value as number),
         typeError,
@@ -2605,6 +2629,11 @@ describe('the approval record and the holds', () => {
       [a, b],
     )
     assert.equal(store.listApprovalHolds(1, Number.MAX_SAFE_INTEGER).length, 1)
+    assert.equal(
+      store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length,
+      store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length,
+      'no limit lists every due hold',
+    )
     assert.throws(() => store.listApprovalHolds(0, Number.MAX_SAFE_INTEGER))
     store.settleApprovalHold(a, 300)
     store.settleApprovalHold(a, 400)

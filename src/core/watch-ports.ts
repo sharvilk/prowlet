@@ -14,6 +14,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from './watch-types.js'
+import type { Limits } from './limits.js'
 import type { PassUsage } from './usage.js'
 import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
 import type { UsagePause } from './usageLimit.js'
@@ -140,6 +141,8 @@ export type NotificationStore = {
 
 /** The database the watcher keeps its memory in (SQLite, in the ports folder). Every method is one transaction. */
 export type WatchStore = NotificationStore & {
+  /** The `[limits]` that bound what the store keeps; until it is called nothing is removed. */
+  setRetention(limits: Pick<Limits, 'historyEvents' | 'notificationsKept'>): void
   getState(): WatchState
   patchState(patch: Partial<WatchState>): void
   getCheck(repo: string, number: number): StoredCheck | undefined
@@ -165,7 +168,7 @@ export type WatchStore = NotificationStore & {
    */
   noteReadFailure(repo: string, number: number): number
   /** Entries found but not yet decided, oldest first. */
-  listPending(limit: number): PendingCheck[]
+  listPending(limit: number | null): PendingCheck[]
   countPending(): number
   listJobs(states?: readonly QueueState[]): QueuedJob[]
   /**
@@ -227,7 +230,7 @@ export type WatchStore = NotificationStore & {
   /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
   listOutcomes(repo: string, number: number): StoredOutcome[]
   /** Pull requests with a not-forgotten approved or needs_you outcome, newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */
-  listOutcomePulls(limit: number, reserve?: number): { repo: string; number: number }[]
+  listOutcomePulls(limit: number | null, reserve?: number): { repo: string; number: number }[]
   /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
   forgetOutcomes(repo: string, number: number, now: number): number
   /**
@@ -238,7 +241,7 @@ export type WatchStore = NotificationStore & {
   /** Whether an approval record exists for this head: PRowlet counts an `APPROVED` review as its own only then. */
   approvalLogged(repo: string, number: number, headSha: string): boolean
   /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
-  listApprovalHolds(limit: number, now: number): StoredApprovalHold[]
+  listApprovalHolds(limit: number | null, now: number): StoredApprovalHold[]
   /** Postpones a hold's next check; it stays open. */
   deferApprovalHold(jobId: number, nextCheckAt: number): void
   /** An approval was posted and not confirmed: the hold becomes `unconfirmed` and is reconciled by later passes. */
@@ -310,7 +313,7 @@ export type WatchStore = NotificationStore & {
   ): number
   /** Every stored pass of every attempt that ended at or after `since` (ms; null for all time), oldest first. */
   listUsage(since: number | null): StoredPassUsage[]
-  /** Adds one row to the history `prowlet log` shows; only the newest `MAX_EVENTS` rows are kept. */
+  /** Adds one row to the history `prowlet log` shows; with `history_events` set, only the newest that many rows are kept. */
   addEvent(event: HistoryEvent, now: number): void
   /** The newest `limit` rows, oldest first. */
   listEvents(limit: number): StoredEvent[]

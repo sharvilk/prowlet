@@ -6,7 +6,7 @@
 // outcome, queue a re-review, raise a notification, add a history line), and every GitHub read goes through the
 // read-only port.
 //
-//   listOutcomePulls(50) + listApprovalHolds(50) ─► per pull request:
+//   listOutcomePulls(pulls_per_pass) + listApprovalHolds(holds_per_pass) ─► per pull request:
 //        listOutcomes ─► records       one pull read ─► facts       the viewer's reviews, read only when an
 //                  └──────────────────────┬──────────────────────  approved record may need withdrawing
 //                                  decideHeadMoves
@@ -31,7 +31,7 @@
 // title in the notification's title field, as every other notification carries it.
 
 import { NO_APPROVE_LABEL, hasLabel, onSkipList } from './approvalGates.js'
-import { HOLDS_PER_PASS, holdNeedsRead, nextHoldCheck, reDecideHold } from './approvalHolds.js'
+import { holdNeedsRead, nextHoldCheck, reDecideHold } from './approvalHolds.js'
 import type { ApprovalPassDeps, HoldEnv } from './approvalHolds.js'
 import { stillRequested } from './gate.js'
 import { getPullWithText } from './github-api.js'
@@ -46,6 +46,8 @@ import type {
   HeadMoveRecord,
   HeadMoveReview,
 } from './headMoves.js'
+import { NO_LIMITS } from './limits.js'
+import type { Limits } from './limits.js'
 import { asciiLower } from './marker.js'
 import { findViewerReviews, listReviews } from './publishFacts.js'
 import { needsYouNotification } from './notifications.js'
@@ -55,11 +57,6 @@ import { withdrawApproval } from './withdraw.js'
 import type { WithdrawReason } from './withdraw.js'
 import type { GithubHttp, StoredApprovalHold, StoredOutcome, WatchStore } from './watch-ports.js'
 import type { HistoryEvent, PullFacts, QueuedJob } from './watch-types.js'
-
-/** The most pull requests one pass looks at. */
-export const MAX_PULLS_PER_PASS = 50
-/** Of those, the places kept for pull requests with no unsettled approval, so approvals never starve the rest. */
-export const NON_APPROVAL_RESERVE = 20
 
 /** How often `start` runs the pass. */
 export const HEAD_MOVE_EVERY_MS = 5 * 60_000
@@ -98,6 +95,8 @@ export type HeadMovePassDeps = {
    * `Ports.approvalSwitchOverride` (`tests/lint/policy-switch-override.test.ts` pins where it may be named).
    */
   approvalSwitchOverride?: boolean
+  /** `pulls_per_pass`, `non_approval_reserve` and `holds_per_pass`: how many one pass looks at; null looks at all. The built-in is no limit. */
+  limits?: Pick<Limits, 'pullsPerPass' | 'nonApprovalReserve' | 'holdsPerPass'>
   /** A dry run queues nothing and raises nothing: it writes one history line saying what it would have done. */
   dry: boolean
   /**
@@ -584,9 +583,10 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
   let holds: StoredApprovalHold[] = []
   try {
     login = store.getState().login
-    pulls = store.listOutcomePulls(MAX_PULLS_PER_PASS, NON_APPROVAL_RESERVE)
+    const { pullsPerPass, nonApprovalReserve, holdsPerPass } = deps.limits ?? NO_LIMITS
+    pulls = store.listOutcomePulls(pullsPerPass, nonApprovalReserve ?? 0)
     if (deps.approval !== undefined) {
-      holds = store.listApprovalHolds(HOLDS_PER_PASS, clock.now())
+      holds = store.listApprovalHolds(holdsPerPass, clock.now())
       // a pull request with a hold but no approved or needs-you outcome is looked at too
       const seen = new Set(pulls.map((p) => `${asciiLower(p.repo)}#${p.number}`))
       for (const hold of holds) {

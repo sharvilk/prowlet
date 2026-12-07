@@ -72,6 +72,7 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
     clock,
     config: config.watch,
     retries: config.retries,
+    limits: config.limits,
   }
   const report = await watchOnce(deps)
   for (const event of passEvents(report)) logEvent(state, event)

@@ -5,7 +5,6 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-import { MAX_NOTIFICATIONS } from '../core/notifications.js'
 import { MODEL_NAME_MAX } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
 import type {
@@ -26,7 +25,6 @@ import type {
 } from '../core/watch-ports.js'
 import {
   INITIAL_WATCH_STATE,
-  MAX_EVENTS,
   NEWER_SCHEMA_CODE,
   REREVIEW_PASSES,
   UNDECIDED_SKIPS,
@@ -143,8 +141,8 @@ export const MIGRATIONS: readonly string[] = [
   );
   `,
   // Version 4: how many findings a finished review kept, whether the owner asked for a job (so it
-  // stays asked-for if its head moves), and the history that `prowlet log` shows (bounded: the
-  // newest MAX_EVENTS rows). The pause switch lives in `kv` with the other small values.
+  // stays asked-for if its head moves), and the history that `prowlet log` shows (the newest
+  // `history_events` rows when that is set, all of them otherwise). The pause switch lives in `kv` with the other small values.
   `
   ALTER TABLE jobs ADD COLUMN findings INTEGER;
   ALTER TABLE jobs ADD COLUMN promoted INTEGER NOT NULL DEFAULT 0;
@@ -172,7 +170,7 @@ export const MIGRATIONS: readonly string[] = [
   `,
   // Version 7: the notification outbox. One row per thing the owner is to be told, written with the
   // outcome that caused it, and carrying what the one-reminder rule needs. `episode` is unique so a
-  // condition is raised once per episode; the oldest handled rows are removed past MAX_NOTIFICATIONS.
+  // condition is raised once per episode; with `notifications_kept` set, the oldest handled rows are removed past it.
   `
   CREATE TABLE notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -781,16 +779,29 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     )
     if (changes === 0) return null
     const id = (get('SELECT last_insert_rowid() AS id') as Row)['id'] as number
-    run(
-      `DELETE FROM notifications
-       WHERE id <= (SELECT id FROM notifications ORDER BY id DESC LIMIT 1 OFFSET ?)
-         AND (notified_at IS NOT NULL OR dry = 1)`,
-      MAX_NOTIFICATIONS,
-    )
+    if (keep.notificationsKept !== null) {
+      run(
+        `DELETE FROM notifications
+         WHERE id <= (SELECT id FROM notifications ORDER BY id DESC LIMIT 1 OFFSET ?)
+           AND (notified_at IS NOT NULL OR dry = 1)`,
+        keep.notificationsKept,
+      )
+    }
     return id
   }
 
+  /** What the store keeps of its history and its notifications: all of it until `setRetention` says otherwise. */
+  const keep: { historyEvents: number | null; notificationsKept: number | null } = {
+    historyEvents: null,
+    notificationsKept: null,
+  }
+
   return {
+    setRetention(limits) {
+      keep.historyEvents = limits.historyEvents
+      keep.notificationsKept = limits.notificationsKept
+    },
+
     getState() {
       const state: Record<string, unknown> = { ...INITIAL_WATCH_STATE }
       for (const row of all('SELECT key, value FROM kv')) {
@@ -972,7 +983,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(
         `SELECT repo, number, source, listed, request_at, seen_updated_at FROM pr_checks
          WHERE verdict = 'pending' ORDER BY first_seen_at, repo, number LIMIT ?`,
-        limit,
+        limit ?? -1,
       ).map((r): PendingCheck => ({
         repo: r['repo'] as RepoKey,
         number: r['number'] as number,
@@ -1157,7 +1168,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     listApprovalHolds(limit, now) {
-      if (!Number.isSafeInteger(limit) || limit <= 0) {
+      if (limit !== null && (!Number.isSafeInteger(limit) || limit <= 0)) {
         throw new StoreError('the limit must be a positive integer')
       }
       checkNow(now)
@@ -1168,7 +1179,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
          WHERE h.settled_at IS NULL AND h.next_check_at <= ?
          ORDER BY h.next_check_at, h.job_id LIMIT ?`,
         now,
-        limit,
+        limit ?? -1,
       ).map((r) => ({
         jobId: r['job_id'] as number,
         kind: r['kind'] as 'held' | 'unconfirmed',
@@ -1286,10 +1297,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     listOutcomePulls(limit, reserve = 0) {
-      if (!Number.isSafeInteger(limit) || limit <= 0) {
+      if (limit !== null && (!Number.isSafeInteger(limit) || limit <= 0)) {
         throw new StoreError('the limit must be a positive integer')
       }
-      if (!Number.isSafeInteger(reserve) || reserve < 0 || reserve > limit) {
+      if (limit === null) reserve = 0 // a reserve only matters when places are short
+      if (limit !== null && (!Number.isSafeInteger(reserve) || reserve < 0 || reserve > limit)) {
         throw new StoreError('the reserve must be an integer from 0 to the limit')
       }
       const rows = (having: string, max: number): { repo: string; number: number }[] =>
@@ -1302,8 +1314,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
            LIMIT ?`,
           max,
         ).map((r) => ({ repo: r['repo'] as string, number: r['number'] as number }))
-      const ordered = rows('', limit)
-      if (reserve === 0) return ordered
+      const ordered = rows('', limit ?? -1)
+      if (limit === null || reserve === 0) return ordered
       // pulls with an unsettled approval come first, but `reserve` places go to the others, so they are never starved
       const result = ordered.slice(0, limit - reserve)
       const key = (p: { repo: string; number: number }): string => `${p.repo}#${p.number}`
@@ -1519,7 +1531,9 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           event.headSha,
           event.detail,
         )
-        run(`DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`, MAX_EVENTS)
+        if (keep.historyEvents !== null) {
+          run(`DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?`, keep.historyEvents)
+        }
       })
     },
 

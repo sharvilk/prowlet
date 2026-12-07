@@ -12,7 +12,6 @@ import type { CommandContext } from './commands.js'
 import { shortSha } from './history.js'
 import { readUnrecognised } from './limitSignals.js'
 import type { UnrecognisedFailure } from './watch-types.js'
-import { MAX_EVENTS } from './watch-types.js'
 import { formatLocal } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
@@ -25,7 +24,8 @@ export async function logCommand(context: CommandContext): Promise<number> {
   let rows = DEFAULT_LOG_ROWS
   if (args.length > 0) {
     const n = args.length === 2 && args[0] === '--last' ? Number(args[1]) : NaN
-    if (!Number.isInteger(n) || n < 1 || n > MAX_EVENTS) return usage(context, SYNOPSIS)
+    if (!Number.isInteger(n) || n < 1 || n > Number.MAX_SAFE_INTEGER)
+      return usage(context, SYNOPSIS)
     rows = n
   }
   return withState(context, async ({ config, store }) => {

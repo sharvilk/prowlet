@@ -15,6 +15,17 @@
 //   review_md_chars         the repository's REVIEW.md is cut to this many characters in the prompt
 //   footer_files            the files a review's footer names; the rest are counted ("and N more")
 //
+// And the ones that pace the background work or bound what is kept:
+//
+//   pulls_per_pass          pull requests the head-move pass re-checks each time it runs
+//   non_approval_reserve    of those, places kept for pull requests with no unsettled approval, so approvals
+//                           cannot crowd the rest out; it needs pulls_per_pass and cannot exceed it
+//   holds_per_pass          held approvals re-checked each pass
+//   confirmations_per_pass  pending pull requests a watch pass confirms with GitHub (the rest wait for the next pass)
+//   claim_sweep             stale jobs one claim retires before it stops looking for a reviewable one
+//   history_events          rows of `prowlet log` kept; older ones are removed as new ones arrive
+//   notifications_kept      handled notifications kept; older ones are removed as new ones arrive
+//
 // A text cut in a prompt is still scanned whole by the pre-trust scan, and the cut says so in the text.
 
 import type { TomlTable } from './toml.js'
@@ -29,6 +40,13 @@ export type Limits = {
   commitMessagesChars: number | null
   reviewMdChars: number | null
   footerFiles: number | null
+  pullsPerPass: number | null
+  nonApprovalReserve: number | null
+  holdsPerPass: number | null
+  confirmationsPerPass: number | null
+  claimSweep: number | null
+  historyEvents: number | null
+  notificationsKept: number | null
 }
 
 export const NO_LIMITS: Limits = {
@@ -40,6 +58,13 @@ export const NO_LIMITS: Limits = {
   commitMessagesChars: null,
   reviewMdChars: null,
   footerFiles: null,
+  pullsPerPass: null,
+  nonApprovalReserve: null,
+  holdsPerPass: null,
+  confirmationsPerPass: null,
+  claimSweep: null,
+  historyEvents: null,
+  notificationsKept: null,
 }
 
 /** The `[limits]` key of each field. */
@@ -52,6 +77,13 @@ export const LIMIT_KEYS: Readonly<Record<keyof Limits, string>> = {
   commitMessagesChars: 'commit_messages_chars',
   reviewMdChars: 'review_md_chars',
   footerFiles: 'footer_files',
+  pullsPerPass: 'pulls_per_pass',
+  nonApprovalReserve: 'non_approval_reserve',
+  holdsPerPass: 'holds_per_pass',
+  confirmationsPerPass: 'confirmations_per_pass',
+  claimSweep: 'claim_sweep',
+  historyEvents: 'history_events',
+  notificationsKept: 'notifications_kept',
 }
 
 export type Say = (key: string, message: string) => void
@@ -83,6 +115,16 @@ export function resolveLimits(table: TomlTable | undefined, say: Say): Limits {
   for (const field of Object.keys(LIMIT_KEYS) as (keyof Limits)[]) {
     const read = readCount(table, LIMIT_KEYS[field], say, 'limits')
     if (read !== undefined) limits[field] = read
+  }
+  const { pullsPerPass, nonApprovalReserve } = limits
+  if (nonApprovalReserve !== null && pullsPerPass === null) {
+    say('limits.non_approval_reserve', 'has no effect without pulls_per_pass; set both or neither')
+  } else if (
+    nonApprovalReserve !== null &&
+    pullsPerPass !== null &&
+    nonApprovalReserve > pullsPerPass
+  ) {
+    say('limits.non_approval_reserve', 'cannot be more than pulls_per_pass')
   }
   return limits
 }

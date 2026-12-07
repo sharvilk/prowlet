@@ -92,6 +92,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     clock,
     config: state.config.watch,
     retries: state.config.retries,
+    limits: state.config.limits,
   }
   const build = (): Scheduling =>
     createScheduling({
@@ -148,7 +149,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         state.config.retries,
       ])
     state = { ...state, config }
-    deps = { ...deps, config: config.watch, retries: config.retries }
+    deps = { ...deps, config: config.watch, retries: config.retries, limits: config.limits }
+    store.setRetention(config.limits)
     if (scheduleChanged) scheduling = build()
   }
 
@@ -197,6 +199,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           store,
           clock,
           dry,
+          limits: state.config.limits,
           memory: headMoveMemory,
           approval: {
             writer: () => app.approvalWriter(),

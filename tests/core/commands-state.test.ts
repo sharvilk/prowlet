@@ -276,7 +276,7 @@ describe('every stateful command', () => {
       [['resume', 'x'], 'resume'],
       [['log', '5'], 'log [--last <n> | --failure]'],
       [['log', '--last', '0'], 'log [--last <n> | --failure]'],
-      [['log', '--last', '1001'], 'log [--last <n> | --failure]'],
+      [['log', '--last', '1.5'], 'log [--last <n> | --failure]'],
       [['review'], 'review <owner/repo#N>'],
       [['review', 'acme/api'], 'review <owner/repo#N>'],
       [['review', 'acme/api#0'], 'review <owner/repo#N>'],
@@ -389,6 +389,27 @@ describe('prowlet status', () => {
     )
     h.setCloneBytes(new Error('x'))
     assert.match((await h.run('status')).out, /clone store could not be measured; limit 2 GiB/)
+  })
+
+  it('keeps only the newest history_events rows once a command has read the setting', async () => {
+    const h = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[limits]\nhistory_events = 2\n`,
+    })
+    await h.run('status')
+    for (let n = 1; n <= 5; n++) {
+      store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: `${n}` }, n)
+    }
+    assert.deepEqual(
+      store.listEvents(10).map((e) => e.detail),
+      ['4', '5'],
+    )
+    const open = harness()
+    await open.run('status')
+    for (let n = 6; n <= 10; n++) {
+      store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: `${n}` }, n)
+    }
+    assert.equal(store.listEvents(20).length, 7, 'without the setting nothing is removed again')
   })
 
   it('lists the limits, timeouts and tries that are set, and nothing when none is', async () => {

@@ -120,6 +120,8 @@ type Shared = {
   /** Deleted files and exempt binary files, which are never opened; the footer says which they are. */
   deleted: readonly string[]
   binary: readonly string[]
+  /** How many files the footer names before it counts the rest (`footer_files`); null or absent names them all. */
+  footerFiles?: number | null
   /** The owner's login, for the footer. */
   ownerLogin: string
   /** The signed-in account. */
@@ -277,7 +279,6 @@ export const SENTENCES = {
 
 /** GitHub refuses a review text over 65,536 characters; the body stays well under it. */
 const MAX_BODY_CHARS = 60_000
-const MAX_LISTED_FILES = 50
 const MAX_SHOWN_CHARS = 200
 
 type Fixed =
@@ -415,7 +416,7 @@ function footerLines(input: ReadInput, posted: boolean): string[] {
     ...input.deleted.map((file) => `${shown(file)} (deleted)`),
     ...input.binary.map((file) => `${shown(file)} (binary, not opened)`),
   ]
-  const listed = all.slice(0, MAX_LISTED_FILES)
+  const listed = all.slice(0, input.footerFiles ?? all.length)
   const more = all.length - listed.length
   const files =
     all.length === 0 ? 'none' : `${listed.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
@@ -634,6 +635,7 @@ function readInput(given: PublishInput): ReadInput | null {
       notOpened,
       deleted,
       binary,
+      footerFiles,
       stateNotes,
       team,
       beforeSubmit,
@@ -679,6 +681,13 @@ function readInput(given: PublishInput): ReadInput | null {
     // An approval without everything it needs is refused, like any input of the wrong shape.
     if (kind === 'approve' && !approvable) return null
     if (notApproved !== undefined && !NOT_APPROVED_WHY.includes(notApproved as NotApprovedWhy)) {
+      return null
+    }
+    if (
+      footerFiles !== undefined &&
+      footerFiles !== null &&
+      (typeof footerFiles !== 'number' || !Number.isSafeInteger(footerFiles) || footerFiles < 1)
+    ) {
       return null
     }
     const lenses = stringList(lensesRan)
@@ -734,6 +743,7 @@ function readInput(given: PublishInput): ReadInput | null {
       notOpened: skipped,
       deleted: gone,
       binary: media,
+      footerFiles: footerFiles ?? null,
       stateNotes: notes,
       ...(teamNote === undefined ? {} : { team: teamNote }),
       ownerLogin,

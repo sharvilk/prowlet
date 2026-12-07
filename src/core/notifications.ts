@@ -61,9 +61,6 @@ export type StoredNotification = NewNotification & {
 /** A sent item that waits on the owner; what `remindersDue` reads. */
 export type WaitingNotification = StoredNotification & WaitingItem
 
-/** Rows kept (the handled ones past this are removed, oldest first), like the history. */
-export const MAX_NOTIFICATIONS = 1000
-
 /** The job fields every pull request notification needs. */
 export type NotifiedJob = {
   jobId: number

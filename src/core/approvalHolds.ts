@@ -19,8 +19,8 @@
 //        closed or moved, or after a day ─► settled
 //
 // Backoff: a hold is looked at every pass for its first hour and every 30 minutes after that, and never dropped while
-// the pull request is open at the same head and the owner is asked. At most HOLDS_PER_PASS holds are looked at per pass,
-// in due order, so every hold gets its turn.
+// the pull request is open at the same head and the owner is asked. With `holds_per_pass` set, at most that many holds are
+// looked at per pass, in due order, so every hold gets its turn; with none set, every due hold is looked at.
 
 import {
   APPROVED_HEADLINE,
@@ -47,8 +47,6 @@ import type { GithubHttp, StoredApprovalHold, WatchStore } from './watch-ports.j
 import type { PostSettings } from './watch-scope.js'
 import type { HistoryEvent } from './watch-types.js'
 
-/** The most holds one pass looks at. */
-export const HOLDS_PER_PASS = 10
 /** A hold is looked at at every pass for this long after it was made, and less often after. */
 export const HOLD_EVERY_PASS_FOR_MS = 60 * 60_000
 export const HOLD_LATER_EVERY_MS = 30 * 60_000

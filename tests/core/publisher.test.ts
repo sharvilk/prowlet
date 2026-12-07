@@ -186,6 +186,29 @@ describe('publish: what each decision does', () => {
     assert.equal(readMarker(body, OWNER, OWNER), HEAD)
   })
 
+  it('names every file in the footer unless footer_files is set, and counts the rest when it is', async () => {
+    const files = Array.from({ length: 60 }, (_, n) => `f${n}.png`)
+    const all = build({ notOpened: files })
+    await publish(all.input)
+    const named = (all.rec.creates[0] as CreatePendingReview).body
+    assert.ok(named.includes('`f59.png`'), 'all sixty are named')
+    assert.ok(!named.includes('more.'))
+
+    const few = build({ notOpened: files, footerFiles: 50 })
+    await publish(few.input)
+    const cut = (few.rec.creates[0] as CreatePendingReview).body
+    assert.ok(cut.includes('`f49.png` and 10 more.'))
+    assert.ok(!cut.includes('`f50.png`'))
+  })
+
+  it('refuses a footer_files that is not a whole number above 0', async () => {
+    for (const bad of [0, -1, 1.5, '5']) {
+      const { input, rec } = build({ footerFiles: bad as unknown as number })
+      assert.equal((await publish(input)).kind, 'bad_input', String(bad))
+      assert.equal(rec.creates.length, 0)
+    }
+  })
+
   it('says none when no lens ran and no file was skipped', async () => {
     const { input, rec } = build({ lensesRan: [], notOpened: [] })
     await publish(input)

@@ -51,7 +51,6 @@ import type { WatchDeps } from './watcher.js'
 import type { StopSignal } from './ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
-import { MAX_EVENTS } from './watch-types.js'
 import type { FailureKind, HistoryEvent } from './watch-types.js'
 import { formatLocal, localDay } from './zonedTime.js'
 import {
@@ -73,6 +72,9 @@ export const STOPPED = -1
 
 export const stopCode = (signal: StopSignal): number =>
   signal === 'SIGINT' ? EXIT_SIGINT : signal === 'SIGHUP' ? EXIT_SIGHUP : EXIT_SIGTERM
+
+/** How far back the check for an already-written history line looks. */
+const RECENT_EVENTS = 1000
 
 export const DRY_NOTE = 'dry run: nothing posted'
 
@@ -120,7 +122,7 @@ export function requeueDryReviews(state: State, dry: boolean): void {
     const detail = `${silent} ${silent === 1 ? 'job that failed in a dry run stays' : 'jobs that failed in a dry run stay'} failed and you were never told (dry notices are not sent); \`prowlet queue\` lists them and \`prowlet review\` queues ${silent === 1 ? 'it' : 'one'} again`
     // Written once per count: a later start with the same jobs still failed says nothing new.
     const last = store
-      .listEvents(MAX_EVENTS)
+      .listEvents(RECENT_EVENTS)
       .filter((e) => e.kind === 'unannounced_failures')
       .at(-1)
     if (last?.detail !== detail) {
@@ -490,6 +492,7 @@ export async function claimAndReview(
       panel: record.panel,
       diff: record.diff,
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
+      footerFiles: config.limits.footerFiles,
       dry,
       state: watcherState(store),
       publish: resolveRepo(deps.config, target.repo).settings.publish,

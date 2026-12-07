@@ -12,6 +12,8 @@
 import { isBaseline } from './baseline.js'
 import { GithubError } from './github-errors.js'
 import { DEFAULT_RETRIES } from './giveUp.js'
+import { NO_LIMITS } from './limits.js'
+import type { Limits } from './limits.js'
 import type { Retries } from './giveUp.js'
 import {
   SEARCH_MAX_PAGES,
@@ -54,6 +56,8 @@ export type WatchDeps = {
   config: WatchConfig
   /** When to give up on a job or a read; the built-in tries when left out. */
   retries?: Pick<Retries, 'claimAttempts' | 'readAttempts'>
+  /** `confirmations_per_pass` and `claim_sweep`; null for no limit, which is also the built-in. */
+  limits?: Pick<Limits, 'confirmationsPerPass' | 'claimSweep'>
 }
 
 /** Things that happened which the person may want to read about, once. */
@@ -89,8 +93,6 @@ export type PassReport = {
   failure?: WatchFailure
 }
 
-/** Stays small so a first start with a long backlog does not spend the hourly limit in one pass. */
-export const MAX_CONFIRMATIONS_PER_PASS = 200
 /** How far back a notification fetch reaches past the newest thread seen, so one updated mid-pass is not missed. */
 const SINCE_OVERLAP_MS = 2 * 60_000
 const IDENTITY_MAX_AGE_MS = 24 * 60 * 60_000
@@ -377,7 +379,7 @@ async function confirmAll(
   fail: (e: unknown) => boolean,
 ): Promise<void> {
   const { store } = deps
-  for (const p of store.listPending(MAX_CONFIRMATIONS_PER_PASS)) {
+  for (const p of store.listPending((deps.limits ?? NO_LIMITS).confirmationsPerPass)) {
     if (await confirmOne(deps, viewer, p, report, fail)) return
   }
   const left = store.countPending()
@@ -551,8 +553,6 @@ const NOT_THE_JOBS_FAULT: ReadonlySet<WatchFailure['kind']> = new Set([
 ])
 /** A claim-time 5xx counts as an attempt at most once per this long across the whole queue, and then only after a whole claim has worked again. */
 export const SERVER_ATTEMPT_WINDOW_MS = 15 * 60_000
-/** How many jobs one claim looks at before giving up for now, so a queue of stale jobs cannot run a long chain of reads. */
-const MAX_CLAIM_SWEEP = 10
 
 /**
  * Takes the oldest queued job that is still worth reviewing and reads what the engine is handed
@@ -565,7 +565,7 @@ const MAX_CLAIM_SWEEP = 10
  *                                                           by the next pass, which queues the new head
  *                                        ─► read the default branch's REVIEW.md ─► the job
  *
- * A stale job is retired and the next one is tried (ten at most per call). A read that fails
+ * A stale job is retired and the next one is tried (`claim_sweep` at most per call, when that is set). A read that fails
  * throws: for the network, the token or a rate limit the job goes back to the queue with no attempt
  * counted (the watcher's back-off paces the retry); for a failure about this job alone (403, 404,
  * 422, a malformed answer, a 5xx) an attempt is counted, and the third marks it `failed` with the
@@ -575,7 +575,8 @@ const MAX_CLAIM_SWEEP = 10
  * sent.
  */
 export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<ReviewJob | undefined> {
-  for (let tried = 0; tried < MAX_CLAIM_SWEEP; tried++) {
+  const sweep = (deps.limits ?? NO_LIMITS).claimSweep ?? Infinity
+  for (let tried = 0; tried < sweep; tried++) {
     const job = deps.store.claimNext(deps.clock.now())
     if (job === undefined) return undefined
     const ready = await prepareClaimed(deps, job, dry)
