@@ -92,6 +92,17 @@ describe('the allow-list', () => {
     assert.equal(resolveRepo(all, 'other/thing').settings.publish, 'draft')
   })
 
+  it('refuses two entries that name one repository in different case', () => {
+    assert.match(
+      error({ repos: { 'Acme/API': { publish: 'post' }, 'acme/api': {} } }),
+      /'acme\/api' is listed twice: repository names ignore case/,
+    )
+    assert.match(error({ repos: { 'acme/*': {}, 'ACME/*': {} } }), /listed twice/)
+    // distinct repositories, and a wildcard beside an exact entry, are fine
+    assert.ok(ok({ repos: { 'acme/api': {}, 'acme/web': {}, 'acme/*': {} } }))
+    assert.equal(ok({ repos: { 'Acme/API': {} } }).repos[0]?.pattern, 'acme/api')
+  })
+
   it('has no top-level default for publish', () => {
     assert.match(error({ publish: 'post' }), /unknown setting 'publish'/)
     assert.match(error({ watch: { publish: 'post' } }), /watch\.publish/)

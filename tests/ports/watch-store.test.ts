@@ -1453,6 +1453,9 @@ describe('the outcome columns', () => {
     raw.exec(`INSERT INTO notifications (job_id, kind, repo, number, head_sha, title, summary, counts, review_id, episode, dry, created_at, notified_at, attempts, reminded)
               VALUES (1, 'draft_ready', 'acme/api', 2, '${'a'.repeat(40)}', 't', 's', '{"major":1}', '77', 'ep', 0, 5, 6, 2, 1)`)
     raw.exec(`INSERT INTO notifications (kind, title, created_at) VALUES ('needs_you', 'u', 9)`)
+    raw.exec(`INSERT INTO notifications (kind, title, created_at) VALUES ('failed', 'gone', 9)`)
+    // the newest row is removed, so the id counter is above every id left
+    raw.exec('DELETE FROM notifications WHERE id = 3')
     const before = raw.prepare('SELECT * FROM notifications ORDER BY id').all()
     assert.throws(() =>
       raw.exec(`INSERT INTO notifications (kind, title, created_at) VALUES ('posted', 'p', 1)`),
@@ -1464,10 +1467,23 @@ describe('the outcome columns', () => {
     const after = new DatabaseSync(path)
     assert.deepEqual(after.prepare('SELECT * FROM notifications ORDER BY id').all(), before)
     after.exec(`INSERT INTO notifications (kind, title, created_at) VALUES ('posted', 'p', 1)`)
+    assert.equal(
+      (after.prepare(`SELECT MAX(id) AS id FROM notifications`).get() as { id: number }).id,
+      4,
+      'the id counter carries on above the id that was removed',
+    )
     assert.throws(() =>
       after.exec(
         `INSERT INTO notifications (kind, title, created_at) VALUES ('approvedd', 'p', 1)`,
       ),
+    )
+    assert.throws(() =>
+      after.exec(
+        `INSERT INTO notifications (kind, title, created_at, condition) VALUES ('needs_you', 'p', 1, 'other')`,
+      ),
+    )
+    after.exec(
+      `INSERT INTO notifications (kind, title, created_at, condition) VALUES ('needs_you', 'p', 1, 'breaker')`,
     )
     assert.throws(() =>
       after.exec(
@@ -1484,6 +1500,81 @@ describe('the outcome columns', () => {
       1,
     )
     after.close()
+  })
+
+  it('upgrades a version 11 database to 12: a job keeps its outcome, and a posted outcome is accepted', async () => {
+    const path = join(dir, 'v11-jobs.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 11)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 11')
+    const job = (n: number, outcome: string | null, forgotten: number | null) =>
+      raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, findings, dry, created_at, updated_at, outcome, review_id, posted_head, repository_id, outcome_at, outcome_forgotten_at)
+                VALUES ('acme/api', ${n}, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'done', 'search', 1, 3, 0, 5, 6, ${outcome === null ? 'NULL' : `'${outcome}'`}, 77, '${'a'.repeat(40)}', '5001', 9, ${forgotten === null ? 'NULL' : forgotten})`)
+    job(1, 'needs_you', null)
+    job(2, 'draft', null)
+    job(3, 'approved', 12)
+    job(4, null, null)
+    const before = raw.prepare('SELECT * FROM jobs ORDER BY id').all()
+    assert.throws(() => raw.exec(`UPDATE jobs SET outcome = 'posted' WHERE id = 1`))
+    raw.close()
+
+    const store = await openWatchStore(path)
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => o.kind),
+      ['needs_you'],
+    )
+    store.close()
+    const after = new DatabaseSync(path)
+    const rows = after.prepare('SELECT * FROM jobs ORDER BY id').all() as Record<string, unknown>[]
+    assert.deepEqual(
+      rows.map((r) => [r['id'], r['outcome'], r['outcome_forgotten_at']]),
+      (before as Record<string, unknown>[]).map((r) => [
+        r['id'],
+        r['outcome'],
+        r['outcome_forgotten_at'],
+      ]),
+    )
+    for (const [i, row] of rows.entries()) {
+      for (const [key, value] of Object.entries(before[i] as Record<string, unknown>)) {
+        assert.equal(row[key], value, `${key} of job ${i + 1}`)
+      }
+    }
+    after.exec(`UPDATE jobs SET outcome = 'posted' WHERE id = 4`)
+    assert.throws(() => after.exec(`UPDATE jobs SET outcome = 'dismissed' WHERE id = 4`))
+    assert.ok(
+      after.prepare(`SELECT name FROM sqlite_master WHERE name = 'jobs_by_outcome'`).all()
+        .length === 1,
+      'the outcome index is made again',
+    )
+    after.close()
+  })
+
+  it('records a posted outcome and lists it like the others', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = claim(store, 1, 200)
+    store.finish(id, 'done', 300, 1, false, undefined, {
+      kind: 'posted',
+      reviewId: 4242,
+      postedHead: 'a'.repeat(40),
+      repositoryId: '5001',
+    })
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
+      [['posted', 4242]],
+    )
+    const id2 = claim(store, 2, 400)
+    assert.throws(
+      () =>
+        store.finish(id2, 'done', 500, 1, false, undefined, {
+          kind: 'posted',
+          reviewId: null,
+          postedHead: 'a'.repeat(40),
+          repositoryId: '5001',
+        }),
+      /only a needs_you outcome may have no review id/,
+    )
+    store.close()
   })
 
   it('stores the usage of an attempt that failed, numbers attempts of one job 1, 2, 3 and keeps each pass', async () => {

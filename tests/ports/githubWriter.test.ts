@@ -66,6 +66,75 @@ const create = {
   comments: [],
 }
 
+const commentedBody = { ...pendingBody, state: 'COMMENTED' }
+
+describe('createCommentReview', () => {
+  it('posts one request to the reviews path whose event is COMMENT, with the commit, the text and the comments', async () => {
+    const { writer, seen } = setup(reply(200, commentedBody))
+    const r = await writer.createCommentReview({
+      ...create,
+      comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'single line' }],
+    })
+    assert.deepEqual(r, { ok: true, reviewId: 80 })
+    assert.equal(seen.length, 1)
+    const { url, init } = seen[0] as Seen
+    assert.equal(url, 'https://api.github.com/repos/octo/hello-world/pulls/12/reviews')
+    assert.equal(init.method, 'POST')
+    assert.deepEqual(JSON.parse(init.body as string), {
+      commit_id: SHA,
+      body: 'Looks fine.',
+      comments: [{ path: 'src/a.ts', line: 10, side: 'RIGHT', body: 'single line' }],
+      event: 'COMMENT',
+    })
+  })
+
+  it('takes no event from its input: whatever an input says, COMMENT is what is sent', async () => {
+    for (const event of ['APPROVE', 'REQUEST_CHANGES', 'COMMENT', undefined, 7, null]) {
+      const { writer, seen } = setup(reply(200, commentedBody))
+      await writer.createCommentReview({ ...create, event } as never)
+      const sent = JSON.parse((seen[0] as Seen).init.body as string) as { event: string }
+      assert.equal(sent.event, 'COMMENT', String(event))
+    }
+  })
+
+  it('does not take a reply that is not a submitted Comment for one', async () => {
+    const pending = setup(reply(200, pendingBody))
+    assertFailure(await pending.writer.createCommentReview(create), 'bad_response')
+    for (const state of ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED', 'commented', '']) {
+      const odd = setup(reply(200, { ...commentedBody, state }))
+      const f = assertFailure(await odd.writer.createCommentReview(create), 'bad_response')
+      assert.equal(f.reviewId, 80, 'the caller is told a review exists')
+    }
+    const moved = setup(reply(200, { ...commentedBody, commit_id: 'b'.repeat(40) }))
+    assertFailure(await moved.writer.createCommentReview(create), 'bad_response')
+  })
+
+  it('refuses the same bad input as a draft, before sending anything', async () => {
+    const { writer, seen } = setup(reply(200, commentedBody))
+    for (const input of [
+      { ...create, commitId: 'abc' },
+      { ...create, repo: 'nope' },
+      { ...create, number: 0 },
+      { ...create, comments: 'x' },
+    ]) {
+      assertFailure(await writer.createCommentReview(input as never), 'bad_request')
+    }
+    assert.equal(seen.length, 0)
+  })
+
+  it('maps GitHub’s refusals like a draft does', async () => {
+    const pending = setup(
+      reply(422, {
+        message: 'x',
+        errors: ['User can only have one pending review per pull request'],
+      }),
+    )
+    assertFailure(await pending.writer.createCommentReview(create), 'pending_review_exists')
+    assertFailure(await setup(reply(403, {})).writer.createCommentReview(create), 'forbidden')
+    assertFailure(await setup(reply(500, {})).writer.createCommentReview(create), 'server')
+  })
+})
+
 describe('createPendingReview', () => {
   it('posts to the reviews path with the commit, the text, the comments and no event', async () => {
     const { writer, seen } = setup(reply(200, pendingBody))

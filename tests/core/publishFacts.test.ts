@@ -1,0 +1,112 @@
+// The small readers of the publish step that are worth a test of their own: the requested teams and
+// the viewer's own earlier reviews.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { markerFor } from '../../src/core/marker.js'
+import { findViewerReviews, requestedTeamsOf } from '../../src/core/publishFacts.js'
+import { FakeGithub, json } from '../fake-github.js'
+import { OWNER, sha } from '../fixtures/github.js'
+
+describe('requestedTeamsOf', () => {
+  it('keeps the id of each team and a slug only when it is a plain team name', () => {
+    assert.deepEqual(
+      requestedTeamsOf([
+        { id: 1, slug: 'core-reviewers' },
+        { id: 2, slug: 'Platform_2.0' },
+        { id: 3, slug: 'two words' },
+        { id: 4, slug: 'a`b' },
+        { id: 5, slug: '<b>' },
+        { id: 6, slug: '-leading-dash' },
+        { id: 7, slug: '' },
+        { id: 8, slug: 9 },
+        { id: 9, slug: null },
+        { id: 10 },
+      ]),
+      [
+        { id: 1, slug: 'core-reviewers' },
+        { id: 2, slug: 'Platform_2.0' },
+        { id: 3, slug: null },
+        { id: 4, slug: null },
+        { id: 5, slug: null },
+        { id: 6, slug: null },
+        { id: 7, slug: null },
+        { id: 8, slug: null },
+        { id: 9, slug: null },
+        { id: 10, slug: null },
+      ],
+    )
+  })
+
+  it('cleans a slug like other GitHub text: control characters are gone and it is cut to 100', () => {
+    assert.deepEqual(requestedTeamsOf([{ id: 1, slug: 'a'.repeat(150) }]), [
+      { id: 1, slug: 'a'.repeat(100) },
+    ])
+    assert.deepEqual(requestedTeamsOf([{ id: 1, slug: 'core\nteam' }]), [{ id: 1, slug: null }])
+  })
+
+  it('skips an entry whose id is not a whole number, and anything that is not a list of objects', () => {
+    assert.deepEqual(
+      requestedTeamsOf([
+        { id: 1.5, slug: 'a' },
+        { id: '2', slug: 'b' },
+        { id: -3, slug: 'c' },
+        { id: Number.NaN, slug: 'd' },
+        { id: null, slug: 'e' },
+        { slug: 'f' },
+        'team',
+        null,
+        [],
+        { id: 0, slug: 'zero' },
+      ]),
+      [{ id: 0, slug: 'zero' }],
+    )
+    for (const odd of [undefined, null, 'x', 7, {}, { id: 1 }]) {
+      assert.deepEqual(requestedTeamsOf(odd), [], String(odd))
+    }
+  })
+})
+
+describe('findViewerReviews', () => {
+  const HEAD = sha(0xa1)
+  const REVIEWS = '/repos/acme/api/pulls/1/reviews'
+  const review = (over: Record<string, unknown>) => ({
+    id: 10,
+    state: 'COMMENTED',
+    user: { login: OWNER },
+    body: `x\n\n${markerFor(HEAD)}`,
+    ...over,
+  })
+  const read = async (list: unknown) => {
+    const gh = new FakeGithub()
+    gh.on(REVIEWS, () => json(200, list))
+    return findViewerReviews(gh, 'acme/api', 1, OWNER, HEAD)
+  }
+
+  it('finds a review the viewer already submitted for this head, and says which', async () => {
+    const found = await read([review({ id: 31 })])
+    assert.equal(found.postedForHead, 31)
+    assert.equal(found.submitted, true)
+    assert.deepEqual(found.pending, { kind: 'none' })
+  })
+
+  it('does not count a review for another head, without a marker, by someone else, or still pending', async () => {
+    for (const other of [
+      review({ body: `x\n\n${markerFor(sha(0xee))}` }),
+      review({ body: 'no marker' }),
+      review({ user: { login: 'someone-else' } }),
+      review({ state: 'PENDING' }),
+    ]) {
+      assert.equal((await read([other])).postedForHead, null, JSON.stringify(other))
+    }
+  })
+
+  it('reports a list it cannot read as unreadable, with nothing posted', async () => {
+    const gh = new FakeGithub()
+    gh.on(REVIEWS, () => json(500, { message: 'x' }))
+    const found = await findViewerReviews(gh, 'acme/api', 1, OWNER, HEAD)
+    assert.deepEqual(found.pending, { kind: 'unreadable' })
+    assert.equal(found.postedForHead, null)
+  })
+})
