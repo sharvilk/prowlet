@@ -75,6 +75,42 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   unspecified: 'PRowlet leaves approving this pull request to you',
 }
 
+/** What a posted Comment tells its reader (the author) in place of an owner-side reason. */
+const PUBLIC_CLAUSES = {
+  settings: "approval is held by the reviewer's settings",
+  left_to_reviewer: 'approving is left to the reviewer',
+} as const
+
+/**
+ * Who each reason speaks to. `author` reasons are about the pull request and stay as they are in a posted
+ * Comment, so its author can act on them; the others are about the owner or PRowlet's own workings, which
+ * the author cannot act on, and post one of `PUBLIC_CLAUSES`.
+ * A new reason has to be classified here or the compiler fails.
+ */
+export const NOT_APPROVED_VOICE: Readonly<
+  Record<NotApprovedWhy, keyof typeof PUBLIC_CLAUSES | 'author'>
+> = {
+  switch_off: 'settings',
+  owner_switch_off: 'settings',
+  not_opted_in: 'settings',
+  not_posting: 'settings',
+  paused: 'settings',
+  skipped: 'settings',
+  not_requested: 'settings',
+  stale_rule: 'settings',
+  dropped: 'left_to_reviewer',
+  unspecified: 'left_to_reviewer',
+  label: 'author',
+  lens: 'left_to_reviewer',
+  closed: 'author',
+  base_moved: 'author',
+  head_moved: 'author',
+  unreadable: 'left_to_reviewer',
+  state: 'author',
+  not_logged: 'left_to_reviewer',
+  approval_failed: 'left_to_reviewer',
+}
+
 export type ApprovalGateFacts = {
   /** The switch in code, or the override a test passes. */
   codeSwitch: boolean
@@ -199,6 +235,18 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
 /** The sentence for a short Comment's reason; for `state` the first blocking note's own clause. */
 export function notApprovedSentence(why: NotApprovedWhy, notes: readonly StateNote[]): string {
   if (why !== 'state') return NOT_APPROVED_SENTENCES[why]
-  const first = notes.find((note) => note.blocks && note.because !== undefined)
+  const first = notes.find((note) => note.blocks && !note.ownerSide && note.because !== undefined)
   return first?.because ?? NOT_APPROVED_SENTENCES.state
+}
+
+/**
+ * The sentence a posted Comment shows for a reason: the exact one when it is about the pull request,
+ * otherwise a neutral clause that names no setting.
+ */
+export function publicNotApprovedSentence(
+  why: NotApprovedWhy,
+  notes: readonly StateNote[],
+): string {
+  const voice = NOT_APPROVED_VOICE[why]
+  return voice === 'author' ? notApprovedSentence(why, notes) : PUBLIC_CLAUSES[voice]
 }

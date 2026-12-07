@@ -7,9 +7,11 @@ import { describe, it } from 'node:test'
 import {
   NOT_APPROVED_SENTENCES,
   NOT_APPROVED_WHY,
+  NOT_APPROVED_VOICE,
   NO_APPROVE_LABEL,
   approvalBlock,
   notApprovedSentence,
+  publicNotApprovedSentence,
 } from '../../src/core/approvalGates.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from '../../src/core/approvalGates.js'
 import { stateNotes } from '../../src/core/prState.js'
@@ -184,6 +186,66 @@ describe('the approval gates', () => {
     const blocked = clearState(HEAD, { checks: 'failing', staleApprovalRule: 'off' })
     assert.equal(approvalBlock(open({ state: blocked })), 'stale_rule')
     assert.equal(approvalBlock(open({ state: blocked, staleAcknowledged: true })), 'state')
+  })
+})
+
+describe('what a posted Comment says in public', () => {
+  const voiced = (voice: string): NotApprovedWhy[] =>
+    NOT_APPROVED_WHY.filter((why) => NOT_APPROVED_VOICE[why] === voice)
+
+  it('pins the clause for each voice and the reasons that carry it', () => {
+    assert.deepEqual(voiced('settings'), [
+      'switch_off',
+      'owner_switch_off',
+      'not_opted_in',
+      'not_posting',
+      'paused',
+      'skipped',
+      'not_requested',
+      'stale_rule',
+    ])
+    for (const why of voiced('settings')) {
+      assert.equal(
+        publicNotApprovedSentence(why, []),
+        "approval is held by the reviewer's settings",
+      )
+    }
+    for (const why of voiced('left_to_reviewer')) {
+      assert.equal(publicNotApprovedSentence(why, []), 'approving is left to the reviewer')
+    }
+    assert.ok(voiced('left_to_reviewer').includes('dropped'))
+    assert.ok(voiced('left_to_reviewer').includes('unspecified'))
+  })
+
+  it('a neutral clause is never the exact sentence, never names the command, never says "you"', () => {
+    for (const why of NOT_APPROVED_WHY) {
+      if (NOT_APPROVED_VOICE[why] === 'author') continue
+      const sentence = publicNotApprovedSentence(why, [])
+      assert.notEqual(sentence, NOT_APPROVED_SENTENCES[why], why)
+      assert.ok(!/prowlet approvals|\byou\b/i.test(sentence), why)
+    }
+  })
+
+  it('an author-side reason keeps its exact sentence', () => {
+    const exact = voiced('author')
+    assert.ok(exact.length > 0)
+    for (const why of exact)
+      assert.equal(publicNotApprovedSentence(why, []), notApprovedSentence(why, []), why)
+    const notes = stateNotes(clearState(HEAD, { checks: 'failing' }))
+    assert.equal(publicNotApprovedSentence('state', notes), 'the checks have not passed')
+  })
+
+  it('internal reasons the author cannot act on are not author-side', () => {
+    for (const why of ['lens', 'unreadable', 'not_logged', 'approval_failed'] as const) {
+      assert.equal(NOT_APPROVED_VOICE[why], 'left_to_reviewer', why)
+    }
+  })
+})
+
+describe('the state clause of a posted Comment', () => {
+  it('skips a blocking owner-side note and falls back to the generic state sentence', () => {
+    const ownerOnly = [{ text: 'x', blocks: true, ownerSide: true, because: 'owner words' }]
+    assert.equal(notApprovedSentence('state', ownerOnly), NOT_APPROVED_SENTENCES.state)
   })
 })
 

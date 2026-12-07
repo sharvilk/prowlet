@@ -603,16 +603,21 @@ function posted(
   p: Plan,
   reviewId: number,
   note = 'posted a Comment review',
-  heldBy?: NotApprovedWhy,
+  notApprovedWhy?: NotApprovedWhy,
+  notApprovedText?: string,
 ): PublishStepResult {
   // A Comment held back from approval by the pull request's state alone leaves a hold the head-move pass re-decides.
   const decision = p.decision
   const holds =
-    heldBy === 'state' || (decision.kind === 'comment' && decision.notApproved === 'state')
+    notApprovedWhy === 'state' || (decision.kind === 'comment' && decision.notApproved === 'state')
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
       counts: countsOf(p.findings, true),
+      // The Comment words this reason neutrally for the author; the owner is told the exact one.
+      ...(notApprovedText === undefined
+        ? {}
+        : { summary: `Not approved because: ${notApprovedText}.` }),
     }),
     ...outcomeFor(input, p, 'posted', reviewId, holds ? { holdsApproval: true } : {}),
     note: `${note} as review ${reviewId}`,
@@ -823,7 +828,14 @@ async function liveEffect(
       return approved(input, p, result.reviewId)
     case 'posted':
       trace.reviewId = result.reviewId
-      return posted(input, p, result.reviewId, undefined, result.notApproved)
+      return posted(
+        input,
+        p,
+        result.reviewId,
+        undefined,
+        result.notApproved,
+        result.notApprovedSentence,
+      )
     case 'approval_failed': {
       // The record exists, so there is no second attempt: the review is a private draft and an approval that may exist is reconciled later.
       trace.reviewId = result.reviewId

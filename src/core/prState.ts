@@ -213,19 +213,23 @@ export function classifyPrState(inputs: PrStateInputs): PrState {
 
 /**
  * One fixed sentence about the state for a review's summary. `blocks` says the condition stops an
- * approval; the others only matter to the owner, so a posted Comment leaves them out. Nothing here
- * comes from GitHub's text.
+ * approval; the others only matter to the owner, so a posted Comment leaves them out. `ownerSide` marks
+ * a note about the owner's own configuration (the stale-approval rule), which a posted Comment never
+ * lists even while it blocks, because its author reads it. Nothing here comes from GitHub's text.
  */
 export type StateNote = {
   text: string
   blocks: boolean
+  /** The note describes the owner's own configuration, so a posted Comment never lists it. */
+  ownerSide: boolean
   /** A short clause for "Not approved because: ..."; set on the notes that can block. */
   because?: string
 }
 
-const note = (text: string, because?: string, blocks = true): StateNote => ({
+const note = (text: string, because?: string, blocks = true, ownerSide = false): StateNote => ({
   text,
   blocks,
+  ownerSide,
   ...(because === undefined ? {} : { because }),
 })
 
@@ -337,6 +341,7 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
         'The base branch does not dismiss approvals when new commits are pushed.',
         'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
         staleBlocks,
+        true,
       ),
     )
   } else if (state.staleApprovalRule === 'unreadable') {
@@ -345,6 +350,7 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
         'Whether the base branch dismisses approvals on new commits could not be read.',
         'whether the base branch dismisses approvals on new commits could not be read and this repository has not accepted that',
         staleBlocks,
+        true,
       ),
     )
   }

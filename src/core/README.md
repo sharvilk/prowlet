@@ -1102,10 +1102,14 @@ No text from the model or from the pull request is ever in a decision.
 ### The approval switch
 
 `APPROVAL_ENABLED` is an exported constant, `true`, in `approvalSwitch.ts`, and `codeSwitch(override?)` is the one way to read it.
-On is not approving everywhere: the policy returns `approve` only when every other gate holds too, so a repository that has not
-opted in (or does not post) still gets a draft or the short Comment, whose reason names the gate that stood in the way. If the
-switch were false, the policy could not return `approve` for any input, and a clean opted-in PASS on a repository that posts would get
-the short Comment whose reason is `approving is not switched on in PRowlet`. A test pins the constant to true, and runs thousands of
+On is not approving everywhere: the policy returns `approve` only when every other gate holds too, so a repository that
+has not opted in (or does not post) still gets a draft or the short Comment, whose reason names the gate that stood in
+the way. A draft keeps the exact reason; a posted Comment is read by the pull request's author, so a reason about the
+owner's settings is worded neutrally there (see the gate table). If the switch were false, the policy could not return
+`approve` for any input, and a clean opted-in PASS on a repository that posts would get the short Comment `approval is
+held by the reviewer's settings` (the exact reason, `approving is not switched on in PRowlet`, goes to the owner's
+notification and the draft).
+A test pins the constant to true, and runs thousands of
 random inputs through the real entry point to show `approve` comes back exactly when every precondition holds; the same inputs with the
 switch passed off never approve. The approve row itself is also tested through `decideWithSwitch(input, true)`, which takes the
 switch as an argument; `decidePublication(input)` is that with `codeSwitch()`, and the publish step calls
@@ -1272,28 +1276,43 @@ head and base, the state). The first five gates need nothing from GitHub and are
 can stop on them reads nothing (the head-move pass does that for a held approval).
 
 ```text
- order  gate                          reason (NotApprovedWhy)   the short Comment says
-   1    switch in code on             switch_off                approving is not switched on in PRowlet
-   2    owner's switch on             owner_switch_off          approvals are turned off (`prowlet approvals on` turns them back on)
-   3    repository opted in           not_opted_in              approving is not turned on for this repository
-   4    publish = "post"              not_posting               this repository leaves private drafts, so PRowlet does not approve there
-   5    not paused                    paused                    PRowlet is paused
-   6    no skip label or author       skipped                   the pull request or its author is on a skip list
-   7    owner still requested         not_requested             you are no longer a requested reviewer
-   8    no `no-ai-approve` label      label                     the pull request has the no-ai-approve label
-   9    `intent` lens ran             lens                      the intent check did not run
-  10    pull request still open       closed                    the pull request is closed
-  11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against
-  12    head unchanged                head_moved                the pull request changed after it was reviewed
-  13    state read for that head      unreadable                the pull request's state could not be read
-  14    stale-approval rule on, or    stale_rule                the base branch does not dismiss approvals on new commits and this
-        accepted by the repository                              repository has not accepted that
-  15    no state blocker              state                     the first blocking state note's own clause (below)
-        (also: `dropped`, `not_logged` and `approval_failed`, which the policy and the publisher add)
+ order  gate                          reason (NotApprovedWhy)   the short Comment says (posted)                        a draft says (exact)
+   1    switch in code on             switch_off                approval is held by the reviewer's settings            approving is not switched on in PRowlet
+   2    owner's switch on             owner_switch_off          approval is held by the reviewer's settings            approvals are turned off (`prowlet approvals on` turns them back on)
+   3    repository opted in           not_opted_in              approval is held by the reviewer's settings            approving is not turned on for this repository
+   4    publish = "post"              not_posting               approval is held by the reviewer's settings            this repository leaves private drafts, so PRowlet does not approve there
+   5    not paused                    paused                    approval is held by the reviewer's settings            PRowlet is paused
+   6    no skip label or author       skipped                   approval is held by the reviewer's settings            the pull request or its author is on a skip list
+   7    owner still requested         not_requested             approval is held by the reviewer's settings            you are no longer a requested reviewer
+   8    no `no-ai-approve` label      label                     the pull request has the no-ai-approve label           (same)
+   9    `intent` lens ran             lens                      approving is left to the reviewer                      the intent check did not run
+  10    pull request still open       closed                    the pull request is closed                             (same)
+  11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
+  12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
+  13    state read for that head      unreadable                approving is left to the reviewer                      the pull request's state could not be read
+  14    stale-approval rule on, or    stale_rule                approval is held by the reviewer's settings            the base branch does not dismiss approvals on new commits and this
+        accepted by the repository                                                                                     repository has not accepted that
+  15    no state blocker              state                     the first blocking state note's own clause (below)     (same)
+        (also, added by the policy and the publisher:)
+        verifier dropped a finding    dropped                   approving is left to the reviewer                      the verifier dropped a finding it could not confirm, which PRowlet leaves to you
+        no reason given               unspecified               approving is left to the reviewer                      PRowlet leaves approving this pull request to you
+        record not written            not_logged                approving is left to the reviewer                      PRowlet could not record the approval before posting it
+        approval write failed         approval_failed           approving is left to the reviewer                      the approval could not be posted
 ```
 
-`NotApprovedWhy` is the `as const` list `NOT_APPROVED_WHY` and its derived type. `state` is last on purpose: a review that
-comes back `state` was blocked by the pull request's state alone, which is the one block that can lift by itself, so only a
+`NotApprovedWhy` is the `as const` list `NOT_APPROVED_WHY` and its derived type. The exact sentences are
+`NOT_APPROVED_SENTENCES`; what a posted Comment says is `publicNotApprovedSentence(why, notes)`, which derives it from
+`NOT_APPROVED_VOICE`, a `Record<NotApprovedWhy, ...>` that classifies every reason as `settings`, `left_to_reviewer` or
+`author`, so a new reason fails to compile until someone decides who reads it. Only reasons about the pull request
+itself (`author`) keep their exact sentence, so its author can act; reasons about the owner's settings (`settings`) and
+about PRowlet's own workings the author cannot act on (`left_to_reviewer`: `dropped`, `unspecified`, `lens`,
+`unreadable`, `not_logged`, `approval_failed`) post one fixed clause that names no setting and never says "you". The
+owner still gets the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact
+sentence>.` as its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A
+`posted` notification for a Comment that was found already posted carries no summary, because the reason is not known on
+that path. A state note about the owner's own configuration (the stale-approval rule) is marked `ownerSide` and a posted
+Comment never lists it, even while it blocks; a draft lists every note. `state` is last on purpose: a review that comes
+back `state` was blocked by the pull request's state alone, which is the one block that can lift by itself, so only a
 `state` Comment leaves a hold for the head-move pass. The base branch is compared with the state's own `baseRef` against
 the branch the review was made against (the job's `baseRef`); a hold whose base moved ends.
 
@@ -1462,10 +1481,10 @@ dropped, under `Refuted by the verifier, shown so none is lost`, each headed `Re
 never lists them. The body starts with the summary line, which counts the
 findings by severity, highest first, then questions, refuted findings (a draft only) and nits: `PRowlet found 2 minor findings and 1 question; comments
 on the changed lines: 1, and the rest are listed below.` (a short Comment, the policy's `no_blocking`, starts
-`No blocking findings. Not approved because: <the first gate that did not hold>.`, for example `approving is not turned on for this repository`). Then, when they apply, one line saying the review
-was given because a team was asked (``Reviewed because the `<slug>` team was asked for review.``, or `a team you are on`
+`No blocking findings. Not approved because: <the first gate that did not hold>.`, for example `approval is held by the reviewer's settings`; a posted Comment carries the neutral clause or an author-side exact sentence, a draft the exact gate sentence). Then, when they apply, one line saying the review
+was given because a team was asked (``Reviewed because the `<slug>` team was asked for review.``, or `a team the reviewer is on`
 when the slug cannot be read) and the pull request's state notes as a list (`prState.ts` builds each note once, with its sentence and whether it blocks
-an approval; a posted Comment lists only the notes that block, a draft lists them all). The body ends with the footer, `Posted by
+an approval; a posted Comment lists only the notes that block and are about the pull request, never the owner-side stale-approval notes, a draft lists them all). The body ends with the footer, `Posted by
 PRowlet for @<owner> · reviewed at <sha>` for a Comment or `Drafted with PRowlet, checked and sent by @<owner> ·
 reviewed at <sha>` for a draft (anything left pending, such as a Comment the last look refused, gets the drafted footer), then a line naming the lenses that ran, a line `Reviewed from the diff only: ...`
 naming the files no Read opened in full, the deleted files (`(deleted)`) and the exempt binary files (`(binary, not
@@ -1500,7 +1519,7 @@ accent at the cut can lose its second half). Any `<!--` left in the assembled te
 made inert before the marker is appended, so a body holds exactly one. The pull request's own title and body
 are never read or echoed.
 
-When an `approved` outcome cannot be saved after the approval was written (`finishReviewed` in `command-turn.ts`), the owner gets a needs-you notice (`PRowlet approved this pull request but could not record it, so a later push will not take the approval back: check the pull request.`), as for a held approval. A short Comment decided with no reason says `PRowlet leaves approving this pull request to you` (`unspecified`), never that the switch is off.
+When an `approved` outcome cannot be saved after the approval was written (`finishReviewed` in `command-turn.ts`), the owner gets a needs-you notice (`PRowlet approved this pull request but could not record it, so a later push will not take the approval back: check the pull request.`), as for a held approval. A short Comment decided with no reason says `approving is left to the reviewer` in public (`unspecified`; a draft says `PRowlet leaves approving this pull request to you`), never that the switch is off.
 
 Outcomes (each has one fixed sentence in `SENTENCES`; none holds model or pull-request text):
 
@@ -1614,7 +1633,7 @@ What each decision does (live run). The notification and the outcome row are wri
 | silent, clean pass | none | `no_findings` | none |
 | silent, the owner's own pull request | none | none | none |
 | draft (`gate_revise`, `dropped_findings`, `nits`) | `createPendingReview` once | `draft_ready` with the review id and the counts | `draft`, the review id, the reviewed head, the repository id |
-| comment (`findings`, `no_blocking`), posted (or found already posted) | `createCommentReview` once | `posted` ("Review posted") with the review id and the counts (findings by severity, questions as `question`) | `posted`, the review id: a later push waits for a re-request, like after a draft, and an older needs-you record of the pull request no longer drives a re-review |
+| comment (`findings`, `no_blocking`), posted (or found already posted) | `createCommentReview` once | `posted` ("Review posted") with the review id and the counts (findings by severity, questions as `question`); a short Comment (`no_blocking`) also carries the summary `Not approved because: <exact sentence>.`, and a Comment found already posted carries no summary | `posted`, the review id: a later push waits for a re-request, like after a draft, and an older needs-you record of the pull request no longer drives a re-review |
 | comment, the last look said no (paused, the repository stopped posting, a skip label or author, the check could not be made) | `createPendingReview` once; the review is a private draft | `needs_you` with the review id and a fixed sentence saying the Comment was not posted and the review is a private draft for the owner to send | `needs_you`, the review id |
 | comment, a pending review of this head's own is already there | none: PRowlet looks before it writes and does not post beside it; the pending draft is recorded | `needs_you` with the review id and a sentence saying the Comment was not posted | `needs_you`, the review id |
 | comment, an earlier head's draft, or the owner's own review in progress, is already pending | none | `needs_you`, no review id: the earlier-draft or the not-made-by-PRowlet sentence | none for an earlier head's draft (the earlier draft stays the newest record), `needs_you` for the owner's own review |
@@ -1622,12 +1641,12 @@ What each decision does (live run). The notification and the outcome row are wri
 | needs-you, a draft allowed but no finding to post | none: the notice stands in for the draft | `needs_you`, no review id | `needs_you`, no review id |
 | needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
 | approve, posted | `createApprovalReview` once, after the approval record | `approved` ("Approved") with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
-| approve, the last look said no | a `createCommentReview` (or a draft when the Comment's own look says no) as the `comment` rows above, with the short Comment's reason naming the gate | as for a Comment | as for a Comment; `holdsApproval` is set when the look said `state` and a Comment was posted |
+| approve, the last look said no | a `createCommentReview` (or a draft when the Comment's own look says no) as the `comment` rows above, with the short Comment's reason naming the gate | as for a Comment, with the summary `Not approved because: <exact sentence>.` (the exact reason, not the public clause) | as for a Comment; `holdsApproval` is set when the look said `state` and a Comment was posted |
 | approve, an approval for this head found already posted (a crash lost the record) | none | `approved` | `approved`, the review found, but only when an approval record exists for the head: the review PRowlet made is recorded as an approval, so a later push can take it back. An `APPROVED` review with the marker and no record (the owner sent PRowlet's draft by hand) is recorded as `posted`, never as PRowlet's approval |
 | approve, an earlier attempt wrote the record and no review was found | none | `needs_you`: `PRowlet recorded an approval for this commit earlier and could not find the review, so it does not approve a second time: check the pull request.` | `needs_you`, no review id |
 | approve, GitHub's answer was lost twice and no review was found | the review is kept as a private draft (one more request, the record exists so there is no second approval) | `needs_you` with the draft's review id: `The approval may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.` | `needs_you` with the draft's id and `unconfirmedApproval`: the head-move pass looks for the approval later and, found, records and withdraws it as any other. If even the draft cannot be written, the same notice and flag with no review id |
 | approve, GitHub refused the approval or failed for a reason that surely made no review | the review is kept as a private draft (`approval_failed`) | `needs_you` with the draft's review id: `The approval could not be posted, so the review stays a private draft for you to send.` | `needs_you` with the draft's id |
-| comment (`no_blocking`) held back by the pull request's state alone | as a posted Comment | `posted` | `posted` with the hold (below) |
+| comment (`no_blocking`) held back by the pull request's state alone | as a posted Comment | `posted`, summary `Not approved because: <the blocking note's clause>.` | `posted` with the hold (below) |
 
 An outcome row is written only when the repository id is known (the pull request could be read); without it the row
 would be refused, so there is none. `--dry` changes this table in three ways: no writer is built, the notification row is
@@ -1650,7 +1669,7 @@ adds a row to `approval_holds` in the same `finish` transaction. The head-move p
 A request that reached the owner only through a team is reviewed like a direct one. Its body carries one line naming the
 team by the slug GitHub gives for the first requested team the owner is on (`requested_teams`); the slug is cleaned like
 other GitHub text (control characters removed, 100 characters) and must then be a plain team name (letters, digits,
-`_`, `.`, `-`), or the line says `a team you are on`. The slug appears only in that one body line, in a code span: it is
+`_`, `.`, `-`), or the line says `a team the reviewer is on`. The slug appears only in that one body line, in a code span: it is
 never in a notification, a history line or any other sentence for the owner.
 
 Every failure, and what the owner sees (a sentence is always PRowlet's own; nothing from the model, the pull request or
@@ -2230,7 +2249,7 @@ enabled classic protection cannot see its strict flag or review flags.
 `stateNotes(state, staleAcknowledged?)` builds the notes once: each has its fixed sentence (`text`), whether the condition stops an approval
 (`blocks`; a branch that is behind a base that does not require it only advises, and so does an unknown up-to-date requirement while the branch is known to be up to date;
 the stale-approval notes advise unless the caller passes `false`, meaning the repository has not accepted the rule, and then they block) and, on the notes that can block, a
-fixed clause (`because`) that a review which is not an approval gives after "Not approved because:". `stateBlocks(state)` is the
+fixed clause (`because`) that a review which is not an approval gives after "Not approved because:". Every note also has `ownerSide`, required so a new note must choose: true for the stale-approval notes, which describe the owner's own configuration and which a posted Comment never lists. `stateBlocks(state)` is the
 state-only list of blocking notes (a merge gate when nothing else blocks), which `approvalBlock` uses. A state that could
 not be read at all is `STATE_UNREAD_NOTE`. `renderPrStateLines(state)` is the notes' texts, one fixed sentence per
 condition, in this order:

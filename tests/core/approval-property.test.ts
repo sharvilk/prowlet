@@ -6,6 +6,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { NOT_APPROVED_SENTENCES, NOT_APPROVED_VOICE } from '../../src/core/approvalGates.js'
+import type { NotApprovedWhy } from '../../src/core/approvalGates.js'
 import type { PrState } from '../../src/core/prState.js'
 import { clearState } from '../approvalFixtures.js'
 import { HEAD, WORKFLOW_DIFF, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
@@ -22,6 +24,16 @@ function prng(seed: number): () => number {
     return ((x ^ (x >>> 14)) >>> 0) / 4294967296
   }
 }
+
+/** The reasons that name the owner's settings or speak to the owner; none may reach a posted Comment in its own words. */
+const OWNER_SIDE = (Object.keys(NOT_APPROVED_VOICE) as NotApprovedWhy[]).filter(
+  (why) => NOT_APPROVED_VOICE[why] !== 'author',
+)
+
+const NOT_APPROVED_VOICE_CLAUSES = [
+  "approval is held by the reviewer's settings",
+  'approving is left to the reviewer',
+]
 
 const OTHER_HEAD = 'd'.repeat(40)
 
@@ -183,7 +195,7 @@ describe('property: an approval is written exactly when every gate holds, at bot
         ...(stateLater === undefined ? {} : { prStateLater: stateLater }),
       }
       const t = build(setup)
-      await t.step()
+      const step = await t.step()
 
       const noBlocker = outcomeKind === 'clean' || outcomeKind === 'nits'
       const labelBlocks = (list: readonly string[]): boolean =>
@@ -228,6 +240,26 @@ describe('property: an approval is written exactly when every gate holds, at bot
         assert.deepEqual([t.w.commented(), t.w.created()], [[], []], 'no review beside it')
       } else assert.equal(t.logs.length, 0, 'no record of an approval that was not written')
       comments += t.w.commented().length
+      for (const sent of t.w.commented()) {
+        const reason = /Not approved because: [^\n]*/.exec(sent.body)?.[0] ?? ''
+        for (const why of OWNER_SIDE) {
+          assert.ok(!reason.includes(NOT_APPROVED_SENTENCES[why]), `${why} leaked: ${reason}`)
+        }
+        assert.ok(!/prowlet approvals|\byou\b/i.test(reason), reason)
+      }
+      for (const sent of t.w.commented()) {
+        const said = /Not approved because: ([^\n]*)\./.exec(sent.body)?.[1]
+        if (said === undefined) continue
+        const summary = step.notification?.summary ?? ''
+        const exact = (Object.keys(NOT_APPROVED_VOICE) as NotApprovedWhy[]).filter(
+          (why) => summary === `Not approved because: ${NOT_APPROVED_SENTENCES[why]}.`,
+        )
+        const neutral = NOT_APPROVED_VOICE_CLAUSES.includes(said)
+        assert.ok(
+          neutral ? exact.length === 1 : summary === `Not approved because: ${said}.`,
+          `the owner is told the exact reason: ${summary} for ${said}`,
+        )
+      }
 
       const called = new Set(t.w.calls.map((c) => c.method))
       for (const method of called) {

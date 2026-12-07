@@ -49,7 +49,7 @@ const open: LivePull = {
   repositoryId: '5001',
 }
 
-const note = (text: string, blocks = true): StateNote => ({ text, blocks })
+const note = (text: string, blocks = true): StateNote => ({ text, blocks, ownerSide: false })
 const CHECKS = note('Not approvable until the checks pass.')
 
 const COMMENT: CommentInput['decision'] = { kind: 'comment', reason: 'findings' }
@@ -181,7 +181,7 @@ describe('the body and footer of a posted review', () => {
     assert.equal(
       bodyOf(w.commented()[0]),
       [
-        `No blocking findings. Not approved because: ${NOT_APPROVED_SENTENCES.switch_off}.`,
+        "No blocking findings. Not approved because: approval is held by the reviewer's settings.",
         '1 nit; comments on the changed lines: 1, and the rest are listed below.',
         '',
         '- Not approvable until the checks pass.',
@@ -203,7 +203,7 @@ describe('the body and footer of a posted review', () => {
     assert.equal((await publish(input)).kind, 'posted')
     assert.ok(
       bodyOf(w.commented()[0]).startsWith(
-        `No blocking findings. Not approved because: ${NOT_APPROVED_SENTENCES.switch_off}.\n`,
+        "No blocking findings. Not approved because: approval is held by the reviewer's settings.\n",
       ),
     )
   })
@@ -217,7 +217,7 @@ describe('the body and footer of a posted review', () => {
     const body = bodyOf(w.commented()[0])
     assert.ok(
       body.startsWith(
-        `No blocking findings. Not approved because: ${NOT_APPROVED_SENTENCES.unspecified}.\n`,
+        'No blocking findings. Not approved because: approving is left to the reviewer.\n',
       ),
     )
     assert.ok(!body.includes(NOT_APPROVED_SENTENCES.switch_off))
@@ -276,7 +276,7 @@ describe('the body and footer of a posted review', () => {
         { slug: 'platform-reviewers' },
         'Reviewed because the `platform-reviewers` team was asked for review.',
       ],
-      [{ slug: null }, 'Reviewed because a team you are on was asked for review.'],
+      [{ slug: null }, 'Reviewed because a team the reviewer is on was asked for review.'],
     ] as const) {
       const c = comment({ team })
       await publish(c.input)
@@ -371,6 +371,24 @@ describe('the last look before the Comment is posted', () => {
       })
     })
   }
+
+  it('a short Comment turned into a draft keeps the exact reason; the posted one words it neutrally', async () => {
+    const quiet = { blocking: [], questions: [], dropped: [], nits: [] }
+    const turned = comment({
+      decision: NO_BLOCKING,
+      findings: quiet,
+      beforeSubmit: () => Promise.resolve('paused'),
+    })
+    await publish(turned.input)
+    assert.ok(
+      bodyOf(turned.w.created()[0]).includes(
+        `Not approved because: ${NOT_APPROVED_SENTENCES.switch_off}.`,
+      ),
+    )
+    const sent = comment({ decision: NO_BLOCKING, findings: quiet })
+    await publish(sent.input)
+    assert.ok(!bodyOf(sent.w.commented()[0]).includes(NOT_APPROVED_SENTENCES.switch_off))
+  })
 
   it('a Comment turned into a draft keeps the refuted findings, a posted one drops them', async () => {
     const turned = comment({ findings: findings(), beforeSubmit: () => Promise.resolve('paused') })

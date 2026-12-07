@@ -11,7 +11,12 @@
 // The publish step (publishStep.ts) calls it. Every outcome is one of a closed set with a fixed sentence; no text from the
 // model or from the pull request is ever put into an outcome.
 
-import { APPROVED_HEADLINE, NOT_APPROVED_WHY, notApprovedSentence } from './approvalGates.js'
+import {
+  APPROVED_HEADLINE,
+  NOT_APPROVED_WHY,
+  notApprovedSentence,
+  publicNotApprovedSentence,
+} from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import type { Finding } from './findings.js'
 import { CATEGORIES, SEVERITIES, isAboveNit, scrubText } from './findings.js'
@@ -184,8 +189,10 @@ export type PublishOutcome =
       inline: number | null
       inBody: number | null
       sentence: string
-      /** Set when an approval was decided and held back, and why: the Comment went out in its place. */
+      /** Set on a short Comment, and why it is not an approval: the exact reason, which the Comment itself words for its author. */
       notApproved?: NotApprovedWhy
+      /** The exact sentence for `notApproved` (for `state`, the first blocking note's clause), for the owner's notification. */
+      notApprovedSentence?: string
     }
   | { kind: 'kept_as_draft'; reviewId: number; why: NotPostedWhy; sentence: string }
   | {
@@ -424,15 +431,19 @@ const TITLES_ONLY_NOTICE = (n: number): string =>
 
 /** The one line that says why a review was made for a request that came through a team. */
 function teamLine(team: { slug: string | null }): string {
-  const named = team.slug === null ? 'a team you are on' : `the ${shown(team.slug)} team`
+  const named = team.slug === null ? 'a team the reviewer is on' : `the ${shown(team.slug)} team`
   return `Reviewed because ${named} was asked for review.`
 }
 
 /** The summary's first line: what was found, or for a short Comment, that nothing blocks and why it is not approved. */
-function firstLines(input: ReadInput, sections: Sections): string[] {
+function firstLines(input: ReadInput, sections: Sections, posted: boolean): string[] {
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
   if (input.headline !== 'findings') {
-    const sentence = notApprovedSentence(input.notApproved, input.stateNotes)
+    // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
+    const sentence = (posted ? publicNotApprovedSentence : notApprovedSentence)(
+      input.notApproved,
+      input.stateNotes,
+    )
     const lines =
       input.headline === 'approved'
         ? [APPROVED_HEADLINE]
@@ -469,11 +480,13 @@ function render(
   full: ReadonlySet<CleanedFinding>,
   titleOnly: number,
 ): string {
-  const lines: string[] = firstLines(input, sections)
+  const lines: string[] = firstLines(input, sections, posted)
   if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
   if (input.team !== undefined) lines.push('', teamLine(input.team))
-  // A posted Comment lists only the notes that stop an approval; the rest matter to the owner alone.
-  const notes = posted ? input.stateNotes.filter((note) => note.blocks) : input.stateNotes
+  // A posted Comment lists only the notes that stop an approval and are about the pull request; the rest matter to the owner alone.
+  const notes = posted
+    ? input.stateNotes.filter((note) => note.blocks && !note.ownerSide)
+    : input.stateNotes
   if (notes.length > 0) lines.push('', ...notes.map((note) => `- ${note.text}`))
   for (const { title, items, kind } of groups(sections)) {
     if (items.length === 0) continue
@@ -575,11 +588,17 @@ function readNotes(value: unknown): StateNote[] | null {
   const notes: StateNote[] = []
   for (const entry of value as unknown[]) {
     if (!isRecord(entry)) return null
-    const { text, blocks, because } = entry
+    const { text, blocks, because, ownerSide } = entry
     if (!isText(text) || typeof blocks !== 'boolean') return null
+    if (typeof ownerSide !== 'boolean') return null
     if (text.length > MAX_NOTE_CHARS) return null
     if (because !== undefined && (!isText(because) || because.length > MAX_NOTE_CHARS)) return null
-    notes.push({ text, blocks, ...(because === undefined ? {} : { because }) })
+    notes.push({
+      text,
+      blocks,
+      ownerSide,
+      ...(because === undefined ? {} : { because }),
+    })
   }
   return notes
 }
@@ -876,7 +895,15 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   const view: ReadInput =
     post === null ? shown : { ...shown, findings: { ...shown.findings, dropped: [] } }
   const why = keptWhy === null ? {} : { why: keptWhy }
-  const heldBy = approvalWhy === null ? {} : { notApproved: approvalWhy }
+  // Why a short Comment is not an approval, for the owner's notification (the Comment itself says it in public words).
+  const notApprovedNow = shown.headline === 'short' ? shown.notApproved : approvalWhy
+  const notApprovedOutcome =
+    notApprovedNow === null
+      ? {}
+      : {
+          notApproved: notApprovedNow,
+          notApprovedSentence: notApprovedSentence(notApprovedNow, shown.stateNotes),
+        }
 
   let attempt = plan(view, false)
   let result = await write(view, attempt, marker, post)
@@ -894,7 +921,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     if (post !== null) {
       return approving
         ? { kind: 'approved', ...done, sentence: SENTENCES.approved }
-        : { kind: 'posted', ...done, sentence: SENTENCES.posted, ...heldBy }
+        : { kind: 'posted', ...done, sentence: SENTENCES.posted, ...notApprovedOutcome }
     }
     if (keptWhy !== null) {
       return {
@@ -919,7 +946,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
       const posted = { reviewId: found, inline: null, inBody: null }
       return approving
         ? { kind: 'approved', ...posted, sentence: SENTENCES.approved }
-        : { kind: 'posted', ...posted, sentence: SENTENCES.posted, ...heldBy }
+        : { kind: 'posted', ...posted, sentence: SENTENCES.posted, ...notApprovedOutcome }
     }
     maybePosted = true
   }

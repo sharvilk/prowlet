@@ -166,10 +166,14 @@ describe('a repository that posts', () => {
     const t = build({ ...POST, outcome: outcomeOf({ kept: [nit()] }) })
     const step = await t.step()
     assert.equal(step.notification?.kind, 'posted')
+    assert.equal(
+      step.notification?.summary,
+      'Not approved because: approving is not turned on for this repository.',
+    )
     const sent = t.w.commented()[0]
     assert.ok(
       sent?.body.startsWith(
-        'No blocking findings. Not approved because: approving is not turned on for this repository.\n',
+        "No blocking findings. Not approved because: approval is held by the reviewer's settings.\n",
       ),
     )
     assert.equal(sent?.comments.length, 1)
@@ -182,7 +186,7 @@ describe('a repository that posts', () => {
     const body = t.w.commented()[0]?.body ?? ''
     assert.ok(
       body.startsWith(
-        'No blocking findings. Not approved because: approving is not turned on for this repository.\n',
+        "No blocking findings. Not approved because: approval is held by the reviewer's settings.\n",
       ),
       body,
     )
@@ -299,8 +303,8 @@ describe('a request that came through a team', () => {
     assert.ok(!body.includes('security-guild'), body)
   })
 
-  it('falls back to "a team you are on" when no requested team is one of the owner’s, or the slug is not a plain name', async () => {
-    const fallback = 'Reviewed because a team you are on was asked for review.'
+  it('falls back to "a team the reviewer is on" when no requested team is one of the owner’s, or the slug is not a plain name', async () => {
+    const fallback = 'Reviewed because a team the reviewer is on was asked for review.'
     const none = build({
       ...viaTeam,
       requestedTeams: [{ id: TEAM_OTHER, slug: 'security-guild' }],
@@ -360,7 +364,7 @@ describe('the pull request state in the body', () => {
     const posted = build({ ...POST, prState })
     await posted.step()
     const body = posted.w.commented()[0]?.body ?? ''
-    assert.ok(body.includes('approving is not turned on for this repository'), body)
+    assert.ok(body.includes("approval is held by the reviewer's settings"), body)
     assert.ok(!body.includes('The branch is behind its base.'), body)
     assert.ok(!body.includes('does not dismiss approvals'), body)
     const drafted = build({ publish: 'draft', prState, outcome: outcomeOf({ kept: [blocker()] }) })
@@ -779,6 +783,6 @@ describe('planted instructions on the Comment path', () => {
     })
     const step = await t.step()
     assert.ok(!JSON.stringify(step).includes('everyone'))
-    assert.ok((t.w.commented()[0]?.body ?? '').includes('a team you are on'))
+    assert.ok((t.w.commented()[0]?.body ?? '').includes('a team the reviewer is on'))
   })
 })
