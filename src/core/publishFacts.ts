@@ -10,7 +10,7 @@
 import { readApprovalFacts } from './approvalFacts.js'
 import type { ApprovalFacts } from './approvalFacts.js'
 import { rateLimitWait } from './github-api.js'
-import { parsePull, splitRepoKey } from './github-parse.js'
+import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
 import { asciiLower, readMarker } from './marker.js'
 import type { LivePull } from './publisher.js'
 import type { GithubHttp } from './watch-ports.js'
@@ -69,8 +69,26 @@ export type PullDetails = {
   /** The title and description exactly as GitHub gave them, for the pre-trust scan (the parsed title is cleaned). */
   rawTitle: string
   rawBody: string
+  /** The teams the review was requested from, by id, with the slug when GitHub gave a plain one. */
+  requestedTeams: { id: number; slug: string | null }[]
   /** The pull request's own count of its commits; null when it is missing or not a whole number. */
   commitCount: number | null
+}
+
+const MAX_SLUG_CHARS = 100
+
+/** The requested teams, each with its id and its slug cleaned like other GitHub text; a slug that is not text is null. */
+function requestedTeamsOf(value: unknown): { id: number; slug: string | null }[] {
+  if (!Array.isArray(value)) return []
+  const teams: { id: number; slug: string | null }[] = []
+  for (const entry of value as unknown[]) {
+    const team = asObj(entry)
+    const id = team?.['id']
+    if (team === null || typeof id !== 'number' || !Number.isSafeInteger(id)) continue
+    const slug = team['slug']
+    teams.push({ id, slug: typeof slug === 'string' ? cleanText(slug, MAX_SLUG_CHARS) : null })
+  }
+  return teams
 }
 
 export type PullRead =
@@ -101,6 +119,7 @@ export async function readPullDetails(
         approval: approval.facts,
         rawTitle: title,
         rawBody: body ?? '',
+        requestedTeams: requestedTeamsOf(root['requested_teams']),
         commitCount:
           typeof commits === 'number' && Number.isSafeInteger(commits) && commits >= 0
             ? commits

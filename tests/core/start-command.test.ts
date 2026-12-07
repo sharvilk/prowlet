@@ -2894,7 +2894,7 @@ describe('the review panel in the run loop', () => {
     assert.deepEqual(kinds(), ['draft_ready'])
     const body = r.writerDouble.created()[0]?.body ?? ''
     assert.ok(body.includes('Lenses that ran: `correctness`, `intent`.'), body)
-    assert.ok(body.includes('Files not opened: none.'), body)
+    assert.ok(body.includes('Reviewed from the diff only: none.'), body)
   })
 
   it('a STOP on an unread file goes to the owner with the draft beside it, and never approves', async () => {
@@ -2909,7 +2909,9 @@ describe('the review panel in the run loop', () => {
       ['createPendingReview'],
     )
     assert.ok(
-      (r.writerDouble.created()[0]?.body ?? '').includes('Files not opened: `src/b.ts`.'),
+      (r.writerDouble.created()[0]?.body ?? '').includes(
+        'Reviewed from the diff only: `src/b.ts`.',
+      ),
       'the files no lens opened reach the draft',
     )
   })

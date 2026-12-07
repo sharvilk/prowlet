@@ -81,7 +81,7 @@ describe('the GitHub reader and the review writer', () => {
     assert.equal(seen.writer[0], tokens)
     assert.deepEqual(
       Object.keys(a.writer()),
-      ['createPendingReview'],
+      ['createPendingReview', 'submitComment'],
       'a fuller writer is cut down',
     )
     assert.equal(a.writer(), a.writer())
@@ -90,7 +90,7 @@ describe('the GitHub reader and the review writer', () => {
   it('give the real writer a token source it asks for each request, never a copy of the token', () => {
     const a = app()
     assert.equal(typeof a.writer().createPendingReview, 'function')
-    assert.deepEqual(Object.keys(a.writer()), ['createPendingReview'])
+    assert.deepEqual(Object.keys(a.writer()), ['createPendingReview', 'submitComment'])
     assert.equal(a.writer(), a.writer())
   })
 })

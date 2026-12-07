@@ -1,6 +1,7 @@
 // The types of the publication policy: what it is given and what it decides. No behaviour here.
 
 import type { PreTrustResult } from './pretrust.js'
+import type { PublishMode } from './watch-scope.js'
 
 export type ReviewVerdict = {
   /** Compared exactly; anything but PASS, REVISE or STOP is treated as unknown. */
@@ -73,6 +74,11 @@ export type PolicyInput = {
   paused: boolean
   files: ChangedFile[]
   preTrust: PreTrustResult
+  /**
+   * What the repository's `publish` setting says. Only the exact string `post` posts; absent or anything
+   * else is a draft, so a missing or odd value never posts.
+   */
+  publish?: PublishMode
 }
 
 export type SilentReason = 'own_pull_request' | 'clean_pass_not_approved'
@@ -87,7 +93,6 @@ export type NeedsYouReason =
   | 'unknown_viewer'
   | 'untrusted_author'
   | 'fork'
-  | 'team_request_only'
   | 'teams_not_listable'
   | 'repository_mismatch'
   | 'head_moved'
@@ -102,6 +107,12 @@ export type NeedsYouReason =
   | 'redactions'
 
 export type DraftReason = 'gate_revise' | 'dropped_findings' | 'nits'
+
+/**
+ * `findings`: something above a nit stands or was left as a question, so the Comment carries it.
+ * `no_blocking`: nothing above a nit; the Comment is the short "No blocking findings" one.
+ */
+export type CommentReason = 'findings' | 'no_blocking'
 
 export type ApproveReason = 'clean_pass_opted_in'
 
@@ -120,6 +131,12 @@ export type Decision =
       draftAllowed: boolean
     }
   | { kind: 'draft'; reason: DraftReason }
+  | {
+      kind: 'comment'
+      reason: CommentReason
+      /** Findings the cross-examination disputed and the verifier could not disprove, posted as questions. A later approval step blocks on a non-zero count. */
+      questions: number
+    }
   | { kind: 'approve'; reason: ApproveReason }
 
 export type SensitiveKind =

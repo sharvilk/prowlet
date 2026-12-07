@@ -6,7 +6,7 @@ import type { NotifyEvent, NotifyResult } from './notifyEvent.js'
 import type { LockPort } from './lockfile.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
-import type { DraftWriter } from './review-writer-types.js'
+import type { CommentWriter } from './review-writer-types.js'
 import type { SessionDetector } from './scheduling.js'
 import type { GithubHttp, TokenSource, WatchStore } from './watch-ports.js'
 
@@ -128,8 +128,8 @@ export type AppPorts = {
   tokens(): TokenSource
   /** GitHub, read-only; signs in with `tokens()`. */
   github(): GithubHttp
-  /** The review writer (private drafts); signs in with the same `tokens()` object as `github()`. Built on first use, then the same instance. */
-  writer(): DraftWriter
+  /** The review writer (private drafts, and submitting one as a Comment); signs in with the same `tokens()` object as `github()`. Built on first use, then the same instance. */
+  writer(): CommentWriter
   /** Looks for the owner's open Claude Code sessions. */
   sessions(): SessionDetector
   /** Disk space PRowlet's own clones use, in bytes (0 when there are none). */

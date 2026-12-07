@@ -15,13 +15,15 @@
 //   one fixed summary line and an exit code (0 for a clean review, 1 for a failure)
 //
 // After an ok review, `publishStep` (publishStep.ts) decides what it is worth on GitHub and, in a live
-// run, writes at most one private draft; the job is then closed by `finishReviewed` below, the only
+// run, writes at most one review: a private draft, or a Comment submitted from one (only where the repository
+// says `publish = "post"`); the job is then closed by `finishReviewed` below, the only
 // caller of `store.finish`. With `dry` the review is made, the decision is made and recorded
 // (the job is `done`, the history and `status` say it was a dry run, the notification row is marked
 // dry) and nothing is written: no writer is built. A job that finished `done` in a dry run is never
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
 import type { CommandContext } from './commands.js'
+import { resolveConfig } from './config.js'
 import { errorCodeOf } from './engineTypes.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
 import { engineReason, failureSentence, shortSha, watchFailureSentence } from './history.js'
@@ -34,6 +36,7 @@ import {
   unreadableTreeNotification,
 } from './notifications.js'
 import type { NotifiedJob } from './notifications.js'
+import { readPrState } from './prStateReader.js'
 import { publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { summarizeReview } from './reviewRecord.js'
@@ -43,6 +46,8 @@ import type { Scheduling } from './scheduling.js'
 import { MAX_CLAIM_ATTEMPTS, claimReviewJob, failedItsJob } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
 import type { StopSignal } from './ports.js'
+import { resolveRepo } from './watch-scope.js'
+import type { PublishMode } from './watch-scope.js'
 import { MAX_EVENTS } from './watch-types.js'
 import type { FailureKind, HistoryEvent } from './watch-types.js'
 import { formatLocal, localDay } from './zonedTime.js'
@@ -223,6 +228,28 @@ function watcherState(store: State['store']): PublishStepInput['state'] {
     return { login, teamIds, paused }
   } catch {
     return { login: null, teamIds: null, paused: false }
+  }
+}
+
+/** Whether the owner's own pause switch is on now; a database that cannot be read counts as paused, so nothing is posted on a guess. */
+function pausedNow(store: State['store']): boolean {
+  try {
+    return store.getState().paused
+  } catch {
+    return true
+  }
+}
+
+/** The repository's `publish` setting from `config.toml` as it is now; null when the file cannot be read or is no longer valid. */
+async function publishNow({ context }: State, repo: string): Promise<PublishMode | null> {
+  const { app } = context.ports
+  try {
+    const file = await app.readConfig()
+    if (file.kind === 'unreadable') return null
+    const resolved = resolveConfig(file.kind === 'text' ? file.text : '', app.systemTimeZone())
+    return resolved.ok ? resolveRepo(resolved.config.watch, repo).settings.publish : null
+  } catch {
+    return null
   }
 }
 
@@ -408,6 +435,10 @@ export async function claimAndReview(
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
       dry,
       state: watcherState(store),
+      publish: resolveRepo(deps.config, target.repo).settings.publish,
+      readState: (repo, number) => readPrState(deps.http, repo, number),
+      pausedNow: () => pausedNow(store),
+      publishNow: () => publishNow(state, target.repo),
       notified,
       now: clock.now(),
       http: deps.http,

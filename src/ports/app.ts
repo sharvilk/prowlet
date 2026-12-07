@@ -11,7 +11,8 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
-import type { DraftWriter } from '../core/review-writer-types.js'
+import { commentWriter } from '../core/review-writer-types.js'
+import type { CommentWriter } from '../core/review-writer-types.js'
 import type { TokenSource } from '../core/watch-ports.js'
 import { CLONES_FOLDER, folderBytes } from './cloneStore.js'
 import { psSessionDetector } from './claudeSessions.js'
@@ -96,7 +97,7 @@ export function nodeApp(deps: {
     log: join(folder, LOG_NAME),
   }
   let http: ReturnType<typeof githubHttp> | undefined
-  let reviewWriter: DraftWriter | undefined
+  let reviewWriter: CommentWriter | undefined
   let tokenSource: TokenSource | undefined
 
   const tokens = (): TokenSource => {
@@ -148,8 +149,8 @@ export function nodeApp(deps: {
           tokens: tokens(),
           ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
         })
-        // Only the create call leaves this function; submit, dismiss and delete stay out of reach at run time too.
-        reviewWriter = { createPendingReview: (...args) => full.createPendingReview(...args) }
+        // Only the create call and a submit pinned to COMMENT leave this function; approve, request changes, dismiss and delete stay out of reach at run time too.
+        reviewWriter = commentWriter(full)
       }
       return reviewWriter
     },

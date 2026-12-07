@@ -5,7 +5,7 @@
 import type { Severity } from './findings.js'
 
 export type NotifyKind =
-  'draft_ready' | 'needs_you' | 'no_findings' | 'approved' | 'failed' | 'reminder'
+  'draft_ready' | 'needs_you' | 'no_findings' | 'posted' | 'approved' | 'failed' | 'reminder'
 
 /** How many findings of each kind a review left. Missing or zero entries are not mentioned. */
 export type FindingCounts = {
@@ -169,6 +169,7 @@ const HEADLINES: Record<NotifyKind, string> = {
   draft_ready: 'Draft ready',
   needs_you: 'Needs you',
   no_findings: 'No findings',
+  posted: 'Review posted',
   approved: 'Approved',
   failed: 'Review failed',
   reminder: 'Still waiting',

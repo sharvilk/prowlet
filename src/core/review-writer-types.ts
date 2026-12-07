@@ -71,5 +71,29 @@ export type ReviewWriter = {
   deletePendingReview(input: DeletePendingReview): Promise<WriteResult<Record<never, never>>>
 }
 
-/** The one call the publish step may make: it leaves drafts and nothing else. */
+/** The call that leaves a draft: it leaves drafts and nothing else. */
 export type DraftWriter = Pick<ReviewWriter, 'createPendingReview'>
+
+/**
+ * What the publish step may make: a draft, and the submit of that draft as a Comment. The submit
+ * names no event, so it cannot send anything but COMMENT: no approval, no request for changes.
+ */
+export type CommentWriter = DraftWriter & {
+  submitComment(
+    input: PullRef & { reviewId: number },
+  ): Promise<WriteResult<{ reviewId: number; state: string }>>
+}
+
+/** The Comment-only view of a writer: only the create call and a submit pinned to COMMENT leave it. */
+export function commentWriter(full: ReviewWriter): CommentWriter {
+  return {
+    createPendingReview: (input) => full.createPendingReview(input),
+    submitComment: (input) =>
+      full.submitReview({
+        repo: input.repo,
+        number: input.number,
+        reviewId: input.reviewId,
+        event: 'COMMENT',
+      }),
+  }
+}

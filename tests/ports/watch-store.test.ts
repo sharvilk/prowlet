@@ -1391,20 +1391,20 @@ describe('the outcome columns', () => {
     assert.deepEqual(row, before)
   })
 
-  it('reaches version 11 on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 11)
+  it('reaches version 12 on a fresh file, and a file from a newer version is still refused', async () => {
+    assert.equal(MIGRATIONS.length, 12)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      11,
+      12,
     )
     raw.close()
-    const newer = join(dir, 'newer12.db')
+    const newer = join(dir, 'newer13.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 12')
+    other.exec('PRAGMA user_version = 13')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -1435,13 +1435,55 @@ describe('the outcome columns', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      11,
+      12,
     )
     after.close()
     // opening again is a no-op and keeps the row
     const again = await openWatchStore(path)
     assert.equal(again.listUsage(null).length, 1)
     again.close()
+  })
+
+  it('upgrades a version 11 database to 12: notifications keep every row and column, and the new posted kind is accepted', async () => {
+    const path = join(dir, 'v11.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 11)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 11')
+    raw.exec(`INSERT INTO notifications (job_id, kind, repo, number, head_sha, title, summary, counts, review_id, episode, dry, created_at, notified_at, attempts, reminded)
+              VALUES (1, 'draft_ready', 'acme/api', 2, '${'a'.repeat(40)}', 't', 's', '{"major":1}', '77', 'ep', 0, 5, 6, 2, 1)`)
+    raw.exec(`INSERT INTO notifications (kind, title, created_at) VALUES ('needs_you', 'u', 9)`)
+    const before = raw.prepare('SELECT * FROM notifications ORDER BY id').all()
+    assert.throws(() =>
+      raw.exec(`INSERT INTO notifications (kind, title, created_at) VALUES ('posted', 'p', 1)`),
+    )
+    raw.close()
+
+    const store = await openWatchStore(path)
+    store.close()
+    const after = new DatabaseSync(path)
+    assert.deepEqual(after.prepare('SELECT * FROM notifications ORDER BY id').all(), before)
+    after.exec(`INSERT INTO notifications (kind, title, created_at) VALUES ('posted', 'p', 1)`)
+    assert.throws(() =>
+      after.exec(
+        `INSERT INTO notifications (kind, title, created_at) VALUES ('approvedd', 'p', 1)`,
+      ),
+    )
+    assert.throws(() =>
+      after.exec(
+        `INSERT INTO notifications (kind, title, created_at, episode) VALUES ('posted', 'p', 1, 'ep')`,
+      ),
+    )
+    assert.equal(
+      (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      12,
+    )
+    assert.equal(
+      after.prepare(`SELECT name FROM sqlite_master WHERE name = 'notifications_unsent'`).all()
+        .length,
+      1,
+    )
+    after.close()
   })
 
   it('stores the usage of an attempt that failed, numbers attempts of one job 1, 2, 3 and keeps each pass', async () => {

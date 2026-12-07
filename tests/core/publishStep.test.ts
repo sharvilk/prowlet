@@ -12,7 +12,9 @@ import { MAX_COMMIT_MESSAGES } from '../../src/core/publishFacts.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { publishStep } from '../../src/core/publishStep.js'
 import type { PublishStepInput, PublishStepResult } from '../../src/core/publishStep.js'
-import type { DraftWriter, WriteFailureKind } from '../../src/core/review-writer-types.js'
+import type { CommentWriter, WriteFailureKind } from '../../src/core/review-writer-types.js'
+import type { PrState } from '../../src/core/prState.js'
+import type { PublishMode } from '../../src/core/watch-scope.js'
 import type { ReviewJob } from '../../src/core/watch-types.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
@@ -81,6 +83,28 @@ type Setup = {
   paused?: boolean
   via?: ReviewJob['via']
   dry?: boolean
+  /** The repository's `publish` setting at the start of the turn; default draft. */
+  publish?: PublishMode
+  /** What the state reader gives: a state, or a throw. Default: a state with nothing to say. */
+  prState?: PrState | 'throws'
+  /** What the pause switch and the configuration file say right before a Comment is submitted. */
+  pausedLater?: boolean
+  publishLater?: PublishMode | null
+}
+
+/** A pull request whose state has nothing to report. */
+export const CLEAR_STATE: PrState = {
+  headSha: HEAD,
+  baseRef: 'main',
+  state: 'open',
+  draft: false,
+  conflicts: 'clean',
+  behind: false,
+  requiresUpToDate: 'no',
+  checks: 'passing',
+  mergeGates: false,
+  checkUnclassified: false,
+  staleApprovalRule: 'on',
 }
 
 function build(over: Setup = {}) {
@@ -131,6 +155,16 @@ function build(over: Setup = {}) {
     ...(over.outcome ?? outcomeOf()),
     ...(over.panelText === undefined ? {} : { pullText: over.panelText }),
     dry: over.dry ?? false,
+    publish: over.publish ?? 'draft',
+    readState: () =>
+      over.prState === 'throws'
+        ? Promise.reject(new Error('boom'))
+        : Promise.resolve(over.prState ?? CLEAR_STATE),
+    pausedNow: () => over.pausedLater ?? false,
+    publishNow: () =>
+      Promise.resolve(
+        over.publishLater === undefined ? (over.publish ?? 'draft') : over.publishLater,
+      ),
     state: {
       login: over.login === undefined ? OWNER : over.login,
       teamIds: over.teamIds === undefined ? [TEAM_CORE] : over.teamIds,
@@ -338,7 +372,7 @@ describe('the panel verdict', () => {
     assert.equal(created.length, 1, 'a STOP with findings is still a private draft')
     const body = created[0]?.body ?? ''
     assert.ok(body.includes('Lenses that ran: `correctness`, `intent`.'), body)
-    assert.ok(body.includes('Files not opened: `src/b.ts`.'), body)
+    assert.ok(body.includes('Reviewed from the diff only: `src/b.ts`.'), body)
     assert.equal(step.notification?.kind, 'needs_you')
     assert.equal(step.outcome?.kind, 'needs_you')
   })
@@ -465,7 +499,7 @@ describe('publishing a review: each decision row', () => {
   it('counts every finding in the draft, dropped ones too', async () => {
     const t = build({ outcome: outcomeOf({ kept: [blocker(), nit()], dropped: [major()] }) })
     const step = await t.step()
-    assert.deepEqual(step.notification?.counts, { blocker: 1, nit: 1, major: 1 })
+    assert.deepEqual(step.notification?.counts, { blocker: 1, nit: 1, question: 1 })
   })
 
   it('a change to a workflow file: a private draft and a needs-you notice that points at it', async () => {
@@ -520,7 +554,6 @@ describe('publishing a review: each decision row', () => {
   it('each who-asked reason with no finding, and each reason about the review itself, writes nothing', async () => {
     const cases: [string, Setup, string][] = [
       ['a fork', { pull: { head: HEAD, headRepo: 'fork' } }, 'fork'],
-      ['a team-only request', { via: 'team' }, 'team_request_only'],
       ['teams that cannot be listed', { teamIds: null }, 'teams_not_listable'],
       [
         'a redaction',
@@ -548,7 +581,6 @@ describe('publishing a review: each decision row', () => {
   it('each who-asked reason with a kept blocker leaves one private draft and a needs-you notice with its id', async () => {
     const cases: [string, Setup, string][] = [
       ['a fork', { pull: { head: HEAD, headRepo: 'fork' } }, 'fork'],
-      ['a team-only request', { via: 'team' }, 'team_request_only'],
       ['teams that cannot be listed', { teamIds: null }, 'teams_not_listable'],
     ]
     for (const [name, setup, reason] of cases) {
@@ -1182,8 +1214,9 @@ describe('publishing a review: rate-limit refusals and the other notes', () => {
 })
 
 describe('the writer the publish step is given', () => {
-  it('can only create a pending review: the type has no other call', () => {
-    const only: keyof DraftWriter extends 'createPendingReview' ? true : never = true
+  it('can only create a pending review and submit one as a Comment: the type has no other call', () => {
+    const only: keyof CommentWriter extends 'createPendingReview' | 'submitComment' ? true : never =
+      true
     assert.equal(only, true)
   })
 })
@@ -1259,7 +1292,7 @@ describe('publishing a review: it never submits, dismisses or deletes', () => {
       assert.deepEqual(forbidden, [], `run ${i}`)
       assert.ok(t.w.created().length <= 2, `run ${i}: at most the one retry the publisher makes`)
       assert.ok(
-        t.w.reads.every((r) => r === 'createPendingReview'),
+        t.w.reads.every((r) => r === 'createPendingReview' || r === 'submitComment'),
         `run ${i}: ${t.w.reads.join()}`,
       )
       if (t.input.dry) {

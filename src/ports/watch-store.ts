@@ -255,6 +255,43 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX pass_usage_by_time ON pass_usage (at, id);
   `,
+  // Version 12: the notification kind `posted` (a Comment review submitted for the owner). A CHECK cannot be
+  // widened in place, so the table is rebuilt with the same columns and rows and the one new kind.
+  `
+  CREATE TABLE notifications_next (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER,
+    kind TEXT NOT NULL CHECK (kind IN ('draft_ready', 'needs_you', 'no_findings', 'posted', 'approved', 'failed', 'reminder')),
+    repo TEXT,
+    number INTEGER,
+    head_sha TEXT,
+    title TEXT NOT NULL,
+    summary TEXT,
+    counts TEXT,
+    review_id TEXT,
+    condition TEXT CHECK (condition IN ('breaker', 'usage_limit')),
+    episode TEXT UNIQUE,
+    dry INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    notified_at INTEGER,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    retry_at INTEGER,
+    last_touched_at INTEGER,
+    reminded INTEGER NOT NULL DEFAULT 0,
+    reminder_of INTEGER,
+    touch_retry_at INTEGER
+  );
+  INSERT INTO notifications_next (
+    id, job_id, kind, repo, number, head_sha, title, summary, counts, review_id, condition, episode, dry,
+    created_at, notified_at, attempts, retry_at, last_touched_at, reminded, reminder_of, touch_retry_at
+  ) SELECT
+    id, job_id, kind, repo, number, head_sha, title, summary, counts, review_id, condition, episode, dry,
+    created_at, notified_at, attempts, retry_at, last_touched_at, reminded, reminder_of, touch_retry_at
+  FROM notifications;
+  DROP TABLE notifications;
+  ALTER TABLE notifications_next RENAME TO notifications;
+  CREATE INDEX notifications_unsent ON notifications (notified_at, id);
+  `,
 ]
 
 function nullable(value: unknown): number | null {
@@ -351,6 +388,7 @@ const NOTIFY_KINDS: Record<NotifyKind, true> = {
   draft_ready: true,
   needs_you: true,
   no_findings: true,
+  posted: true,
   approved: true,
   failed: true,
   reminder: true,

@@ -26,7 +26,16 @@ import type { PanelFinding, PanelResult } from './panelResult.js'
 import type { ReviewVerdict } from './publication-types.js'
 
 export type PanelVerdict =
-  { ok: true; verdict: ReviewVerdict; findings: PublishFindings } | { ok: false }
+  | {
+      ok: true
+      verdict: ReviewVerdict
+      findings: PublishFindings
+      /** The parts of `verdict.notOpened`, for the review's footer: required files no Read covered in full, deleted files, and exempt binary files. */
+      notRead: string[]
+      deleted: string[]
+      binary: string[]
+    }
+  | { ok: false }
 
 const FORBIDDEN_TOOL_REASON = 'forbidden_tool_attempt'
 
@@ -68,6 +77,8 @@ function notOpenedOf(panel: PanelResult): string[] {
   return [...new Set(paths)]
 }
 
+const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
+
 export function panelVerdict(panel: PanelResult): PanelVerdict {
   if (inconsistencies(panel).length > 0) return { ok: false }
   const blocking = cleaned(panel.blocking)
@@ -82,6 +93,13 @@ export function panelVerdict(panel: PanelResult): PanelVerdict {
   return {
     ok: true,
     findings: { blocking, dropped, nits },
+    notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
+    deleted: unique(
+      panel.coverage.notOpened.filter((file) => file.reason === 'deleted').map((file) => file.path),
+    ),
+    binary: unique(
+      panel.coverage.notOpened.filter((file) => file.reason === 'binary').map((file) => file.path),
+    ),
     verdict: {
       gate: panel.gate,
       reasons,

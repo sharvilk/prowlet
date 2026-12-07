@@ -236,6 +236,20 @@ const CHECK_LINES: Readonly<Record<Exclude<ChecksState, 'passing' | 'none_requir
 const MERGE_GATE_LINE =
   'Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.'
 
+/**
+ * The lines of `renderPrStateLines` that stop an approval: the same sentences without the two that
+ * only advise (the branch is behind a base that does not require it, the base keeps approvals after a
+ * push). A review that is not an approval gives these as the reason.
+ */
+export function blockingStateLines(state: PrState): string[] {
+  const behindOnlyAdvises = state.behind === true && state.requiresUpToDate === 'no'
+  return renderPrStateLines({
+    ...state,
+    staleApprovalRule: 'on',
+    ...(behindOnlyAdvises ? { behind: false } : {}),
+  })
+}
+
 /** The lines about a pull request's state for a review's summary: fixed sentences, nothing from GitHub. */
 export function renderPrStateLines(state: PrState): string[] {
   const lines: string[] = []

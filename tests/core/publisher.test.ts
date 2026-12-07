@@ -11,8 +11,9 @@ import { markerFor, readMarker } from '../../src/core/marker.js'
 import { SENTENCES, asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type { LivePull, PublishFindings, PublishInput } from '../../src/core/publisher.js'
 import type { Decision } from '../../src/core/publication-types.js'
-import { MAX_COMMENTS } from '../../src/core/review-writer-types.js'
+import { MAX_COMMENTS, commentWriter } from '../../src/core/review-writer-types.js'
 import type {
+  CommentWriter,
   CreatePendingReview,
   ReviewWriter,
   WriteFailure,
@@ -34,7 +35,7 @@ const clean = (f: Finding) => {
 }
 
 type Recording = {
-  writer: ReviewWriter
+  writer: ReviewWriter & CommentWriter
   creates: CreatePendingReview[]
   other: string[]
 }
@@ -49,7 +50,7 @@ function fakeWriter(
     other.push(name)
     return Promise.resolve({ ok: false, kind: 'internal', message: 'unexpected' } as WriteFailure)
   }
-  const writer: ReviewWriter = {
+  const base: ReviewWriter = {
     createPendingReview: (input) => {
       creates.push(input)
       return Promise.resolve(
@@ -62,6 +63,7 @@ function fakeWriter(
     dismissReview: refuse('dismissReview'),
     deletePendingReview: refuse('deletePendingReview'),
   }
+  const writer = { ...base, ...commentWriter(base) }
   return { writer, creates, other }
 }
 
@@ -127,6 +129,7 @@ describe('publish: what each decision does', () => {
           ? rec.writer.createPendingReview
           : () => Promise.reject(new Error('a second read'))
       },
+      submitComment: rec.writer.submitComment,
       submitReview: rec.writer.submitReview,
       dismissReview: rec.writer.dismissReview,
       deletePendingReview: rec.writer.deletePendingReview,
@@ -165,8 +168,8 @@ describe('publish: what each decision does', () => {
       body.includes(`Drafted with PRowlet, checked and sent by @${OWNER} · reviewed at ${HEAD}`),
     )
     assert.ok(body.includes('Lenses that ran: `correctness`, `security`.'))
-    assert.ok(body.includes('Files not opened: `logo.png`, `pnpm-lock.yaml`.'))
-    assert.ok(body.includes('An approval given earlier stands until the next poll.'))
+    assert.ok(body.includes('Reviewed from the diff only: `logo.png`, `pnpm-lock.yaml`.'))
+    assert.ok(!body.includes('An approval given earlier'))
     assert.equal(lastNonBlank(body), markerFor(HEAD))
     assert.equal(body.split('<!--').length - 1, 1)
     assert.equal(readMarker(body, OWNER, OWNER), HEAD)
@@ -177,7 +180,7 @@ describe('publish: what each decision does', () => {
     await publish(input)
     const body = (rec.creates[0] as CreatePendingReview).body
     assert.ok(body.includes('Lenses that ran: none.'))
-    assert.ok(body.includes('Files not opened: none.'))
+    assert.ok(body.includes('Reviewed from the diff only: none.'))
   })
 
   it('drafts a needs-you review only when the draft is allowed', async () => {
@@ -1118,7 +1121,8 @@ describe('publish: over the real writer with GitHub-shaped replies', () => {
       calls.push({ url, method: String(init.method), body: String(init.body ?? '') })
       return Promise.resolve(replies[Math.min(calls.length - 1, replies.length - 1)] as Response)
     }
-    return { writer: githubWriter({ tokens, fetchImpl }), calls }
+    const full = githubWriter({ tokens, fetchImpl })
+    return { writer: { ...full, ...commentWriter(full) }, calls }
   }
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
 
