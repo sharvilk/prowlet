@@ -37,7 +37,7 @@ Layers (derived from the code)
  │               (see core/README.md, "The scheduler")                    │
  │  pretrust.ts: the pre-trust scan for steering text and hidden          │
  │               characters (see core/README.md, "The pre-trust scan")    │
- │  localApi.ts: the read-only local API's guards and endpoints (core/README.md)  │
+ │  localApi.ts: the local API's guards and endpoints (core/README.md)            │
  │  command-*.ts, toml.ts, config.ts, history.ts, lockfile.ts,            │
  │  reviewRecord.ts: the stateful commands and what they read             │
  │               (see core/README.md, "The configuration file ...")       │

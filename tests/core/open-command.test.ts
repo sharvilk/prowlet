@@ -26,7 +26,7 @@ import { nodeFiles } from '../../src/ports/files.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { WINDOW_TOKEN_NAME, hmacHex, nodeWindow } from '../../src/ports/window.js'
 import { nodeWindowClient } from '../../src/ports/windowClient.js'
-import { fakeBrowser, fakePorts, fakeSetup, fixedClock, memoryFiles } from '../fakes.js'
+import { NO_ACTIONS, fakeBrowser, fakePorts, fakeSetup, fixedClock, memoryFiles } from '../fakes.js'
 import type { FakeWindow } from '../fakes.js'
 
 const PINNED: ConfigFile = { kind: 'text', text: '[github]\naccount = "octo-owner"\n' }
@@ -650,6 +650,7 @@ describe('prowlet open against the real server and client', () => {
         acquire: () => Promise.reject(new Error('no')),
       },
       clock: { now: () => Date.now() },
+      actions: NO_ACTIONS,
       refused: () => undefined,
       // what the service does (core/command-window.ts): the spent code's launcher file goes
       codeSpent: (spent) => {

@@ -57,6 +57,19 @@ type Render = {
   ): { state: State; say: string[] }
   newRequestCounter(): { next(): number; isCurrent(id: number): boolean }
   unkeyedFocusables(nodes: Node[]): Node[]
+  ACTION_KINDS: string[]
+  ACTION_PENDING: string
+  NOTICE_FADE_MS: number
+  noticeLifetime(outcome: { ok?: boolean; pending?: boolean }): number | null
+  parseAction(data: unknown): { kind: string; repo?: string; number?: number } | null
+  confirmView(action: unknown): { text: string; confirm: string }
+  actionRequest(action: unknown): { path: string; body: string }
+  actionOutcome(
+    status: number,
+    body: unknown,
+    kind?: string,
+  ): { signedOut: boolean; ok?: boolean; pending?: boolean; say?: string }
+  newActionGate(): { busy(): boolean; start(): boolean; release(): void }
 }
 type State = { failedSince: number | null; needs: number | null; service: string | null }
 
@@ -1120,7 +1133,7 @@ describe('the waiting time and where it sits', () => {
     assert.ok(fresh.texts.includes('less than a minute'))
   })
 
-  it('puts the waiting time and "Open on GitHub" in one footer of every card, after the text', () => {
+  it('puts the waiting time, "Open on GitHub" and the two action buttons in one footer of every card, after the text', () => {
     const view = render.homeView(
       inbox({
         needsYou: [
@@ -1139,8 +1152,362 @@ describe('the waiting time and where it sits', () => {
       const foot = card.kids[1] as Fake
       assert.deepEqual(
         foot.kids.map((k) => (k as Fake).attrs['class']),
-        ['wait', 'btn small'],
+        ['wait', 'btn small', 'btn small', 'btn small'],
       )
     }
+  })
+})
+
+describe('the action buttons', () => {
+  const buttonsOf = (nodes: Node[]): Node[] => {
+    const found: Node[] = []
+    const visit = (node: Node | string): void => {
+      if (typeof node === 'string') return
+      if (node.tag === 'button') found.push(node)
+      node.children.forEach(visit)
+    }
+    nodes.forEach(visit)
+    return found
+  }
+  const textOf = (node: Node | string): string =>
+    typeof node === 'string' ? node : node.children.map(textOf).join('')
+  const pullDoc = (waiting: boolean) => ({
+    repo: 'acme/api',
+    number: 412,
+    url: null,
+    title: 'T',
+    jobs: [],
+    outcomes: [],
+    notifications: [{ ...item(), waiting }],
+    activity: [],
+    truncated: false,
+  })
+
+  it('puts Pause on a running strip and Resume on a paused one, each with a stable key', () => {
+    const running = buttonsOf(render.homeView(inbox({ needsYou: [] }), NOW))
+    assert.deepEqual(
+      running.map((b) => [b.attrs['data-action'], b.attrs['data-key'], textOf(b)]),
+      [['pause', 'action-pause', 'Pause']],
+    )
+    const paused = buttonsOf(
+      render.homeView(
+        inbox({ needsYou: [], health: { ...health, paused: { by: 'you', since: ago(1) } } }),
+        NOW,
+      ),
+    )
+    assert.deepEqual(
+      paused.map((b) => [b.attrs['data-action'], b.attrs['data-key'], textOf(b)]),
+      [['resume', 'action-resume', 'Resume']],
+    )
+  })
+
+  it('puts a fresh review and Dismiss on each Home card, naming the pull request, and none on a notice about PRowlet', () => {
+    const cards = buttonsOf(
+      render.homeView(
+        inbox({ needsYou: [item({ id: 1 }), item({ id: 2, repo: null, number: null })] }),
+        NOW,
+      ),
+    ).filter((b) => b.attrs['data-action'] !== 'pause')
+    assert.deepEqual(
+      cards.map((b) => [
+        b.attrs['data-action'],
+        b.attrs['data-key'],
+        b.attrs['data-repo'],
+        b.attrs['data-number'],
+      ]),
+      [
+        ['review-again', 'review-1', 'acme/api', '412'],
+        ['dismiss', 'dismiss-1', 'acme/api', '412'],
+      ],
+    )
+    assert.match(textOf(cards[0] as Node), /^Ask for a fresh review \(acme\/api number 412\)$/)
+    assert.match(textOf(cards[1] as Node), /^Dismiss \(acme\/api number 412\)$/)
+  })
+
+  it('puts them on the pull request screen, and Dismiss only while something waits on you', () => {
+    const waiting = buttonsOf(render.pullView(pullDoc(true), NOW))
+    assert.deepEqual(
+      waiting.map((b) => b.attrs['data-key']),
+      ['review-pull', 'dismiss-pull'],
+    )
+    const idle = buttonsOf(render.pullView(pullDoc(false), NOW))
+    assert.deepEqual(
+      idle.map((b) => b.attrs['data-key']),
+      ['review-pull'],
+    )
+  })
+
+  it('gives no button on a pull request screen that says PRowlet has no record of it', () => {
+    const empty = { ...pullDoc(false), notifications: [] }
+    assert.deepEqual(buttonsOf(render.pullView(empty, NOW)), [])
+  })
+
+  it('says what an error status means when its body has no sentence', () => {
+    assert.equal(
+      render.actionOutcome(404, { error: 'not found' }, 'review-again').say,
+      'PRowlet has no record of this pull request.',
+    )
+    assert.equal(
+      render.actionOutcome(400, null, 'dismiss').say,
+      'PRowlet could not do that: it did not understand the request.',
+    )
+    assert.equal(
+      render.actionOutcome(413, null, 'dismiss').say,
+      'PRowlet could not do that: the request was too large.',
+    )
+    assert.equal(
+      render.actionOutcome(500, {}, 'pause').say,
+      'PRowlet could not do that: it hit an error.',
+    )
+    assert.equal(
+      render.actionOutcome(422, 'x', 'pause').say,
+      'PRowlet could not do that: its answer could not be read.',
+    )
+  })
+
+  it('gives no button to a pull request whose name cannot be a link', () => {
+    const bad = buttonsOf(
+      render.homeView(inbox({ needsYou: [item({ repo: '../x/y', number: 3 })] }), NOW),
+    ).filter((b) => b.attrs['data-action'] !== 'pause')
+    assert.deepEqual(bad, [])
+  })
+
+  it('keeps every button keyed, so focus survives a redraw', () => {
+    const nodes = render.homeView(
+      inbox({ needsYou: [item({ id: 1 }), item({ id: 2, number: 9 })] }),
+      NOW,
+    )
+    assert.deepEqual(render.unkeyedFocusables(nodes), [])
+    assert.deepEqual(render.unkeyedFocusables(render.pullView(pullDoc(true), NOW)), [])
+  })
+
+  it('builds a button element only with type button and a known action', () => {
+    const node = render.h(
+      'button',
+      { type: 'submit', 'data-action': 'format-disk', class: 'btn' },
+      'x',
+    )
+    const built = render.toDom(doc, node) as Fake
+    assert.equal(built.attrs['type'], undefined)
+    assert.equal(built.attrs['data-action'], undefined)
+    const good = render.toDom(
+      doc,
+      render.h('button', { type: 'button', 'data-action': 'dismiss' }, 'x'),
+    ) as Fake
+    assert.equal(good.attrs['type'], 'button')
+    assert.equal(good.attrs['data-action'], 'dismiss')
+  })
+})
+
+describe('what an action asks and says', () => {
+  it('reads an action only from a well-formed button', () => {
+    assert.deepEqual(render.parseAction({ action: 'pause' }), { kind: 'pause' })
+    assert.deepEqual(render.parseAction({ action: 'resume', repo: 'x/y', number: '1' }), {
+      kind: 'resume',
+    })
+    assert.deepEqual(render.parseAction({ action: 'dismiss', repo: 'acme/api', number: '412' }), {
+      kind: 'dismiss',
+      repo: 'acme/api',
+      number: 412,
+    })
+    for (const bad of [
+      null,
+      {},
+      { action: 'format' },
+      { action: 'dismiss' },
+      { action: 'dismiss', repo: 'acme/api' },
+      { action: 'dismiss', repo: 'acme/api', number: '0' },
+      { action: 'dismiss', repo: 'acme/api', number: '4 12' },
+      { action: 'dismiss', repo: 'acme/api', number: '1e3' },
+      { action: 'dismiss', repo: '../api', number: '4' },
+      { action: 'review-again', repo: 'acme/../x', number: '4' },
+      { action: 'review-again', repo: 'acme/api/../x', number: '4' },
+      { action: 'review-again', repo: 'a b/c', number: '4' },
+    ]) {
+      assert.equal(render.parseAction(bad), null, JSON.stringify(bad))
+    }
+  })
+
+  it('names the pull request and what will happen in each confirmation', () => {
+    const pull = { repo: 'acme/api', number: 412 }
+    assert.deepEqual(render.confirmView({ kind: 'dismiss', ...pull }), {
+      text: 'Dismiss acme/api#412 from your inbox on this Mac? Nothing changes on GitHub.',
+      confirm: 'Dismiss',
+    })
+    assert.deepEqual(render.confirmView({ kind: 'review-again', ...pull }), {
+      text: 'Ask for a fresh review of acme/api#412? It costs one review when it runs; PRowlet says if it is already reviewed at its current head.',
+      confirm: 'Ask for a fresh review',
+    })
+    assert.match(
+      render.confirmView({ kind: 'pause' }).text,
+      /^Pause PRowlet\? No review starts until you resume/,
+    )
+    assert.match(
+      render.confirmView({ kind: 'resume' }).text,
+      /^Resume PRowlet\? Reviews start again/,
+    )
+  })
+
+  it('builds the one path from the checked parts, with a fixed empty body', () => {
+    assert.deepEqual(render.actionRequest({ kind: 'pause' }), { path: '/api/pause', body: '{}' })
+    assert.deepEqual(render.actionRequest({ kind: 'resume' }), { path: '/api/resume', body: '{}' })
+    assert.deepEqual(render.actionRequest({ kind: 'dismiss', repo: 'acme/api', number: 412 }), {
+      path: '/api/dismiss/acme/api/412',
+      body: '{}',
+    })
+    assert.deepEqual(
+      render.actionRequest({ kind: 'review-again', repo: 'acme/api', number: 412 }),
+      {
+        path: '/api/review-again/acme/api/412',
+        body: '{}',
+      },
+    )
+  })
+
+  it('shows the command sentence on success and a lead in words on failure; a refused session signs out', () => {
+    assert.deepEqual(
+      render.actionOutcome(200, { ok: true, result: 'done', message: 'not paused' }),
+      {
+        signedOut: false,
+        ok: true,
+        say: 'not paused',
+      },
+    )
+    assert.deepEqual(
+      render.actionOutcome(422, { ok: false, result: 'failed', message: 'no review request seen' }),
+      {
+        signedOut: false,
+        ok: false,
+        say: 'Could not do that: no review request seen',
+      },
+    )
+    assert.deepEqual(render.actionOutcome(403, { error: 'forbidden' }), { signedOut: true })
+  })
+
+  it("says the window's own sentence for the known results of pause and resume, and drops backticks from any other", () => {
+    const say = (kind: string, message: string): string | undefined =>
+      render.actionOutcome(200, { ok: true, result: 'done', message }, kind).say
+    assert.equal(
+      say(
+        'pause',
+        'paused: no review starts until `prowlet resume`; requests are still found and queued',
+      ),
+      'Paused. No review starts until you resume; requests are still found and queued.',
+    )
+    assert.equal(
+      say('pause', 'already paused (since 3m ago); `prowlet resume` starts reviewing again'),
+      'Already paused. Resume when you want reviews to start again.',
+    )
+    assert.equal(
+      say('resume', 'resumed: reviews start again when the schedule allows'),
+      'Resumed. Reviews start again when the schedule allows.',
+    )
+    assert.equal(say('resume', 'not paused'), 'Not paused.')
+    assert.equal(
+      say('dismiss', 'dismissed acme/api#412 from your inbox on this Mac only'),
+      'dismissed acme/api#412 from your inbox on this Mac only',
+    )
+    assert.equal(
+      say('pause', 'something new: run `prowlet x` later'),
+      'something new: run prowlet x later',
+    )
+    assert.equal(
+      say(
+        'review-again',
+        'queued acme/api#412 (head bbbbbbb): it is reviewed when the next review may start',
+      ),
+      'queued acme/api#412 (head bbbbbbb): it is reviewed when the next review may start',
+    )
+    for (const kind of [undefined, 'unknown']) {
+      assert.equal(render.actionOutcome(200, { ok: true, message: 'a `b` c' }, kind).say, 'a b c')
+    }
+    // a failure keeps its lead and loses the backticks too
+    assert.equal(
+      render.actionOutcome(422, { ok: false, message: 'try `prowlet resume`' }, 'resume').say,
+      'Could not do that: try prowlet resume',
+    )
+  })
+
+  it('treats a 503 and a dropped connection as an action that may still be running', () => {
+    for (const status of [503, 0]) {
+      const outcome = render.actionOutcome(status, { error: 'busy' }, 'pause')
+      assert.deepEqual(outcome, {
+        signedOut: false,
+        ok: false,
+        pending: true,
+        say: 'PRowlet may still be doing that; the screen will show it shortly.',
+      })
+    }
+    assert.equal(render.actionOutcome(503, null, 'dismiss').say, render.ACTION_PENDING)
+  })
+
+  it('keeps a failure notice until the next action, and fades a success or a pending one after 15 seconds', () => {
+    assert.equal(render.NOTICE_FADE_MS, 15000)
+    assert.equal(
+      render.noticeLifetime(render.actionOutcome(200, { ok: true, message: 'x' }, 'pause')),
+      15000,
+    )
+    assert.equal(render.noticeLifetime(render.actionOutcome(503, null, 'pause')), 15000)
+    assert.equal(
+      render.noticeLifetime(render.actionOutcome(422, { ok: false, message: 'x' }, 'pause')),
+      null,
+    )
+    assert.equal(render.noticeLifetime(render.actionOutcome(500, null, 'pause')), null)
+  })
+
+  it('wires the notice timer and the pending sentence into the page script', () => {
+    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(script, /showNotice\(outcome\.say, noticeLifetime\(outcome\)\)/)
+    assert.match(script, /setTimeout\(\(\) => showNotice\(null\), lifetimeMs\)/)
+    assert.match(script, /actionOutcome\(0, null, action\.kind\)/)
+  })
+
+  it('says one fixed sentence for an answer it cannot read, and cuts a long sentence', () => {
+    for (const body of [
+      null,
+      {},
+      'x',
+      { ok: true },
+      { ok: 'yes', message: 'x' },
+      { ok: true, message: '' },
+      { ok: true, message: 5 },
+    ]) {
+      assert.equal(
+        render.actionOutcome(200, body).say,
+        'PRowlet could not do that: its answer could not be read.',
+        JSON.stringify(body),
+      )
+    }
+    const long = render.actionOutcome(200, { ok: true, message: 'x'.repeat(900) }).say ?? ''
+    assert.ok(long.length <= 403)
+  })
+
+  it('lets one action run at a time, until it finishes', () => {
+    const gate = render.newActionGate()
+    assert.equal(gate.busy(), false)
+    assert.equal(gate.start(), true)
+    assert.equal(gate.busy(), true)
+    assert.equal(gate.start(), false)
+    gate.release()
+    assert.equal(gate.busy(), false)
+    assert.equal(gate.start(), true)
+  })
+
+  it('has the dialog in the page file, with Cancel focused first and the page script wiring Esc, focus and the in-flight state', () => {
+    const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
+    assert.match(
+      html,
+      /<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">/,
+    )
+    assert.match(html, /id="confirm-no" class="btn" autofocus/)
+    assert.match(html, /<p id="notice" class="notice" hidden><\/p>/)
+    const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(app, /dialog\.showModal\(\)/)
+    assert.match(app, /dialog\.returnValue === 'confirm'/)
+    assert.match(app, /button\.disabled = busy/)
+    assert.match(app, /'Content-Type': 'application\/json'/)
+    // the request is built from the checked action, never from the button's own text
+    assert.match(app, /actionRequest\(action\)/)
+    assert.equal(/innerHTML|eval\(|new Function/.test(app), false)
   })
 })

@@ -525,7 +525,7 @@ A pull request answer with no usable id is still read and queued; it only pins n
 
 ## window.ts: the local API's server
 
-`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the read-only local API (the pure handler,
+`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from four actions (the pure handler,
 its guards and every endpoint are in [../core/README.md](../core/README.md#the-local-api-localapits-command-windowts-portswindowts)). It is the only file that imports a network module, and it only accepts connections: it makes no outgoing request (`tests/lint/github-read-only.test.ts` names it as a holder of
 `network` on purpose).
 
@@ -548,7 +548,7 @@ its guards and every endpoint are in [../core/README.md](../core/README.md#the-l
 - **Limits:** at most 32 connections (an extra one is dropped); every connection is destroyed after 5 s without a byte
   (`socket.setTimeout`), so a socket that sends nothing, or stops in the middle of a header, cannot hold one of the 32 for
   longer; 5 s from a complete request to its answer (`503`, then the socket is destroyed); a POST body read only when the
-  handler asks and at most 1 KiB (`413` and `Connection: close`; a declared `Content-Length` over it is refused without
+  handler asks and at most 1 KiB (the four action paths accept a body of `{}`; `413` and `Connection: close`; a declared `Content-Length` over it is refused without
   reading); header and request timeouts of 5 s, checked once a second (`connectionsCheckingInterval: 1000`; Node's
   default is 30 s), so a header sent a byte at a time, which the idle limit never sees, is closed within about 6 s;
   keep-alive 5 s. `limitMs` replaces the 5 s for the connection, header, request and per-request limits (tests use a

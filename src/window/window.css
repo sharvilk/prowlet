@@ -175,6 +175,9 @@ h2 {
 .btn.small {
   padding: 5px 12px;
 }
+.strip .btn {
+  margin-left: auto;
+}
 .strip {
   display: flex;
   align-items: center;
@@ -387,4 +390,55 @@ tbody th {
     animation: none !important;
     transition: none !important;
   }
+}
+.btn:disabled {
+  cursor: progress;
+  color: var(--mut);
+  border-color: var(--line);
+  background: var(--panel);
+}
+.notice {
+  position: relative;
+  z-index: 1;
+  width: min(932px, calc(100% - 48px));
+  margin: 16px auto 0;
+  padding: 8px 12px;
+  border: 1px solid var(--bline);
+  border-radius: var(--r);
+  color: var(--hd);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.notice[hidden] {
+  display: none;
+}
+dialog {
+  max-width: min(560px, calc(100% - 48px));
+  padding: 18px 22px;
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid var(--bline);
+  border-radius: var(--r);
+  box-shadow:
+    0 0 24px #6dff6d55,
+    inset 0 0 18px #0c3a0c88;
+  font: inherit;
+  text-shadow: inherit;
+}
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.82);
+}
+dialog h2 {
+  margin-top: 0;
+}
+dialog p {
+  margin: 0 0 16px;
+  color: var(--hd);
+  overflow-wrap: anywhere;
+}
+.dialog-buttons {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
 }
