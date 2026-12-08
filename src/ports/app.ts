@@ -22,7 +22,7 @@ import type { FetchLike } from './github-http.js'
 import { fileLock } from './lockfile.js'
 import { nodeProgramFinder } from './program.js'
 import { systemRng } from './random.js'
-import { refuseWritesAfterStop } from '../core/stopGate.js'
+import { gateWriter } from '../core/stopGate.js'
 import { aliasesOf } from '../core/pathAliases.js'
 import { runClearCheck } from '../core/runner.js'
 import { gitReviewRunner } from './reviewRunner.js'
@@ -163,7 +163,7 @@ export function nodeApp(deps: {
       return http
     },
 
-    approvalWriter(stop) {
+    approvalWriter(gate) {
       if (approvalWriter === undefined) {
         const full = builtWriter()
         // The approval path's calls and nothing more: the fixed-event approval and the dismissal of PRowlet's own approval.
@@ -174,7 +174,7 @@ export function nodeApp(deps: {
           dismissReview: (...args) => full.dismissReview(...args),
         }
       }
-      return stop === undefined ? approvalWriter : refuseWritesAfterStop(approvalWriter, stop)
+      return gateWriter(approvalWriter, gate)
     },
 
     sessions: () => psSessionDetector({ processes: deps.processes, selfPid: deps.selfPid }),

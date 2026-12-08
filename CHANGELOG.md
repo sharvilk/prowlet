@@ -79,12 +79,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- Stopping the service no longer cuts a GitHub write short. macOS now waits 60 seconds (`ExitTimeOut`, up from launchd's
-  default 20) between asking PRowlet to stop and ending it, enough for a write that has begun to finish (the token read
-  and the request, 45 seconds at their limits). And once a stop is asked for (logout, a restart, a reload,
-  Ctrl-C), PRowlet starts no new write to GitHub: a review not yet posted goes back in the queue and is posted once after
-  the next start, and an approval or withdrawal not yet sent waits for the next pass. Run `prowlet service install` (or
-  `prowlet init`) once to put the new setting into an installed service.
+- Stopping the service no longer cuts a GitHub write short. macOS now waits 120 seconds (`ExitTimeOut`, up from launchd's
+  default 20) between asking PRowlet to stop and ending it, enough for a publish attempt that has begun (its write, and
+  the retry or draft that follows a failed one) to finish. And once a stop is asked for (logout, a restart, a reload,
+  Ctrl-C), PRowlet starts no new publish attempt: a review not yet sent is reviewed again at the next start and posted
+  once, and an approval or withdrawal not yet sent waits for the next pass. Run `prowlet service install` (or `prowlet
+  init`) once to put the new setting into an installed service; `prowlet doctor` warns while it is missing.
 - On macOS every review was sent to you as "could not cover everything" because PRowlet did not count the files the
   review opened: the temporary folder is reached through a link and the reads were reported by its real path. For the
   same reason, findings the verifier refuted after reading a file by its real path stayed blocking.

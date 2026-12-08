@@ -63,12 +63,15 @@ const LAUNCHCTL = '/bin/launchctl'
 const TOOL_TIMEOUT_MS = 30_000
 const THROTTLE_SECONDS = 30
 /**
- * How long launchd waits after SIGTERM before it sends SIGKILL (its default is 20 s). One GitHub write that has
- * begun must be able to finish: the owner's token read (15 s at its limit) and the request (30 s at its limit)
- * are 45 s, and 15 s more covers ending a review in flight (10 s grace before its `claude` group is killed) and
- * releasing the lock. systemd already waits 90 s, so the unit needs nothing.
+ * How long launchd waits after SIGTERM before it sends SIGKILL (its default is 20 s). A publish attempt that has sent
+ * its first write finishes whatever a stop does. Worst case of that attempt, at the limits: the first write (token
+ * read 15 s + request 30 s = 45 s), then one more write (the retry without inline comments, or the draft that stands in
+ * for a failed approval: another 45 s), then 15 s to end a review in flight (10 s grace for its `claude` group) and
+ * release the lock: 105 s, rounded up to 120. The reads that confirm an ambiguous failure (30 s each, one retry each)
+ * can add more; an attempt killed there is recovered by the next start, which looks at the pull request's reviews before
+ * it writes. systemd already waits 90 s, so the unit needs nothing.
  */
-export const EXIT_TIMEOUT_SECONDS = 60
+export const EXIT_TIMEOUT_SECONDS = 120
 /** A Homebrew node's versioned path; the formula's `opt/<formula>/bin/node` link survives upgrades. */
 const HOMEBREW_NODE = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/
 

@@ -8,6 +8,7 @@
 // Writes are allowed in this file only, and only on the four routes below.
 
 import { repoKey, splitRepoKey } from '../core/github-parse.js'
+import { REFUSED_AFTER_STOP } from '../core/stopGate.js'
 import { MAX_COMMENTS } from '../core/review-writer-types.js'
 import type {
   CreatePendingReview,
@@ -66,7 +67,7 @@ const SENTENCES: Record<WriteFailureKind, string> = {
   server: 'GitHub had a problem; try again later',
   network: 'could not reach GitHub; will try again',
   bad_response: 'GitHub sent a reply that was not what was expected',
-  stopped: 'PRowlet was asked to stop, so nothing was sent to GitHub',
+  refused_after_stop: REFUSED_AFTER_STOP.message,
   internal: 'the review writer hit an unexpected error; check the pull request for a review',
 }
 

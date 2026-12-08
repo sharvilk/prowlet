@@ -27,7 +27,7 @@ import type { PanelReviewResult } from '../../src/core/panel.js'
 import type { ClearCheck } from '../../src/core/runner.js'
 import type { NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
 import type { NewJob, TokenSource, WatchStore } from '../../src/core/watch-ports.js'
-import { refuseWritesAfterStop } from '../../src/core/stopGate.js'
+import { gateWriter } from '../../src/core/stopGate.js'
 import { nodeApp } from '../../src/ports/app.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
@@ -210,11 +210,9 @@ function rig() {
     pinAccount: (login) => void state.pins.push(login),
     forgetToken: () => void state.forgets++,
     github: () => gh,
-    approvalWriter: (stop) => {
+    approvalWriter: (gate) => {
       state.writerBuilt++
-      return stop === undefined
-        ? writerDouble.writer
-        : refuseWritesAfterStop(writerDouble.writer, stop)
+      return gateWriter(writerDouble.writer, gate)
     },
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
@@ -3823,6 +3821,72 @@ describe('approval through the real run loop', () => {
       ['approved'],
     )
     assert.equal(r.reviewed.length, 1, 'the model ran once, for the first review only')
+  })
+
+  it('a stop during the last look before an approval: no record, nothing sent, the job is queued; the next run approves it once', async () => {
+    const { r } = setup()
+    let stopNow = true
+    r.gh.on('/repos/acme/api/rules/branches/main', () => {
+      if (stopNow) r.send('SIGTERM')
+      return json(200, [])
+    })
+    const first = await r.run('run', '--once')
+    assert.equal(first.code, 143)
+    assert.deepEqual(r.writerDouble.calls, [])
+    assert.equal(
+      store.approvalLogged('acme/api', 1, HEAD1),
+      false,
+      'no record for a write that was not sent',
+    )
+    assert.equal(store.listJobs()[0]?.state, 'queued')
+    stopNow = false
+    assert.equal((await r.run('run', '--once')).code, 0)
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.deepEqual(kinds(), ['approved'])
+    assert.equal((await r.run('run', '--once')).code, 0)
+    assert.equal(r.writerDouble.approved().length, 1, 'never approved twice')
+  })
+
+  it('a stop that lands while the approval is being posted, and the post fails: the draft that stands in for it is still written, with no unconfirmed-approval notice', async () => {
+    const { r } = setup()
+    r.writerDouble.approveWith(() => {
+      r.send('SIGTERM')
+      return { ok: false, kind: 'forbidden', message: 'x' }
+    })
+    const first = await r.run('run', '--once')
+    assert.equal(first.code, 0)
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.equal(r.writerDouble.created().length, 1, 'the attempt finished: its draft was written')
+    assert.equal(store.listJobs()[0]?.state, 'done')
+    const said = store
+      .listRecent(10)
+      .map((n) => `${n.kind} ${n.summary}`)
+      .join('\n')
+    assert.ok(!/may have been posted|recorded an approval for this commit/.test(said), said)
+    assert.equal((await r.run('run', '--once')).code, 0)
+    assert.equal(r.writerDouble.approved().length, 1, 'not approved again')
+    assert.equal(r.writerDouble.created().length, 1, 'not posted again')
+  })
+
+  it('a stop that lands while the loop re-decides a held approval: the hold stays, no record is written, and the next start approves it once', async () => {
+    const { r, flags } = setup({ conflict: true })
+    r.writerDouble.commentWith(() => ({ ok: true, reviewId: 4141 }))
+    await r.run('run', '--once')
+    flags.conflict = false
+    r.state.reviewer = () => Promise.reject(new Error('no new review may run'))
+    let stopNow = true
+    r.gh.on('/repos/acme/api/rules/branches/main', () => {
+      if (stopNow) r.send('SIGTERM')
+      return json(200, [])
+    })
+    assert.equal((await r.run('start')).code, 143)
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD1), false)
+    stopNow = false
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.equal(r.writerDouble.approved().length, 1)
   })
 
   it('the loop hands the head-move pass what it needs: a standing approval is taken back when the head moves', async () => {

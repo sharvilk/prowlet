@@ -125,8 +125,6 @@ export type PublishStepInput = {
   approval: ApprovalStepInput
   /** Builds the review writer. Called only when a review is about to be written, never in a dry run. */
   writer: () => ApprovalWriter
-  /** Whether a stop has been asked for; no approval record is written once it is, and the writer refuses the write. */
-  stopped?: () => boolean
   /** Waits before the one retry of a transient read; tests pass one that does not wait. */
   sleep: Sleep
 }
@@ -827,11 +825,7 @@ async function liveEffect(
             decision,
             writer: input.writer(),
             beforeApprove: async (live) => approvalLook(input, await look(live), live),
-            logApproval: async () => {
-              // The record means "an approval was tried": it is not written for one a stop will refuse.
-              if (input.stopped?.() === true) throw new Error('a stop was requested')
-              return input.approval.logApproval()
-            },
+            logApproval: async () => input.approval.logApproval(),
             beforeSubmit: beforeSubmitLook,
             lookUpPosted,
           })
@@ -907,9 +901,9 @@ async function liveEffect(
         )
       )
     case 'write_failed': {
-      if (result.failure === 'stopped') {
+      if (result.failure === 'refused_after_stop') {
         return {
-          note: 'a stop was asked for before the write: nothing was posted',
+          note: 'a stop was asked for before the first write: nothing was posted',
           events: [],
           reviewId: null,
           stopped: true,

@@ -287,6 +287,48 @@ describe('withdrawing an approval', () => {
   })
 })
 
+describe('a stop asked for before the pass writes', () => {
+  /** What `app.approvalWriter` does for the pass once a stop was asked for: it hands out no writer. */
+  const refused = (): never => {
+    throw new Error('a stop was requested')
+  }
+
+  it('a withdrawal waits for the next pass: nothing is sent and nothing is said', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, [approvedReview()])
+    speak(1, 'approved', OLD)
+    const real = r.deps.approval
+    assert.ok(real)
+    r.deps.approval = { ...real, writer: refused }
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.withdrawn, r.w.calls.length, notices().length], [0, 0, 0])
+    assert.equal(report.unread, 0, 'a stop is not an unreadable pull request')
+    r.deps.approval = real
+    r.gh.clear()
+    const next = await headMovePass(r.deps)
+    assert.equal(next.withdrawn, 1)
+    assert.equal(r.w.dismissed().length, 1)
+  })
+
+  it('a held approval keeps its hold and gets no record, then is approved once at the next pass', async () => {
+    const r = rig()
+    speak(2, 'posted', OLD, { hold: true })
+    r.mutable.state = clearState(OLD)
+    const real = r.deps.approval
+    assert.ok(real)
+    r.deps.approval = { ...real, writer: refused }
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.approved, r.w.calls.length, notices().length], [0, 0, 0])
+    assert.equal(report.unread, 0, 'a stop is not an unreadable pull request')
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+    r.deps.approval = real
+    r.gh.clear()
+    assert.equal((await headMovePass(r.deps)).approved, 1)
+    assert.equal(r.w.approved().length, 1)
+  })
+})
+
 describe('told to stop', () => {
   const stops: [string, { pull?: Pull; settings?: PostSettings | null }][] = [
     ['the no-ai-approve label', { pull: { head: OLD, labels: ['No-AI-Approve'] } }],

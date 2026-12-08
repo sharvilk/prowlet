@@ -18,8 +18,8 @@ export type WriteFailureKind =
   | 'network'
   | 'bad_response'
   | 'internal'
-  /** A stop was requested before the request was sent: nothing reached GitHub. */
-  | 'stopped'
+  /** A stop was requested before the attempt's first write was sent: nothing reached GitHub. */
+  | 'refused_after_stop'
 
 /** Write failures after which GitHub may still have made the review, so the caller looks before it says it was not written. */
 export const AMBIGUOUS: ReadonlySet<WriteFailureKind> = new Set<WriteFailureKind>([

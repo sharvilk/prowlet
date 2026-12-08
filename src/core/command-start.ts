@@ -48,6 +48,7 @@ import { watchOnce } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
 import { usage } from './command-common.js'
 import type { State } from './command-common.js'
+import { attemptGate } from './stopGate.js'
 import {
   DRY_NOTE,
   EXIT_BUSY,
@@ -272,9 +273,10 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           memory: headMoveMemory,
           approval: {
             writer: () => {
-              // A pass that finds the stop already asked starts no write: the hold is left for the next start.
-              if (stop.aborted) throw new Error('a stop was requested')
-              return app.approvalWriter(stop)
+              // A pass writes as soon as it has the writer, so a stop already asked for is its whole check.
+              const gate = attemptGate(stop)
+              if (!gate.admit()) throw new Error('a stop was requested')
+              return app.approvalWriter(gate)
             },
             readState: (repo, number) => readPrState(deps.http, repo, number),
             readSettings: (repo) => postSettingsNow(state, repo),

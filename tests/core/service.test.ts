@@ -66,7 +66,7 @@ const GOLDEN_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
   <key>ThrottleInterval</key>
   <integer>30</integer>
   <key>ExitTimeOut</key>
-  <integer>60</integer>
+  <integer>120</integer>
   <key>StandardOutPath</key>
   <string>/home/test/.prowlet/prowlet.log</string>
   <key>StandardErrorPath</key>
@@ -106,9 +106,9 @@ describe('the startup files', () => {
     assert.equal(launchdPlist(INPUT), GOLDEN_PLIST)
   })
 
-  it('the LaunchAgent gives launchd 60 seconds between SIGTERM and SIGKILL', () => {
-    assert.match(launchdPlist(INPUT), /<key>ExitTimeOut<\/key>\s*<integer>60<\/integer>/)
-    assert.equal(EXIT_TIMEOUT_SECONDS, 60)
+  it('the LaunchAgent gives launchd 120 seconds between SIGTERM and SIGKILL', () => {
+    assert.match(launchdPlist(INPUT), /<key>ExitTimeOut<\/key>\s*<integer>120<\/integer>/)
+    assert.equal(EXIT_TIMEOUT_SECONDS, 120)
   })
 
   it('the systemd unit is exactly this text', () => {
@@ -165,7 +165,7 @@ describe('service install', () => {
 
   it('an installed file from before ExitTimeOut counts as changed: it is rewritten and the service reloaded', async () => {
     const withoutIt = GOLDEN_PLIST.replace(
-      '  <key>ExitTimeOut</key>\n  <integer>60</integer>\n',
+      '  <key>ExitTimeOut</key>\n  <integer>120</integer>\n',
       '',
     )
     assert.notEqual(withoutIt, GOLDEN_PLIST)
