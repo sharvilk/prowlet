@@ -2524,6 +2524,55 @@ on new commits could not be read.`
 
 The `prowlet doctor` check built on this reader is described in [../README.md](../README.md#doctor---json).
 
+## Crash and sleep
+
+`tests/core/crash-recovery.test.ts` and `tests/core/sleep-wake.test.ts` (rig: `tests/crashRig.ts`) run `prowlet start` over
+a real SQLite file in a scratch folder and a GitHub fake that remembers every review written. A power loss is a promise
+that never settles: the first process is abandoned at the kill point with no cleanup, and a second one opens the same file.
+The clock tests move the fake clock by hours while the loop sleeps or a review is in flight.
+
+```text
+ power loss at ...                                      what the second process does                         proven
+ after the claim, before the review starts             job back to queued, reviewed once, one draft           yes
+ during the review                                     same; the day's count is given back, then counted once yes
+ after the review, before the publish step             nothing was written; the review is paid again          yes
+ after a draft was written, before it was recorded     draft found by its marker, recorded, one on GitHub     yes
+ after a Comment was posted, before it was recorded    never posted twice; NOT recorded (gap 1)               partly
+ after an approval was written, before it was recorded never approved twice; NOT recorded (gap 1)            partly
+ during the head-move pass, after a dismissal          dismissed once, one re-review at most                  yes
+ during a notification send, after the send            sent again after the restart, never a third time (gap 2) yes
+ half a transaction (process killed with SIGKILL)      rolled back on reopen; earlier commits kept            yes
+ a lock left by a killed process                       taken over, not refused                                yes
+
+ clock jumps ...                                       result                                                 proven
+ forward, review in flight (across midnight)           finishes once; counted on the day it began             yes
+ forward, review rate limited across midnight          count taken back from the day it began                 yes
+ back a day, review in flight                          finishes once                                          yes
+ forward past a usage-limit wait                       one small check, then one review                       yes
+ forward past a rate-limit hold                        one review, not one per missed minute                  yes
+ forward past a held approval's check                  approved once, not again                               yes
+ forward past a reminder's four hours                  one reminder, one read of the pull request             yes
+ back a day with a reminder pending                    nothing fires early; one reminder once the time is back yes
+ loop: forward 8 hours, rate-limited pass, back a day  one watch pass per turn, no sleep under 1 s or over   yes
+                                                       an hour (plus jitter), no two passes without a sleep
+```
+
+There are no leases with an expiry: a claimed job is `reviewing` until its own process ends it, and only a restart
+(`releaseInterrupted`) puts a job found `reviewing` back, so a clock jump cannot expire a claim and a sleeping Mac
+keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
+
+Known gaps:
+
+1. After a crash that follows a Comment or an approval being written, the recovered job is dropped at the claim as
+   `not_requested`: GitHub takes the owner off the requested reviewers when his review is submitted, so the claim-time
+   read refuses the job before the publish step can find the review by its marker. Nothing is posted twice, but the
+   Comment gets no `posted` outcome or notice, and an approval gets no `approved` outcome, no hold and no notice, so a
+   later push does not withdraw it. The draft case is not affected (a pending review does not clear the request). The
+   two tests that pin the intended behaviour are marked `todo` in `crash-recovery.test.ts`.
+2. A power loss between a notification going out and its row being marked sent makes the owner hear it a second time
+   after the restart. This is the documented at-least-once rule of the sender (see the top of `notifySender.ts`); the
+   test pins that it is twice at most and never none.
+
 ## Fixtures and tests
 
 `tests/` mirrors this folder; fixtures are synthetic (see [../../tests/fixtures/README.md](../../tests/fixtures/README.md)).
