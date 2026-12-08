@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.7] - 2026-12-08
+
 ### Added
 
 - A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
