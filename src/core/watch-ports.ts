@@ -242,6 +242,11 @@ export type WatchStore = NotificationStore & {
   approvalLogged(repo: string, number: number, headSha: string): boolean
   /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
   listApprovalHolds(limit: number | null, now: number): StoredApprovalHold[]
+  /**
+   * Whether the pull request has an open hold whose approval may be live, due or not: an `unconfirmed` one, or a `held`
+   * one whose head already has its approval record (an earlier attempt that may have landed).
+   */
+  hasLiveApprovalHold(repo: string, number: number): boolean
   /** Postpones a hold's next check; it stays open. */
   deferApprovalHold(jobId: number, nextCheckAt: number): void
   /** An approval was posted and not confirmed: the hold becomes `unconfirmed` and is reconciled by later passes. */
