@@ -55,6 +55,15 @@ export const HOLDERS: Record<string, string[]> = {
   [join('ports', 'githubWriter.ts')]: ['fetch'],
   [join('ports', 'notifyWebhook.ts')]: ['fetch'],
   [join('ports', 'process.ts')]: ['child_process'],
+  // The local API's server: it accepts connections on 127.0.0.1 and makes no outgoing request. Known limit: this gate
+  // works per file and module name, so it proves only that no other file imports a network module; it cannot show
+  // that this file never calls `request` or `get` on the one it holds. Review changes to this file with that in mind.
+  [join('ports', 'window.ts')]: ['network'],
+  // The client of `prowlet open`: one POST to 127.0.0.1 and nothing else. It is built on `node:http` because `fetch`
+  // adds Sec-Fetch-* headers, which the service refuses on its command-line paths. Same known limit as above.
+  [join('ports', 'windowClient.ts')]: ['network'],
+  // The window's page runs in a browser and reads only this service's own origin; it is no request PRowlet makes.
+  [join('window', 'app.js')]: ['fetch'],
 }
 
 // The program `gh` (a quoted name, a quoted path ending in /gh, or a shell string starting with it)

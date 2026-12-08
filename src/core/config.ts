@@ -12,6 +12,7 @@
 //                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)
 //   [notify]     macos (true or false), webhook ("" or an address)
 //   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; required)
+//   [window]     port (the local API the window and the menu bar read; 127.0.0.1 only)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
 //   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
@@ -56,6 +57,7 @@ export type ProwletConfig = {
   notify: NotifySettings
   github: GithubSettings
   clones: CloneSettings
+  window: WindowSettings
   limits: Limits
   timeouts: Timeouts
   retries: Retries
@@ -66,6 +68,14 @@ export type GithubSettings = { account: string }
 
 /** PRowlet's own clone store: a new clone is refused once the store is this large; null for no limit. */
 export type CloneSettings = { maxGib: number | null }
+
+/** The local API's port on 127.0.0.1. */
+export type WindowSettings = { port: number }
+
+/** The port when `[window] port` is not set: above the well-known ports, below macOS's dynamic range (49152 and up), and not a usual development-server port. */
+export const DEFAULT_WINDOW_PORT = 47615
+const MIN_WINDOW_PORT = 1024
+const MAX_WINDOW_PORT = 65535
 
 export type ConfigIssue = {
   /** The dotted key; null for a problem with the file as a whole. */
@@ -91,6 +101,7 @@ const TOP_LEVEL = [
   'notify',
   'github',
   'clones',
+  'window',
   'limits',
   'timeouts',
   'retries',
@@ -111,6 +122,7 @@ const KNOWN_KEYS = new Set([
   'notify.webhook',
   'github.account',
   'clones.max_gib',
+  'window.port',
   ...Object.values(LIMIT_KEYS).map((key) => `limits.${key}`),
   ...Object.values(TIMEOUT_KEYS).map((key) => `timeouts.${key}`),
   ...Object.values(RETRY_KEYS).map((key) => `retries.${key}`),
@@ -261,6 +273,25 @@ export function resolveUnpinnedConfig(text: string, systemTimeZone: string): Unp
     if (maxGib !== undefined) clones = { maxGib }
   }
 
+  let windowSettings: WindowSettings = { port: DEFAULT_WINDOW_PORT }
+  const windowTable = root['window']
+  if (windowTable !== undefined && !isTable(windowTable)) add('window', "'window' must be a table")
+  else if (windowTable !== undefined) {
+    rejectUnknownKeys(windowTable, ['port'], 'window', add)
+    const port = windowTable['port']
+    if (port !== undefined) {
+      if (
+        typeof port === 'number' &&
+        Number.isSafeInteger(port) &&
+        port >= MIN_WINDOW_PORT &&
+        port <= MAX_WINDOW_PORT
+      )
+        windowSettings = { port }
+      else
+        add('window.port', `must be a whole number from ${MIN_WINDOW_PORT} to ${MAX_WINDOW_PORT}`)
+    }
+  }
+
   const limits = resolveTable(root, 'limits', resolveLimits, add)
   const timeouts = resolveTable(root, 'timeouts', resolveTimeouts, add)
   const retries = resolveTable(root, 'retries', resolveRetries, add)
@@ -271,7 +302,17 @@ export function resolveUnpinnedConfig(text: string, systemTimeZone: string): Unp
   }
   return {
     ok: true,
-    config: { watch, schedule, notify, github, clones, limits, timeouts, retries },
+    config: {
+      watch,
+      schedule,
+      notify,
+      github,
+      clones,
+      window: windowSettings,
+      limits,
+      timeouts,
+      retries,
+    },
   }
 }
 

@@ -2177,6 +2177,9 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
+ command-ui.ts       `prowlet ui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
+ localApi.ts         the read-only local API and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
+ command-open.ts     `prowlet open [--print]`: the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
@@ -2237,6 +2240,9 @@ account = "octo-owner"         # the login PRowlet acts as (`gh auth token --use
 [clones]                       # PRowlet's own clone store under the state folder
 max_gib = 20                   # a new clone is refused once the store is this big; no limit unless set, 0 is none
 
+[window]                       # the local API of `prowlet start` (localApi.ts), 127.0.0.1 only
+# port = 47615                 # 1024 to 65535; takes effect at the next start
+
 [limits]                       # limits.ts: every key off until set, 0 is none (a whole number)
 # max_diff_chars = 500000      # a longer diff ends as too big
 # max_verified_findings = 20   # more findings skip the verifier
@@ -2274,7 +2280,7 @@ nothing is never silently accepted.
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
 setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
-a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
+a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `port`, or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file, an empty one, or one with no `[github] account` is refused with `prowlet: <path>: config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as` (exit 1, nothing opened). A running `start` that finds the file missing, unreadable or without the account keeps the settings it read last and adds one `config_unreadable` history row, like any file that stops reading.
 
@@ -2381,6 +2387,473 @@ extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#
 configuration or an unopenable database prints the same lines as every stateful command. The history line is the event
 kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
 kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
+
+## `prowlet ui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
+
+The terminal UI shows what `prowlet inbox`, `status` and `log` show, from the same views, and lets a few keys act. It
+reads PRowlet's records and writes nothing except through the actions: each refresh opens the store the way `prowlet
+inbox` does (it is not a read-only open), and the actions are the commands `dismiss`, `pause`, `resume` and `review`. The
+screen is three pure pieces and a thin runner:
+
+```text
+  terminal ──bytes──► parseKeys ──keys──► reduce(state, key) ──► { state, action? }
+  (ports.screen)      tui-keys.ts         tui-state.ts              │          │
+       ▲                                                            │          └─► the runner carries out the action
+       │ one write per change                                       ▼
+       └──────────── render(state, { columns, rows, color }) ◄── state          quit · refresh · dismiss · review
+                     tui-render.ts: `rows` strings, each ≤ `columns` cells       pause · resume · copy
+  timer (ports.sleeper, every 7 s) ─► refresh ─► loadSnapshot(store) ─► withData(state, snapshot)
+```
+
+| File | What it is |
+| --- | --- |
+| `tui-keys.ts` | `parseKeys(chunk)`: arrows (both encodings), page, home, end, Enter, Esc, Backspace, Ctrl-C and printable characters become key names (`up`, `enter`, `escape`, `backspace`, `ctrl-c`, `j`, `R`, ...); other sequences give no key. |
+| `tui-state.ts` | `UiState`, `reduce(state, key)` (the whole key table), `withData` (fresh data; the selection follows the item's id, a detail whose item is gone closes), `initialState`. No clock, no I/O. |
+| `tui-render.ts` | `render(state, view)`: the inbox, the pull request detail, the activity and the help as exactly `rows` strings, wrapped or cut to `columns` cells (wide characters count two). `view.color` is `none`, `256` or `truecolor`; the words are identical in all three, colour only styles them. |
+| `tui-sequences.ts` | The fixed escape sequences: enter the alternate screen and hide the cursor, leave it and show the cursor, home, erase to the end of the line. |
+| `command-ui.ts` | `uiCommand`: the no-terminal check, the first read, the session (draw, keys, timer, signals, restore) and the actions. |
+| `ports/screen.ts` | the real terminal: raw mode on a TTY, key bytes in, text out, resize, and an exit handler that restores the terminal. |
+
+### The screens
+
+```text
+ inbox        needs you (selected row shows why under it) · recent (last 24 h) · the health line (healthLine, shared with `prowlet inbox`)
+ detail       Enter on a row: repo#N, kind and age, the cleaned title, the link, why, finding counts, whether it waits on you,
+              what PRowlet read (each job's head and state, each outcome's head and what it did), the pull request's history
+ activity     `a`: the newest 200 history rows, newest first (the same rows `prowlet log` reads)
+ help         `?`: every key
+```
+
+The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too), `pullView` for each
+pull request on the inbox, and `activityView`. Nothing else is read: the store only, never GitHub and never the token (a
+test counts the token reads over a whole session, actions included). The history of one pull request is drawn from the
+newest 200 history rows, so an older row is not shown there. The top line says how many need you; the bottom has the
+health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
+question while one is open. The key line always ends with its tail: `? help  q quit` on the inbox, detail and activity screens, `esc back  q quit` on
+the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
+`o link`, `c copy link`, `a activity`, `p pause`, and so on); the tail itself always fits, because the window is never
+narrower than 20 columns. The question for `d` and `R` always ends with `(y/n)`: when space is short it drops its
+explanation first (`It says if already reviewed.`, or `from your inbox on this Mac only`), then cuts the pull request name
+from its start, so the number stays (`…dunham-insights#1234`). Both lines stay one cell short of the window's width, so a
+terminal that blanks the last column after an erase-to-end-of-line never eats the end of them. `?` still lists every key.
+
+### The keys
+
+| Key | Where | Does |
+| --- | --- | --- |
+| up, down, `j`, `k` | inbox | move the selection (it stays on the same item across refreshes, by the item's id) |
+| up, down, `j`, `k` | detail, activity, help | scroll |
+| page up, page down | every screen | move the selection (inbox) or scroll (detail, activity, help) ten |
+| Enter | inbox | open the detail of the selected row |
+| Esc, Backspace | detail, activity | back to the inbox; from help back to where it came from |
+| `a` | inbox, detail, activity | the activity screen |
+| `?` | everywhere | help; `?` or Esc leaves it |
+| `r` | not on help | refresh now |
+| `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
+| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("ask for a fresh review of ...? It says if already reviewed."), then `review`, which queues the job, or answers "already reviewed at its current head" when there is nothing new |
+| `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
+| `c` | inbox, detail | `copy` the link |
+| `o` | inbox, detail | shows the link and says opening a browser comes in a later change |
+| `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only when their input arrived after the question was drawn (input chunks are numbered as they arrive, and the number is noted when the question is drawn): a paste such as `dy`, or a `y` typed while a copy or a refresh was still running, is ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
+| `q` | everywhere but a question | quit, exit 0 |
+| Ctrl-C | everywhere, even a question | quit, exit 130 |
+
+Any other key does nothing and clears the notice. A refresh that drops the selected item closes its question and a
+detail of it, with the notice "that item is no longer on the list"; the same when help was opened over that detail, where Esc then goes to the inbox instead of another pull request's detail.
+
+### The actions call the same core as the commands
+
+The runner does not copy the commands' logic. `dismiss` runs `dismissCommand` with the argument `owner/repo#N` (or the row
+id for an item with no pull request), `pause` and `resume` run `pauseCommand` and `resumeCommand`, and `review` runs
+`reviewCommand` with `owner/repo#N`, each with the same ports and an `Io` that collects what the command printed instead
+of writing it. The last line it printed, without its `prowlet: ` lead and cleaned, becomes the notice (so the screen says
+exactly what the command line says: `dismissed acme/api#412 from your inbox on this Mac only (2 waiting items, older ones included); ...`, `queued ...`, `... is not on the
+allow-list ...`). Then the store is read again. `review` is a re-ask: it queues the job (see `prowlet review`) and never
+starts a review itself. `copy` runs `/usr/bin/pbcopy` through `ports.processes` with the link on standard input, on
+macOS only; if it fails, throws or the platform is not macOS the notice shows the link instead.
+
+Actions, refreshes and keys run one at a time, in the order they came, so a refresh never overlaps a command. When the
+refresh after an action fails, the notice keeps the action's own answer and adds the failure after it. Once the screen
+has been given back (any way out), nothing is drawn and no queued job starts; a job already running finishes without
+drawing.
+
+### The terminal
+
+```text
+ prowlet ui ─ no TTY on input and output? ─► stderr: "prowlet: the terminal UI needs a terminal ..."   exit 2
+            ─ unreadable configuration / unopenable store? ─► the usual stderr line, exit 1 (before the screen is taken)
+            ─ else: ENTER_SCREEN (alternate screen, cursor hidden) ─► screen.open (raw mode) ─► draw ─► keys, timer, resize
+                    ─ q                ─► exit 0
+                    ─ Ctrl-C (a key)   ─► exit 130          ─ SIGINT 130 · SIGTERM 143 · SIGHUP 129 (ports.signals)
+                    ─ an exception     ─► exit 1, stderr "prowlet: the terminal UI stopped unexpectedly (<code>)"
+                    every exit: unsubscribe signals · close raw mode · LEAVE_SCREEN (colours reset, cursor shown, normal screen)
+```
+
+A frame is `HOME`, then every line followed by an erase-to-end-of-line, joined by CR LF, in one `write`: no clear, so no
+flicker. Colour mode pads each line to the full width so the background has no gaps; plain mode does not. A resize event
+draws again at the new size; a window under 20 columns or 6 rows shows "the window is too small for PRowlet". In a window too short for the header and footer, the notice lines and then the health lines are dropped; the last footer line (the question or the keys) always stays. Scrolling stops at the last screenful: `draw` limits the scroll to `maxScroll` (from the render module) before it renders, so one Up moves the view at once after holding Down. Colour is
+off for `--plain`, a non-empty `NO_COLOR` and `TERM=dumb`; otherwise true colour when `COLORTERM` is `truecolor` or
+`24bit`, and the nearest 256 colours when it is not. The palette: #0B0E14 background, #5CF25C bright (title, marker, what
+needs you), #2FB84A secondary text, #17702F rules and hints (and the selection bar's background), #D8FFD8 text.
+
+### Outside text
+
+A pull request's title is the only text a stranger wrote. It reaches the screen cleaned by `cleanText` in `views.ts`
+(control, invisible and direction characters out, one line, cut, secrets redacted), the same as in `prowlet inbox`; and
+`tui-render.ts` cleans the outside text again on its way in (`cleanLine`), so even a view that skipped it cannot put an
+escape sequence on the screen. PRowlet's own fixed strings (labels, key hints, the questions) are not cleaned. The notice a command printed is cleaned the same way. The only escape sequences written are
+the fixed ones in `tui-sequences.ts` and the palette's colour codes.
+
+### Errors and what a person sees
+
+| Cause | What is shown |
+| --- | --- |
+| no terminal | `prowlet: the terminal UI needs a terminal (a TTY on both input and output); `prowlet inbox` shows the same facts anywhere`, exit 2 |
+| an argument other than `--plain` | `prowlet: usage: prowlet ui [--plain]`, exit 2 |
+| bad configuration, store cannot be opened (at the start) | the same lines as every stateful command, exit 1, the terminal never taken |
+| a refresh fails later | the notice shows the command's usual line (`failed unexpectedly (EIO)`), after the answer of the action that asked for the refresh when there was one; the screen keeps the last data and tries again on the next refresh |
+| raw mode cannot be turned on, or anything throws | the terminal is restored, `prowlet: the terminal UI stopped unexpectedly (<code>)`, exit 1 |
+| an action's command refuses (not on the allow-list, nothing to queue, nothing to dismiss) | its own sentence as the notice |
+
+No alert watches it: it runs only when someone opens it.
+
+Tests: `tests/core/tui-keys.test.ts`, `tui-state.test.ts` (every key), `tui-render.test.ts` (snapshots at 80 and 120 columns in
+plain, true colour and 256 colours, widths, cleaning), `ui-command.test.ts` (a fake terminal over a real in-memory
+store: the actions through the commands, the no-terminal exit, restore on `q`, Ctrl-C, each signal and an exception,
+the timer, the token never read) and `tests/ports/screen.test.ts`.
+
+## The local API and the window (`localApi.ts`, `command-window.ts`, `command-open.ts`, `browser.ts`, `ports/window.ts`, `ports/windowClient.ts`, `ports/browser.ts`, `src/window/`)
+
+**Where it sits:** this is the read-only base of the PRowlet window and the menu-bar icon: one service holds the
+reviews, the settings and the GitHub token, and the faces only read from it. The window is the page in `src/window/`
+that the same server serves (below); the icon does not exist yet. It runs inside `prowlet start`, beside the loop.
+
+```text
+  prowlet start ──► openWindow (command-window.ts)
+                        │ token()  ─► <state folder>/window-token   (ports/window.ts: a new token every start, mode 0600)
+                        │ pages()  ─► the page's five files, read once into memory (never again, never by a request's path)
+                        │ listen({ port: [window] port, handle })   (node:http, 127.0.0.1 only)
+                        ▼
+  browser or program ──► ports/window.ts: socket limits ─► LocalApiRequest ─► handle (localApi.ts, pure)
+                              ≤ 32 connections                 │ 1 peer    loopback address                  403 (peer)
+                              5 s idle, 5 s per request        │ 2 Host    127.0.0.1:<port>                  403 (host)
+                              ≤ 1 KiB POST body                │ 3 Sec-Fetch-Site  absent, same-origin, none 403 (site)
+                                                               │   (GET / as a top-level navigation may be cross-site)
+                                                               │ 4 Origin  a POST's own origin               403 (origin)
+                                                               │   (/api/proof and /api/code: no Origin, no Sec-Fetch-* at all;
+                                                               │    POST /open: a form navigation, Origin `null` or its own)
+                                                               ├─ GET / and the four asset paths ─► the page, no session
+                                                               ├─ POST /api/proof { nonce } ─► HMAC(token, nonce)
+                                                               ├─ POST /api/code, Bearer token ─► a one-time code   403 (token), 429
+                                                               ├─ POST /open code=<code> ─► 303 to / and Set-Cookie (a session id)   403 page (code)
+                                                               └─ every other /api path: a live session id   403 (cookie)
+                                                               ▼
+                                          GET only ─► ApiStore reads ─► views.ts ─► JSON, Cache-Control: no-store
+```
+
+The handler holds an `ApiStore`: a `Pick` of the store's read methods (`getState`, `listJobs`, `reviewsOn`, `listUsage`,
+`listRecent`, `listInboxCandidates`, `listSupersedingNotifications`, `listEvents`, `listOutcomes`, `listPullJobs`,
+`changeMark`), so
+no endpoint can write a setting, the approvals switch or a repository's `publish` or `approve` (the type has no method
+for it), and it holds no token source, so the GitHub token cannot reach a body. The writes it makes are the session ids
+`POST /open` mints and the one-time codes `POST /api/code` makes, both kept in the handler's memory (the session id also goes back as a cookie). The store is the service's own connection: every read is a synchronous call that runs
+between two awaits of the loop, so a handler never sees a half-written transaction and needs no second connection.
+
+### The guards, in the order they run
+
+| # | Guard | Refused with | Why |
+| --- | --- | --- | --- |
+| 1 | The peer address is `127.0.0.1` (or `::ffff:127.0.0.1`); the server also binds `127.0.0.1` only | 403, kind `peer` | nothing but this Mac may talk to it, even if the bind were widened by mistake |
+| 2 | `Host` is exactly `127.0.0.1:<port>`, with the port the connection arrived on, and the request has one `Host` header only | 403, kind `host` | DNS rebinding: a page on `evil.example` that is made to resolve to 127.0.0.1 still sends `Host: evil.example`, and a second header cannot hide the first |
+| 3 | `Sec-Fetch-Site` is absent (a program), `same-origin` or `none` (a window the owner opened); any other value, `cross-site` and `same-site` included, is refused. One exception: the page itself, `GET /`, may be `cross-site` when it is a top-level navigation (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`), because that is what the browser sends when it follows the redirect after a code was redeemed from the launcher file | 403, kind `site` | a browser says where a request came from. A page on another port of this machine is `same-site`, so the browser would send it the session cookie; this refusal is what stops it. The check runs on the page's files too. The page holds no data and cannot be framed, so letting it be navigated to exposes nothing; every other path, a frame (`Sec-Fetch-Dest: iframe`) and a script's request stay refused |
+| 4 | A `POST`'s `Origin` is exactly `http://<the Host>`; a missing or `null` one is refused. On `/api/proof` and `/api/code` the rule is the opposite: any `Origin`, and any `Sec-Fetch-*` header, is refused. `POST /open` has its own rule (guard 5) | 403, kind `origin` | a page on another site cannot make the browser write here, and a page (even this one) can never call the two paths meant for the command line |
+| 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
+| 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
+| 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to hold a live session id, compared in constant time | 403, kind `cookie` | the page swaps a code for a session id once; the token is not sent again, and the session id is worthless after 12 hours or a restart |
+
+Guards 1 to 4 run before any route, body read or token check, so a refused request reads nothing and learns the caller
+nothing. The page's own files are behind guards 1 to 4 only: they hold no data.
+
+**The session.** On a good code the handler mints a session id (32 random bytes, 43 base64url characters, from
+`newSessionId`) and keeps it in memory with an expiry 12 hours on (`SESSION_TTL_MS`); a restart of the service ends every
+session (the sessions and codes are in memory only). At most 16 sessions are alive (`MAX_SESSIONS`); minting one more
+drops the oldest, so minting cannot grow memory. The cookie is
+`prowlet_session=<id>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`: there is no `Secure` (the page is
+`http://127.0.0.1`) and no `Domain`. Browsers send a `127.0.0.1` cookie to every `127.0.0.1` port, whatever the port, so
+any other program serving on this machine that the browser visits would see it; that is why the cookie holds a short-lived
+session id and never the token. An unknown or expired id is refused as a missing cookie. Constant time is `crypto.timingSafeEqual` over the SHA-256 of both
+texts (`safeEqual`, `ports/window.ts`), so neither the length nor the first difference shows; a cookie is compared with
+every live session id, with no early exit.
+
+**A refusal** is `403` with the body `{"error":"forbidden"}`, the same for every kind (a wrong code at `/open` is the signed-out page instead, below). The service logs one fixed line
+per kind, at most once a minute each, never the token, the Host, the Origin or any request text:
+
+| Kind | Log line (the service's output, `prowlet.log`) |
+| --- | --- |
+| `peer` | `window: refused a request that did not come from this machine` |
+| `host` | `window: refused a request addressed to another host name` |
+| `site` | `window: refused a request from another site` |
+| `origin` | `window: refused a write from another page` |
+| `cookie` | `window: refused a request without a valid session` |
+| `token` | `window: refused a code request with the wrong token` |
+| `code` | `window: refused a session request with a wrong, used or expired code` |
+
+The owner sees these only in the log: a rebinding attempt, a stray script or a stale tab is not an event to wake anyone for.
+
+### The endpoints
+
+The `/api` answers are `Content-Type: application/json`; every answer, the page's files too, carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
+`Content-Length`, and never a CORS header. The query string is ignored. Every instant in every endpoint is ISO 8601 text
+(`2026-11-25T21:00:00.000Z`), like `prowlet inbox --json` and `prowlet usage --json`: `generatedAt`, `at`, `lastCheckAt`,
+`since`, `until`. Durations (`ageMs`) are whole milliseconds. Naming rule: one object is returned bare (`/api/health`,
+`/api/pull/...`), a list is wrapped under its name (`{ "activity": [...] }`); `/api/usage` is an object, so it is bare.
+The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityDocument` and `usageAttemptDocument` in
+`views.ts`; `inboxDocument` reuses `healthDocument` for its `health` block, and `settingsDocument` makes `/api/settings`.
+
+| Request | Answer |
+| --- | --- |
+| `POST /open` | `303` to `/` with `Set-Cookie` (a new session id) and an empty body; `400 {"error":"bad request"}` when the content type is not a form or the body is not exactly one `code` field; `413 {"error":"request too large"}` over 1 KiB; `403` with a small HTML page ("Open PRowlet again", the same sentence the window shows, with the page's security headers) for a wrong, used or expired code; guards 1 to 5 otherwise. `GET /open` is `405` |
+| `POST /api/proof` | `200 {"proof":"<hex>"}`: the HMAC-SHA256, keyed by the token, of `"prowlet-window-proof:"` and the `nonce` in the body (16 to 128 URL-safe characters, else `400`). It asks nothing of the caller and gives away nothing: HMAC does not reveal its key |
+| `POST /api/code` | `200 {"code":"<43 characters>","expiresInSeconds":60}`; `429 {"error":"too many codes waiting"}` when 4 live codes already wait; guards 1 to 4 and 6 otherwise |
+| `GET /api/settings` | `settingsDocument(config)`: `{ account, watch, schedule, notify, clonesMaxGib, windowPort, other }`, the settings in force for the window to show. A webhook is only `"webhook": true or false`; no token and no path is in it |
+| `GET /api/inbox` | exactly `prowlet inbox --json`: `inboxDocument(readInbox(...))`, one shared function (`readInbox` in `views.ts`). The body is reused for 1.5 s (`INBOX_CACHE_MS`) while the store's `changeMark()` is unchanged, so a polling menu bar or several tabs cost one read; a change in the store, or the end of the 1.5 s, reads again (the `ageMs` values are at most 1.5 s old) |
+| `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, today }`, instants as ISO text |
+| `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `truncated`: `{ repo, number, url, title, jobs, outcomes, notifications, activity, truncated }`; `truncated` is true when the store held more notification rows or history rows than the 500 each that are read (one row past the cap is read to know), so older ones are not shown. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), the newest 500 notification rows and the newest 500 history rows, so an older one is not shown |
+| `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, attempts, totals: { today, last7Days, last30Days } }`; `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
+| `GET /api/activity` | `{ "activity": ActivityDocument[] }`: the newest 200 history rows, newest first, each cleaned like `prowlet log`, `at` as ISO text |
+| anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
+| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
+| any other path outside `/api` | `404 {"error":"not found"}` |
+| a read that throws | `500 {"error":"the service could not answer"}`, never the error |
+| a body over 1,000,000 characters | `500 {"error":"response too large"}`, never sent; the fullest inbox (1000 items with full-length text) measured about 650,000 characters |
+
+Example (the token, the code and the session id are different texts, shortened):
+
+```text
+$ curl -s http://127.0.0.1:47615/api/code -X POST -H 'Authorization: Bearer Qk3…' -d '{}'     # what `prowlet open` does
+{"code":"Hd7…","expiresInSeconds":60}
+
+$ curl -si -X POST http://127.0.0.1:47615/open -H 'Origin: null' -H 'Sec-Fetch-Site: cross-site' \
+    -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document' -d 'code=Hd7…'     # what the launcher file's form sends
+HTTP/1.1 303 See Other
+Location: /
+Set-Cookie: prowlet_session=Zr9…; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
+
+$ curl -s http://127.0.0.1:47615/api/health -H 'Cookie: prowlet_session=Zr9…'
+{"service":{"running":true,"pid":4123},"lastCheckAt":"2025-11-25T20:59:10.000Z","paused":null,…,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":3,…}}
+
+$ curl -s http://127.0.0.1:47615/api/health        # no cookie
+{"error":"forbidden"}
+```
+
+### Limits
+
+| Limit | Value | Where | Past it |
+| --- | --- | --- | --- |
+| Open connections | 32 (`MAX_CONNECTIONS`) | `server.maxConnections` | the extra connection is dropped without an answer |
+| Idle connection | 5 s (`REQUEST_TIMEOUT_MS`) without a byte, whether it sent nothing or stopped inside a header | `socket.setTimeout` on each connection | the socket is destroyed at 5 s |
+| Header and request time | 5 s (`REQUEST_TIMEOUT_MS`) from the first byte of a request to its complete header (`headersTimeout`) and to its end (`requestTimeout`); Node checks them once a second (`connectionsCheckingInterval: 1000`) | the HTTP server | a header sent a byte at a time, so the idle limit never fires, is closed within about 6 s (5 s plus the check); a silent socket is closed at 5 s by the idle limit |
+| Time per request | 5 s (`REQUEST_TIMEOUT_MS`) from a complete request to its answer | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
+| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass | `readBody` | `413`, with `Connection: close` |
+| Response | 1,000,000 characters of JSON | `json()` | `500 response too large` |
+| One-time codes | 4 waiting at most (`MAX_CODES`), 60 s each (`CODE_TTL_MS`), single use | `localApi.ts` | `429` until one is used or has expired |
+| Rows read | inbox: the inbox's own bounds (1000 candidates, 500 recent rows); usage: 30 days, 100 attempts shown; activity 200; one pull: 100 jobs, 500 and 500 rows | `localApi.ts` constants | older rows are not shown |
+
+A handler's reads are bounded but synchronous, and the review loop and the server share one thread, so a handler runs
+between two steps of the loop and holds the loop while it reads. The worst is `/api/inbox` at the largest inbox: its
+scan for superseded notifications (`listSupersedingNotifications`) takes up to about half a second. The 1.5 s inbox cache
+means a poller or several tabs cost one such read per change or per 1.5 s, not one per request; every other endpoint reads
+a few capped queries and one `lock.inspect()` (a file read, for `/api/inbox` and `/api/health` only). The 5 s timer cannot
+interrupt a synchronous read; it limits a handler that waits.
+
+### The window page and how it gets a session
+
+The page is five files in `src/window/` (`index.html`, `window.css`, `app.js`, `render.js`, `favicon.svg`): plain HTML, CSS and
+JavaScript with no dependency and no build step of its own. The build only copies the folder to `dist/window`
+(`scripts/copy-window.mjs`, run by `pnpm build`), which is where the published package keeps it, and `scripts/smoke.mjs`
+loads those files from `dist` to prove they shipped. `ports/window.ts` reads the five files once, by their fixed names,
+when the service starts; `PAGE_ROUTES` (in `localApi.ts`) is the whole list of paths that answer with one, each with its
+content type. No part of a request ever reaches the file system, so `/../x`, `/%2e%2e/x` and `/secret.txt` are ordinary 404s
+(`tests/ports/window.test.ts` removes the folder after the start and checks the files are still served from memory).
+
+Every page file carries `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action
+'self'` (the one form the page builds, for a pasted address, posts to `/open` on this origin), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. The page holds no
+inline script or style (a test reads the files for `<script>` without `src`, `style=` and `<style>`), so the policy needs
+no exception, and it loads nothing from another origin (a test reads every file for an address that is not
+`github.com`). `render.js` turns data into a small tree of nodes and `toDom` builds elements from it with text nodes only;
+no file uses `innerHTML` or the like (a test reads the source for each), so a pull request title can only ever be text. A
+link is a screen of this page (`#/…`) or `https://github.com/<owner>/<repo>/pull/<n>` built from the repository and number
+of the record, never from the `url` of a response, and `toDom` drops any other `href`, any attribute off its list, and
+sets `rel="noopener noreferrer"` on a link that opens a new window, and `safeHref` refuses a path with a `.` or `..` part
+in either kind of link.
+
+**What the page does, and where it lives.** `app.js` is a thin shell: it fetches, draws, sets focus and runs the 10-second
+timer. Everything that can be decided without a page is a function in `render.js`, which the node tests import:
+
+| Function | What it decides |
+| --- | --- |
+| `parseRoute(hash)` | which screen an address names and the one API path it reads; `#/pull/<owner>/<name>/<number>` only when neither owner nor name is `.` or `..`, else Home |
+| `codeFromHash(hash)` | the one-time code of an address that is exactly `#c=<code>` |
+| `hashAction(hash)` | what a changed address does: `signIn` with the code when the address carries one (also when a `--print` address is pasted into a tab that is already open, where only the fragment changes), else `show` the screen |
+| `attemptKeys(attempts)` | the focus key of each Usage row: pull request, attempt number and time (the rows carry no id), so a new attempt on top does not shift the others' keys; equal rows get a count suffix. Activity rows use `act-<id>`, and every screen title has the key `title` |
+| `signatureOf(data, now)` | whether a screen must be drawn again: the data without `generatedAt` and `ageMs`, and the minute |
+| `newRequestCounter()` | each load takes a number; only the newest load's reply may be drawn, so a slow Home reply can never overwrite the Activity screen the owner has since opened |
+| `refreshSucceeded` and `refreshFailed` | the banner and what the live region says (below) |
+| `unkeyedFocusables(nodes)` | which links or buttons of a screen have no `data-key` (a test requires none) |
+
+*Focus.* The screen is rebuilt when its data changes and once a minute (the words of "5 minutes ago"). Every link and
+button in a screen has a stable `data-key` (`card-<id>`, `gh-<id>`, `recent-<id>`, `act-<id>` (the history row's id), `use-<attempt key>`, `back`), and
+every screen title has the key `title` (so focus on it survives the minute redraw); after a rebuild `app.js` puts focus
+back on the element with the key it had. The skip link ("Skip to the content") moves focus to the main region and leaves
+the address alone: its `#screen` would otherwise be read as an unknown screen and show Home.
+
+*Announcements.* The page has one polite live region. Pressing Refresh announces what the screen holds ("2 pull requests
+need you. Updated at 15:05."). An automatic refresh announces only these, once each: the "Needs you" count went up ("3 pull
+requests need you now (was 1)."), the service changed between Running, Paused and Stopped ("PRowlet is now paused."),
+contact was lost ("Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.", not again on each
+retry) and contact is back ("PRowlet is reachable again."). The first load, an unchanged refresh and a fall in the count say
+nothing.
+
+*The banner.* While a refresh cannot reach the service (a network error or a status other than 403), the page shows
+`Could not reach PRowlet since HH:MM` (24-hour local time of the first failure) in a persistent paragraph above the
+screen, and keeps the last screen under it. The next success clears it. A 403 is different: the session is gone, the
+screen is replaced by "Open PRowlet again" and the navigation and Refresh are hidden.
+
+```text
+ prowlet open                         service (localApi.ts)                       browser
+  │ status says serving; the state folder is yours and 0700; the token file is yours and 0600
+  ├─ POST /api/proof {nonce} ───────────► HMAC(token, nonce) ─┐
+  │◄──────────────────────────────────────────────────────────┘ equal? else "another program holds the port"
+  ├─ POST /api/code  Bearer <token> ────► code (60 s, once, ≤ 4 waiting)
+  │◄──────── {code}
+  ├─ writes <state folder>/window-open-<id>.html (0600): <form method=post action=http://127.0.0.1:<port>/open>
+  └─ starts the browser at file:///…/window-open-<id>.html         (its command line holds only this path)
+                                                                   the file loads; its one script submits the form
+                                  POST /open  code=<code>  ◄───────  Origin: null, Sec-Fetch-Site: cross-site,
+                                  code spent, its file removed        Sec-Fetch-Mode: navigate, Sec-Fetch-Dest: document
+                                  303 Location: /  + Set-Cookie ────► stores the cookie, follows the redirect
+                                  GET /  (cross-site navigation, allowed for the page only) ◄─ the page loads
+                                  GET /api/inbox … every 10 s  ◄───── Sec-Fetch-Site: same-origin, with the cookie
+  … the command sees the file gone and returns (10 s at most; then it removes the file itself)
+```
+
+**What Chrome sent (measured).** Against a scratch server, in headless Chrome 158 on macOS, for a form submitted by a
+`file://` page to `http://127.0.0.1:<port>/…`: the POST carried `Origin: null`, `Sec-Fetch-Site: cross-site`,
+`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, `Content-Type: application/x-www-form-urlencoded` and no `Referer`.
+The 303's `Set-Cookie` (`HttpOnly; SameSite=Strict; Path=/`) was stored. The redirected `GET /` was also
+`Sec-Fetch-Site: cross-site` (the chain began on a file), `navigate`, `document`, and carried no cookie (Strict). The page's
+own `fetch` afterwards was `Sec-Fetch-Site: same-origin`, `cors`, `empty`, and carried the cookie. `tests/ports/window.test.ts`
+pins these headers. The page's own form for a pasted address (page `Referrer-Policy: no-referrer`) sent `Origin: null` with
+`Sec-Fetch-Site: same-origin`; the service accepts that, and also the page's own origin as `Origin`, and
+`tests/core/localApi.test.ts` has both so a later tightening of the Origin rule cannot break `--print` silently. A form in a
+sandboxed iframe on another site (`allow-forms allow-scripts allow-top-navigation`, target the top window) also sent the
+launcher's exact headers (`cross-site`, `Origin: null`); with a made-up code it got the signed-out page and with a code
+the test had minted it was signed in, which is why the code, not the headers, is the gate.
+Not measured: Chrome's visible app-window mode and other browsers (only headless Chrome was run); the service accepts any
+browser that sends these headers.
+
+**Why a file and not an address.** On macOS any user can read the arguments of other users' processes (measured on the
+owner's Mac: arguments were visible for 62 of 217 processes owned by other users). An address with the code on the
+browser's command line could be read, and redeemed, by another account before the owner's own window. The launcher's path
+is not a secret: its file is readable by the owner only, in a folder only the owner can enter, and `prowlet open` refuses
+to run unless the folder is 0700 and owned by the user. Another account can see the path in `ps` and cannot read the file.
+
+**The launcher file (`launcher.ts`).** `launcherHtml(port, code)` checks both values (a port number; 16 to 128 URL-safe
+characters), so nothing but those goes into markup. The page is a form with a hidden `code` field, one inline script that
+submits it, and a `<noscript>` button so it still works with script off; it loads nothing and requests nothing but the
+post. `fileUrl` percent-encodes each part of the path. The file's name is `window-open-<32 hex characters>.html`, the first 32 characters of `HMAC-SHA256(token,
+"prowlet-window-launcher:" + code)` (`launcherName`): the name says nothing about the code, but the command and the service,
+which both hold the token, can name the file of a given code. When the service spends a code (or finds it expired, never for
+an unknown one) `createLocalApi` calls `codeSpent(code)` and `command-window.ts` removes `<state folder>/<that name>`; a
+failure to remove is ignored. `prowlet open` looks for its file every 200 ms (`LAUNCHER_POLL_MS`) and returns as soon as it
+is gone, waiting at most 10 seconds (`LAUNCHER_KEEP_MS`), after which it removes the file itself. A Ctrl-C or a crash leaves
+the file, and then the next `prowlet open` removes every launcher file 60 seconds old or more (`LAUNCHER_STALE_MS`, the
+code's lifetime) and the service's start removes every one. So a file with a live code lives for seconds, and a stale one
+never survives the next open or start. If the browser is slower than 10 seconds to read the file it shows a missing-file page
+and the command has to be run again.
+
+*A fixed name was considered and not chosen.* Chrome probably keys an app window's remembered size and position by its start
+address (inferred, not measured), so a new name for every launch may mean the size is not remembered. One fixed name written
+atomically would fix that, but then a second `prowlet open` at the same moment replaces the first's file before its browser
+has read it, the spend of one code would remove a file holding another's still-live code, and the command could not tell
+whether the file it sees is its own. A per-code name keeps each launch independent, so two opens at once each sign in. Revisit
+only if the window size is confirmed not to be remembered.
+
+The token itself never leaves its file except in the `Authorization` header of one request to a server that has just
+shown it knows the token. The code is never on a command line with `prowlet open`; with `--print` it is in the printed
+address, which is safe only where nobody else can see the terminal and when pasted promptly. The long-lived token does not
+buy a session directly: the old `POST /api/session` was removed, and there is no JSON exchange of a code any more, since
+both the launcher and the page post a form.
+
+**`prowlet open` (`command-open.ts`)** checks, in order, and each failure is one stderr line, exit 1, and nothing opened or sent
+beyond the point of failure:
+
+| Check | What the owner sees |
+| --- | --- |
+| The lock is held (a service is running) | `prowlet: PRowlet is not running, so there is no window to open; run `prowlet start`, or see `prowlet status`` |
+| `windowStatus` exists and was written by the process that holds the lock | `prowlet: the running PRowlet is not serving the window (it may still be starting, or it was started by an older version); see `prowlet status`` |
+| `windowStatus.error` is null | `the window is unavailable: port N is in use; set window.port in config.toml and restart the service`, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and restart the service`, or `… could not start on port N; the service log says why` |
+| the state folder (a symlink is followed: `realpath`, and everything after uses the folder it leads to) exists, is a folder, belongs to this user (where the system has user ids) and has no group or other bit | `the state folder is missing; run `prowlet init` or `prowlet start``, `the state folder belongs to another user`, or `the state folder can be read by other users; run `chmod 700` on it, then try again` |
+| `<state folder>/window-token` is a file | `the window token is missing from the state folder; restart the service to make a new one` |
+| it belongs to this user | `the window token file belongs to another user` |
+| its mode has no group or other bit | `the window token file can be read by other users; restart the service to replace it with a private one` |
+| it holds a token (20 to 128 URL-safe characters) | `the window token file is not a token; restart the service to make a new one` |
+| `/api/proof` answers | `nothing answered on port N; the window is not reachable (see `prowlet status`)` |
+| the proof equals `windowProof(token, nonce)` (compared in constant time) | `another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and restart the service` |
+| `/api/code` gives a code | `429`: `four one-time codes are already waiting; use one, or try again in a minute`; no answer: `the service on port N stopped answering`; anything else: `the service did not give a code; the token file may be from an older start, so restart the service` |
+| the launcher file is written (not with `--print`) | `the launcher file could not be written to the state folder; run `prowlet open --print` and paste the address into a browser` |
+| a browser starts (not with `--print`) | `no browser could be started; run `prowlet open --print` and paste the address into one` (the launcher file is removed first) |
+
+On success it prints `Opened PRowlet in Google Chrome.` (or Microsoft Edge, or your default browser), waits until the service has spent
+the code and removed the launcher file (10 seconds at most, then it removes the file itself) and exits; with `--print` it prints the address on standard output and, on standard error,
+`this address works once and expires in 60 seconds; paste it into your own browser at once, because anyone who sees it first can use it`. An argument it does not
+know prints the usage line and exits 2. The nonce is a new random value every run, so an old proof cannot be replayed.
+
+**Which browser (`browser.ts`).** A fixed list of absolute paths, no search path and no environment variable picks the
+program: Chrome, then Edge, in app mode (`--app=<address of the launcher file>`), else the system's opener. A candidate counts only if the file can be run (`access` with `X_OK`), not merely present. `ports/browser.ts` starts the program
+detached through `launchDetached` in `ports/process.ts` (an argument vector, never a shell, no standard streams), with only
+a short list of environment variables (the display and home folder variables, and what Windows needs to start a program).
+
+| System | Chrome and Edge, in this order | Default opener |
+| --- | --- | --- |
+| macOS | `/Applications` then `~/Applications`: `Google Chrome.app`, `Microsoft Edge.app` (the binary inside) | `/usr/bin/open <address>` |
+| Linux | `/usr/bin/google-chrome`, `google-chrome-stable`, `/opt/google/chrome/chrome`; `/usr/bin/microsoft-edge`, `microsoft-edge-stable`, `/opt/microsoft/msedge/msedge` | `/usr/bin/xdg-open <address>` |
+| Windows | `chrome.exe` under `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`; `msedge.exe` under `%ProgramFiles(x86)%`, `%ProgramFiles%` | `%SystemRoot%\System32\cmd.exe /c start "" <address>` |
+
+**`ports/windowClient.ts`** is the client side: one POST to `127.0.0.1:<port>` built on `node:http` (not `fetch`, which adds
+`Sec-Fetch-*` headers of its own and so would be refused on `/api/code`), 3 seconds for the whole exchange, at most 8 KiB
+read. It sends `Host`, `Content-Type`, `Content-Length` and the headers the caller names, and nothing else.
+
+### The port, and when it is taken
+
+`[window] port` is read once, when `prowlet start` begins (a change needs a restart: `prowlet service install` restarts
+the service). `listen` is `{ host: '127.0.0.1', port, exclusive: true }`.
+
+| Outcome | What is recorded | What the owner sees |
+| --- | --- | --- |
+| Listening | state key `windowStatus` = `{ port, error: null, pid }` (`pid` is the serving process) | `prowlet status`: `window       local API on 127.0.0.1:47615` (only while a service runs); `prowlet doctor`: `service.window` ok |
+| Port in use (`EADDRINUSE`) | `{ port, error: "in_use", pid }` | the service logs `window: port 47615 is in use; the window is unavailable until the port is free or window.port in config.toml names another` once, keeps reviewing; `status`: `window       window unavailable: port 47615 in use; set window.port`; `doctor`: `service.window` warns, with the fix |
+| Any other listen error | `{ port, error: "failed", pid }` | log `window: could not listen on port 47615; the window is unavailable`; `status`: `window unavailable: could not start on port 47615; the service log says why` |
+| The token file cannot be written | `{ port, error: "failed", pid }` | log `window: the token file in the state folder could not be read or written; the window is unavailable` |
+| The page's files cannot be read | `{ port, error: "no_page", pid }`: the API still listens | log `window: the page files could not be read; the local API runs without the window page`; `status`: `window       window unavailable: page files missing`; `doctor`: `service.window` warns, with the fix (reinstall); `prowlet open` says the page files are missing and opens nothing |
+| Stop (Ctrl-C, `kill`, a closed terminal) | `windowStatus` back to null; a failure to write that is ignored and never replaces the loop's own result or error | the server is closed and every open connection dropped before the lock is released |
+
+`windowStatus` is a key of the existing key-value table, so there is no schema migration. A service that is killed leaves
+its last value; `status` and `doctor` show it only while the lock is held by the process named in its `pid`, so a status
+left by a killed `start` is not shown while a later `run --once` holds the lock; the next start replaces it. `doctor` reads the lock only when a `windowStatus` is recorded, and a lock it cannot read leaves the `service.window` line out instead of failing the check.
+
+### Files
+
+| File | Holds |
+| --- | --- |
+| `<state folder>/window-open-<32 hex>.html` | the launcher file, only while `prowlet open` waits for the browser (10 seconds at most), mode `0600`: a form holding one live code. Removed by the service when it spends that code, by `prowlet open` after the wait, by the next `prowlet open` when 60 seconds old, and by the service's start |
+| `<state folder>/window-token` | this start's token: 32 random bytes (`crypto.randomBytes`) as 43 base64url characters, no newline. A new one at every `start`, written whole through a temporary file renamed into place with mode `0600` (the folder is made `0700` if it did not exist), replacing whatever was there; the old token stops working. Never printed, never logged, and no command prints it |
+
+Tests: `tests/core/localApi.test.ts` (every guard with look-alikes, the Sec-Fetch-Site guard, the page's routes and headers, the code's expiry, single use and cap, the proof, each endpoint against the views, the fake GitHub token
+scanned out of every body), `tests/ports/window.test.ts` (the same on a real server on an ephemeral port: headers, no
+CORS, the peer taken from the socket, a second Host header, the token file, its mode and its rotation at every start, the
+port in use, stop, the size, time and connection limits, a silent and a half-sent connection closed), `tests/ports/watch-store.test.ts`
+(`listPullJobs` and `changeMark`), `tests/core/open-command.test.ts` (each refusal of `prowlet open` including the state folder's mode and owner, the proof, `--print`, the launcher file's mode and content and its removal, the browser per system, and the real server and client together), `tests/core/browser.test.ts`, `tests/window/render.test.ts` (the page's functions run from node: outside text is text, links, words, the route, the banner, the announcements, the stale-reply counter and the focus keys), `tests/ports/windowClient.test.ts`, and the `prowlet start`, `status`, `doctor` and config tests.
 
 ## The top-up pass (`panel.ts`)
 

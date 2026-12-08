@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { describeIssue, resolveConfig, resolveUnpinnedConfig } from '../../src/core/config.js'
+import {
+  DEFAULT_WINDOW_PORT,
+  describeIssue,
+  resolveConfig,
+  resolveUnpinnedConfig,
+} from '../../src/core/config.js'
 import {
   DEFAULT_RETRIES,
   DEFAULT_TIMEOUTS,
@@ -191,6 +196,26 @@ max_gib = 5
     assert.equal(load('[clones]\nmax_gib = 1\n').clones.maxGib, 1)
     assert.equal(load('[clones]\nmax_gib = 0\n').clones.maxGib, null)
     assert.equal(load('[clones]\nmax_gib = 500000\n').clones.maxGib, 500000, 'no ceiling')
+  })
+
+  it('has a default local API port, and [window] port sets it from 1024 to 65535', () => {
+    assert.deepEqual(load('').window, { port: DEFAULT_WINDOW_PORT })
+    assert.equal(DEFAULT_WINDOW_PORT, 47615)
+    assert.equal(load('[window]\nport = 5000\n').window.port, 5000)
+    assert.equal(load('[window]\nport = 1024\n').window.port, 1024)
+    assert.equal(load('[window]\nport = 65535\n').window.port, 65535)
+    for (const bad of ['0', '80', '1023', '65536', '-1', '5000.5', '"5000"', 'true']) {
+      assert.match(
+        problems(`[window]\nport = ${bad}\n`).join(),
+        /line 2: 'window.port': must be a whole number from 1024 to 65535/,
+        bad,
+      )
+    }
+    assert.match(problems('window = 1\n').join(), /'window' must be a table/)
+    assert.match(
+      problems('[window]\nhost = "0.0.0.0"\n').join(),
+      /line 2: 'window.host': unknown setting/,
+    )
   })
 
   it('refuses the old [clones] repository entries as unknown settings, naming the line', () => {

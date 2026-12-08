@@ -3,6 +3,7 @@
 
 import type { NotifySettings, ProwletConfig } from './config.js'
 import type { NotifyEvent, NotifyResult } from './notifyEvent.js'
+import type { LocalApiHandle, PageFiles } from './localApi.js'
 import type { LockPort } from './lockfile.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
@@ -175,8 +176,12 @@ export type FilePort = {
   /** Removes one file; a file that is not there is not an error. */
   remove(path: string): Promise<void>
   exists(path: string): Promise<boolean>
-  /** What a path is and its permission bits, without following a link; `undefined` when there is nothing there. */
-  stat(path: string): Promise<{ kind: 'file' | 'dir' | 'other'; mode: number } | undefined>
+  /** What a path is, its permission bits and the user id that owns it, without following a link; `undefined` when there is nothing there. */
+  stat(
+    path: string,
+  ): Promise<{ kind: 'file' | 'dir' | 'other'; mode: number; uid: number } | undefined>
+  /** The names in a folder, each with its last change time in milliseconds; empty when there is no such folder. */
+  list(path: string): Promise<{ name: string; mtimeMs: number }[]>
   /** The path with every link resolved; `undefined` when it does not exist or cannot be resolved. */
   realpath(path: string): Promise<string | undefined>
 }
@@ -187,6 +192,22 @@ export type Terminal = {
   interactive: boolean
   /** Prints `question` and reads one line; `null` when the input ended. */
   ask(question: string): Promise<string | null>
+}
+
+/** The full-screen terminal the `ui` command draws on. */
+export type Screen = {
+  /** True when both standard input and standard output are a terminal. */
+  interactive: boolean
+  /** The terminal's size in character cells. */
+  size(): { columns: number; rows: number }
+  /** Writes text to the terminal; it is dropped once the terminal is gone. */
+  write(text: string): void
+  /**
+   * Puts the terminal in raw mode and starts reading keys: `onInput` gets what was typed, `onResize` is called when
+   * the window changes size. The returned function undoes it all (raw mode off, listeners removed) and may be
+   * called more than once.
+   */
+  open(handlers: { onInput(chunk: string): void; onResize(): void }): () => void
 }
 
 /** What `init` and `service` need to know about this machine and to change on it. */
@@ -222,6 +243,58 @@ export type SignalSource = {
   subscribe(handler: (signal: StopSignal) => void): () => void
 }
 
+/** A listening local API server. */
+export type WindowServer = {
+  /** The port it listens on. */
+  port: number
+  /** Stops listening and drops every open connection; resolves once it has. */
+  close(): Promise<void>
+}
+
+export type WindowListen =
+  { ok: true; server: WindowServer } | { ok: false; reason: 'in_use' | 'failed' }
+
+/** The HTTP side of the local API (ports/window.ts): the install's token, a constant-time compare, and a server on 127.0.0.1. */
+export type WindowPort = {
+  /** The id of the process serving the API; `status` and `doctor` show the window only while that process holds the lock. */
+  pid: number
+  /** A new token (32 random bytes as base64url), written to the state folder, readable by the owner only, replacing the old one; also removes the launcher files an earlier run left. Rejects when the token file cannot be written. */
+  token(): Promise<string>
+  /** A new random session id (32 random bytes as base64url). */
+  newSessionId(): string
+  /** Whether the two texts are equal, in time that does not depend on where they differ. */
+  safeEqual(a: string, b: string): boolean
+  /** A new random one-time code or nonce (32 random bytes as base64url). */
+  randomId(): string
+  /** HMAC-SHA256 of `text` keyed by `key`, as hex. */
+  hmac(key: string, text: string): string
+  /** The page's files, read from the package (never from a request's path). Rejects when one cannot be read. */
+  pages(): Promise<PageFiles>
+  /** Listens on 127.0.0.1 and gives each request to `handle`; the server enforces the connection, size and time limits. Never rejects. */
+  listen(options: { port: number; handle: LocalApiHandle }): Promise<WindowListen>
+}
+
+/** What a request to the local server of this machine got back; `ok: false` when nothing answered in time or the answer was not read. */
+export type WindowReply = { ok: true; status: number; body: string } | { ok: false }
+
+/** The client `prowlet open` uses to talk to the running service: POST to 127.0.0.1 only, with the headers it names and no others of a browser's (no Origin, no Sec-Fetch-*). */
+export type WindowClient = {
+  post(options: {
+    port: number
+    path: string
+    headers?: Readonly<Record<string, string>>
+    body: string
+  }): Promise<WindowReply>
+}
+
+/** Starts the browser for `prowlet open`: only through an argument vector, with a minimal environment. */
+export type BrowserPort = {
+  /** Whether the file at the absolute path exists and can be run. */
+  executable(path: string): Promise<boolean>
+  /** Starts the program detached and does not wait for it; false when it could not be started. */
+  launch(file: string, args: readonly string[]): Promise<boolean>
+}
+
 /** Everything a command may use from outside the process. */
 export type Ports = {
   clock: Clock
@@ -232,8 +305,16 @@ export type Ports = {
   /** The notifier for the `[notify]` settings. */
   notifier(settings: NotifySettings): NotifierPort
   processes: ProcessPort
+  /** The full-screen terminal for `prowlet ui`. */
+  screen: Screen
   signals: SignalSource
   app: AppPorts
+  /** The local API's server; used only by `start`. */
+  window: WindowPort
+  /** The client `open` uses to ask the running service for a one-time code. */
+  windowClient: WindowClient
+  /** Starts a browser for `open`. */
+  browser: BrowserPort
   setup: SetupPorts
   /** Replaces the switch in code (`codeSwitch`) for a whole run; only tests set it, and `src/index.ts` and `src/ports/` never do. */
   approvalSwitchOverride?: boolean | undefined

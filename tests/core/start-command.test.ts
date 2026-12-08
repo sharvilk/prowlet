@@ -15,7 +15,11 @@ import type { PanelOptions } from '../../src/core/panel.js'
 import { failedNotification } from '../../src/core/notifications.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
+import { DEFAULT_WINDOW_PORT } from '../../src/core/config.js'
 import type { NotifySettings } from '../../src/core/config.js'
+import { launcherName } from '../../src/core/launcher.js'
+import { REFUSAL_LINES } from '../../src/core/localApi.js'
+import type { LocalApiRequest } from '../../src/core/localApi.js'
 import type { AppPorts, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { FailureTail } from '../../src/core/limitSignals.js'
@@ -25,7 +29,16 @@ import type { NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
 import type { NewJob, TokenSource, WatchStore } from '../../src/core/watch-ports.js'
 import { nodeApp } from '../../src/ports/app.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
-import { fakeSetup, fixedClock, idleDeadlines, scriptedRng } from '../fakes.js'
+import {
+  fakeSetup,
+  fakeBrowser,
+  fakeWindow,
+  fakeWindowClient,
+  fixedClock,
+  idleDeadlines,
+  noScreen,
+  scriptedRng,
+} from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
@@ -110,7 +123,7 @@ function rig() {
     released: 0,
     held: false,
     /** Runs on each sleep, after the clock has moved; the call number counts from 1. */
-    onSleep: (_call: number) => undefined as void,
+    onSleep: (_call: number) => undefined as void | Promise<void>,
     sleeps: [] as number[],
     /** What the fake notifier does with an event; the default sends it. */
     send: (_event: NotifyEvent, _settings: NotifySettings): Promise<NotifyResult[]> =>
@@ -209,21 +222,27 @@ function rig() {
       return atHead(job.headSha, await state.reviewer(job, options, signal))
     },
   }
+  const windowDouble = fakeWindow()
+  const setup = fakeSetup()
   const ports: Ports = {
     clock,
     sleeper: {
       sleep(ms, signal) {
         state.sleeps.push(ms)
         clock.set(clock.now() + ms)
-        state.onSleep(state.sleeps.length)
+        const pending = state.onSleep(state.sleeps.length)
         // A test that needs the background sender to make progress between turns lets the event loop run.
-        return state.yieldTurns && !signal.aborted
-          ? new Promise((resolve) => setImmediate(resolve))
-          : Promise.resolve()
+        const next = (): Promise<void> =>
+          state.yieldTurns && !signal.aborted
+            ? new Promise((resolve) => setImmediate(resolve))
+            : Promise.resolve()
+        // An async hook (a test that calls the local API) is waited for; a plain one adds no turn.
+        return pending instanceof Promise ? pending.then(next) : next()
       },
     },
     rng: scriptedRng(0.5),
     deadlines: { sleep: (ms, signal) => state.deadlines.sleep(ms, signal) },
+    screen: noScreen,
     notifier: (settings) => ({
       send: (event) => {
         sent.push(event)
@@ -239,7 +258,10 @@ function rig() {
       },
     },
     app,
-    setup: fakeSetup(),
+    window: windowDouble,
+    windowClient: fakeWindowClient(),
+    browser: fakeBrowser(),
+    setup,
     get approvalSwitchOverride() {
       return state.approvalSwitch
     },
@@ -248,6 +270,8 @@ function rig() {
     clock,
     gh,
     app,
+    setup,
+    window: windowDouble,
     state,
     writerDouble,
     reviewed,
@@ -4355,5 +4379,225 @@ describe('the request reserve', () => {
     r.state.onSleep = () => r.send('SIGTERM')
     await r.run('start')
     assert.equal(r.writerDouble.approved().length, 1, 'the approval is not held by the reserve')
+  })
+})
+
+describe('the local API beside the loop', () => {
+  const COOKIE = 'prowlet_session=session-1'
+  const requestFor = (port: number, over: Partial<LocalApiRequest> = {}): LocalApiRequest => ({
+    method: 'GET',
+    target: '/api/health',
+    peer: '127.0.0.1',
+    port,
+    host: `127.0.0.1:${port}`,
+    origin: undefined,
+    cookie: COOKIE,
+    secFetchSite: undefined,
+    fetchMetadata: false,
+    authorization: undefined,
+    body: () => Promise.resolve(null),
+    ...over,
+  })
+
+  it('listens on the default port while the loop runs, answers from the same store, and is closed at stop', async () => {
+    const r = rig()
+    let seen: unknown
+    let statusWhileRunning: unknown
+    r.state.onSleep = async (n) => {
+      if (n !== 1) return
+      statusWhileRunning = store.getState().windowStatus
+      const handle = r.window.listened[0]?.handle
+      const minted = await handle?.(
+        requestFor(DEFAULT_WINDOW_PORT, {
+          method: 'POST',
+          target: '/api/code',
+          cookie: undefined,
+          authorization: 'Bearer fake-token',
+        }),
+      )
+      const code = (JSON.parse(minted?.body ?? '{}') as { code?: string }).code ?? ''
+      const launcher = `${r.app.paths.folder}/${launcherName(r.window.hmac, 'fake-token', code)}`
+      await r.setup.files.writeAtomic(launcher, 'a launcher', 0o600)
+      const opened = await handle?.(
+        requestFor(DEFAULT_WINDOW_PORT, {
+          method: 'POST',
+          target: '/open',
+          cookie: undefined,
+          origin: 'null',
+          secFetchSite: 'cross-site',
+          secFetchMode: 'navigate',
+          secFetchDest: 'document',
+          fetchMetadata: true,
+          contentType: 'application/x-www-form-urlencoded',
+          body: () => Promise.resolve(`code=${code}`),
+        }),
+      )
+      assert.equal(opened?.status, 303)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(
+        await r.setup.files.exists(launcher),
+        false,
+        'spending the code removed its launcher file',
+      )
+      const answer = await handle?.(requestFor(DEFAULT_WINDOW_PORT))
+      seen = JSON.parse(answer?.body ?? 'null')
+      r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(
+      r.window.listened.map((l) => l.port),
+      [DEFAULT_WINDOW_PORT],
+    )
+    assert.deepEqual(statusWhileRunning, {
+      port: DEFAULT_WINDOW_PORT,
+      error: null,
+      pid: r.window.pid,
+    })
+    assert.deepEqual((seen as { service: unknown }).service, { running: false, pid: null })
+    assert.equal(r.window.closed, 1)
+    assert.equal(store.getState().windowStatus, null)
+    assert.equal(out.includes('window'), false)
+  })
+
+  it('takes its port from [window] port', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[window]\nport = 5123\n`
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.deepEqual(
+      r.window.listened.map((l) => l.port),
+      [5123],
+    )
+  })
+
+  it('closes the server when the loop ends on its own signal, SIGINT too', async () => {
+    const r = rig()
+    stopOnSleep(r, 1, 'SIGINT')
+    assert.equal((await r.run('start')).code, 130)
+    assert.equal(r.window.closed, 1)
+  })
+
+  it('a port in use: one fixed line, the loop keeps reviewing, and status says so', async () => {
+    const r = rig()
+    r.window.result = { ok: false, reason: 'in_use' }
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    r.state.onSleep = (n) => {
+      if (n === 1) {
+        assert.deepEqual(store.getState().windowStatus, {
+          port: DEFAULT_WINDOW_PORT,
+          error: 'in_use',
+          pid: r.window.pid,
+        })
+        r.send('SIGTERM')
+      }
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    const lines = out.split('\n').filter((l) => l.startsWith('window:'))
+    assert.deepEqual(lines, [
+      `window: port ${DEFAULT_WINDOW_PORT} is in use; the window is unavailable until the port is free or window.port in config.toml names another`,
+    ])
+    store.patchState({ windowStatus: { port: DEFAULT_WINDOW_PORT, error: 'in_use', pid: 77 } })
+    r.state.held = true
+    const status = await r.run('status')
+    assert.match(
+      status.out,
+      new RegExp(
+        `\\n  window       window unavailable: port ${DEFAULT_WINDOW_PORT} in use; set window.port\\n`,
+      ),
+    )
+  })
+
+  it('page files that cannot be read: the API still listens, the status says the page files are missing, and status says so', async () => {
+    const r = rig()
+    r.window.pagesFail = true
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(0))
+    let during: unknown = null
+    r.state.onSleep = (n) => {
+      if (n === 1) {
+        during = store.getState().windowStatus
+        r.send('SIGTERM')
+      }
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.listened.length, 1, 'the API still listens')
+    assert.deepEqual(during, { port: DEFAULT_WINDOW_PORT, error: 'no_page', pid: r.window.pid })
+    assert.match(
+      out,
+      /window: the page files could not be read; the local API runs without the window page\n/,
+    )
+    assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+    store.patchState({ windowStatus: { port: DEFAULT_WINDOW_PORT, error: 'no_page', pid: 77 } })
+    r.state.held = true
+    const status = await r.run('status')
+    assert.match(status.out, /\n {2}window {7}window unavailable: page files missing\n/)
+  })
+
+  it('a token file that cannot be made: the window is unavailable, the loop keeps running', async () => {
+    const r = rig()
+    r.window.tokenFails = true
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(0))
+    stopOnSleep(r, 1)
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    assert.equal(r.window.listened.length, 0)
+    assert.match(
+      out,
+      /window: the token file in the state folder could not be read or written; the window is unavailable\n/,
+    )
+    assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+  })
+
+  it('status shows the window only while a service runs', async () => {
+    const r = rig()
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 77 } })
+    assert.doesNotMatch((await r.run('status')).out, /window/)
+    r.state.held = true
+    assert.match((await r.run('status')).out, /\n {2}window {7}local API on 127\.0\.0\.1:47615\n/)
+    store.patchState({ windowStatus: { port: 47615, error: 'failed', pid: 77 } })
+    assert.match(
+      (await r.run('status')).out,
+      /\n {2}window {7}window unavailable: could not start on port 47615; the service log says why\n/,
+    )
+  })
+
+  it('status does not show a window left by a killed service while another run holds the lock', async () => {
+    const r = rig()
+    r.state.held = true
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 4242 } })
+    assert.doesNotMatch((await r.run('status')).out, /window/)
+  })
+
+  it("a status row that cannot be cleared at stop never replaces the loop's own result", async () => {
+    const r = rig()
+    const patch = store.patchState.bind(store)
+    store.patchState = (change) => {
+      if (change.windowStatus === null) throw new Error('the state cannot be written')
+      patch(change)
+    }
+    stopOnSleep(r, 1)
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.closed, 1)
+  })
+
+  it('refuses a request while the loop runs and logs it once', async () => {
+    const r = rig()
+    r.state.onSleep = async (n) => {
+      if (n !== 1) return
+      const handle = r.window.listened[0]?.handle
+      for (let i = 0; i < 3; i++)
+        await handle?.(requestFor(DEFAULT_WINDOW_PORT, { host: 'evil.example' }))
+      r.send('SIGTERM')
+    }
+    const { out } = await r.run('start')
+    assert.equal(out.split('\n').filter((l) => l === REFUSAL_LINES.host).length, 1)
   })
 })

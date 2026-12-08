@@ -18,7 +18,10 @@ and send, or posts it as a Comment on the repositories you name.
 - [Day to day](#day-to-day)
 - [The inbox and its JSON](#the-inbox-and-its-json)
 - [Dismissing an item](#dismissing-an-item)
-- [Coming next: the menu bar and the PRowlet window](#coming-next-the-menu-bar-and-the-prowlet-window)
+- [The terminal UI](#the-terminal-ui)
+- [The window](#the-window)
+- [The local API (for the window and the menu bar)](#the-local-api-for-the-window-and-the-menu-bar)
+- [Coming next: the menu bar](#coming-next-the-menu-bar)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
 
@@ -152,6 +155,7 @@ refused.
 | | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
+| `[window]` | `port` (47615) | the port of the local API on 127.0.0.1, from 1024 to 65535; it is a setting, not a limit, and takes effect at the next start |
 | `[timeouts]` | `lens_minutes` (10), `topup_minutes` (5), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
 
@@ -220,6 +224,8 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet status` | running? last check, queue, reviews today, what is next |
 | `prowlet inbox` | what needs you, what finished lately, and whether PRowlet is healthy (`--json` for programs) |
 | `prowlet queue` | the pull requests by state: reviewing, queued, backlog, failed |
+| `prowlet ui` | the whole of PRowlet in a full-screen terminal: inbox, one pull request, activity, and the actions below (`--plain` for no colour) |
+| `prowlet open` | opens the PRowlet window (see [The window](#the-window)); `--print` prints its one-use address instead |
 | `prowlet dismiss <owner/repo#N \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
 | `prowlet log` | what it did, in order |
@@ -362,9 +368,144 @@ is waiting it says `nothing to dismiss for acme/api#412: no item of it is waitin
 argument prints the usage line and exits 2. A notice about PRowlet itself (the breaker, the usage limit, GitHub
 answering as another account) cannot be dismissed: it clears when the condition clears, and the command says so.
 
-## Coming next: the menu bar and the PRowlet window
+## The terminal UI
 
-**Planned, not in any release yet.** PRowlet keeps one background service, and everything you see reads the same data
+`prowlet ui` is everything the other commands show, in one full-screen terminal you can move around in. It needs a real
+terminal on both input and output; in a pipe or a script it prints one line, points you to `prowlet inbox` and exits 2.
+
+```text
+ PRowlet  inbox                                                      2 need you
+--------------------------------------------------------------------------------
+  needs you
+ > acme/api#412  needs you  2 h ago  “Add retry to the uploader”
+     The pull request comes from a fork, so it needs your own review.
+   acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session …
+
+  recent (last 24 h)
+   acme/auth#31  approved  12 min ago  “Bump the session library”
+   acme/auth#30  review posted  3 h ago  “Drop the old login route”
+
+
+--------------------------------------------------------------------------------
+  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
+ j/k move  enter open  d dismiss  R ask for review  p pause  ? help  q quit
+```
+
+Enter opens a pull request: why it needs you, the findings counts, which heads PRowlet read and what each review did
+(from PRowlet's own records), its history, and its link. `a` shows the recent history of everything.
+
+| Key | What it does |
+| --- | --- |
+| arrows, `j` / `k` | move; scroll on the detail, activity and help screens |
+| Enter | open the selected pull request |
+| Esc, Backspace | go back |
+| `a` | the activity screen |
+| `?` | the key list |
+| `r` | read the records again now (it also does so by itself every 7 seconds) |
+| `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
+| `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
+| `R` | ask for a fresh review of the pull request (asks `y`/`n`); the same as `prowlet review`, so PRowlet replies "already reviewed at its current head" when there is nothing new |
+| `c` | copy the pull request link with `pbcopy`; when that fails it shows the link instead |
+| `o` | show the link. Opening it in a browser comes in a later change, with a setting for how links open |
+| `q`, Ctrl-C | quit |
+
+The screen reads PRowlet's own records and writes nothing except through the actions: each refresh opens the records
+the way `prowlet inbox` does, and the keys that change something run the same commands you would type. It never asks
+GitHub and never reads your token. A `y` or `n` counts as an answer only when it arrives after the question was drawn, so a paste or a key typed
+ahead while PRowlet was busy cannot answer a question you have not seen. It uses the alternate screen and puts your terminal back however it ends
+(`q`, Ctrl-C, `kill`, a closed window or a crash), and it redraws when you resize the window. Colours are a black and
+green palette; `--plain` and the `NO_COLOR` variable turn them off (so does `TERM=dumb`), and a terminal that does not
+say it has true colour gets the nearest 256-colour palette. Posting a draft from here is not part of it yet.
+
+## The window
+
+`prowlet open` opens the PRowlet window: a page that your own PRowlet service serves on your Mac, in Chrome or Microsoft
+Edge as an app window (no tabs, no address bar) when one is installed, else in your default browser. It looks like an
+old green-on-black terminal and shows what the terminal's `prowlet inbox`, `prowlet ui` and `prowlet usage` show:
+
+- **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
+  the pull requests that **need you**, each with the plain reason, how long it has waited and whether a draft is ready;
+  and what finished in the last day.
+- **A pull request**: why it needs you, its reviews, what PRowlet did on GitHub, and its history, with a link to the
+  pull request on GitHub.
+- **Activity** and **Usage**: the history and what reviews used of your Claude (dollars at API prices, not a bill).
+- **Settings**, read only, with "Change settings in the terminal".
+
+The page reads again every 10 seconds while it is visible, and stops while it is hidden. It is built for keyboard and
+screen-reader use: headings and landmarks, words instead of symbols ("Approved", not a tick), times also given in
+words ("2 hours ago"), and no blinking cursor if your system asks for less motion. Keyboard focus stays where it is when
+the page draws itself again. A screen reader hears, in a polite announcement, what a press of Refresh found, and during
+the automatic refresh only what matters, once each: the "Needs you" count going up, PRowlet changing between running,
+paused and stopped, losing contact with the service, and contact coming back. If a refresh cannot reach PRowlet, a
+banner "Could not reach PRowlet since 15:05" stays at the top until one works; the screen under it shows the last
+figures it had. Once the window has been signed out (a used or expired link), only the message stays.
+
+```text
+ prowlet open ──► is the service serving the window?  no ─► one sentence, nothing opened
+      │ yes
+      ├─► asks the server for proof it is PRowlet's (the token is not sent yet)
+      ├─► asks it for a one-time code (the token goes only in a header, on this Mac)
+      ├─► writes ~/.prowlet/window-open-<id>.html (readable by you only), a form that posts the code to the service
+      └─► starts Chrome or Edge (app mode), else your default browser, at that file; the command line holds only its path
+               the service spends the code, removes the file, sets the session cookie and redirects to the page;
+               `prowlet open` returns as soon as the file is gone (after 10 seconds at most it removes the file
+               itself; the next `prowlet open` and the service's start remove any that a Ctrl-C or a crash left)
+```
+
+- The code is kept off the browser's command line on purpose: on a Mac another user account can read the arguments of
+  your processes, so an address with the code in it could be used by them first. `prowlet open` checks, before it writes
+  anything, that the state folder is yours and closed to other users (mode 0700) and that the token file is yours and
+  private, and refuses with one sentence if not (a state folder that is a symlink is followed, and the folder it leads to is the
+  one checked). The command returns as soon as the service has spent the code, which removes the launcher file, and
+  waits 10 seconds at most; if the browser takes longer than that to read the file it shows a missing-file page, so run
+  `prowlet open` again. Every launch has its own file name, so Chrome may not remember the window's size and position
+  between opens. Two `prowlet open` runs at the same moment each open their own window and sign in on their own.
+- `prowlet open --print` prints an address with the code in it instead of opening it, for pasting into a browser of your
+  choice. **The printed code works once and expires after 60 seconds**; run the command again for a new one. It is safe
+  only on a Mac where nobody else is signed in, or when you paste it into your own browser at once: anyone who sees the
+  address first can use it. When you paste it, the page removes the code from the address and sends it to the service
+  itself, also when you paste it into a tab that already shows "Open PRowlet again".
+- If the service is not running, or the window could not start (the port is in use, or its page files are missing from
+  the install), `prowlet open` says so in one sentence and opens nothing; `prowlet status` shows the same. If another program is answering on the port, it says that and sends it nothing.
+- **What the window never does:** it changes nothing. It has no button that pauses, reviews, posts, approves, dismisses
+  or edits a setting (those stay in the terminal for now), it makes no request to any other site, loads no font, script
+  or image from outside, and never shows your GitHub token. Titles and other text that come from pull requests are
+  shown as text, never as page markup.
+- **Protection** is described in the source's `SECURITY.md`: the page is served only to this Mac, a request from
+  another site or another port of this Mac is refused (except the page itself, and the sign-in form that needs a
+  one-time code only you can get), and the long-lived token never leaves its file.
+
+## The local API (for the window and the menu bar)
+
+This is what the window (above) reads, and what the menu-bar icon described under "Coming next" will. While `prowlet start`
+(or the background service) runs, it answers read-only JSON on your own machine, from the same records as `prowlet inbox`.
+
+```text
+ a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
+        │  1. a one-time code (made by `prowlet open`; 60 seconds, single use)
+        │  2. POST /open  code=<the code>  (a form navigation, never a script's fetch)  ─► a session cookie (12 hours)
+        │  3. GET  /api/inbox | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity | /api/settings
+        ▼
+ PRowlet service ──reads──► its state database      (never GitHub, never your GitHub token)
+```
+
+- **The token** is made fresh at every start and kept in `~/.prowlet/window-token` (readable by you only, mode 0600).
+  Only a program that can read that file can ask for a one-time code, and a code is traded once for a session cookie that
+  holds a random session id, not the token, and that ends after 12 hours or when the service restarts. Without a live
+  cookie, every `/api` request is refused. `/api/settings` shows the settings read only, never a token, a path or the
+  address of a webhook.
+- **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
+- **Read only:** nothing in it changes a setting, the approvals switch or what a repository publishes or approves.
+- **The port:** `[window] port` in `config.toml`, a whole number from 1024 to 65535, `47615` unless set (above the
+  well-known ports, below macOS's dynamic range, and not a usual development-server port). A change takes effect at the
+  next start. If another program holds the port, the service keeps reviewing, writes one line to its log, and
+  `prowlet status` shows `window unavailable: port 47615 in use; set window.port` (`prowlet doctor` warns).
+- **How it is guarded and what every endpoint returns** is written up in `src/core/README.md` of the source
+  repository, and the threat model in its `SECURITY.md`.
+
+## Coming next: the menu bar
+
+**Planned, not in any release yet** (the window and its read-only local API, above, exist). PRowlet keeps one background service, and everything you see reads the same data
 from it:
 
 ```text
@@ -372,10 +513,9 @@ from it:
                           │ the same data to every face
          ┌────────────────┴──────────────────────┐
   the terminal = the whole of PRowlet      the PRowlet window = a viewer
-  init · settings · inbox · one pull       see everything · open in your browser · copy a link
-  request · pause and resume               a few fixed actions
-                                           settings shown read-only, with a
-                                           "Change settings in the terminal" button
+  init · settings · inbox · one pull       see everything · open in your browser
+  request · pause and resume               settings shown read-only, with
+                                           "Change settings in the terminal"
   menu-bar or tray icon: what needs you, at a glance ─ "Open PRowlet" ─► the window
 ```
 
@@ -402,13 +542,8 @@ The planned menu, with invented example repositories:
   pull request in your browser, and "Open PRowlet" opens the window. `prowlet init` sets it up with tools your system
   already has: nothing to download, nothing to sign, no new dependency. On GNOME without a tray extension, setup says so,
   and the window and the terminal still work.
-- **The PRowlet window** is a page the service serves on your own machine, opened as an app window in Chrome or Edge, or
-  as a tab in another browser. It shows what needs you and why, what was read and the private draft's findings; it opens
-  a pull request in the browser where you are signed in to GitHub, and copies its link. It never changes settings: they
-  decide what goes out under your name, so they change only in the terminal.
-- **How the window is protected:** it listens on 127.0.0.1 only, needs a token made for your install, refuses a request
-  whose Host is not your machine and any write from another site, never sends your GitHub token to the page, and offers
-  fixed actions only: it runs no commands.
+- **Later, in the window:** a few fixed actions (pause and resume, review again, post, dismiss) and the private draft's
+  findings. Settings stay in the terminal.
 - **Where links open:** setup asks where you are signed in to GitHub (your default browser, a Chrome profile, Chrome
   incognito, or a command of your own), and every link PRowlet opens goes there.
 - **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the icon's count is the

@@ -336,7 +336,15 @@ listOutcomePulls(limit)          distinct { repo, number } with a not-forgotten 
                                  newest outcome first, at most `limit`
 forgetOutcomes(repo, number, now)  sets outcome_forgotten_at on that pull request's rows that have an outcome and are
                                  not already forgotten; returns how many; deletes nothing
+listPullJobs(repo, number, limit)  that pull request's jobs in any state, newest first by id, at most `limit` (a limit
+                                 of 0 or less, or a fraction, is floored at 0); `LIST_PULL_JOBS_SQL` seeks on the
+                                 (repo, number) index, never the whole table
+changeMark()                     a text that differs after any write to the database, by this connection or another
+                                 process: SQLite's `data_version` (other connections) with `total_changes()` (this one)
 ```
+
+The local API's `/api/inbox` reuses its last answer for 1.5 s while `changeMark()` is unchanged; `data_version` alone would
+not do, because it does not move for the connection's own writes.
 
 ### The approval record and the holds (version 13)
 
@@ -427,7 +435,8 @@ over ordinary review failures: the streak, the trips, when reviews are held unti
 raised; empty after a review worked), `lastReview` (when the last review finished and whether it was a dry run),
 `lastServerAttempt` (the time of the last claim-time 5xx that counted as an attempt, for the whole queue, and whether a whole claim, every one of its GitHub reads, has worked since),
 `startedWith` (the version, node and command file of the PRowlet that last started the loop, and when; init and service install compare it with their own to decide whether a live service must be restarted),
-`notifyFailures` (per notification channel, how many notifications it did not take while another channel delivered them, since when and the last time; a channel that sends clears its entry, and the next send, even one with nothing to send, drops an entry for a channel the config no longer turns on)
+`notifyFailures` (per notification channel, how many notifications it did not take while another channel delivered them, since when and the last time; a channel that sends clears its entry, and the next send, even one with nothing to send, drops an entry for a channel the config no longer turns on),
+`windowStatus` (the local API of a running service: the port it asked for and why it is not listening, in_use, failed or no_page (listening, but the window's page files could not be read), or null while it serves the window, and the id of the serving process; null before any start and after a clean stop; status and doctor show it only while that process holds the lock)
 <!-- kv-keys:end -->
 
 `recordPending(items, now, statePatch)` is the one write that finds work: it adds the pending rows and applies the
@@ -514,6 +523,81 @@ file holds: `getPin` answers null for a missing row or a stored value that is no
 null, and the read-only reader (`openStateReadOnly`) answers an empty list for a file from before version 9, which has no table.
 A pull request answer with no usable id is still read and queued; it only pins nothing.
 
+## window.ts: the local API's server
+
+`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the read-only local API (the pure handler,
+its guards and every endpoint are in [../core/README.md](../core/README.md#the-local-api-localapits-command-windowts-portswindowts)). It is the only file that imports a network module, and it only accepts connections: it makes no outgoing request (`tests/lint/github-read-only.test.ts` names it as a holder of
+`network` on purpose).
+
+```text
+ start ─► window.token() ─► issueToken: <state folder>/window-token  (a new token each start: 43 base64url characters, mode 0600)
+       └► window.listen({ port, handle }) ─► node:http server on 127.0.0.1, exclusive
+              socket ─► requestListener ─► handle(request) ─► status + fixed headers + JSON
+              (peer = socket.remoteAddress, port = socket.localPort: facts of the connection, never of a header)
+```
+
+- **Launcher files:** `token()` also removes every `window-open-<id>.html` that an earlier `prowlet open` left in the state folder (`sweepLaunchers`, `core/launcher.ts`, age 0): a new start has no live codes, so any such file is spent. Only names of exactly that shape are touched; a failure to list or remove is ignored.
+- **Token:** every start (`issueToken`) writes a new token (`crypto.randomBytes(32)`) through `files.writeAtomic` (a
+  temporary file renamed into place) with mode 0600, making the folder 0700 if it is new, whatever the file held before
+  (an old token, a link, other content). The old token, and every session made with it, stops working at the restart.
+- **Session ids, codes and nonces:** `newSessionId` and `randomId` are each 32 random bytes as 43 base64url characters; the handler keeps sessions and one-time codes in memory. `hmac` is HMAC-SHA256 as hex (the server proof).
+- **The page:** `pages()` reads the five files named in `PAGE_FILES` (`core/localApi.ts`) from `pageFolder` (`DEFAULT_PAGE_FOLDER`: `dist/window` beside `dist/ports`, where `scripts/copy-window.mjs` puts the page's source from `src/window`) once, when the service starts, and rejects if any is missing; the handler serves them from memory, so no request reads a file. `readPageFiles(folder)` is exported for the smoke test, which loads the built folder.
+- **`pid`:** the id of the serving process (`process.pid`); `command-window.ts` records it in `windowStatus`.
+- **`safeEqual`:** SHA-256 of both texts, then `crypto.timingSafeEqual`, so the compare time does not depend on the
+  length or on where the texts differ.
+- **Limits:** at most 32 connections (an extra one is dropped); every connection is destroyed after 5 s without a byte
+  (`socket.setTimeout`), so a socket that sends nothing, or stops in the middle of a header, cannot hold one of the 32 for
+  longer; 5 s from a complete request to its answer (`503`, then the socket is destroyed); a POST body read only when the
+  handler asks and at most 1 KiB (`413` and `Connection: close`; a declared `Content-Length` over it is refused without
+  reading); header and request timeouts of 5 s, checked once a second (`connectionsCheckingInterval: 1000`; Node's
+  default is 30 s), so a header sent a byte at a time, which the idle limit never sees, is closed within about 6 s;
+  keep-alive 5 s. `limitMs` replaces the 5 s for the connection, header, request and per-request limits (tests use a
+  shorter one).
+- **Host:** a request with more than one `Host` header (counted in `rawHeaders`, because the parsed `headers` keep only
+  the first) reaches the handler with no host, so it is the same fixed 403 as a wrong Host.
+- **Every answer** has `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and `Content-Length`, and the content
+  type the handler names (JSON unless it is a page file); a page file also carries the handler's `Content-Security-Policy` and
+  `Referrer-Policy`. No CORS header is ever set. The handler's headers are written first, so none of them can replace one of
+  these.
+- **What the handler is told of a request:** besides the method, target, peer, port, `Host`, `Origin` and `Cookie`, the
+  value of `Sec-Fetch-Site`, `Sec-Fetch-Mode` and `Sec-Fetch-Dest`, whether any `Sec-Fetch-*` header is present, the
+  `Content-Type`, and `Authorization`.
+- **`listen` never rejects:** `EADDRINUSE` is `{ ok: false, reason: 'in_use' }`, any other error `'failed'`. `close()`
+  stops listening and drops every open connection (keep-alive ones included), so a stop is not held up by a browser tab.
+- **Stored:** only the token file. Nothing else is written, and nothing is logged here.
+
+Tests: `tests/ports/window.test.ts` (a real server on port 0, the page's files and headers on the wire, the unknown paths).
+
+## windowClient.ts: the client of `prowlet open`
+
+`nodeWindowClient({ timeoutMs? })` is the `WindowClient` port: one `post({ port, path, headers?, body })` to
+`127.0.0.1:<port>` with `node:http`, resolving `{ ok: true, status, body }` for any answer (a 403 and a 429 too) and
+`{ ok: false }` for no answer, a timeout (3 s for the whole exchange) or a reply over 8 KiB. It exists apart from `fetch` because
+`fetch` adds `Sec-Fetch-*` headers, which the service refuses on `/api/proof` and `/api/code`: the request carries only `Host`,
+`Content-Type`, `Content-Length` and what the caller names, never an `Origin`. It is a network holder like `window.ts`
+(`tests/lint/github-read-only.test.ts`), and it only ever connects to the loopback address.
+
+```text
+ prowlet open ─► windowClient.post({ port, path: '/api/proof' | '/api/code', headers?, body }) ─► 127.0.0.1:<port>
+                                                                          └► { ok, status, body } | { ok: false }
+```
+
+Errors: no listener, a reset or a timeout is `{ ok: false }`, which `prowlet open` turns into "nothing answered on port N";
+it never throws. Tests: `tests/ports/windowClient.test.ts`, and `tests/core/open-command.test.ts` against the real server.
+
+## browser.ts: starting a browser for `prowlet open`
+
+`nodeBrowser({ env })` is the `BrowserPort`: `executable(path)` (the file exists and can be run: `access` with `X_OK`, so a file that is present but not executable is not chosen) and `launch(file, args)`, which starts
+the program through `launchDetached` in `process.ts`: `spawn` with an argument array, `shell: false`, `detached`, no standard
+streams, `unref`, resolving true once it has started and false when it could not (a missing file, no permission). It is
+the only code that starts a browser, and `process.ts` stays the only file that imports `child_process`. The program and its
+arguments come from `core/browser.ts`; nothing from a request, a page or the environment picks them.
+
+The program gets a minimal environment (`BROWSER_ENV_NAMES`): `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, the display and
+session variables (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_*`, `DBUS_SESSION_BUS_ADDRESS`) and what Windows needs to start a
+program (`SystemRoot`, `windir`, `ComSpec`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `ProgramFiles`, `ProgramFiles(x86)`, `TEMP`, `TMP`), and
+nothing else, so `PROWLET_HOME`, a webhook or any other variable stays behind. Tests: `tests/ports/browser.test.ts`.
+
 ## lockfile.ts: the single-instance lock
 
 `fileLock({ path, processes, selfPid })` is the lock behind `run --once` (and later `start`): `<state folder>/prowlet.lock`
@@ -563,6 +647,19 @@ Both exit 130 for SIGINT, 143 for SIGTERM and 129 for SIGHUP. A process with no 
 `systemSleeper.sleep(ms, signal)` resolves after `ms` milliseconds or, at once, when `signal` aborts or is already aborted;
 the timer and the abort listener are removed either way, so a stopped `start` leaves nothing running. It is the `sleeper`
 member of `Ports`; the loop sleeps only through it, and tests hand in a fake that moves their clock. No alerts exist.
+
+## screen.ts: the full-screen terminal for `prowlet ui`
+
+`nodeScreen()` is the `screen` member of `Ports`. `interactive` is true only when standard input and output are both a
+terminal; `size()` is the output's columns and rows (80 by 24 when the output cannot say); `write` is a `quietWriter`
+on standard output, so a closed window drops the text. `open({ onInput, onResize })` turns raw mode on (only when
+standard input is a terminal), reads standard input as UTF-8 and calls `onInput` with each chunk, calls `onResize` on
+the output's `resize` event (the window changed size), and adds a process `exit` handler. The function it returns turns
+raw mode off, pauses standard input, removes all three listeners, and may be called more than once. The exit handler
+does the same and also writes the restore sequence (colours reset, cursor shown, normal screen back), so a process that
+dies of an uncaught exception or `process.exit` leaves the shell usable; `tests/ports/screen.test.ts` kills a child
+process that way and checks the sequence was the last thing written. Raw mode turns Ctrl-C into the byte `0x03`, so the
+UI reads it as a key; a SIGTERM or SIGHUP still arrives as a signal through `signals.ts`.
 
 ## terminalOutput.ts: writing when the other end is gone
 

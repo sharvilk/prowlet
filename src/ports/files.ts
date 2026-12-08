@@ -4,7 +4,18 @@
 // of a new one. The temporary file is removed when anything fails.
 
 import { randomBytes } from 'node:crypto'
-import { chmod, lstat, mkdir, open, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import type { FilePort } from '../core/ports.js'
@@ -51,9 +62,27 @@ export const nodeFiles: FilePort = {
       return {
         kind: info.isFile() ? 'file' : info.isDirectory() ? 'dir' : 'other',
         mode: info.mode & 0o777,
+        uid: info.uid,
       }
     } catch {
       return undefined
+    }
+  },
+
+  async list(path) {
+    try {
+      const names = await readdir(path)
+      const out: { name: string; mtimeMs: number }[] = []
+      for (const name of names) {
+        try {
+          out.push({ name, mtimeMs: (await lstat(join(path, name))).mtimeMs })
+        } catch {
+          // gone since the listing
+        }
+      }
+      return out
+    } catch {
+      return []
     }
   },
 

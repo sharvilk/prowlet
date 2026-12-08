@@ -1,0 +1,102 @@
+// Starts the local API beside the loop of `prowlet start` and stops it with the service.
+//
+//   token file, page files ─► createLocalApi ─► window.listen(port) ─► ok:     status "listening", closed at stop
+//                                                       └ not ok:  status "in_use" or "failed", one log line,
+//                                                                  and the service keeps reviewing
+//   page files missing: the API still listens (the menu-bar icon reads it), but the status is "no_page", so `status`
+//   and `prowlet open` say the window cannot open.
+//
+// The state database's `windowStatus` is what `prowlet status` and `doctor` read, from their own process.
+
+import type { CommandContext } from './commands.js'
+import { launcherName } from './launcher.js'
+import { createLocalApi, createRefusalLog } from './localApi.js'
+import type { ApiStore, PageFiles } from './localApi.js'
+import type { ProwletConfig } from './config.js'
+import type { WatchState } from './watch-types.js'
+
+export type RunningWindow = { close(): Promise<void> }
+
+export async function openWindow(args: {
+  context: CommandContext
+  /** The settings and store in force at each request. */
+  read: () => { config: ProwletConfig; store: ApiStore }
+  /** Records the window's status where `status` and `doctor` read it. */
+  record(status: WatchState['windowStatus']): void
+  say(line: string): void
+}): Promise<RunningWindow> {
+  const { context, read, record, say } = args
+  const { window, clock, app } = context.ports
+  const asked = read().config.window.port
+  const pid = window.pid
+  // A failure here must never replace the loop's own result or error.
+  const clear = (): void => {
+    try {
+      record(null)
+    } catch {
+      // the status row is a courtesy; the next start replaces it
+    }
+  }
+  const unavailable = (error: 'in_use' | 'failed', line: string): RunningWindow => {
+    record({ port: asked, error, pid })
+    say(line)
+    return { close: () => Promise.resolve(clear()) }
+  }
+
+  let token: string
+  try {
+    token = await window.token()
+  } catch {
+    return unavailable(
+      'failed',
+      'window: the token file in the state folder could not be read or written; the window is unavailable',
+    )
+  }
+  let pages: PageFiles | null = null
+  try {
+    pages = await window.pages()
+  } catch {
+    say('window: the page files could not be read; the local API runs without the window page')
+  }
+  const status = (port: number): NonNullable<WatchState['windowStatus']> => ({
+    port,
+    error: pages === null ? 'no_page' : null,
+    pid,
+  })
+  const handle = createLocalApi({
+    token,
+    safeEqual: window.safeEqual,
+    newSessionId: window.newSessionId,
+    randomId: window.randomId,
+    hmac: window.hmac,
+    pages,
+    read,
+    lock: app.lock,
+    clock,
+    refused: createRefusalLog({ clock, say }),
+    // The launcher file of a spent code holds nothing live any more; remove it so `prowlet open` can return.
+    codeSpent: (code) => {
+      const name = launcherName(window.hmac, token, code)
+      void context.ports.setup.files.remove(`${app.paths.folder}/${name}`).catch(() => undefined)
+    },
+  })
+  const listened = await window.listen({ port: asked, handle })
+  if (!listened.ok) {
+    return unavailable(
+      listened.reason,
+      listened.reason === 'in_use'
+        ? `window: port ${asked} is in use; the window is unavailable until the port is free or window.port in config.toml names another`
+        : `window: could not listen on port ${asked}; the window is unavailable`,
+    )
+  }
+  record(status(listened.server.port))
+  return {
+    async close() {
+      try {
+        await listened.server.close()
+      } finally {
+        clear()
+      }
+    },
+  }
+}

@@ -313,5 +313,34 @@ export async function serviceChecks(
       ),
     )
   }
+  const window = state?.windowStatus
+  // The window line is a courtesy: with no status recorded the lock is not read, and a lock that cannot be read
+  // leaves the line out instead of failing the whole check.
+  const holder = window == null ? undefined : await ports.app.lock.inspect().catch(() => undefined)
+  if (window != null && holder?.held === true && window.pid === holder.pid) {
+    out.push(
+      window.error === null
+        ? result(
+            'service.window',
+            'ok',
+            `The window's local API listens on 127.0.0.1:${window.port}.`,
+          )
+        : window.error === 'no_page'
+          ? result(
+              'service.window',
+              'warn',
+              'The window is unavailable: its page files are missing from this install.',
+              'Reinstall PRowlet, then run `prowlet service install` to restart the service.',
+            )
+          : result(
+              'service.window',
+              'warn',
+              window.error === 'in_use'
+                ? `The window is unavailable: port ${window.port} is in use by another program.`
+                : `The window is unavailable: the service could not listen on port ${window.port}.`,
+              'Set window.port in config.toml to a free port (1024 to 65535), then run `prowlet service install` to restart the service.',
+            ),
+    )
+  }
   return out
 }

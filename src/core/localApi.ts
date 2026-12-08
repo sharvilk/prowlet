@@ -1,0 +1,571 @@
+// The read-only local API: what the PRowlet window and the menu-bar icon read from the running service. The
+// functions here are pure; the HTTP server that carries them is ports/window.ts.
+//
+//   request (method, target, peer, port, Host, Sec-Fetch-*, Origin, Cookie, Authorization, body) ──► handle
+//        │ 1 peer is the loopback address                        else 403 (peer)
+//        │ 2 Host is 127.0.0.1:<port>                            else 403 (host)       DNS rebinding
+//        │ 3 Sec-Fetch-Site is absent, same-origin or none       else 403 (site)       other sites and other ports
+//        │   (except the page itself, `GET /`, as a top-level navigation: that is how the browser arrives after the
+//        │    redirect that follows a redeem from the launcher file, and it is cross-site)
+//        │ 4 a POST's Origin is this page's own origin           else 403 (origin)     other pages
+//        │   (the two command-line paths instead refuse any Origin or Sec-Fetch-* header at all; `/open` has its own rule)
+//        ▼
+//   GET  / and the page files        the fixed list in PAGE_ROUTES, no session needed (they hold no data)
+//   POST /api/proof  { nonce }       HMAC of the nonce keyed by the token: only this service can answer      (CLI only)
+//   POST /api/code   Bearer <token>  a one-time code, 60 s, at most 4 waiting                                (CLI only)
+//   POST /open       code=<code>     the code, once ─► 303 to / with a new session id in Set-Cookie  else 403 page
+//                                    only as a top-level form navigation (Sec-Fetch-Mode navigate, Sec-Fetch-Dest
+//                                    document, Origin `null`, from the launcher file or from this page's own form)
+//   GET  /api/*        the cookie must carry a live session id ─► the view as JSON          else 403 (cookie)
+//   anything else      404 or 405
+//
+// The handler holds a read-only slice of the store (`ApiStore`: no method that writes), so no endpoint can change a
+// setting, the approvals switch or a repository's publish or approve; the writes it makes are the cookie it hands
+// back, and the session ids and codes it keeps in memory. Every refusal is a fixed 403 body, and each kind is logged as one fixed line at most once a minute.
+
+import type { ProwletConfig } from './config.js'
+import type { LockPort } from './lockfile.js'
+import type { Clock } from './ports.js'
+import type { WatchStore } from './watch-ports.js'
+import type { WatchState } from './watch-types.js'
+import {
+  DAY_MS,
+  activityDocument,
+  activityView,
+  healthDocument,
+  inboxDocument,
+  isPlainRepo,
+  pullDocument,
+  pullView,
+  readHealth,
+  readInbox,
+  settingsDocument,
+  usageAttemptDocument,
+  usageView,
+} from './views.js'
+
+/** The name of the session cookie. */
+export const SESSION_COOKIE = 'prowlet_session'
+/** The token file's name in the state folder. */
+export const WINDOW_TOKEN_NAME = 'window-token'
+/** The largest body any POST reads: a code or a nonce is under 200 characters. */
+export const MAX_SESSION_BODY_BYTES = 1024
+/** How long a one-time code works after it is made. */
+export const CODE_TTL_MS = 60_000
+/** The most codes waiting at once; another request is refused until one is used or has expired. */
+export const MAX_CODES = 4
+/** What the server proof is computed over, in front of the caller's nonce. */
+export const PROOF_LABEL = 'prowlet-window-proof:'
+/** The path the launcher file and the page post a one-time code to. */
+export const OPEN_PATH = '/open'
+/** The shape of a nonce the proof endpoint accepts. */
+const NONCE = /^[A-Za-z0-9_-]{16,128}$/
+/** The longest a request may take, from its arrival to its answer. */
+export const REQUEST_TIMEOUT_MS = 5000
+/** How long a session lasts; a restart of the service ends every session sooner. */
+export const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+/** The most sessions alive at once; minting one more drops the oldest. */
+export const MAX_SESSIONS = 16
+/** `/api/inbox` is read again at most this often unless the store changed. */
+export const INBOX_CACHE_MS = 1500
+/** The most connections open at once; one more is dropped without an answer. */
+export const MAX_CONNECTIONS = 32
+/** The longest response body, in characters of JSON; a larger one is an error, never sent. */
+export const MAX_RESPONSE_CHARS = 1_000_000
+/** `/api/usage` reads the pass rows of this many days. */
+export const USAGE_WINDOW_DAYS = 30
+/** The most attempts `/api/usage` lists, newest first. */
+export const USAGE_ATTEMPTS_SHOWN = 100
+/** The newest history rows `/api/activity` reads. */
+export const ACTIVITY_ROWS = 200
+/** What `/api/pull` reads of one pull request: its newest jobs, the newest notification rows and the newest history rows. */
+export const PULL_JOBS = 100
+export const PULL_NOTIFICATION_ROWS = 500
+export const PULL_EVENT_ROWS = 500
+
+/** The page's files by name; the shell reads them once. Nothing in a request ever names a file. */
+export const PAGE_FILES = [
+  'index.html',
+  'window.css',
+  'app.js',
+  'render.js',
+  'favicon.svg',
+] as const
+export type PageFile = (typeof PAGE_FILES)[number]
+export type PageFiles = Readonly<Record<PageFile, string>>
+
+const HTML = 'text/html; charset=utf-8'
+const CSS = 'text/css; charset=utf-8'
+const JS = 'text/javascript; charset=utf-8'
+const SVG = 'image/svg+xml'
+
+/** The only paths that serve a page file: each maps to one file and its content type. */
+export const PAGE_ROUTES: ReadonlyMap<string, { file: PageFile; type: string }> = new Map([
+  ['/', { file: 'index.html', type: HTML }],
+  ['/window.css', { file: 'window.css', type: CSS }],
+  ['/app.js', { file: 'app.js', type: JS }],
+  ['/render.js', { file: 'render.js', type: JS }],
+  ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
+])
+
+/** The headers a page file carries beyond the ones every answer has: no inline script or style, no framing, no other origin. */
+export const PAGE_HEADERS: Readonly<Record<string, string>> = {
+  'Content-Security-Policy':
+    "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Referrer-Policy': 'no-referrer',
+}
+
+export type LocalApiRequest = {
+  method: string
+  /** The request target as sent: the path and any query. */
+  target: string
+  /** The address the connection came from. */
+  peer: string | undefined
+  /** The port the connection arrived on. */
+  port: number
+  host: string | undefined
+  origin: string | undefined
+  cookie: string | undefined
+  /** The `Sec-Fetch-Site` header; browsers send it, other clients do not. */
+  secFetchSite: string | undefined
+  /** The `Sec-Fetch-Mode` header: `navigate` for a page load or a form submit, `cors` or `no-cors` for a script's request. */
+  secFetchMode?: string | undefined
+  /** The `Sec-Fetch-Dest` header: `document` for a top-level navigation, `iframe` for a frame, `empty` for fetch. */
+  secFetchDest?: string | undefined
+  /** The `Content-Type` header. */
+  contentType?: string | undefined
+  /** Whether the request carries any `Sec-Fetch-*` header. */
+  fetchMetadata: boolean
+  authorization: string | undefined
+  /** The body as text, read only when asked for; null when it is larger than `MAX_SESSION_BODY_BYTES`. */
+  body(): Promise<string | null>
+}
+
+export type LocalApiResponse = {
+  status: number
+  /** The JSON text. */
+  body: string
+  /** The whole `Set-Cookie` value, only for a session. */
+  setCookie?: string
+  /** The content type; JSON when absent. */
+  contentType?: string
+  /** Headers added to the ones every answer has. */
+  headers?: Readonly<Record<string, string>>
+}
+
+export type LocalApiHandle = (request: LocalApiRequest) => Promise<LocalApiResponse>
+
+export type RefusalKind = 'peer' | 'host' | 'site' | 'origin' | 'cookie' | 'token' | 'code'
+
+/** The one line the service logs for each kind of refusal; never the request's own text. */
+export const REFUSAL_LINES: Record<RefusalKind, string> = {
+  peer: 'window: refused a request that did not come from this machine',
+  host: 'window: refused a request addressed to another host name',
+  site: 'window: refused a request from another site',
+  origin: 'window: refused a write from another page',
+  cookie: 'window: refused a request without a valid session',
+  token: 'window: refused a code request with the wrong token',
+  code: 'window: refused a session request with a wrong, used or expired code',
+}
+
+/** Each kind is logged at most once in this long. */
+export const REFUSAL_LOG_EVERY_MS = 60_000
+
+/** Says a refusal's line at most once a minute for each kind. */
+export function createRefusalLog(deps: {
+  clock: Clock
+  say(line: string): void
+}): (kind: RefusalKind) => void {
+  const last = new Map<RefusalKind, number>()
+  return (kind) => {
+    const now = deps.clock.now()
+    const before = last.get(kind)
+    if (before !== undefined && now - before < REFUSAL_LOG_EVERY_MS) return
+    last.set(kind, now)
+    deps.say(REFUSAL_LINES[kind])
+  }
+}
+
+/** The reads the API makes: a slice of the store with no method that writes. */
+export type ApiStore = Pick<
+  WatchStore,
+  | 'getState'
+  | 'listJobs'
+  | 'reviewsOn'
+  | 'listUsage'
+  | 'listRecent'
+  | 'listInboxCandidates'
+  | 'listSupersedingNotifications'
+  | 'listEvents'
+  | 'listOutcomes'
+  | 'listPullJobs'
+  | 'changeMark'
+>
+
+export type LocalApiDeps = {
+  /** The install's token. */
+  token: string
+  /** Constant-time equality of two texts. */
+  safeEqual(a: string, b: string): boolean
+  /** A new random session id (32 random bytes as base64url). */
+  newSessionId(): string
+  /** A new random one-time code (32 random bytes as base64url). */
+  randomId(): string
+  /** HMAC-SHA256 of `text` keyed by `key`, as hex. */
+  hmac(key: string, text: string): string
+  /** The page's files; null when they could not be read, and then no page is served. */
+  pages: PageFiles | null
+  /** What this request reads: the settings and the store in force now. */
+  read(): { config: ProwletConfig; store: ApiStore }
+  lock: LockPort
+  clock: Clock
+  /** Told of each refusal; the service logs it. */
+  refused(kind: RefusalKind): void
+  /** Told of each code the moment it is spent or found expired (never of an unknown code); the service removes that code's launcher file. Must not throw. */
+  codeSpent?(code: string): void
+}
+
+const FORBIDDEN = '{"error":"forbidden"}'
+const NOT_FOUND = '{"error":"not found"}'
+const NOT_ALLOWED = '{"error":"method not allowed"}'
+const BAD_REQUEST = '{"error":"bad request"}'
+const TOO_MANY_CODES = '{"error":"too many codes waiting"}'
+const TOO_LARGE = '{"error":"request too large"}'
+const FAILED = '{"error":"the service could not answer"}'
+const RESPONSE_TOO_LARGE = '{"error":"response too large"}'
+
+const LOOPBACK_PEERS = ['127.0.0.1', '::ffff:127.0.0.1']
+const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
+const FORM = 'application/x-www-form-urlencoded'
+const PULL_NUMBER = /^[1-9][0-9]{0,8}$/
+
+const SIGNED_OUT_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>PRowlet</title><link rel="stylesheet" href="/window.css"></head>
+<body><main><h1>Open PRowlet again</h1><p class="big">This window needs a new link. Run "prowlet open" in a terminal to open it again.</p></main></body></html>
+`
+
+const answer = (status: number, body: string): LocalApiResponse => ({ status, body })
+const json = (value: unknown): LocalApiResponse => {
+  const body = JSON.stringify(value)
+  return body.length > MAX_RESPONSE_CHARS ? answer(500, RESPONSE_TOO_LARGE) : answer(200, body)
+}
+
+/** The value of the session cookie in a `Cookie` header; undefined when it is not there. */
+function sessionCookie(header: string | undefined): string | undefined {
+  if (header === undefined) return undefined
+  for (const part of header.split(';')) {
+    const at = part.indexOf('=')
+    if (at > 0 && part.slice(0, at).trim() === SESSION_COOKIE) return part.slice(at + 1).trim()
+  }
+  return undefined
+}
+
+/** The proof a server gives for a nonce: what `prowlet open` expects before it sends the token anywhere. */
+export function windowProof(
+  hmac: (key: string, text: string) => string,
+  token: string,
+  nonce: string,
+): string {
+  return hmac(token, PROOF_LABEL + nonce)
+}
+
+/** The two paths only the command line may call: a page never can, so a request with an Origin or any Sec-Fetch-* header is refused there. */
+const CLI_PATHS = ['/api/proof', '/api/code']
+const pathOf = (target: string): string => target.split('?')[0] ?? ''
+
+/**
+ * The page itself, fetched as a top-level navigation: after the launcher file's form is redeemed the browser follows
+ * the 303 to `/`, and Chrome marks that request cross-site because the chain began on a file. The page holds no data,
+ * and it cannot be framed (`frame-ancestors 'none'`).
+ */
+function isPageNavigation(request: LocalApiRequest): boolean {
+  return (
+    request.method === 'GET' &&
+    request.secFetchSite === 'cross-site' &&
+    pathOf(request.target) === '/' &&
+    request.secFetchMode === 'navigate' &&
+    request.secFetchDest === 'document'
+  )
+}
+
+/**
+ * The one request that may carry a code from a page: a top-level form navigation, not a script's fetch. Measured in
+ * Chrome: the launcher file's form sends Origin `null` with Sec-Fetch-Site cross-site; the page's own form also sends
+ * Origin `null`, with Sec-Fetch-Site same-origin. A sandboxed iframe on another site can send the launcher's headers,
+ * so the headers do not prove who is asking: the gate is the one-time code, which only the token's holder can mint.
+ */
+function openRefusal(request: LocalApiRequest): RefusalKind | null {
+  const site = request.secFetchSite
+  if (site !== 'cross-site' && site !== 'same-origin') return 'site'
+  if (request.secFetchMode !== 'navigate' || request.secFetchDest !== 'document') return 'origin'
+  if (request.origin !== 'null' && request.origin !== `http://${request.host}`) return 'origin'
+  return null
+}
+
+/** Which of the guards before any route the request fails (peer, Host, Sec-Fetch-Site, a write's Origin); null when it passes them. */
+export function guardRefusal(request: LocalApiRequest): RefusalKind | null {
+  const { peer, host, port, secFetchSite } = request
+  if (peer === undefined || !LOOPBACK_PEERS.includes(peer)) return 'peer'
+  if (host !== `127.0.0.1:${port}`) return 'host'
+  if (request.method === 'POST' && pathOf(request.target) === OPEN_PATH) return openRefusal(request)
+  // A page on another port of this machine is same-site, so its requests carry the cookie; the header says so.
+  if (
+    secFetchSite !== undefined &&
+    secFetchSite !== 'same-origin' &&
+    secFetchSite !== 'none' &&
+    !isPageNavigation(request)
+  ) {
+    return 'site'
+  }
+  if (CLI_PATHS.includes(pathOf(request.target))) {
+    return request.origin !== undefined || request.fetchMetadata ? 'origin' : null
+  }
+  if (request.method === 'POST' && request.origin !== `http://${host}`) return 'origin'
+  return null
+}
+
+export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
+  const sessions = new Map<string, number>()
+  const codes = new Map<string, number>()
+  let inboxCache: {
+    store: ApiStore
+    zone: string
+    mark: string
+    at: number
+    body: LocalApiResponse
+  } | null = null
+
+  const mintSession = (now: number): string => {
+    while (sessions.size >= MAX_SESSIONS) {
+      const oldest = sessions.keys().next().value
+      if (oldest === undefined) break
+      sessions.delete(oldest)
+    }
+    const id = deps.newSessionId()
+    sessions.set(id, now + SESSION_TTL_MS)
+    return id
+  }
+
+  /** Whether the cookie holds a live session id; every id is compared, so the time does not say which matched. */
+  const liveSession = (cookie: string, now: number): boolean => {
+    let live = false
+    for (const [id, expires] of sessions) {
+      if (deps.safeEqual(cookie, id) && expires > now) live = true
+    }
+    return live
+  }
+
+  const refuse = (kind: RefusalKind): LocalApiResponse => {
+    deps.refused(kind)
+    return answer(403, FORBIDDEN)
+  }
+
+  const pruneCodes = (now: number): void => {
+    for (const [code, expires] of codes) if (expires <= now) codes.delete(code)
+  }
+
+  /** Spends the code if it is one of the live ones; every code is compared, so the time does not say which matched. */
+  const spendCode = (code: string, now: number): boolean => {
+    let found: string | undefined
+    for (const known of codes.keys()) if (deps.safeEqual(code, known)) found = known
+    if (found === undefined) return false
+    const expires = codes.get(found) ?? 0
+    codes.delete(found)
+    deps.codeSpent?.(found)
+    return expires > now
+  }
+
+  const readJson = async (
+    request: LocalApiRequest,
+  ): Promise<Record<string, unknown> | LocalApiResponse> => {
+    const text = await request.body()
+    if (text === null) return answer(413, TOO_LARGE)
+    try {
+      const value = JSON.parse(text) as unknown
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+        return value as Record<string, unknown>
+      }
+    } catch {
+      // falls through to the same answer as a body that is not an object
+    }
+    return answer(400, BAD_REQUEST)
+  }
+  const isAnswer = (value: Record<string, unknown> | LocalApiResponse): value is LocalApiResponse =>
+    typeof value['status'] === 'number' && typeof value['body'] === 'string'
+
+  /** The code from the form of a navigation, or null when the body is not a form holding exactly one `code`. */
+  const formCode = async (request: LocalApiRequest): Promise<string | LocalApiResponse> => {
+    if (!(request.contentType ?? '').toLowerCase().startsWith(FORM)) return answer(400, BAD_REQUEST)
+    const text = await request.body()
+    if (text === null) return answer(413, TOO_LARGE)
+    const form = new URLSearchParams(text)
+    const code = form.get('code')
+    if (code === null || [...form.keys()].length !== 1) return answer(400, BAD_REQUEST)
+    return code
+  }
+
+  /** Spends the code and sends the browser on to the page with its session cookie; a bad code gets a page that says so. */
+  const open = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
+    const code = await formCode(request)
+    if (typeof code !== 'string') return code
+    const now = deps.clock.now()
+    if (!spendCode(code, now)) {
+      deps.refused('code')
+      return {
+        status: 403,
+        body: SIGNED_OUT_PAGE,
+        contentType: HTML,
+        headers: PAGE_HEADERS,
+      }
+    }
+    const id = mintSession(now)
+    return {
+      status: 303,
+      body: '',
+      contentType: 'text/plain; charset=utf-8',
+      headers: { Location: '/' },
+      setCookie: `${SESSION_COOKIE}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`,
+    }
+  }
+
+  const proof = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
+    const body = await readJson(request)
+    if (isAnswer(body)) return body
+    const nonce = body['nonce']
+    if (typeof nonce !== 'string' || !NONCE.test(nonce)) return answer(400, BAD_REQUEST)
+    return json({ proof: windowProof(deps.hmac, deps.token, nonce) })
+  }
+
+  const mintCode = (request: LocalApiRequest): LocalApiResponse => {
+    const given = /^Bearer (\S+)$/.exec(request.authorization ?? '')?.[1]
+    if (given === undefined || !deps.safeEqual(given, deps.token)) return refuse('token')
+    const now = deps.clock.now()
+    pruneCodes(now)
+    if (codes.size >= MAX_CODES) return answer(429, TOO_MANY_CODES)
+    const code = deps.randomId()
+    codes.set(code, now + CODE_TTL_MS)
+    return json({ code, expiresInSeconds: CODE_TTL_MS / 1000 })
+  }
+
+  const page = (path: string): LocalApiResponse => {
+    const route = PAGE_ROUTES.get(path)
+    if (route === undefined || deps.pages === null) return answer(404, NOT_FOUND)
+    return {
+      status: 200,
+      body: deps.pages[route.file],
+      contentType: route.type,
+      headers: PAGE_HEADERS,
+    }
+  }
+
+  const read = async (path: string): Promise<LocalApiResponse> => {
+    const { config, store } = deps.read()
+    const now = deps.clock.now()
+    const zone = config.schedule.timeZone
+    switch (path) {
+      case '/api/inbox': {
+        const mark = store.changeMark()
+        const cached = inboxCache
+        if (
+          cached !== null &&
+          cached.store === store &&
+          cached.zone === zone &&
+          cached.mark === mark &&
+          now - cached.at < INBOX_CACHE_MS &&
+          now >= cached.at
+        ) {
+          return cached.body
+        }
+        const body = json(inboxDocument(readInbox(store, await deps.lock.inspect(), zone, now)))
+        inboxCache = body.status === 200 ? { store, zone, mark, at: now, body } : null
+        return body
+      }
+      case '/api/health':
+        return json(healthDocument(readHealth(store, await deps.lock.inspect(), zone, now)))
+      case '/api/usage': {
+        const view = usageView(store.listUsage(now - USAGE_WINDOW_DAYS * DAY_MS), zone, now)
+        return json({
+          windowDays: USAGE_WINDOW_DAYS,
+          attempts: view.attempts.slice(0, USAGE_ATTEMPTS_SHOWN).map(usageAttemptDocument),
+          totals: {
+            today: view.totals.today,
+            last7Days: view.totals.last7Days,
+            last30Days: view.totals.allTime,
+          },
+        })
+      }
+      case '/api/settings':
+        return json(settingsDocument(config))
+      case '/api/activity':
+        return json({
+          activity: activityDocument(activityView(store.listEvents(ACTIVITY_ROWS), ACTIVITY_ROWS)),
+        })
+    }
+    const pull = PULL_PATH.exec(path)
+    if (pull === null) return answer(404, NOT_FOUND)
+    const [, owner, name, digits] = pull as unknown as [string, string, string, string]
+    const repo = `${owner}/${name}`
+    if (!isPlainRepo(repo) || !PULL_NUMBER.test(digits)) return answer(404, NOT_FOUND)
+    const number = Number(digits)
+    const key = repo.toLowerCase()
+    // One row past each cap tells whether older rows were left out; the store lists oldest first.
+    const notifications = store.listRecent(PULL_NOTIFICATION_ROWS + 1)
+    const events = store.listEvents(PULL_EVENT_ROWS + 1)
+    const view = pullView({
+      repo: key,
+      number,
+      notifications: notifications.slice(-PULL_NOTIFICATION_ROWS),
+      jobs: store.listPullJobs(key, number, PULL_JOBS),
+      outcomes: store.listOutcomes(key, number),
+      events: events.slice(-PULL_EVENT_ROWS),
+      state: store.getState(),
+      now,
+    })
+    return json({
+      ...pullDocument(view),
+      truncated: notifications.length > PULL_NOTIFICATION_ROWS || events.length > PULL_EVENT_ROWS,
+    })
+  }
+
+  return async (request) => {
+    try {
+      const kind = guardRefusal(request)
+      if (kind !== null) return refuse(kind)
+      const path = pathOf(request.target)
+      if (path === OPEN_PATH || path === '/api/proof' || path === '/api/code') {
+        if (request.method !== 'POST') return answer(405, NOT_ALLOWED)
+        if (path === OPEN_PATH) return await open(request)
+        return path === '/api/proof' ? await proof(request) : mintCode(request)
+      }
+      if (!path.startsWith('/api/')) {
+        return request.method === 'GET'
+          ? page(path)
+          : PAGE_ROUTES.has(path)
+            ? answer(405, NOT_ALLOWED)
+            : answer(404, NOT_FOUND)
+      }
+      const cookie = sessionCookie(request.cookie)
+      if (cookie === undefined || !liveSession(cookie, deps.clock.now())) return refuse('cookie')
+      if (request.method !== 'GET') return answer(405, NOT_ALLOWED)
+      return await read(path)
+    } catch {
+      return answer(500, FAILED)
+    }
+  }
+}
+
+/** What `status` and `doctor` say of the window; null when there is nothing to report or the status is not the lock holder's. */
+export function windowSentence(
+  status: WatchState['windowStatus'],
+  holderPid: number | null,
+): string | null {
+  // Only the process that holds the lock now can be serving; a status left by a killed service is not shown.
+  if (status === null || status === undefined || holderPid === null || status.pid !== holderPid) {
+    return null
+  }
+  if (status.error === null) return `local API on 127.0.0.1:${status.port}`
+  if (status.error === 'no_page') return 'window unavailable: page files missing'
+  return status.error === 'in_use'
+    ? `window unavailable: port ${status.port} in use; set window.port`
+    : `window unavailable: could not start on port ${status.port}; the service log says why`
+}

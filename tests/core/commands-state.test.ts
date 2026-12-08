@@ -18,7 +18,16 @@ import type { PassUsage, RunUsage } from '../../src/core/usage.js'
 import type { AttemptOutcome, StoredCheck } from '../../src/core/watch-types.js'
 import { quietWriter } from '../../src/ports/terminalOutput.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
-import { fakeSetup, fixedClock, idleDeadlines, scriptedRng } from '../fakes.js'
+import {
+  fakeSetup,
+  fakeBrowser,
+  fakeWindow,
+  fakeWindowClient,
+  fixedClock,
+  idleDeadlines,
+  noScreen,
+  scriptedRng,
+} from '../fakes.js'
 import { finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
@@ -168,11 +177,13 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
       return atHead(job.headSha, await state.reviewer(job, options, signal))
     },
   }
+  const windowDouble = fakeWindow()
   const ports: Ports = {
     clock,
     sleeper: { sleep: () => Promise.resolve() },
     rng: scriptedRng(0.5),
     deadlines: idleDeadlines,
+    screen: noScreen,
     notifier: () => ({
       send: () => Promise.reject(new Error('no notification may be sent in this test')),
     }),
@@ -184,6 +195,9 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
       },
     },
     app,
+    window: windowDouble,
+    windowClient: fakeWindowClient(),
+    browser: fakeBrowser(),
     setup: fakeSetup(),
   }
   return {

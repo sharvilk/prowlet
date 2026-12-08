@@ -10,6 +10,52 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
+  inbox, health, one pull request, usage and recent activity, on 127.0.0.1 only, behind a token made fresh at every start
+  (`~/.prowlet/window-token`, readable by you only) that is swapped for a 12-hour session cookie holding a random session
+  id (never the token; a restart ends every session), with Host (one header only) and Origin checks, and a 5-second limit
+  for idle connections (a header sent a byte at a time is closed within about 6 seconds). Every time in every answer is ISO 8601 text, as in `prowlet inbox --json`; the inbox
+  answer is reused for 1.5 seconds while nothing changes, and a pull request's answer says `truncated` when older rows were
+  left out. Nothing in it can change a setting or what PRowlet posts or approves. The port is `[window] port` (47615 unless
+  set); when it is taken, PRowlet keeps reviewing and `prowlet status` and `prowlet doctor` say so, and they show the
+  local API only while the process that serves it holds the lock.
+- `prowlet ui`: PRowlet in a full-screen terminal. The inbox (what needs you, what finished lately, a health line), a
+  screen for one pull request (why it needs you, its counts, which heads were read and what each review did, its history
+  and link), the activity history and a key list. Arrows or `j`/`k` move, Enter opens, Esc goes back, `r` refreshes (it
+  also refreshes itself every 7 seconds from PRowlet's own records), `d` dismisses, `p` pauses or resumes, `R` asks
+  for a fresh review (PRowlet replies "already reviewed at its current head" when there is nothing new; each asks first where it matters), `c` copies the link and `o` shows it. The keys that act run the same
+  commands as `prowlet dismiss`, `pause`, `resume` and `review`. Without a terminal it prints one line pointing to
+  `prowlet inbox` and exits 2. Colours follow a black and green palette; `--plain` and `NO_COLOR` turn them off.
+- `prowlet open`: opens the PRowlet window, a page your own service serves on this Mac (Home with what needs you and the
+  status of PRowlet, one pull request, Activity, Usage and read-only Settings), in Chrome or Microsoft Edge as an app
+  window when installed, else in your default browser. It looks like a green-on-black terminal, reads again every 10
+  seconds while visible, and shows words rather than symbols, so a screen reader can use it. The window changes nothing:
+  settings stay in the terminal, and its pause, review-again, post and dismiss buttons come later. `prowlet open` first
+  checks that the service is serving the window (else one sentence, nothing opened) and that the program on the port is
+  PRowlet (it asks for a proof only the real service can give, before sending the token anywhere), then starts the
+  browser on a small launcher file that only you can read (in the state folder, which must be yours and mode 0700, else
+  it refuses), so the one-time code (once, 60 seconds) is never on a command line that another account on the Mac could
+  read; the service removes the file when it spends the code and the command returns as soon as the file is gone (10 seconds at most). `prowlet open --print` prints an address
+  with the code instead, which is safe only on a Mac where nobody else is signed in or when pasted at once. The page
+  is served with a strict content policy, makes no request to any other site, shows pull request text only as text, and
+  a request from another site or another port of this Mac is refused (except the page itself and the sign-in form, which
+  needs a one-time code only you can get). A state folder that is a symlink is followed and the folder it leads to is
+  checked. A `--print` address pasted into a tab that already shows "Open PRowlet again" signs in. The skip link moves
+  focus to the content without changing the screen. If the page files are missing from the install,
+  `prowlet status` and `prowlet open` say so in one sentence. When a refresh cannot reach PRowlet the window shows
+  "Could not reach PRowlet since HH:MM" until one works; keyboard focus stays put when the screen is redrawn; a screen
+  reader hears a rise in "Needs you", a change of the service's state, and the loss and return of contact, once each.
+- `GET /api/settings` in the local API: the settings in force, read only, never a token, a path or a webhook address.
+
+### Changed
+
+- The local API no longer swaps the install's token for a session cookie: a session now comes from a one-time code that
+  `prowlet open` makes (60 seconds, single use, at most 4 waiting). The token stays in its file and goes only in the
+  header of the request that asks for a code. A request whose `Sec-Fetch-Site` header says `cross-site` or `same-site` is
+  refused. (The local API has no release yet, so nothing outside the repository used the old swap.)
+
 ### Fixed
 
 - On macOS every review was sent to you as "could not cover everything" because PRowlet did not count the files the
