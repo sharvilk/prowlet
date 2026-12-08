@@ -146,7 +146,8 @@ hourly GitHub budget in one pass.
 To keep part of that hour for your other tools (`gh`, your editor), set `reserve_requests`, for example
 `reserve_requests = 500`. When a response from GitHub shows fewer than that many requests left, the pass in progress
 stops (what is left waits for the next pass, nothing is lost), and until GitHub's hourly reset the background checks do
-not run: the watch pass (the notifications poll included), held approvals, and the start of a new review. `prowlet
+not run: the watch pass (the notifications poll included), held approvals, the notification sender's reminder and
+"was it handled" reads, and the start of a new review. `prowlet
 status` and `prowlet log` say so. Two things never wait: a review already paid for is still posted, and an approval of
 PRowlet's is still taken back when its pull request moves, because that is a safety action: during the wait the
 head-move pass still runs about every 5 minutes, but only for the pull requests whose approval still stands (or may
@@ -208,11 +209,22 @@ prowlet inbox   2 need you
 ```
 
 - **Needs you** is every notification of the kind "draft ready" or "needs you" that is untouched as far as PRowlet has
-  checked. PRowlet's background service reads GitHub for an item once: when its 4-hour reminder is due, and only if a
-  notification was sent (an item with nobody to send to, or one whose send was given up, is never checked; an answer it
-  cannot read is tried again 30 minutes later). If by then you submitted or deleted the pending review, a new head was
-  pushed, or the pull request closed, the item is marked touched and leaves the list. After that one check an item stays listed until its pull request gets a newer head or a newer notice (see
-  superseded below), so an item you handled later can still show. Newest first. A notice about PRowlet itself (reviews
+  checked. While the service runs, it looks at GitHub about every hour for a day after the notification was sent, then
+  every 6 hours, for as long as the item stays untouched (an item with nobody to send to, or one whose send was given
+  up, is looked at too, first an hour after it was recorded; an answer it cannot read is tried again after 30 minutes
+  in the first day, then every 6 hours). The item is marked touched and leaves the list when its pull request closes or
+  merges or gets a new head, or its pending review is sent or deleted. A needs-you item you answered with a review of
+  your own stays listed until one of those happens, because PRowlet judges it by the pull request alone. If you switch
+  `gh` to another account, GitHub hides a pending review that account did not write, so a look in that window can mark a
+  draft handled while it is still pending: switch back soon, or check your drafts on GitHub. The inbox itself never asks GitHub, so an item you handled stays
+  listed until the next look (an hour, or 6 hours after the first day), and while the service is not running the list
+  does not change. The service reads at most 5 pull requests per pass (each read is up to 2 GitHub requests), a
+  pull request at most twice an hour in its first day (once while it reads fine) and once every 6 hours after, so the
+  reads per hour never exceed twice the number of untouched items under a day old plus a sixth of the older ones (and 5
+  per pass); an item whose answer cannot be read, at its reminder or later, is tried again after 30 minutes in its
+  first day and every 6 hours after. These reads, and the reminder's, count toward `reserve_requests`; while it holds
+  they are refused and looked at again 30 minutes later (6 hours for an item over a day old), so a reminder can
+  wait for the hold plus up to 30 minutes, and longer while a review is running (the sender starts between reviews). Newest first. A notice about PRowlet itself (reviews
   failing in a row, the Claude usage limit, an administrator's switch-off) is listed too, with no pull request and no
   link, for as long as that condition lasts. The same condition raised twice shows one notice, the newest. The inbox
   looks at the newest 1000 untouched draft-ready and needs-you rows; older ones are not shown, and `truncated` (and a

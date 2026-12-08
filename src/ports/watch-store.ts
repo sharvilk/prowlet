@@ -1463,8 +1463,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     listInboxCandidates(limit) {
-      // Rows the service never marks touched (a reminded item, one with nobody to send to) stay
-      // candidates for good, so the table can hold more than any screen could show; the newest `limit`
+      // Rows can wait a long time (the service marks one touched only once a check sees it handled, and never
+      // while it is not running), so the table can hold more than any screen could show; the newest `limit`
       // are kept and the oldest, longest-ignored rows fall off.
       return all(
         `SELECT * FROM notifications
@@ -1558,6 +1558,20 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
            AND (touch_retry_at IS NULL OR touch_retry_at <= ?)
          ORDER BY notified_at, id LIMIT 200`,
         now,
+      ).map((row) => toNotification(row) as WaitingNotification)
+    },
+
+    listTouchSweep(now, limit, firstLookAfterMs) {
+      return all(
+        `SELECT * FROM notifications
+         WHERE kind IN ('draft_ready', 'needs_you') AND notified_at IS NOT NULL AND dry = 0 AND reminded = 1
+           AND condition IS NULL AND repo IS NOT NULL AND number IS NOT NULL
+           AND (last_touched_at IS NULL OR last_touched_at < notified_at)
+           AND (touch_retry_at <= ? OR (touch_retry_at IS NULL AND notified_at <= ?))
+         ORDER BY COALESCE(touch_retry_at, 0), id LIMIT ?`,
+        now,
+        now - firstLookAfterMs,
+        limit,
       ).map((row) => toNotification(row) as WaitingNotification)
     },
 

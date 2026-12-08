@@ -282,8 +282,8 @@ const samePull = (a: StoredNotification, b: StoredNotification): boolean =>
 
 /**
  * A waiting item is still waiting when it has not been touched since it was sent (`lastTouchedAt` is null
- * or earlier). A dry run's row is never waiting. The service writes `lastTouchedAt` only when it checks
- * an item at its 4-hour reminder, so a reminded item stays waiting until its pull request moves on.
+ * or earlier). A dry run's row is never waiting. The service writes `lastTouchedAt` when it checks an item:
+ * at its 4-hour reminder, then by its touch sweep (hourly for a day after it was sent, then every 6 hours).
  */
 function isWaiting(n: StoredNotification, state: WatchState): boolean {
   if (n.dry || !WAITING_KINDS.includes(n.kind)) return false
@@ -294,8 +294,8 @@ function isWaiting(n: StoredNotification, state: WatchState): boolean {
 /**
  * The pull request moved on after the item: a later notice about it for another head, a later item that
  * waits on the owner, or a job queued later for another head. The store alone says so; whether the
- * owner handled the item or GitHub closed the pull request is known only if the service's one check, at
- * the item's 4-hour reminder, found it touched.
+ * owner handled the item or GitHub closed the pull request is known once one of the service's checks (the
+ * 4-hour reminder or the touch sweep) found it touched.
  */
 function isSuperseded(
   n: StoredNotification,

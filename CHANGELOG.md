@@ -12,10 +12,23 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
-- `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; PRowlet checks each once, when its
-  4-hour reminder is due), what finished in the last day, and whether
+- `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each
+  about hourly for a day, then every 6 hours), what finished in the last day, and whether
   PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
   one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
+
+### Changed
+
+- A draft that is ready or an item that needs you is now checked again for whether you handled it (the pull request
+  merged, closed or got a new head, or its draft was sent or deleted): about hourly for a day after its notification,
+  then every 6 hours, including items that had no notification channel. Before, it was checked once, at its 4-hour
+  reminder. `prowlet inbox` drops an item once a check finds it handled. The reminder still goes out at most once. These
+  reads, and the reminder's, now count toward `reserve_requests` and wait while it holds. Right after the update, every
+  item waiting from before is looked at once, 5 per pass: with the service idle (a pass a minute) that is about 300
+  reads an hour, so a backlog of 1000 items takes about 3 hours (up to 2 requests per read). An item with nothing to
+  send to is first looked at an hour after it was recorded. An answer that cannot be read, at the reminder or later, is
+  tried again after 30 minutes in the item's first day and every 6 hours after (the reminder's check used to retry
+  every 30 minutes for good).
 
 ### Fixed
 

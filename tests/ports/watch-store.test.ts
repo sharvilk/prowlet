@@ -1298,6 +1298,38 @@ describe('the notification outbox', () => {
     second.store.close()
   })
 
+  it('lists the touch sweep never-looked-at first, then the longest due, up to the limit', async () => {
+    const store = await openWatchStore(':memory:')
+    const handled = (number: number, retryAt: number | null): number => {
+      const id = store.raiseNotification(
+        note({ kind: 'draft_ready', number, episode: `t${number}` }),
+      )
+      assert.ok(id)
+      store.markHandled(id, 200)
+      if (retryAt !== null) store.deferTouchCheck(id, retryAt)
+      return id
+    }
+    const later = handled(1, 900)
+    const never = handled(2, null)
+    const sooner = handled(3, 500)
+    handled(4, 5_000)
+    assert.deepEqual(
+      store.listTouchSweep(1_000, 10, 0).map((n) => n.id),
+      [never, sooner, later],
+      'not due yet is left out',
+    )
+    assert.deepEqual(
+      store.listTouchSweep(1_000, 2, 0).map((n) => n.id),
+      [never, sooner],
+    )
+    assert.deepEqual(
+      store.listTouchSweep(1_000, 10, 900).map((n) => n.id),
+      [sooner, later],
+      'a never-checked row waits firstLookAfterMs after it was sent (at 200)',
+    )
+    store.close()
+  })
+
   it('lists inbox candidates newest first up to the limit, reminded rows included, dry and touched out', async () => {
     const store = await openWatchStore(':memory:')
     const raise = (over: Partial<NewNotification>): number => {
