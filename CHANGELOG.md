@@ -12,21 +12,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
-- `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each
-  about hourly for a day, then every 6 hours), what finished in the last day, and whether
-  PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
-  one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
-- `prowlet dismiss <owner/repo#N | id>`: takes a pull request's waiting items (or the one item with that `id` from
-  `prowlet inbox --json`) off "needs you" on this Mac only. It never calls GitHub, so a draft left there stays. A
-  dismissed item gets no reminder and is not checked again, and each one is a line in `prowlet log`. Notices about
-  PRowlet itself cannot be dismissed.
-- `prowlet ui`: PRowlet in a full-screen terminal. The inbox (what needs you, what finished lately, a health line), a
-  screen for one pull request (why it needs you, its counts, which heads were read and what each review did, its history
-  and link), the activity history and a key list. Arrows or `j`/`k` move, Enter opens, Esc goes back, `r` refreshes (it
-  also refreshes itself every 7 seconds from PRowlet's own records), `d` dismisses, `p` pauses or resumes, `R` asks
-  for a fresh review (PRowlet replies "already reviewed at its current head" when there is nothing new; each asks first where it matters), `c` copies the link and `o` shows it. The keys that act run the same
-  commands as `prowlet dismiss`, `pause`, `resume` and `review`. Without a terminal it prints one line pointing to
-  `prowlet inbox` and exits 2. Colours follow a black and green palette; `--plain` and `NO_COLOR` turn them off.
 - A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
   inbox, health, one pull request, usage and recent activity, on 127.0.0.1 only, behind a token made fresh at every start
   (`~/.prowlet/window-token`, readable by you only) that is swapped for a 12-hour session cookie holding a random session
@@ -36,6 +21,26 @@ release. This file is not part of the npm package; each GitHub release quotes it
   left out. Nothing in it can change a setting or what PRowlet posts or approves. The port is `[window] port` (47615 unless
   set); when it is taken, PRowlet keeps reviewing and `prowlet status` and `prowlet doctor` say so, and they show the
   local API only while the process that serves it holds the lock.
+- `prowlet ui`: PRowlet in a full-screen terminal. The inbox (what needs you, what finished lately, a health line), a
+  screen for one pull request (why it needs you, its counts, which heads were read and what each review did, its history
+  and link), the activity history and a key list. Arrows or `j`/`k` move, Enter opens, Esc goes back, `r` refreshes (it
+  also refreshes itself every 7 seconds from PRowlet's own records), `d` dismisses, `p` pauses or resumes, `R` asks
+  for a fresh review (PRowlet replies "already reviewed at its current head" when there is nothing new; each asks first where it matters), `c` copies the link and `o` shows it. The keys that act run the same
+  commands as `prowlet dismiss`, `pause`, `resume` and `review`. Without a terminal it prints one line pointing to
+  `prowlet inbox` and exits 2. Colours follow a black and green palette; `--plain` and `NO_COLOR` turn them off.
+
+## [0.1.0-beta.6] - 2026-12-08
+
+### Added
+
+- `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each
+  about hourly for a day, then every 6 hours), what finished in the last day, and whether
+  PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
+  one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
+- `prowlet dismiss <owner/repo#N | id>`: takes a pull request's waiting items (or the one item with that `id` from
+  `prowlet inbox --json`) off "needs you" on this Mac only. It never calls GitHub, so a draft left there stays. A
+  dismissed item gets no reminder and is not checked again, and each one is a line in `prowlet log`. Notices about
+  PRowlet itself cannot be dismissed.
 - PRowlet is pinned to the GitHub account it was set up with, and an account is always required. `prowlet init` records the
   account `gh` has active as `[github] account` in `config.toml` and says which one; PRowlet then asks
   `gh auth token --user=<login>` (and git's credential helper for clones and fetches does too), so a later
