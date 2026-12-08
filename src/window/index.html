@@ -22,11 +22,20 @@
       <button type="button" id="refresh" class="btn small">Refresh</button>
     </header>
     <p id="banner" class="banner" hidden></p>
+    <p id="notice" class="notice" hidden></p>
     <main id="screen" tabindex="-1">
       <h1>PRowlet</h1>
       <p class="quiet">Loading.</p>
     </main>
     <div id="live" class="sr" role="status" aria-live="polite"></div>
+    <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+      <h2 id="confirm-title">Please confirm</h2>
+      <p id="confirm-text"></p>
+      <div class="dialog-buttons">
+        <button type="button" id="confirm-yes" class="btn"></button>
+        <button type="button" id="confirm-no" class="btn" autofocus>Cancel</button>
+      </div>
+    </dialog>
     <noscript
       ><p class="quiet">
         The PRowlet window needs JavaScript. The terminal shows the same facts: prowlet inbox.

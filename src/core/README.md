@@ -805,8 +805,8 @@ A failed pass returns a `WatchFailure { kind, message, retryAfterMs? }` in its r
 | kind | When | message |
 | --- | --- | --- |
 | `token_unavailable` | `gh` missing, signed out, timed out, or printed something that is not a token | "the GitHub CLI (`gh`) was not found; install it and run `gh auth login`", "`gh auth token` gave no token: <first line of gh's complaint>; run `gh auth login`", "`gh auth token` took too long", "`gh auth token` printed something that is not a token" |
-| `account_unavailable` | `gh` has no sign-in for the pinned account, is too old for `--user`, or gave no token (ports README, "gh-token.ts"), or the token is asked for before any account is pinned | the fixed sentences in the ports README: "`gh` has no sign-in for @<login>, the account PRowlet is pinned to; run `gh auth login` and sign in as that account", "the GitHub CLI (`gh`) is too old to pick an account (`gh auth token` has no `--user`); upgrade it, then run `prowlet doctor`", "`gh` gave no token for @<login>, ...", "config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as" |
-| `account_mismatch` | `GET /user` answered as another login than the pinned one; also, as a claim failure only (never stored as a pass failure), a claim that found no checked login for the pin | "GitHub answered as another account than @<login>, the one PRowlet is pinned to, so it stopped all GitHub work; check `gh auth status` shows @<login> signed in (a renamed account needs `prowlet init` again)" |
+| `account_unavailable` | `gh` has no sign-in for the pinned account, is too old for `--user`, or gave no token (ports README, "gh-token.ts"), or the token is asked for before any account is pinned | the fixed sentences in the ports README: "`gh` has no sign-in for @<login>, the account PRowlet acts as; run `gh auth login` and sign in as that account", "the GitHub CLI (`gh`) is too old to pick an account (`gh auth token` has no `--user`); upgrade it, then run `prowlet doctor`", "`gh` gave no token for @<login>, ...", "config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`" |
+| `account_mismatch` | `GET /user` answered as another login than the pinned one; also, as a claim failure only (never stored as a pass failure), a claim that found no checked login for the pin | "GitHub answered as another account than @<login>, the one PRowlet acts as, so it stopped all GitHub work; check `gh auth status` shows @<login> signed in (a renamed account needs `prowlet init` again)" |
 | `auth` | GitHub answered 401 | "GitHub rejected the token (401); sign in again with `gh auth login`" |
 | `forbidden` | 403 that is not a rate limit (on one pull request: recorded as a skip with GitHub's message, not a pass failure; elsewhere: the pass failure; at claim: an attempt is counted against the job) | "GitHub refused the request (403): <GitHub's message, 200 characters at most>"; "GitHub says not found (404); the token may not see it" (an organisation's single sign-on rule comes through in GitHub's own message) |
 | `rate_limited` | 429, or a 403 with `Retry-After`, an exhausted limit, or a secondary-limit message | "GitHub is rate limiting this token; waiting" (`retryAfterMs` carries the wait) |
@@ -817,7 +817,7 @@ A failed pass returns a `WatchFailure { kind, message, retryAfterMs? }` in its r
 
 **The pinned account** (`account.ts`, `watcher.ts`, `command-start.ts`). `[github] account` is the login PRowlet acts as, and
 it is required: `resolveConfig` refuses a file without it with one issue, no key and no line, the fixed sentence
-"config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as" (so `status`, `run`,
+"config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`" (so `status`, `run`,
 `start`, `review` and every other stateful command stop before opening the database; `doctor` lists it under
 `config.read`). Only `init` reads a file without it, through `resolveUnpinnedConfig`, to pin it. The identity step
 compares `/user`'s login with the pin, ignoring case. On a mismatch the pass stops with `account_mismatch` before anything is
@@ -841,7 +841,7 @@ reminder is sent, and none once a pass has worked. `status` shows the stored fai
 When a running service reads a changed `[github] account` (`turn()` in `command-start.ts`) it pins the token source to
 the new login and clears the stored `login`, `teamIds` and `identityCheckedAt`, because they belong to the old account.
 A claim is refused (`claimReviewJob` throws `account_mismatch` with "GitHub has not yet been checked to answer as
-@<login>, the account PRowlet is pinned to; no review starts until the next pass has checked it, and the job stays
+@<login>, the account PRowlet acts as; no review starts until the next pass has checked it, and the job stays
 queued", before it takes any job) unless the stored login is set and equals the pin, ignoring case. Publishing without a
 stored login leaves the review a private draft for the owner (`unknown_viewer`) and the head-move pass waits ("head moves:
 the signed-in login is not known yet, so the pass waited"), so nothing is claimed, posted, approved or moved under the
@@ -2178,7 +2178,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
  command-ui.ts       `prowlet ui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
- localApi.ts         the read-only local API and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
+ localApi.ts         the local API (reads, plus the window's four actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
  command-open.ts     `prowlet open [--print]`: the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
@@ -2282,7 +2282,7 @@ a syntax problem (`the value is not understood`, `the key is set twice`, `a list
 setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
 a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `port`, or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
-`prowlet: <path> could not be read`. A missing file, an empty one, or one with no `[github] account` is refused with `prowlet: <path>: config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as` (exit 1, nothing opened). A running `start` that finds the file missing, unreadable or without the account keeps the settings it read last and adds one `config_unreadable` history row, like any file that stops reading.
+`prowlet: <path> could not be read`. A missing file, an empty one, or one with no `[github] account` is refused with `` prowlet: <path>: config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (exit 1, nothing opened). A running `start` that finds the file missing, unreadable or without the account keeps the settings it read last and adds one `config_unreadable` history row, like any file that stops reading.
 
 ## The view models and `prowlet inbox` (`views.ts`, `command-inbox.ts`)
 
@@ -2524,8 +2524,9 @@ the timer, the token never read) and `tests/ports/screen.test.ts`.
 
 ## The local API and the window (`localApi.ts`, `command-window.ts`, `command-open.ts`, `browser.ts`, `ports/window.ts`, `ports/windowClient.ts`, `ports/browser.ts`, `src/window/`)
 
-**Where it sits:** this is the read-only base of the PRowlet window and the menu-bar icon: one service holds the
-reviews, the settings and the GitHub token, and the faces only read from it. The window is the page in `src/window/`
+**Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
+reviews, the settings and the GitHub token, and the faces read from it. The window can also do four fixed things (pause,
+resume, ask for a fresh review, dismiss), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
 that the same server serves (below); the icon does not exist yet. It runs inside `prowlet start`, beside the loop.
 
 ```text
@@ -2548,15 +2549,39 @@ that the same server serves (below); the icon does not exist yet. It runs inside
                                                                ├─ POST /open code=<code> ─► 303 to / and Set-Cookie (a session id)   403 page (code)
                                                                └─ every other /api path: a live session id   403 (cookie)
                                                                ▼
-                                          GET only ─► ApiStore reads ─► views.ts ─► JSON, Cache-Control: no-store
+                                          GET ─► ApiStore reads ─► views.ts ─► JSON, Cache-Control: no-store
+                                          POST /api/pause | resume | review-again/… | dismiss/…
+                                              │ Sec-Fetch-Site same-origin (absent is refused)       403 (site)
+                                              │ Content-Type application/json                        403 (type)
+                                              │ path: plain owner/name, plain number                 404
+                                              │ body exactly {}                                      400, 413
+                                              │ the store knows the pull request                     404
+                                              ▼ WindowActions (command-window.ts), one at a time
+                                          pauseCommand | resumeCommand | reviewCommand | dismissCommand
+                                              ─► the command's last line ─► { ok, result, message }
 ```
 
 The handler holds an `ApiStore`: a `Pick` of the store's read methods (`getState`, `listJobs`, `reviewsOn`, `listUsage`,
 `listRecent`, `listInboxCandidates`, `listSupersedingNotifications`, `listEvents`, `listOutcomes`, `listPullJobs`,
 `changeMark`), so
 no endpoint can write a setting, the approvals switch or a repository's `publish` or `approve` (the type has no method
-for it), and it holds no token source, so the GitHub token cannot reach a body. The writes it makes are the session ids
-`POST /open` mints and the one-time codes `POST /api/code` makes, both kept in the handler's memory (the session id also goes back as a cookie). The store is the service's own connection: every read is a synchronous call that runs
+for it), and it holds no token source, so the GitHub token cannot reach a body. The writes it makes itself are the session ids
+`POST /open` mints and the one-time codes `POST /api/code` makes, both kept in the handler's memory (the session id also goes back as a cookie).
+The four actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
+(`WindowActions`), which `command-window.ts` builds from `pauseCommand`, `resumeCommand`, `reviewCommand` and
+`dismissCommand` (the same functions `prowlet pause`, `resume`, `review` and `dismiss` and the terminal UI call). Each
+runs with an `Io` that keeps what the command printed, and its answer is the command's last line without a leading
+`prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. None of the four reads the GitHub
+token (`dismiss`, `pause` and `resume` only write the state database, and `review` only queues a job; the process that
+reviews takes it from there). A command opens its own connection to the state database, as it does when the terminal runs
+it beside the service. A command also re-reads `config.toml` and pins the GitHub account on its app port, which here is the
+running service's own; the service moves its pin only in `turn()`, at the next watch pass after the account changes in
+`config.toml`, and clears the stored login, team ids and identity check in the same step. Moving the pin outside `turn()`
+would leave the new account's token with the old stored login until the next pass. So `windowActions` hands the commands a copy of the context whose `pinAccount` does
+nothing: an action never changes the service's account, and it still runs when `config.toml` was edited to another
+account meanwhile, which is safe because none of the four reads the token or calls GitHub (a test records the pins).
+`dismiss` is `prowlet dismiss`: it marks the items touched on this Mac and writes a history line,
+and it never calls GitHub, so a draft left on GitHub stays. The store is the service's own connection: every read is a synchronous call that runs
 between two awaits of the loop, so a handler never sees a half-written transaction and needs no second connection.
 
 ### The guards, in the order they run
@@ -2570,9 +2595,11 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
 | 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
 | 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to hold a live session id, compared in constant time | 403, kind `cookie` | the page swaps a code for a session id once; the token is not sent again, and the session id is worthless after 12 hours or a restart |
+| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
+| 9 | An action's `Content-Type` is `application/json` (any case, an optional `; charset=...`) | 403, kind `type` | a cross-site HTML form can send only a form, multipart or text type, so it can never be a JSON body, and a script that sends JSON from another site needs a preflight that nothing answers |
 
 Guards 1 to 4 run before any route, body read or token check, so a refused request reads nothing and learns the caller
-nothing. The page's own files are behind guards 1 to 4 only: they hold no data.
+nothing. Guards 8 and 9 run after the session check, so a request without a session is a `cookie` refusal whatever else is wrong with it. The page's own files are behind guards 1 to 4 only: they hold no data.
 
 **The session.** On a good code the handler mints a session id (32 random bytes, 43 base64url characters, from
 `newSessionId`) and keeps it in memory with an expiry 12 hours on (`SESSION_TTL_MS`); a restart of the service ends every
@@ -2596,6 +2623,7 @@ per kind, at most once a minute each, never the token, the Host, the Origin or a
 | `origin` | `window: refused a write from another page` |
 | `cookie` | `window: refused a request without a valid session` |
 | `token` | `window: refused a code request with the wrong token` |
+| `type` | `window: refused a write with the wrong content type` |
 | `code` | `window: refused a session request with a wrong, used or expired code` |
 
 The owner sees these only in the log: a rebinding attempt, a stray script or a stale tab is not an event to wake anyone for.
@@ -2621,11 +2649,41 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `truncated`: `{ repo, number, url, title, jobs, outcomes, notifications, activity, truncated }`; `truncated` is true when the store held more notification rows or history rows than the 500 each that are read (one row past the cap is read to know), so older ones are not shown. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), the newest 500 notification rows and the newest 500 history rows, so an older one is not shown |
 | `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, attempts, totals: { today, last7Days, last30Days } }`; `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
 | `GET /api/activity` | `{ "activity": ActivityDocument[] }`: the newest 200 history rows, newest first, each cleaned like `prowlet log`, `at` as ISO text |
+| `POST /api/pause`, `POST /api/resume` | the command's answer (below). Body exactly `{}` |
+| `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` | the command's answer (below). The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
 | anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
 | `GET /`, `/window.css`, `/app.js`, `/render.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
 | any other path outside `/api` | `404 {"error":"not found"}` |
 | a read that throws | `500 {"error":"the service could not answer"}`, never the error |
 | a body over 1,000,000 characters | `500 {"error":"response too large"}`, never sent; the fullest inbox (1000 items with full-length text) measured about 650,000 characters |
+
+**What an action answers.** `200 { "ok": true, "result": "done", "message": "<sentence>" }` when the command exited 0, and
+`422` with `"ok": false, "result": "failed"` when it refused (exit 1 or 2). The message is the command's own sentence, so
+the window and the terminal always say the same thing:
+
+| Action | Sentences the owner can see (the terminal prints the same) |
+| --- | --- |
+| pause | `paused: no review starts until ...`; `already paused (since ...)` |
+| resume | `resumed: reviews start again when the schedule allows`; `not paused` |
+| review again | `queued acme/api#412 (head abc1234): it is reviewed when the next review may start`; `acme/api#412 was already queued; it now goes ahead of every review you did not ask for`; `acme/api#412 is being reviewed now`; `acme/api#412 was already reviewed at its current head (abc1234); a new commit queues it again`; refused (422): `acme/api#412 has not been seen asking for your review, so there is nothing to queue`; `acme/api is not on the allow-list; add it under [repos] in config.toml first` |
+| dismiss | `dismissed acme/api#412 from your inbox on this Mac only; nothing changed on GitHub` (with `(N waiting items, older ones included)` when several went); `nothing to dismiss for acme/api#412: no item of it is waiting on you`; `item N is a notice about PRowlet itself ...` cannot occur from the window (the path names a pull request) |
+
+Every other error is a fixed one: `403 {"error":"forbidden"}` (no session, another site, another origin, a missing
+`Sec-Fetch-Site`, a content type that is not JSON; one log line each, above), `404 {"error":"not found"}` (a path that is
+not plain, or a pull request the store does not know), `400 {"error":"bad request"}` (a body that is not `{}`), `413`,
+`405` and `500 {"error":"the service could not answer"}` when a command throws (never its text). A command that cannot
+open the state database or read the settings answers `422` with its own sentence (for example the config's error). The
+page shows a failed answer as "Could not do that: <sentence>", an answer it cannot read as "PRowlet could not do that: its
+answer could not be read.", a `503` (the 5-second answer limit, while the command may still run and keeps its place in the
+queue) or no answer at all (a dropped connection) as "PRowlet may still be doing that; the screen will show it shortly.",
+and a refused session as the "Open PRowlet again" screen. The sentence of a success is the command's own, except that the
+page shows its own wording for the known results of pause and resume, whose terminal sentences name `prowlet resume`
+("Paused. No review starts until you resume; requests are still found and queued.", "Already paused. Resume when you want
+reviews to start again.", "Resumed. Reviews start again when the schedule allows.", "Not paused."); any other sentence is
+shown with its backticks removed. The API's own `message` and the terminal's output are unchanged. Actions run one at a time (a second one waits
+for the first), and each clears the 1.5-second inbox cache, so the next read shows the change at once. A pause, a resume
+and a dismissal are one write each; a review request is one job update. At 100 requests a day the cost is nothing; a
+flood of valid POSTs is bounded by the connection limit, one-at-a-time and the commands' own idempotence.
 
 Example (the token, the code and the session id are different texts, shortened):
 
@@ -2644,6 +2702,10 @@ $ curl -s http://127.0.0.1:47615/api/health -H 'Cookie: prowlet_session=Zr9…'
 
 $ curl -s http://127.0.0.1:47615/api/health        # no cookie
 {"error":"forbidden"}
+
+$ curl -s -X POST http://127.0.0.1:47615/api/dismiss/acme/api/412 -H 'Cookie: prowlet_session=Zr9…' \
+    -H 'Origin: http://127.0.0.1:47615' -H 'Sec-Fetch-Site: same-origin' -H 'Content-Type: application/json' -d '{}'
+{"ok":true,"result":"done","message":"dismissed acme/api#412 from your inbox on this Mac only; nothing changed on GitHub"}
 ```
 
 ### Limits
@@ -2654,7 +2716,7 @@ $ curl -s http://127.0.0.1:47615/api/health        # no cookie
 | Idle connection | 5 s (`REQUEST_TIMEOUT_MS`) without a byte, whether it sent nothing or stopped inside a header | `socket.setTimeout` on each connection | the socket is destroyed at 5 s |
 | Header and request time | 5 s (`REQUEST_TIMEOUT_MS`) from the first byte of a request to its complete header (`headersTimeout`) and to its end (`requestTimeout`); Node checks them once a second (`connectionsCheckingInterval: 1000`) | the HTTP server | a header sent a byte at a time, so the idle limit never fires, is closed within about 6 s (5 s plus the check); a silent socket is closed at 5 s by the idle limit |
 | Time per request | 5 s (`REQUEST_TIMEOUT_MS`) from a complete request to its answer | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
-| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass | `readBody` | `413`, with `Connection: close` |
+| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass (for an action, after guards 1 to 4, 7, 8 and 9) | `readBody` | `413`, with `Connection: close` |
 | Response | 1,000,000 characters of JSON | `json()` | `500 response too large` |
 | One-time codes | 4 waiting at most (`MAX_CODES`), 60 s each (`CODE_TTL_MS`), single use | `localApi.ts` | `429` until one is used or has expired |
 | Rows read | inbox: the inbox's own bounds (1000 candidates, 500 recent rows); usage: 30 days, 100 attempts shown; activity 200; one pull: 100 jobs, 500 and 500 rows | `localApi.ts` constants | older rows are not shown |
@@ -2700,12 +2762,31 @@ timer. Everything that can be decided without a page is a function in `render.js
 | `newRequestCounter()` | each load takes a number; only the newest load's reply may be drawn, so a slow Home reply can never overwrite the Activity screen the owner has since opened |
 | `refreshSucceeded` and `refreshFailed` | the banner and what the live region says (below) |
 | `unkeyedFocusables(nodes)` | which links or buttons of a screen have no `data-key` (a test requires none) |
+| `parseAction(data)` | the action a button stands for, from its `data-action`, `data-repo` and `data-number`; null when the kind is unknown or a pull request action's repository or number fails the same plain-name rule as a link, so an edited button asks for nothing |
+| `confirmView(action)` | the dialog's sentence and its confirm label for each action ("Dismiss acme/api#412 from your inbox on this Mac? Nothing changes on GitHub.") |
+| `actionRequest(action)` | the one path an action posts to, built from the checked parts, and the fixed body `{}` |
+| `actionOutcome(status, body, kind)` | what an answer means: a refused session (403) signs out; a `503` or status 0 (no reply) is `pending`, "PRowlet may still be doing that; the screen will show it shortly."; otherwise the window's wording for a known pause or resume result, else the command's sentence without backticks, led by "Could not do that:" when it refused, or one fixed sentence for an answer that cannot be read |
+| `noticeLifetime(outcome)` | how long the notice stays: 15 seconds (`NOTICE_FADE_MS`) for a success or a pending answer, null for a failure, which stays until the next action or screen |
+| `newActionGate()` | one action at a time: `start` says whether another may begin while one is running, `release` ends it |
 
 *Focus.* The screen is rebuilt when its data changes and once a minute (the words of "5 minutes ago"). Every link and
 button in a screen has a stable `data-key` (`card-<id>`, `gh-<id>`, `recent-<id>`, `act-<id>` (the history row's id), `use-<attempt key>`, `back`), and
 every screen title has the key `title` (so focus on it survives the minute redraw); after a rebuild `app.js` puts focus
 back on the element with the key it had. The skip link ("Skip to the content") moves focus to the main region and leaves
 the address alone: its `#screen` would otherwise be read as an unknown screen and show Home.
+
+*Actions.* A button (`pause`, `resume`, `review-again`, `dismiss`; keys `action-pause`, `action-resume`, `review-<id>`,
+`dismiss-<id>`, `review-pull`, `dismiss-pull`) carries only its action and, for a pull request, the repository and number
+it was drawn for. A click is read by one delegated listener on the screen, checked again by `parseAction`, and opens the
+page's static `<dialog>` (`showModal`, so the rest of the page is inert and Tab stays inside). Focus starts on Cancel;
+Esc fires the dialog's cancel and closes it; Cancel and Esc put focus back on the button by its key (a refresh may have
+drawn the screen again meanwhile), Enter on the confirm button confirms. Confirming posts the fixed JSON body with the
+session cookie, disables every action button until the answer arrives (the buttons drawn by a refresh meanwhile are disabled
+too), then shows the sentence in the notice at the top of the page and announces it once (the live region is cleared
+first, so a repeated sentence is heard again), reads the screen again without its own announcement, and puts focus back on
+the button's key, or on the title when the card is gone. A new screen clears the notice; a success or pending notice also clears itself after 15 seconds, and a failure stays until the next action or screen. Observed in headless Chrome against
+a scratch server (the guards require an `Origin` equal to the page's own and `Sec-Fetch-Site: same-origin`): the page's POST
+from a signed-in window passed every guard, and nothing was refused or logged.
 
 *Announcements.* The page has one polite live region. Pressing Refresh announces what the screen holds ("2 pull requests
 need you. Updated at 15:05."). An automatic refresh announces only these, once each: the "Needs you" count went up ("3 pull

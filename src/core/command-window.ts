@@ -6,14 +6,65 @@
 //   page files missing: the API still listens (the menu-bar icon reads it), but the status is "no_page", so `status`
 //   and `prowlet open` say the window cannot open.
 //
+// The window's four actions (pause, resume, review again, dismiss) run the terminal's own command handlers
+// (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`) with the same ports, each with an `Io` that
+// keeps what the command printed; the answer is the command's last line, cleaned like the terminal UI's notice.
+//
 // The state database's `windowStatus` is what `prowlet status` and `doctor` read, from their own process.
 
-import type { CommandContext } from './commands.js'
+import { dismissCommand } from './command-dismiss.js'
+import { pauseCommand, resumeCommand } from './command-pause.js'
+import { reviewCommand } from './command-review.js'
+import type { CommandContext, Handler } from './commands.js'
 import { launcherName } from './launcher.js'
 import { createLocalApi, createRefusalLog } from './localApi.js'
-import type { ApiStore, PageFiles } from './localApi.js'
+import type { ActionResult, ApiStore, PageFiles, WindowActions } from './localApi.js'
+import { cleanLine } from './notifyEvent.js'
 import type { ProwletConfig } from './config.js'
 import type { WatchState } from './watch-types.js'
+
+/** The longest sentence an action answers with. */
+const ANSWER_MAX = 400
+
+/**
+ * The actions of the window: each calls the terminal's handler with the arguments the terminal would be given.
+ *
+ * The handlers re-read config.toml and pin the account on their app port, which is the running service's own. The
+ * service moves its pin only in `turn()`, at the next watch pass after the account changes in config.toml, and clears
+ * its stored login in the same step. An action must not move it: outside `turn()` the new account's token would
+ * sit beside the old stored login until the next pass. So the context given to the handlers has a `pinAccount`
+ * that does nothing. This is safe because none of the four commands reads a
+ * token or calls GitHub; they only read the clock and write the state database. An action therefore still runs
+ * when config.toml names another account than the one the service runs with.
+ */
+export function windowActions(serviceContext: CommandContext): WindowActions {
+  const context: CommandContext = {
+    ...serviceContext,
+    ports: {
+      ...serviceContext.ports,
+      app: { ...serviceContext.ports.app, pinAccount: () => undefined },
+    },
+  }
+  const run = async (handler: Handler, args: readonly string[]): Promise<ActionResult> => {
+    const lines: string[] = []
+    const keep = (text: string): void => {
+      lines.push(...text.split('\n').filter((line) => line.trim() !== ''))
+    }
+    const exit = await handler({
+      args,
+      io: { out: keep, err: keep },
+      ports: context.ports,
+    })
+    const last = (lines[lines.length - 1] ?? '').replace(/^prowlet: /, '')
+    return { exit, message: cleanLine(last, ANSWER_MAX) || `finished with exit code ${exit}` }
+  }
+  return {
+    pause: () => run(pauseCommand, []),
+    resume: () => run(resumeCommand, []),
+    reviewAgain: (repo, number) => run(reviewCommand, [`${repo}#${number}`]),
+    dismiss: (repo, number) => run(dismissCommand, [`${repo}#${number}`]),
+  }
+}
 
 export type RunningWindow = { close(): Promise<void> }
 
@@ -72,6 +123,7 @@ export async function openWindow(args: {
     pages,
     read,
     lock: app.lock,
+    actions: windowActions(context),
     clock,
     refused: createRefusalLog({ clock, say }),
     // The launcher file of a spent code holds nothing live any more; remove it so `prowlet open` can return.

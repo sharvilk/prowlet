@@ -48,6 +48,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
   "Could not reach PRowlet since HH:MM" until one works; keyboard focus stays put when the screen is redrawn; a screen
   reader hears a rise in "Needs you", a change of the service's state, and the loss and return of contact, once each.
 - `GET /api/settings` in the local API: the settings in force, read only, never a token, a path or a webhook address.
+- The window can now act, with four buttons that each run the very command the terminal runs: **Pause** or **Resume**
+  (on the status strip), **Ask for a fresh review** and **Dismiss** (on each Home card and on the pull request screen).
+  Each asks first in a dialog that names the pull request and what will happen (a dismissal is on this Mac only and
+  changes nothing on GitHub; a fresh review costs one review when it runs, and PRowlet says if it is already reviewed
+  at its current head). The answer is shown and announced once: the command's own sentence, except that Pause and Resume are worded for the
+  window ("Paused. No review starts until you resume; ..."); a success fades after 15 seconds, a failure stays, and a
+  slow answer reads "PRowlet may still be doing that; the screen will show it shortly." An action never changes the
+  GitHub account the running service uses. The window still never
+  changes a setting, the approvals switch or a repository's publish or approve, and posting the draft is not in it yet.
+  In the local API: `POST /api/pause`, `/api/resume`, `/api/review-again/<owner>/<repo>/<number>` and
+  `/api/dismiss/<owner>/<repo>/<number>`, each needing the session cookie, the page's own origin, `Sec-Fetch-Site:
+  same-origin` (a missing header is refused), a JSON content type and the body `{}`.
 
 ### Changed
 
@@ -55,6 +67,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `prowlet open` makes (60 seconds, single use, at most 4 waiting). The token stays in its file and goes only in the
   header of the request that asks for a code. A request whose `Sec-Fetch-Site` header says `cross-site` or `same-site` is
   refused. (The local API has no release yet, so nothing outside the repository used the old swap.)
+
+- `prowlet status`, `init`, `doctor` and the notices now say plainly which GitHub account PRowlet acts as, without the
+  word "pinned": the `account` row reads `@<login> (stays the same if you switch accounts in gh)`, and `init` lists
+  `GitHub account: none -> @<login>` and confirms `PRowlet acts as @<login>, even if you switch accounts in gh.`
+- `prowlet status` no longer lists a `pinned` row for every watched repository. It shows one `repository` line only for
+  a repository on your allow-list with `approve = true` whose recorded id cannot be read, because every review there then
+  comes to you in the inbox instead of being posted or approved.
+- The `today` row names where a daily limit comes from: `10 of 10 reviews (max_reviews_per_day in config.toml)`.
+- `prowlet status` says "paused" once: while reviewing is paused the `next` row, which repeated it, is left out.
 
 ### Fixed
 

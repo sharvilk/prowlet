@@ -36,6 +36,7 @@ import {
   requestListener,
   safeEqual,
 } from '../../src/ports/window.js'
+import { NO_ACTIONS } from '../fakes.js'
 
 const ROOT = join(import.meta.dirname, '..', '..', '..')
 const PAGE_FOLDER = join(ROOT, 'src', 'window')
@@ -124,6 +125,7 @@ async function serve(
       acquire: () => Promise.reject(new Error('no')),
     },
     clock: { now: () => Date.parse('2026-11-25T21:00:00Z') },
+    actions: NO_ACTIONS,
     refused: () => undefined,
   })
   const listened = await window.listen({ port: 0, handle })
@@ -601,6 +603,7 @@ describe('the peer address', () => {
         acquire: () => Promise.reject(new Error('no')),
       },
       clock: { now: () => 0 },
+      actions: NO_ACTIONS,
       refused: () => undefined,
     })
     requestListener(real)(request, answerTo())

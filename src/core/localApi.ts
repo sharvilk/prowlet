@@ -1,4 +1,5 @@
-// The read-only local API: what the PRowlet window and the menu-bar icon read from the running service. The
+// The local API, read-only apart from four actions: what the PRowlet window and the menu-bar icon read from the
+// running service, and the window's pause, resume, review-again and dismiss. The
 // functions here are pure; the HTTP server that carries them is ports/window.ts.
 //
 //   request (method, target, peer, port, Host, Sec-Fetch-*, Origin, Cookie, Authorization, body) ──► handle
@@ -17,11 +18,18 @@
 //                                    only as a top-level form navigation (Sec-Fetch-Mode navigate, Sec-Fetch-Dest
 //                                    document, Origin `null`, from the launcher file or from this page's own form)
 //   GET  /api/*        the cookie must carry a live session id ─► the view as JSON          else 403 (cookie)
+//   POST /api/pause, /api/resume, /api/review-again/:owner/:repo/:number, /api/dismiss/:owner/:repo/:number
+//                      the cookie, and also Sec-Fetch-Site same-origin (a missing header is refused), a JSON
+//                      content type and a body of exactly `{}`; the pull request comes from the path and must
+//                      be in the store (else 404). Each runs the very command the terminal runs, through
+//                      `WindowActions`, and answers with that command's own sentence.
 //   anything else      404 or 405
 //
 // The handler holds a read-only slice of the store (`ApiStore`: no method that writes), so no endpoint can change a
-// setting, the approvals switch or a repository's publish or approve; the writes it makes are the cookie it hands
-// back, and the session ids and codes it keeps in memory. Every refusal is a fixed 403 body, and each kind is logged as one fixed line at most once a minute.
+// setting, the approvals switch or a repository's publish or approve. The four actions are the only writes a session
+// can ask for, and they are carried out by `WindowActions`, which the shell builds from the terminal's own commands;
+// nothing from a body or a query is ever a repository, a number, a command or a path. Every refusal is a fixed 403
+// body, and each kind is logged as one fixed line at most once a minute.
 
 import type { ProwletConfig } from './config.js'
 import type { LockPort } from './lockfile.js'
@@ -40,6 +48,7 @@ import {
   readHealth,
   readInbox,
   settingsDocument,
+  INBOX_CANDIDATE_LIMIT,
   usageAttemptDocument,
   usageView,
 } from './views.js'
@@ -155,7 +164,7 @@ export type LocalApiResponse = {
 
 export type LocalApiHandle = (request: LocalApiRequest) => Promise<LocalApiResponse>
 
-export type RefusalKind = 'peer' | 'host' | 'site' | 'origin' | 'cookie' | 'token' | 'code'
+export type RefusalKind = 'peer' | 'host' | 'site' | 'origin' | 'cookie' | 'token' | 'code' | 'type'
 
 /** The one line the service logs for each kind of refusal; never the request's own text. */
 export const REFUSAL_LINES: Record<RefusalKind, string> = {
@@ -166,6 +175,7 @@ export const REFUSAL_LINES: Record<RefusalKind, string> = {
   cookie: 'window: refused a request without a valid session',
   token: 'window: refused a code request with the wrong token',
   code: 'window: refused a session request with a wrong, used or expired code',
+  type: 'window: refused a write with the wrong content type',
 }
 
 /** Each kind is logged at most once in this long. */
@@ -202,6 +212,20 @@ export type ApiStore = Pick<
   | 'changeMark'
 >
 
+/** What a command said: its exit code and its last line, cleaned for the page. */
+export type ActionResult = { exit: number; message: string }
+
+/**
+ * The four things a session may ask for, each the very command the terminal runs (`prowlet pause`, `resume`,
+ * `review`, `dismiss`) with the same checks. `repo` is the lower-case `owner/name` the path named.
+ */
+export type WindowActions = {
+  pause(): Promise<ActionResult>
+  resume(): Promise<ActionResult>
+  reviewAgain(repo: string, number: number): Promise<ActionResult>
+  dismiss(repo: string, number: number): Promise<ActionResult>
+}
+
 export type LocalApiDeps = {
   /** The install's token. */
   token: string
@@ -218,6 +242,8 @@ export type LocalApiDeps = {
   /** What this request reads: the settings and the store in force now. */
   read(): { config: ProwletConfig; store: ApiStore }
   lock: LockPort
+  /** Carries out the actions the window may ask for. */
+  actions: WindowActions
   clock: Clock
   /** Told of each refusal; the service logs it. */
   refused(kind: RefusalKind): void
@@ -235,7 +261,11 @@ const FAILED = '{"error":"the service could not answer"}'
 const RESPONSE_TOO_LARGE = '{"error":"response too large"}'
 
 const LOOPBACK_PEERS = ['127.0.0.1', '::ffff:127.0.0.1']
+const PAUSE_PATH = '/api/pause'
+const RESUME_PATH = '/api/resume'
 const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
+const ACTION_PATH = /^\/api\/(review-again|dismiss)\/([^/]+)\/([^/]+)\/([^/]+)$/
+const JSON_TYPE = /^application\/json\s*(;.*)?$/i
 const FORM = 'application/x-www-form-urlencoded'
 const PULL_NUMBER = /^[1-9][0-9]{0,8}$/
 
@@ -527,6 +557,64 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     })
   }
 
+  /** Whether the store knows this pull request: a job, an outcome or an item waiting on the owner. */
+  const knownPull = (store: ApiStore, repo: string, number: number): boolean =>
+    store.listPullJobs(repo, number, 1).length > 0 ||
+    store.listOutcomes(repo, number).length > 0 ||
+    store
+      .listInboxCandidates(INBOX_CANDIDATE_LIMIT)
+      .some((n) => n.repo === repo && n.number === number)
+
+  // One action at a time, so two clicks never run a command on top of each other.
+  let actionQueue: Promise<unknown> = Promise.resolve()
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const turn = actionQueue.then(work, work)
+    actionQueue = turn.catch(() => undefined)
+    return turn
+  }
+
+  /** An action: the guards the session check leaves, then the command. The body says nothing; the path says which. */
+  const act = async (request: LocalApiRequest, path: string): Promise<LocalApiResponse> => {
+    if (request.method !== 'POST') return answer(405, NOT_ALLOWED)
+    // A program sends no Sec-Fetch-Site; a page always does, and an action is only ever the page's own request.
+    if (request.secFetchSite !== 'same-origin') return refuse('site')
+    if (!JSON_TYPE.test(request.contentType ?? '')) return refuse('type')
+    let run: () => Promise<ActionResult>
+    let pull: { repo: string; number: number } | null = null
+    if (path === PAUSE_PATH) run = () => deps.actions.pause()
+    else if (path === RESUME_PATH) run = () => deps.actions.resume()
+    else {
+      const match = ACTION_PATH.exec(path)
+      if (match === null) return answer(404, NOT_FOUND)
+      const [, which, owner, name, digits] = match as unknown as [
+        string,
+        string,
+        string,
+        string,
+        string,
+      ]
+      const repo = `${owner}/${name}`
+      if (!isPlainRepo(repo) || !PULL_NUMBER.test(digits)) return answer(404, NOT_FOUND)
+      const found = { repo: repo.toLowerCase(), number: Number(digits) }
+      pull = found
+      run =
+        which === 'dismiss'
+          ? () => deps.actions.dismiss(found.repo, found.number)
+          : () => deps.actions.reviewAgain(found.repo, found.number)
+    }
+    const body = await readJson(request)
+    if (isAnswer(body)) return body
+    if (Object.keys(body).length > 0) return answer(400, BAD_REQUEST)
+    if (pull !== null && !knownPull(deps.read().store, pull.repo, pull.number)) {
+      return answer(404, NOT_FOUND)
+    }
+    const result = await inTurn(run)
+    inboxCache = null
+    const ok = result.exit === 0
+    const reply = json({ ok, result: ok ? 'done' : 'failed', message: result.message })
+    return ok ? reply : { ...reply, status: reply.status === 200 ? 422 : reply.status }
+  }
+
   return async (request) => {
     try {
       const kind = guardRefusal(request)
@@ -546,6 +634,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       }
       const cookie = sessionCookie(request.cookie)
       if (cookie === undefined || !liveSession(cookie, deps.clock.now())) return refuse('cookie')
+      if (path === PAUSE_PATH || path === RESUME_PATH || ACTION_PATH.test(path)) {
+        return await act(request, path)
+      }
       if (request.method !== 'GET') return answer(405, NOT_ALLOWED)
       return await read(path)
     } catch {
