@@ -1430,10 +1430,9 @@ else:
  blocking notes                           "Not approved because:" (posted)   bullets (posted)                     notification summary
  only limits                              approving is left to the reviewer  none                                 every limit clause, in order
  only about the pull request              the first note's clause            those notes' texts                   the first note's clause
- both                                     the first pull-request clause      those texts, then "Approving is      the first note's clause, then each
-                                                                             left to the reviewer." once          limit clause, and the first
-                                                                                                                  pull-request clause if a limit
-                                                                                                                  came first
+ both                                     the first pull-request clause      those texts, then "Approving is      every limit clause and the first
+                                                                             left to the reviewer." once          pull-request clause, in the
+                                                                                                                  review's order
 ```
 
 `publicNotApprovedSentence` and `publicStateLines` (in `approvalGates.ts`) build the public text; `notApprovedSentence`

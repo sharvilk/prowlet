@@ -38,6 +38,7 @@ import {
   dryDraftNotification,
   dryPostedNotification,
   publisherNotification,
+  REASON_PREFIX,
 } from './notifications.js'
 import type { NewNotification, NotifiedJob, PublisherEvent } from './notifications.js'
 import { panelVerdict } from './panelVerdict.js'
@@ -639,9 +640,7 @@ function posted(
       kind: 'posted',
       counts: countsOf(p.findings, true),
       // The Comment words this reason neutrally for the author; the owner is told the exact one.
-      ...(notApprovedText === undefined
-        ? {}
-        : { summary: `Not approved because: ${notApprovedText}.` }),
+      ...(notApprovedText === undefined ? {} : { summary: `${REASON_PREFIX}${notApprovedText}.` }),
     }),
     ...outcomeFor(input, p, 'posted', reviewId, holds ? { holdsApproval: true } : {}),
     note: `${note} as review ${reviewId}`,

@@ -35,7 +35,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   The Comment says "approving is left to the reviewer" once instead, after any clauses about the pull request itself
   (failing checks, a conflict, a branch that is behind, a draft), which stay as they were. Your notification and a
   private draft keep the exact clauses, and the notification now names a reading limit even when a clause about the
-  pull request comes first.
+  pull request comes first. A posted findings Comment drops the same limit text from its bullets and gains
+  "Approving is left to the reviewer." when a limit blocks an approval.
 - The review list of a pull request is now read while GitHub's `Link` header names a next page or the page is full
   (up to 500 reviews), instead of stopping at the first page of fewer than 100 reviews. A list is complete only when
   the last page has no next link and is short or empty; a next link or a full page at the fifth page, or a next link

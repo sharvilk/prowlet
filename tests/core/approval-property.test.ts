@@ -8,7 +8,8 @@ import { describe, it } from 'node:test'
 
 import { NOT_APPROVED_SENTENCES, NOT_APPROVED_VOICE } from '../../src/core/approvalGates.js'
 import type { NotApprovedWhy } from '../../src/core/approvalGates.js'
-import type { PrState } from '../../src/core/prState.js'
+import { STATE_UNREAD_NOTE, stateBlocks } from '../../src/core/prState.js'
+import type { PrState, StateNote } from '../../src/core/prState.js'
 import { clearState } from '../approvalFixtures.js'
 import { HEAD, WORKFLOW_DIFF, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
@@ -53,6 +54,22 @@ const LIMIT_SUMMARIES = new Set<string>(
       `Not approved because: ${LIMIT_CLAUSES.filter((_c, bit) => (mask >> bit) % 2 === 1).join('; ')}.`,
   ),
 )
+
+/** The state notes that stop an approval for a generated state; an unreadable state is one limit of its own. */
+function blockingNotesOf(state: PrState | 'throws' | undefined): StateNote[] {
+  return state === 'throws' ? [STATE_UNREAD_NOTE] : stateBlocks(state ?? clearState(HEAD))
+}
+
+/** The sentences behind those clauses, which a posted body must not carry either. */
+const LIMIT_TEXTS = [
+  "The pull request's state could not be read.",
+  'Not approvable: whether there is a merge conflict could not be read.',
+  'Not approvable: the checks could not be read.',
+  'Not approvable: a check result was not one PRowlet recognises.',
+  'Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.',
+  'Whether the branch is behind its base could not be read.',
+  'Whether the base requires an up-to-date branch could not be read.',
+]
 
 const OTHER_HEAD = 'd'.repeat(40)
 
@@ -115,6 +132,8 @@ describe('property: an approval is written exactly when every gate holds, at bot
       rand() < odds ? good : pick(others)
     let approvals = 0
     let comments = 0
+    let limitOnly = 0
+    let bulleted = 0
 
     for (let n = 0; n < 4000; n++) {
       const publish = mostly('post' as const, ['draft'] as const)
@@ -259,12 +278,36 @@ describe('property: an approval is written exactly when every gate holds, at bot
         assert.deepEqual([t.w.commented(), t.w.created()], [[], []], 'no review beside it')
       } else assert.equal(t.logs.length, 0, 'no record of an approval that was not written')
       comments += t.w.commented().length
+      // a Comment says what the last look saw, which only differs from the first when the decision went ahead
+      const seen = decisionOk && stateLater !== undefined ? stateLater : state
       for (const sent of t.w.commented()) {
         const reason = /Not approved because: [^\n]*/.exec(sent.body)?.[0] ?? ''
         for (const why of OWNER_SIDE) {
           assert.ok(!reason.includes(NOT_APPROVED_SENTENCES[why]), `${why} leaked: ${reason}`)
         }
         assert.ok(!/prowlet approvals|\byou\b/i.test(reason), reason)
+        // nothing about PRowlet's own reading limits reaches a posted body, headline or bullets
+        for (const limit of [...LIMIT_CLAUSES, ...LIMIT_TEXTS]) {
+          assert.ok(!sent.body.includes(limit), `a limit leaked into the body: ${limit}`)
+        }
+        for (const clause of NOT_APPROVED_VOICE_CLAUSES) {
+          const said = sent.body.toLowerCase().split(clause).length - 1
+          assert.ok(said <= 1, `the neutral wording is said ${said} times`)
+        }
+        // when the hold is the pull request's state, every blocking note about the pull request itself is a bullet
+        const aboutPull = blockingNotesOf(seen).filter((n) => !n.ownLimit && !n.ownerSide)
+        if (
+          aboutPull[0] !== undefined &&
+          reason === `Not approved because: ${aboutPull[0].because}.`
+        ) {
+          bulleted++
+          for (const note of aboutPull) {
+            assert.ok(
+              sent.body.includes(`- ${note.text}`),
+              `a blocking note is missing: ${note.text}`,
+            )
+          }
+        }
       }
       for (const sent of t.w.commented()) {
         const said = /Not approved because: ([^\n]*)\./.exec(sent.body)?.[1]
@@ -280,6 +323,34 @@ describe('property: an approval is written exactly when every gate holds, at bot
         const sameClause =
           summary === `Not approved because: ${said}.` ||
           summary.startsWith(`Not approved because: ${said}; `)
+        // A hold about the pull request names the first blocking note's clause, then every limit clause and the first
+        // clause about the pull request itself, in the review's order and nothing else.
+        const blocking = blockingNotesOf(seen)
+        const firstAboutPull = blocking.find((n) => !n.ownLimit && !n.ownerSide)
+        if (firstAboutPull !== undefined && said === firstAboutPull.because) {
+          const clauses = blocking
+            .filter((n, i) => i === 0 || (n.ownLimit && !n.ownerSide) || n === firstAboutPull)
+            .map((n) => n.because)
+          assert.equal(
+            summary,
+            `Not approved because: ${clauses.join('; ')}.`,
+            'the owner is told the whole hold',
+          )
+        }
+        if (stateLimits) {
+          limitOnly++
+          const carried = blockingNotesOf(seen)
+            .filter((n) => n.ownLimit && !n.ownerSide)
+            .map((n) => n.because)
+          // a state the last look could not read ends in the one fixed sentence instead of a state hold
+          const expected =
+            carried.length === 0 ? NOT_APPROVED_SENTENCES.unreadable : carried.join('; ')
+          assert.equal(
+            summary,
+            `Not approved because: ${expected}.`,
+            'the owner is told every limit the state carries, in the review order',
+          )
+        }
         assert.ok(
           neutral ? exact.length === 1 || stateLimits : sameClause,
           `the owner is told the exact reason: ${summary} for ${said}`,
@@ -296,6 +367,8 @@ describe('property: an approval is written exactly when every gate holds, at bot
       assert.ok(t.w.calls.length <= 1, 'at most one write per review')
     }
     assert.ok(approvals > 100, `only ${approvals} approvals were generated`)
+    assert.ok(limitOnly > 20, `only ${limitOnly} limit-only holds were generated`)
+    assert.ok(bulleted > 20, `only ${bulleted} state holds with bullets were generated`)
     assert.ok(comments > 100, `only ${comments} Comments were generated`)
   })
 

@@ -313,7 +313,8 @@ export type PublisherEvent = {
 /** Longest summary a row keeps; the notifier shortens it further for display. */
 export const MAX_SUMMARY_CHARS = 300
 
-const REASON_PREFIX = 'Not approved because: '
+/** What a reason summary starts with; `clipSummary` cuts by clause only after it. */
+export const REASON_PREFIX = 'Not approved because: '
 const MORE_CLAUSES = 'and more'
 
 /**
