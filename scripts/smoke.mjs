@@ -38,7 +38,10 @@ for (const name of [
 
 // With no account pinned a stateful command refuses; with one it works against the empty state folder.
 const refused = run('status')
-if (refused.status !== 1 || !refused.stderr.includes('config.toml has no [github] account')) {
+if (
+  refused.status !== 1 ||
+  !refused.stderr.includes('config.toml does not say which GitHub account PRowlet acts as')
+) {
   fail(`status without an account exited ${refused.status}, not 1 with the account sentence`)
 }
 writeFileSync(join(state, 'config.toml'), '[github]\naccount = "octo-owner"\n')

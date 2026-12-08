@@ -84,9 +84,9 @@ export function failureSentence(stored: string | null): string {
 const WATCH_FAILURE: Readonly<Record<FailureKind, string>> = {
   token_unavailable: 'the GitHub login is not available (is `gh` installed and signed in?)',
   account_unavailable:
-    'the GitHub account PRowlet is pinned to cannot be used (`prowlet doctor` says what to do)',
+    'the GitHub account PRowlet acts as cannot be used (`prowlet doctor` says what to do)',
   account_mismatch:
-    'GitHub answered as another account than the one PRowlet is pinned to, so GitHub work is stopped (`prowlet doctor` says what to do)',
+    'GitHub answered as another account than the one PRowlet acts as, so GitHub work is stopped (`prowlet doctor` says what to do)',
   auth: 'GitHub rejected the login',
   forbidden: 'GitHub refused access',
   rate_limited: 'GitHub is rate-limiting requests',

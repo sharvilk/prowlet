@@ -76,11 +76,11 @@ describe('edits to the pinned account', () => {
 
   it('describes pinning an account that was not pinned, and a change of account, in words', () => {
     assert.deepEqual(describeChanges(read(unpinned), { account: 'octo-owner' }), [
-      'GitHub account: not pinned -> pinned to @octo-owner',
+      'GitHub account: none -> @octo-owner',
     ])
     const pinned = '[github]\naccount = "octo-owner"\n'
     assert.deepEqual(describeChanges(read(pinned), { account: 'other-one' }), [
-      'GitHub account: @octo-owner -> pinned to @other-one',
+      'GitHub account: @octo-owner -> @other-one',
     ])
   })
 

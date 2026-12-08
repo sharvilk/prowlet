@@ -80,6 +80,21 @@ release. This file is not part of the npm package; each GitHub release quotes it
   header of the request that asks for a code. A request whose `Sec-Fetch-Site` header says `cross-site` or `same-site` is
   refused. (The local API has no release yet, so nothing outside the repository used the old swap.)
 
+- `prowlet status`, `init`, `doctor` and the notices now say plainly which GitHub account PRowlet acts as, without the
+  word "pinned": the `account` row reads `@<login> (stays the same if you switch accounts in gh)`, and `init` lists
+  `GitHub account: none -> @<login>` and confirms `PRowlet acts as @<login>, even if you switch accounts in gh.`
+- `prowlet status` no longer lists a `pinned` row for every watched repository. It shows one `repository` line only for
+  a repository on your allow-list with `approve = true` whose recorded id cannot be read, because every review there then
+  comes to you in the inbox instead of being posted or approved.
+- The `today` row names where a daily limit comes from: `10 of 10 reviews (max_reviews_per_day in config.toml)`.
+- `prowlet status` says "paused" once: while reviewing is paused the `next` row, which repeated it, is left out.
+
+### Fixed
+
+- On macOS every review was sent to you as "could not cover everything" because PRowlet did not count the files the
+  review opened: the temporary folder is reached through a link and the reads were reported by its real path. For the
+  same reason, findings the verifier refuted after reading a file by its real path stayed blocking.
+
 ## [0.1.0-beta.6] - 2026-12-08
 
 ### Added

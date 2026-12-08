@@ -449,7 +449,7 @@ describe('a pinned account', () => {
     assert.equal(report.failure?.message, accountMismatchSentence('octo-owner'))
     assert.equal(
       accountMismatchSentence('octo-owner'),
-      'GitHub answered as another account than @octo-owner, the one PRowlet is pinned to, so it stopped all GitHub work; check `gh auth status` shows @octo-owner signed in (a renamed account needs `prowlet init` again)',
+      'GitHub answered as another account than @octo-owner, the one PRowlet acts as, so it stopped all GitHub work; check `gh auth status` shows @octo-owner signed in (a renamed account needs `prowlet init` again)',
     )
     assert.deepEqual(e.gh.paths(), ['/user'])
     assert.equal(store.getState().login, null)
