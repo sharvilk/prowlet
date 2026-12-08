@@ -63,10 +63,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   check runs) was reported as "a check result was not one PRowlet recognises", a reading limit the pull request's
   author cannot act on. Both now count as a failed check, so the reason says the checks have not passed and the
   author sees it; a conclusion GitHub has not documented is still not recognised and still blocks an approval.
-- A required check that has not reported at all (no check run and no status of that name on the head) was called
+- A required check that has not reported at all (no check run and no status of that name on the head, or, for a check pinned to one app, only a run of that name from another app) was called
   "the checks are still running", though nothing had been read as running. It now has its own reason, "a required
-  check has not reported", which the author can act on (a misnamed or path-filtered required check stays in this
-  state until the workflow or the name is fixed). A required check that is running still reads as running, and an
+  check has not reported", which the author or the repository's maintainers can act on (a misnamed requirement, or a
+  path-filtered or disabled workflow, stays in this state until the maintainers fix it). A required check that is running still reads as running, and an
   approval is still held in both cases.
 - A branch that is behind its base, where whether the base requires an up-to-date branch could not be read, was
   reported as behind "which needs it up to date", claiming a requirement PRowlet had not read. The reason now says

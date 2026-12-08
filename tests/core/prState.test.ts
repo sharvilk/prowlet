@@ -204,6 +204,24 @@ describe('checks', () => {
       'pending',
     ],
     [
+      'one required check missing while another is running is pending, not not_reported',
+      {
+        status: statusesOf(
+          ...requiredStatuses().slice(2),
+          status(REQUIRED[1] as string, 'pending', 99),
+        ),
+      },
+      'pending',
+    ],
+    [
+      'a required check missing while an optional run is queued is pending, not not_reported',
+      {
+        status: statusesOf(...requiredStatuses().slice(1)),
+        runs: runsOf(run('optional / slow', 'queued', null, 1)),
+      },
+      'pending',
+    ],
+    [
       'a required run that is in progress',
       {
         rules: ok(rulesWith(null, { contexts: ['ci / test'] })),
