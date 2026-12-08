@@ -4575,7 +4575,9 @@ describe('the local API beside the loop', () => {
     const r = rig()
     r.state.config = `${CONFIG}[window]\nenabled = false\n`
     r.window.tokenFails = true
-    r.state.held = false
+    const folder = r.app.paths.folder
+    await r.setup.files.writeAtomic(`${folder}/window-token`, 'left-from-an-earlier-start', 0o600)
+    await r.setup.files.writeAtomic(`${folder}/window-open-abcdefgh.html`, 'old launcher', 0o600)
     let during: unknown
     r.state.onSleep = (n) => {
       if (n !== 1) return
@@ -4588,6 +4590,16 @@ describe('the local API beside the loop', () => {
     assert.deepEqual(during, { port: DEFAULT_WINDOW_PORT, error: 'off', pid: r.window.pid })
     assert.equal(out.includes('window:'), false, 'no failure line: the token was never asked for')
     assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+    assert.equal(
+      await r.setup.files.exists(`${folder}/window-token`),
+      false,
+      'the old token is removed',
+    )
+    assert.equal(
+      await r.setup.files.exists(`${folder}/window-open-abcdefgh.html`),
+      false,
+      'old launcher swept',
+    )
   })
 
   it('status says the window is off, and that a changed setting waits for a restart', async () => {

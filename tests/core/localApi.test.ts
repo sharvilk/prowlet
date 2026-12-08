@@ -1282,6 +1282,10 @@ describe('windowSentence off', () => {
       windowSentence({ port: 47615, error: null, pid: 5 }, 5, false) ?? '',
       /^local API on 127\.0\.0\.1:47615; config\.toml now has \[window\] enabled = false: restart/,
     )
+    assert.match(
+      windowSentence({ port: 47615, error: 'in_use', pid: 5 }, 5, false) ?? '',
+      /in use; set window\.port; config\.toml now has \[window\] enabled = false: restart/,
+    )
     assert.equal(windowSentence({ port: 47615, error: 'off', pid: 5 }, 6, false), null)
   })
 })

@@ -121,7 +121,8 @@ export async function serviceChecks(
   ports: Pick<Ports, 'processes' | 'setup' | 'app' | 'clock' | 'sleeper'>,
   store: StateView | null,
   openFailure: string | null = null,
-  windowEnabled = true,
+  /** `[window] enabled` as config.toml says now; null when the file cannot be read. */
+  windowEnabled: boolean | null = true,
 ): Promise<CheckResult[]> {
   const { setup } = ports
   const manager = await detectManager(setup)
@@ -341,15 +342,19 @@ export async function serviceChecks(
         ? result(
             'service.window',
             'ok',
-            windowEnabled
-              ? `The window is off: it was switched off when the service started, and config.toml has it on now. Run \`prowlet service install\` to restart the service.`
-              : 'The window is switched off (`[window] enabled = false`); that is a choice, not a problem.',
+            windowEnabled === null
+              ? 'The window was switched off when the service started; `config.toml` cannot be read, so whether it is on now is not known.'
+              : windowEnabled
+                ? `The window is off: it was switched off when the service started, and config.toml has it on now. Run \`prowlet service install\` to restart the service.`
+                : 'The window is switched off (`[window] enabled = false`); that is a choice, not a problem.',
           )
         : window.error === null
           ? result(
               'service.window',
               'ok',
-              `The window's local API listens on 127.0.0.1:${window.port}.`,
+              windowEnabled === false
+                ? `The window's local API listens on 127.0.0.1:${window.port}, but config.toml now has the window switched off. Run \`prowlet service install\` to restart the service and apply it.`
+                : `The window's local API listens on 127.0.0.1:${window.port}.`,
             )
           : window.error === 'no_page'
             ? result(

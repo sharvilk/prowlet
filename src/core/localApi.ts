@@ -667,12 +667,12 @@ export function windowSentence(
       ? `window off (switched off when the service started); ${WINDOW_RESTART}`
       : 'window off ([window] enabled = false)'
   }
-  const switchedOffSince = enabled
-    ? ''
-    : `; config.toml now has [window] enabled = false: ${WINDOW_RESTART}`
-  if (status.error === null) return `local API on 127.0.0.1:${status.port}${switchedOffSince}`
-  if (status.error === 'no_page') return 'window unavailable: page files missing'
+  // The service reads the setting only at start: a window that is up, or failed, while config.toml now says off
+  // is told how to apply it.
+  const restart = enabled ? '' : `; config.toml now has [window] enabled = false: ${WINDOW_RESTART}`
+  if (status.error === null) return `local API on 127.0.0.1:${status.port}${restart}`
+  if (status.error === 'no_page') return `window unavailable: page files missing${restart}`
   return status.error === 'in_use'
-    ? `window unavailable: port ${status.port} in use; set window.port`
-    : `window unavailable: could not start on port ${status.port}; the service log says why`
+    ? `window unavailable: port ${status.port} in use; set window.port${restart}`
+    : `window unavailable: could not start on port ${status.port}; the service log says why${restart}`
 }

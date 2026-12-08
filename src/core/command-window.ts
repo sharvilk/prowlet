@@ -19,7 +19,7 @@ import { dismissCommand } from './command-dismiss.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { reviewCommand } from './command-review.js'
 import type { CommandContext, Handler } from './commands.js'
-import { launcherName } from './launcher.js'
+import { LAUNCHER_STALE_MS, launcherName, sweepLaunchers } from './launcher.js'
 import { WINDOW_TOKEN_NAME, createLocalApi, createRefusalLog } from './localApi.js'
 import type { ActionResult, ApiStore, PageFiles, WindowActions } from './localApi.js'
 import { cleanLine } from './notifyEvent.js'
@@ -99,7 +99,12 @@ export async function openWindow(args: {
 
   if (!enabled) {
     // No token is made and no port is bound; a token left by an earlier start is removed, as nothing serves it now.
-    await setup.files.remove(`${app.paths.folder}/${WINDOW_TOKEN_NAME}`).catch(() => undefined)
+    try {
+      await setup.files.remove(`${app.paths.folder}/${WINDOW_TOKEN_NAME}`)
+      await sweepLaunchers(app.paths.folder, setup.files, LAUNCHER_STALE_MS, clock.now())
+    } catch {
+      say('window: switched off, but the old token file in the state folder could not be removed')
+    }
     record({ port: asked, error: 'off', pid })
     return { close: () => Promise.resolve(clear()) }
   }

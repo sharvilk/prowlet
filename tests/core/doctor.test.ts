@@ -651,6 +651,30 @@ describe('doctor: the service', () => {
     assert.match(l.message, /config\.toml has it on now\. Run `prowlet service install`/)
   })
 
+  it('a window that listens while config.toml has it off: ok, with the restart; a broken config is not assumed on', async () => {
+    const serving = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      config: `${GOOD_CONFIG}\n[window]\nenabled = false\n`,
+      state: { windowStatus: { port: 47615, error: null, pid: 99 } },
+    })
+    const w = (await serving.checks()).by('service.window')
+    assert.equal(w.status, 'ok')
+    assert.equal(
+      w.message,
+      "The window's local API listens on 127.0.0.1:47615, but config.toml now has the window switched off. Run `prowlet service install` to restart the service and apply it.",
+    )
+    const broken = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      config: '[github\n',
+      state: { windowStatus: { port: 47615, error: 'off', pid: 99 } },
+    })
+    const b = (await broken.checks()).by('service.window')
+    assert.equal(b.status, 'ok')
+    assert.match(b.message, /`config\.toml` cannot be read, so whether it is on now is not known/)
+  })
+
   it('the window: absent while the service reports nothing; ok when it listens; a warning with the fix when it cannot', async () => {
     const silent = await machine({ passAgo: 1000, lockHeldBy: 99 })
     assert.equal(

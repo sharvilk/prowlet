@@ -67,6 +67,9 @@ function fail(context: CommandContext, sentence: string): number {
 const WINDOW_OFF =
   'the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet service install`)'
 
+/** What `prowlet open` says when config.toml has the window off but the running service, started with it on, still serves it. */
+const WINDOW_OFF_PENDING = `the window is switched off in config.toml, but the running service still serves it until it restarts; ${WINDOW_RESTART}, or set \`[window] enabled = true\` to keep it`
+
 /** The port the service serves the window on, or the one sentence for why it is not serving. */
 function notServing(
   status: WatchState,
@@ -109,7 +112,12 @@ function notServing(
 
 async function open({ config, store, context }: State, print: boolean): Promise<number> {
   const { app, window, windowClient, browser, setup } = context.ports
-  if (!config.window.enabled) return fail(context, WINDOW_OFF)
+  if (!config.window.enabled) {
+    const holder = await app.lock.inspect()
+    const running = store.getState().windowStatus
+    const serving = holder.held && running?.pid === holder.pid && running.error === null
+    return fail(context, serving ? WINDOW_OFF_PENDING : WINDOW_OFF)
+  }
   const served = notServing(store.getState(), await app.lock.inspect())
   if ('sentence' in served) return fail(context, served.sentence)
   const { port } = served

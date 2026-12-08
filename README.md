@@ -585,8 +585,9 @@ This is what the window (above) reads, and what the menu-bar icon described unde
   local API and opens no port, makes no `window-token` file (and removes one an earlier start left), `prowlet open` says in one
   sentence that the window is switched off and how to switch it on, and `prowlet status` and `prowlet doctor` show
   `window off`, which `doctor` reports as ok, not as a problem. The service reads this setting only when it starts: change it
-  while the service runs and nothing happens until you run `prowlet service install` to restart it; until then `status` shows
-  the difference ("restart with `prowlet service install` to apply"). To switch it on again, write `enabled = true` (or remove
+  while the service runs and the running service does not change until you run `prowlet service install` to restart it; until
+  then `status` and `doctor` show the difference ("restart with `prowlet service install` to apply"). `prowlet open` follows
+  config.toml at once: with the setting off it refuses even while the old service still serves the window, and says so. To switch it on again, write `enabled = true` (or remove
   the line) and restart the service.
 - **The port:** `[window] port` in `config.toml`, a whole number from 1024 to 65535, `47615` unless set (above the
   well-known ports, below macOS's dynamic range, and not a usual development-server port). A change takes effect at the

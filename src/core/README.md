@@ -2547,15 +2547,20 @@ the timer, the token never read) and `tests/ports/screen.test.ts`.
 
 ## The local API and the window (`localApi.ts`, `command-window.ts`, `command-open.ts`, `browser.ts`, `ports/window.ts`, `ports/windowClient.ts`, `ports/browser.ts`, `src/window/`)
 
-**Switching it off:** `[window] enabled = false` (true by default) makes `openWindow` return at once: it makes no token and
-does not listen, removes a `window-token` file an earlier start left, and records
+**Switching it off:** `[window] enabled = false` (true by default) makes `openWindow` return early: it makes no token and
+does not listen, removes a `window-token` file an earlier start left and sweeps stale `window-open-*` launcher files (one
+log line, `window: switched off, but the old token file in the state folder could not be removed`, if that fails), and records
 `windowStatus = { port, error: 'off', pid }` (cleared at stop like any other status). The service reads the setting only
-in `openWindow`, at start, so a change made while it runs applies at the next start. `prowlet open` reads the setting
-from config.toml itself and says it is switched off. `prowlet status` (`windowSentence`, given the setting as config.toml says now)
-shows `window off ([window] enabled = false)`; when config.toml and the running service disagree it adds
-`restart with `prowlet service install` to apply` (a service that started with the window on while config.toml now has it off
-shows `local API on 127.0.0.1:N; config.toml now has [window] enabled = false: restart ...`). `doctor`'s `service.window`
-line is `ok` for an off window, never a warning, and says the same restart sentence when the two disagree.
+in `openWindow`, at start, so a change made while it runs applies at the next start. What each face says, by what the running
+service started with and what config.toml says now:
+
+| Service started | config.toml now | `status` (`windowSentence`) | `doctor` `service.window` (always ok for these) | `prowlet open` |
+| --- | --- | --- | --- | --- |
+| on | on | `local API on 127.0.0.1:N` | listens | opens |
+| on | off | `local API on …:N; config.toml now has [window] enabled = false: restart with `prowlet service install` to apply` (the same note follows any `window unavailable` sentence) | listens, but config.toml has it off: run `prowlet service install` | `the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet service install` to apply, or set `[window] enabled = true` to keep it`, nothing opened |
+| off | off | `window off ([window] enabled = false)` | switched off, a choice not a problem | `the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet service install`)` |
+| off | on | `window off (switched off when the service started); restart with ...` | off since the start; run `prowlet service install` | `the window was switched off when the service started; restart with ...` |
+| off | unreadable | not affected | off since the start; `config.toml` cannot be read, so whether it is on now is not known | follows `loadConfig`'s own error |
 
 **Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
 reviews, the settings and the GitHub token, and the faces read from it. The window can also do four fixed things (pause,
@@ -2953,7 +2958,7 @@ beyond the point of failure:
 
 | Check | What the owner sees |
 | --- | --- |
-| `[window] enabled` in config.toml is not false (checked first, whether or not a service runs) | `prowlet: the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet service install`)` |
+| `[window] enabled` in config.toml is not false (checked first, whether or not a service runs) | `prowlet: the window is switched off; set ...` when no service serves it, or `the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet service install` to apply, or set `[window] enabled = true` to keep it` when the lock holder's status says it listens (table above) |
 | The lock is held (a service is running) | `prowlet: PRowlet is not running, so there is no window to open; run `prowlet start`, or see `prowlet status`` |
 | `windowStatus` exists and was written by the process that holds the lock | `prowlet: the running PRowlet is not serving the window (it may still be starting, or it was started by an older version); see `prowlet status`` |
 | `windowStatus.error` is null | `the window was switched off when the service started; restart with `prowlet service install` to apply` (error `off`: config.toml has the window on now, the running service does not), `the window is unavailable: port N is in use; set window.port in config.toml and restart the service`, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and restart the service`, or `… could not start on port N; the service log says why` |

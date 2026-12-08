@@ -697,13 +697,13 @@ async function pinnedAccount(ports: DoctorPorts): Promise<string | undefined> {
   }
 }
 
-/** `[window] enabled` as config.toml says now; true when the file cannot be read, as the default is on. */
-async function windowEnabled(ports: DoctorPorts): Promise<boolean> {
+/** `[window] enabled` as config.toml says now; null when the file cannot be read or is invalid. */
+async function windowEnabled(ports: DoctorPorts): Promise<boolean | null> {
   try {
     const resolved = resolveConfigFile(ports.app, await ports.app.readConfig())
-    return resolved?.ok === true ? resolved.config.window.enabled : true
+    return resolved?.ok === true ? resolved.config.window.enabled : null
   } catch {
-    return true
+    return null
   }
 }
 
