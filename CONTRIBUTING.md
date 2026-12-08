@@ -32,7 +32,9 @@ pnpm check
 ```
 
 `pnpm check` is the whole gate, and CI runs it: `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test` and
-`pnpm build`. Every change must pass it. Tests use the Node test runner (`node:test`), live under `tests/` mirroring
+`pnpm build`. Every change must pass it. The macOS job is pinned to `macos-15` and is advisory on a pull request,
+because GitHub's macOS runners are often out of capacity: a job GitHub never started is re-run by itself, up to 3 times,
+and a release still needs a passing macOS check on its commit. Tests use the Node test runner (`node:test`), live under `tests/` mirroring
 `src/`, and are deterministic: a clock and a random source are passed in, never read from the machine.
 
 `pnpm stage` builds the folder that would be published and runs the package gate on it. It needs the maintainer's

@@ -1,6 +1,11 @@
 # Lint, format check, typecheck, tests and build: on Linux with Node 22 and 24, and on macOS with Node 24 (the
 # product runs on macOS only), on every push to main and every pull request.
 #
+# The macOS job is pinned to macos-15, not macos-latest: GitHub's free macOS pool is often out of capacity for the
+# newest image, and a job it cannot place is cancelled before any step runs. macOS is not a required check for merging
+# a pull request, so a starved runner cannot block one; release.yml refuses a tag whose commit lacks a passing macOS
+# check, and ci-rerun.yml re-runs a run whose only failures are jobs GitHub never started.
+#
 # GitHub-hosted runners everywhere, with no switch to run on a machine of our own: a pull request from a fork
 # would run its code there.
 
@@ -47,7 +52,7 @@ jobs:
 
   build-test-macos:
     name: build & test (macOS)
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

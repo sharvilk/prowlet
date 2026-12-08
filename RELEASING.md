@@ -11,6 +11,8 @@ npm command for a normal release. The pipeline is `.github/workflows/release.yml
                                                       │
                           git tag v<version> <merge sha>, pushed
                                                       │
+ ci-gate (checks: read)         the latest run of each CI check on the tagged commit is a success, macOS included;
+                                publish needs it
  release-gate (contents: read)  the `release` environment has the owner as its only required reviewer (self-review
                                 allowed), no admin bypass,
                                 one tag policy `v*.*.*` (scripts/check-release-gate.mjs); publish needs it
@@ -55,7 +57,7 @@ section instead.
    user terms, moving anything from `## [Unreleased]` and leaving an empty `## [Unreleased]` above it. The release
    notes are that section: a tag with no section, or an empty one, publishes nothing.
 2. Open the pull request, and squash-merge it once CI is green and it is approved.
-3. Once CI on `main` is green for the merge commit, tag that commit by its SHA, so a pull request that lands after it
+3. Once CI on `main` is green for the merge commit, macOS included, tag that commit by its SHA, so a pull request that lands after it
    cannot take the tag, and push the tag:
 
    ```bash
@@ -64,8 +66,12 @@ section instead.
    git push origin v0.1.0-beta.3
    ```
 
-4. Open the run in the Actions tab and wait for **release-gate** and **verify** to go green. They need no approval. A
-   red **release-gate** means the `release` environment is not configured as
+4. Open the run in the Actions tab and wait for **ci-gate**, **release-gate** and **verify** to go green. They need no approval. A
+   red **ci-gate** names the CI check that is missing or not a success on the tagged commit. macOS is not a required
+   check for merging a pull request, so it is here that a release insists on it. When macOS shows "The job was not
+   acquired by Runner of type hosted", GitHub's macOS pool had no capacity: re-run that job on the commit's CI run (the
+   `CI re-run` workflow tries this by itself, up to 3 times), then re-run the failed **ci-gate** job. Never tag past a
+   red macOS check. A red **release-gate** means the `release` environment is not configured as
    [One-time setup](#one-time-setup) describes: fix the settings, then re-run the failed job.
 5. **publish** then waits on the `release` environment: open the run, choose **Review deployments**, tick `release`
    and approve. What you approve is a build that has already passed every check. **This is the release, and it cannot
@@ -156,7 +162,8 @@ Done once, by the owner, before the first CI release. Nothing here is stored in 
 3. Settings, Rules (rulesets need the repository to be public), two rulesets and no other bypass:
    - `main`: target the default branch, enforcement active, no bypass actors. Rules: restrict deletions, block force
      pushes, require a pull request that allows squash merging only, and require the status checks `build & test (node 22)`,
-     `build & test (node 24)`, `build & test (macOS)` and `leak scan (tracked files)`.
+     `build & test (node 24)` and `leak scan (tracked files)`. `build & test (macOS)` is not required: GitHub's macOS
+     pool is often out of capacity, so the release's **ci-gate** job enforces it instead.
    - `release tags`: target tags matching `v*`, enforcement active. Rules: restrict creation, updates and deletions, so a
      published version's tag can neither be moved nor taken over. Bypass: the Admin role only.
 4. Settings, General: description and topics filled in; allow squash merging only (turn off merge commits and rebase
