@@ -30,8 +30,10 @@ const ANSWER_MAX = 400
  * The actions of the window: each calls the terminal's handler with the arguments the terminal would be given.
  *
  * The handlers re-read config.toml and pin the account on their app port, which is the running service's own. The
- * service pins once, at start, and only a restart moves the pin, so an action must not move it: the context given
- * to the handlers has a `pinAccount` that does nothing. This is safe because none of the four commands reads a
+ * service moves its pin only in `turn()`, at the next watch pass after the account changes in config.toml, and clears
+ * its stored login in the same step. An action must not move it: outside `turn()` the new account's token would
+ * sit beside the old stored login until the next pass. So the context given to the handlers has a `pinAccount`
+ * that does nothing. This is safe because none of the four commands reads a
  * token or calls GitHub; they only read the clock and write the state database. An action therefore still runs
  * when config.toml names another account than the one the service runs with.
  */

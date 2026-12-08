@@ -1237,6 +1237,34 @@ describe('the action buttons', () => {
     )
   })
 
+  it('gives no button on a pull request screen that says PRowlet has no record of it', () => {
+    const empty = { ...pullDoc(false), notifications: [] }
+    assert.deepEqual(buttonsOf(render.pullView(empty, NOW)), [])
+  })
+
+  it('says what an error status means when its body has no sentence', () => {
+    assert.equal(
+      render.actionOutcome(404, { error: 'not found' }, 'review-again').say,
+      'PRowlet has no record of this pull request.',
+    )
+    assert.equal(
+      render.actionOutcome(400, null, 'dismiss').say,
+      'PRowlet could not do that: it did not understand the request.',
+    )
+    assert.equal(
+      render.actionOutcome(413, null, 'dismiss').say,
+      'PRowlet could not do that: the request was too large.',
+    )
+    assert.equal(
+      render.actionOutcome(500, {}, 'pause').say,
+      'PRowlet could not do that: it hit an error.',
+    )
+    assert.equal(
+      render.actionOutcome(422, 'x', 'pause').say,
+      'PRowlet could not do that: its answer could not be read.',
+    )
+  })
+
   it('gives no button to a pull request whose name cannot be a link', () => {
     const bad = buttonsOf(
       render.homeView(inbox({ needsYou: [item({ repo: '../x/y', number: 3 })] }), NOW),
@@ -1445,7 +1473,7 @@ describe('what an action asks and says', () => {
       { ok: true, message: 5 },
     ]) {
       assert.equal(
-        render.actionOutcome(500, body).say,
+        render.actionOutcome(200, body).say,
         'PRowlet could not do that: its answer could not be read.',
         JSON.stringify(body),
       )

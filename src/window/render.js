@@ -310,6 +310,13 @@ export function actionRequest(action) {
 }
 
 const ACTION_UNREADABLE = 'PRowlet could not do that: its answer could not be read.'
+/** What an error status says when its body carries no sentence of its own. */
+const ACTION_REFUSED = {
+  400: 'PRowlet could not do that: it did not understand the request.',
+  404: 'PRowlet has no record of this pull request.',
+  413: 'PRowlet could not do that: the request was too large.',
+  500: 'PRowlet could not do that: it hit an error.',
+}
 /**
  * What the page says when an action's answer did not arrive: the request timed out (503) or the connection dropped.
  * The command may still have run, so this is neither a success nor a failure.
@@ -359,7 +366,8 @@ export function actionOutcome(status, body, kind) {
   const text = typeof body === 'object' && body !== null ? body['message'] : null
   const ok = typeof body === 'object' && body !== null ? body['ok'] : null
   if (typeof text !== 'string' || text === '' || typeof ok !== 'boolean') {
-    return { signedOut: false, ok: false, say: ACTION_UNREADABLE }
+    const say = ACTION_REFUSED[status] ?? ACTION_UNREADABLE
+    return { signedOut: false, ok: false, say }
   }
   const shown = windowSentence(kind, text)
   const sentence = shown.length > ANSWER_MAX ? `${shown.slice(0, ANSWER_MAX)}...` : shown
@@ -569,12 +577,14 @@ export function pullView(doc, now) {
       'div',
       { class: 'c-foot' },
       githubLink(doc.repo, doc.number, 'gh-pull'),
-      pullActions(
-        doc.repo,
-        doc.number,
-        { review: 'review-pull', dismiss: 'dismiss-pull' },
-        { dismiss: waiting.length > 0 },
-      ),
+      empty
+        ? null
+        : pullActions(
+            doc.repo,
+            doc.number,
+            { review: 'review-pull', dismiss: 'dismiss-pull' },
+            { dismiss: waiting.length > 0 },
+          ),
     ),
     empty ? h('p', { class: 'quiet' }, 'PRowlet has no record of this pull request.') : null,
     empty

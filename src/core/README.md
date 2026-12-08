@@ -2575,8 +2575,9 @@ runs with an `Io` that keeps what the command printed, and its answer is the com
 token (`dismiss`, `pause` and `resume` only write the state database, and `review` only queues a job; the process that
 reviews takes it from there). A command opens its own connection to the state database, as it does when the terminal runs
 it beside the service. A command also re-reads `config.toml` and pins the GitHub account on its app port, which here is the
-running service's own; the service pins once, at start (and clears a stored login that belongs to another account then),
-and only a restart moves the pin. So `windowActions` hands the commands a copy of the context whose `pinAccount` does
+running service's own; the service moves its pin only in `turn()`, at the next watch pass after the account changes in
+`config.toml`, and clears the stored login, team ids and identity check in the same step. Moving the pin outside `turn()`
+would leave the new account's token with the old stored login until the next pass. So `windowActions` hands the commands a copy of the context whose `pinAccount` does
 nothing: an action never changes the service's account, and it still runs when `config.toml` was edited to another
 account meanwhile, which is safe because none of the four reads the token or calls GitHub (a test records the pins).
 `dismiss` is `prowlet dismiss`: it marks the items touched on this Mac and writes a history line,

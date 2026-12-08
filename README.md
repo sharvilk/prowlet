@@ -435,7 +435,7 @@ old green-on-black terminal and shows what the terminal's `prowlet inbox`, `prow
 
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
-| **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the command's own sentence ("paused: no review starts until ...", "already paused ...", "not paused") |
+| **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the page's own sentence ("Paused. No review starts until you resume; ...", "Already paused ...", "Not paused") |
 | **Ask for a fresh review** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ...", or "already reviewed at its current head" when there is nothing new, or "being reviewed now" |
 | **Dismiss** | each card on Home, and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
 
@@ -448,7 +448,10 @@ answers of Pause and Resume itself ("Paused. No review starts until you resume; 
 command's own sentence. A success fades after 15 seconds; a failure says why in a sentence and stays until your next
 action or screen. If PRowlet is slow to answer (or the connection drops) the page says it may still be doing that, and the
 screen shows the result shortly. An action never changes which GitHub account the running service uses, even if
-`config.toml` was edited since it started (that needs a restart); the four actions make no GitHub call. "Post the draft" is not in the window yet.
+`config.toml` was edited since it started: the service moves its account only at the start of its next watch pass,
+clearing the stored login in the same step, and a window action must not move it earlier. The four actions make no
+GitHub call. A pull request screen that says PRowlet has no record of the pull request has no buttons, and an error
+the page cannot read a sentence from is worded by its status ("PRowlet has no record of this pull request." for a 404). "Post the draft" is not in the window yet.
 
 The page reads again every 10 seconds while it is visible, and stops while it is hidden. It is built for keyboard and
 screen-reader use: headings and landmarks, words instead of symbols ("Approved", not a tick), times also given in
