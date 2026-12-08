@@ -305,11 +305,11 @@ An example, with invented repositories:
 PRowlet cannot see every way you handled an item. A needs-you item with no draft, for example, is judged by the pull
 request alone, so a review you wrote by hand leaves it listed until the pull request closes or gets a new head. And
 sometimes you just decide not to review. `prowlet dismiss acme/api#412` takes that pull request's waiting items off
-"needs you"; `prowlet dismiss 12` takes the one item whose `id` `prowlet inbox --json` printed.
+"needs you", older ones your inbox already hid included (the line says how many when there is more than one); `prowlet dismiss 12` takes the one item whose `id` `prowlet inbox --json` printed.
 
 ```text
 $ prowlet dismiss acme/api#412
-dismissed 2 items for acme/api#412: off your inbox on this Mac only; nothing changed on GitHub
+dismissed acme/api#412 from your inbox on this Mac only (2 waiting items, older ones included); nothing changed on GitHub
 ```
 
 It works on this Mac only: it reads and writes PRowlet's own records and never calls GitHub, so a draft PRowlet left

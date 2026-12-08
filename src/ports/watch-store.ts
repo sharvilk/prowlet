@@ -1581,7 +1581,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     raiseReminder(id, reminder) {
       return transaction(() => {
-        if (run('UPDATE notifications SET reminded = 1 WHERE id = ? AND reminded = 0', id) === 0) {
+        // An item touched since it was sent (handled, or dismissed while its touched check was reading) gets none.
+        const marked = run(
+          `UPDATE notifications SET reminded = 1
+           WHERE id = ? AND reminded = 0
+             AND (last_touched_at IS NULL OR last_touched_at < COALESCE(notified_at, created_at))`,
+          id,
+        )
+        if (marked === 0) {
           return false
         }
         insertNotification(reminder, id)

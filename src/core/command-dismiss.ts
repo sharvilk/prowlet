@@ -34,7 +34,7 @@ export async function dismissCommand(context: CommandContext): Promise<number> {
 
   return withState(context, async ({ store }) => {
     const now = context.ports.clock.now()
-    const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
+    const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT)
     const label = ref === null ? `item ${id}` : `${ref.repo}#${ref.number}`
 
     const matched =
@@ -58,10 +58,12 @@ export async function dismissCommand(context: CommandContext): Promise<number> {
     }
 
     for (const row of matched) dismiss(store, row, now)
-    const what = `${matched.length} item${matched.length === 1 ? '' : 's'}`
     const pull = `${first.repo}#${first.number}`
+    // Older items of the same pull request that the inbox already hid are cleared too, and the line says so.
+    const older =
+      matched.length > 1 ? ` (${matched.length} waiting items, older ones included)` : ''
     context.io.out(
-      `dismissed ${what} for ${pull}: off your inbox on this Mac only; nothing changed on GitHub\n`,
+      `dismissed ${pull} from your inbox on this Mac only${older}; nothing changed on GitHub\n`,
     )
     return EXIT_OK
   })

@@ -2323,7 +2323,9 @@ any of them). Effects: the item leaves `prowlet inbox` (both outputs) because `l
 was sent; `listWaiting` and so the reminder never return it (a touched item is never reminded); `listTouchSweep` reads
 untouched rows only, so it is not swept; a notice for a new head of the pull request is a new row and shows as usual.
 By pull request it dismisses every untouched waiting row, including an older one a newer item already hides from the
-inbox. A row older than the newest 1000 candidates is not reached.
+inbox, and the printed line says how many when there is more than one. A row older than the newest 1000 candidates is
+not reached. A dismissal that lands while the service's reminder check is reading the same item still stops the
+reminder: `raiseReminder` marks an item reminded only while it is untouched since it was sent.
 
 Lines (stdout, exit 0): `dismissed <n> item(s) for <repo>#<N>: off your inbox on this Mac only; nothing changed on
 GitHub`; `nothing to dismiss for <repo>#<N>|item <id>: no item of it is waiting on you`; `item <id> is a notice about
