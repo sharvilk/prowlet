@@ -2428,7 +2428,9 @@ pull request on the inbox, and `activityView`. Nothing else is read: the store o
 test counts the token reads over a whole session, actions included). The history of one pull request is drawn from the
 newest 200 history rows, so an older row is not shown there. The top line says how many need you; the bottom has the
 health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
-question while one is open.
+question while one is open. The key line always ends with `? help  q quit`: in a narrow window the hints before it are
+dropped one at a time, lowest value first (`r refresh`, `o link`, `c copy link`, `a activity`, `p pause`, and so on), and
+only if even those two do not fit is the line cut from its start. `?` still lists every key.
 
 ### The keys
 

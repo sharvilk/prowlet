@@ -393,13 +393,79 @@ function helpLines(width: number): Line[] {
   ]
 }
 
-const KEYS: Record<UiState['screen'], string> = {
-  inbox:
-    'j/k move  enter open  d dismiss  R ask for review  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
-  detail:
-    'esc back  j/k scroll  d dismiss  R ask for review  p pause  c copy link  o link  ? help  q quit',
-  activity: 'esc back  j/k scroll  r refresh  p pause  ? help  q quit',
-  help: 'esc back  q quit',
+type KeyHints = { hints: string[]; dropFirst: string[]; tail: string[] }
+
+const HELP_TAIL = ['? help', 'q quit']
+
+/** The hints of each screen, and the order they give way in when the window is narrow (lowest value first). */
+const KEYS: Record<UiState['screen'], KeyHints> = {
+  inbox: {
+    hints: [
+      'j/k move',
+      'enter open',
+      'd dismiss',
+      'R ask for review',
+      'p pause',
+      'c copy link',
+      'o link',
+      'a activity',
+      'r refresh',
+    ],
+    dropFirst: [
+      'r refresh',
+      'o link',
+      'c copy link',
+      'a activity',
+      'p pause',
+      'R ask for review',
+      'd dismiss',
+      'enter open',
+      'j/k move',
+    ],
+    tail: HELP_TAIL,
+  },
+  detail: {
+    hints: [
+      'esc back',
+      'j/k scroll',
+      'd dismiss',
+      'R ask for review',
+      'p pause',
+      'c copy link',
+      'o link',
+    ],
+    dropFirst: [
+      'o link',
+      'c copy link',
+      'p pause',
+      'R ask for review',
+      'd dismiss',
+      'j/k scroll',
+      'esc back',
+    ],
+    tail: HELP_TAIL,
+  },
+  activity: {
+    hints: ['esc back', 'j/k scroll', 'r refresh', 'p pause'],
+    dropFirst: ['r refresh', 'p pause', 'j/k scroll', 'esc back'],
+    tail: HELP_TAIL,
+  },
+  help: { hints: ['esc back'], dropFirst: ['esc back'], tail: ['q quit'] },
+}
+
+/** The key line for a screen: it always ends with its tail (help and quit); hints are dropped from the middle until it fits. */
+function keyLine(screen: UiState['screen'], width: number): string {
+  const { hints, dropFirst, tail } = KEYS[screen]
+  const join = (parts: string[]): string => parts.join('  ')
+  const room = Math.max(0, width - 1)
+  let kept = [...hints]
+  for (const drop of dropFirst) {
+    if ([...join([...kept, ...tail])].length <= room) break
+    kept = kept.filter((hint) => hint !== drop)
+  }
+  const line = join([...kept, ...tail])
+  const chars = [...line]
+  return chars.length <= room ? line : chars.slice(chars.length - room).join('')
 }
 
 function confirmText(state: UiState): string | null {
@@ -428,7 +494,9 @@ function footerParts(
   const asked = confirmText(state)
   const notice = state.notice === null ? [] : paragraph(state.notice, 'bright', width).slice(0, 3)
   const keys: Line =
-    asked === null ? [span(` ${KEYS[state.screen]}`, 'dim')] : [span(` ${asked}`, 'bright')]
+    asked === null
+      ? [span(` ${keyLine(state.screen, width)}`, 'dim')]
+      : [span(` ${asked}`, 'bright')]
   return { rule: [span(RULE.repeat(width), 'dim')], health, notice, keys: clipLine(keys, width) }
 }
 

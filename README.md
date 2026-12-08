@@ -386,7 +386,7 @@ terminal on both input and output; in a pipe or a script it prints one line, poi
 
 --------------------------------------------------------------------------------
   running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
- j/k move  enter open  d dismiss  R ask for review  p pause  c copy link  o link …
+ j/k move  enter open  d dismiss  R ask for review  p pause  ? help  q quit
 ```
 
 Enter opens a pull request: why it needs you, the findings counts, which heads PRowlet read and what each review did

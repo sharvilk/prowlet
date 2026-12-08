@@ -45,7 +45,7 @@ describe('the inbox screen, plain', () => {
       '',
       '--------------------------------------------------------------------------------',
       '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
-      ' j/k move  enter open  d dismiss  R ask for review  p pause  c copy link  o lin…',
+      ' j/k move  enter open  d dismiss  R ask for review  p pause  ? help  q quit',
     ])
   })
 
@@ -66,6 +66,18 @@ describe('the inbox screen, plain', () => {
       '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
       ' j/k move  enter open  d dismiss  R ask for review  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
     ])
+  })
+
+  it('keeps help and quit on the key line at any width, with no ellipsis', () => {
+    for (const width of [80, 60, 30]) {
+      for (const state of [inbox(), keys(inbox(), 'enter'), keys(inbox(), 'a')]) {
+        const last = render(state, plainView(width, 20)).at(-1) ?? ''
+        assert.ok(last.endsWith('q quit'), `${width}: ${last}`)
+        assert.ok(!last.includes('…'), `${width}: ${last}`)
+        assert.ok(last.includes('? help  q quit'), `${width}: ${last}`)
+      }
+    }
+    assert.ok(render(inbox(), plainView(60, 20)).at(-1)?.includes('j/k move'))
   })
 
   it('moves the marker with the selection', () => {
