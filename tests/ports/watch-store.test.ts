@@ -1314,13 +1314,18 @@ describe('the notification outbox', () => {
     const sooner = handled(3, 500)
     handled(4, 5_000)
     assert.deepEqual(
-      store.listTouchSweep(1_000, 10).map((n) => n.id),
+      store.listTouchSweep(1_000, 10, 0).map((n) => n.id),
       [never, sooner, later],
       'not due yet is left out',
     )
     assert.deepEqual(
-      store.listTouchSweep(1_000, 2).map((n) => n.id),
+      store.listTouchSweep(1_000, 2, 0).map((n) => n.id),
       [never, sooner],
+    )
+    assert.deepEqual(
+      store.listTouchSweep(1_000, 10, 900).map((n) => n.id),
+      [sooner, later],
+      'a never-checked row waits firstLookAfterMs after it was sent (at 200)',
     )
     store.close()
   })

@@ -666,7 +666,7 @@ because they affect every read. `reserve_requests` makes the same kind of stop o
 Off unless the key is set (absent or `0`: no reserve). `start` wraps the GitHub port twice: `observe` reads the two
 rate-limit headers of every response (a response with `x-ratelimit-resource` other than `core`, such as search, is
 ignored because its count is a separate small budget); `guard` sits on top of it for the watch pass, its confirmations,
-the claim and the head-move pass, and while the reserve holds it sends nothing and throws the same `rate_limited` error
+the claim, the head-move pass and the notification sender (its reminder and touch-sweep reads), and while the reserve holds it sends nothing and throws the same `rate_limited` error
 GitHub's own limit produces, with `retryAfterMs` set to the time to the reset. Everything that already handles
 `rate_limited` therefore stops the way it does for the real limit: a stage or confirmation ends the pass, a claim puts
 its job back with no attempt counted, the head-move pass leaves the rest of its pull requests unread. (A held approval the pass skips is deferred to the reset

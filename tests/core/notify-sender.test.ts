@@ -712,7 +712,7 @@ describe('the touch sweep', () => {
     r.clock.set(r.clock.now() + 1)
     await r.pass()
     assert.equal(store.listInboxCandidates(10).filter((n) => n.kind === 'draft_ready').length, 0)
-    assert.deepEqual(store.listTouchSweep(r.clock.now() + 1e12, 10), [])
+    assert.deepEqual(store.listTouchSweep(r.clock.now() + 1e12, 10, 0), [])
   })
 
   it('an item with no channel to send to (handled) is swept too', async () => {
@@ -722,15 +722,24 @@ describe('the touch sweep', () => {
     r.state.send = () =>
       Promise.resolve([{ channel: 'macos', status: 'unavailable', reason: 'not macOS' }])
     await r.pass()
-    assert.equal(pullPaths(r.gh).length, 1, 'looked at in the pass that found nothing to send to')
+    assert.equal(pullPaths(r.gh).length, 0, 'not looked at seconds after it was recorded')
+    r.clock.set(T0 + SWEEP_EARLY_MS - 1)
+    await r.pass()
+    assert.equal(pullPaths(r.gh).length, 0, 'nor before an hour has passed')
     r.gh.on(
       '/repos/acme/api/pulls/1$',
       json(200, { state: 'closed', merged: false, head: { sha: HEAD } }),
     )
     r.clock.set(T0 + SWEEP_EARLY_MS)
     await r.pass()
-    assert.deepEqual(store.listTouchSweep(r.clock.now() + 1e12, 10), [])
+    assert.deepEqual(store.listTouchSweep(r.clock.now() + 1e12, 10, 0), [])
     assert.equal(store.listInboxCandidates(10).length, 0)
+  })
+
+  it('a just-reminded item is not read again by the sweep in the same pass', async () => {
+    const r = rig()
+    await reminded(r)
+    assert.equal(pullPaths(r.gh).length, 1, 'one read, for the reminder')
   })
 
   it('an untouched item is deferred by an hour in its first day, and by six hours after it', async () => {
@@ -842,7 +851,7 @@ describe('the touch sweep', () => {
     r.clock.set(T0 + 30 * 3_600_000)
     await r.pass()
     assert.deepEqual(r.gh.calls, [])
-    assert.deepEqual(store.listTouchSweep(r.clock.now(), 10), [])
+    assert.deepEqual(store.listTouchSweep(r.clock.now(), 10, 0), [])
   })
 
   it('a stop request during a sweep read ends the pass with the item undecided', async () => {

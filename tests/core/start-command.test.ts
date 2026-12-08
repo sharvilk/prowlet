@@ -3563,9 +3563,13 @@ describe('the request reserve', () => {
     store.deferTouchCheck(id, T0 + 4 * MIN)
     const reads = () => r.gh.paths('/repos/acme/api/pulls/7').length
     let beforeReset = -1
+    let retryAtReset: number | null | undefined
     r.state.onSleep = () => {
       // called on waking: the reading at the reset counts what the turns inside the hold sent
       if (r.clock.now() <= RESET) beforeReset = reads()
+      if (r.clock.now() === RESET) {
+        retryAtReset = store.listInboxCandidates(5).find((n) => n.id === id)?.touchRetryAt
+      }
       if (r.clock.now() >= T0 + 45 * MIN) r.send('SIGTERM')
     }
     await r.run('start')
@@ -3574,6 +3578,9 @@ describe('the request reserve', () => {
       0,
       'the read that fell due during the hold was refused, so nothing was sent',
     )
+    // refused at the head-move wake inside the hold (T0+5) and put off 30 minutes; if that cadence changes,
+    // move the due time so it still falls inside the hold
+    assert.equal(retryAtReset, T0 + 5 * MIN + 30 * MIN)
     assert.ok(reads() > 0, 'it is read after the reserve is over, once its 30-minute retry is due')
   })
 

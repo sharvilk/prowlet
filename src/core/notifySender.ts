@@ -250,7 +250,9 @@ export function createSender(deps: SenderDeps): Sender {
   async function sweep(): Promise<void> {
     const room = MAX_TOUCH_READS - reads
     if (room <= 0 || stop.aborted) return
-    for (const item of store.listTouchSweep(clock.now(), room)) {
+    // An item that never had a reminder read (nothing to send to, or a send given up) is first looked at an hour
+    // after it was recorded, like the sweep's own wait, not seconds after PRowlet made its draft.
+    for (const item of store.listTouchSweep(clock.now(), room, SWEEP_EARLY_MS)) {
       if (stop.aborted) return
       reads++
       const touch = await untilStopped(

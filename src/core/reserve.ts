@@ -6,7 +6,8 @@
 //                                          │
 //   background reads go through guard(): while held, a read is not sent and fails as `rate_limited`
 //   with the wait to the reset, so the watch pass, a confirmation, a claim, a head-move read and a
-//   held approval stop the way they do for GitHub's own limit, and the loop waits the same way.
+//   held approval stop the way they do for GitHub's own limit, and the loop waits the same way; the
+//   notification sender's reminder and touch-sweep reads are refused too and tried again later.
 //
 // What never goes through the guard: the publish step's own reads and the approval writer (the review
 // just paid for is posted, and a withdrawal is never delayed), and the head-move reads of a pull
