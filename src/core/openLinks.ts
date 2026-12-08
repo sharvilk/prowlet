@@ -17,7 +17,7 @@ export type OpenLinksWith =
   | { kind: 'default' }
   | { kind: 'chrome-incognito' }
   | { kind: 'chrome-profile'; profile: string }
-  | { kind: 'command'; program: string; args: string[]; text: string }
+  | { kind: 'command'; program: string; args: string[] }
 
 export const DEFAULT_OPEN_LINKS_WITH: OpenLinksWith = { kind: 'default' }
 
@@ -111,7 +111,7 @@ export function parseOpenLinksWith(value: unknown): OpenLinksParse {
     if (!args.some((arg) => arg.includes(URL_PLACEHOLDER))) {
       return fail('the command must contain {url}, which PRowlet replaces with the link')
     }
-    return { ok: true, value: { kind: 'command', program, args, text } }
+    return { ok: true, value: { kind: 'command', program, args } }
   }
   return fail(FORMS)
 }
@@ -124,7 +124,10 @@ export function commandArgs(
   return setting.args.map((arg) => arg.split(URL_PLACEHOLDER).join(url))
 }
 
-/** The setting as it is written in the file, for `status`, `doctor` and the Settings screen. */
+/**
+ * The setting for `status`, `doctor` and the Settings screen. A command shows only its program's name and `…`: its
+ * arguments may carry a secret, so they are never shown.
+ */
 export function describeOpenLinksWith(setting: OpenLinksWith): string {
   switch (setting.kind) {
     case 'default':
@@ -134,6 +137,6 @@ export function describeOpenLinksWith(setting: OpenLinksWith): string {
     case 'chrome-profile':
       return `open_links_with = "chrome-profile:${cleanText(setting.profile, PROFILE_MAX)}"`
     case 'command':
-      return `open_links_with = "command:${cleanText(setting.text, 200)}"`
+      return `open_links_with = "command:${cleanText(setting.program.split('/').pop() ?? '', PROFILE_MAX)} …"`
   }
 }

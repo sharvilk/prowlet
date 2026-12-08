@@ -41,7 +41,6 @@ describe('open_links_with: the four forms', () => {
       kind: 'command',
       program: 'open',
       args: ['-a', 'Firefox', '{url}'],
-      text: 'open -a Firefox {url}',
     })
     const two = parsed('command:/usr/bin/open -a "Google Chrome" --args --app={url}')
     assert.ok(two.kind === 'command')
@@ -155,6 +154,16 @@ describe('open_links_with: in config.toml', () => {
     assert.deepEqual(describeSettings(set.config), ['open_links_with = "chrome-profile:Profile 2"'])
     assert.equal(describeOpenLinksWith({ kind: 'default' }), 'open_links_with = "default"')
   })
+
+  it('shows a command as its program and an ellipsis, never its arguments', () => {
+    const secret = 'Authorization: Bearer s3cret'
+    const result = resolve(
+      `open_links_with = "command:/usr/local/bin/tool --header '${secret}' {url}"\n${PIN}`,
+    )
+    assert.ok(result.ok)
+    assert.deepEqual(describeSettings(result.config), ['open_links_with = "command:tool …"'])
+    assert.equal(JSON.stringify(describeSettings(result.config)).includes('s3cret'), false)
+  })
 })
 
 describe('which addresses are pull request links', () => {
@@ -169,6 +178,7 @@ describe('which addresses are pull request links', () => {
       'https://github.com.evil.example/acme/api/pull/412',
       'https://evil.example/https://github.com/acme/api/pull/412',
       'https://github.com@evil.example/acme/api/pull/412',
+      'https://github.com/acme/api/pull/412\n',
       'https://github.com/acme/api/pull/412?x=1',
       'https://github.com/acme/api/pull/412#c',
       'https://github.com/acme/api/pull/412/files',

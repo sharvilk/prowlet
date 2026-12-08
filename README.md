@@ -543,7 +543,7 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
   where you are signed in. With `"default"` or a command, the window's links open in the window's own browser: the window
   never asks the service to start a program, so a command is not used for them (use `o` in the terminal, or **Copy link**).
 - The one-time code is still never on a command line: the window is started on the launcher file only, with the flag beside it.
-- `prowlet status`, `prowlet doctor` and the window's Settings screen show the setting when it is not the default.
+- `prowlet status`, `prowlet doctor` and the window's Settings screen show the setting when it is not the default. A command shows only its program's name and an ellipsis, never its arguments.
 - A bad value is refused like any other setting, for example `'open_links_with': the command must contain {url}, which PRowlet replaces with the link`.
 
 ## The local API (for the window and the menu bar)

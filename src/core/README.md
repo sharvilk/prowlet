@@ -2292,7 +2292,7 @@ A top-level key (above the first `[table]`; under a table it is `unknown setting
 open_links_with = "default"                         { kind: 'default' }              (when unset)
 open_links_with = "chrome-incognito"                { kind: 'chrome-incognito' }
 open_links_with = "chrome-profile:Profile 2"        { kind: 'chrome-profile', profile }
-open_links_with = "command:open -a Firefox {url}"   { kind: 'command', program, args, text }
+open_links_with = "command:open -a Firefox {url}"   { kind: 'command', program, args }
 ```
 
 `parseOpenLinksWith` is strict and never repeats the value. Errors, each as `'open_links_with': <sentence>` with its line:
@@ -2300,7 +2300,7 @@ not text (`must be "default", ... , in quotes`), any other text (`must be "defau
 (`the Chrome profile name must be 1 to 64 characters, with no slash, backslash or control character`), a command that is empty, has a quote
 that is never closed, holds a control character, starts with anything but an absolute path or a plain name, puts `{url}` in the program, or has
 no `{url}` in an argument (`the command must contain {url}, which PRowlet replaces with the link`). `describeSettings` lists it
-(`open_links_with = "chrome-incognito"`) only when it is not the default, so `prowlet status`, `prowlet doctor` and the window's Settings
+(`open_links_with = "chrome-incognito"`; a command shows only its program's name and `…`, never its arguments, which may hold a secret) only when it is not the default, so `prowlet status`, `prowlet doctor` and the window's Settings
 screen show it. `isPullPageUrl` is the one check of a link before it is opened: exactly `https://github.com/<owner>/<repo>/pull/<number>`.
 `prowlet init` neither asks about it nor writes it. `prowlet open` hands the setting to `chooseBrowser` (`browser.ts`), which adds
 `--incognito` or `--profile-directory=<name>` beside `--app=<launcher file>` when Chrome is installed, and otherwise chooses as before
