@@ -41,7 +41,7 @@ import {
 import type { NotifiedJob } from './notifications.js'
 import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
-import { APPROVAL_UNCONFIRMED_SUMMARY, publishStep, stepEvents } from './publishStep.js'
+import { APPROVAL_RESTART_SUMMARY, publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
@@ -125,7 +125,7 @@ function finishLoggedApprovals(state: State, now: number): number {
         now,
         undefined,
         false,
-        needsYouNotification(notified, APPROVAL_UNCONFIRMED_SUMMARY, now, false),
+        needsYouNotification(notified, APPROVAL_RESTART_SUMMARY, now, false),
         {
           kind: 'needs_you',
           reviewId: null,

@@ -12,6 +12,10 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { markerFor } from '../../src/core/marker.js'
+import {
+  APPROVAL_RESTART_SUMMARY,
+  APPROVAL_UNCONFIRMED_SUMMARY,
+} from '../../src/core/publishStep.js'
 import { loadSqlite } from '../../src/ports/sqlite.js'
 import { fileLock } from '../../src/ports/lockfile.js'
 import { nodeProcesses } from '../../src/ports/process.js'
@@ -225,7 +229,7 @@ describe('a hard kill at each step of a review', () => {
       assert.equal(second.store.reviewsOn(DAY), 1, 'the review ran, so it stays counted')
     })
 
-    it('is found by the head-move pass and recorded as approved, with one notice and one approval', async () => {
+    it('is found by the head-move pass and recorded as approved, with a needs-you notice and an approved notice', async () => {
       const { w, second } = await run()
       assert.deepEqual(
         second.store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
@@ -235,6 +239,42 @@ describe('a hard kill at each step of a review', () => {
       assert.equal(kinds(second.store).filter((k) => k === 'needs_you').length, 1)
       assert.equal(w.writes.createApprovalReview, 1)
       assert.equal(second.store.listApprovalHolds(null, T0 + 7 * 24 * 60 * MIN).length, 0)
+    })
+
+    it('says at the restart that it stopped and is looking, not that it could not find the review', async () => {
+      const { second } = await run()
+      const notice = second.store.listRecent(50).find((n) => n.kind === 'needs_you')
+      assert.equal(notice?.summary, APPROVAL_RESTART_SUMMARY)
+      assert.notEqual(notice?.summary, APPROVAL_UNCONFIRMED_SUMMARY)
+    })
+
+    it('writes its own history line for a found approval, not the one for a state that now allows it', async () => {
+      const { second } = await run()
+      const details = second.store.listEvents(1000).map((e) => e.detail)
+      assert.ok(
+        details.includes('PRowlet found the approval it wrote before it stopped and recorded it'),
+        JSON.stringify(details),
+      )
+      assert.equal(
+        details.some((d) => d.includes('the pull request state now allows it')),
+        false,
+      )
+    })
+
+    it('leaves no reminder for the needs-you notice once the approval is found', async () => {
+      const { w } = await run()
+      w.clock.set(w.clock.now() + 5 * 60 * MIN)
+      const third = await boot(w, { reviewer: () => panelReview({}) })
+      await third.start(APPROVE, 3)
+      assert.equal(
+        kinds(third.store).includes('reminder'),
+        false,
+        'no reminder for a needs-you item that was settled',
+      )
+      assert.equal(
+        w.sent.some((e) => e.kind === 'reminder'),
+        false,
+      )
     })
 
     it('is withdrawn once when the head moves, five minutes later', async () => {

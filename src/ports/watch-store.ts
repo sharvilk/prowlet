@@ -1591,6 +1591,16 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       run('UPDATE notifications SET last_touched_at = ? WHERE id = ?', now, id)
     },
 
+    touchJobNotifications(jobId, now) {
+      run(
+        `UPDATE notifications SET last_touched_at = ?
+         WHERE job_id = ? AND kind = 'needs_you' AND dry = 0
+           AND (last_touched_at IS NULL OR last_touched_at < COALESCE(notified_at, created_at))`,
+        now,
+        jobId,
+      )
+    },
+
     raiseReminder(id, reminder) {
       return transaction(() => {
         if (run('UPDATE notifications SET reminded = 1 WHERE id = ? AND reminded = 0', id) === 0) {

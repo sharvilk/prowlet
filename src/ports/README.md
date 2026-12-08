@@ -380,9 +380,11 @@ would read as "nothing to do" and hide a caller's bug.
 
 `releaseInterrupted(now, dayOf)` puts every job found `reviewing` back to `queued` in one transaction; given `dayOf`
 (the local day a time falls on) it also takes one count off the `review_days` row of the day each job's `updated_at`
-(its claim time) falls on, never below 0, so a crash does not cost the daily cap. Both commands pass it at boot, after
-`releaseInterruptedReviews` has finished the jobs whose head has an approval record and no outcome (see "Crash and sleep" in
-`src/core/README.md`), so those are no longer `reviewing` when it runs.
+(its claim time) falls on, never below 0, so a crash does not cost the daily cap. Both commands call
+`releaseInterruptedReviews` at boot, which first finishes the jobs whose head has an approval record and no outcome
+(see "Crash and sleep" in `src/core/README.md`) and then calls `releaseInterrupted` itself, so those jobs are no longer
+`reviewing` when it runs. `touchJobNotifications(jobId, now)` marks the job's open `needs_you` rows touched (the head-move
+pass calls it once it has recorded an approval it found for an unconfirmed hold), so no reminder follows.
 
 The keys of `kv` are the camelCase field names of the state (the list is checked against the code by a test):
 

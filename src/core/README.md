@@ -1725,7 +1725,7 @@ What each decision does (live run). The notification and the outcome row are wri
 | approve, posted | `createApprovalReview` once, after the approval record | `approved` ("Approved") with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
 | approve, the last look said no | a `createCommentReview` (or a draft when the Comment's own look says no) as the `comment` rows above, with the short Comment's reason naming the gate | as for a Comment, with the summary `Not approved because: <exact sentence>.` (the exact reason, not the public clause) | as for a Comment; `holdsApproval` is set when the look said `state` and a Comment was posted |
 | approve, an approval for this head found already posted (a crash lost the record) | none | `approved` | `approved`, the review found, but only when an approval record exists for the head: the review PRowlet made is recorded as an approval, so a later push can take it back. An `APPROVED` review with the marker and no record (the owner sent PRowlet's draft by hand) is recorded as `posted`, never as PRowlet's approval |
-| approve, an earlier attempt wrote the record and no review was found | none | `needs_you`: `PRowlet recorded an approval for this commit earlier and could not find the review, so it does not approve a second time: check the pull request.` | `needs_you`, no review id |
+| approve, an earlier attempt wrote the record and no review was found | none | `needs_you`: `PRowlet recorded an approval for this commit earlier but could not find the review, so it will not approve again. Check the pull request.` | `needs_you`, no review id |
 | approve, GitHub's answer was lost twice and no review was found | the review is kept as a private draft (one more request, the record exists so there is no second approval) | `needs_you` with the draft's review id: `The approval may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.` | `needs_you` with the draft's id and `unconfirmedApproval`: the head-move pass looks for the approval later and, found, records and withdraws it as any other. If even the draft cannot be written, the same notice and flag with no review id |
 | approve, GitHub refused the approval or failed for a reason that surely made no review | the review is kept as a private draft (`approval_failed`) | `needs_you` with the draft's review id: `The approval could not be posted, so the review stays a private draft for you to send.` | `needs_you` with the draft's id |
 | comment (`no_blocking`) held back by the pull request's state alone | as a posted Comment | `posted`, summary `Not approved because: <the blocking note's clause>.` | `posted` with the hold (below) |
@@ -2575,9 +2575,13 @@ GitHub, and a job put back in the queue would be dropped at the claim (GitHub re
 reviewers when his review was submitted) with nothing looking for the approval. `releaseInterruptedReviews` (used by
 `start` and `run --once`) therefore finishes such a job as `done` with the unconfirmed-approval notice and an
 `unconfirmedApproval` outcome, the same state the publish step produces when `logApproval` answers `already`; `finish`
-writes the `unconfirmed` hold. The head-move pass on the first turn looks for the approval by its marker: found, it is
-recorded as `approved` (one notice) and withdrawn in the same pass if the head moved or the pull request closed; not
-found, the hold settles after a day. Nothing is read from GitHub at boot, and the review ran, so it stays counted on the
+writes the `unconfirmed` hold, and the owner gets a needs-you notice saying PRowlet stopped while approving and is
+looking for the approval (`APPROVAL_RESTART_SUMMARY`, at most 140 characters, the desktop notice limit). The head-move
+pass on the first turn looks for the approval by its marker: found, it is recorded as `approved` (a second notice, the
+history line "PRowlet found the approval it wrote before it stopped and recorded it", and the earlier needs-you row is
+marked touched so no reminder follows) and withdrawn in the same pass if the head moved or the pull request closed; not
+found, the hold settles at once when the pull request moved or closed, and after a day when it is still open at the
+same head. `run --once` finishes the job the same way but runs no head-move pass: the next `start` settles it. Nothing is read from GitHub at boot, and the review ran, so it stays counted on the
 day. A job whose head has no record, or already has an outcome, is put back in the queue as before. The record's commit
 is made with `synchronous = FULL` (and `fullfsync` on macOS), then the setting returns to `NORMAL`: one extra sync per
 approval, so that a power loss cannot roll the record back and leave an approval nothing looks for.
