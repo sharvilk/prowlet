@@ -242,7 +242,7 @@ pass_usage id, job_id, attempt, pass,    what each claude run of a review attemp
            api_duration_ms, models
 approval_log  repo, number, head_sha     the record written before an approval is posted; (repo, number, head_sha) is the
               (primary key), logged_at   primary key, so a head is never approved twice (below)
-approval_holds job_id (primary key), kind a posted Comment whose approval the pull request's state alone held back (held), or an
+approval_holds job_id (primary key), kind a posted Comment whose approval the pull request's state alone, or another reviewer's request for changes, held back (held), or an
               held|unconfirmed, repo,    approval whose write was not confirmed (unconfirmed); open while settled_at is null,
               number, head_sha,          due when next_check_at has come (below)
               base_ref, repository_id,
@@ -315,7 +315,7 @@ approval_log      one row per (repo, number, head_sha), primary key on all three
                   written BEFORE an approval is posted, never removed: a head that has a row is never approved again, and an
                   APPROVED review is claimed as PRowlet's own only when its head has a row (the owner could send PRowlet's draft as an approval by hand).
 approval_holds    one row per job (job_id primary key): kind held|unconfirmed, repo, number, head_sha, base_ref, repository_id,
-                  held_at, next_check_at, settled_at.  `held`: a posted Comment whose approval the pull request's state alone held back.
+                  held_at, next_check_at, settled_at.  `held`: a posted Comment whose approval the pull request's state alone, or another reviewer's request for changes, held back.
                   `unconfirmed`: an approval whose write was not confirmed. Open while settled_at is NULL; due when next_check_at <= now.
 jobs.approval_settled_at   set when an approved outcome was withdrawn or found already dismissed: the head-move pass reads its reviews no more
 ```

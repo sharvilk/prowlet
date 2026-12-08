@@ -28,6 +28,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The review list of a pull request is now read until GitHub's `Link` header says there is no next page (up to 500
+  reviews), instead of stopping at the first page of fewer than 100 reviews. A list is complete only then; a next link
+  past the fifth page or one that cannot be followed leaves it incomplete. The hold for another reviewer's request, your
+  pending review and the history readers all read it this way.
+- The approval PRowlet gives later for a held review now says "Whatever held the approval back no longer does." (it
+  also covers a hold from another reviewer's request), and its history line reads "what held the approval back has
+  cleared".
 - A draft that is ready or an item that needs you is now checked again for whether you handled it (the pull request
   merged, closed or got a new head, or its draft was sent or deleted): about hourly for a day after its notification,
   then every 6 hours, including items that had no notification channel. Before, it was checked once, at its 4-hour

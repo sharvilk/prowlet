@@ -1353,7 +1353,7 @@ calls `decideWithSwitch`).
 `approvalBlock(facts)` is one pure function over the facts an approval needs. It returns the first gate that does not
 hold, or `null` when every one does. The policy runs it when a review ends (row 25), the publish step runs it again right
 before an approval is written (the "last look"), and the head-move pass runs it again over facts read now to approve a review
-that was held back by the state alone. Three callers, one list, and one mapping from what a caller read to the gates' facts:
+that was held back by the state alone or by another reviewer's request. Three callers, one list, and one mapping from what a caller read to the gates' facts:
 `approvalFactsNow(input)` (settings in force, the pull request as it is, the pin, the pause, both switches, the reviewed
 head and base, the state). The first five gates need nothing from GitHub and are `localApprovalBlock`: a caller that
 can stop on them reads nothing (the head-move pass does that for a held approval).
@@ -1549,7 +1549,7 @@ the last look read replace the earlier ones in that Comment, so a state that cha
 inline like a Comment, and carries the same footer and marker; the marker is how a later push proves the review is PRowlet's own.
 
 `postHeldApproval` (in `approvalHolds.ts`, sharing the headline and the footer's first line with this file) is the second way an approval is written: for a review whose approval the head-move pass is giving after the
-state allowed it, one `createApprovalReview` pinned to the reviewed head with no inline comments, a fixed body and the head's marker. Right before that call, after the pull
+what held it back lifted, one `createApprovalReview` pinned to the reviewed head with no inline comments, a fixed body and the head's marker. Right before that call, after the pull
 request was read again and passed (open, not a draft, head still the reviewed head, not the owner's own), the publisher
 asks `beforeSubmit`, supplied by the publish step: PRowlet is not paused (an unreadable pause switch is `unreadable`, not
 `paused`), `config.toml` read again still says `publish = "post"` for the repository, neither the pull request's labels
@@ -1728,12 +1728,12 @@ What each decision does (live run). The notification and the outcome row are wri
 | needs-you, a draft allowed but no finding to post | none: the notice stands in for the draft | `needs_you`, no review id | `needs_you`, no review id |
 | needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
 | approve, posted | `createApprovalReview` once, after the approval record | `approved` ("Approved") with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
-| approve, the last look said no | a `createCommentReview` (or a draft when the Comment's own look says no) as the `comment` rows above, with the short Comment's reason naming the gate | as for a Comment, with the summary `Not approved because: <exact sentence>.` (the exact reason, not the public clause) | as for a Comment; `holdsApproval` is set when the look said `state` and a Comment was posted |
+| approve, the last look said no | a `createCommentReview` (or a draft when the Comment's own look says no) as the `comment` rows above, with the short Comment's reason naming the gate | as for a Comment, with the summary `Not approved because: <exact sentence>.` (the exact reason, not the public clause) | as for a Comment; `holdsApproval` is set when the look said `state` or `others_changes_requested` and a Comment was posted |
 | approve, an approval for this head found already posted (a crash lost the record) | none | `approved` | `approved`, the review found, but only when an approval record exists for the head: the review PRowlet made is recorded as an approval, so a later push can take it back. An `APPROVED` review with the marker and no record (the owner sent PRowlet's draft by hand) is recorded as `posted`, never as PRowlet's approval |
 | approve, an earlier attempt wrote the record and no review was found | none | `needs_you`: `PRowlet recorded an approval for this commit earlier and could not find the review, so it does not approve a second time: check the pull request.` | `needs_you`, no review id |
 | approve, GitHub's answer was lost twice and no review was found | the review is kept as a private draft (one more request, the record exists so there is no second approval) | `needs_you` with the draft's review id: `The approval may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.` | `needs_you` with the draft's id and `unconfirmedApproval`: the head-move pass looks for the approval later and, found, records and withdraws it as any other. If even the draft cannot be written, the same notice and flag with no review id |
 | approve, GitHub refused the approval or failed for a reason that surely made no review | the review is kept as a private draft (`approval_failed`) | `needs_you` with the draft's review id: `The approval could not be posted, so the review stays a private draft for you to send.` | `needs_you` with the draft's id |
-| comment (`no_blocking`) held back by the pull request's state alone | as a posted Comment | `posted`, summary `Not approved because: <the blocking note's clause>.` | `posted` with the hold (below) |
+| comment (`no_blocking`) held back by the pull request's state alone or by another reviewer's request for changes (`others_changes_requested`) | as a posted Comment | `posted`, summary `Not approved because: <the blocking note's clause>.` | `posted` with the hold (below) |
 
 An outcome row is written only when the repository id is known (the pull request could be read); without it the row
 would be refused, so there is none. `--dry` changes this table in three ways: no writer is built, the notification row is
@@ -1756,8 +1756,8 @@ PRowlet's approval. The setting is `hold_for_others` in a repository's entry, tr
 stops it from approving over another reviewer's standing objection.
 
 ```text
- /pulls/N/reviews ──readReviewList (publishFacts.ts, the one review reader; a 5xx or 429 is tried once more)
-        │                 five pages of 100 at most; a full fifth page = cut = not complete
+ /pulls/N/reviews ──readReviewList (publishFacts.ts, the one review reader; a network error, 5xx, 429 or rate-limit 403 is tried once more)
+        │                 five pages of 100 at most; complete only when the last page read has no rel="next" link
         ▼
  prStateReviews.standingChangeRequests   (complete list only; a cut or unreadable list gives null)
         │  in id order, per reviewer, the last APPROVED | CHANGES_REQUESTED | DISMISSED
@@ -1782,13 +1782,14 @@ until that same review is dismissed.
 With the setting on, a review list that cannot be read in full is `unreadable`, as any state that cannot be read; with
 it off the list is not looked at. The reviews come in the same `readPrState` call that reads the rest of the state (one
 more GET of the review list, up to five pages of 100), so the policy, the last look and the head-move pass all see it
-without a second reader. A list that reaches the 500-review cut with the fifth page still full is incomplete (GitHub
+without a second reader. A list is complete only when the last page read has no `rel="next"` link (the size of the page does not matter); one that still has a next link at the fifth page (the 500-review cut), or whose next link cannot be followed, is incomplete (GitHub
 lists oldest first, so the newest reviews are the missing ones) and holds the approval as unreadable, never as "no
-request". A page that fails with a 5xx or 429 is tried once more after a short wait, as the publish step's other reads
+request". A page that fails with a network error, a 5xx, a 429 or a rate-limit 403 (a 401, any other 403, a 404 and a 410 are not retried) is tried once more after a short wait, as the publish step's other reads
 are; one that still cannot be read leaves no approval at that head: the Comment goes out, no hold is kept for it (an
 unreadable state is not one of the reasons that lifts by itself), and the next review of the pull request decides
 again, the same as any state that cannot be read. The other readers of the review list (the viewer's pending review,
-the head-move rules, the viewer's history) keep tolerating a cut list as before.
+the head-move rules, the viewer's history) keep tolerating a cut list as before; they read through the same pager, so
+they too follow a next link from a short page and stop at a full page that has none.
 
 The owner's notification says it in one fixed sentence: `Not approved because: another reviewer's request for changes
 still stands (hold_for_others = false in this repository's entry of config.toml lets PRowlet approve over it).` The
@@ -2104,7 +2105,7 @@ What each decision does:
 | `needs_you` | one `needs_you` notification, marked dry in a dry run | one history line: `the head moved and PRowlet could not act on its own: it needs you` |
 | `wait`, `none` | nothing | nothing |
 | `withdraw` | one dismissal (`head moved`, `told to stop`, `closed` message, fixed sentences); a closed pull request is then forgotten. In a dry run only counted | one history line (`the head moved after PRowlet approved: its approval was dismissed`, `you told PRowlet to stop approving this pull request: its approval was dismissed`, `the pull request was closed without merging: PRowlet dismissed its approval`); a failure: `PRowlet could not dismiss its approval on this pull request; it tries again at the next pass` and one needs-you notice |
-| a hold, re-decided | the approval and its record when every gate holds; nothing while one does not; the hold ends for a closed, merged, moved or no longer requested pull request | a history line `the pull request state now allows it: PRowlet approved the reviewed commit`; a failed post or an unconfirmed record: one needs-you notice |
+| a hold, re-decided | the approval and its record when every gate holds; nothing while one does not; the hold ends for a closed, merged, moved or no longer requested pull request | a history line `what held the approval back has cleared: PRowlet approved the reviewed commit`; a failed post or an unconfirmed record: one needs-you notice |
 
 Every `needs_you` has a fixed sentence by reason, and none carries text from GitHub or the model; the notification's
 title field carries the pull request's title, as every pull request notification does. The sentences:

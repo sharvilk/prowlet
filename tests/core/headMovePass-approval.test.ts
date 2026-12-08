@@ -1,6 +1,6 @@
 // The head-move pass where it writes: it dismisses PRowlet's own approval when the head moved, when the owner
 // told it to stop and when the pull request closed unmerged, and it approves a review that was held back by
-// the pull request's state alone once every gate holds over facts read fresh. A real in-memory state
+// the pull request's state alone, or by another reviewer's request, once every gate holds over facts read fresh. A real in-memory state
 // database, a scripted GitHub and a recording writer; the switch in code is the real constant, on; a test overrides it off.
 
 import assert from 'node:assert/strict'
@@ -547,6 +547,10 @@ describe('re-deciding a review held back by the state alone', () => {
     const done = await headMovePass(r.deps)
     assert.equal(done.approved, 1)
     assert.equal(r.w.approved().length, 1)
+    // the public body is true for a hold that came from another reviewer: it names neither the reviewer nor a state cause
+    const body = r.w.approved()[0]?.body ?? ''
+    assert.ok(body.includes('Whatever held the approval back no longer does.'), body)
+    assert.ok(!/quinn|checks|merge conflict|behind/i.test(body), body)
   })
 
   it('a request from the author or the owner does not hold, and the setting off approves over another reviewer', async () => {

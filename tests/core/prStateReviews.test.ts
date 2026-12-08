@@ -179,7 +179,8 @@ describe('the state reader’s review read', () => {
       Array.from({ length: 100 }, (_, i) => entry('robin', 'COMMENTED', page * 1000 + i))
     const pages = (count: number, last: unknown[] | null) => (path: string) => {
       const page = Number(/&page=(\d+)/.exec(path)?.[1])
-      if (page < count) return ok(fullPage(page))
+      const more = { link: `<https://api.github.com/x?page=${page + 1}>; rel="next"` }
+      if (page < count) return json(200, fullPage(page), more)
       return ok(page === count && last !== null ? last : [])
     }
 

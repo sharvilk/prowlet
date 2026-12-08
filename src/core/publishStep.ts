@@ -20,8 +20,8 @@
 //                            lists, still requested) ─► one createCommentReview, or a draft when the look says no
 //                   approve: the same checks, then the approval's own last look (every approval gate over facts read
 //                            now) ─► the approval record ─► one createApprovalReview; when the look says no, the Comment
-//                            above goes out instead, and a Comment held back by the pull request's state alone leaves
-//                            a hold the head-move pass re-decides
+//                            above goes out instead, and a Comment held back by the pull request's state alone, or
+//                            by another reviewer's request for changes, leaves a hold the head-move pass re-decides
 //                   everything else: no write, a notice (or nothing)
 //
 // The result is what `finish` records in one transaction: the notification row, the outcome row

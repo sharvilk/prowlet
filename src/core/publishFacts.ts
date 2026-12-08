@@ -9,7 +9,7 @@
 
 import { readApprovalFacts } from './approvalFacts.js'
 import type { ApprovalFacts } from './approvalFacts.js'
-import { rateLimitWait } from './github-api.js'
+import { linkAfter, rateLimitWait } from './github-api.js'
 import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
 import type { HeadMoveReview } from './headMoves.js'
@@ -31,7 +31,9 @@ export const RETRY_AFTER_MS = 2000
 export type Sleep = (ms: number) => Promise<void>
 
 /** `access`: GitHub refused the login or its permission (401, a 403 that is not a rate limit); `gone`: 404 or 410; `failed`: anything else that is not a 2xx. */
-type Got = { ok: true; body: unknown } | { ok: false; why: 'access' | 'gone' | 'failed' }
+type Got =
+  | { ok: true; body: unknown; link: string | undefined }
+  | { ok: false; why: 'access' | 'gone' | 'failed' }
 
 /**
  * The body of a 2xx answer, or why there is none. A network error, a 5xx, a 429 or a rate-limit 403 is tried
@@ -42,7 +44,8 @@ async function getBody(http: GithubHttp, path: string, sleep?: Sleep): Promise<G
     let transient: boolean
     try {
       const res = await http.get(path)
-      if (res.status >= 200 && res.status < 300) return { ok: true, body: res.body }
+      if (res.status >= 200 && res.status < 300)
+        return { ok: true, body: res.body, link: res.headers['link'] }
       if (res.status === 401) return { ok: false, why: 'access' }
       if (res.status === 404 || res.status === 410) return { ok: false, why: 'gone' }
       // A 403 is a refusal of the login or its permission unless GitHub says it is a rate limit.
@@ -224,13 +227,17 @@ export type ReviewEntry = {
 /** The reviews one read got, and whether they are all of them. */
 export type ReviewList = {
   entries: ReviewEntry[]
-  /** False when the last page allowed was still full: GitHub lists oldest first, so the newest reviews are missing. */
+  /**
+   * False unless the last page read had no `rel="next"` link: past the page cap, or with a next link that cannot be
+   * followed, the newest reviews (GitHub lists oldest first) are missing.
+   */
   complete: boolean
 }
 
 /**
  * Up to five pages of 100 reviews, from the one reader all the review questions below share. Null when a page
- * could not be read. An entry that is not an object is skipped. A full fifth page leaves `complete` false.
+ * could not be read. An entry that is not an object is skipped. `complete` is true only when the last page read has no
+ * `rel="next"` link, whatever its size; a next link past the page cap, or one that cannot be followed, leaves it false.
  */
 export async function readReviewList(
   http: GithubHttp,
@@ -260,7 +267,9 @@ export async function readReviewList(
         submittedAt: Number.isNaN(at) ? null : at,
       })
     }
-    if (body.length < PAGE_SIZE) return { entries, complete: true }
+    const after = linkAfter(got.link)
+    if (after === 'last') return { entries, complete: true }
+    if (after === 'bad_link') return { entries, complete: false }
   }
   return { entries, complete: false }
 }

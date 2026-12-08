@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { markerFor } from '../../src/core/marker.js'
-import { findViewerReviews, requestedTeamsOf } from '../../src/core/publishFacts.js'
+import { findViewerReviews, readReviewList, requestedTeamsOf } from '../../src/core/publishFacts.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { OWNER, sha } from '../fixtures/github.js'
 
@@ -108,5 +108,53 @@ describe('findViewerReviews', () => {
     const found = await findViewerReviews(gh, 'acme/api', 1, OWNER, HEAD)
     assert.deepEqual(found.pending, { kind: 'unreadable' })
     assert.equal(found.postedForHead, null)
+  })
+})
+
+describe('readReviewList', () => {
+  const REVIEWS = '/repos/acme/api/pulls/1/reviews'
+  const page = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: from + i,
+      state: 'COMMENTED',
+      user: { login: 'quinn' },
+    }))
+  const next = (n: number) => ({ link: `<https://api.github.com/x?page=${n}>; rel="next"` })
+
+  it('is complete on a full page that has no next link, after one request', async () => {
+    const gh = new FakeGithub().on(REVIEWS, json(200, page(1, 100)))
+    const list = await readReviewList(gh, 'acme/api', 1)
+    assert.equal(list?.complete, true)
+    assert.equal(list?.entries.length, 100)
+    assert.equal(gh.calls.length, 1)
+  })
+
+  it('follows a next link even from a short page, and is complete at the page that has none', async () => {
+    const gh = new FakeGithub().on(REVIEWS, (path) =>
+      path.endsWith('page=1') ? json(200, page(1, 40), next(2)) : json(200, page(41, 5)),
+    )
+    const list = await readReviewList(gh, 'acme/api', 1)
+    assert.equal(list?.complete, true)
+    assert.equal(list?.entries.length, 45)
+  })
+
+  it('is incomplete when the fifth page still has a next link, even a short one', async () => {
+    const gh = new FakeGithub().on(REVIEWS, (path) => {
+      const n = Number(/page=(\d+)/.exec(path)?.[1])
+      return json(200, page(n * 100, n === 5 ? 3 : 100), next(n + 1))
+    })
+    const list = await readReviewList(gh, 'acme/api', 1)
+    assert.equal(list?.complete, false)
+    assert.equal(gh.calls.length, 5)
+  })
+
+  it('is incomplete when the next link cannot be followed', async () => {
+    const gh = new FakeGithub().on(
+      REVIEWS,
+      json(200, page(1, 3), { link: '<https://api.github.com/x>; rel="next"' }),
+    )
+    const list = await readReviewList(gh, 'acme/api', 1)
+    assert.equal(list?.complete, false)
+    assert.equal(list?.entries.length, 3)
   })
 })

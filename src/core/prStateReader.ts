@@ -14,7 +14,7 @@
 // `GithubError`: the pull request cannot be judged without it). Every other read is soft: a read that
 // fails, or a list longer than the page limit, becomes `unreadable` in the result, never a guess; the review list
 // is cut at five pages of 100 and a cut list is unreadable too. GitHub is read once and not retried here, except
-// the review list when the caller gives a `sleep` (a 5xx or 429 is tried once more): `mergeable` is null while GitHub works it out, which is
+// the review list when the caller gives a `sleep` (a network error, 5xx, 429 or rate-limit 403 is tried once more): `mergeable` is null while GitHub works it out, which is
 // reported as `computing`, and the caller reads again later.
 
 import { eachPage, messageOf, readGithub, softReadUnlessLimited } from './github-api.js'

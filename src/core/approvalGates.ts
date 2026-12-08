@@ -13,7 +13,8 @@
 //
 // Gates run in a fixed order and the first that fails is the answer, so the reason a short Comment gives
 // is always the first thing standing in the way. `state` is last: a review that comes back `state` was
-// blocked by the pull request's state alone, which is the only block that can lift by itself.
+// blocked by the pull request's state alone. That and `others_changes_requested` (just before it) are the two blocks
+// that can lift by themselves.
 
 import { asciiLower } from './marker.js'
 import { stateBlocks } from './prState.js'
