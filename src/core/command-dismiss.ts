@@ -48,7 +48,9 @@ export async function dismissCommand(context: CommandContext): Promise<number> {
       context.io.out(`nothing to dismiss for ${label}: no item of it is waiting on you\n`)
       return EXIT_OK
     }
-    if (first.condition !== null) {
+    // A row with no pull request is a notice about PRowlet itself (a condition, or one named only by its episode,
+    // such as GitHub answering as another account): it clears with its cause, never by hand.
+    if (first.condition !== null || first.repo === null || first.number === null) {
       context.io.out(
         `item ${first.id} is a notice about PRowlet itself and cannot be dismissed: it clears when the condition clears\n`,
       )

@@ -191,6 +191,39 @@ describe('prowlet dismiss', () => {
     assert.equal(store.listEvents(10).length, 0)
   })
 
+  it('refuses, by id, a notice about PRowlet itself that has no condition, only no pull request', async () => {
+    const id = sent({
+      kind: 'needs_you',
+      repo: null,
+      number: null,
+      headSha: null,
+      reviewId: null,
+      condition: null,
+      episode: 'account_mismatch:1',
+      title: 'GitHub answered as another account',
+    })
+    const { code, out } = await run('dismiss', String(id))
+    assert.equal(code, 0)
+    assert.equal(
+      out,
+      `item ${id} is a notice about PRowlet itself and cannot be dismissed: it clears when the condition clears\n`,
+    )
+    assert.equal(store.listEvents(10).length, 0)
+    assert.equal(
+      store.listInboxCandidates(10).some((n) => n.id === id),
+      true,
+      'still a candidate: nothing was marked',
+    )
+  })
+
+  it('finds nothing to dismiss for an id that is not a waiting item', async () => {
+    const id = sent({ kind: 'approved', title: 'done', counts: null })
+    const { code, out } = await run('dismiss', String(id))
+    assert.equal(code, 0)
+    assert.equal(out, `nothing to dismiss for item ${id}: no item of it is waiting on you\n`)
+    assert.equal(store.listEvents(10).length, 0)
+  })
+
   it('takes the item out of both inbox outputs', async () => {
     sent()
     assert.match((await run('inbox')).out, /acme\/api#412/)
