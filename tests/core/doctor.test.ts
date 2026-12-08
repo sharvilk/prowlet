@@ -526,6 +526,13 @@ describe('doctor: the service', () => {
     const warn = (await m.checks()).by('service.stop_wait')
     assert.equal(warn.status, 'warn')
     assert.equal(warn.fix, 'Run `prowlet service install`.')
+    const short = launchdPlist(FILE_INPUT).replace(
+      /<key>ExitTimeOut<\/key>\s*<integer>\d+<\/integer>/,
+      '<key>ExitTimeOut</key><integer>60</integer>',
+    )
+    assert.ok(short.includes('<integer>60</integer>'))
+    const low = await machine({ files: { [PLIST]: short } })
+    assert.equal((await low.checks()).by('service.stop_wait').status, 'warn')
     const current = await machine({})
     assert.ok(!(await current.checks()).parsed.checks.some((r) => r.id === 'service.stop_wait'))
   })
