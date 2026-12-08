@@ -12,6 +12,22 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
+  inbox, health, one pull request, usage and recent activity, on 127.0.0.1 only, behind a token made fresh at every start
+  (`~/.prowlet/window-token`, readable by you only) that is swapped for a 12-hour session cookie holding a random session
+  id (never the token; a restart ends every session), with Host (one header only) and Origin checks, and a 5-second limit
+  for idle connections (a header sent a byte at a time is closed within about 6 seconds). Every time in every answer is ISO 8601 text, as in `prowlet inbox --json`; the inbox
+  answer is reused for 1.5 seconds while nothing changes, and a pull request's answer says `truncated` when older rows were
+  left out. Nothing in it can change a setting or what PRowlet posts or approves. The port is `[window] port` (47615 unless
+  set); when it is taken, PRowlet keeps reviewing and `prowlet status` and `prowlet doctor` say so, and they show the
+  local API only while the process that serves it holds the lock.
+- `prowlet ui`: PRowlet in a full-screen terminal. The inbox (what needs you, what finished lately, a health line), a
+  screen for one pull request (why it needs you, its counts, which heads were read and what each review did, its history
+  and link), the activity history and a key list. Arrows or `j`/`k` move, Enter opens, Esc goes back, `r` refreshes (it
+  also refreshes itself every 7 seconds from PRowlet's own records), `d` dismisses, `p` pauses or resumes, `R` asks
+  for a fresh review (PRowlet replies "already reviewed at its current head" when there is nothing new; each asks first where it matters), `c` copies the link and `o` shows it. The keys that act run the same
+  commands as `prowlet dismiss`, `pause`, `resume` and `review`. Without a terminal it prints one line pointing to
+  `prowlet inbox` and exits 2. Colours follow a black and green palette; `--plain` and `NO_COLOR` turn them off.
 - `prowlet open`: opens the PRowlet window, a page your own service serves on this Mac (Home with what needs you and the
   status of PRowlet, one pull request, Activity, Usage and read-only Settings), in Chrome or Microsoft Edge as an app
   window when installed, else in your default browser. It looks like a green-on-black terminal, reads again every 10
@@ -33,6 +49,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
   reader hears a rise in "Needs you", a change of the service's state, and the loss and return of contact, once each.
 - `GET /api/settings` in the local API: the settings in force, read only, never a token, a path or a webhook address.
 
+### Changed
+
+- The local API no longer swaps the install's token for a session cookie: a session now comes from a one-time code that
+  `prowlet open` makes (60 seconds, single use, at most 4 waiting). The token stays in its file and goes only in the
+  header of the request that asks for a code. A request whose `Sec-Fetch-Site` header says `cross-site` or `same-site` is
+  refused. (The local API has no release yet, so nothing outside the repository used the old swap.)
+
+## [0.1.0-beta.6] - 2026-12-08
+
+### Added
+
 - `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each
   about hourly for a day, then every 6 hours), what finished in the last day, and whether
   PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
@@ -41,22 +68,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `prowlet inbox --json`) off "needs you" on this Mac only. It never calls GitHub, so a draft left there stays. A
   dismissed item gets no reminder and is not checked again, and each one is a line in `prowlet log`. Notices about
   PRowlet itself cannot be dismissed.
-- `prowlet ui`: PRowlet in a full-screen terminal. The inbox (what needs you, what finished lately, a health line), a
-  screen for one pull request (why it needs you, its counts, which heads were read and what each review did, its history
-  and link), the activity history and a key list. Arrows or `j`/`k` move, Enter opens, Esc goes back, `r` refreshes (it
-  also refreshes itself every 7 seconds from PRowlet's own records), `d` dismisses, `p` pauses or resumes, `R` asks
-  for a fresh review (PRowlet replies "already reviewed at its current head" when there is nothing new; each asks first where it matters), `c` copies the link and `o` shows it. The keys that act run the same
-  commands as `prowlet dismiss`, `pause`, `resume` and `review`. Without a terminal it prints one line pointing to
-  `prowlet inbox` and exits 2. Colours follow a black and green palette; `--plain` and `NO_COLOR` turn them off.
-- A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
-  inbox, health, one pull request, usage and recent activity, on 127.0.0.1 only, behind a token made fresh at every start
-  (`~/.prowlet/window-token`, readable by you only) that is swapped for a 12-hour session cookie holding a random session
-  id (never the token; a restart ends every session), with Host (one header only) and Origin checks, and a 5-second limit
-  for idle connections (a header sent a byte at a time is closed within about 6 seconds). Every time in every answer is ISO 8601 text, as in `prowlet inbox --json`; the inbox
-  answer is reused for 1.5 seconds while nothing changes, and a pull request's answer says `truncated` when older rows were
-  left out. Nothing in it can change a setting or what PRowlet posts or approves. The port is `[window] port` (47615 unless
-  set); when it is taken, PRowlet keeps reviewing and `prowlet status` and `prowlet doctor` say so, and they show the
-  local API only while the process that serves it holds the lock.
 - PRowlet is pinned to the GitHub account it was set up with, and an account is always required. `prowlet init` records the
   account `gh` has active as `[github] account` in `config.toml` and says which one; PRowlet then asks
   `gh auth token --user=<login>` (and git's credential helper for clones and fetches does too), so a later
@@ -82,10 +93,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- The local API no longer swaps the install's token for a session cookie: a session now comes from a one-time code that
-  `prowlet open` makes (60 seconds, single use, at most 4 waiting). The token stays in its file and goes only in the
-  header of the request that asks for a code. A request whose `Sec-Fetch-Site` header says `cross-site` or `same-site` is
-  refused. (The local API has no release yet, so nothing outside the repository used the old swap.)
 - A draft that is ready or an item that needs you is now checked again for whether you handled it (the pull request
   merged, closed or got a new head, or its draft was sent or deleted): about hourly for a day after its notification,
   then every 6 hours, including items that had no notification channel. Before, it was checked once, at its 4-hour
