@@ -198,7 +198,7 @@ describe('ci-rerun.yml', () => {
       triggers(CI_RERUN).trim(),
       'workflow_run:\n    workflows: [CI]\n    types: [completed]',
     )
-    assert.doesNotMatch(code(CI_RERUN), /pull_request|workflow_dispatch|schedule:|push:/)
+    assert.doesNotMatch(triggers(CI_RERUN), /pull_request|workflow_dispatch|schedule:|push:/)
   })
 
   it('has exactly actions: write at the top, and no permissions key on its one job', () => {
@@ -232,10 +232,28 @@ describe('ci-rerun.yml', () => {
     )
   })
 
+  it('never re-runs a pull request run that a newer run superseded; a push to main always re-runs', () => {
+    const rerun = code(job(CI_RERUN, 'rerun'))
+    assert.match(rerun, /^ {10}HEAD_BRANCH: \$\{\{ github\.event\.workflow_run\.head_branch \}\}$/m)
+    assert.match(rerun, /^ {10}EVENT: \$\{\{ github\.event\.workflow_run\.event \}\}$/m)
+    assert.match(rerun, /^ {12}latest="\$RUN_ID"$/m, 'a push run is its own latest')
+    assert.match(rerun, /if \[ "\$EVENT" = pull_request \]; then/)
+    assert.match(
+      rerun,
+      /actions\/workflows\/ci\.yml\/runs" -f branch="\$HEAD_BRANCH" -f event="\$EVENT" -f per_page=1/,
+    )
+    assert.match(rerun, /--jq '\.workflow_runs\[0\]\.id'/)
+    assert.match(
+      rerun,
+      /if \[ "\$latest" != "\$RUN_ID" \]; then\n\s+echo "[^\n]*a newer run exists, not re-running"/,
+    )
+    assert.ok(rerun.indexOf('a newer run exists') < rerun.indexOf('gh run rerun'))
+  })
+
   it('re-runs only when every failed or cancelled job never started: no steps, or no runner', () => {
     const rerun = code(job(CI_RERUN, 'rerun'))
     assert.match(rerun, /actions\/runs\/\$RUN_ID\/attempts\/\$ATTEMPT\/jobs/)
-    assert.match(rerun, /\(\.steps \| length\) > 0 and \(\.runner_id \/\/ 0\) != 0/)
+    assert.match(rerun, /\(\(\.steps \| length\) > 0 or \(\.runner_id \/\/ 0\) != 0\)\)\]/)
     assert.match(rerun, /elif \[ "\$started" -gt 0 \]; then/)
     const reruns = rerun.split('\n').filter((line) => /gh run rerun/.test(line))
     assert.equal(reruns.length, 1, 'one re-run command')
