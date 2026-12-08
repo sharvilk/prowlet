@@ -18,13 +18,11 @@
 import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
 import { describeCounts, headline, quoteTitle } from './notifyEvent.js'
-import { healthView, INBOX_ROWS, inboxView } from './views.js'
+import { INBOX_ROWS, inboxDocument, inboxView, readHealth } from './views.js'
 import type { HealthView, InboxItem } from './views.js'
-import { localDay } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
 const SYNOPSIS = 'inbox [--json]'
-const DAY_MS = 24 * 60 * 60 * 1000
 
 export async function inboxCommand(context: CommandContext): Promise<number> {
   const { args } = context
@@ -34,26 +32,18 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
     const { clock, app } = context.ports
     const now = clock.now()
     const zone = config.schedule.timeZone
-    const state = store.getState()
-    const health = healthView({
-      state,
-      lock: await app.lock.inspect(),
-      jobs: store.listJobs(['queued', 'backlog', 'reviewing', 'failed']),
-      reviewsToday: store.reviewsOn(localDay(now, zone)),
-      usage: store.listUsage(now - 2 * DAY_MS),
-      zone,
-      now,
-    })
+    const health = readHealth(store, await app.lock.inspect(), zone, now)
     const view = inboxView(
       {
         notifications: store.listRecent(INBOX_ROWS),
+        waiting: store.listInboxCandidates(),
         jobs: store.listJobs(['queued', 'backlog', 'reviewing']),
-        state,
+        state: store.getState(),
         now,
       },
       health,
     )
-    context.io.out(json ? `${JSON.stringify(view)}\n` : screen(view))
+    context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
     return EXIT_OK
   })
 }

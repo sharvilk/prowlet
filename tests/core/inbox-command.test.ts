@@ -156,7 +156,7 @@ describe('prowlet inbox', () => {
       'health',
     ])
     assert.equal(doc['version'], 1)
-    assert.equal(doc['generatedAt'], T0)
+    assert.equal(doc['generatedAt'], '2026-11-25T21:00:00.000Z')
     assert.deepEqual(doc['counts'], { needsYou: 1, superseded: 0 })
     const [item] = doc['needsYou'] as Record<string, unknown>[]
     assert.deepEqual(item, {
@@ -167,7 +167,7 @@ describe('prowlet inbox', () => {
       title: 'Add retry to the uploader',
       why: null,
       counts: { major: 1 },
-      at: T0 - 2 * HOUR,
+      at: '2026-11-25T19:00:00.000Z',
       ageMs: 2 * HOUR,
       url: 'https://github.com/acme/api/pull/412',
     })
@@ -202,6 +202,58 @@ describe('prowlet inbox', () => {
     const title = (JSON.parse(json) as { needsYou: { title: string }[] }).needsYou[0]?.title ?? ''
     assert.ok(title.length <= 150)
     assert.match(human, /“Fix it now REDACTED-/)
+  })
+
+  it('drops invisible characters of every kind from a title', async () => {
+    const tag = String.fromCodePoint(0xe0041, 0xe0042)
+    sent({ title: `Fix\u061c the\u034f bug\u180e${tag} now` })
+    const human = (await run('inbox')).out
+    const json = (await run('inbox', '--json')).out
+    for (const text of [human, json]) {
+      for (const cp of [0x61c, 0x34f, 0x180e, 0xe0041, 0xe0042]) {
+        assert.ok(!text.includes(String.fromCodePoint(cp)), cp.toString(16))
+      }
+    }
+    assert.match(human, /“Fix the bug now”/)
+  })
+
+  it('cleans a stored repository that is not a plain owner/name, in both outputs', async () => {
+    sent({ title: 'x', repo: 'acme/api\u202e\u0007\u061c\nnext' })
+    const human = (await run('inbox')).out
+    const json = (await run('inbox', '--json')).out
+    for (const text of [human, json]) {
+      assert.ok(!text.includes('\u202e') && !text.includes('\u0007') && !text.includes('\u061c'))
+    }
+    assert.match(human, /acme\/api next#412/)
+    assert.equal(
+      (JSON.parse(json) as { needsYou: { repo: string }[] }).needsYou[0]?.repo,
+      'acme/api next',
+    )
+  })
+
+  it('lists an old waiting item although more than 500 newer rows exist', async () => {
+    sent({ title: 'The old one', number: 1 }, T0 - 5 * HOUR)
+    for (let i = 0; i < 520; i += 1) {
+      sent({ kind: 'approved', number: 1000 + i, title: `done ${i}`, counts: null }, T0 - MIN)
+    }
+    const doc = JSON.parse((await run('inbox', '--json')).out) as {
+      needsYou: { title: string }[]
+      recent: unknown[]
+    }
+    assert.deepEqual(
+      doc.needsYou.map((i) => i.title),
+      ['The old one'],
+    )
+    assert.equal(doc.recent.length, 10)
+  })
+
+  it('lists a finished posted review under recent', async () => {
+    sent(
+      { kind: 'posted', repo: 'acme/web', number: 9, title: 'Posted one', counts: null },
+      T0 - MIN,
+    )
+    const { out } = await run('inbox')
+    assert.match(out, /recent \(last 24 h\)\n {4}acme\/web#9 {2}review posted/)
   })
 
   it('never builds the link from stored text', async () => {

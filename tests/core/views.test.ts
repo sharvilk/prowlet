@@ -7,17 +7,20 @@ import { describe, it } from 'node:test'
 import type { StoredNotification } from '../../src/core/notifications.js'
 import {
   INBOX_VERSION,
+  DAY_MS,
   RECENT_MAX,
   RECENT_WINDOW_MS,
   activityView,
   cleanText,
   healthView,
+  inboxDocument,
   inboxView,
   pullRequestLink,
   pullView,
   usageView,
 } from '../../src/core/views.js'
 import type { HealthInput } from '../../src/core/views.js'
+import { INITIAL_BREAKER } from '../../src/core/breaker.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import type { QueuedJob, StoredEvent, StoredPassUsage } from '../../src/core/watch-types.js'
 import { NO_USAGE } from '../../src/core/usage.js'
@@ -91,7 +94,10 @@ const inbox = (
   jobs: QueuedJob[] = [],
   state = INITIAL_WATCH_STATE,
 ): ReturnType<typeof inboxView> =>
-  inboxView({ notifications, jobs, state, now: NOW }, healthView(healthInput({ state })))
+  inboxView(
+    { notifications, waiting: notifications, jobs, state, now: NOW },
+    healthView(healthInput({ state })),
+  )
 
 describe('inboxView: who is waiting', () => {
   it('lists a sent draft_ready that nobody touched', () => {
@@ -204,6 +210,27 @@ describe('inboxView: recent', () => {
     )
   })
 
+  it('shows a posted Comment review as a finished one', () => {
+    const view = inbox([note({ kind: 'posted', number: 8, notifiedAt: NOW - HOUR })])
+    assert.deepEqual(
+      view.recent.map((i) => [i.kind, i.number]),
+      [['posted', 8]],
+    )
+    assert.equal(view.counts.needsYou, 0)
+  })
+
+  it('includes a row exactly at the edge of the window and drops one a millisecond older', () => {
+    const view = inbox([
+      note({ kind: 'approved', number: 1, notifiedAt: NOW - RECENT_WINDOW_MS }),
+      note({ kind: 'approved', number: 2, notifiedAt: NOW - RECENT_WINDOW_MS - 1 }),
+    ])
+    assert.deepEqual(
+      view.recent.map((i) => i.number),
+      [1],
+    )
+    assert.equal(RECENT_WINDOW_MS, DAY_MS)
+  })
+
   it('keeps only the newest few', () => {
     const rows = Array.from({ length: RECENT_MAX + 5 }, (_, i) =>
       note({ kind: 'approved', number: 100 + i, notifiedAt: NOW - (i + 1) * MIN }),
@@ -243,6 +270,32 @@ describe('inboxView: a superseded item', () => {
     assert.equal(view.counts.superseded, 1)
   })
 
+  it('is not hidden by a later reminder row for another head', () => {
+    const waiting = note()
+    const reminder = note({
+      kind: 'reminder',
+      reminderOf: waiting.id,
+      headSha: 'c'.repeat(40),
+      createdAt: NOW - HOUR,
+    })
+    const view = inbox([waiting, reminder])
+    assert.deepEqual(
+      view.needsYou.map((i) => i.id),
+      [waiting.id],
+    )
+    assert.equal(view.counts.superseded, 0)
+  })
+
+  it('is hidden by a later row that is older than the recent window but newer than the item', () => {
+    const old = note()
+    const later = note({ kind: 'approved', headSha: 'c'.repeat(40) })
+    const view = inboxView(
+      { notifications: [later], waiting: [old], jobs: [], state: INITIAL_WATCH_STATE, now: NOW },
+      healthView(healthInput()),
+    )
+    assert.deepEqual(view.counts, { needsYou: 0, superseded: 1 })
+  })
+
   it('is hidden when a job for another head was queued after it', () => {
     const view = inbox([note()], [job({ headSha: 'd'.repeat(40), createdAt: NOW - HOUR })])
     assert.deepEqual(view.counts, { needsYou: 0, superseded: 1 })
@@ -263,6 +316,89 @@ describe('inboxView: a superseded item', () => {
   it('is not hidden by a notice about a different pull request', () => {
     const view = inbox([note(), note({ number: 9, headSha: 'c'.repeat(40) })])
     assert.equal(view.needsYou.find((i) => i.number === 412) !== undefined, true)
+  })
+})
+
+describe('inboxView: a condition raised twice', () => {
+  const condition = (over: Partial<StoredNotification>): StoredNotification =>
+    note({
+      kind: 'needs_you',
+      jobId: null,
+      repo: null,
+      number: null,
+      headSha: null,
+      reviewId: null,
+      title: 'Reviews are held',
+      ...over,
+    })
+
+  it('shows one notice per condition, the newest, and counts the other as superseded', () => {
+    const state = {
+      ...INITIAL_WATCH_STATE,
+      breaker: { ...INITIAL_BREAKER, raised: true },
+    }
+    const older = condition({
+      condition: 'breaker',
+      episode: 'breaker:1',
+      notifiedAt: NOW - 2 * HOUR,
+    })
+    const newer = condition({ condition: 'breaker', episode: 'breaker:2', notifiedAt: NOW - HOUR })
+    const view = inbox([older, newer], [], state)
+    assert.deepEqual(
+      view.needsYou.map((i) => i.id),
+      [newer.id],
+    )
+    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
+  })
+
+  it('keeps the administrator switch-off apart from the usage-limit pause', () => {
+    const state = {
+      ...INITIAL_WATCH_STATE,
+      adminPause: { at: NOW - HOUR },
+      paused: true,
+      pausedFor: 'usage-limit' as const,
+      pausedAt: NOW - HOUR,
+    }
+    const admin = condition({ condition: 'usage_limit', episode: 'usage_limit:admin:1' })
+    const own = condition({ condition: 'usage_limit', episode: 'usage_limit:1' })
+    const view = inbox([admin, own], [], state)
+    assert.equal(view.needsYou.length, 2)
+  })
+})
+
+describe('inboxView: the repository shown', () => {
+  it('cleans a stored repository that is not a plain owner/name', () => {
+    const view = inbox([note({ repo: 'acme/api\u202e\u0007\nx https://evil.example' })])
+    assert.equal(view.needsYou[0]?.repo, 'acme/api x https://evil.example')
+    assert.equal(view.needsYou[0]?.url, null)
+  })
+
+  it('shows a plain repository as stored', () => {
+    assert.equal(inbox([note({ repo: 'Acme/API' })]).needsYou[0]?.repo, 'Acme/API')
+  })
+})
+
+describe('inboxDocument', () => {
+  it('writes absolute times as ISO 8601 and keeps ageMs a number', () => {
+    const state = {
+      ...INITIAL_WATCH_STATE,
+      lastPassAt: NOW - MIN,
+      usageLimit: { until: NOW + HOUR, cleared: false },
+    } as typeof INITIAL_WATCH_STATE
+    const doc = inboxDocument(inbox([note()], [], state))
+    assert.equal(doc.generatedAt, '2026-11-25T21:00:00.000Z')
+    assert.equal(doc.needsYou[0]?.at, '2026-11-25T18:00:00.000Z')
+    assert.equal(doc.needsYou[0]?.ageMs, 3 * HOUR)
+    assert.equal(doc.health.lastCheckAt, '2026-11-25T20:59:00.000Z')
+    assert.deepEqual(doc.health.usageLimit, { until: '2026-11-25T22:00:00.000Z' })
+    assert.equal(doc.version, 1)
+  })
+
+  it('leaves the null cases null', () => {
+    const doc = inboxDocument(inbox([]))
+    assert.equal(doc.health.lastCheckAt, null)
+    assert.equal(doc.health.paused, null)
+    assert.equal(doc.health.breaker, null)
   })
 })
 
@@ -288,6 +424,10 @@ describe('outside text', () => {
     assert.equal(view.needsYou[0]?.url, 'https://github.com/acme/api/pull/412')
     assert.equal(pullRequestLink('acme/api', 0), null)
     assert.equal(pullRequestLink('acme/../x', 1), null)
+    assert.equal(pullRequestLink('acme/..', 1), null)
+    assert.equal(pullRequestLink('../api', 1), null)
+    assert.equal(pullRequestLink('./api', 1), null)
+    assert.equal(pullRequestLink('acme/.', 1), null)
     assert.equal(pullRequestLink('acme/api?x=1', 1), null)
     assert.equal(pullRequestLink('acme/api/extra', 1), null)
     assert.equal(pullRequestLink(null, 1), null)

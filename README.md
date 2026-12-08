@@ -211,25 +211,30 @@ prowlet inbox   2 need you
   sent (you submitted or deleted the pending review, the head moved, or the pull request closed: PRowlet's background
   service notices these and marks the item touched). Newest first. A notice about PRowlet itself (reviews failing in a
   row, the Claude usage limit, an administrator's switch-off) is listed too, with no pull request and no link, for as
-  long as that condition lasts.
+  long as that condition lasts. The same condition raised twice shows one notice, the newest. Every waiting item is
+  looked at, however many newer rows the store holds (up to the newest 1000 of them).
 - **Hidden as superseded:** an item is not listed when the store already shows its pull request moved on: a later
   notice about another head, a later item for the same pull request, or a review queued later for another head. The
   count of hidden items is `counts.superseded`. A pull request that closed is hidden only once the service has marked it
   touched, because the inbox does not call GitHub.
-- **Recent** is the approved, "no findings" and failed outcomes of the last 24 hours, newest first, at most 10. Dry runs
-  are never listed.
+- **Recent** is the approved, "no findings", posted (a Comment review PRowlet posted) and failed outcomes of the last 24
+  hours, newest first, at most 10. Dry runs are never listed.
 - A pull request's title is written by someone else, so it is shown cleaned (one line, no invisible or control
   characters, secrets replaced with `REDACTED-...`, cut to 150 characters) and in quotation marks. The link is built from
   the stored repository and number only. Every other sentence is PRowlet's own fixed wording.
 
 `prowlet inbox --json` prints one line of JSON, for scripts. Fields are camelCase like `prowlet usage --json`; times are
-whole milliseconds since 1970 (`at`, `generatedAt`) and durations are milliseconds (`ageMs`). A field is never removed or
-changed in meaning without raising `version`; new fields can appear without a new version, so ignore ones you do not know.
+ISO 8601 text (`2026-11-25T21:00:00.000Z`, as in `prowlet usage --json`) for every absolute time (`generatedAt`, `at`,
+`lastCheckAt`, `until`, `since`), and durations are whole milliseconds (`ageMs`).
+
+- `"version": 1` changes only when a field is removed or its meaning changes.
+- Consumers must ignore fields and `kind` values they do not know.
+- `counts` holds only the keys that are present, plus the null cases.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `version` | number | `1`: the shape of this document |
-| `generatedAt` | number | when it was made, in milliseconds since 1970 |
+| `generatedAt` | text | when it was made, ISO 8601 |
 | `counts.needsYou` | number | the length of `needsYou` |
 | `counts.superseded` | number | waiting items hidden because their pull request moved on |
 | `needsYou` | list | what waits on you, newest first (items below) |
@@ -241,13 +246,13 @@ An item of `needsYou` or `recent`:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `id` | number | the notification's row id |
-| `kind` | text | `draft_ready` or `needs_you` under `needsYou`; `approved`, `no_findings` or `failed` under `recent` |
-| `repo` | text or null | `owner/name`, lower case; null for a notice about PRowlet itself |
+| `kind` | text | `draft_ready` or `needs_you` under `needsYou`; `approved`, `no_findings`, `posted` or `failed` under `recent` |
+| `repo` | text or null | `owner/name` as stored (cleaned when it is not a plain `owner/name`); null for a notice about PRowlet itself |
 | `number` | number or null | the pull request number; null with `repo` |
 | `title` | text | the pull request's title, **cleaned outside text**; for a notice about PRowlet, its fixed title |
 | `why` | text or null | PRowlet's own sentence: why it needs you, or why it failed; null when it has none |
 | `counts` | object or null | findings by severity (`blocker`, `major`, `minor`, `nit`, `question`; absent means none) |
-| `at` | number | when it began waiting (`needsYou`) or ended (`recent`), in milliseconds since 1970 |
+| `at` | text | when it began waiting (`needsYou`) or ended (`recent`), ISO 8601 |
 | `ageMs` | number | milliseconds from `at` to `generatedAt`, never negative |
 | `url` | text or null | `https://github.com/<owner>/<repo>/pull/<number>`; null when there is no pull request |
 
@@ -256,13 +261,13 @@ An item of `needsYou` or `recent`:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `service` | `{ running, pid }` | whether a service holds the lock; `pid` is null when none |
-| `lastCheckAt` | number or null | the last watch pass, in milliseconds since 1970 |
-| `paused` | `{ by, since }` or null | `by` is `you`, or `prowlet` when the usage limit kept coming back; `since` can be null |
+| `lastCheckAt` | text or null | the last watch pass, ISO 8601 |
+| `paused` | `{ by, since }` or null | `by` is `you`, or `prowlet` when the usage limit kept coming back; `since` is ISO 8601 text and can be null |
 | `adminSwitchedOff` | boolean | an administrator switched Claude off for the account |
-| `breaker` | `{ until }` or null | reviews failed in a row; `until` is null while the next review is the test |
-| `usageLimit` | `{ until }` or null | reviews wait for the Claude usage limit to end |
-| `throttle` | `{ until }` or null | reviews wait out a rate limit |
-| `reserve` | object or null | background checks wait for GitHub requests (`until`, `remaining`, `limit`, `budget`, `dry`); only while a service runs |
+| `breaker` | `{ until }` or null | reviews failed in a row; `until` is ISO 8601 text, or null while the next review is the test |
+| `usageLimit` | `{ until }` or null | reviews wait for the Claude usage limit to end; `until` is ISO 8601 text |
+| `throttle` | `{ until }` or null | reviews wait out a rate limit; `until` is ISO 8601 text |
+| `reserve` | object or null | background checks wait for GitHub requests (`until` as ISO 8601 text, `remaining`, `limit`, `budget`, `dry`); only while a service runs |
 | `interrupted` | boolean | a review was cut off and no service is running |
 | `queue` | object | `reviewing`, `queued`, `backlog`, `failed`: how many jobs |
 | `today` | object | `reviews` finished today, `attempts`, `outputTokens` and `costUsd` (null when nobody reported them), `partial` (a figure was not reported or is partial) |
@@ -270,7 +275,7 @@ An item of `needsYou` or `recent`:
 An example, with invented repositories:
 
 ```json
-{"version":1,"generatedAt":1795640400000,"counts":{"needsYou":1,"superseded":0},"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The diff is too big to review in full","counts":null,"at":1795633200000,"ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":1795639680000,"ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":1795640360000,"paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
+{"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0},"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The diff is too big to review in full","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
 ```
 
 ## Coming next: the menu bar and the PRowlet window

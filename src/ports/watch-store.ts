@@ -1446,6 +1446,19 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         .reverse()
     },
 
+    listInboxCandidates() {
+      // Rows nobody ever marks touched (a reminded item, an owner who never opens the inbox) stay
+      // candidates for good, so the table can hold more than any screen could show. Past 1000 at once
+      // a person has stopped reading the list; the newest 1000 are kept and the oldest, longest-ignored
+      // rows fall off.
+      return all(
+        `SELECT * FROM notifications
+         WHERE kind IN ('draft_ready', 'needs_you') AND dry = 0
+           AND (last_touched_at IS NULL OR last_touched_at < COALESCE(notified_at, created_at))
+         ORDER BY id DESC LIMIT 1000`,
+      ).map(toNotification)
+    },
+
     countUnsent() {
       const row = get(
         'SELECT COUNT(*) AS n FROM notifications WHERE notified_at IS NULL AND dry = 0',

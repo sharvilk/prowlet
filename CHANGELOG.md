@@ -53,6 +53,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- Notifications and `prowlet inbox` now also drop the Arabic letter mark, the combining grapheme joiner, the Mongolian
+  vowel separator and the Unicode tag characters from text taken from a pull request.
 - A review pass that used a tool the sandbox did not refuse and then timed out or was cut off is now reported as a
   forbidden tool, not as a time-out.
 - Reviews no longer all end as needs-you with "The review could not cover everything". Only the risky-files lens had

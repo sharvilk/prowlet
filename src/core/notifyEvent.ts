@@ -81,15 +81,19 @@ export const LIMITS = {
 
 const ELLIPSIS = '…'
 
-/** Controls, the byte-order mark, zero-width and direction-changing characters, and line and paragraph separators. */
+/** Controls, the byte-order mark, zero-width and direction-changing characters (the Arabic letter mark too), the combining grapheme joiner, the Mongolian vowel separator, tag characters, and line and paragraph separators. */
 function isDroppedCodePoint(cp: number): boolean {
   return (
     cp <= 0x1f ||
     (cp >= 0x7f && cp <= 0x9f) ||
+    cp === 0x034f ||
+    cp === 0x061c ||
+    cp === 0x180e ||
     (cp >= 0x200b && cp <= 0x200f) ||
     (cp >= 0x2028 && cp <= 0x202e) ||
     (cp >= 0x2060 && cp <= 0x206f) ||
     cp === 0xfeff ||
+    (cp >= 0xe0000 && cp <= 0xe0fff) ||
     (cp >= 0xfff9 && cp <= 0xfffb) ||
     (cp >= 0xd800 && cp <= 0xdfff)
   )

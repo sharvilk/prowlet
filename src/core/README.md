@@ -2227,10 +2227,11 @@ window or a script reading them later shows the same facts.
 
 ```text
   store rows                                     views.ts (pure)                 who prints it
-  notifications (listRecent 500) ─┐
-  jobs (queued/backlog/reviewing) ┼─► inboxView ───► { needsYou, recent, counts } ─► command-inbox.ts (screen, --json)
-  state (holds, pause, breaker)  ─┤                          ▲
-  lock, jobs, usage rows, today  ─┴─► healthView ───► health ┘                    ─► command-status.ts (its rows)
+  waiting rows (listInboxCandidates) ─┐
+  notifications (listRecent 500)     ─┤
+  jobs (queued/backlog/reviewing)    ─┼─► inboxView ───► { needsYou, recent, counts } ─► command-inbox.ts (screen, --json)
+  state (holds, pause, breaker)      ─┤                          ▲
+  lock, jobs, usage rows, today      ─┴─► readHealth ─► healthView ─► health ┘      ─► command-status.ts (its rows)
   events                          ───► activityView        pullView (one pull request) and usageView: data only, no command yet
 ```
 
@@ -2239,7 +2240,7 @@ What each function decides, from the code:
 | Function | Decides |
 | --- | --- |
 | `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts and today's reviews and usage. |
-| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and not touched since (`lastTouchedAt` null or earlier than when it was sent, which is the rule `reminder.ts` and `listWaiting` use, except that an item whose reminder went out stays, and one not sent yet is listed from its creation). A notice about PRowlet itself (a condition) waits while `conditionStands` says it still stands. Newest first, row id breaking a tie. `recent`: `approved`, `no_findings` and `failed`, not dry, within 24 hours, newest first, 10 at most. |
+| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and not touched since (`lastTouchedAt` null or earlier than when it was sent, which is the rule `reminder.ts` and `listWaiting` use, except that an item whose reminder went out stays, and one not sent yet is listed from its creation). A notice about PRowlet itself (a condition) waits while `conditionStands` says it still stands. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates` (SQL: the two waiting kinds, not dry, not touched since sent or created; newest 1000), not from the newest-500 window, so an old waiting item is never cut off by newer rows; reminders and touch-retry times do not hide it. When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most. |
 | superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows the pull request moved on: a later non-reminder notice about it for another head, a later waiting item for it, or a job queued later for another head. A closed pull request is known only through `lastTouchedAt`, which the service's touched check writes from GitHub; the inbox never calls GitHub. |
 | `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first. |
 | `activityView`, `usageView` | The history, newest first and cut to a limit; the attempts with the sums for today, 7 days and all time (the same as `prowlet usage --json`). |
@@ -2267,11 +2268,23 @@ prowlet inbox   1 needs you
   running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
 ```
 
-and `prowlet inbox --json` prints `InboxView` on one line. The document, version 1, is `{ version, generatedAt,
-counts: { needsYou, superseded }, needsYou: Item[], recent: Item[], health }`, with `Item = { id, kind, repo, number,
-title, why, counts, at, ageMs, url }`; every field is described in [../../README.md](../../README.md#the-inbox-and-its-json),
-with an example. Times are milliseconds since 1970 and the keys are camelCase like `prowlet usage --json`. The version
-changes only when a field is removed or its meaning changes.
+and `prowlet inbox --json` prints `inboxDocument(view)` on one line: the view with every absolute time as ISO 8601 text
+(`generatedAt`, each item's `at`, `lastCheckAt`, every `until` and `since`), as `prowlet usage --json` writes times;
+`ageMs` stays a number. The conversion lives in `inboxDocument`, so `healthView` keeps numbers for `prowlet status`. The
+document, version 1, is `{ version, generatedAt, counts: { needsYou, superseded }, needsYou: Item[], recent: Item[],
+health }`, with `Item = { id, kind, repo, number, title, why, counts, at, ageMs, url }`; every field is described in
+[../../README.md](../../README.md#the-inbox-and-its-json), with an example. The keys are camelCase.
+
+- `"version": 1` changes only when a field is removed or its meaning changes.
+- Consumers must ignore fields and `kind` values they do not know.
+- `counts` holds only the keys that are present, plus the null cases.
+
+`readHealth(store, lock, zone, now)` reads the rows `healthView` needs (the jobs, today's reviews, two days of usage), so
+`status` and `inbox` build health the same way. `DAY_MS` is the one day constant.
+
+A stored repository that is not a plain `owner/name` (the allowed characters, no `.` or `..` part) is cleaned like any
+outside text before it is shown, in the screen and the JSON; the link is null for it. The condition key (`breaker`,
+`usage_limit`, `usage_limit:admin`) comes from `conditionKey` in `touched.ts`, the same one `conditionStands` uses.
 
 Errors: a bad configuration, a state database that cannot be opened or is newer, and any argument other than `--json`
 (`prowlet: usage: prowlet inbox [--json]`, exit 2) are the same lines every stateful command prints. An empty store prints

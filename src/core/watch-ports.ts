@@ -118,6 +118,13 @@ export type NotificationStore = {
   listUnsent(now: number, limit: number): StoredNotification[]
   /** The newest `limit` rows of every kind, dry ones included, oldest first. */
   listRecent(limit: number): StoredNotification[]
+  /**
+   * The rows the inbox may list as waiting on its owner, newest first: `draft_ready` and `needs_you` (a
+   * notice about PRowlet itself included), not a dry run, and not touched since sent (or since created,
+   * while unsent). Unlike `listWaiting` it ignores reminders and retry times, and it is not cut to the
+   * newest rows of the table. At most 1000; the newest win.
+   */
+  listInboxCandidates(): StoredNotification[]
   /** Rows not yet sent and not a dry run, whatever their retry time. */
   countUnsent(): number
   /** Rows given up on after `maxAttempts` failed sends and still stored (the table keeps only the newest `notifications_kept`, when that is set). */

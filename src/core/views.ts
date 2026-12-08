@@ -17,15 +17,15 @@ import { breakerHold, readBreaker } from './breaker.js'
 import { cleanLine, LIMITS } from './notifyEvent.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { StoredNotification } from './notifications.js'
-import { MAX_SUMMARY_CHARS } from './notifications.js'
+import { MAX_SUMMARY_CHARS, pullRequestUrl } from './notifications.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
 import { readStoredReserve } from './reserve.js'
 import type { StoredReserve } from './reserve.js'
-import { conditionStands } from './touched.js'
+import { conditionKey, conditionStands } from './touched.js'
 import { attemptsOf, totalsOf } from './usageReport.js'
 import type { UsageAttempt } from './usageReport.js'
 import type { UsageTotals } from './usage.js'
-import type { StoredOutcome } from './watch-ports.js'
+import type { StoredOutcome, WatchStore } from './watch-ports.js'
 import type {
   QueuedJob,
   QueueState,
@@ -38,15 +38,18 @@ import { localDay } from './zonedTime.js'
 /** The version of the JSON `prowlet inbox --json` prints; it changes only when a field is removed or its meaning changes. */
 export const INBOX_VERSION = 1
 
+/** One day in milliseconds. */
+export const DAY_MS = 24 * 60 * 60 * 1000
+
 /** How long a finished review stays under "recent": a day. */
-export const RECENT_WINDOW_MS = 24 * 60 * 60 * 1000
+export const RECENT_WINDOW_MS = DAY_MS
 /** The most rows "recent" shows, whatever the window holds. */
 export const RECENT_MAX = 10
 /** How many of the newest notification rows the inbox reads; older rows are not looked at. */
 export const INBOX_ROWS = 500
 
 const WAITING_KINDS: readonly NotifyKind[] = ['draft_ready', 'needs_you']
-const RECENT_KINDS: readonly NotifyKind[] = ['approved', 'no_findings', 'failed']
+const RECENT_KINDS: readonly NotifyKind[] = ['approved', 'no_findings', 'posted', 'failed']
 const OUTSIDE_TEXT_MAX = 1000
 const REPO = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
 
@@ -62,9 +65,19 @@ export function cleanText(text: unknown, max: number): string {
  */
 export function pullRequestLink(repo: string | null, number: number | null): string | null {
   if (repo === null || number === null) return null
-  if (!REPO.test(repo) || !Number.isSafeInteger(number) || number < 1) return null
-  if (repo.split('/').some((part) => part === '.' || part === '..')) return null
-  return `https://github.com/${repo}/pull/${number}`
+  if (!isPlainRepo(repo) || !Number.isSafeInteger(number) || number < 1) return null
+  return pullRequestUrl(repo, number)
+}
+
+/** A plain `owner/name`: the allowed characters only, and neither part is `.` or `..`. */
+function isPlainRepo(repo: string): boolean {
+  return REPO.test(repo) && !repo.split('/').some((part) => part === '.' || part === '..')
+}
+
+/** A stored repository made safe to show: as stored when it is a plain `owner/name`, else cleaned like any outside text. */
+function cleanRepo(repo: string | null): string | null {
+  if (repo === null) return null
+  return isPlainRepo(repo) ? repo : cleanText(repo, LIMITS.repo)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -158,6 +171,27 @@ export function healthView(input: HealthInput): HealthView {
   }
 }
 
+/** The store reads `readHealth` makes. */
+export type HealthStore = Pick<WatchStore, 'getState' | 'listJobs' | 'reviewsOn' | 'listUsage'>
+
+/** `healthView` over what the store holds: the one place that decides which rows health is made from. */
+export function readHealth(
+  store: HealthStore,
+  lock: HealthInput['lock'],
+  zone: string,
+  now: number,
+): HealthView {
+  return healthView({
+    state: store.getState(),
+    lock,
+    jobs: store.listJobs(['queued', 'backlog', 'reviewing', 'failed']),
+    reviewsToday: store.reviewsOn(localDay(now, zone)),
+    usage: store.listUsage(now - 2 * DAY_MS),
+    zone,
+    now,
+  })
+}
+
 // ---------------------------------------------------------------------------------------------
 // inbox
 
@@ -165,7 +199,7 @@ export type InboxItem = {
   /** The notification row's id; stable for as long as the row is kept. */
   id: number
   kind: NotifyKind
-  /** `owner/name`; null for a notice about PRowlet itself. */
+  /** The repository name as stored (cleaned when it is not a plain `owner/name`); null for a notice about PRowlet itself. */
   repo: string | null
   number: number | null
   /** The pull request's title, cleaned: outside text. For a notice about PRowlet, its fixed title. */
@@ -181,8 +215,10 @@ export type InboxItem = {
 }
 
 export type InboxInput = {
-  /** The newest notification rows, in any order (`listRecent(INBOX_ROWS)`). */
+  /** The newest notification rows, in any order (`listRecent(INBOX_ROWS)`): `recent` and the supersede lookups read them. */
   notifications: readonly StoredNotification[]
+  /** Every candidate waiting row, however old (`listInboxCandidates()`); `isWaiting` still decides. */
+  waiting: readonly StoredNotification[]
   /** Jobs that are `queued`, `reviewing` or `backlog`; any other state is ignored. */
   jobs: readonly QueuedJob[]
   state: WatchState
@@ -209,7 +245,7 @@ function itemOf(n: StoredNotification, now: number): InboxItem {
   return {
     id: n.id,
     kind: n.kind,
-    repo: n.repo,
+    repo: cleanRepo(n.repo),
     number: n.number,
     title: cleanText(n.title, LIMITS.prTitle),
     why: n.summary === null || n.summary === '' ? null : cleanText(n.summary, MAX_SUMMARY_CHARS),
@@ -267,10 +303,28 @@ function isSuperseded(
   )
 }
 
+/**
+ * A condition raised twice before the service marked the first notice touched leaves two standing rows
+ * for the same thing; the newest one stays. `rows` is newest first.
+ */
+function dropRepeatedConditions(rows: readonly StoredNotification[]): StoredNotification[] {
+  const seen = new Set<string>()
+  return rows.filter((n) => {
+    const key = conditionKey(n)
+    if (key === null) return true
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 export function inboxView(input: InboxInput, health: HealthView): InboxView {
   const { notifications, jobs, state, now } = input
-  const waiting = notifications.filter((n) => isWaiting(n, state)).sort(newestFirst)
-  const live = waiting.filter((n) => !isSuperseded(n, notifications, jobs))
+  const byId = new Map<number, StoredNotification>()
+  for (const n of [...input.waiting, ...notifications]) byId.set(n.id, n)
+  const known = [...byId.values()]
+  const waiting = input.waiting.filter((n) => isWaiting(n, state)).sort(newestFirst)
+  const live = dropRepeatedConditions(waiting).filter((n) => !isSuperseded(n, known, jobs))
   const recent = notifications
     .filter((n) => !n.dry && RECENT_KINDS.includes(n.kind) && now - stamp(n) <= RECENT_WINDOW_MS)
     .sort(newestFirst)
@@ -282,6 +336,50 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     needsYou: live.map((n) => itemOf(n, now)),
     recent: recent.map((n) => itemOf(n, now)),
     health,
+  }
+}
+
+/** An absolute time as ISO 8601 text, the way `prowlet usage --json` writes it. */
+const iso = (ms: number): string => new Date(ms).toISOString()
+const isoOrNull = (ms: number | null): string | null => (ms === null ? null : iso(ms))
+
+/** The document `prowlet inbox --json` prints: the view with every absolute time as ISO 8601 text; `ageMs` stays a number. */
+export type InboxDocument = Omit<InboxView, 'generatedAt' | 'needsYou' | 'recent' | 'health'> & {
+  generatedAt: string
+  needsYou: (Omit<InboxItem, 'at'> & { at: string })[]
+  recent: (Omit<InboxItem, 'at'> & { at: string })[]
+  health: Omit<
+    HealthView,
+    'lastCheckAt' | 'paused' | 'breaker' | 'usageLimit' | 'throttle' | 'reserve'
+  > & {
+    lastCheckAt: string | null
+    paused: { by: 'you' | 'prowlet'; since: string | null } | null
+    breaker: { until: string | null } | null
+    usageLimit: { until: string } | null
+    throttle: { until: string } | null
+    reserve: (Omit<StoredReserve, 'until'> & { until: string }) | null
+  }
+}
+
+export function inboxDocument(view: InboxView): InboxDocument {
+  const { health } = view
+  const item = (i: InboxItem): InboxDocument['needsYou'][number] => ({ ...i, at: iso(i.at) })
+  return {
+    ...view,
+    generatedAt: iso(view.generatedAt),
+    needsYou: view.needsYou.map(item),
+    recent: view.recent.map(item),
+    health: {
+      ...health,
+      lastCheckAt: isoOrNull(health.lastCheckAt),
+      paused:
+        health.paused === null ? null : { ...health.paused, since: isoOrNull(health.paused.since) },
+      breaker: health.breaker === null ? null : { until: isoOrNull(health.breaker.until) },
+      usageLimit: health.usageLimit === null ? null : { until: iso(health.usageLimit.until) },
+      throttle: health.throttle === null ? null : { until: iso(health.throttle.until) },
+      reserve:
+        health.reserve === null ? null : { ...health.reserve, until: iso(health.reserve.until) },
+    },
   }
 }
 
@@ -390,8 +488,6 @@ export type UsageView = {
     allTime: UsageTotals & { attempts: number }
   }
 }
-
-const DAY_MS = 24 * 60 * 60 * 1000
 
 /** All attempts (newest first) with the sums for today (the owner's calendar day), the last 7 days and all time. */
 export function usageView(rows: readonly StoredPassUsage[], zone: string, now: number): UsageView {

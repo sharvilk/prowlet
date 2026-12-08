@@ -29,11 +29,11 @@ import { MAX_SEND_ATTEMPTS } from './notifySender.js'
 import { channelName } from './notifyEvent.js'
 import { serviceFacts } from './service.js'
 import { formatCount, formatUsd, orDash } from './usage.js'
-import { healthView } from './views.js'
+import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
 import { describeNextAction } from './scheduler.js'
 import { watchesNothing } from './watch-scope.js'
-import { formatLocal, localDay } from './zonedTime.js'
+import { formatLocal } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 import type { State } from './command-common.js'
 
@@ -50,16 +50,7 @@ async function report({ config, store, context }: State): Promise<number> {
   const zone = config.schedule.timeZone
   const held = await app.lock.inspect()
   const state = store.getState()
-  const day = localDay(now, zone)
-  const health = healthView({
-    state,
-    lock: held,
-    jobs: store.listJobs(['queued', 'backlog', 'reviewing', 'failed']),
-    reviewsToday: store.reviewsOn(day),
-    usage: store.listUsage(now - 2 * 24 * 60 * 60 * 1000),
-    zone,
-    now,
-  })
+  const health = readHealth(store, held, zone, now)
   const { queue, today: usedToday } = health
 
   const lines: string[] = []
