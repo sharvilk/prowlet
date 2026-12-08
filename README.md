@@ -372,15 +372,17 @@ background service) runs, it also answers read-only JSON on your own machine, fr
 
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
-        │  1. POST /api/session  { "token": "<your install's token>" }   ─► a cookie
+        │  1. POST /api/session  { "token": "<this start's token>" }   ─► a session cookie (12 hours)
         │  2. GET  /api/inbox | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity
         ▼
  PRowlet service ──reads──► its state database      (never GitHub, never your GitHub token)
 ```
 
-- **The token** is made on the first start, kept in `~/.prowlet/window-token` (readable by you only, mode 0600), and
+- **The token** is made fresh at every start, kept in `~/.prowlet/window-token` (readable by you only, mode 0600), and
   whatever opens the page later passes it once, in the address after `#t=`, so it never goes to the server in a
-  request line. Without the cookie it is given for, every `/api` request is refused.
+  request line. The server answers with a session cookie that holds a random session id, not the token, and that ends
+  after 12 hours or when the service restarts. Without a live cookie, every `/api` request is refused.
+- **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
 - **Read only:** nothing in it changes a setting, the approvals switch or what a repository publishes or approves.
 - **The port:** `[window] port` in `config.toml`, a whole number from 1024 to 65535, `47615` unless set (above the
   well-known ports, below macOS's dynamic range, and not a usual development-server port). A change takes effect at the

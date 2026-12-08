@@ -120,6 +120,8 @@ export type FakeWindow = WindowPort & {
   result: WindowListen | undefined
   /** Makes `token` reject. */
   tokenFails: boolean
+  /** How many session ids were handed out. */
+  sessions: number
 }
 
 export function fakeWindow(token = 'fake-token'): FakeWindow {
@@ -128,6 +130,9 @@ export function fakeWindow(token = 'fake-token'): FakeWindow {
     closed: 0,
     result: undefined,
     tokenFails: false,
+    pid: 4242,
+    newSessionId: () => `session-${++fake.sessions}`,
+    sessions: 0,
     token: () => (fake.tokenFails ? Promise.reject(new Error('no token')) : Promise.resolve(token)),
     safeEqual: (a, b) => a === b,
     listen(options) {

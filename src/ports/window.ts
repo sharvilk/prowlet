@@ -1,11 +1,11 @@
 // The local API's HTTP side: an `node:http` server on 127.0.0.1 that gives each request to the pure handler
 // (core/localApi.ts), the install's token file, and the limits that keep a request from holding the service.
 //
-//   <state folder>/window-token   43 characters (32 random bytes, base64url), mode 0600, made on first start
+//   <state folder>/window-token   43 characters (32 random bytes, base64url), mode 0600, a new one at every start
 //
 //   socket (127.0.0.1 only, at most 32 open) ─► requestListener ─► handle(request) ─► status, headers, JSON body
-//                                                   │ 5 s from arrival to answer, else 503 and the socket is dropped
-//                                                   └ POST body: read only when the handler asks, at most 1 KiB
+//     │ idle 5 s (nothing, or half a header), else destroyed      │ 5 s from arrival to answer, else 503 and the socket is dropped
+//                                                                 └ POST body: read only when the handler asks, at most 1 KiB
 //
 // Every answer carries `Content-Type: application/json`, `Cache-Control: no-store` and `X-Content-Type-Options:
 // nosniff`, and never a CORS header: a page on another origin cannot read a reply.
@@ -20,7 +20,6 @@ import type { LocalApiHandle, LocalApiRequest, LocalApiResponse } from '../core/
 import type { FilePort, WindowPort } from '../core/ports.js'
 
 export const WINDOW_TOKEN_NAME = 'window-token'
-const TOKEN_FORMAT = /^[A-Za-z0-9_-]{43}$/
 const TOKEN_MODE = 0o600
 const TIMED_OUT = '{"error":"timed out"}'
 const FAILED = '{"error":"the service could not answer"}'
@@ -32,21 +31,18 @@ export function safeEqual(a: string, b: string): boolean {
 }
 
 /**
- * The install's token from the state folder. A file that is missing, is not a plain file, holds anything but
- * 43 base64url characters or is readable by anyone but its owner is replaced by a new token (the old one
- * stops working), written whole, with mode 0600, in a folder made 0700 when it did not exist.
+ * A new token for this start, written to the state folder: whole, with mode 0600, through a temporary file renamed
+ * into place, in a folder made 0700 when it did not exist. Whatever was there (an older token, a link, a file with
+ * other content) is replaced, and the old token stops working.
  */
-export async function loadToken(folder: string, files: FilePort): Promise<string> {
-  const path = join(folder, WINDOW_TOKEN_NAME)
-  const info = await files.stat(path)
-  if (info?.kind === 'file' && info.mode === TOKEN_MODE) {
-    const text = (await files.read(path))?.trim()
-    if (text !== undefined && TOKEN_FORMAT.test(text)) return text
-  }
+export async function issueToken(folder: string, files: FilePort): Promise<string> {
   const token = randomBytes(32).toString('base64url')
-  await files.writeAtomic(path, token, TOKEN_MODE, true)
+  await files.writeAtomic(join(folder, WINDOW_TOKEN_NAME), token, TOKEN_MODE, true)
   return token
 }
+
+/** A new random session id. */
+export const newSessionId = (): string => randomBytes(32).toString('base64url')
 
 function send(response: ServerResponse, answer: LocalApiResponse): void {
   if (response.headersSent) return
@@ -82,7 +78,16 @@ function readBody(request: IncomingMessage): Promise<string | null> {
   })
 }
 
-/** The request as the handler sees it: only what the guards and the routes read. */
+/** How many Host headers the request carries; Node's parsed `headers` keeps only the first. */
+function hostHeaders(request: IncomingMessage): number {
+  let count = 0
+  for (let i = 0; i < request.rawHeaders.length; i += 2) {
+    if (request.rawHeaders[i]?.toLowerCase() === 'host') count++
+  }
+  return count
+}
+
+/** The request as the handler sees it: only what the guards and the routes read. A second Host header leaves no host at all. */
 function describe(request: IncomingMessage): LocalApiRequest {
   const { headers, socket } = request
   return {
@@ -90,7 +95,7 @@ function describe(request: IncomingMessage): LocalApiRequest {
     target: request.url ?? '',
     peer: socket.remoteAddress,
     port: socket.localPort ?? 0,
-    host: headers.host,
+    host: hostHeaders(request) > 1 ? undefined : headers.host,
     origin: headers.origin,
     cookie: headers.cookie,
     body: () => readBody(request),
@@ -114,16 +119,30 @@ export function requestListener(
   }
 }
 
-export function nodeWindow(deps: { folder: string; files: FilePort }): WindowPort {
+export function nodeWindow(deps: {
+  folder: string
+  files: FilePort
+  /** The serving process's id. */
+  pid?: number
+  /** How long a connection may sit idle, and a request may take; tests shorten it. */
+  limitMs?: number
+}): WindowPort {
+  const limit = deps.limitMs ?? REQUEST_TIMEOUT_MS
   return {
-    token: () => loadToken(deps.folder, deps.files),
+    pid: deps.pid ?? process.pid,
+    token: () => issueToken(deps.folder, deps.files),
+    newSessionId,
     safeEqual,
     listen({ port, handle }) {
-      const server = createServer(requestListener(handle))
+      const server = createServer(requestListener(handle, limit))
       server.maxConnections = MAX_CONNECTIONS
-      server.headersTimeout = REQUEST_TIMEOUT_MS
-      server.requestTimeout = REQUEST_TIMEOUT_MS
+      server.headersTimeout = limit
+      server.requestTimeout = limit
       server.keepAliveTimeout = 5000
+      // A socket that sends nothing, or stops in the middle of a header, never reaches the request timers.
+      server.on('connection', (socket) => {
+        socket.setTimeout(limit, () => socket.destroy())
+      })
       return new Promise((resolve) => {
         server.once('error', (error: NodeJS.ErrnoException) => {
           resolve({ ok: false, reason: error.code === 'EADDRINUSE' ? 'in_use' : 'failed' })

@@ -62,9 +62,13 @@ request that PRowlet refuses with a clear message.
 
 `prowlet start` serves read-only JSON on `127.0.0.1` for the window and menu bar that come next. Its threat model:
 
-- **Who may call it:** this Mac, and only a caller that holds the install's token. The token is 32 random bytes in
-  `~/.prowlet/window-token` (mode 0600), swapped once for an `HttpOnly; SameSite=Strict` cookie; every `/api` request
-  needs the cookie, compared in constant time.
+- **Who may call it:** this Mac, and only a caller that holds the token of this start. The token is 32 random bytes in
+  `~/.prowlet/window-token` (mode 0600), replaced by a new one at every `start`. It is swapped once for a random session id
+  (32 random bytes, kept in memory, valid 12 hours, at most 16 alive, the oldest dropped first) in an
+  `HttpOnly; SameSite=Strict; Max-Age=43200` cookie; every `/api` request needs a live session id, compared in constant
+  time. A restart ends every session. Browsers send a `localhost` cookie to every `localhost` port, so another program on
+  the machine that the browser visits would see it: that is why the cookie is a short-lived session id and not the token.
+- **Host header:** exactly `127.0.0.1:<port>` or `localhost:<port>`, and only one Host header; a request with two is refused.
 - **Web pages:** a page on another site is stopped by the Host check (DNS rebinding sends a foreign Host), by the Origin
   check on every write, by `SameSite=Strict`, and by the absence of any CORS header, so it can neither write nor read a reply.
 - **Blast radius of the token:** read access to the inbox, health, usage, history and one pull request's records (titles,
@@ -72,8 +76,11 @@ request that PRowlet refuses with a clear message.
   publishes or approves (the handler has read methods only), and it never serves the GitHub token or any credential.
 - **Same-user programs** on the Mac can read the token file as the owner can; that is outside the model, as is a
   compromised account.
-- **Availability:** at most 32 connections, 5 seconds per request, 1 KiB for the one POST body, bounded reads; a flood can
-  fill those, not the review loop.
+- **Availability:** at most 32 connections, each destroyed after 5 seconds without a byte (a connection that sends nothing,
+  or half a header, is closed at 5 seconds), 5 seconds from a complete request to its answer, 1 KiB for the one POST body,
+  and bounded reads: up to about half a second at the largest inbox, run on the review loop's thread, with the inbox answer
+  reused for 1.5 seconds so a poller costs one read. A flood can fill the 32 connections and slow the loop by those reads,
+  but not stop it.
 
 ## Supported versions
 

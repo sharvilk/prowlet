@@ -4368,7 +4368,7 @@ describe('the request reserve', () => {
 })
 
 describe('the local API beside the loop', () => {
-  const COOKIE = 'prowlet_session=fake-token'
+  const COOKIE = 'prowlet_session=session-1'
   const requestFor = (port: number, over: Partial<LocalApiRequest> = {}): LocalApiRequest => ({
     method: 'GET',
     target: '/api/health',
@@ -4388,7 +4388,18 @@ describe('the local API beside the loop', () => {
     r.state.onSleep = async (n) => {
       if (n !== 1) return
       statusWhileRunning = store.getState().windowStatus
-      const answer = await r.window.listened[0]?.handle(requestFor(DEFAULT_WINDOW_PORT))
+      const handle = r.window.listened[0]?.handle
+      const opened = await handle?.(
+        requestFor(DEFAULT_WINDOW_PORT, {
+          method: 'POST',
+          target: '/api/session',
+          cookie: undefined,
+          origin: `http://127.0.0.1:${DEFAULT_WINDOW_PORT}`,
+          body: () => Promise.resolve('{"token":"fake-token"}'),
+        }),
+      )
+      assert.equal(opened?.status, 200)
+      const answer = await handle?.(requestFor(DEFAULT_WINDOW_PORT))
       seen = JSON.parse(answer?.body ?? 'null')
       r.send('SIGTERM')
     }
@@ -4398,7 +4409,11 @@ describe('the local API beside the loop', () => {
       r.window.listened.map((l) => l.port),
       [DEFAULT_WINDOW_PORT],
     )
-    assert.deepEqual(statusWhileRunning, { port: DEFAULT_WINDOW_PORT, error: null })
+    assert.deepEqual(statusWhileRunning, {
+      port: DEFAULT_WINDOW_PORT,
+      error: null,
+      pid: r.window.pid,
+    })
     assert.deepEqual((seen as { service: unknown }).service, { running: false, pid: null })
     assert.equal(r.window.closed, 1)
     assert.equal(store.getState().windowStatus, null)
@@ -4433,6 +4448,7 @@ describe('the local API beside the loop', () => {
         assert.deepEqual(store.getState().windowStatus, {
           port: DEFAULT_WINDOW_PORT,
           error: 'in_use',
+          pid: r.window.pid,
         })
         r.send('SIGTERM')
       }
@@ -4444,7 +4460,7 @@ describe('the local API beside the loop', () => {
     assert.deepEqual(lines, [
       `window: port ${DEFAULT_WINDOW_PORT} is in use; the window is unavailable until the port is free or window.port in config.toml names another`,
     ])
-    store.patchState({ windowStatus: { port: DEFAULT_WINDOW_PORT, error: 'in_use' } })
+    store.patchState({ windowStatus: { port: DEFAULT_WINDOW_PORT, error: 'in_use', pid: 77 } })
     r.state.held = true
     const status = await r.run('status')
     assert.match(
@@ -4474,15 +4490,35 @@ describe('the local API beside the loop', () => {
 
   it('status shows the window only while a service runs', async () => {
     const r = rig()
-    store.patchState({ windowStatus: { port: 47615, error: null } })
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 77 } })
     assert.doesNotMatch((await r.run('status')).out, /window/)
     r.state.held = true
     assert.match((await r.run('status')).out, /\n {2}window {7}local API on 127\.0\.0\.1:47615\n/)
-    store.patchState({ windowStatus: { port: 47615, error: 'failed' } })
+    store.patchState({ windowStatus: { port: 47615, error: 'failed', pid: 77 } })
     assert.match(
       (await r.run('status')).out,
       /\n {2}window {7}window unavailable: could not start on port 47615; the service log says why\n/,
     )
+  })
+
+  it('status does not show a window left by a killed service while another run holds the lock', async () => {
+    const r = rig()
+    r.state.held = true
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 4242 } })
+    assert.doesNotMatch((await r.run('status')).out, /window/)
+  })
+
+  it("a status row that cannot be cleared at stop never replaces the loop's own result", async () => {
+    const r = rig()
+    const patch = store.patchState.bind(store)
+    store.patchState = (change) => {
+      if (change.windowStatus === null) throw new Error('the state cannot be written')
+      patch(change)
+    }
+    stopOnSleep(r, 1)
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.closed, 1)
   })
 
   it('refuses a request while the loop runs and logs it once', async () => {

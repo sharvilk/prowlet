@@ -18,6 +18,7 @@ import {
   MAX_CONNECTIONS,
   MAX_SESSION_BODY_BYTES,
   SESSION_COOKIE,
+  SESSION_TTL_MS,
   createLocalApi,
 } from '../../src/core/localApi.js'
 import type { LocalApiHandle, LocalApiRequest } from '../../src/core/localApi.js'
@@ -26,7 +27,8 @@ import { nodeFiles } from '../../src/ports/files.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import {
   WINDOW_TOKEN_NAME,
-  loadToken,
+  issueToken,
+  newSessionId,
   nodeWindow,
   requestListener,
   safeEqual,
@@ -88,9 +90,9 @@ function call(
   })
 }
 
-async function serve(): Promise<{ port: number; token: string }> {
+async function serve(limitMs?: number): Promise<{ port: number; token: string }> {
   const files = nodeFiles
-  const window = nodeWindow({ folder: dir, files })
+  const window = nodeWindow({ folder: dir, files, ...(limitMs === undefined ? {} : { limitMs }) })
   const token = await window.token()
   const store = await openWatchStore(':memory:')
   const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
@@ -98,6 +100,7 @@ async function serve(): Promise<{ port: number; token: string }> {
   const handle = createLocalApi({
     token,
     safeEqual: window.safeEqual,
+    newSessionId: window.newSessionId,
     read: () => ({ config: resolved.config, store }),
     lock: {
       inspect: () => Promise.resolve({ held: true, pid: 1 }),
@@ -133,7 +136,13 @@ describe('the server on the wire', () => {
     assert.equal(posted.status, 200)
     assert.equal(posted.body, '{"ok":true}')
     const setCookie = posted.headers['set-cookie']?.[0] ?? ''
-    assert.equal(setCookie, `${SESSION_COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`)
+    assert.match(
+      setCookie,
+      new RegExp(
+        `^${SESSION_COOKIE}=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}$`,
+      ),
+    )
+    assert.equal(setCookie.includes(token), false, 'the cookie is a session id, not the token')
     const cookie = setCookie.split(';')[0] as string
 
     const answers: Answer[] = [posted]
@@ -219,6 +228,40 @@ describe('the server on the wire', () => {
     }
   })
 
+  it('refuses a request with two Host headers, whatever order, with the fixed 403', async () => {
+    const { port, token } = await serve()
+    const posted = await call(port, {
+      method: 'POST',
+      path: '/api/session',
+      headers: { Origin: `http://127.0.0.1:${port}` },
+      body: sessionBody(token),
+    })
+    const cookie = (posted.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
+    const raw = (hosts: string[]): Promise<string> =>
+      new Promise((resolve) => {
+        const socket = connect({ host: '127.0.0.1', port })
+        sockets.push(socket)
+        let text = ''
+        socket.on('data', (chunk) => (text += chunk.toString()))
+        socket.on('close', () => resolve(text))
+        socket.on('error', () => undefined)
+        socket.write(
+          `GET /api/health HTTP/1.1\r\n${hosts.map((h) => `Host: ${h}\r\n`).join('')}Cookie: ${cookie}\r\nConnection: close\r\n\r\n`,
+        )
+      })
+    const good = `127.0.0.1:${port}`
+    assert.match(await raw([good]), /^HTTP\/1\.1 200/)
+    for (const hosts of [
+      [good, good],
+      [good, 'evil.example'],
+      ['evil.example', good],
+    ]) {
+      const text = await raw(hosts)
+      assert.match(text, /^HTTP\/1\.1 403/)
+      assert.match(text, /\{"error":"forbidden"\}$/)
+    }
+  })
+
   it('does not answer a request with no Host header', async () => {
     const { port, token } = await serve()
     const answer = await call(port, {
@@ -275,11 +318,13 @@ describe('the peer address', () => {
       method: 'GET',
       url: '/api/health',
       headers: { host: '127.0.0.1:4000', cookie: `${SESSION_COOKIE}=${'T'.repeat(43)}` },
+      rawHeaders: ['Host', '127.0.0.1:4000'],
       socket: { remoteAddress: '203.0.113.9', localPort: 4000 },
     }) as unknown as IncomingMessage
     const real = createLocalApi({
       token: 'T'.repeat(43),
       safeEqual,
+      newSessionId,
       read: () => {
         throw new Error('a refused request reads nothing')
       },
@@ -304,37 +349,57 @@ describe('the peer address', () => {
 describe('the token file', () => {
   const path = (): string => join(dir, 'state', WINDOW_TOKEN_NAME)
 
-  it('is made on first use: 43 base64url characters, mode 0600, in a 0700 folder', async () => {
+  it('is made at a start: 43 base64url characters, mode 0600, in a 0700 folder', async () => {
     const folder = join(dir, 'state')
-    const token = await loadToken(folder, nodeFiles)
+    const token = await issueToken(folder, nodeFiles)
     assert.match(token, /^[A-Za-z0-9_-]{43}$/)
     assert.equal((await stat(path())).mode & 0o777, 0o600)
     assert.equal((await stat(folder)).mode & 0o777, 0o700)
     assert.equal((await readFile(path(), 'utf8')).trim(), token)
   })
 
-  it('is kept: the same token on the next start', async () => {
+  it('is new at every start: the old token is replaced in the file, mode still 0600', async () => {
     const folder = join(dir, 'state')
-    assert.equal(await loadToken(folder, nodeFiles), await loadToken(folder, nodeFiles))
-  })
-
-  it('is replaced, not trusted, when it is readable by others or holds something else', async () => {
-    const folder = join(dir, 'state')
-    const first = await loadToken(folder, nodeFiles)
+    const first = await issueToken(folder, nodeFiles)
     await chmod(path(), 0o644)
-    const second = await loadToken(folder, nodeFiles)
+    const second = await issueToken(folder, nodeFiles)
     assert.notEqual(second, first)
     assert.equal((await stat(path())).mode & 0o777, 0o600)
+    assert.equal((await readFile(path(), 'utf8')).trim(), second)
     await writeFile(path(), 'short', { mode: 0o600 })
-    const third = await loadToken(folder, nodeFiles)
+    const third = await issueToken(folder, nodeFiles)
     assert.match(third, /^[A-Za-z0-9_-]{43}$/)
     assert.notEqual(third, second)
   })
 
   it('is different on every install', async () => {
-    const a = await loadToken(join(dir, 'a'), nodeFiles)
-    const b = await loadToken(join(dir, 'b'), nodeFiles)
+    const a = await issueToken(join(dir, 'a'), nodeFiles)
+    const b = await issueToken(join(dir, 'b'), nodeFiles)
     assert.notEqual(a, b)
+  })
+
+  it("two starts give two tokens, and the first start's token is refused by the second", async () => {
+    const first = await serve()
+    const second = await serve()
+    assert.notEqual(first.token, second.token)
+    assert.equal((await readFile(join(dir, WINDOW_TOKEN_NAME), 'utf8')).trim(), second.token)
+    const post = (port: number, token: string): Promise<Answer> =>
+      call(port, {
+        method: 'POST',
+        path: '/api/session',
+        headers: { Origin: `http://127.0.0.1:${port}` },
+        body: sessionBody(token),
+      })
+    assert.equal((await post(second.port, first.token)).status, 403)
+    assert.equal((await post(second.port, second.token)).status, 200)
+  })
+})
+
+describe('session ids', () => {
+  it('are 43 base64url characters of 32 random bytes, a new one every time', () => {
+    const ids = new Set(Array.from({ length: 50 }, () => newSessionId()))
+    assert.equal(ids.size, 50)
+    for (const id of ids) assert.match(id, /^[A-Za-z0-9_-]{43}$/)
   })
 })
 
@@ -452,6 +517,25 @@ describe('the limits', () => {
     } finally {
       server.closeAllConnections()
       await new Promise((resolve) => server.close(resolve))
+    }
+  })
+
+  it('closes a connection that sends nothing, and one that stops in the middle of a header, within the limit', async () => {
+    const { port } = await serve(150)
+    const closedWithin = (write: string | null): Promise<number> =>
+      new Promise((resolve) => {
+        const started = Date.now()
+        const socket = connect({ host: '127.0.0.1', port })
+        sockets.push(socket)
+        socket.on('error', () => undefined)
+        socket.on('close', () => resolve(Date.now() - started))
+        if (write !== null) socket.on('connect', () => socket.write(write))
+      })
+    const silent = await closedWithin(null)
+    const partial = await closedWithin(`GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:${port}`)
+    for (const took of [silent, partial]) {
+      assert.ok(took >= 100, `closed after ${took} ms, not at once`)
+      assert.ok(took < 2000, `closed after ${took} ms`)
     }
   })
 

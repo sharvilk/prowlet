@@ -64,7 +64,9 @@ async function report({ config, store, context }: State): Promise<number> {
       health.service.running ? `running (process ${health.service.pid})` : 'not running',
     ),
   )
-  const window = health.service.running ? windowSentence(state.windowStatus) : null
+  const window = health.service.running
+    ? windowSentence(state.windowStatus, health.service.pid)
+    : null
   if (window !== null) lines.push(row('window', window))
   const facts = await serviceFacts(context.ports)
   if (facts.kind !== 'unsupported') {

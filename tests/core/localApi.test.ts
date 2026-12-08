@@ -9,11 +9,16 @@ import { resolveConfig } from '../../src/core/config.js'
 import type { ProwletConfig } from '../../src/core/config.js'
 import {
   ACTIVITY_ROWS,
+  INBOX_CACHE_MS,
+  PULL_EVENT_ROWS,
+  PULL_NOTIFICATION_ROWS,
   MAX_RESPONSE_CHARS,
+  MAX_SESSIONS,
   MAX_SESSION_BODY_BYTES,
   REFUSAL_LINES,
   REFUSAL_LOG_EVERY_MS,
   SESSION_COOKIE,
+  SESSION_TTL_MS,
   USAGE_ATTEMPTS_SHOWN,
   createLocalApi,
   createRefusalLog,
@@ -28,8 +33,11 @@ import type {
 import type { NewNotification } from '../../src/core/notifications.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import {
+  activityDocument,
   activityView,
+  healthDocument,
   inboxDocument,
+  pullDocument,
   pullView,
   readHealth,
   readInbox,
@@ -45,6 +53,9 @@ const TOKEN = 'T'.repeat(43)
 const FAKE_GITHUB_TOKEN = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'
 const PORT = 4321
 const LOCK = { held: true as const, pid: 4123 }
+/** The first session id the rig hands out: the one the default request carries. */
+const SID = 'sid-1'
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
 
 let store: WatchStore
 beforeEach(async () => {
@@ -58,25 +69,52 @@ function config(): ProwletConfig {
   return resolved.config
 }
 
-type Rig = { handle: LocalApiHandle; refusals: RefusalKind[] }
+type Rig = {
+  handle: LocalApiHandle
+  refusals: RefusalKind[]
+  clock: ReturnType<typeof fixedClock>
+  /** The store reads the API made, by method name. */
+  reads: string[]
+}
 
-function rig(): Rig {
+/** A handler over the test store; unless `login` is false, the first session (`SID`) is already open. */
+function rig(options: { login?: boolean } = {}): Rig {
   const refusals: RefusalKind[] = []
+  const reads: string[] = []
   const settings = config()
-  return {
-    refusals,
-    handle: createLocalApi({
-      token: TOKEN,
-      safeEqual: (a, b) => a === b,
-      read: () => ({ config: settings, store }),
-      lock: {
-        inspect: () => Promise.resolve(LOCK),
-        acquire: () => Promise.reject(new Error('the API never takes the lock')),
-      },
-      clock: fixedClock(T0),
-      refused: (kind) => refusals.push(kind),
-    }),
+  const clock = fixedClock(T0)
+  let minted = 0
+  const counted = new Proxy(store, {
+    get(target, name, receiver) {
+      const value = Reflect.get(target, name, receiver) as unknown
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        reads.push(String(name))
+        return (value as (...a: unknown[]) => unknown).apply(target, args)
+      }
+    },
+  })
+  const raw = createLocalApi({
+    token: TOKEN,
+    safeEqual: (a, b) => a === b,
+    newSessionId: () => `sid-${++minted}`,
+    read: () => ({ config: settings, store: counted }),
+    lock: {
+      inspect: () => Promise.resolve(LOCK),
+      acquire: () => Promise.reject(new Error('the API never takes the lock')),
+    },
+    clock,
+    refused: (kind) => refusals.push(kind),
+  })
+  let open = options.login === false
+  const handle: LocalApiHandle = async (req) => {
+    if (!open) {
+      open = true
+      await raw(session(`{"token":"${TOKEN}"}`))
+    }
+    return raw(req)
   }
+  return { handle, refusals, clock, reads }
 }
 
 /** A request that passes every guard; each test breaks one thing. */
@@ -88,7 +126,7 @@ function request(over: Partial<LocalApiRequest> = {}): LocalApiRequest {
     port: PORT,
     host: `127.0.0.1:${PORT}`,
     origin: undefined,
-    cookie: `${SESSION_COOKIE}=${TOKEN}`,
+    cookie: `${SESSION_COOKIE}=${SID}`,
     body: () => Promise.resolve(null),
     ...over,
   }
@@ -176,8 +214,10 @@ describe('the guards', () => {
       '',
       `${SESSION_COOKIE}=`,
       `${SESSION_COOKIE}=${'x'.repeat(43)}`,
-      `other=${TOKEN}`,
-      `x${SESSION_COOKIE}=${TOKEN}`,
+      `other=${SID}`,
+      `x${SESSION_COOKIE}=${SID}`,
+      `${SESSION_COOKIE}=${TOKEN}`,
+      `${SESSION_COOKIE}=${SID}x`,
     ]
     for (const cookie of wrong) {
       const answer = await r.handle(request({ cookie }))
@@ -185,7 +225,7 @@ describe('the guards', () => {
       assert.equal(answer.body, FORBIDDEN)
     }
     assert.deepEqual(new Set(r.refusals), new Set(['cookie']))
-    const ok = await r.handle(request({ cookie: `a=b; ${SESSION_COOKIE}=${TOKEN}; c=d` }))
+    const ok = await r.handle(request({ cookie: `a=b; ${SESSION_COOKIE}=${SID}; c=d` }))
     assert.equal(ok.status, 200)
   })
 
@@ -208,12 +248,47 @@ describe('the guards', () => {
     assert.deepEqual(new Set(r.refusals), new Set(['token']))
   })
 
-  it('swaps the token for an HttpOnly, SameSite=Strict, Path=/ cookie', async () => {
-    const r = rig()
+  it('swaps the token for a session id in an HttpOnly, SameSite=Strict, Path=/ cookie with a 12 hour life', async () => {
+    const r = rig({ login: false })
     const answer = await r.handle(session(`{"token":"${TOKEN}"}`))
     assert.equal(answer.status, 200)
     assert.equal(answer.body, '{"ok":true}')
-    assert.equal(answer.setCookie, `${SESSION_COOKIE}=${TOKEN}; HttpOnly; SameSite=Strict; Path=/`)
+    assert.equal(
+      answer.setCookie,
+      `${SESSION_COOKIE}=${SID}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`,
+    )
+    assert.equal(SESSION_TTL_MS, 12 * HOUR)
+    assert.equal(answer.setCookie?.includes(TOKEN), false, 'the cookie never carries the token')
+    assert.equal((await r.handle(request())).status, 200)
+  })
+
+  it('refuses the token itself as a cookie: only a minted session id opens the API', async () => {
+    const r = rig()
+    const answer = await r.handle(request({ cookie: `${SESSION_COOKIE}=${TOKEN}` }))
+    assert.equal(answer.status, 403)
+    assert.deepEqual(r.refusals, ['cookie'])
+  })
+
+  it('ends a session after 12 hours, and not before', async () => {
+    const r = rig()
+    assert.equal((await r.handle(request())).status, 200)
+    r.clock.set(T0 + SESSION_TTL_MS - 1)
+    assert.equal((await r.handle(request())).status, 200)
+    r.clock.set(T0 + SESSION_TTL_MS)
+    assert.equal((await r.handle(request())).status, 403)
+  })
+
+  it('keeps at most 16 sessions: minting one more drops the oldest', async () => {
+    const r = rig()
+    for (let n = 2; n <= MAX_SESSIONS + 1; n++) {
+      const answer = await r.handle(session(`{"token":"${TOKEN}"}`))
+      assert.match(answer.setCookie ?? '', new RegExp(`^${SESSION_COOKIE}=sid-${n};`))
+    }
+    assert.equal(MAX_SESSIONS, 16)
+    const cookie = (n: number): string => `${SESSION_COOKIE}=sid-${n}`
+    assert.equal((await r.handle(request({ cookie: cookie(1) }))).status, 403, 'the oldest is gone')
+    assert.equal((await r.handle(request({ cookie: cookie(2) }))).status, 200)
+    assert.equal((await r.handle(request({ cookie: cookie(MAX_SESSIONS + 1) }))).status, 200)
   })
 
   it('answers a session body that is not a token with 400, and one that is too large with 413', async () => {
@@ -334,12 +409,24 @@ describe('the endpoints', () => {
 
   it('/api/health is the health view', async () => {
     enqueue(1)
+    store.patchState({
+      lastPassAt: T0 - MIN,
+      paused: true,
+      pausedAt: T0 - HOUR,
+      throttle: { streak: 1, until: T0 + HOUR },
+    })
     const answer = await rig().handle(request({ target: '/api/health' }))
-    assert.equal(answer.body, JSON.stringify(readHealth(store, LOCK, 'UTC', T0)))
+    assert.equal(answer.body, JSON.stringify(healthDocument(readHealth(store, LOCK, 'UTC', T0))))
     const body = parse(answer) as {
       service: { running: boolean; pid: number }
       queue: { queued: number }
+      lastCheckAt: string
+      paused: { since: string }
+      throttle: { until: string }
     }
+    assert.equal(body.lastCheckAt, new Date(T0 - MIN).toISOString())
+    assert.equal(body.paused.since, new Date(T0 - HOUR).toISOString())
+    assert.equal(body.throttle.until, new Date(T0 + HOUR).toISOString())
     assert.deepEqual(body.service, { running: true, pid: 4123 })
     assert.equal(body.queue.queued, 1)
   })
@@ -364,15 +451,22 @@ describe('the endpoints', () => {
       state: store.getState(),
       now: T0,
     })
-    assert.equal(answer.body, JSON.stringify(expected))
+    assert.equal(answer.body, JSON.stringify({ ...pullDocument(expected), truncated: false }))
     const body = parse(answer) as {
       repo: string
       number: number
       url: string
-      jobs: unknown[]
-      notifications: unknown[]
-      activity: unknown[]
+      truncated: boolean
+      jobs: { at: string }[]
+      outcomes: { at: string }[]
+      notifications: { at: string; ageMs: number }[]
+      activity: { at: string }[]
     }
+    for (const row of [...body.jobs, ...body.notifications, ...body.activity]) {
+      assert.match(row.at, ISO)
+    }
+    assert.equal(typeof body.notifications[0]?.ageMs, 'number')
+    assert.equal(body.truncated, false)
     assert.equal(body.url, 'https://github.com/acme/api/pull/412')
     assert.equal(body.jobs.length, 1)
     assert.equal(body.notifications.length, 1)
@@ -450,18 +544,26 @@ describe('the endpoints', () => {
     const answer = await rig().handle(request({ target: '/api/usage' }))
     const body = parse(answer) as {
       windowDays: number
-      attempts: { repo: string; number: number }[]
-      totals: { allTime: { attempts: number }; today: { attempts: number } }
+      attempts: { repo: string; number: number; at: string }[]
+      totals: Record<string, { attempts: number }>
     }
     const view = usageView(store.listUsage(T0 - 30 * 24 * HOUR), 'UTC', T0)
     assert.equal(body.windowDays, 30)
     assert.equal(body.attempts.length, USAGE_ATTEMPTS_SHOWN)
     assert.deepEqual(
       body.attempts,
-      JSON.parse(JSON.stringify(view.attempts.slice(0, USAGE_ATTEMPTS_SHOWN))),
+      view.attempts
+        .slice(0, USAGE_ATTEMPTS_SHOWN)
+        .map((a) => ({ ...JSON.parse(JSON.stringify(a)), at: new Date(a.at).toISOString() })),
     )
-    assert.deepEqual(body.totals, JSON.parse(JSON.stringify(view.totals)))
-    assert.equal(body.totals.allTime.attempts, USAGE_ATTEMPTS_SHOWN + 5)
+    assert.ok(body.attempts.every((a) => ISO.test(a.at)))
+    assert.deepEqual(Object.keys(body.totals), ['today', 'last7Days', 'last30Days'])
+    assert.deepEqual(body.totals, {
+      today: JSON.parse(JSON.stringify(view.totals.today)),
+      last7Days: JSON.parse(JSON.stringify(view.totals.last7Days)),
+      last30Days: JSON.parse(JSON.stringify(view.totals.allTime)),
+    })
+    assert.equal(body.totals['last30Days']?.attempts, USAGE_ATTEMPTS_SHOWN + 5)
     assert.equal(
       body.attempts.some((a) => a.repo === 'acme/old'),
       false,
@@ -476,13 +578,42 @@ describe('the endpoints', () => {
       )
     }
     const answer = await rig().handle(request({ target: '/api/activity' }))
-    const body = parse(answer) as { activity: { id: number; detail: string }[] }
+    const body = parse(answer) as { activity: { id: number; at: string; detail: string }[] }
     assert.equal(body.activity.length, ACTIVITY_ROWS)
     assert.equal(body.activity[0]?.detail, `row ${ACTIVITY_ROWS + 20}`)
     assert.deepEqual(
       body.activity,
-      JSON.parse(JSON.stringify(activityView(store.listEvents(ACTIVITY_ROWS), ACTIVITY_ROWS))),
+      JSON.parse(
+        JSON.stringify(
+          activityDocument(activityView(store.listEvents(ACTIVITY_ROWS), ACTIVITY_ROWS)),
+        ),
+      ),
     )
+    assert.ok(body.activity.every((a) => ISO.test(a.at)))
+  })
+
+  it('/api/pull says `truncated` when the notification or event read hit its cap, and not at the cap', async () => {
+    const r = rig()
+    const flag = async (): Promise<boolean> =>
+      (parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as { truncated: boolean })
+        .truncated
+    for (let n = 1; n <= PULL_EVENT_ROWS; n++) {
+      store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: 'x' }, T0 + n)
+    }
+    assert.equal(await flag(), false, 'exactly the cap is everything there is')
+    store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: 'x' }, T0)
+    assert.equal(await flag(), true)
+  })
+
+  it('/api/pull says `truncated` for the notification read too', async () => {
+    const r = rig()
+    for (let n = 1; n <= PULL_NOTIFICATION_ROWS; n++) sent({ number: n + 1000 })
+    const read = async (): Promise<boolean> =>
+      (parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as { truncated: boolean })
+        .truncated
+    assert.equal(await read(), false)
+    sent({ number: 5000 })
+    assert.equal(await read(), true)
   })
 
   it('answers 404 with a fixed body for a path that is not an endpoint', async () => {
@@ -519,6 +650,42 @@ describe('the endpoints', () => {
     assert.equal(answer.status, 200)
     assert.ok(answer.body.length < MAX_RESPONSE_CHARS, `${answer.body.length} characters`)
     assert.equal((parse(answer) as { needsYou: unknown[] }).needsYou.length, 1000)
+  })
+})
+
+describe('the inbox cache', () => {
+  const inbox = (r: Rig): Promise<LocalApiResponse> => r.handle(request({ target: '/api/inbox' }))
+  const scans = (r: Rig): number => r.reads.filter((name) => name === 'listInboxCandidates').length
+
+  it('reads once for calls inside the window, and again after a change or when the window ends', async () => {
+    const r = rig()
+    const first = await inbox(r)
+    assert.equal(scans(r), 1)
+    r.clock.set(T0 + INBOX_CACHE_MS - 1)
+    const second = await inbox(r)
+    assert.equal(second.body, first.body)
+    assert.equal(scans(r), 1, 'inside the window: served from the cache')
+
+    sent({ title: 'Changed after the first read' })
+    const third = await inbox(r)
+    assert.equal(scans(r), 2, 'a change in the store: read again')
+    assert.match(third.body, /Changed after the first read/)
+
+    r.clock.set(T0 + INBOX_CACHE_MS - 1 + INBOX_CACHE_MS - 1)
+    await inbox(r)
+    assert.equal(scans(r), 2)
+    r.clock.set(T0 + INBOX_CACHE_MS - 1 + INBOX_CACHE_MS)
+    await inbox(r)
+    assert.equal(scans(r), 3, 'the window ended: read again')
+  })
+
+  it('keeps no answer for a failed read', async () => {
+    const r = rig()
+    store.listInboxCandidates = () => {
+      throw new Error('the disk said no')
+    }
+    assert.equal((await inbox(r)).status, 500)
+    assert.equal((await inbox(r)).status, 500)
   })
 })
 
@@ -590,15 +757,23 @@ describe('the refusal log', () => {
 
 describe('windowSentence', () => {
   it('words each state', () => {
-    assert.equal(windowSentence(null), null)
-    assert.equal(windowSentence({ port: 47615, error: null }), 'local API on 127.0.0.1:47615')
+    assert.equal(windowSentence(null, 5), null)
     assert.equal(
-      windowSentence({ port: 47615, error: 'in_use' }),
+      windowSentence({ port: 47615, error: null, pid: 5 }, 5),
+      'local API on 127.0.0.1:47615',
+    )
+    assert.equal(
+      windowSentence({ port: 47615, error: 'in_use', pid: 5 }, 5),
       'window unavailable: port 47615 in use; set window.port',
     )
     assert.match(
-      windowSentence({ port: 47615, error: 'failed' }) ?? '',
+      windowSentence({ port: 47615, error: 'failed', pid: 5 }, 5) ?? '',
       /^window unavailable: could not start on port 47615/,
     )
+  })
+
+  it("says nothing for a status that is not the lock holder's, or when nobody holds the lock", () => {
+    assert.equal(windowSentence({ port: 47615, error: null, pid: 5 }, 6), null)
+    assert.equal(windowSentence({ port: 47615, error: null, pid: 5 }, null), null)
   })
 })

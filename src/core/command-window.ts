@@ -25,10 +25,19 @@ export async function openWindow(args: {
   const { context, read, record, say } = args
   const { window, clock, app } = context.ports
   const asked = read().config.window.port
+  const pid = window.pid
+  // A failure here must never replace the loop's own result or error.
+  const clear = (): void => {
+    try {
+      record(null)
+    } catch {
+      // the status row is a courtesy; the next start replaces it
+    }
+  }
   const unavailable = (error: 'in_use' | 'failed', line: string): RunningWindow => {
-    record({ port: asked, error })
+    record({ port: asked, error, pid })
     say(line)
-    return { close: () => Promise.resolve(record(null)) }
+    return { close: () => Promise.resolve(clear()) }
   }
 
   let token: string
@@ -43,6 +52,7 @@ export async function openWindow(args: {
   const handle = createLocalApi({
     token,
     safeEqual: window.safeEqual,
+    newSessionId: window.newSessionId,
     read,
     lock: app.lock,
     clock,
@@ -57,11 +67,14 @@ export async function openWindow(args: {
         : `window: could not listen on port ${asked}; the window is unavailable`,
     )
   }
-  record({ port: listened.server.port, error: null })
+  record({ port: listened.server.port, error: null, pid })
   return {
     async close() {
-      await listened.server.close()
-      record(null)
+      try {
+        await listened.server.close()
+      } finally {
+        clear()
+      }
     },
   }
 }

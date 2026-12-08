@@ -236,8 +236,12 @@ export type WindowListen =
 
 /** The HTTP side of the local API (ports/window.ts): the install's token, a constant-time compare, and a server on 127.0.0.1. */
 export type WindowPort = {
-  /** The install's token (32 random bytes as base64url) from the state folder; made on first use, readable by the owner only. Rejects when the file cannot be read or written. */
+  /** The id of the process serving the API; `status` and `doctor` show the window only while that process holds the lock. */
+  pid: number
+  /** A new token (32 random bytes as base64url), written to the state folder, readable by the owner only, replacing the old one. Rejects when the file cannot be written. */
   token(): Promise<string>
+  /** A new random session id (32 random bytes as base64url). */
+  newSessionId(): string
   /** Whether the two texts are equal, in time that does not depend on where they differ. */
   safeEqual(a: string, b: string): boolean
   /** Listens on 127.0.0.1 and gives each request to `handle`; the server enforces the connection, size and time limits. Never rejects. */

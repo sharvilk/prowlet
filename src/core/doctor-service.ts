@@ -314,7 +314,8 @@ export async function serviceChecks(
     )
   }
   const window = state?.windowStatus
-  if (window != null && (await ports.app.lock.inspect()).held) {
+  const holder = await ports.app.lock.inspect()
+  if (window != null && holder.held && window.pid === holder.pid) {
     out.push(
       window.error === null
         ? result(

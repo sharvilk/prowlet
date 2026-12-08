@@ -616,7 +616,7 @@ describe('doctor: the service', () => {
     const listening = await machine({
       passAgo: 1000,
       lockHeldBy: 99,
-      state: { windowStatus: { port: 47615, error: null } },
+      state: { windowStatus: { port: 47615, error: null, pid: 99 } },
     })
     assert.equal(
       (await listening.checks()).by('service.window').message,
@@ -625,7 +625,7 @@ describe('doctor: the service', () => {
     const used = await machine({
       passAgo: 1000,
       lockHeldBy: 99,
-      state: { windowStatus: { port: 47615, error: 'in_use' } },
+      state: { windowStatus: { port: 47615, error: 'in_use', pid: 99 } },
     })
     const w = (await used.checks()).by('service.window')
     assert.equal(w.status, 'warn')
@@ -633,12 +633,22 @@ describe('doctor: the service', () => {
     assert.match(w.fix ?? '', /^Set window\.port in config\.toml to a free port/)
     const stale = await machine({
       passAgo: 1000,
-      state: { windowStatus: { port: 47615, error: 'in_use' } },
+      state: { windowStatus: { port: 47615, error: 'in_use', pid: 99 } },
     })
     assert.equal(
       (await stale.checks()).parsed.checks.some((c) => c.id === 'service.window'),
       false,
       'a status left by a killed service is not shown while none runs',
+    )
+    const another = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      state: { windowStatus: { port: 47615, error: null, pid: 55 } },
+    })
+    assert.equal(
+      (await another.checks()).parsed.checks.some((c) => c.id === 'service.window'),
+      false,
+      'a status left by a killed service is not shown while a run --once holds the lock',
     )
   })
 
