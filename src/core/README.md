@@ -25,6 +25,7 @@ One pass: watchOnce(deps)                                                       
         │
         ▼
  identity, once a day, at each `start` and `run --once`, and on the pass after a 401:  GET /user  +  GET /user/teams            (teams unreadable → noted, see below)
+        │   /user must answer as the pinned account (case-blind), else the pass fails as `account_mismatch` and the cached token is dropped
         │
         ▼
  notifications ───────────────────────────────────────────────────────────────┐
@@ -804,6 +805,8 @@ A failed pass returns a `WatchFailure { kind, message, retryAfterMs? }` in its r
 | kind | When | message |
 | --- | --- | --- |
 | `token_unavailable` | `gh` missing, signed out, timed out, or printed something that is not a token | "the GitHub CLI (`gh`) was not found; install it and run `gh auth login`", "`gh auth token` gave no token: <first line of gh's complaint>; run `gh auth login`", "`gh auth token` took too long", "`gh auth token` printed something that is not a token" |
+| `account_unavailable` | `gh` has no sign-in for the pinned account, is too old for `--user`, or gave no token (ports README, "gh-token.ts"), or the token is asked for before any account is pinned | the fixed sentences in the ports README: "`gh` has no sign-in for @<login>, the account PRowlet is pinned to; run `gh auth login` and sign in as that account", "the GitHub CLI (`gh`) is too old to pick an account (`gh auth token` has no `--user`); upgrade it, then run `prowlet doctor`", "`gh` gave no token for @<login>, ...", "config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as" |
+| `account_mismatch` | `GET /user` answered as another login than the pinned one; also, as a claim failure only (never stored as a pass failure), a claim that found no checked login for the pin | "GitHub answered as another account than @<login>, the one PRowlet is pinned to, so it stopped all GitHub work; check `gh auth status` shows @<login> signed in (a renamed account needs `prowlet init` again)" |
 | `auth` | GitHub answered 401 | "GitHub rejected the token (401); sign in again with `gh auth login`" |
 | `forbidden` | 403 that is not a rate limit (on one pull request: recorded as a skip with GitHub's message, not a pass failure; elsewhere: the pass failure; at claim: an attempt is counted against the job) | "GitHub refused the request (403): <GitHub's message, 200 characters at most>"; "GitHub says not found (404); the token may not see it" (an organisation's single sign-on rule comes through in GitHub's own message) |
 | `rate_limited` | 429, or a 403 with `Retry-After`, an exhausted limit, or a secondary-limit message | "GitHub is rate limiting this token; waiting" (`retryAfterMs` carries the wait) |
@@ -811,6 +814,46 @@ A failed pass returns a `WatchFailure { kind, message, retryAfterMs? }` in its r
 | `server` | a 5xx (on one pull request: counted, not a pass failure; the third failed read skips it as `unreadable` with this message as its detail; elsewhere: the pass failure; at claim: an attempt counts only when 15 minutes have passed since the last one that counted, for any job, and a whole claim has worked since (every GitHub read it made answered), so one outage counts once, and a job given up on stores the fixed reason `claim:server`, shown as "GitHub kept answering with an error when it was read") | "GitHub had a problem (503); will try again" |
 | `bad_request` | a 422 (on one pull request: handled like a 5xx above) | "GitHub rejected the request (422): <message>" |
 | `bad_response` | an envelope or a pull request with a missing field or the wrong shape, an unknown status, a response over 8 MiB | "GitHub sent something unexpected (pull.head.sha)". The one pull request is skipped as `unreadable` and looked at again when it changes or after six hours; the rest of the pass goes on |
+
+**The pinned account** (`account.ts`, `watcher.ts`, `command-start.ts`). `[github] account` is the login PRowlet acts as, and
+it is required: `resolveConfig` refuses a file without it with one issue, no key and no line, the fixed sentence
+"config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as" (so `status`, `run`,
+`start`, `review` and every other stateful command stop before opening the database; `doctor` lists it under
+`config.read`). Only `init` reads a file without it, through `resolveUnpinnedConfig`, to pin it. The identity step
+compares `/user`'s login with the pin, ignoring case. On a mismatch the pass stops with `account_mismatch` before anything is
+stored or read under the wrong login (the login in the state is not replaced), the watcher calls `forgetToken` (so the
+next pass asks `gh` again, not the cache), and the identity is read again on the next pass; a login kept in the state that
+is not the pinned one is not trusted either, so a newly pinned config is checked on its first pass. A failed pass stops
+the whole turn, as for `auth`: no claim, no review, no head-move pass, no write, and the notify sender reads nothing
+from GitHub (an item waiting for a reminder or a touch look is held back; a notice about PRowlet itself and every
+notification already recorded still go out, since the state database answers those).
+
+`account_unavailable` (the token for the pin could not be had) ends the pass the same way. `raiseAccountFailure` raises one
+`needs_you` notification with no pull request when a pass first ends in either failure (the previous pass had not): for a
+mismatch the title is "GitHub is answering as another account" and the summary the mismatch sentence, with episode
+`account_mismatch:<time>`; for an unavailable account the title is "PRowlet cannot use its GitHub account" and the summary
+the failure's own fixed sentence, with episode `account_unavailable:<time>`. It is raised once while the failure goes on
+and again if it returns after a pass that worked. The inbox lists it while `lastFailure` has that kind
+(`conditionStands` in `touched.ts`) and drops it once a pass works; if it is still failing four hours later, the one
+reminder is sent, and none once a pass has worked. `status` shows the stored failure's sentence on its `account` row
+(`watchFailureDetail`), and `doctor` shows it on the heartbeat row.
+
+When a running service reads a changed `[github] account` (`turn()` in `command-start.ts`) it pins the token source to
+the new login and clears the stored `login`, `teamIds` and `identityCheckedAt`, because they belong to the old account.
+A claim is refused (`claimReviewJob` throws `account_mismatch` with "GitHub has not yet been checked to answer as
+@<login>, the account PRowlet is pinned to; no review starts until the next pass has checked it, and the job stays
+queued", before it takes any job) unless the stored login is set and equals the pin, ignoring case. Publishing without a
+stored login leaves the review a private draft for the owner (`unknown_viewer`) and the head-move pass waits ("head moves:
+the signed-in login is not known yet, so the pass waited"), so nothing is claimed, posted, approved or moved under the
+old identity before the next pass has asked `/user` for the new pin. A process that boots with a stored login that is
+not the pin (`prowlet init` moved it and restarted the service) clears the same three fields in `forgetIdentity`, and the
+head-move pass takes a stored login that is not the pin, ignoring case, for "not known yet" (`HeadMovePassDeps.account`),
+so even a first pass whose `/user` read worked but whose teams read the request reserve refused cannot dismiss or approve
+with the old login's checks. The publish step reads the stored login through the same check and sees none for another
+account's. After a pin moves to another account, the old account's pending drafts stay on GitHub under that account:
+each leaves the inbox at its next check (the reminder or the sweep) when the new account can read the pull request,
+because the review read returns 404 for another author's pending review (`readTouch`); one on a pull request the new
+account cannot read stays listed, because the pull read itself fails and the item is only deferred.
 
 Events a pass reports once: `first_start`, `baseline_listed`, `notifications_unavailable`, `notifications_restored`,
 `teams_unreadable` (the token cannot list the owner's teams, so a request made only to a team is skipped as
@@ -2145,7 +2188,8 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | File | Decides |
 | --- | --- |
 | `toml.ts` | A strict reader for the part of TOML the configuration uses: tables, quoted and dotted keys, text in `"` or `'`, whole numbers, decimals, `true` and `false`, lists of text (over several lines, with comments). Anything else (arrays of tables, inline tables, multi-line text, dates, lists of numbers, hex, underscores in numbers) is an error that names the line (and the key only when it is a setting PRowlet knows) and never repeats a value. A stray line is reported as ``line N: a line that is not `key = value` ``; also refused: a list missing a comma across a line break, a table that dotted keys already defined and a header then reopens, a lone carriage return as a line break, a delete character in text, and a byte-order mark (`the file starts with a byte-order mark; save it as plain UTF-8`). A new dependency was not added: the subset is small, a general parser would accept syntax PRowlet must refuse, and a configuration that holds a webhook address is read by code that can be audited in one file. |
-| `config.ts` | `resolveConfig(text, systemTimeZone)`: the tree into `ProwletConfig`, or every problem as `{ key, line, message }`, sorted by line. An unknown key anywhere is an error; a string where a switch belongs (`macos = "true"`) is an error, never "off"; the webhook address goes through the notifier's own check and is never echoed. An empty file is the defaults: nothing watched. |
+| `account.ts` | The pinned account's case-blind comparison and every fixed sentence about it (signed out, no token, `gh` too old, mismatch, no pass has checked the login yet, no account in `config.toml`, `init` finding no account to pin). |
+| `config.ts` | `resolveConfig(text, systemTimeZone)`: the tree into `ProwletConfig`, or every problem as `{ key, line, message }`, sorted by line; a file with no `[github] account` is one problem, the fixed sentence with no key (`resolveUnpinnedConfig` reads such a file with a null account, for `init` alone). An unknown key anywhere is an error; a string where a switch belongs (`macos = "true"`) is an error, never "off"; the webhook address goes through the notifier's own check and is never echoed. |
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
@@ -2186,6 +2230,9 @@ interactive_unknown = "run"
 macos = false
 webhook = ""
 
+[github]                       # written by `prowlet init`
+account = "octo-owner"         # the login PRowlet acts as (`gh auth token --user`); required
+
 [clones]                       # PRowlet's own clone store under the state folder
 max_gib = 20                   # a new clone is refused once the store is this big; no limit unless set, 0 is none
 
@@ -2220,15 +2267,15 @@ max_gib = 20                   # a new clone is refused once the store is this b
 
 The schedule settings live in `[schedule]`, not in `[watch]`: `[watch]` is what to discover (and the watcher rejects
 any key it does not know), `[schedule]` is when a review may start. Keys the earlier product sketch showed but nothing
-reads yet (`engine`, `auth`, `[github]`, `watch.interval`, a repository's `lane`) are errors too, so a setting that does
+reads yet (`engine`, `auth`, `watch.interval`, a repository's `lane`) are errors too, so a setting that does
 nothing is never silently accepted.
 
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
 setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
-a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
+a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
-`prowlet: <path> could not be read`. A missing file is not an error.
+`prowlet: <path> could not be read`. A missing file, an empty one, or one with no `[github] account` is refused with `prowlet: <path>: config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as` (exit 1, nothing opened). A running `start` that finds the file missing, unreadable or without the account keeps the settings it read last and adds one `config_unreadable` history row, like any file that stops reading.
 
 ## The view models and `prowlet inbox` (`views.ts`, `command-inbox.ts`)
 
@@ -2252,7 +2299,7 @@ What each function decides, from the code:
 | Function | Decides |
 | --- | --- |
 | `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts and today's reviews and usage. |
-| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition) waits while `conditionStands` says it still stands. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most. |
+| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition, or an account notice, which `conditionKey` names from its episode) waits while `conditionStands` says it still stands; the mismatch notice stands while the last pass failed as `account_mismatch`, the unavailable-account notice while it failed as `account_unavailable`. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most. |
 | superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, or a job queued later for another head) or a newer notice for the same condition stands. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (it scans the notifications table, which keeps every row unless `notifications_kept` is set; no index, schema stays at 13; about 1-2 ms for 50 candidate pull requests over 50,000 rows, about half a second for 1000 over 100,000), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's check at the 4-hour reminder or its touch sweep (hourly for a day after the notice, then every 6 hours); the inbox never calls GitHub. |
 | `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first. |
 | `activityView`, `usageView` | The history, newest first and cut to a limit; the attempts with the sums for today, 7 days and all time. `prowlet usage` takes its sums from `usageView`. |

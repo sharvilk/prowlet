@@ -2,7 +2,7 @@
 // against an empty state folder (never the real one), and a command that is not built yet answers on
 // stderr with a non-zero exit, and the setup commands and `doctor` refuse a bad command line. Run by `pnpm build` after it compiles.
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,6 +26,12 @@ for (const name of ['init', 'start', 'service', 'run', 'status', 'queue', 'revie
   if (!help.stdout.includes(`prowlet ${name}`)) fail(`--help does not list '${name}'`)
 }
 
+// With no account pinned a stateful command refuses; with one it works against the empty state folder.
+const refused = run('status')
+if (refused.status !== 1 || !refused.stderr.includes('config.toml has no [github] account')) {
+  fail(`status without an account exited ${refused.status}, not 1 with the account sentence`)
+}
+writeFileSync(join(state, 'config.toml'), '[github]\naccount = "octo-owner"\n')
 const built = run('status')
 if (built.status !== 0) fail(`status exited ${built.status}`)
 if (!built.stdout.includes('prowlet status')) fail('status did not print its screen')

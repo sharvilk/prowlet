@@ -12,6 +12,7 @@
 // Text that came from a pull request (its title) travels in the row and is cleaned by the notifier
 // when it is shown; the sentences PRowlet writes itself are fixed.
 
+import { accountMismatchSentence } from './account.js'
 import { engineReason, failureSentence } from './history.js'
 import type { FailureKind as EngineFailureKind } from './engineTypes.js'
 import { headline } from './notifyEvent.js'
@@ -263,6 +264,52 @@ const CONDITION_TEXT: Record<NotificationCondition, { title: string; summary: st
       'The Claude usage limit keeps coming back; reviews are paused until you run prowlet resume',
   },
 }
+
+/** The pass found GitHub answering as another account than the pinned one: PRowlet stopped all GitHub work. Once per episode. */
+export function accountMismatchNotification(
+  pinned: string,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    kind: 'needs_you',
+    jobId: null,
+    repo: null,
+    number: null,
+    headSha: null,
+    title: 'GitHub is answering as another account',
+    ...base(now),
+    summary: accountMismatchSentence(pinned),
+    episode: `${ACCOUNT_MISMATCH_EPISODE}${now}`,
+    dry,
+  }
+}
+
+/** Prefix of the `episode` of the mismatch notice; `touched.ts` tells it from the others by it. */
+export const ACCOUNT_MISMATCH_EPISODE = 'account_mismatch:'
+
+/** The pass could not get a token for the pinned account (signed out of `gh`, `gh` too old, no settings): all GitHub work waits. Once per episode. */
+export function accountUnavailableNotification(
+  sentence: string,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    kind: 'needs_you',
+    jobId: null,
+    repo: null,
+    number: null,
+    headSha: null,
+    title: 'PRowlet cannot use its GitHub account',
+    ...base(now),
+    summary: sentence,
+    episode: `${ACCOUNT_UNAVAILABLE_EPISODE}${now}`,
+    dry,
+  }
+}
+
+/** Prefix of the `episode` of the unavailable-account notice. */
+export const ACCOUNT_UNAVAILABLE_EPISODE = 'account_unavailable:'
 
 /** The second `usage_limit` notice: an administrator switched Claude off for the account, which waiting never lifts. */
 const ADMIN_TEXT = {

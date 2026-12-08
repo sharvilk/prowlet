@@ -72,7 +72,10 @@ export async function readGithub(
   } catch (error) {
     if (error instanceof GithubError) throw error
     if (error instanceof TokenUnavailableError) {
-      throw new GithubError('token_unavailable', error.message)
+      throw new GithubError(
+        error.account ? 'account_unavailable' : 'token_unavailable',
+        error.message,
+      )
     }
     throw new GithubError('network', 'could not reach GitHub; will try again')
   }
