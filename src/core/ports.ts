@@ -3,6 +3,7 @@
 
 import type { NotifySettings, ProwletConfig } from './config.js'
 import type { NotifyEvent, NotifyResult } from './notifyEvent.js'
+import type { LocalApiHandle } from './localApi.js'
 import type { LockPort } from './lockfile.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
@@ -222,6 +223,31 @@ export type SignalSource = {
   subscribe(handler: (signal: StopSignal) => void): () => void
 }
 
+/** A listening local API server. */
+export type WindowServer = {
+  /** The port it listens on. */
+  port: number
+  /** Stops listening and drops every open connection; resolves once it has. */
+  close(): Promise<void>
+}
+
+export type WindowListen =
+  { ok: true; server: WindowServer } | { ok: false; reason: 'in_use' | 'failed' }
+
+/** The HTTP side of the local API (ports/window.ts): the install's token, a constant-time compare, and a server on 127.0.0.1. */
+export type WindowPort = {
+  /** The id of the process serving the API; `status` and `doctor` show the window only while that process holds the lock. */
+  pid: number
+  /** A new token (32 random bytes as base64url), written to the state folder, readable by the owner only, replacing the old one. Rejects when the file cannot be written. */
+  token(): Promise<string>
+  /** A new random session id (32 random bytes as base64url). */
+  newSessionId(): string
+  /** Whether the two texts are equal, in time that does not depend on where they differ. */
+  safeEqual(a: string, b: string): boolean
+  /** Listens on 127.0.0.1 and gives each request to `handle`; the server enforces the connection, size and time limits. Never rejects. */
+  listen(options: { port: number; handle: LocalApiHandle }): Promise<WindowListen>
+}
+
 /** Everything a command may use from outside the process. */
 export type Ports = {
   clock: Clock
@@ -234,6 +260,8 @@ export type Ports = {
   processes: ProcessPort
   signals: SignalSource
   app: AppPorts
+  /** The local API's server; used only by `start`. */
+  window: WindowPort
   setup: SetupPorts
   /** Replaces the switch in code (`codeSwitch`) for a whole run; only tests set it, and `src/index.ts` and `src/ports/` never do. */
   approvalSwitchOverride?: boolean | undefined

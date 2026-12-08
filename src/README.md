@@ -37,6 +37,7 @@ Layers (derived from the code)
  │               (see core/README.md, "The scheduler")                    │
  │  pretrust.ts: the pre-trust scan for steering text and hidden          │
  │               characters (see core/README.md, "The pre-trust scan")    │
+ │  localApi.ts: the read-only local API's guards and endpoints (core/README.md)  │
  │  command-*.ts, toml.ts, config.ts, history.ts, lockfile.ts,            │
  │  reviewRecord.ts: the stateful commands and what they read             │
  │               (see core/README.md, "The configuration file ...")       │
@@ -62,6 +63,7 @@ Layers (derived from the code)
  │  app.ts, lockfile.ts, reviewRunner.ts: the files, the single-instance lock and the     │
  │                 engine call behind the commands (see ports/README.md)  │
  │  notifier.ts, notifyMacos.ts, notifyWebhook.ts: notifier channels      │
+ │  window.ts    the local API's server on 127.0.0.1 and its token file   │
  └─────────────────────────────────────────────────────────────────────────┘
 
  tests/  mirrors src/; tests hand the core fakes (tests/fakes.ts): a clock that moves when told,
