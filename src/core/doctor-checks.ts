@@ -10,7 +10,7 @@
 // A broad token is reported as a warning (`BROAD_TOKEN_RESULT` below).
 
 import { NO_ACCOUNT_SENTENCE } from './account.js'
-import { describeIssue, describeSettings } from './config.js'
+import { describeIssue, describeLinks, describeSettings } from './config.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { approvalChecks } from './doctor-approval.js'
 import { settingsChecks } from './doctor-settings.js'
@@ -300,6 +300,16 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
               : `Reviews run on the model \`${model}\` (\`review_model\` in \`config.toml\`).`,
           ),
         )
+        const link = describeLinks(resolved.config)
+        if (link !== null) {
+          out.push(
+            result(
+              'links.set',
+              'ok',
+              `Links open as \`config.toml\` says: ${link}. \`prowlet open\` starts its window in the same Chrome context; \`o\` in \`prowlet ui\` opens a pull request link that way.`,
+            ),
+          )
+        }
         const set = describeSettings(resolved.config)
         out.push(
           result(

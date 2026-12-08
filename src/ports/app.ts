@@ -8,7 +8,7 @@
 //     clones/<owner>/<name>.git  PRowlet's own bare clones (cloneStore.ts)
 
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
 import type { ApprovalWriter, ReviewWriter, WithdrawWriter } from '../core/review-writer-types.js'
@@ -126,7 +126,9 @@ export function nodeApp(deps: {
       try {
         const info = await stat(paths.config)
         if (!info.isFile() || info.size > MAX_CONFIG_BYTES) return { kind: 'unreadable' }
-        return { kind: 'text', text: await readFile(paths.config, 'utf8') }
+        const folder = await stat(dirname(paths.config))
+        const loose = process.platform !== 'win32' && ((info.mode | folder.mode) & 0o022) !== 0
+        return { kind: 'text', text: await readFile(paths.config, 'utf8'), writableByOthers: loose }
       } catch (error) {
         return (error as NodeJS.ErrnoException).code === 'ENOENT'
           ? { kind: 'missing' }

@@ -34,7 +34,11 @@ export async function loadConfig(
     context.io.err(`prowlet: ${app.paths.config} could not be read\n`)
     return { ok: false, code: EXIT_FAILED }
   }
-  const resolved = resolveConfig(file.kind === 'text' ? file.text : '', app.systemTimeZone())
+  const resolved = resolveConfig(
+    file.kind === 'text' ? file.text : '',
+    app.systemTimeZone(),
+    file.kind === 'text' ? file : {},
+  )
   if (resolved.ok) return { ok: true, config: resolved.config }
   for (const issue of resolved.issues) {
     context.io.err(`prowlet: ${app.paths.config}: ${describeIssue(issue)}\n`)

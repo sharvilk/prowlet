@@ -573,6 +573,37 @@ describe('prowlet status', () => {
     )
   })
 
+  it('shows where links open on its own links row, and keeps it out of the limits row', async () => {
+    const none = harness()
+    assert.ok(!(await none.run('status')).out.includes('links '))
+    const h = harness({
+      kind: 'text',
+      text: `open_links_with = "chrome-incognito"\n${WATCH_ALL}[limits]\nmax_diff_chars = 900000\n`,
+    })
+    const out = (await h.run('status')).out
+    assert.match(out, /\n {2}links {8}open_links_with = "chrome-incognito"\n/)
+    assert.match(out, /\n {2}limits {7}max_diff_chars = 900000\n/)
+  })
+
+  it('refuses a link command in a config others can write, with the fix, and still reads the other choices', async () => {
+    const command = `open_links_with = "command:open {url}"\n${WATCH_ALL}`
+    const loose = harness({ kind: 'text', text: command, writableByOthers: true })
+    const refused = await loose.run('status')
+    assert.equal(refused.code, 1)
+    assert.match(
+      refused.err,
+      /'open_links_with': a command is refused while config\.toml or its folder can be written by other users.*chmod 600.*chmod 700/,
+    )
+    const fine = harness({ kind: 'text', text: command, writableByOthers: false })
+    assert.equal((await fine.run('status')).code, 0)
+    const chrome = harness({
+      kind: 'text',
+      text: `open_links_with = "chrome-incognito"\n${WATCH_ALL}`,
+      writableByOthers: true,
+    })
+    assert.equal((await chrome.run('status')).code, 0)
+  })
+
   it('shows the size of the clone store with no limit when max_gib is not set or is 0', async () => {
     for (const text of ['', '[clones]\nmax_gib = 0\n']) {
       const h = harness({ kind: 'text', text: `${PIN}${text}` })

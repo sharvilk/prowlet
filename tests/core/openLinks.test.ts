@@ -4,8 +4,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { describeSettings, resolveConfig } from '../../src/core/config.js'
+import { describeLinks, describeSettings, resolveConfig } from '../../src/core/config.js'
+import { settingsDocument } from '../../src/core/views.js'
 import {
+  COMMAND_IN_OPEN_FILE,
   commandArgs,
   describeOpenLinksWith,
   isPullPageUrl,
@@ -33,6 +35,14 @@ describe('open_links_with: the four forms', () => {
       kind: 'chrome-profile',
       profile: 'Profile 2',
     })
+  })
+
+  it('trims the profile name after the colon', () => {
+    assert.deepEqual(parsed('chrome-profile: Profile 2 '), {
+      kind: 'chrome-profile',
+      profile: 'Profile 2',
+    })
+    assert.match(refused('chrome-profile:   '), /^the Chrome profile name must be/)
   })
 
   it('a command is split into a program and arguments, with quotes keeping spaces', () => {
@@ -145,14 +155,48 @@ describe('open_links_with: in config.toml', () => {
     assert.equal(result.issues[0]?.message, 'unknown setting')
   })
 
-  it('is shown by describeSettings only when it is not the default', () => {
+  it('refuses a command, and only a command, when the file or its folder is writable by others', () => {
+    const text = 'open_links_with = "command:open {url}"\n' + PIN
+    const loose = resolveConfig(text, 'UTC', { writableByOthers: true })
+    assert.ok(!loose.ok)
+    assert.deepEqual(loose.issues, [
+      { key: 'open_links_with', line: 1, message: COMMAND_IN_OPEN_FILE },
+    ])
+    assert.match(COMMAND_IN_OPEN_FILE, /chmod 600.*chmod 700/)
+    assert.ok(resolveConfig(text, 'UTC', { writableByOthers: false }).ok)
+    assert.ok(resolveConfig(text, 'UTC').ok)
+    for (const other of ['default', 'chrome-incognito', 'chrome-profile:Profile 2']) {
+      const fine = resolveConfig(`open_links_with = "${other}"\n${PIN}`, 'UTC', {
+        writableByOthers: true,
+      })
+      assert.ok(fine.ok, other)
+    }
+  })
+
+  it('is shown by describeLinks only when it is not the default, and never by describeSettings', () => {
     const none = resolve(PIN)
     assert.ok(none.ok)
     assert.deepEqual(describeSettings(none.config), [])
     const set = resolve(`open_links_with = "chrome-profile:Profile 2"\n${PIN}`)
     assert.ok(set.ok)
-    assert.deepEqual(describeSettings(set.config), ['open_links_with = "chrome-profile:Profile 2"'])
+    assert.deepEqual(describeSettings(set.config), [])
+    assert.equal(describeLinks(none.config), null)
+    assert.equal(describeLinks(set.config), 'open_links_with = "chrome-profile:Profile 2"')
     assert.equal(describeOpenLinksWith({ kind: 'default' }), 'open_links_with = "default"')
+  })
+
+  it('is in the window Settings document, ahead of the limits, and never with a command argument', () => {
+    const text = `open_links_with = "command:/opt/bin/tool --token=s3cret {url}"\n${PIN}[limits]\nmax_diff_chars = 900000\n`
+    const result = resolve(text)
+    assert.ok(result.ok)
+    assert.deepEqual(settingsDocument(result.config).other, [
+      'open_links_with = "command:tool …"',
+      'max_diff_chars = 900000',
+    ])
+    assert.equal(JSON.stringify(settingsDocument(result.config)).includes('s3cret'), false)
+    const none = resolve(PIN)
+    assert.ok(none.ok)
+    assert.deepEqual(settingsDocument(none.config).other, [])
   })
 
   it('shows a command as its program and an ellipsis, never its arguments', () => {
@@ -161,8 +205,8 @@ describe('open_links_with: in config.toml', () => {
       `open_links_with = "command:/usr/local/bin/tool --header '${secret}' {url}"\n${PIN}`,
     )
     assert.ok(result.ok)
-    assert.deepEqual(describeSettings(result.config), ['open_links_with = "command:tool …"'])
-    assert.equal(JSON.stringify(describeSettings(result.config)).includes('s3cret'), false)
+    assert.equal(describeLinks(result.config), 'open_links_with = "command:tool …"')
+    assert.equal(JSON.stringify(describeLinks(result.config)).includes('s3cret'), false)
   })
 })
 

@@ -230,7 +230,7 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
     if (!loaded.ok) return show(lastLine(printed.text()) || 'could not read config.toml')
     const opened = await ports.links.open(url, loaded.config.openLinksWith)
     if (!opened.ok) return show(`${opened.sentence}; the link is ${url}`)
-    show(`${opened.note === undefined ? '' : `${opened.note}; `}opened in ${opened.via}: ${url}`)
+    show(opened.note === undefined ? `opened in ${opened.via}: ${url}` : `${opened.note}: ${url}`)
   }
 
   const perform = async (action: Action): Promise<void> => {

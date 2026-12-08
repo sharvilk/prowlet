@@ -535,15 +535,18 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
   never through a shell; the link goes in where `{url}` is, as part of one argument. It must contain `{url}`. The program is
   an absolute path or a plain name found on your `PATH`.
 - A Chrome profile is the folder name Chrome uses (`Default`, `Profile 2`), at most 64 characters, with no slash, backslash
-  or control character.
-- Chrome is looked for where `prowlet open` looks for it. If it is not installed, the link opens in your default browser
-  and PRowlet says so in one sentence; `prowlet open` says so and uses Chrome, Edge or your default browser as before.
+  or control character; spaces around it are dropped.
+- A `command:` value is refused while `config.toml` or its folder can be written by the group or others, because the command
+  would run for them; the sentence names the fix (`chmod 600` on the file, `chmod 700` on the folder). The other choices are unaffected.
+- Chrome is looked for where `prowlet open` looks for it. If it is not installed, `o` in `prowlet ui` opens the link in your
+  default browser and says so in one sentence; `prowlet open` says so too and starts its window in Edge if that is installed, else in your default
+  browser, without the incognito or profile setting.
 - **In the window**, **Open in GitHub** is an ordinary link in the page, so it opens in the browser the window runs in. With
   `"chrome-incognito"` or `"chrome-profile:..."` `prowlet open` starts the window in that same context, so the link opens
   where you are signed in. With `"default"` or a command, the window's links open in the window's own browser: the window
   never asks the service to start a program, so a command is not used for them (use `o` in the terminal, or **Copy link**).
 - The one-time code is still never on a command line: the window is started on the launcher file only, with the flag beside it.
-- `prowlet status`, `prowlet doctor` and the window's Settings screen show the setting when it is not the default. A command shows only its program's name and an ellipsis, never its arguments.
+- `prowlet status`, `prowlet doctor` and the window's Settings screen show the setting when it is not the default (a `links` row in `status`, a `links.set` line in `doctor`, apart from the limits). A command shows only its program's name and an ellipsis, never its arguments.
 - A bad value is refused like any other setting, for example `'open_links_with': the command must contain {url}, which PRowlet replaces with the link`.
 
 ## The local API (for the window and the menu bar)

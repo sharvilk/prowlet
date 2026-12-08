@@ -19,6 +19,10 @@ export type OpenLinksWith =
   | { kind: 'chrome-profile'; profile: string }
   | { kind: 'command'; program: string; args: string[] }
 
+/** Why a command is refused while config.toml or its folder can be written by others. */
+export const COMMAND_IN_OPEN_FILE =
+  'a command is refused while config.toml or its folder can be written by other users, because the command would run for them; run `chmod 600` on config.toml and `chmod 700` on its folder, then try again'
+
 export const DEFAULT_OPEN_LINKS_WITH: OpenLinksWith = { kind: 'default' }
 
 /** The placeholder a command carries for the link. */
@@ -80,7 +84,7 @@ export function parseOpenLinksWith(value: unknown): OpenLinksParse {
   if (value === 'default') return { ok: true, value: { kind: 'default' } }
   if (value === 'chrome-incognito') return { ok: true, value: { kind: 'chrome-incognito' } }
   if (value.startsWith('chrome-profile:')) {
-    const profile = value.slice('chrome-profile:'.length)
+    const profile = value.slice('chrome-profile:'.length).trim()
     if (
       profile.length === 0 ||
       profile.length > PROFILE_MAX ||

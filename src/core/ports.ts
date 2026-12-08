@@ -105,7 +105,14 @@ export type ProgramFinder = {
 
 /** The configuration file as found on disk. */
 export type ConfigFile =
-  { kind: 'missing' } | { kind: 'unreadable' } | { kind: 'text'; text: string }
+  | { kind: 'missing' }
+  | { kind: 'unreadable' }
+  | {
+      kind: 'text'
+      text: string
+      /** True when the file or its folder can be written by the group or others (never set where the system has no such modes). */
+      writableByOthers?: boolean
+    }
 
 /** The files and services the stateful commands use; the shell builds the real ones (ports/app.ts). */
 export type AppPorts = {

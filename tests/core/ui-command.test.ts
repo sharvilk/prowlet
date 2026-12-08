@@ -861,7 +861,8 @@ describe('prowlet ui links', () => {
       note: 'Google Chrome is not installed',
     }
     rig.screen.press('o')
-    await shows(rig, 'Google Chrome is not installed; opened in your default browser')
+    await shows(rig, 'Google Chrome is not installed: https://github.com/acme/api/pull/412')
+    assert.equal(frameHas(rig, 'opened in your default browser'), false)
     await rig.stop()
   })
 })

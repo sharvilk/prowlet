@@ -895,6 +895,20 @@ describe('doctor: config.toml and the state folder', () => {
     )
   })
 
+  it('reports where links open on its own line, apart from the limits', async () => {
+    const text = `open_links_with = "chrome-profile:Profile 2"\n${PINNED}[limits]\nmax_diff_chars = 900000\n`
+    const m = await machine({ files: { [CONFIG]: text } })
+    m.files.files.get(CONFIG)!.mode = 0o600
+    const checks = await m.checks()
+    assert.match(checks.by('links.set').message, /open_links_with = "chrome-profile:Profile 2"/)
+    const limits = checks.by('limits.set').message
+    assert.match(limits, /max_diff_chars = 900000/)
+    assert.ok(!limits.includes('open_links_with'))
+    const plain = await machine({ files: { [CONFIG]: PINNED } })
+    plain.files.files.get(CONFIG)!.mode = 0o600
+    assert.ok(!(await plain.checks()).parsed.checks.some((c) => c.id === 'links.set'))
+  })
+
   it('a state folder others can enter fails; a missing one warns', async () => {
     const open = await machine({ modes: { [`${HOME}/.prowlet`]: 0o755 } })
     const s = (await open.checks()).by('state.mode')
