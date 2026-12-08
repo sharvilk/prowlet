@@ -1194,6 +1194,22 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }))
     },
 
+    hasLiveApprovalHold(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      return (
+        get(
+          `SELECT 1 AS found FROM approval_holds h
+           WHERE h.settled_at IS NULL AND lower(h.repo) = lower(?) AND h.number = ?
+             AND (h.kind = 'unconfirmed' OR EXISTS (
+               SELECT 1 FROM approval_log l WHERE l.repo = h.repo AND l.number = h.number AND l.head_sha = h.head_sha))
+           LIMIT 1`,
+          repo,
+          number,
+        ) !== undefined
+      )
+    },
+
     deferApprovalHold(jobId, nextCheckAt) {
       checkNow(nextCheckAt)
       run(

@@ -16,6 +16,26 @@ release. This file is not part of the npm package; each GitHub release quotes it
   4-hour reminder is due), what finished in the last day, and whether
   PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
   one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
+
+### Fixed
+
+- A held approval whose head already had its approval record, left by a process that ended between the record and
+  the outcome, was settled without a look when the pull request moved, closed or stopped qualifying, so an approval
+  that had reached GitHub stayed there unrecorded and was never taken back. PRowlet now looks for it first, before
+  anything else about the pull request is decided and whatever the request reserve says: found, it is recorded and
+  withdrawn in the same pass when the head moved or the pull request closed; not found, it waits as an unconfirmed
+  approval and you are told; a review list that cannot be read leaves it for the next pass. A closed pull request
+  with such an approval, or one whose approval write was not confirmed, is no longer forgotten before it is looked
+  for, so an approval found on it is still taken back; and an unconfirmed approval is no longer given up on because
+  its review list could not be read.
+- Notifications and `prowlet inbox` now drop every character Unicode marks as default-ignorable (the soft hyphen, the
+  Hangul fillers, the variation selectors including the supplement, the Arabic letter mark, the combining grapheme
+  joiner, the Mongolian vowel separator and the tag characters) from text taken from a pull request.
+
+## [0.1.0-beta.5] - 2026-12-07
+
+### Added
+
 - `[limits] reserve_requests` (off unless set; `0` is none): GitHub requests left alone for your other tools. When a
   response shows fewer left in the hour, the watch pass, its confirmations, the claim sweep, the head-move pass and held
   approvals stop, and the background checks (the notifications poll included) and new reviews wait for GitHub's hourly
@@ -54,9 +74,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- Notifications and `prowlet inbox` now drop every character Unicode marks as default-ignorable (the soft hyphen, the
-  Hangul fillers, the variation selectors including the supplement, the Arabic letter mark, the combining grapheme
-  joiner, the Mongolian vowel separator and the tag characters) from text taken from a pull request.
 - A review pass that used a tool the sandbox did not refuse and then timed out or was cut off is now reported as a
   forbidden tool, not as a time-out.
 - Reviews no longer all end as needs-you with "The review could not cover everything". Only the risky-files lens had
