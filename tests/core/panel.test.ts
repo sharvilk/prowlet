@@ -358,6 +358,24 @@ describe('runPanel: the gate', () => {
     }
   })
 
+  it("counts a verifier refutation whose Read names the file by the checkout's real path", async () => {
+    const root = '/var/folders/x/run-1/tree'
+    const realRoot = '/private/var/folders/x/run-1/tree'
+    const onReal = (text: string): string => text.split(ROOT).join(realRoot)
+    const verifier = streamOf(
+      [readOf(`${realRoot}/src/a.ts`)],
+      '{"verdicts":[{"id":"F1","verdict":"refuted","reason":"The caller checks the length first."}]}',
+    )
+    const { deps, left } = setup([onReal(major), onReal(normal), onReal(agree), verifier])
+    deps.workspace.checkout = async () => ({ ok: true, value: { root, realRoot } })
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(panel.gate, 'PASS')
+    assert.equal(panel.blocking.length, 0)
+    assert.equal(panel.dropped.length, 1)
+    assert.equal(panel.dropped[0]?.verdict, 'refuted')
+    assert.equal(left(), 0)
+  })
+
   it('is STOP when the examiner and the lens disagree across the nit line on a kept finding', async () => {
     const { deps } = setup([major, normal, crossNit, confirmed])
     const panel = panelOf(await runPanel(deps, request))
