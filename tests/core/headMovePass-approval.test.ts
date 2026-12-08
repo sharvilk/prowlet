@@ -45,6 +45,7 @@ const SETTINGS: PostSettings = {
   publish: 'post',
   approve: true,
   acceptStaleApproval: false,
+  holdForOthers: true,
   skipLabels: ['no-ai-review'],
   skipAuthors: [],
 }
@@ -528,6 +529,47 @@ describe('re-deciding a review held back by the state alone', () => {
       )
     })
   }
+
+  it("another reviewer's standing request for changes holds the approval; once it is gone the hold approves", async () => {
+    const r = rig()
+    hold()
+    r.mutable.state = clearState(OLD, { changeRequestedBy: ['quinn-reviewer'] })
+    for (let i = 0; i < 2; i++) {
+      const wait = await headMovePass(r.deps)
+      assert.equal(wait.approved, 0)
+    }
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1, 'the hold waits')
+    // the reviewer approved later, or the change request was dismissed
+    r.mutable.state = clearState(OLD, { changeRequestedBy: [] })
+    const done = await headMovePass(r.deps)
+    assert.equal(done.approved, 1)
+    assert.equal(r.w.approved().length, 1)
+  })
+
+  it('a request from the author or the owner does not hold, and the setting off approves over another reviewer', async () => {
+    const own = rig()
+    hold(31)
+    own.mutable.state = clearState(OLD, { changeRequestedBy: ['sam-author', OWNER] })
+    await headMovePass(own.deps)
+    assert.equal(own.w.approved().length, 1)
+
+    const off = rig()
+    hold(32)
+    off.mutable.state = clearState(OLD, { changeRequestedBy: ['quinn-reviewer'] })
+    off.mutable.settings = { ...SETTINGS, holdForOthers: false }
+    await headMovePass(off.deps)
+    assert.equal(off.w.approved().length, 1)
+  })
+
+  it('reviews that cannot be read keep the hold waiting', async () => {
+    const r = rig()
+    hold(33)
+    r.mutable.state = clearState(OLD, { changeRequestedBy: null })
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+  })
 
   it('an accepted stale-approval rule lets the approval through', async () => {
     const r = rig()

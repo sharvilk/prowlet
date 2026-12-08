@@ -12,6 +12,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `hold_for_others`: another reviewer's unresolved request for changes now holds PRowlet's approval. It is a new
+  per-repository key in `config.toml`, on unless you set `hold_for_others = false` in a repository's entry (refused on
+  an `owner/*` entry, like `accept_stale_approval`). A request holds while that reviewer's latest approving,
+  changes-requesting or dismissed review is `CHANGES_REQUESTED`; the pull request's author, you and PRowlet never
+  count, and a bot does. The review goes out as it would without an approval, your notification says why, the posted
+  Comment only says approving is left to the reviewer, and a later pass approves once the reviewer approves or the
+  request is dismissed. If the reviews cannot be read, nothing is approved. Unresolved review threads are not read
+  (GitHub shows them only through its GraphQL API), so they do not hold an approval. `prowlet approvals status` and
+  `prowlet doctor` show the setting for each approving repository.
 - `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each
   about hourly for a day, then every 6 hours), what finished in the last day, and whether
   PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as

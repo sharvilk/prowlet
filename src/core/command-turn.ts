@@ -273,6 +273,7 @@ export async function postSettingsNow(
       publish: settings.publish,
       approve: settings.approve,
       acceptStaleApproval: settings.acceptStaleApproval,
+      holdForOthers: settings.holdForOthers,
       skipLabels: watch.skipLabels,
       skipAuthors: watch.skipAuthors,
     }
@@ -310,6 +311,7 @@ function approvalStepInput(
     approve: settings.approve,
     repositoryPin: pin,
     acceptStaleApproval: settings.acceptStaleApproval,
+    holdForOthers: settings.holdForOthers,
     ownerSwitch: approvalsOnAtStart(store),
     pinNow: () => store.getPin(repo),
     ownerSwitchNow: () => approvalsOn(store.getState()),

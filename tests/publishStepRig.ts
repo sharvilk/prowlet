@@ -98,6 +98,9 @@ export type Setup = {
   /** `footer_files`; null (the default) names every file. */
   footerFiles?: number | null
   acceptStaleLater?: boolean
+  /** The repository's `hold_for_others` (default on), at the start of the turn and as read again right before writing. */
+  holdForOthers?: boolean
+  holdForOthersLater?: boolean
   /** The owner's `prowlet approvals` switch at the start of the turn (default on), and right before writing. */
   ownerSwitch?: boolean
   ownerSwitchLater?: boolean | 'throws'
@@ -132,6 +135,7 @@ export const CLEAR_STATE: PrState = {
   mergeGates: false,
   checkUnclassified: false,
   staleApprovalRule: 'on',
+  changeRequestedBy: [],
 }
 
 export function build(over: Setup = {}) {
@@ -209,6 +213,7 @@ export function build(over: Setup = {}) {
       approve: over.approve ?? false,
       repositoryPin: over.pin === undefined ? '5001' : over.pin,
       acceptStaleApproval: over.acceptStale ?? false,
+      holdForOthers: over.holdForOthers ?? true,
       ownerSwitch: over.ownerSwitch ?? true,
       pinNow: () => {
         if (over.pinLater === 'throws') throw new Error('the state cannot be read')
@@ -242,6 +247,7 @@ export function build(over: Setup = {}) {
               publish: over.publishLater ?? over.publish ?? 'draft',
               approve: over.approveLater ?? over.approve ?? false,
               acceptStaleApproval: over.acceptStaleLater ?? over.acceptStale ?? false,
+              holdForOthers: over.holdForOthersLater ?? over.holdForOthers ?? true,
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
             },

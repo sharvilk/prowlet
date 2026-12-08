@@ -270,6 +270,8 @@ function gatesOf(
       approve: optIn.approve === true,
       publish: input.publish,
       acceptStaleApproval: approvalInput?.acceptStaleApproval === true,
+      // anything but an explicit off holds
+      holdForOthers: approvalInput?.holdForOthers !== false,
       skipLabels: [],
       skipAuthors: [],
     },
@@ -278,10 +280,11 @@ function gatesOf(
     pull: {
       headSha: input.currentHead,
       labels: input.labels,
-      authorLogin: '',
+      authorLogin: facts.authorLogin ?? '',
       repositoryId: facts.repositoryId,
       closed: false,
     },
+    viewerLogin: facts.viewerLogin,
     reviewedHead: verdict.reviewedHead,
     reviewedBaseRef: approvalInput?.reviewedBaseRef ?? '',
     intentRan: verdict.lensesRan.includes(INTENT_LENS),

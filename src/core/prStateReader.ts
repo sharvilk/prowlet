@@ -8,6 +8,7 @@
 //   GET /repos/{o}/{r}/commits/{head}/check-runs         paged, compared with total_count
 //   GET /repos/{o}/{r}/commits/{head}/status             paged
 //   GET /repos/{o}/{r}/compare/{base}...{head}           behind_by: is the head behind its base (per_page=1)
+//   GET /repos/{o}/{r}/pulls/{n}/reviews                 the publisher's review reader (publishFacts.ts): whose request for changes stands
 //
 // and hands them to `classifyPrState` (prState.ts). The pull read fails loudly (a typed
 // `GithubError`: the pull request cannot be judged without it). Every other read is soft: a read that
@@ -28,6 +29,7 @@ import {
 import type { RequiredCheck, RulesFacts } from './prStateBranch.js'
 import { parseCheckRunsPage, parseStatusesPage } from './prStateChecks.js'
 import type { Listing, Page } from './prStateChecks.js'
+import { readReviews } from './publishFacts.js'
 import { parsePullMergeFacts } from './prStatePull.js'
 import type { GithubHttp } from './watch-ports.js'
 import type { RepoKey } from './watch-types.js'
@@ -180,6 +182,7 @@ export async function readPrState(
       parseCheckRunsPage,
     ),
     statuses: await readChecks(http, `${base}/commits/${pull.headSha}/status`, parseStatusesPage),
+    reviews: await readReviews(http, repo, number),
   }
   return classifyPrState(inputs)
 }

@@ -82,6 +82,8 @@ export type ApprovalStepInput = {
   /** The repository id pinned when the repository was first read; null when none is. */
   repositoryPin: string | null
   acceptStaleApproval: boolean
+  /** The repository's `hold_for_others`, as of the start of the turn. */
+  holdForOthers: boolean
   /** The owner's `prowlet approvals` switch: false when turned off, or when it could not be read. */
   ownerSwitch: boolean
   /** The repository's pinned id right now, read again at the last look; it throws when the database cannot be read, which holds the approval back. */
@@ -323,6 +325,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     approval: {
       state: prState ?? null,
       acceptStaleApproval: input.approval.acceptStaleApproval,
+      holdForOthers: input.approval.holdForOthers,
       ownerSwitch: input.approval.ownerSwitch,
       reviewedBaseRef: job.baseRef,
     },
@@ -507,6 +510,10 @@ function recorded(
 
 const reasonOf = (decision: Decision): string => decision.reason
 
+/** Whether the reason can stop holding without the pull request's head moving. */
+const liftsByItself = (why: NotApprovedWhy | undefined): boolean =>
+  why === 'state' || why === 'others_changes_requested'
+
 /**
  * The pull request's state as notes for the body; a failed read, or a head other than the reviewed one, is one fixed note.
  * Where the repository approves, the stale-approval notes block unless the repository accepted that rule.
@@ -598,6 +605,7 @@ async function approvalLook(
         closed: live.state !== 'open' || live.merged,
       },
       requested: look.requested,
+      viewerLogin: input.state.login,
       // the review's own lenses were part of the decision this look follows
       intentRan: true,
       reviewedHead: input.job.headSha,
@@ -620,10 +628,12 @@ function posted(
   notApprovedWhy?: NotApprovedWhy,
   notApprovedText?: string,
 ): PublishStepResult {
-  // A Comment held back from approval by the pull request's state alone leaves a hold the head-move pass re-decides.
+  // A Comment held back from approval by the pull request's state alone, or by another reviewer's standing
+  // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
   const decision = p.decision
   const holds =
-    notApprovedWhy === 'state' || (decision.kind === 'comment' && decision.notApproved === 'state')
+    liftsByItself(notApprovedWhy) ||
+    (decision.kind === 'comment' && liftsByItself(decision.notApproved))
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',

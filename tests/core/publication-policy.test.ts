@@ -772,13 +772,18 @@ describe('property: approve only when every precondition holds', () => {
           clearState(HEAD),
           clearState(HEAD),
           clearState(HEAD),
+          clearState(HEAD),
+          clearState(HEAD),
+          clearState(HEAD),
           clearState(HEAD, { checks: 'failing' }),
           clearState(HEAD, { conflicts: 'conflicting' }),
           clearState(HEAD, { staleApprovalRule: 'off' }),
+          clearState(HEAD, { changeRequestedBy: ['other'] }),
           clearState('c'.repeat(40)),
           null,
         ]),
         acceptStaleApproval: pick([false, true]),
+        holdForOthers: pick([true, false, false]),
         ownerSwitch: pick([true, true, true, false]),
         reviewedBaseRef: 'main',
       },
@@ -811,6 +816,7 @@ describe('property: approve only when every precondition holds', () => {
     i.approval.state.checks === 'passing' &&
     i.approval.state.conflicts === 'clean' &&
     (i.approval.state.staleApprovalRule === 'on' || i.approval.acceptStaleApproval) &&
+    (!i.approval.holdForOthers || i.approval.state.changeRequestedBy?.length === 0) &&
     i.optIn?.approve === true &&
     i.optIn.repositoryId === i.facts.repositoryId &&
     typeof i.facts.repositoryId === 'string' &&
@@ -862,7 +868,7 @@ describe('property: approve only when every precondition holds', () => {
 
   it('with the switch on, approve happens exactly when every precondition holds', () => {
     let approvals = 0
-    for (let n = 0; n < 20000; n++) {
+    for (let n = 0; n < 40000; n++) {
       const i = n % 4 === 0 ? mangle(random()) : random()
       const d = on(i)
       assert.equal(d.kind === 'approve', holds(i), JSON.stringify(i))

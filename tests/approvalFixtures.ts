@@ -17,6 +17,7 @@ export function clearState(head: string, over: Partial<PrState> = {}): PrState {
     mergeGates: false,
     checkUnclassified: false,
     staleApprovalRule: 'on',
+    changeRequestedBy: [],
     ...over,
   }
 }
@@ -26,6 +27,7 @@ export function openApproval(head: string, over: Partial<ApprovalInput> = {}): A
   return {
     state: clearState(head),
     acceptStaleApproval: false,
+    holdForOthers: true,
     ownerSwitch: true,
     reviewedBaseRef: 'main',
     ...over,

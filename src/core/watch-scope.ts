@@ -18,6 +18,8 @@ export type RepoSettings = {
    * rule could not be read). Without it, such a repository never gets an approval.
    */
   acceptStaleApproval: boolean
+  /** Another reviewer's standing request for changes keeps PRowlet from approving. On unless turned off. */
+  holdForOthers: boolean
   /** `post` submits a Comment review under the owner's name; `draft` (the default) leaves a private draft. */
   publish: PublishMode
 }
@@ -29,6 +31,8 @@ export type PostSettings = {
   approve: boolean
   /** The repository's `accept_stale_approval = true`. */
   acceptStaleApproval: boolean
+  /** The repository's `hold_for_others` (true unless turned off). */
+  holdForOthers: boolean
   skipLabels: readonly string[]
   skipAuthors: readonly string[]
 }
@@ -37,6 +41,7 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   teams: true,
   approve: false,
   acceptStaleApproval: false,
+  holdForOthers: true,
   publish: 'draft',
 }
 
@@ -64,7 +69,7 @@ export const PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?:\*|[A-Za-z0-9._-]
 const KNOWN = {
   top: ['watch', 'repos', 'skip'],
   watch: ['allow', 'safety_net_search_minutes'],
-  repo: ['teams', 'approve', 'accept_stale_approval', 'publish'],
+  repo: ['teams', 'approve', 'accept_stale_approval', 'hold_for_others', 'publish'],
   skip: ['labels', 'authors'],
 }
 
@@ -146,6 +151,7 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         ['teams', 'teams'],
         ['approve', 'approve'],
         ['accept_stale_approval', 'acceptStaleApproval'],
+        ['hold_for_others', 'holdForOthers'],
       ] as const
       for (const [key, field] of switches) {
         const v = value[key]
@@ -153,7 +159,9 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         // Approval is an explicit choice for one repository, never for everything an owner has.
         if (
           pattern.endsWith('/*') &&
-          (key === 'accept_stale_approval' || (key === 'approve' && v === true))
+          (key === 'accept_stale_approval' ||
+            (key === 'approve' && v === true) ||
+            (key === 'hold_for_others' && v === false))
         ) {
           return fail(
             `'repos.${pattern}.${key}' is not allowed on an owner/* entry: approval is a choice for one named repository`,

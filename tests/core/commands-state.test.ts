@@ -1067,7 +1067,7 @@ describe('prowlet pause and resume', () => {
 })
 
 describe('prowlet approvals', () => {
-  const CONFIG_WITH = `${WATCH_ALL}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n[repos."acme/web"]\napprove = true\n[repos."acme/docs"]\npublish = "post"\n`
+  const CONFIG_WITH = `${WATCH_ALL}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n[repos."acme/web"]\napprove = true\nhold_for_others = false\n[repos."acme/docs"]\npublish = "post"\n`
 
   it('turns the switch off and on in the database, says so once, and records both changes', async () => {
     const h = harness()
@@ -1115,7 +1115,15 @@ describe('prowlet approvals', () => {
     assert.match(on.out, /repository acme\/api: posts; stale-approval rule accepted/)
     assert.match(
       on.out,
+      /repository acme\/api: .*hold_for_others on: another reviewer's standing request/,
+    )
+    assert.match(
+      on.out,
       /repository acme\/web: leaves drafts \(needs publish = "post"\); approves only where its base branch dismisses approvals/,
+    )
+    assert.match(
+      on.out,
+      /repository acme\/web: .*hold_for_others off: approves over another reviewer/,
     )
     assert.doesNotMatch(
       on.out,

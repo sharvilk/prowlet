@@ -445,6 +445,7 @@ export async function reDecideHold(
       closed: false,
     },
     requested: true,
+    viewerLogin: watcher.login,
     // the held review had its intent lens: only such a review is held
     intentRan: true,
     reviewedHead: hold.headSha,

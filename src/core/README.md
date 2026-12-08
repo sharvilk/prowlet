@@ -124,6 +124,7 @@ safety_net_search_minutes = 5        # 1 or more
 teams = false                        # requests made to the owner's teams do not count here (default true)
 approve = false                      # true: PRowlet may approve here, behind every gate (needs publish = "post"; off in code until the owner switches it on)
 accept_stale_approval = false        # true: approve even where a new push does not dismiss an approval (or the rule cannot be read)
+hold_for_others = true               # false: approve even while another reviewer's request for changes stands (default true)
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 
@@ -139,7 +140,7 @@ only adjust settings.
 
 `publish` is `"post"` or `"draft"`; anything else (a boolean, another word, a different case) is refused with a line
 naming the setting. Absent means `"draft"`, so an upgrade never starts posting under the owner's name on its own, and
-there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true` and `accept_stale_approval` are refused on an `owner/*` entry at parse time (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams` and `publish` stay allowed on a wildcard. The exact
+there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true`, `accept_stale_approval` and `hold_for_others = false` are refused on an `owner/*` entry at parse time (`hold_for_others = true` is harmless there) (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams` and `publish` stay allowed on a wildcard. The exact
 entry wins over the wildcard as a whole entry, like `teams`: an exact entry replaces the wildcard entirely, so it must
 repeat `publish = "post"` to post, and one that does not name `publish` reads `"draft"`, the default. Two entries that
 differ only in case name one repository and are refused.
@@ -1374,7 +1375,10 @@ can stop on them reads nothing (the head-move pass does that for a held approval
   13    state read for that head      unreadable                approving is left to the reviewer                      the pull request's state could not be read
   14    stale-approval rule on, or    stale_rule                approval is held by the reviewer's settings            the base branch does not dismiss approvals on new commits and this
         accepted by the repository                                                                                     repository has not accepted that
-  15    no state blocker              state                     the first blocking state note's own clause (below)     (same)
+  15    no other reviewer's request   others_changes_requested  approving is left to the reviewer                      another reviewer's request for changes still stands (`hold_for_others = false` in this
+        for changes standing, or                                                                                       repository's entry of config.toml lets PRowlet approve over it)
+        `hold_for_others` off
+  16    no state blocker              state                     the first blocking state note's own clause (below)     (same)
         (also, added by the policy and the publisher:)
         verifier dropped a finding    dropped                   approving is left to the reviewer                      the verifier dropped a finding it could not confirm, which PRowlet leaves to you
         no reason given               unspecified               approving is left to the reviewer                      PRowlet leaves approving this pull request to you
@@ -1388,14 +1392,15 @@ can stop on them reads nothing (the head-move pass does that for a held approval
 `author`, so a new reason fails to compile until someone decides who reads it. Only reasons about the pull request
 itself (`author`) keep their exact sentence, so its author can act; reasons about the owner's settings (`settings`) and
 about PRowlet's own workings the author cannot act on (`left_to_reviewer`: `dropped`, `unspecified`, `lens`,
-`unreadable`, `not_logged`, `approval_failed`) post one fixed clause that names no setting and never says "you". The
+`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`) post one fixed clause that names no setting and never says "you". The
 owner still gets the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact
 sentence>.` as its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A
 `posted` notification for a Comment that was found already posted carries no summary, because the reason is not known on
 that path. A state note about the owner's own configuration (the stale-approval rule) is marked `ownerSide` and a posted
 Comment never lists it, even while it blocks; a draft lists every note. `state` is last on purpose: a review that comes
-back `state` was blocked by the pull request's state alone, which is the one block that can lift by itself, so only a
-`state` Comment leaves a hold for the head-move pass. The base branch is compared with the state's own `baseRef` against
+back `state` was blocked by the pull request's state alone. That and another reviewer's standing request for changes
+(`others_changes_requested`, just before it) are the two blocks that can lift by themselves, so only a Comment with one
+of those two reasons leaves a hold for the head-move pass. The base branch is compared with the state's own `baseRef` against
 the branch the review was made against (the job's `baseRef`); a hold whose base moved ends.
 
 There are two reason unions: these gates' (`NotApprovedWhy`) and the Comment's last-look reasons (`NotPostedWhy`: paused,
@@ -1740,12 +1745,50 @@ review's own line plus fixed words and the policy's reason code, for example
 `would tell you there were no findings` and `would stay silent`; a Comment decision records a dry `posted` row and `would post a Comment review (findings)`; an approve decision records a dry `approved` row and `would approve (clean_pass_opted_in)`, and a dry run writes no approval record and builds no writer.
 
 **The last look for an approval** (`approvalLook` in `publishStep.ts`) is the Comment's last look and more, and both run over one read (`readLook`): right before the write the step reads
-the pause, the owner's approval switch, `config.toml` (the repository's `approve`, `publish`, `accept_stale_approval` and the skip lists) and whether the owner is still requested, once, however many looks use it; the approval's look also reads the repository's pinned id again. The pull request was just read by the publisher (its head, labels,
-requested reviewers, repository id, open or closed). The approval's look adds the pull request's state (conflict, checks, behind, merge gates, the stale-approval rule, the base branch), read once. They go through `approvalFactsNow` and `approvalBlock`. Anything unreadable
+the pause, the owner's approval switch, `config.toml` (the repository's `approve`, `publish`, `accept_stale_approval`, `hold_for_others` and the skip lists) and whether the owner is still requested, once, however many looks use it; the approval's look also reads the repository's pinned id again. The pull request was just read by the publisher (its head, labels,
+requested reviewers, repository id, open or closed). The approval's look adds the pull request's state (conflict, checks, behind, merge gates, the stale-approval rule, the base branch, whose request for changes stands), read once. They go through `approvalFactsNow` and `approvalBlock`. Anything unreadable
 holds the approval back. A change in any of them sends the review out as a Comment (reason named) or, when the Comment's own look says no too, as a private draft; a moved
 head writes nothing, as for any review. The repository's pinned id must equal the pull request's repository id now, and the branch the pull request targets must still be the one it was reviewed against.
 
-**A review held back by the state alone.** A `comment` whose `notApproved` is `state` (everything else would have held, only a conflict, the checks, a behind branch on a strict base or a merge gate stood in the way) writes its outcome with `holdsApproval`: the store
+**Another reviewer's standing request for changes (`hold_for_others`).** Someone else's unresolved blocking review holds
+PRowlet's approval. The setting is `hold_for_others` in a repository's entry, true unless the entry says `false`, and
+`false` is refused on an `owner/*` entry like `accept_stale_approval`. PRowlet never requests changes itself; this only
+stops it from approving over another reviewer's standing objection.
+
+```text
+ /pulls/N/reviews ──readReviews (publishFacts.ts, the one review reader)──► prStateReviews.standingChangeRequests
+                                                                              │  per reviewer, in list order, the last
+                                                                              │  APPROVED | CHANGES_REQUESTED | DISMISSED
+                                                                              │  counts; COMMENTED and PENDING change nothing
+                                                                              ▼
+   PrState.changeRequestedBy   (lower-case logins; null = the reviews could not be read)
+                                                                              │
+   approvalFactsNow ── drops the pull request's author and the signed-in account (the owner, and so PRowlet) ──► othersRequestChanges
+                                                                              ▼
+   approvalBlock:  holdForOthers on ─► null (unreadable) → 'unreadable'   |   true → 'others_changes_requested'
+                   holdForOthers off ─► not looked at
+```
+
+A review that requests changes stands until its reviewer's next approving, changes-requesting or dismissed review: a
+later comment review does not clear it, an `APPROVED` one by the same reviewer does, and a dismissal does (GitHub marks
+the dismissed review `DISMISSED`). A bot counts when GitHub lists it as a reviewer with `CHANGES_REQUESTED`; a reviewer
+GitHub gave no name for (a deleted account) counts as another reviewer. With the setting on, an unreadable review list
+is `unreadable`, as any state that cannot be read; with it off the list is not looked at. The reviews come in the same
+`readPrState` call that reads the rest of the state (one more GET of the review list, up to five pages of 100), so the
+policy, the last look and the head-move pass all see it without a second reader; a list cut at 500 reviews would miss
+the later ones.
+
+The owner's notification says it in one fixed sentence: `Not approved because: another reviewer's request for changes
+still stands (hold_for_others = false in this repository's entry of config.toml lets PRowlet approve over it).` The
+posted Comment says `approving is left to the reviewer`, names neither the setting nor the reviewer, and never speaks
+to the owner. The Comment leaves a hold, so a later pass approves once the reviewer approves or the request is
+dismissed.
+
+**Known limit: review threads.** Unresolved review threads are not read. GitHub exposes whether a thread is resolved
+only through its GraphQL API, which is a POST; PRowlet's read port (`GithubHttp`) offers `get` only and the read-only lint gate allows no POST outside the review writer and the webhook, so a thread left open by a reviewer who
+did not request changes does not hold an approval.
+
+**A review held back by the state alone, or by another reviewer's request.** A `comment` whose `notApproved` is `state` (everything else would have held, only a conflict, the checks, a behind branch on a strict base or a merge gate stood in the way), or `others_changes_requested`, writes its outcome with `holdsApproval`: the store
 adds a row to `approval_holds` in the same `finish` transaction. The head-move pass re-decides it when the state changes (next section). Any other reason (the owner's switch, a label, the stale-approval rule) leaves no hold: those do not lift by themselves.
 
 A request that reached the owner only through a team is reviewed like a direct one. Its body carries one line naming the
@@ -2026,8 +2069,8 @@ is dismissed (`stopped_approval_proven`; both label and skip-list tests are the 
 **Reviews read, and not read.** The viewer's reviews are read only for an approved record that may need withdrawing: the head moved, the pull request is closed, or `stop` is set, and the approval is not already recorded as withdrawn
 (`jobs.approval_settled_at`, set when a dismissal succeeded or the review was found already dismissed, and kept across restarts; the pass supplies a `DISMISSED` fact for it). A failed read leaves the pull request for the next pass.
 
-**A held approval, and what it needs.** A hold exists for a posted Comment whose approval was held back by the pull request's state alone (see "Publishing a review"). It is never dropped while the pull request is open, at the same head and
-the owner is still asked; it waits for the state to change. Posting PRowlet's Comment removes the owner from the requested reviewers (GitHub does that when a reviewer submits), so "still asked" means the owner
+**A held approval, and what it needs.** A hold exists for a posted Comment whose approval was held back by the pull request's state alone, or by another reviewer's standing request for changes (see "Publishing a review"). It is never dropped while the pull request is open, at the same head and
+the owner is still asked; it waits for the state to change or the request to be approved over or dismissed. Posting PRowlet's Comment removes the owner from the requested reviewers (GitHub does that when a reviewer submits), so "still asked" means the owner
 is in the list directly or through a team PRowlet can list, or his latest submitted review is PRowlet's own marked Comment for the held head (the one reviews read also finds a review of his own newer than the hold, which settles it).
 A team request counts as his only when his teams can be listed. The live pull request is read for the author's association and the fork flag each time, as the publish step reads them. *Backoff:* a hold is looked at every pass for its first hour and every 30 minutes after that (`next_check_at`); a hold stopped by a local gate costs no GitHub read at all.
 *Cap:* none unless set. With `holds_per_pass` set, at most that many holds per pass, in due order, so every hold gets its turn; with `pulls_per_pass` set, at most that many outcome pull requests, pull requests with an unsettled approval first but `reserved_non_approval_pulls` places kept for the others (it needs `pulls_per_pass`), so approvals never starve a needs-you pull request of its re-review. With neither set the pass reads every open pull request with an outcome and every due hold: about 2 GitHub requests each, every 5 minutes, so about 24 requests an hour per pull request against the token's 5,000 an hour; the number of reads one pass makes, and so how long a stop request waits, grows with them. A hold on a pull request that closed while a local
@@ -2167,6 +2210,7 @@ safety_net_search_minutes = 5  # 1 or more
 teams = true                   # review requests made to your teams count
 approve = false                # approving needs publish = "post", the owner's switch (`prowlet approvals`) and the switch in code
 accept_stale_approval = false  # true accepts a base branch that keeps an approval after a push, and one whose rule cannot be read
+hold_for_others = true         # false lets PRowlet approve over another reviewer's standing request for changes
 publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 
 [skip]
@@ -2376,7 +2420,9 @@ approvable".
        protection is unreadable) ──────┤               mergeGates, staleApprovalRule       nothing from GitHub
    GET commits/{head}/check-runs ──────┤
    GET commits/{head}/status ──────────┤
-   GET compare/{base}...{head} ────────┘  (behind_by)
+   GET compare/{base}...{head} ────────┤  (behind_by)
+   GET pulls/{n}/reviews (paged, by    │
+       publishFacts.readReviews) ──────┘  ───────► changeRequestedBy (whose request for changes stands; null = unreadable)
 ```
 
 Files, from the reads to the sentences:
@@ -2385,7 +2431,8 @@ Files, from the reads to the sentences:
  prStateReader.ts   the GETs, and what a failed or cut-short read becomes (`softRead`, `eachPage` from github-api.ts)
    ├─ prStatePull.ts     parsePullMergeFacts: the pull's merge facts (over `parsePull`, refusing a base ref cleaning would change)
    ├─ prStateBranch.ts   parseRules, parseClassicProtection, parseBranchRequired, parseBehindBy: the base branch side
-   └─ prStateChecks.ts   parseCheckRunsPage, parseStatusesPage, latestByName: check runs and statuses, newest per job
+   ├─ prStateChecks.ts   parseCheckRunsPage, parseStatusesPage, latestByName: check runs and statuses, newest per job
+   └─ prStateReviews.ts  standingChangeRequests, othersRequestChanges: one opinion per reviewer, and whose counts for `hold_for_others`
  prState.ts         classifyPrState (the closed sets) and renderPrStateLines (the sentences); no reads
  jsonShape.ts       isRecord, wholeNumber, optionalBool, optionalRecord: the shape checks shared by github-parse.ts, usage.ts and the parsers above
 ```

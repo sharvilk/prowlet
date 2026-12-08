@@ -34,7 +34,11 @@ function status({ config, store, context }: State): void {
       settings.acceptStaleApproval === true
         ? 'stale-approval rule accepted'
         : 'approves only where its base branch dismisses approvals on new commits (`prowlet doctor` reads whether it does); accept_stale_approval = true in this entry accepts the rule instead'
-    lines.push(`repository ${pattern}: ${posts}; ${stale}`)
+    const hold =
+      settings.holdForOthers === false
+        ? "hold_for_others off: approves over another reviewer's standing request for changes"
+        : "hold_for_others on: another reviewer's standing request for changes holds the approval (hold_for_others = false in this entry turns that off)"
+    lines.push(`repository ${pattern}: ${posts}; ${stale}; ${hold}`)
   }
   context.io.out(`prowlet approvals\n${lines.map((l) => `  ${l}\n`).join('')}`)
 }
