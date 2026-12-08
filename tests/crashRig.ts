@@ -1,9 +1,13 @@
 // The rig for the crash and sleep tests: `prowlet start` over a real SQLite file in a scratch folder, a
 // stateful scripted GitHub (a review written is a review listed), a recording notifier and a clock that only
-// moves when told to. A "kill" is a promise that never settles: the process is abandoned at that point with no
-// `finally`, no store close and no lock release; `boot` then opens a second process on the same file.
+// moves when told to. A "kill" models a hard kill of the process (a crash), not a power loss: the process is
+// abandoned at that point with no `finally`, no store close and no lock release, and from then on every sleep,
+// request, write and store call of that boot hangs or throws, so nothing of it runs after the kill point.
+// `boot` then opens a second process on the same file. The store runs WAL with `synchronous = NORMAL`, under
+// which SQLite may roll back a committed transaction after a power loss; that is not modelled here.
 
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 
@@ -29,9 +33,8 @@ import {
   viewerJson,
 } from './fixtures/github.js'
 
-export const newFolder = (): string => mkdtempSync(join(SCRATCH, 'rig-'))
+export const newFolder = (): string => mkdtempSync(join(realpathSync(tmpdir()), 'prowlet-rig-'))
 
-export const SCRATCH = '/private/tmp/claude-501/s/505830211987/scratchpad'
 export const T0 = Date.parse('2026-11-25T21:00:00Z')
 export const MIN = 60_000
 export const DAY = '2026-11-25'
@@ -86,6 +89,8 @@ export function world(folder: string) {
     /** How many times the small check after a usage-limit wait ran. */
     clearChecks: 0,
     crashed: null as Promise<void> | null,
+    /** How many kill points have fired; a boot started before the n-th one is dead from then on. */
+    kills: 0,
   }
   let signalCrash = (): void => undefined
   const hang = (): Promise<never> => new Promise<never>(() => undefined)
@@ -98,6 +103,7 @@ export function world(folder: string) {
   const hit = (point: CrashPoint): boolean => {
     if (state.armed !== point) return false
     state.armed = null
+    state.kills++
     signalCrash()
     return true
   }
@@ -243,7 +249,31 @@ export type BootOptions = {
 export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
   const store = await openWatchStore(join(w.folder, 'state.db'))
   w.opened.push(store)
+  const bornAt = w.state.kills
+  /** True once a kill point has fired since this boot started: this process is gone. */
+  const dead = (): boolean => w.state.kills > bornAt
   const subscribers = new Set<(signal: StopSignal) => void>()
+  const http: GithubHttp = {
+    get: (path, options) => (dead() ? w.hang() : w.http.get(path, options)),
+  }
+  const writer = Object.fromEntries(
+    Object.entries(w.writer).map(([name, fn]) => [
+      name,
+      (...args: unknown[]) => (dead() ? w.hang() : (fn as (...a: unknown[]) => unknown)(...args)),
+    ]),
+  ) as unknown as ReviewWriter
+  // A dead process's store calls are synchronous, so they cannot hang: they throw, and nothing is written.
+  const mortal = (target: WatchStore): WatchStore =>
+    new Proxy(target, {
+      get(from, name) {
+        const value = Reflect.get(from, name) as unknown
+        if (typeof value !== 'function') return value
+        return (...args: unknown[]) => {
+          if (dead() && name !== 'close') throw new Error('the process was killed')
+          return (value as (...a: unknown[]) => unknown).apply(from, args)
+        }
+      },
+    })
   const sleeps: number[] = []
   let config = BASE
   const app: AppPorts = {
@@ -261,28 +291,31 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     },
     readConfig: () => Promise.resolve({ kind: 'text' as const, text: config }),
     systemTimeZone: () => 'America/Los_Angeles',
-    openStore: () =>
-      Promise.resolve({
-        ...store,
+    openStore: () => {
+      const live = mortal(store)
+      return Promise.resolve({
+        ...live,
         claimNext: (now: number) => {
-          const job = store.claimNext(now)
+          const job = live.claimNext(now)
           if (job !== undefined && w.state.armed === 'after-claim') w.state.armed = 'next-get'
           return job
         },
         close: () => undefined,
-      }),
-    openStateReadOnly: () => Promise.resolve({ ...store, close: () => undefined }),
+      })
+    },
+    openStateReadOnly: () => Promise.resolve({ ...mortal(store), close: () => undefined }),
     lock: {
       inspect: () => Promise.resolve({ held: false as const }),
       acquire: () => Promise.resolve({ ok: true as const, release: () => Promise.resolve() }),
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
-    github: () => w.http,
-    approvalWriter: () => w.writer,
+    github: () => http,
+    approvalWriter: () => writer,
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
     cloneStoreBytes: () => Promise.resolve(0),
     reviewer: () => async (job) => {
+      if (dead()) return w.hang()
       w.state.reviewerRuns++
       if (w.hit('review')) return w.hang()
       if (w.state.reviewGate !== null) {
@@ -297,6 +330,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     clock: w.clock,
     sleeper: {
       async sleep(ms) {
+        if (dead()) return w.hang()
         sleeps.push(ms)
         w.clock.set(w.clock.now() + (over.advance?.(sleeps.length, ms) ?? ms))
         // let the background sender and any queued work finish before the stop lands
@@ -308,6 +342,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     deadlines: idleDeadlines,
     notifier: (_settings: NotifySettings) => ({
       send: async (event) => {
+        if (dead()) return w.hang()
         w.sent.push(event)
         if (w.hit('send')) return w.hang()
         return [{ channel: 'webhook', status: 'sent' }]

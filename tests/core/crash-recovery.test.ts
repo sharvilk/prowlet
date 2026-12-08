@@ -1,12 +1,14 @@
-// A hard power loss at each step boundary of `prowlet start`, with a real SQLite file on disk. The first
+// A hard kill (a crash) at each step boundary of `prowlet start`, with a real SQLite file on disk. The first
 // process is abandoned at the kill point (see tests/crashRig.ts), and a second one is started on the same file
-// against the same scripted GitHub, which remembers every review written.
+// against the same scripted GitHub, which remembers every review written. A power loss is not modelled: the
+// store runs WAL with `synchronous = NORMAL`, under which a committed transaction may roll back after one.
 
 import assert from 'node:assert/strict'
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { markerFor } from '../../src/core/marker.js'
@@ -28,7 +30,7 @@ import {
   newFolder,
   world,
 } from '../crashRig.js'
-import type { World } from '../crashRig.js'
+import type { Boot, World } from '../crashRig.js'
 import { finding } from '../findingFixtures.js'
 import { panelReview } from '../panelFixtures.js'
 
@@ -56,10 +58,29 @@ const make = (): World => {
   return w
 }
 
+/** Lets the abandoned process run for a while and proves it did nothing after its kill point. */
+const settled = async (first: Boot, w: World): Promise<void> => {
+  const snapshot = (): string =>
+    JSON.stringify([
+      first.sleeps.length,
+      w.clock.now(),
+      first.store.listEvents(1000),
+      first.store.listJobs(),
+      first.store.listRecent(50),
+      w.sent.length,
+      w.reviews.length,
+      w.writes,
+    ])
+  const before = snapshot()
+  for (let i = 0; i < 20; i++) await nextTurn()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(snapshot(), before, 'the killed process did something after its kill point')
+}
+
 const jobStates = (store: WatchStore): string[] => store.listJobs().map((j) => j.state)
 const kinds = (store: WatchStore): string[] => store.listRecent(50).map((n) => n.kind)
 
-describe('a power loss at each step of a review', () => {
+describe('a hard kill at each step of a review', () => {
   it('after the claim, before the review starts: the job comes back, is reviewed once, one draft, one notice', async () => {
     const w = make()
     const seed = await boot(w)
@@ -268,7 +289,8 @@ describe('a power loss at each step of a review', () => {
     const seed = await boot(w)
     enqueue(seed.store)
     const first = await killAt(w, 'send', DRAFT, 2)
-    assert.equal(w.sent.length, 1, 'the notice left the machine before the power went')
+    await settled(first, w)
+    assert.equal(w.sent.length, 1, 'the notice left the machine before the kill')
     assert.equal(first.store.countUnsent(), 1, 'but is still unmarked')
 
     const second = await boot(w)
@@ -302,7 +324,7 @@ describe('what the file and the lock look like after the process dies for real',
   const lockUrl = pathToFileURL(join(dist, 'src/ports/lockfile.js')).href
   const procUrl = pathToFileURL(join(dist, 'src/ports/process.js')).href
 
-  /** Runs a script in a child node process that ends by killing itself with SIGKILL, as a power loss would. */
+  /** Runs a script in a child node process that ends by killing itself with SIGKILL, as a hard kill would. */
   async function killChild(script: string): Promise<void> {
     const ran = await nodeProcesses.run(
       process.execPath,

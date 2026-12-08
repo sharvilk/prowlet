@@ -2527,12 +2527,18 @@ The `prowlet doctor` check built on this reader is described in [../README.md](.
 ## Crash and sleep
 
 `tests/core/crash-recovery.test.ts` and `tests/core/sleep-wake.test.ts` (rig: `tests/crashRig.ts`) run `prowlet start` over
-a real SQLite file in a scratch folder and a GitHub fake that remembers every review written. A power loss is a promise
-that never settles: the first process is abandoned at the kill point with no cleanup, and a second one opens the same file.
-The clock tests move the fake clock by hours while the loop sleeps or a review is in flight.
+a real SQLite file in a scratch folder and a GitHub fake that remembers every review written. They model a hard kill (a
+crash), not a power loss. A kill is a promise that never settles: the first process is abandoned at the kill point with
+no cleanup, and from then on every sleep, request, write and store call of that process hangs or throws, so nothing of
+it runs after the kill point; a second process opens the same file. The clock tests move the fake clock by hours while
+the loop sleeps or a review is in flight.
+
+The store runs SQLite in WAL mode with `synchronous = NORMAL`, under which SQLite says a committed transaction may roll
+back after a power loss or an operating-system crash; only a crash of the process itself keeps every commit. These tests
+do not show what survives a power loss.
 
 ```text
- power loss at ...                                      what the second process does                         proven
+ hard kill at ...                                       what the second process does                         proven
  after the claim, before the review starts             job back to queued, reviewed once, one draft           yes
  during the review                                     same; the day's count is given back, then counted once yes
  after the review, before the publish step             nothing was written; the review is paid again          yes
@@ -2557,8 +2563,8 @@ The clock tests move the fake clock by hours while the loop sleeps or a review i
                                                        an hour (plus jitter), no two passes without a sleep
 ```
 
-There are no leases with an expiry: a claimed job is `reviewing` until its own process ends it, and only a restart
-(`releaseInterrupted`) puts a job found `reviewing` back, so a clock jump cannot expire a claim and a sleeping Mac
+There are no leases with an expiry: a claimed job is `reviewing` until its own process ends it, and only a restart or
+`run --once` (`releaseInterrupted`) puts a job found `reviewing` back, so a clock jump cannot expire a claim and a sleeping Mac
 keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
 
 Known gaps:
@@ -2566,10 +2572,11 @@ Known gaps:
 1. After a crash that follows a Comment or an approval being written, the recovered job is dropped at the claim as
    `not_requested`: GitHub takes the owner off the requested reviewers when his review is submitted, so the claim-time
    read refuses the job before the publish step can find the review by its marker. Nothing is posted twice, but the
-   Comment gets no `posted` outcome or notice, and an approval gets no `approved` outcome, no hold and no notice, so a
-   later push does not withdraw it. The draft case is not affected (a pending review does not clear the request). The
+   Comment gets no `posted` outcome or notice, and an approval gets no `approved` outcome, no hold and no notice, so
+   PRowlet itself never withdraws it. Where the base branch dismisses approvals on a push, GitHub still removes it on the
+   next push; where it does not (`accept_stale_approval = true`), the approval stays on the new commits. The draft case is not affected (a pending review does not clear the request). The
    two tests that pin the intended behaviour are marked `todo` in `crash-recovery.test.ts`.
-2. A power loss between a notification going out and its row being marked sent makes the owner hear it a second time
+2. A hard kill between a notification going out and its row being marked sent makes the owner hear it a second time
    after the restart. This is the documented at-least-once rule of the sender (see the top of `notifySender.ts`); the
    test pins that it is twice at most and never none.
 

@@ -152,7 +152,31 @@ describe('the clock jumps while a review is claimed', () => {
 })
 
 describe('the clock jumps while a wait is in force', () => {
-  it('a usage-limit wait that ends while the lid is closed: one small check, then the review runs once', async () => {
+  it('a usage-limit wait that ends while the lid is closed: one small check, then the review runs once, and a second limit starts a new wait', async () => {
+    const w = make()
+    const p = await boot(w, {
+      reviewer: limitFailure,
+      advance: (call, ms) => (call === 1 ? 8 * HOUR : ms),
+    })
+    enqueue(p.store)
+    await p.start(DRAFT, 4)
+    assert.equal(
+      w.state.reviewerRuns,
+      2,
+      'the limited run, then one more after the wake: not one for each missed minute',
+    )
+    assert.equal(w.state.clearChecks, 1, 'one check for the one wait that ended')
+    assert.deepEqual(
+      p.store.listJobs().map((j) => [j.state, j.attempts]),
+      [['queued', 0]],
+      'still waiting on the limit, no attempt counted',
+    )
+    assert.equal(w.writes.createPendingReview, 0)
+    assert.equal(p.store.reviewsOn(DAY), 0, 'every limited run was given back')
+    sleepsAreSane(p.sleeps)
+  })
+
+  it('a usage-limit wait that ends while the lid is closed: the review then works and runs once', async () => {
     const w = make()
     const p = await boot(w, {
       reviewer: failingOnce(limitFailure),
@@ -175,7 +199,34 @@ describe('the clock jumps while a wait is in force', () => {
     sleepsAreSane(p.sleeps)
   })
 
-  it('a rate-limit hold that ends while the lid is closed: the held job is reviewed once, not once per missed minute', async () => {
+  it('a rate-limit hold that ends while the lid is closed: the held job is tried once after the wake, not once per missed minute', async () => {
+    const w = make()
+    const ranAt: number[] = []
+    const p = await boot(w, {
+      reviewer: () => {
+        ranAt.push(w.clock.now() - T0)
+        return throttled()
+      },
+      advance: (call, ms) => (call === 1 ? 8 * HOUR : ms),
+    })
+    enqueue(p.store)
+    await p.start(DRAFT, 5)
+    assert.equal(ranAt[0], 0, 'the first run is the one that was rate limited')
+    assert.equal(ranAt[1], 8 * HOUR, 'the next run is the first turn after the wake')
+    assert.ok(
+      ranAt.length === 2 || (ranAt.length === 3 && (ranAt[2] ?? 0) - (ranAt[1] ?? 0) >= MIN),
+      `after the wake the new hold applies, no burst of runs: ${JSON.stringify(ranAt)}`,
+    )
+    assert.ok(
+      p.sleeps.some((ms) => ms >= MIN_SLEEP_MS),
+      'a sleep falls between the runs',
+    )
+    assert.equal(w.writes.createPendingReview, 0)
+    assert.equal(p.store.reviewsOn(DAY), 0)
+    sleepsAreSane(p.sleeps)
+  })
+
+  it('a rate-limit hold that ends while the lid is closed: the job is then reviewed once', async () => {
     const w = make()
     const p = await boot(w, {
       reviewer: failingOnce(throttled),
@@ -183,11 +234,7 @@ describe('the clock jumps while a wait is in force', () => {
     })
     enqueue(p.store)
     await p.start(DRAFT, 5)
-    assert.equal(
-      w.state.reviewerRuns,
-      2,
-      'the held run, then one that works: no run for each missed minute',
-    )
+    assert.equal(w.state.reviewerRuns, 2, 'the held run, then one that works')
     assert.deepEqual(
       p.store.listJobs().map((j) => j.state),
       ['done'],
