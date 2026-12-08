@@ -12,8 +12,9 @@
 //
 // and hands them to `classifyPrState` (prState.ts). The pull read fails loudly (a typed
 // `GithubError`: the pull request cannot be judged without it). Every other read is soft: a read that
-// fails, or a list longer than the page limit, becomes `unreadable` in the result, never a guess.
-// GitHub is read once and not retried here: `mergeable` is null while GitHub works it out, which is
+// fails, or a list longer than the page limit, becomes `unreadable` in the result, never a guess; the review list
+// is cut at five pages of 100 and a cut list is unreadable too. GitHub is read once and not retried here, except
+// the review list when the caller gives a `sleep` (a 5xx or 429 is tried once more): `mergeable` is null while GitHub works it out, which is
 // reported as `computing`, and the caller reads again later.
 
 import { eachPage, messageOf, readGithub, softReadUnlessLimited } from './github-api.js'
@@ -29,8 +30,10 @@ import {
 import type { RequiredCheck, RulesFacts } from './prStateBranch.js'
 import { parseCheckRunsPage, parseStatusesPage } from './prStateChecks.js'
 import type { Listing, Page } from './prStateChecks.js'
-import { readReviews } from './publishFacts.js'
+import { readReviewList } from './publishFacts.js'
 import { parsePullMergeFacts } from './prStatePull.js'
+import type { ReviewOpinion } from './prStateReviews.js'
+import type { Sleep } from './publishFacts.js'
 import type { GithubHttp } from './watch-ports.js'
 import type { RepoKey } from './watch-types.js'
 
@@ -156,11 +159,23 @@ async function readClassicView(
   return { classic, branchRequired: seen }
 }
 
+/** The reviews the hold reads; null when a page failed or the list was cut at its page limit, since the newest are the ones missing. */
+async function readStandingReviews(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  sleep: Sleep | undefined,
+): Promise<ReviewOpinion[] | null> {
+  const list = await readReviewList(http, repo, number, sleep)
+  return list !== null && list.complete ? list.entries : null
+}
+
 /** The state of one pull request at its current head. Throws `GithubError` when the pull itself cannot be read. */
 export async function readPrState(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
+  sleep?: Sleep,
 ): Promise<PrState> {
   const { owner, name } = splitRepoKey(repo)
   const base = `/repos/${owner}/${name}`
@@ -182,7 +197,7 @@ export async function readPrState(
       parseCheckRunsPage,
     ),
     statuses: await readChecks(http, `${base}/commits/${pull.headSha}/status`, parseStatusesPage),
-    reviews: await readReviews(http, repo, number),
+    reviews: await readStandingReviews(http, repo, number, sleep),
   }
   return classifyPrState(inputs)
 }

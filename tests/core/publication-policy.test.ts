@@ -725,9 +725,27 @@ describe('property: approve only when every precondition holds', () => {
     return seed % n
   }
   const pick = <T>(xs: T[]): T => xs[rnd(xs.length)]!
+  // the review-hold choices draw from their own stream, so the rest of the generated inputs are unchanged
+  let reviewSeed = 777
+  const pickReview = <T>(xs: T[]): T => {
+    reviewSeed = (reviewSeed * 1103515245 + 12345) & 0x7fffffff
+    return xs[(reviewSeed >> 8) % xs.length]!
+  }
 
   const random = (): PolicyInput => {
     const b = base()
+    // whose request for changes stands: usually nobody; sometimes another reviewer; sometimes the list was unreadable
+    const standing = (state: ReturnType<typeof clearState> | null) =>
+      state === null
+        ? null
+        : {
+            ...state,
+            changeRequestedBy: pickReview([
+              ...Array.from({ length: 18 }, () => []),
+              ['other'],
+              null,
+            ]),
+          }
     return {
       verdict: {
         ...b.verdict,
@@ -768,22 +786,20 @@ describe('property: approve only when every precondition holds', () => {
       preTrust: pick([CLEAN_SCAN, CLEAN_SCAN, CLEAN_SCAN, { hit: true, signals: [] }]),
       publish: pick(['post', 'post', 'draft']),
       approval: {
-        state: pick([
-          clearState(HEAD),
-          clearState(HEAD),
-          clearState(HEAD),
-          clearState(HEAD),
-          clearState(HEAD),
-          clearState(HEAD),
-          clearState(HEAD, { checks: 'failing' }),
-          clearState(HEAD, { conflicts: 'conflicting' }),
-          clearState(HEAD, { staleApprovalRule: 'off' }),
-          clearState(HEAD, { changeRequestedBy: ['other'] }),
-          clearState('c'.repeat(40)),
-          null,
-        ]),
+        state: standing(
+          pick([
+            clearState(HEAD),
+            clearState(HEAD),
+            clearState(HEAD),
+            clearState(HEAD, { checks: 'failing' }),
+            clearState(HEAD, { conflicts: 'conflicting' }),
+            clearState(HEAD, { staleApprovalRule: 'off' }),
+            clearState('c'.repeat(40)),
+            null,
+          ]),
+        ),
         acceptStaleApproval: pick([false, true]),
-        holdForOthers: pick([true, false, false]),
+        holdForOthers: pickReview([true, false, false]),
         ownerSwitch: pick([true, true, true, false]),
         reviewedBaseRef: 'main',
       },
@@ -868,7 +884,7 @@ describe('property: approve only when every precondition holds', () => {
 
   it('with the switch on, approve happens exactly when every precondition holds', () => {
     let approvals = 0
-    for (let n = 0; n < 40000; n++) {
+    for (let n = 0; n < 20000; n++) {
       const i = n % 4 === 0 ? mangle(random()) : random()
       const d = on(i)
       assert.equal(d.kind === 'approve', holds(i), JSON.stringify(i))

@@ -1756,27 +1756,39 @@ PRowlet's approval. The setting is `hold_for_others` in a repository's entry, tr
 stops it from approving over another reviewer's standing objection.
 
 ```text
- /pulls/N/reviews ──readReviews (publishFacts.ts, the one review reader)──► prStateReviews.standingChangeRequests
-                                                                              │  per reviewer, in list order, the last
-                                                                              │  APPROVED | CHANGES_REQUESTED | DISMISSED
-                                                                              │  counts; COMMENTED and PENDING change nothing
-                                                                              ▼
-   PrState.changeRequestedBy   (lower-case logins; null = the reviews could not be read)
-                                                                              │
+ /pulls/N/reviews ──readReviewList (publishFacts.ts, the one review reader; a 5xx or 429 is tried once more)
+        │                 five pages of 100 at most; a full fifth page = cut = not complete
+        ▼
+ prStateReviews.standingChangeRequests   (complete list only; a cut or unreadable list gives null)
+        │  in id order, per reviewer, the last APPROVED | CHANGES_REQUESTED | DISMISSED
+        │  counts; COMMENTED and PENDING change nothing
+        ▼
+   PrState.changeRequestedBy   (lower-case logins; null = the reviews could not be read in full)
+        │
    approvalFactsNow ── drops the pull request's author and the signed-in account (the owner, and so PRowlet) ──► othersRequestChanges
-                                                                              ▼
+        ▼
    approvalBlock:  holdForOthers on ─► null (unreadable) → 'unreadable'   |   true → 'others_changes_requested'
                    holdForOthers off ─► not looked at
 ```
 
 A review that requests changes stands until its reviewer's next approving, changes-requesting or dismissed review: a
 later comment review does not clear it, an `APPROVED` one by the same reviewer does, and a dismissal does (GitHub marks
-the dismissed review `DISMISSED`). A bot counts when GitHub lists it as a reviewer with `CHANGES_REQUESTED`; a reviewer
-GitHub gave no name for (a deleted account) counts as another reviewer. With the setting on, an unreadable review list
-is `unreadable`, as any state that cannot be read; with it off the list is not looked at. The reviews come in the same
-`readPrState` call that reads the rest of the state (one more GET of the review list, up to five pages of 100), so the
-policy, the last look and the head-move pass all see it without a second reader; a list cut at 500 reviews would miss
-the later ones.
+the dismissed review `DISMISSED`). Reviews are folded in id order (the list order if any id is missing), so a later
+review wins even when two share a submission time. A bot counts when GitHub lists it as a reviewer with
+`CHANGES_REQUESTED`. A reviewer GitHub gave no name for (a deleted account) counts as another reviewer and is keyed by
+the review's id, so two such reviewers are two: one's approval never clears the other's request, and a request stands
+until that same review is dismissed.
+
+With the setting on, a review list that cannot be read in full is `unreadable`, as any state that cannot be read; with
+it off the list is not looked at. The reviews come in the same `readPrState` call that reads the rest of the state (one
+more GET of the review list, up to five pages of 100), so the policy, the last look and the head-move pass all see it
+without a second reader. A list that reaches the 500-review cut with the fifth page still full is incomplete (GitHub
+lists oldest first, so the newest reviews are the missing ones) and holds the approval as unreadable, never as "no
+request". A page that fails with a 5xx or 429 is tried once more after a short wait, as the publish step's other reads
+are; one that still cannot be read leaves no approval at that head: the Comment goes out, no hold is kept for it (an
+unreadable state is not one of the reasons that lifts by itself), and the next review of the pull request decides
+again, the same as any state that cannot be read. The other readers of the review list (the viewer's pending review,
+the head-move rules, the viewer's history) keep tolerating a cut list as before.
 
 The owner's notification says it in one fixed sentence: `Not approved because: another reviewer's request for changes
 still stands (hold_for_others = false in this repository's entry of config.toml lets PRowlet approve over it).` The
@@ -2422,7 +2434,7 @@ approvable".
    GET commits/{head}/status ──────────┤
    GET compare/{base}...{head} ────────┤  (behind_by)
    GET pulls/{n}/reviews (paged, by    │
-       publishFacts.readReviews) ──────┘  ───────► changeRequestedBy (whose request for changes stands; null = unreadable)
+       publishFacts.readReviewList) ────┘  ───────► changeRequestedBy (whose request for changes stands; null = unreadable or cut at 500)
 ```
 
 Files, from the reads to the sentences:

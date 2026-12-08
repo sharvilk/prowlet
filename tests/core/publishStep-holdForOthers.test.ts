@@ -10,6 +10,7 @@ import {
   NOT_APPROVED_VOICE,
   publicNotApprovedSentence,
 } from '../../src/core/approvalGates.js'
+import { UNNAMED_REVIEWER } from '../../src/core/prStateReviews.js'
 import { clearState } from '../approvalFixtures.js'
 import { HEAD, build } from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
@@ -49,7 +50,10 @@ describe('hold_for_others at the decision', () => {
   })
 
   it('a request from a reviewer GitHub gave no name for holds', async () => {
-    const t = build({ ...APPROVE, prState: clearState(HEAD, { changeRequestedBy: [''] }) })
+    const t = build({
+      ...APPROVE,
+      prState: clearState(HEAD, { changeRequestedBy: [`${UNNAMED_REVIEWER}7`] }),
+    })
     await t.step()
     assert.deepEqual(t.w.approved(), [])
   })

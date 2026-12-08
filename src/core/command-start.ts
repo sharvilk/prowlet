@@ -246,7 +246,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           memory: headMoveMemory,
           approval: {
             writer: () => app.approvalWriter(),
-            readState: (repo, number) => readPrState(deps.http, repo, number),
+            readState: (repo, number) =>
+              readPrState(deps.http, repo, number, (ms) => sleeper.sleep(ms, stop)),
             readSettings: (repo) => postSettingsNow(state, repo),
             sleep: (ms) => sleeper.sleep(ms, stop),
           },

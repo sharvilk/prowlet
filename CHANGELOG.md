@@ -18,7 +18,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   changes-requesting or dismissed review is `CHANGES_REQUESTED`; the pull request's author, you and PRowlet never
   count, and a bot does. The review goes out as it would without an approval, your notification says why, the posted
   Comment only says approving is left to the reviewer, and a later pass approves once the reviewer approves or the
-  request is dismissed. If the reviews cannot be read, nothing is approved. Unresolved review threads are not read
+  request is dismissed. If the reviews cannot be read in full (a failed read, or a list cut at 500 reviews), nothing is approved while `hold_for_others` is on. Unresolved review threads are not read
   (GitHub shows them only through its GraphQL API), so they do not hold an approval. `prowlet approvals status` and
   `prowlet doctor` show the setting for each approving repository.
 - `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each

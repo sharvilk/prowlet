@@ -14,6 +14,7 @@ import { markerFor } from '../../src/core/marker.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import type { PrState } from '../../src/core/prState.js'
+import { readPrState } from '../../src/core/prStateReader.js'
 import type { PostSettings } from '../../src/core/watch-scope.js'
 import { WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
 import type { NewJob, OutcomeKind, WatchStore } from '../../src/core/watch-ports.js'
@@ -23,6 +24,7 @@ import { clearState } from '../approvalFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { OWNER, pullJson, sha } from '../fixtures/github.js'
+import { NUMBER, scenario } from '../fixtures/prState.js'
 
 const T0 = Date.parse('2026-12-06T20:00:00Z')
 const OLD = sha(0xa1)
@@ -566,6 +568,22 @@ describe('re-deciding a review held back by the state alone', () => {
     const r = rig()
     hold(33)
     r.mutable.state = clearState(OLD, { changeRequestedBy: null })
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+  })
+
+  it('a review list that fails when the state is read keeps the hold waiting', async () => {
+    const r = rig()
+    hold(NUMBER)
+    const read = await readPrState(
+      scenario({ reviews: json(500, { message: 'boom' }) }),
+      REPO,
+      NUMBER,
+      () => Promise.resolve(),
+    )
+    assert.equal(read.changeRequestedBy, null)
+    r.mutable.state = { ...clearState(OLD), changeRequestedBy: read.changeRequestedBy }
     await headMovePass(r.deps)
     assert.deepEqual(r.w.approved(), [])
     assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)

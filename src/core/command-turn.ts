@@ -535,7 +535,8 @@ export async function claimAndReview(
         () => clock.now(),
         context.ports.approvalSwitchOverride,
       ),
-      readState: (repo, number) => readPrState(publishHttp, repo, number),
+      readState: (repo, number) =>
+        readPrState(publishHttp, repo, number, (ms) => context.ports.sleeper.sleep(ms, stop)),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
       notified,

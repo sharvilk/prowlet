@@ -221,20 +221,29 @@ export type ReviewEntry = {
   submittedAt: number | null
 }
 
+/** The reviews one read got, and whether they are all of them. */
+export type ReviewList = {
+  entries: ReviewEntry[]
+  /** False when the last page allowed was still full: GitHub lists oldest first, so the newest reviews are missing. */
+  complete: boolean
+}
+
 /**
- * Every review on the pull request, up to five pages of 100, from the one reader all the review questions below
- * share. Null when a page could not be read. An entry that is not an object is skipped.
+ * Up to five pages of 100 reviews, from the one reader all the review questions below share. Null when a page
+ * could not be read. An entry that is not an object is skipped. A full fifth page leaves `complete` false.
  */
-export async function readReviews(
+export async function readReviewList(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
-): Promise<ReviewEntry[] | null> {
+  sleep?: Sleep,
+): Promise<ReviewList | null> {
   const entries: ReviewEntry[] = []
   for (let page = 1; page <= REVIEW_PAGES; page++) {
     const got = await getBody(
       http,
       `${pullPath(repo, number)}/reviews?per_page=${PAGE_SIZE}&page=${page}`,
+      sleep,
     )
     if (!got.ok || !Array.isArray(got.body)) return null
     const body = got.body as unknown[]
@@ -251,9 +260,18 @@ export async function readReviews(
         submittedAt: Number.isNaN(at) ? null : at,
       })
     }
-    if (body.length < PAGE_SIZE) break
+    if (body.length < PAGE_SIZE) return { entries, complete: true }
   }
-  return entries
+  return { entries, complete: false }
+}
+
+/** The reviews `readReviewList` got, cut or not; null when a page could not be read. */
+export async function readReviews(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+): Promise<ReviewEntry[] | null> {
+  return (await readReviewList(http, repo, number))?.entries ?? null
 }
 
 const isViewer = (entry: ReviewEntry, viewer: string): entry is ReviewEntry & { login: string } =>

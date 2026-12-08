@@ -5,11 +5,19 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { readPrState } from '../../src/core/prStateReader.js'
-import { othersRequestChanges, standingChangeRequests } from '../../src/core/prStateReviews.js'
+import {
+  UNNAMED_REVIEWER,
+  othersRequestChanges,
+  standingChangeRequests,
+} from '../../src/core/prStateReviews.js'
 import { json } from '../fake-github.js'
 import { NUMBER, REPO, ok, scenario } from '../fixtures/prState.js'
 
-const review = (login: string | null, state: string) => ({ login, state })
+const review = (login: string | null, state: string, id: number | null = null) => ({
+  login,
+  state,
+  id,
+})
 
 describe('standing change requests', () => {
   it('a reviewer whose latest review requests changes stands', () => {
@@ -46,15 +54,58 @@ describe('standing change requests', () => {
     )
   })
 
-  it('each reviewer is judged on their own, and an unnamed reviewer is kept under the empty login', () => {
+  it('each reviewer is judged on their own, and an unnamed reviewer is kept apart from the named', () => {
     assert.deepEqual(
       standingChangeRequests([
-        review('quinn', 'CHANGES_REQUESTED'),
-        review('robin', 'APPROVED'),
-        review(null, 'CHANGES_REQUESTED'),
-        review('quinn', 'APPROVED'),
+        review('quinn', 'CHANGES_REQUESTED', 1),
+        review('robin', 'APPROVED', 2),
+        review(null, 'CHANGES_REQUESTED', 3),
+        review('quinn', 'APPROVED', 4),
       ]),
-      [''],
+      [`${UNNAMED_REVIEWER}3`],
+    )
+  })
+
+  it('two unnamed reviewers are two reviewers: one’s approval never clears the other’s request', () => {
+    assert.deepEqual(
+      standingChangeRequests([review(null, 'CHANGES_REQUESTED', 1), review(null, 'APPROVED', 2)]),
+      [`${UNNAMED_REVIEWER}1`],
+    )
+    // only that same review being dismissed clears it
+    assert.deepEqual(
+      standingChangeRequests([
+        review(null, 'CHANGES_REQUESTED', 1),
+        review(null, 'APPROVED', 2),
+        review(null, 'DISMISSED', 1),
+      ]),
+      [],
+    )
+  })
+
+  it('reviews are folded in id order: the later id wins, whatever order the list came in', () => {
+    assert.deepEqual(
+      standingChangeRequests([
+        review('quinn', 'APPROVED', 9),
+        review('quinn', 'CHANGES_REQUESTED', 4),
+      ]),
+      [],
+    )
+    assert.deepEqual(
+      standingChangeRequests([
+        review('quinn', 'CHANGES_REQUESTED', 9),
+        review('quinn', 'APPROVED', 4),
+      ]),
+      ['quinn'],
+    )
+  })
+
+  it('with an id missing the list order stands', () => {
+    assert.deepEqual(
+      standingChangeRequests([
+        review('quinn', 'APPROVED', 9),
+        review('quinn', 'CHANGES_REQUESTED'),
+      ]),
+      ['quinn'],
     )
   })
 })
@@ -71,7 +122,7 @@ describe('whose request counts', () => {
   it('another reviewer’s, a bot’s and an unnamed one’s do', () => {
     assert.equal(othersRequestChanges(['quinn'], who), true)
     assert.equal(othersRequestChanges(['review-bot[bot]'], who), true)
-    assert.equal(othersRequestChanges([''], who), true)
+    assert.equal(othersRequestChanges([`${UNNAMED_REVIEWER}5`], who), true)
     assert.equal(othersRequestChanges(['sam-author', 'quinn'], who), true)
   })
 
@@ -84,8 +135,8 @@ describe('whose request counts', () => {
 describe('the state reader’s review read', () => {
   const read = (reviews: ReturnType<typeof ok>): ReturnType<typeof readPrState> =>
     readPrState(scenario({ reviews }), REPO, NUMBER)
-  const entry = (login: string, state: string) => ({
-    id: 1,
+  const entry = (login: string, state: string, id = 1) => ({
+    id,
     user: { login },
     state,
     body: '',
@@ -110,5 +161,58 @@ describe('the state reader’s review read', () => {
   it('is null, never empty, when the reviews could not be read', async () => {
     assert.equal((await read(json(500, { message: 'boom' }))).changeRequestedBy, null)
     assert.equal((await read(ok({ not: 'a list' }))).changeRequestedBy, null)
+  })
+
+  it('the later review wins even when both carry the same submission time', async () => {
+    const state = await read(
+      ok([entry('quinn', 'CHANGES_REQUESTED', 1), entry('quinn', 'APPROVED', 2)]),
+    )
+    assert.deepEqual(state.changeRequestedBy, [])
+    const reversed = await read(
+      ok([entry('quinn', 'APPROVED', 2), entry('quinn', 'CHANGES_REQUESTED', 1)]),
+    )
+    assert.deepEqual(reversed.changeRequestedBy, [])
+  })
+
+  describe('the page limit', () => {
+    const fullPage = (page: number) =>
+      Array.from({ length: 100 }, (_, i) => entry('robin', 'COMMENTED', page * 1000 + i))
+    const pages = (count: number, last: unknown[] | null) => (path: string) => {
+      const page = Number(/&page=(\d+)/.exec(path)?.[1])
+      if (page < count) return ok(fullPage(page))
+      return ok(page === count && last !== null ? last : [])
+    }
+
+    it('five full pages are an incomplete list: nothing is claimed about who stands', async () => {
+      const gh = scenario({
+        reviews: pages(6, [entry('quinn', 'CHANGES_REQUESTED', 99_999)]),
+      })
+      const state = await readPrState(gh, REPO, NUMBER)
+      assert.equal(state.changeRequestedBy, null)
+      assert.equal(gh.paths().filter((p) => p.includes('/reviews')).length, 5)
+    })
+
+    it('four full pages and a short one read normally', async () => {
+      const state = await readPrState(
+        scenario({ reviews: pages(5, [entry('quinn', 'CHANGES_REQUESTED', 99_999)]) }),
+        REPO,
+        NUMBER,
+      )
+      assert.deepEqual(state.changeRequestedBy, ['quinn'])
+    })
+  })
+
+  it('a 5xx on the review list is tried once more when a sleep is given', async () => {
+    let calls = 0
+    const gh = scenario({
+      reviews: () => (calls++ === 0 ? json(502, { message: 'bad gateway' }) : ok([])),
+    })
+    const waits: number[] = []
+    const state = await readPrState(gh, REPO, NUMBER, (ms) => {
+      waits.push(ms)
+      return Promise.resolve()
+    })
+    assert.deepEqual(state.changeRequestedBy, [])
+    assert.equal(waits.length, 1)
   })
 })
