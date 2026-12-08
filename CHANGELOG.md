@@ -10,8 +10,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
-## [0.1.0-beta.7] - 2026-12-08
-
 ### Added
 
 - `open_links_with` in `config.toml` chooses where PRowlet opens a pull request's link: your default browser (the default), a
@@ -22,6 +20,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   not installed PRowlet says so in one sentence: `o` uses your default browser, and `prowlet open` starts its window in Edge if
   that is installed, else in your default browser. A `command:` value is refused while `config.toml` or its folder is writable by others
   (the message says `chmod 600` and `chmod 700`). `prowlet status` and `prowlet doctor` show the setting on a `links` line of its own. A setting only: `prowlet init` does not ask.
+
+## [0.1.0-beta.7] - 2026-12-08
+
+### Added
+
 - A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
   inbox, health, one pull request, usage and recent activity, on 127.0.0.1 only, behind a token made fresh at every start
   (`~/.prowlet/window-token`, readable by you only) that is swapped for a 12-hour session cookie holding a random session
