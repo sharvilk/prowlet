@@ -121,12 +121,48 @@ describe('readReviewList', () => {
     }))
   const next = (n: number) => ({ link: `<https://api.github.com/x?page=${n}>; rel="next"` })
 
-  it('is complete on a full page that has no next link, after one request', async () => {
-    const gh = new FakeGithub().on(REVIEWS, json(200, page(1, 100)))
+  it('reads on past a full page that has no Link header, and finds a request for changes on the next page', async () => {
+    const gh = new FakeGithub().on(REVIEWS, (path) =>
+      path.endsWith('page=1')
+        ? json(200, page(1, 100))
+        : json(200, [{ id: 900, state: 'CHANGES_REQUESTED', user: { login: 'rhea' } }]),
+    )
+    const list = await readReviewList(gh, 'acme/api', 1)
+    assert.equal(list?.complete, true)
+    assert.equal(list?.entries.length, 101)
+    assert.equal(list?.entries[100]?.state, 'CHANGES_REQUESTED')
+    assert.equal(gh.calls.length, 2)
+  })
+
+  it('costs two requests and is complete at exactly 100 reviews with no Link header', async () => {
+    const gh = new FakeGithub().on(REVIEWS, (path) =>
+      path.endsWith('page=1') ? json(200, page(1, 100)) : json(200, []),
+    )
     const list = await readReviewList(gh, 'acme/api', 1)
     assert.equal(list?.complete, true)
     assert.equal(list?.entries.length, 100)
-    assert.equal(gh.calls.length, 1)
+    assert.equal(gh.calls.length, 2)
+  })
+
+  it('reads on past a full page whose next link is unquoted', async () => {
+    const gh = new FakeGithub().on(REVIEWS, (path) =>
+      path.endsWith('page=1')
+        ? json(200, page(1, 100), { link: '<https://api.github.com/x?page=2>; rel=next' })
+        : json(200, page(101, 2)),
+    )
+    const list = await readReviewList(gh, 'acme/api', 1)
+    assert.equal(list?.complete, true)
+    assert.equal(list?.entries.length, 102)
+  })
+
+  it('is incomplete when the fifth page is full and has no next link', async () => {
+    const gh = new FakeGithub().on(REVIEWS, (path) => {
+      const n = Number(/page=(\d+)/.exec(path)?.[1])
+      return json(200, page(n * 100, 100))
+    })
+    const list = await readReviewList(gh, 'acme/api', 1)
+    assert.equal(list?.complete, false)
+    assert.equal(gh.calls.length, 5)
   })
 
   it('follows a next link even from a short page, and is complete at the page that has none', async () => {

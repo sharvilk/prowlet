@@ -1757,7 +1757,7 @@ stops it from approving over another reviewer's standing objection.
 
 ```text
  /pulls/N/reviews ──readReviewList (publishFacts.ts, the one review reader; a network error, 5xx, 429 or rate-limit 403 is tried once more)
-        │                 five pages of 100 at most; complete only when the last page read has no rel="next" link
+        │                 five pages of 100 at most; a page is followed while it has a rel="next" link or is full; complete only when the last page read has no next link and is short or empty
         ▼
  prStateReviews.standingChangeRequests   (complete list only; a cut or unreadable list gives null)
         │  in id order, per reviewer, the last APPROVED | CHANGES_REQUESTED | DISMISSED
@@ -1782,7 +1782,7 @@ until that same review is dismissed.
 With the setting on, a review list that cannot be read in full is `unreadable`, as any state that cannot be read; with
 it off the list is not looked at. The reviews come in the same `readPrState` call that reads the rest of the state (one
 more GET of the review list, up to five pages of 100), so the policy, the last look and the head-move pass all see it
-without a second reader. A list is complete only when the last page read has no `rel="next"` link (the size of the page does not matter); one that still has a next link at the fifth page (the 500-review cut), or whose next link cannot be followed, is incomplete (GitHub
+without a second reader. A page is followed while it has a `rel="next"` link or holds a full 100 reviews (a missing or unquoted `Link` header cannot hide the next page; a count that is an exact multiple of 100 costs one more request). A list is complete only when the last page read has no next link and is short or empty; one that still has a next link or a full page at the fifth page (the 500-review cut), or whose next link cannot be followed, is incomplete (GitHub
 lists oldest first, so the newest reviews are the missing ones) and holds the approval as unreadable, never as "no
 request". A page that fails with a network error, a 5xx, a 429 or a rate-limit 403 (a 401, any other 403, a 404 and a 410 are not retried) is tried once more after a short wait, as the publish step's other reads
 are; one that still cannot be read leaves no approval at that head: the Comment goes out, no hold is kept for it (an
@@ -1802,7 +1802,7 @@ only through its GraphQL API, which is a POST; PRowlet's read port (`GithubHttp`
 did not request changes does not hold an approval.
 
 **A review held back by the state alone, or by another reviewer's request.** A `comment` whose `notApproved` is `state` (everything else would have held, only a conflict, the checks, a behind branch on a strict base or a merge gate stood in the way), or `others_changes_requested`, writes its outcome with `holdsApproval`: the store
-adds a row to `approval_holds` in the same `finish` transaction. The head-move pass re-decides it when the state changes (next section). Any other reason (the owner's switch, a label, the stale-approval rule) leaves no hold: those do not lift by themselves.
+adds a row to `approval_holds` in the same `finish` transaction. The head-move pass re-decides it when the state or the review list changes (next section). Any other reason (the owner's switch, a label, the stale-approval rule) leaves no hold: those do not lift by themselves.
 
 A request that reached the owner only through a team is reviewed like a direct one. Its body carries one line naming the
 team by the slug GitHub gives for the first requested team the owner is on (`requested_teams`); the slug is cleaned like

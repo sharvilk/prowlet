@@ -228,16 +228,19 @@ export type ReviewEntry = {
 export type ReviewList = {
   entries: ReviewEntry[]
   /**
-   * False unless the last page read had no `rel="next"` link: past the page cap, or with a next link that cannot be
-   * followed, the newest reviews (GitHub lists oldest first) are missing.
+   * False unless the last page read had no `rel="next"` link and fewer than 100 reviews: past the page cap, with a
+   * next link that cannot be followed, or with a full fifth page, the newest reviews (GitHub lists oldest first) may
+   * be missing.
    */
   complete: boolean
 }
 
 /**
  * Up to five pages of 100 reviews, from the one reader all the review questions below share. Null when a page
- * could not be read. An entry that is not an object is skipped. `complete` is true only when the last page read has no
- * `rel="next"` link, whatever its size; a next link past the page cap, or one that cannot be followed, leaves it false.
+ * could not be read. An entry that is not an object is skipped. A page is followed while it has a `rel="next"` link or
+ * is full (100 reviews), so a missing or unquoted `Link` header cannot hide the next page. `complete` is true only
+ * when the last page read has no next link and is short or empty; a next link or a full page at the page cap, or a
+ * next link that cannot be followed, leaves it false.
  */
 export async function readReviewList(
   http: GithubHttp,
@@ -268,8 +271,9 @@ export async function readReviewList(
       })
     }
     const after = linkAfter(got.link)
-    if (after === 'last') return { entries, complete: true }
     if (after === 'bad_link') return { entries, complete: false }
+    // no next link and a short page is the end; a full page with no link may still have a page behind it
+    if (after === 'last' && body.length < PAGE_SIZE) return { entries, complete: true }
   }
   return { entries, complete: false }
 }
