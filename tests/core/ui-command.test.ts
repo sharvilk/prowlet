@@ -556,7 +556,7 @@ describe('prowlet ui and a pasted or typed-ahead answer', () => {
     await opened(rig)
     rig.screen.press('Ry')
     await shows(rig, 'press y or n')
-    assert.ok(frameHas(rig, 'Ask for a fresh review'))
+    assert.ok(frameHas(rig, 'Review again'))
     assert.equal(store.listJobs().length, 0)
     rig.screen.press('n')
     await shows(rig, 'cancelled')
@@ -725,7 +725,7 @@ describe('prowlet ui keys that act, through the same commands', () => {
     await rig.stop()
   })
 
-  it('R asks for a fresh review; n queues nothing; y queues it through `prowlet review`', async () => {
+  it('R reviews again; n queues nothing; y queues it through `prowlet review`', async () => {
     seed()
     store.saveCheck(
       {
@@ -744,7 +744,7 @@ describe('prowlet ui keys that act, through the same commands', () => {
     const rig = await start()
     await opened(rig)
     rig.screen.press('R')
-    await shows(rig, 'Ask for a fresh review of acme/api#412? It says if already reviewed. (y/n)')
+    await shows(rig, 'Review again acme/api#412? It says if already reviewed. (y/n)')
     rig.screen.press('n')
     await shows(rig, 'cancelled')
     assert.equal(store.listJobs()[0]?.state, 'backlog')

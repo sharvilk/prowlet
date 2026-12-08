@@ -31,6 +31,11 @@ const ATTRIBUTES = new Set([
   'aria-current',
   'aria-live',
   'aria-labelledby',
+  'aria-selected',
+  'aria-controls',
+  'data-tab',
+  'data-copy',
+  'title',
 ])
 
 /** A node: a tag, its attributes and its children (text or nodes). Falsy children are left out. */
@@ -53,6 +58,9 @@ export function toDom(doc, node) {
     if (name === 'target' && text !== '_blank') continue
     if (name === 'type' && text !== 'button') continue
     if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
+    if (name === 'data-tab' && !TABS.includes(text)) continue
+    if (name === 'data-copy' && text !== 'link') continue
+    if (name === 'aria-selected' && text !== 'true' && text !== 'false') continue
     element.setAttribute(name, text)
   }
   if (node.attrs.target === '_blank') element.setAttribute('rel', 'noopener noreferrer')
@@ -204,13 +212,13 @@ function waitNode(iso, now) {
   )
 }
 
-function githubLink(repo, num, key) {
+function githubLink(repo, num, key, primary = false) {
   const href = githubUrl(repo, num)
   if (href === null) return null
   return h(
     'a',
-    { class: 'btn small', href, target: '_blank', 'data-key': key },
-    'Open on GitHub',
+    { class: primary ? 'btn small pri' : 'btn small', href, target: '_blank', 'data-key': key },
+    'Open in GitHub',
     h('span', { class: 'sr' }, ` (${repo} number ${num}, opens in a new window)`),
   )
 }
@@ -227,7 +235,7 @@ const NUMBER_TEXT = /^[1-9][0-9]{0,8}$/
 const BUTTON_WORDS = {
   pause: 'Pause',
   resume: 'Resume',
-  'review-again': 'Ask for a fresh review',
+  'review-again': 'Review again',
   dismiss: 'Dismiss',
 }
 
@@ -248,7 +256,7 @@ function actionButton(kind, key, pull) {
   )
 }
 
-/** The two buttons of a pull request: ask for a fresh review, and (when something waits on you) dismiss. */
+/** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
 function pullActions(repo, num, keys, { dismiss }) {
   if (githubUrl(repo, num) === null) return []
   const pull = { repo, number: num }
@@ -285,8 +293,8 @@ export function confirmView(action) {
       }
     case 'review-again':
       return {
-        text: `Ask for a fresh review of ${name}? It costs one review when it runs; PRowlet says if it is already reviewed at its current head.`,
-        confirm: 'Ask for a fresh review',
+        text: `Review ${name} again? It costs one review when it runs; PRowlet says if it is already reviewed at its current head.`,
+        confirm: 'Review again',
       }
     case 'pause':
       return {
@@ -437,75 +445,101 @@ export function statusStrip(health, now) {
     today.costUsd === null
       ? ''
       : `, about ${dollars(today.costUsd)} at API prices${today.partial ? ' (some figures missing)' : ''}`
-  return h(
-    'section',
-    { class: `strip ${state.class}`, 'aria-label': 'Status' },
+  return panel(
+    'status-h',
+    'Status',
+    null,
     h(
-      'p',
-      { class: 'state' },
-      h('span', { class: 'dot' }),
-      h('span', { class: 'state-word' }, state.word),
+      'div',
+      { class: `strip ${state.class}` },
+      h(
+        'p',
+        { class: 'state' },
+        h('span', { class: 'dot' }),
+        h('span', { class: 'state-word' }, state.word),
+      ),
+      state.note === null ? null : h('p', { class: 'meta' }, state.note),
+      health.lastCheckAt === null
+        ? null
+        : h('p', { class: 'meta' }, 'Last check ', timeNode(health.lastCheckAt, now)),
+      h(
+        'p',
+        { class: 'meta' },
+        `${q.reviewing} reviewing, ${q.queued} queued, ${q.backlog} in the backlog, ${q.failed} failed`,
+      ),
+      h('p', { class: 'meta' }, `Today: ${plural(today.reviews, 'review', 'reviews')}${cost}`),
+      holds.map((text) => h('p', { class: 'meta hold' }, text)),
+      health.paused === null
+        ? actionButton('pause', 'action-pause')
+        : actionButton('resume', 'action-resume'),
     ),
-    state.note === null ? null : h('p', { class: 'meta' }, state.note),
-    health.lastCheckAt === null
-      ? null
-      : h('p', { class: 'meta' }, 'Last check ', timeNode(health.lastCheckAt, now)),
-    h(
-      'p',
-      { class: 'meta' },
-      `${q.reviewing} reviewing, ${q.queued} queued, ${q.backlog} in the backlog, ${q.failed} failed`,
-    ),
-    h('p', { class: 'meta' }, `Today: ${plural(today.reviews, 'review', 'reviews')}${cost}`),
-    holds.map((text) => h('p', { class: 'meta hold' }, text)),
-    health.paused === null
-      ? actionButton('pause', 'action-pause')
-      : actionButton('resume', 'action-resume'),
   )
 }
 
+/** A panel: a small uppercase header, with a count when it has one, over its body. */
+function panel(id, title, count, ...body) {
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': id },
+    h('h2', { id }, title, count === null ? null : h('span', { class: 'count' }, String(count))),
+    ...body,
+  )
+}
+
+/** The words that name a pull request in a list: "acme/api#412", or PRowlet itself for a notice that is about PRowlet. */
+const pullLabel = (repo, num) =>
+  repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
+
+/** The name of a pull request as it is drawn in lists: the repository is cut when it is long, the number never is. */
+function pullTag(repo, num, extra = '') {
+  const full = pullLabel(repo, num)
+  const attrs = { class: `mono label ${extra}`.trim(), title: full }
+  return repo === null || repo === undefined
+    ? h('span', attrs, full)
+    : h('span', attrs, h('span', { class: 'cut' }, repo), `#${num}`)
+}
+
+/**
+ * A pull request's own text (its title) as a link to its screen here; plain text when it cannot be a link. Long text
+ * is cut by the stylesheet and kept whole in `title`.
+ */
+function pullText(repo, num, key, text, extra) {
+  const href = pullHref(repo, num)
+  const attrs = { class: `cut ${extra}`, title: text }
+  return href === null ? h('span', attrs, text) : h('a', { ...attrs, href, 'data-key': key }, text)
+}
+
 function card(item, now) {
-  const reason = [
-    kindTag(item.kind, item.counts),
-    item.why === null ? null : h('span', { class: 'why-text' }, item.why),
-  ]
   return h(
     'li',
-    { class: 'card' },
+    { class: 'item' },
     h(
       'div',
-      { class: 'c-main' },
-      pullName(item.repo, item.number, `card-${item.id}`),
-      h('span', { class: 'title' }, item.title),
-      h('span', { class: 'reason' }, reason),
-    ),
-    h(
-      'div',
-      { class: 'c-foot' },
-      waitNode(item.at, now),
-      githubLink(item.repo, item.number, `gh-${item.id}`),
-      pullActions(
-        item.repo,
-        item.number,
-        { review: `review-${item.id}`, dismiss: `dismiss-${item.id}` },
-        { dismiss: true },
+      { class: 'item-main' },
+      pullText(item.repo, item.number, `card-${item.id}`, item.title, 'ttl'),
+      h(
+        'p',
+        { class: 'meta' },
+        pullTag(item.repo, item.number),
+        kindTag(item.kind, item.counts),
+        item.why === null ? null : h('span', { class: 'why-text' }, item.why),
+        waitNode(item.at, now),
       ),
     ),
+    githubLink(item.repo, item.number, `gh-${item.id}`),
   )
 }
 
 function recentRow(item, now) {
+  const when = timeNode(item.at, now)
+  if (when !== null) when.attrs.title = absoluteTime(item.at)
   return h(
     'li',
-    {},
-    h('span', { class: 'when' }, timeNode(item.at, now, undefined, true)),
-    h(
-      'span',
-      { class: 'rr' },
-      pullName(item.repo, item.number, `recent-${item.id}`),
-      ' ',
-      h('span', { class: 'title' }, item.title),
-    ),
+    { class: 'recent-row' },
+    pullTag(item.repo, item.number),
+    pullText(item.repo, item.number, `recent-${item.id}`, item.title, 'ttl'),
     kindTag(item.kind, item.counts),
+    h('span', { class: 'when' }, when),
   )
 }
 
@@ -513,36 +547,36 @@ function recentRow(item, now) {
 export function homeView(inbox, now) {
   const waiting = inbox.needsYou
   return [
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, 'Home'),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, 'Home'),
     statusStrip(inbox.health, now),
-    h(
-      'section',
-      { 'aria-labelledby': 'needs-h' },
-      h('h2', { id: 'needs-h' }, `Needs you (${waiting.length})`),
+    panel(
+      'needs-h',
+      'Needs you',
+      waiting.length,
       waiting.length === 0
-        ? h('p', { class: 'quiet' }, 'Nothing needs you right now.')
+        ? h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.')
         : h(
             'ul',
-            { class: 'cards' },
+            { class: 'list' },
             waiting.map((i) => card(i, now)),
           ),
       inbox.truncated
         ? h(
             'p',
-            { class: 'quiet' },
+            { class: 'panel-text quiet' },
             'Older items are not shown: only the newest 1000 are looked at.',
           )
         : null,
     ),
-    h(
-      'section',
-      { 'aria-labelledby': 'recent-h' },
-      h('h2', { id: 'recent-h' }, 'Recent'),
+    panel(
+      'recent-h',
+      'Recent',
+      null,
       inbox.recent.length === 0
-        ? h('p', { class: 'quiet' }, 'Nothing finished in the last 24 hours.')
+        ? h('p', { class: 'panel-text quiet' }, 'Nothing finished in the last 24 hours.')
         : h(
             'ul',
-            { class: 'recent' },
+            { class: 'list recent' },
             inbox.recent.map((i) => recentRow(i, now)),
           ),
     ),
@@ -558,43 +592,226 @@ export function liveSummary(inbox) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// the frame around every screen: the sidebar's lists, the status bar and the tab bar. They are drawn from the same
+// inbox reply as Home, on every screen, and sit outside the screen that is redrawn.
+
+const SQUARE_CLASS = {
+  draft_ready: 'ok',
+  needs_you: 'need',
+  approved: 'ok',
+  no_findings: 'ok',
+  posted: 'ok',
+  failed: 'bad',
+  reminder: 'neu',
+}
+
+function sideItem(item, key, hash, withOutcome) {
+  const label = pullLabel(item.repo, item.number)
+  const href = pullHref(item.repo, item.number)
+  const full = `${label}: ${item.title}`
+  const inside = [
+    h('span', { class: `sq ${SQUARE_CLASS[item.kind] ?? 'neu'}` }),
+    pullTag(item.repo, item.number, 'grow'),
+    withOutcome ? h('span', { class: 'oc' }, KIND_WORDS[item.kind] ?? 'Update') : null,
+  ]
+  return h(
+    'li',
+    {},
+    href === null
+      ? h('span', { class: 'side-row', title: full }, inside)
+      : h(
+          'a',
+          {
+            class: 'side-row',
+            href,
+            title: full,
+            'data-key': key,
+            'aria-current': href === hash ? 'page' : null,
+          },
+          inside,
+        ),
+  )
+}
+
+/** The sidebar's two lists: the pull requests that need you and the recent ones with how each ended. */
+export function sidebarView(inbox, hash) {
+  const list = (id, title, items, prefix, withOutcome, none) => [
+    h('h2', { id, class: 'sh' }, title, h('span', { class: 'count' }, String(items.length))),
+    items.length === 0
+      ? h('p', { class: 'side-none' }, none)
+      : h(
+          'ul',
+          { class: 'side-list', 'aria-labelledby': id },
+          items.map((i) => sideItem(i, `${prefix}-${i.id}`, hash, withOutcome)),
+        ),
+  ]
+  return [
+    ...list('side-need-h', 'Needs you', inbox.needsYou, 'side-need', false, 'Nothing needs you.'),
+    ...list('side-recent-h', 'Recent', inbox.recent, 'side-recent', true, 'Nothing recent.'),
+  ]
+}
+
+/** The status bar: whether PRowlet runs, the queue and today's cost at API prices. */
+export function statusBarView(health) {
+  const state = stateLine(health)
+  const q = health.queue
+  const cost = health.today.costUsd
+  return compact([
+    h(
+      'span',
+      { class: `sb-state ${state.class}` },
+      h('span', { class: 'dot' }),
+      h('span', {}, state.word),
+    ),
+    h(
+      'span',
+      { class: 'sb-counts' },
+      `${q.reviewing} reviewing · ${q.queued} queued · ${q.backlog} backlog · ${q.failed} failed`,
+    ),
+    h('span', { class: 'sp' }),
+    cost === null ? null : h('span', { class: 'sb-cost' }, `${dollars(cost)} today`),
+  ])
+}
+
+/** The top tabs: Home, and the screen that is open when it is not Home. */
+export function tabBarView(hash) {
+  const route = parseRoute(hash)
+  const home = route.name === 'home'
+  const [repo, num] = route.title.split(' #')
+  return compact([
+    h(
+      'a',
+      { class: 'tab', href: '#/', 'data-key': 'tab-home', 'aria-current': home ? 'page' : null },
+      'Home',
+    ),
+    home || !safeHref(hash)
+      ? null
+      : h(
+          'a',
+          {
+            class: 'tab',
+            href: hash,
+            title: route.title,
+            'data-key': 'tab-open',
+            'aria-current': 'page',
+          },
+          route.name === 'pull' ? pullTag(repo, Number(num)) : route.title,
+        ),
+  ])
+}
+
+// ---------------------------------------------------------------------------------------------
 // one pull request
 
-/** The pull request screen from `/api/pull/<owner>/<name>/<number>`. */
-export function pullView(doc, now) {
-  const name = `${doc.repo} #${doc.number}`
-  const empty =
-    doc.jobs.length === 0 &&
-    doc.outcomes.length === 0 &&
-    doc.notifications.length === 0 &&
-    doc.activity.length === 0
-  const waiting = doc.notifications.filter((n) => n.waiting)
-  return compact([
-    h('p', { class: 'crumb' }, h('a', { href: '#/', 'data-key': 'back' }, 'Back to Home')),
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, name),
-    doc.title === null ? null : h('p', { class: 'big' }, doc.title),
-    h(
-      'div',
-      { class: 'c-foot' },
-      githubLink(doc.repo, doc.number, 'gh-pull'),
-      empty
-        ? null
-        : pullActions(
-            doc.repo,
-            doc.number,
-            { review: 'review-pull', dismiss: 'dismiss-pull' },
-            { dismiss: waiting.length > 0 },
-          ),
+/** The tabs of a pull request screen, in order. */
+export const TABS = ['detail', 'ask']
+const TAB_WORDS = { detail: 'Detail', ask: 'Ask' }
+
+/** What the Ask tab says until asking is built. */
+export const ASK_SOON = 'Asking about this pull request comes in the next version.'
+
+/** The tab a name stands for; Detail for anything else. */
+export function parseTab(name) {
+  return TABS.includes(name) ? name : 'detail'
+}
+
+/**
+ * The tab a key moves to from `current`: the arrows go to the neighbour and wrap round, Home and End go to the ends;
+ * null for any other key, which moves nothing.
+ */
+export function nextTab(current, key) {
+  const at = TABS.indexOf(current)
+  if (at < 0) return null
+  if (key === 'ArrowRight') return TABS[(at + 1) % TABS.length]
+  if (key === 'ArrowLeft') return TABS[(at + TABS.length - 1) % TABS.length]
+  if (key === 'Home') return TABS[0]
+  if (key === 'End') return TABS[TABS.length - 1]
+  return null
+}
+
+/** The tab row: a real tablist, one tab selected and in the tab order, the others reached by the arrow keys. */
+function tabRow(selected) {
+  return h(
+    'div',
+    { class: 'ptabs', role: 'tablist', 'aria-label': 'Pull request' },
+    TABS.map((name) =>
+      h(
+        'button',
+        {
+          type: 'button',
+          role: 'tab',
+          class: 'ptab',
+          id: `tab-${name}`,
+          'aria-selected': name === selected ? 'true' : 'false',
+          'aria-controls': 'tabpanel',
+          tabindex: name === selected ? '0' : '-1',
+          'data-tab': name,
+          'data-key': `tab-${name}`,
+        },
+        TAB_WORDS[name],
+      ),
     ),
+  )
+}
+
+/** The pull request address to copy from a Copy link button's data; null for anything that is not a pull request on GitHub. */
+export function copyTarget(data) {
+  if (data === null || typeof data !== 'object') return null
+  const text = data['number']
+  if (typeof text !== 'string' || !NUMBER_TEXT.test(text)) return null
+  return githubUrl(data['repo'], Number(text))
+}
+
+export const COPIED = 'Copied'
+export const COPY_FAILED =
+  'Could not copy the link. It is selected in the box below; press Command and C to copy it.'
+
+/**
+ * Copies `url` with `writeText` (the clipboard's own function, absent when the browser has none). When that is missing
+ * or refuses, `copied` is false and the page shows the link in a read-only box for the owner to copy by hand.
+ */
+export async function copyLink(url, writeText) {
+  if (typeof url === 'string' && typeof writeText === 'function') {
+    try {
+      await writeText(url)
+      return { copied: true, say: COPIED }
+    } catch {
+      // The clipboard refused: fall through to the box.
+    }
+  }
+  return { copied: false, say: COPY_FAILED }
+}
+
+function copyButton(repo, num) {
+  if (githubUrl(repo, num) === null) return null
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': 'copy-pull',
+      'data-copy': 'link',
+      'data-repo': repo,
+      'data-number': String(num),
+    },
+    'Copy link',
+    h('span', { class: 'sr' }, ` (${repo} number ${num})`),
+  )
+}
+
+/** The Detail tab: why it needs you, then what PRowlet's records hold. */
+function detailPanels(doc, now, empty, waiting) {
+  const rows = (id, title, items) => panel(id, title, null, h('ul', { class: 'rows' }, items))
+  return compact([
     empty ? h('p', { class: 'quiet' }, 'PRowlet has no record of this pull request.') : null,
     empty
       ? null
-      : h(
-          'section',
-          { 'aria-labelledby': 'why-h' },
-          h('h2', { id: 'why-h' }, 'Why it needs you'),
+      : panel(
+          'why-h',
+          'Why it needs you',
+          null,
           waiting.length === 0
-            ? h('p', { class: 'quiet' }, 'Nothing is waiting on you here.')
+            ? h('p', { class: 'panel-text quiet' }, 'Nothing is waiting on you here.')
             : waiting.map((n) =>
                 h(
                   'div',
@@ -609,78 +826,103 @@ export function pullView(doc, now) {
         ),
     doc.jobs.length === 0
       ? null
-      : h(
-          'section',
-          { 'aria-labelledby': 'jobs-h' },
-          h('h2', { id: 'jobs-h' }, 'Reviews'),
-          h(
-            'ul',
-            { class: 'rows' },
-            doc.jobs.map((j) =>
-              h(
-                'li',
-                {},
-                `${JOB_WORDS[j.state] ?? 'Unknown'} · commit ${short(j.headSha)} · `,
-                timeNode(j.at, now, undefined, true),
-              ),
+      : rows(
+          'jobs-h',
+          'Reviews',
+          doc.jobs.map((j) =>
+            h(
+              'li',
+              {},
+              `${JOB_WORDS[j.state] ?? 'Unknown'} · commit ${short(j.headSha)} · `,
+              timeNode(j.at, now, undefined, true),
             ),
           ),
         ),
     doc.outcomes.length === 0
       ? null
-      : h(
-          'section',
-          { 'aria-labelledby': 'out-h' },
-          h('h2', { id: 'out-h' }, 'What PRowlet did'),
-          h(
-            'ul',
-            { class: 'rows' },
-            doc.outcomes.map((o) =>
-              h(
-                'li',
-                {},
-                `${OUTCOME_WORDS[o.kind] ?? 'Did something'} · commit ${short(o.headSha)} · `,
-                timeNode(o.at, now, undefined, true),
-              ),
+      : rows(
+          'out-h',
+          'What PRowlet did',
+          doc.outcomes.map((o) =>
+            h(
+              'li',
+              {},
+              `${OUTCOME_WORDS[o.kind] ?? 'Did something'} · commit ${short(o.headSha)} · `,
+              timeNode(o.at, now, undefined, true),
             ),
           ),
         ),
     doc.notifications.length === 0
       ? null
-      : h(
-          'section',
-          { 'aria-labelledby': 'notes-h' },
-          h('h2', { id: 'notes-h' }, 'Notices'),
-          h(
-            'ul',
-            { class: 'rows' },
-            doc.notifications.map((n) =>
-              h(
-                'li',
-                {},
-                kindTag(n.kind, n.counts),
-                ' ',
-                n.why === null ? null : h('span', {}, `${n.why} `),
-                timeNode(n.at, now, undefined, true),
-              ),
+      : rows(
+          'notes-h',
+          'Notices',
+          doc.notifications.map((n) =>
+            h(
+              'li',
+              {},
+              kindTag(n.kind, n.counts),
+              ' ',
+              n.why === null ? null : h('span', {}, `${n.why} `),
+              timeNode(n.at, now, undefined, true),
             ),
           ),
         ),
     doc.activity.length === 0
       ? null
-      : h(
-          'section',
-          { 'aria-labelledby': 'hist-h' },
-          h('h2', { id: 'hist-h' }, 'History'),
-          h(
-            'ul',
-            { class: 'rows' },
-            doc.activity.map((a) =>
-              h('li', {}, timeNode(a.at, now, undefined, true), ' ', a.detail),
-            ),
-          ),
+      : rows(
+          'hist-h',
+          'History',
+          doc.activity.map((a) => h('li', {}, timeNode(a.at, now, undefined, true), ' ', a.detail)),
         ),
     doc.truncated ? h('p', { class: 'quiet' }, 'Older records are not shown.') : null,
+  ])
+}
+
+/**
+ * The pull request screen from `/api/pull/<owner>/<name>/<number>`: the title and the buttons (Open in GitHub, Copy link,
+ * Review again, Dismiss), then the tab row, then the tab that is `tab`. Everything above the tabs is the same for both.
+ */
+export function pullView(doc, now, tab = 'detail') {
+  const name = `${doc.repo} #${doc.number}`
+  const title = doc.title ?? name
+  const empty =
+    doc.jobs.length === 0 &&
+    doc.outcomes.length === 0 &&
+    doc.notifications.length === 0 &&
+    doc.activity.length === 0
+  const waiting = doc.notifications.filter((n) => n.waiting)
+  const selected = parseTab(tab)
+  return compact([
+    h(
+      'p',
+      { class: 'crumb' },
+      h('a', { href: '#/', 'data-key': 'back' }, 'Home'),
+      h('span', {}, name),
+    ),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'cut', title }, title),
+    h(
+      'div',
+      { class: 'acts' },
+      githubLink(doc.repo, doc.number, 'gh-pull', true),
+      copyButton(doc.repo, doc.number),
+      empty
+        ? null
+        : pullActions(
+            doc.repo,
+            doc.number,
+            { review: 'review-pull', dismiss: 'dismiss-pull' },
+            { dismiss: waiting.length > 0 },
+          ),
+    ),
+    tabRow(selected),
+    h(
+      'div',
+      { role: 'tabpanel', id: 'tabpanel', 'aria-labelledby': `tab-${selected}` },
+      selected === 'ask'
+        ? panel('ask-h', 'Ask', null, h('p', { class: 'panel-text' }, ASK_SOON))
+        : detailPanels(doc, now, empty, waiting),
+    ),
   ])
 }
 
@@ -690,26 +932,31 @@ export function pullView(doc, now) {
 /** The Activity screen from `/api/activity`. */
 export function activityView(doc, now) {
   return [
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, 'Activity'),
-    doc.activity.length === 0
-      ? h('p', { class: 'quiet' }, 'Nothing has happened yet.')
-      : h(
-          'ul',
-          { class: 'recent' },
-          doc.activity.map((a) =>
-            h(
-              'li',
-              {},
-              h('span', { class: 'when' }, timeNode(a.at, now, undefined, true)),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, 'Activity'),
+    panel(
+      'act-h',
+      'History',
+      null,
+      doc.activity.length === 0
+        ? h('p', { class: 'panel-text quiet' }, 'Nothing has happened yet.')
+        : h(
+            'ul',
+            { class: 'list act' },
+            doc.activity.map((a) =>
               h(
-                'span',
-                { class: 'rr' },
-                a.repo === null ? null : [pullName(a.repo, a.number, `act-${a.id}`), ' '],
-                a.detail,
+                'li',
+                { class: 'act-row' },
+                h('span', { class: 'when' }, timeNode(a.at, now, undefined, true)),
+                h(
+                  'span',
+                  { class: 'rr' },
+                  a.repo === null ? null : [pullName(a.repo, a.number, `act-${a.id}`), ' '],
+                  a.detail,
+                ),
               ),
             ),
           ),
-        ),
+    ),
   ]
 }
 
@@ -745,16 +992,16 @@ export function attemptKeys(attempts) {
 export function usageView(doc, now) {
   const keys = attemptKeys(doc.attempts)
   return [
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, 'Usage'),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, 'Usage'),
     h(
       'p',
       { class: 'quiet' },
       'What reviews used of your Claude. Dollars are what the same use would cost at API prices, not a bill.',
     ),
-    h(
-      'section',
-      { 'aria-labelledby': 'tot-h' },
-      h('h2', { id: 'tot-h' }, 'Totals'),
+    panel(
+      'tot-h',
+      'Totals',
+      null,
       h(
         'div',
         { class: 'tw' },
@@ -782,12 +1029,12 @@ export function usageView(doc, now) {
         ),
       ),
     ),
-    h(
-      'section',
-      { 'aria-labelledby': 'att-h' },
-      h('h2', { id: 'att-h' }, 'Attempts'),
+    panel(
+      'att-h',
+      'Attempts',
+      null,
       doc.attempts.length === 0
-        ? h('p', { class: 'quiet' }, 'No review has run in this period.')
+        ? h('p', { class: 'panel-text quiet' }, 'No review has run in this period.')
         : h(
             'div',
             { class: 'tw' },
@@ -847,10 +1094,10 @@ const orNone = (value, none) =>
   value === null || value === undefined || value === '' ? none : String(value)
 
 function group(id, title, rows) {
-  return h(
-    'section',
-    { 'aria-labelledby': id },
-    h('h2', { id }, title),
+  return panel(
+    id,
+    title,
+    null,
     h(
       'dl',
       { class: 'summary' },
@@ -870,7 +1117,7 @@ export function settingsView(doc) {
     return [r.pattern, parts.length === 0 ? 'default settings' : parts.join(', ')]
   })
   return [
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, 'Settings'),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, 'Settings'),
     h('p', { class: 'big' }, 'Change settings in the terminal.'),
     h('p', { class: 'quiet' }, 'This window only shows them; it never changes a setting.'),
     group('s-acct', 'Account', [['GitHub account', doc.account]]),
@@ -919,7 +1166,7 @@ export function settingsView(doc) {
 /** A one-paragraph screen: a title and a sentence. */
 export function messageView(title, text) {
   return [
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, title),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, title),
     h('p', { class: 'big' }, text),
   ]
 }

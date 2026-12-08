@@ -371,7 +371,7 @@ const HELP: readonly (readonly [string, string])[] = [
   ['d', 'dismiss the selected item from your inbox on this Mac only; asks y/n'],
   [
     'R',
-    'ask for a fresh review of the pull request (asks y/n); PRowlet says "already reviewed at its current head" when there is nothing new',
+    'review the pull request again (asks y/n); PRowlet says "already reviewed at its current head" when there is nothing new',
   ],
   ['p', 'pause reviewing, or resume when it is paused'],
   ['c', 'copy the pull request link (macOS pbcopy); shows it when it cannot copy'],
@@ -404,7 +404,7 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
       'j/k move',
       'enter open',
       'd dismiss',
-      'R ask for review',
+      'R review again',
       'p pause',
       'c copy link',
       'o link',
@@ -417,7 +417,7 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
       'c copy link',
       'a activity',
       'p pause',
-      'R ask for review',
+      'R review again',
       'd dismiss',
       'enter open',
       'j/k move',
@@ -429,7 +429,7 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
       'esc back',
       'j/k scroll',
       'd dismiss',
-      'R ask for review',
+      'R review again',
       'p pause',
       'c copy link',
       'o link',
@@ -438,7 +438,7 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
       'o link',
       'c copy link',
       'p pause',
-      'R ask for review',
+      'R review again',
       'd dismiss',
       'j/k scroll',
       'esc back',
@@ -494,7 +494,7 @@ function confirmText(state: UiState, width: number): string | null {
   const [lead, full, short] =
     confirm.action === 'dismiss'
       ? ['Dismiss ', ' from your inbox on this Mac only? (y/n)', '? (y/n)']
-      : ['Ask for a fresh review of ', '? It says if already reviewed. (y/n)', '? (y/n)']
+      : ['Review again ', '? It says if already reviewed. (y/n)', '? (y/n)']
   // One cell for the leading space and one left empty, so the last column is never written.
   const room = Math.max(0, width - 2)
   for (const rest of [full, short]) {
