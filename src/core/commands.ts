@@ -15,6 +15,7 @@ import { runCommand } from './command-run.js'
 import { startCommand } from './command-start.js'
 import { serviceCommand } from './command-service.js'
 import { statusCommand } from './command-status.js'
+import { uiCommand } from './command-ui.js'
 import { usageCommand } from './command-usage.js'
 import type { Ports } from './ports.js'
 
@@ -107,6 +108,17 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'dismiss <owner/repo#N | id>',
     summary: 'take an item off "needs you" on this Mac only; nothing changes on GitHub',
     handler: dismissCommand,
+  },
+  {
+    name: 'ui',
+    synopsis: 'ui',
+    summary:
+      'the whole of PRowlet in a full-screen terminal: inbox, pull requests, activity and the actions',
+    options: {
+      synopsis: '--plain',
+      summary: 'no colour (NO_COLOR does the same)',
+    },
+    handler: uiCommand,
   },
   {
     name: 'queue',

@@ -28,7 +28,14 @@ import type { NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
 import type { NewJob, TokenSource, WatchStore } from '../../src/core/watch-ports.js'
 import { nodeApp } from '../../src/ports/app.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
-import { fakeSetup, fakeWindow, fixedClock, idleDeadlines, scriptedRng } from '../fakes.js'
+import {
+  fakeSetup,
+  fakeWindow,
+  fixedClock,
+  idleDeadlines,
+  noScreen,
+  scriptedRng,
+} from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
@@ -231,6 +238,7 @@ function rig() {
     },
     rng: scriptedRng(0.5),
     deadlines: { sleep: (ms, signal) => state.deadlines.sleep(ms, signal) },
+    screen: noScreen,
     notifier: (settings) => ({
       send: (event) => {
         sent.push(event)

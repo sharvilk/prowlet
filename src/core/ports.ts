@@ -190,6 +190,22 @@ export type Terminal = {
   ask(question: string): Promise<string | null>
 }
 
+/** The full-screen terminal the `ui` command draws on. */
+export type Screen = {
+  /** True when both standard input and standard output are a terminal. */
+  interactive: boolean
+  /** The terminal's size in character cells. */
+  size(): { columns: number; rows: number }
+  /** Writes text to the terminal; it is dropped once the terminal is gone. */
+  write(text: string): void
+  /**
+   * Puts the terminal in raw mode and starts reading keys: `onInput` gets what was typed, `onResize` is called when
+   * the window changes size. The returned function undoes it all (raw mode off, listeners removed) and may be
+   * called more than once.
+   */
+  open(handlers: { onInput(chunk: string): void; onResize(): void }): () => void
+}
+
 /** What `init` and `service` need to know about this machine and to change on it. */
 export type SetupPorts = {
   /** Node's `process.platform`. */
@@ -258,6 +274,8 @@ export type Ports = {
   /** The notifier for the `[notify]` settings. */
   notifier(settings: NotifySettings): NotifierPort
   processes: ProcessPort
+  /** The full-screen terminal for `prowlet ui`. */
+  screen: Screen
   signals: SignalSource
   app: AppPorts
   /** The local API's server; used only by `start`. */

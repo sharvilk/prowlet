@@ -72,7 +72,8 @@ function describe(item: InboxItem, section: 'needs you' | 'recent'): string[] {
   return lines
 }
 
-function healthLine(health: HealthView, now: number): string {
+/** The one-line health summary the inbox ends with. */
+export function healthLine(health: HealthView, now: number): string {
   const parts = [
     health.service.running ? 'running' : 'not running',
     health.lastCheckAt === null
