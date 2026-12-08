@@ -7,7 +7,9 @@
 // read-only port.
 //
 //   listOutcomePulls(pulls_per_pass) + listApprovalHolds(holds_per_pass) ─► per pull request:
-//        listOutcomes ─► records       one pull read ─► facts       the viewer's reviews, read only when an
+//        one pull read, then first a held hold whose head already has its approval record (an earlier attempt ended
+//        between the record and the outcome): its approval is looked for and, found, recorded, before any decision
+//        listOutcomes ─► records       the pull read ─► facts       the viewer's reviews, read only when an
 //                  └──────────────────────┬──────────────────────  approved record may need withdrawing
 //                                  decideHeadMoves
 //                                         │
@@ -31,7 +33,7 @@
 // title in the notification's title field, as every other notification carries it.
 
 import { NO_APPROVE_LABEL, hasLabel, onSkipList } from './approvalGates.js'
-import { holdNeedsRead, nextHoldCheck, reDecideHold } from './approvalHolds.js'
+import { holdHasRecord, holdNeedsRead, nextHoldCheck, reDecideHold } from './approvalHolds.js'
 import type { ApprovalPassDeps, HoldEnv } from './approvalHolds.js'
 import { stillRequested } from './gate.js'
 import { getPullWithText } from './github-api.js'
@@ -90,7 +92,7 @@ export type HeadMovePassDeps = {
   clock: Clock
   /**
    * `reserve_requests`: while it holds, a pull request that does not stand (no unsettled approval of PRowlet's own, no
-   * unconfirmed hold) is not read (it waits for the next pass), and a standing one is read through `approvedHttp`, which
+   * hold whose approval may be live: unconfirmed, or held with its record written) is not read (it waits for the next pass), and a standing one is read through `approvedHttp`, which
    * the reserve does not guard: a moved head must never leave an approval standing until the hourly reset.
    */
   reserve?: { heldUntil(): number | null; approvedHttp: GithubHttp }
@@ -651,14 +653,17 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         for (const hold of pullHolds) store.settleApprovalHold(hold.jobId, clock.now())
         continue
       }
-      // An approval of PRowlet's own that is not yet settled, or one whose write was not confirmed (it may be live), is a
-      // safety matter: its reads never wait for the request reserve. Every other pull request is left unread while the
-      // reserve holds, and so is a held approval on a standing one: only an unconfirmed hold is read for it.
+      // An approval of PRowlet's own that is not yet settled, or one that may be live (a write that was not confirmed, or
+      // a held approval whose head already has its record), is a safety matter: its reads never wait for the request
+      // reserve. Every other pull request is left unread while the reserve holds, and so is any other held approval on a
+      // standing one.
       const heldUntil = deps.reserve?.heldUntil() ?? null
       const holding = heldUntil !== null
+      const mayBeLive = (h: StoredApprovalHold): boolean =>
+        h.kind === 'unconfirmed' || holdHasRecord(store, h)
       const standing =
         outcomes.some((o) => o.kind === 'approved' && !o.approvalSettled) ||
-        pullHolds.some((h) => h.kind === 'unconfirmed')
+        pullHolds.some(mayBeLive)
       const passDeps =
         standing && deps.reserve !== undefined
           ? withoutReserve(deps, deps.reserve.approvedHttp)
@@ -670,7 +675,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
       // front of the due list and crowd an unconfirmed approval out of a capped pass.
       const readHolds: StoredApprovalHold[] = []
       for (const hold of pullHolds) {
-        if (holding && standing && hold.kind !== 'unconfirmed') {
+        if (holding && standing && !mayBeLive(hold)) {
           if (!deps.dry) store.deferApprovalHold(hold.jobId, heldUntil)
           continue
         }
@@ -695,8 +700,15 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         }
         continue
       }
-      const records = outcomes.map(toRecord)
-      const enriched = await withApprovalFacts(passDeps, got.pull, outcomes, facts, login)
+      // A held approval whose head already has its record (an earlier attempt ended between the record and the outcome) is
+      // looked for before the outcomes are decided: an approval found is recorded first, so the decisions below take it
+      // back like any other (a closed pull request included, whose outcomes would otherwise be forgotten first).
+      const recorded = readHolds.filter((h) => holdHasRecord(store, h))
+      for (const hold of recorded) if (pullEnv !== null) await reDecideHold(pullEnv, hold, got)
+      const current = recorded.length > 0 ? store.listOutcomes(repo, number) : outcomes
+      if (current.length === 0) continue
+      const records = current.map(toRecord)
+      const enriched = await withApprovalFacts(passDeps, got.pull, current, facts, login)
       if (enriched === null) {
         unread.push(`${repo}#${number}`)
         continue
@@ -707,7 +719,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         repo,
         number,
         pull: got.pull,
-        outcomes,
+        outcomes: current,
         records,
         reasons,
         login,
@@ -719,6 +731,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
       await applyAll(c, decideHeadMoves({ records, facts: [enriched], viewerLogin: login }))
       let limited = false
       for (const hold of readHolds) {
+        if (recorded.includes(hold)) continue
         if (pullEnv !== null && (await reDecideHold(pullEnv, hold, got)) === 'stop') {
           limited = true
           break

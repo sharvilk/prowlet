@@ -622,7 +622,7 @@ describe('re-deciding a review held back by the state alone', () => {
     )
   })
 
-  it('a crash after the post, then the head moved: the approval is found and recorded, and the next pass withdraws it', async () => {
+  it('a crash after the post, then the head moved: the approval is found, recorded and withdrawn in the same pass', async () => {
     const r = rig()
     hold()
     assert.equal(store.logApproval(REPO, 2, OLD, T0), 'logged')
@@ -630,18 +630,48 @@ describe('re-deciding a review held back by the state alone', () => {
     r.pulls.set(2, { head: NEW })
     const found = await headMovePass(r.deps)
     assert.deepEqual(r.w.approved(), [])
-    assert.equal(found.approved, 1)
-    assert.deepEqual(
-      store.listOutcomes(REPO, 2).map((o) => [o.kind, o.reviewId]),
-      [['approved', 556]],
-    )
-    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 0)
-    const next = await headMovePass(r.deps)
-    assert.equal(next.withdrawn, 1)
+    assert.deepEqual([found.approved, found.withdrawn], [1, 1])
     assert.deepEqual(
       r.w.dismissed().map((d) => d.reviewId),
       [556],
     )
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 0)
+    assert.equal((await headMovePass(r.deps)).withdrawn, 0, 'taken back once')
+  })
+
+  it('a crash after the post, then the pull request closed: the approval is found, recorded and withdrawn before the outcome is forgotten', async () => {
+    const r = rig()
+    hold()
+    assert.equal(store.logApproval(REPO, 2, OLD, T0), 'logged')
+    r.reviews.set(2, [approvedReview(559)])
+    r.pulls.set(2, { head: OLD, state: 'closed' })
+    const report = await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.deepEqual([report.approved, report.withdrawn], [1, 1])
+    assert.deepEqual(
+      r.w.dismissed().map((d) => d.reviewId),
+      [559],
+    )
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 0)
+    assert.doesNotMatch(notices().at(-1)?.summary ?? '', /could not record it/)
+  })
+
+  it('a crash after the post and a review list that cannot be read: the hold waits as it is, nothing is said, and the next pass finds the approval', async () => {
+    const r = rig()
+    const job = hold()
+    assert.equal(store.logApproval(REPO, 2, OLD, T0), 'logged')
+    r.reviews.set(2, 'fail')
+    r.pulls.set(2, { head: NEW })
+    const before = notices().length
+    await headMovePass(r.deps)
+    assert.deepEqual(
+      store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).map((h) => [h.jobId, h.kind]),
+      [[job, 'held']],
+    )
+    assert.equal(notices().length, before)
+    r.reviews.set(2, [approvedReview(560)])
+    const found = await headMovePass(r.deps)
+    assert.deepEqual([found.approved, found.withdrawn], [1, 1])
   })
 
   it('a crash before the post, then the pull request closed: not found, so it is unconfirmed, then settled with nothing to take back', async () => {
@@ -1304,6 +1334,20 @@ describe('the request reserve', () => {
     const found = await headMovePass(r.deps)
     assert.equal(found.approved, 1, 'found despite the hold')
     assert.equal(found.unread, 0)
+  })
+
+  it('still reads a pull request whose held approval already has its record, and takes back the approval it finds', async () => {
+    const r = rig()
+    hold()
+    assert.equal(store.logApproval(REPO, 2, OLD, T0), 'logged')
+    await holding(r)
+    r.gh.on('/repos/acme/api/pulls/', (p) =>
+      p.includes('/reviews')
+        ? json(200, [approvedReview(561)])
+        : json(200, pullJson({ number: 2, head: NEW, users: [OWNER] })),
+    )
+    const found = await headMovePass(r.deps)
+    assert.deepEqual([found.approved, found.withdrawn, found.unread], [1, 1, 0])
   })
 
   it('does not read a pull request whose approval was already settled, however old', async () => {

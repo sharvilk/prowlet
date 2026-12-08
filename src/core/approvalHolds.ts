@@ -196,8 +196,12 @@ async function localGates(env: HoldEnv, hold: StoredApprovalHold): Promise<Local
 const looked = new WeakMap<StoredApprovalHold, Local>()
 
 /** Whether an earlier attempt for this held hold wrote the approval record: the approval may already be on GitHub. */
-const recordWritten = (env: HoldEnv, hold: StoredApprovalHold): boolean =>
-  env.store.approvalLogged(hold.repo, hold.number, hold.headSha)
+export function holdHasRecord(
+  store: Pick<WatchStore, 'approvalLogged'>,
+  hold: StoredApprovalHold,
+): boolean {
+  return hold.kind === 'held' && store.approvalLogged(hold.repo, hold.number, hold.headSha)
+}
 
 /**
  * Whether the pass has to read the pull request for this hold: an unconfirmed approval always, and a held one whose
@@ -205,7 +209,7 @@ const recordWritten = (env: HoldEnv, hold: StoredApprovalHold): boolean =>
  * when the local gates hold.
  */
 export async function holdNeedsRead(env: HoldEnv, hold: StoredApprovalHold): Promise<boolean> {
-  if (hold.kind === 'unconfirmed' || recordWritten(env, hold)) return true
+  if (hold.kind === 'unconfirmed' || holdHasRecord(env.store, hold)) return true
   const local = await localGates(env, hold)
   looked.set(hold, local)
   return local.block === null
@@ -233,9 +237,14 @@ function logLine(env: HoldEnv, hold: StoredApprovalHold, detail: string): void {
   env.log({ repo: hold.repo, number: hold.number, headSha: hold.headSha, detail })
 }
 
+/** What a look on GitHub found: the approval's review id or none, and whether the review list could be read at all. */
+type Look = { approvalId: number | null; unreadable: boolean }
+
 /** The review GitHub holds as PRowlet's approval of the head: APPROVED, with the head's marker, and only with an approval record. */
-async function approvalOnGithub(env: HoldEnv, hold: StoredApprovalHold): Promise<number | null> {
-  if (!env.store.approvalLogged(hold.repo, hold.number, hold.headSha)) return null
+async function lookOnGithub(env: HoldEnv, hold: StoredApprovalHold): Promise<Look> {
+  if (!env.store.approvalLogged(hold.repo, hold.number, hold.headSha)) {
+    return { approvalId: null, unreadable: false }
+  }
   // the private draft kept after an ambiguous write carries this head's marker too: the owner may have sent it as an Approve
   const found = await findViewerReviews(
     env.http,
@@ -245,7 +254,11 @@ async function approvalOnGithub(env: HoldEnv, hold: StoredApprovalHold): Promise
     hold.headSha,
     hold.reviewId,
   )
-  return found.approvedForHead
+  return { approvalId: found.approvedForHead, unreadable: found.pending.kind === 'unreadable' }
+}
+
+async function approvalOnGithub(env: HoldEnv, hold: StoredApprovalHold): Promise<number | null> {
+  return (await lookOnGithub(env, hold)).approvalId
 }
 
 /** An approval of the held head exists on GitHub: record it as the job's outcome and tell the owner. */
@@ -332,7 +345,7 @@ export async function reDecideHold(
   const { pull } = live
   // The process ended between an earlier attempt's record and its outcome. One attempt per head: nothing is decided
   // again, whatever the pull request did since (moved, closed, another author), because the approval may be live.
-  if (recordWritten(env, hold)) {
+  if (holdHasRecord(env.store, hold)) {
     if (env.dry) return 'done'
     return lookForRecordedApproval(env, hold, pull.title)
   }
@@ -478,15 +491,20 @@ function leaveUnconfirmed(env: HoldEnv, hold: StoredApprovalHold, title: string)
   logLine(env, hold, APPROVAL_FAILED_LINE)
 }
 
-/** An earlier attempt wrote this head's record: only look for its approval, and never post another. */
+/**
+ * An earlier attempt wrote this head's record: only look for its approval, and never post another. A review list that
+ * cannot be read proves nothing, so the hold stays as it is for the next pass.
+ */
 async function lookForRecordedApproval(
   env: HoldEnv,
   hold: StoredApprovalHold,
   title: string,
 ): Promise<HoldResult> {
-  const existing = await approvalOnGithub(env, hold)
-  if (existing === null) leaveUnconfirmed(env, hold, title)
-  else recordApproval(env, hold, title, existing)
+  const look = await lookOnGithub(env, hold)
+  if (look.approvalId !== null) recordApproval(env, hold, title, look.approvalId)
+  else if (look.unreadable) {
+    env.store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, env.clock.now()))
+  } else leaveUnconfirmed(env, hold, title)
   return 'done'
 }
 
