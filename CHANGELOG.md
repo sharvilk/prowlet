@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- Stopping the service no longer cuts a GitHub write short. macOS now waits up to 180 seconds (`ExitTimeOut`, up from
+  launchd's default 20; a service that is not writing exits at once) between asking PRowlet to stop and ending it, enough for a publish attempt that has begun (its write, and
+  the retry or draft that follows a failed one) to finish. And once a stop is asked for (logout, a restart, a reload,
+  Ctrl-C), PRowlet starts no new publish attempt: a review not yet sent is reviewed again at the next start and posted
+  once, and a held approval or a withdrawal not yet sent waits for the next pass. Run `prowlet service install` (or `prowlet
+  init`) once to put the new setting into an installed service; `prowlet doctor` warns while it is missing.
+
 ## [0.1.0-beta.7] - 2026-12-08
 
 ### Added

@@ -27,6 +27,7 @@ import { main } from '../../src/core/cli.js'
 import { run as runCli } from '../../src/index.js'
 import { systemClock } from '../../src/ports/clock.js'
 import { MAX_CONFIG_BYTES, nodeApp, stateFolder } from '../../src/ports/app.js'
+import { attemptGate } from '../../src/core/stopGate.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { systemSleeper } from '../../src/ports/sleep.js'
 import { systemRng } from '../../src/ports/random.js'
@@ -47,6 +48,8 @@ const app = (env: Record<string, string> = {}) =>
     clock: systemClock,
     selfPid: process.pid,
   })
+
+const openGate = () => attemptGate(new AbortController().signal)
 
 describe('the GitHub reader and the review writer', () => {
   it('are built from the one token source `tokens()` returns, and each is built once', () => {
@@ -75,32 +78,74 @@ describe('the GitHub reader and the review writer', () => {
     const tokens = a.tokens()
     assert.equal(a.tokens(), tokens)
     a.github()
-    a.approvalWriter()
-    a.approvalWriter()
+    a.approvalWriter(openGate())
+    a.approvalWriter(openGate())
     a.github()
     assert.equal(seen.http.length, 1)
     assert.equal(seen.writer.length, 1)
     assert.equal(seen.http[0], tokens)
     assert.equal(seen.writer[0], tokens)
-    assert.equal(a.approvalWriter(), a.approvalWriter())
   })
 
   it('hand out the approval path’s writer with exactly its four calls, one instance', () => {
     const a = app()
-    assert.deepEqual(Object.keys(a.approvalWriter()), [
+    assert.deepEqual(Object.keys(a.approvalWriter(openGate())), [
       'createPendingReview',
       'createCommentReview',
       'createApprovalReview',
       'dismissReview',
     ])
-    assert.equal(a.approvalWriter(), a.approvalWriter())
-    assert.equal('deletePendingReview' in a.approvalWriter(), false)
+    assert.equal('deletePendingReview' in a.approvalWriter(openGate()), false)
+  })
+
+  it('a stop before an attempt starts refuses all of it; a stop after its first call refuses none of it', async () => {
+    let sent = 0
+    const ok = (): Promise<{ ok: true; reviewId: number }> => {
+      sent++
+      return Promise.resolve({ ok: true, reviewId: 1 })
+    }
+    const a = nodeApp({
+      env: {},
+      home: '/home/t',
+      processes: { run: () => Promise.reject(new Error('no program may be started')) },
+      clock: systemClock,
+      selfPid: 1,
+      makeWriter: () => ({
+        createPendingReview: ok,
+        createCommentReview: ok,
+        createApprovalReview: ok,
+        dismissReview: () => Promise.resolve({ ok: true, reviewId: 1, state: 'DISMISSED' }),
+        deletePendingReview: () => Promise.resolve({ ok: true }),
+      }),
+    })
+    const input = { repo: 'a/b', number: 1, commitId: 'c'.repeat(40), body: '', comments: [] }
+    const calls = (w: ReturnType<typeof a.approvalWriter>) => [
+      () => w.createPendingReview(input),
+      () => w.createCommentReview(input),
+      () => w.createApprovalReview(input),
+      () => w.dismissReview({ repo: 'a/b', number: 1, reviewId: 2, message: 'm' }),
+    ]
+    // A stop asked for before the attempt's first call: every call is refused and nothing is sent.
+    const early = new AbortController()
+    early.abort()
+    for (const call of calls(a.approvalWriter(attemptGate(early.signal)))) {
+      const result = await call()
+      assert.equal(result.ok, false)
+      assert.equal(!result.ok && result.kind, 'refused_after_stop')
+    }
+    assert.equal(sent, 0)
+    // A stop that lands after the first call: the rest of the attempt still goes through.
+    const late = new AbortController()
+    const writer = a.approvalWriter(attemptGate(late.signal))
+    assert.equal((await writer.createCommentReview(input)).ok, true)
+    late.abort()
+    for (const call of calls(writer)) assert.equal((await call()).ok, true)
+    assert.equal(sent, 4, 'the whole attempt that had begun was sent')
   })
 
   it('give the real writer a token source it asks for each request, never a copy of the token', () => {
     const a = app()
-    assert.equal(typeof a.approvalWriter().createPendingReview, 'function')
-    assert.equal(a.approvalWriter(), a.approvalWriter())
+    assert.equal(typeof a.approvalWriter(openGate()).createPendingReview, 'function')
   })
 })
 

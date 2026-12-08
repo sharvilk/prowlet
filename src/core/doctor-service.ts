@@ -17,6 +17,7 @@ import type { Ports } from './ports.js'
 import {
   configuredTimeouts,
   reviewLimitMs,
+  EXIT_TIMEOUT_SECONDS,
   detectManager,
   isOurs,
   serviceFacts,
@@ -44,6 +45,12 @@ const unxml = (text: string): string =>
 
 const unquote = (text: string): string =>
   text.replaceAll('%%', '%').replaceAll('\\"', '"').replaceAll('\\\\', '\\')
+
+/** Whether a LaunchAgent file gives launchd at least `EXIT_TIMEOUT_SECONDS` between SIGTERM and SIGKILL. */
+function hasExitTimeOut(text: string): boolean {
+  const found = /<key>ExitTimeOut<\/key>\s*<integer>(\d+)<\/integer>/.exec(text)
+  return found !== null && Number(found[1]) >= EXIT_TIMEOUT_SECONDS
+}
 
 type FileFacts = { nodePath: string; cliPath: string; path: string }
 
@@ -185,6 +192,16 @@ export async function serviceChecks(
             REINSTALL,
           ),
     )
+    if (manager.kind === 'launchd' && !hasExitTimeOut(text ?? '')) {
+      out.push(
+        result(
+          'service.stop_wait',
+          'warn',
+          `The service's startup file does not give macOS ${EXIT_TIMEOUT_SECONDS} seconds to finish a GitHub write when it stops the service, so a logout or restart can cut one short.`,
+          REINSTALL,
+        ),
+      )
+    }
     const here = setup.env['PATH'] ?? ''
     const differ: string[] = []
     const compared: string[] = []
