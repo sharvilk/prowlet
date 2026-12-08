@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.6] - 2026-12-08
+
 ### Added
 
 - `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each
