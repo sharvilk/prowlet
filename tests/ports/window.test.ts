@@ -529,6 +529,8 @@ describe('the limits', () => {
         sockets.push(socket)
         socket.on('error', () => undefined)
         socket.on('close', () => resolve(Date.now() - started))
+        // A server that never closes it must fail this test, not hang the run.
+        setTimeout(() => resolve(Number.POSITIVE_INFINITY), 3000).unref()
         if (write !== null) socket.on('connect', () => socket.write(write))
       })
     const silent = await closedWithin(null)
