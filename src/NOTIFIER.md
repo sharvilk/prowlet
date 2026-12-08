@@ -146,12 +146,15 @@ reminded without one), would otherwise stay untouched for good, so after the rem
 
 Condition rows are left out (the state database decides them), and dry rows are never read. The reads per hour are
 bounded by the number of due rows, not by how often the pass runs: each row is read at most once an hour in its first
-day and once every 6 hours after, 5 rows a pass at most (each is one request for the pull request and, while it is open
+day (twice if its answers cannot be read) and once every 6 hours after, 5 rows a pass at most (each is one request for the pull request and, while it is open
 and has a draft, a second for the review). The loop kicks the sender at the top of every turn (a turn is a watch pass, a
 review, or an idle wait of a few seconds up to the 60-second poll), so a backlog of N untouched rows costs about N reads
 an hour on the first day. The sender reads through the request reserve's guard, like the other background checks: its
 reads count toward `reserve_requests`, and while the reserve holds a read is refused, which `readTouch` turns into an
-unknown answer, looked at again `TOUCH_RETRY_MS` (30 minutes) later; reminders wait the same way. `readTouch` is not widened here: an item with no review id (`readTouch` then reads only the
+unknown answer, looked at again `TOUCH_RETRY_MS` (30 minutes) later; reminders wait the same way, so a reminder can
+wait for the hold plus up to 30 minutes. An unknown answer in the sweep backs off like an untouched one: after
+`TOUCH_RETRY_MS` in the item's first day and `SWEEP_LATE_MS` (6 hours) after, so an item that can never be read
+costs at most two reads an hour on its first day and one in six hours after. `readTouch` is not widened here: an item with no review id (`readTouch` then reads only the
 pull request) that the owner answered with a review of their own is not seen while the pull request stays open on the same head.
 
 ### Limits and failures

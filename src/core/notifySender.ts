@@ -85,6 +85,11 @@ function sweepEvery(item: { notifiedAt: number | null }, now: number): number {
   return age < SWEEP_EARLY_WINDOW_MS ? SWEEP_EARLY_MS : SWEEP_LATE_MS
 }
 
+/** When the sweep looks again at an item whose answer could not be read: after TOUCH_RETRY_MS in its first day, then with the late wait. */
+function sweepRetry(item: { notifiedAt: number | null }, now: number): number {
+  return sweepEvery(item, now) === SWEEP_EARLY_MS ? TOUCH_RETRY_MS : SWEEP_LATE_MS
+}
+
 export function createSender(deps: SenderDeps): Sender {
   const { store, clock, stop } = deps
   let running: Promise<void> | null = null
@@ -239,7 +244,8 @@ export function createSender(deps: SenderDeps): Sender {
    * Looks again at untouched items the reminders no longer cover (their reminder went out, there was
    * nothing to send to, or a send was given up), with what is left of the pass's read budget, so an item
    * the owner handled later still leaves the inbox. An untouched item is looked at again after an hour
-   * during its first day and after six hours later; an unreadable one after TOUCH_RETRY_MS.
+   * during its first day and after six hours later; an unreadable one after TOUCH_RETRY_MS in its first day and
+   * after six hours later, so an item that can never be read costs no more than two reads an hour, then one in six.
    */
   async function sweep(): Promise<void> {
     const room = MAX_TOUCH_READS - reads
@@ -254,7 +260,7 @@ export function createSender(deps: SenderDeps): Sender {
       const now = clock.now()
       if (touch === 'touched') store.markTouched(item.id, now)
       else if (touch === 'untouched') store.deferTouchCheck(item.id, now + sweepEvery(item, now))
-      else store.deferTouchCheck(item.id, now + TOUCH_RETRY_MS)
+      else store.deferTouchCheck(item.id, now + sweepRetry(item, now))
     }
   }
 

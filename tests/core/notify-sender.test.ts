@@ -756,14 +756,22 @@ describe('the touch sweep', () => {
     assert.deepEqual(r.gh.calls, [], 'not read before it is due')
   })
 
-  it('an unreadable item is looked at again after the usual retry', async () => {
+  it('an unreadable item is looked at again after the usual retry in its first day, and after six hours later', async () => {
     const r = rig()
     await reminded(r)
     r.gh.get = () => Promise.reject(new Error('offline'))
     r.clock.set(T0 + 7 * 3_600_000)
     await r.pass()
-    const [found] = store.listInboxCandidates(10).filter((n) => n.kind === 'draft_ready')
-    assert.equal(found?.touchRetryAt, T0 + 7 * 3_600_000 + TOUCH_RETRY_MS)
+    const row = () => store.listInboxCandidates(10).find((n) => n.kind === 'draft_ready')
+    assert.equal(row()?.touchRetryAt, T0 + 7 * 3_600_000 + TOUCH_RETRY_MS)
+    const late = T0 + SWEEP_EARLY_WINDOW_MS + 60_000
+    r.clock.set(late)
+    await r.pass()
+    assert.equal(
+      row()?.touchRetryAt,
+      late + SWEEP_LATE_MS,
+      'an item that can never be read backs off too',
+    )
   })
 
   it('shares the read cap with the reminders, and the reminders go first', async () => {
