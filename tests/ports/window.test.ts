@@ -591,7 +591,6 @@ describe('the limits', () => {
     })
     assert.ok(took >= limit - 100, `closed after ${took} ms, before the limit`)
     assert.ok(took < limit + 1500, `closed after ${took} ms`)
-    console.log(`drip closed after ${took} ms`)
   })
 
   it('drops a connection past the cap without answering it', async () => {
