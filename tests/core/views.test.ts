@@ -1,0 +1,429 @@
+// The view models over seeded rows: who waits, in what order, what counts as recent, and what is hidden
+// because the pull request moved on.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import type { StoredNotification } from '../../src/core/notifications.js'
+import {
+  INBOX_VERSION,
+  RECENT_MAX,
+  RECENT_WINDOW_MS,
+  activityView,
+  cleanText,
+  healthView,
+  inboxView,
+  pullRequestLink,
+  pullView,
+  usageView,
+} from '../../src/core/views.js'
+import type { HealthInput } from '../../src/core/views.js'
+import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
+import type { QueuedJob, StoredEvent, StoredPassUsage } from '../../src/core/watch-types.js'
+import { NO_USAGE } from '../../src/core/usage.js'
+
+const NOW = Date.parse('2026-11-25T21:00:00Z')
+const MIN = 60_000
+const HOUR = 60 * MIN
+const FAKE_TOKEN = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'
+
+let nextId = 1
+const note = (over: Partial<StoredNotification> = {}): StoredNotification => ({
+  id: nextId++,
+  kind: 'draft_ready',
+  jobId: 1,
+  repo: 'acme/api',
+  number: 412,
+  headSha: 'a'.repeat(40),
+  title: 'Add retry to the uploader',
+  summary: null,
+  counts: null,
+  reviewId: '77',
+  condition: null,
+  episode: null,
+  dry: false,
+  createdAt: NOW - 3 * HOUR,
+  notifiedAt: NOW - 3 * HOUR,
+  attempts: 0,
+  retryAt: null,
+  lastTouchedAt: null,
+  reminded: false,
+  reminderOf: null,
+  touchRetryAt: null,
+  ...over,
+})
+
+const job = (over: Partial<QueuedJob> = {}): QueuedJob => ({
+  id: 9,
+  repo: 'acme/api',
+  number: 412,
+  headSha: 'a'.repeat(40),
+  baseSha: 'b'.repeat(40),
+  baseRef: 'main',
+  title: 'Add retry to the uploader',
+  author: 'sam',
+  via: 'user',
+  state: 'queued',
+  source: 'notification',
+  attempts: 0,
+  failure: null,
+  findings: null,
+  dry: false,
+  rereview: false,
+  createdAt: NOW - 2 * HOUR,
+  updatedAt: NOW - 2 * HOUR,
+  ...over,
+})
+
+const healthInput = (over: Partial<HealthInput> = {}): HealthInput => ({
+  state: INITIAL_WATCH_STATE,
+  lock: { held: false },
+  jobs: [],
+  reviewsToday: 0,
+  usage: [],
+  zone: 'America/Los_Angeles',
+  now: NOW,
+  ...over,
+})
+
+const inbox = (
+  notifications: StoredNotification[],
+  jobs: QueuedJob[] = [],
+  state = INITIAL_WATCH_STATE,
+): ReturnType<typeof inboxView> =>
+  inboxView({ notifications, jobs, state, now: NOW }, healthView(healthInput({ state })))
+
+describe('inboxView: who is waiting', () => {
+  it('lists a sent draft_ready that nobody touched', () => {
+    const view = inbox([note()])
+    assert.equal(view.version, INBOX_VERSION)
+    assert.equal(view.counts.needsYou, 1)
+    assert.equal(view.needsYou[0]?.repo, 'acme/api')
+    assert.equal(view.needsYou[0]?.ageMs, 3 * HOUR)
+    assert.equal(view.needsYou[0]?.at, NOW - 3 * HOUR)
+  })
+
+  it('stops listing it once it was touched after it was sent', () => {
+    assert.equal(inbox([note({ lastTouchedAt: NOW - HOUR })]).counts.needsYou, 0)
+  })
+
+  it('still lists it when the touch is older than the notification', () => {
+    assert.equal(inbox([note({ lastTouchedAt: NOW - 4 * HOUR })]).counts.needsYou, 1)
+  })
+
+  it('keeps an item whose reminder went out, and ignores the reminder row itself', () => {
+    const first = note({ reminded: true })
+    const reminder = note({ kind: 'reminder', reminderOf: first.id, createdAt: NOW - HOUR })
+    const view = inbox([first, reminder])
+    assert.deepEqual(
+      view.needsYou.map((i) => i.id),
+      [first.id],
+    )
+  })
+
+  it('never lists a dry run, or kinds that do not wait on you', () => {
+    const view = inbox([
+      note({ dry: true }),
+      note({ kind: 'approved' }),
+      note({ kind: 'no_findings', number: 5 }),
+      note({ kind: 'failed', number: 6 }),
+    ])
+    assert.equal(view.counts.needsYou, 0)
+  })
+
+  it('lists an item that has not been sent yet, from its creation time', () => {
+    const view = inbox([note({ notifiedAt: null, createdAt: NOW - 5 * MIN })])
+    assert.equal(view.needsYou[0]?.ageMs, 5 * MIN)
+  })
+})
+
+describe('inboxView: needs-you versus draft-ready', () => {
+  it('carries the kind, the fixed reason and the counts', () => {
+    const view = inbox([
+      note({
+        kind: 'needs_you',
+        number: 7,
+        reviewId: null,
+        summary: 'The diff is too big to review in full',
+      }),
+      note({ number: 8, counts: { major: 1, nit: 2 }, summary: null }),
+    ])
+    const byNumber = (n: number) => view.needsYou.find((i) => i.number === n)
+    assert.equal(byNumber(7)?.kind, 'needs_you')
+    assert.equal(byNumber(7)?.why, 'The diff is too big to review in full')
+    assert.equal(byNumber(8)?.kind, 'draft_ready')
+    assert.equal(byNumber(8)?.why, null)
+    assert.deepEqual(byNumber(8)?.counts, { major: 1, nit: 2 })
+  })
+
+  it('lists a notice about PRowlet itself with no pull request and no link', () => {
+    const state = { ...INITIAL_WATCH_STATE, adminPause: { at: NOW - HOUR } }
+    const admin = note({
+      kind: 'needs_you',
+      jobId: null,
+      repo: null,
+      number: null,
+      headSha: null,
+      reviewId: null,
+      title: 'Claude reviews are switched off for this account',
+      condition: 'usage_limit',
+      episode: 'usage_limit:admin:1',
+    })
+    const view = inbox([admin], [], state)
+    assert.equal(view.needsYou[0]?.repo, null)
+    assert.equal(view.needsYou[0]?.url, null)
+    assert.equal(inbox([admin]).counts.needsYou, 0)
+  })
+})
+
+describe('inboxView: ordering', () => {
+  it('puts the newest first and breaks a tie by row id', () => {
+    const a = note({ number: 1, notifiedAt: NOW - 3 * HOUR })
+    const b = note({ number: 2, notifiedAt: NOW - HOUR })
+    const c = note({ number: 3, notifiedAt: NOW - HOUR })
+    assert.deepEqual(
+      inbox([a, b, c]).needsYou.map((i) => i.number),
+      [3, 2, 1],
+    )
+  })
+})
+
+describe('inboxView: recent', () => {
+  it('holds approved, no_findings and failed within the window, newest first', () => {
+    const view = inbox([
+      note({ kind: 'approved', number: 1, notifiedAt: NOW - 2 * HOUR }),
+      note({ kind: 'no_findings', number: 2, notifiedAt: NOW - HOUR }),
+      note({ kind: 'failed', number: 3, notifiedAt: NOW - 10 * MIN, summary: 'The review failed' }),
+      note({ kind: 'approved', number: 4, notifiedAt: NOW - RECENT_WINDOW_MS - MIN }),
+      note({ kind: 'approved', number: 5, dry: true }),
+      note({ kind: 'draft_ready', number: 6, lastTouchedAt: NOW }),
+    ])
+    assert.deepEqual(
+      view.recent.map((i) => i.number),
+      [3, 2, 1],
+    )
+  })
+
+  it('keeps only the newest few', () => {
+    const rows = Array.from({ length: RECENT_MAX + 5 }, (_, i) =>
+      note({ kind: 'approved', number: 100 + i, notifiedAt: NOW - (i + 1) * MIN }),
+    )
+    const view = inbox(rows)
+    assert.equal(view.recent.length, RECENT_MAX)
+    assert.equal(view.recent[0]?.number, 100)
+  })
+})
+
+describe('inboxView: an empty store', () => {
+  it('is all zeros and empty lists', () => {
+    const view = inbox([])
+    assert.deepEqual(view.counts, { needsYou: 0, superseded: 0 })
+    assert.deepEqual(view.needsYou, [])
+    assert.deepEqual(view.recent, [])
+    assert.equal(view.health.service.running, false)
+  })
+})
+
+describe('inboxView: a superseded item', () => {
+  it('is hidden and counted when a later notice is about another head', () => {
+    const old = note()
+    const later = note({ kind: 'approved', headSha: 'c'.repeat(40) })
+    const view = inbox([old, later])
+    assert.deepEqual(view.counts, { needsYou: 0, superseded: 1 })
+  })
+
+  it('keeps only the newest of two waiting items for the same pull request', () => {
+    const old = note({ headSha: 'a'.repeat(40) })
+    const fresh = note({ headSha: 'c'.repeat(40) })
+    const view = inbox([old, fresh])
+    assert.deepEqual(
+      view.needsYou.map((i) => i.id),
+      [fresh.id],
+    )
+    assert.equal(view.counts.superseded, 1)
+  })
+
+  it('is hidden when a job for another head was queued after it', () => {
+    const view = inbox([note()], [job({ headSha: 'd'.repeat(40), createdAt: NOW - HOUR })])
+    assert.deepEqual(view.counts, { needsYou: 0, superseded: 1 })
+  })
+
+  it('is not hidden by a job for the same head, an older job, or another pull request', () => {
+    const view = inbox(
+      [note()],
+      [
+        job({ id: 1 }),
+        job({ id: 2, headSha: 'd'.repeat(40), createdAt: NOW - 5 * HOUR }),
+        job({ id: 3, number: 99, headSha: 'd'.repeat(40) }),
+      ],
+    )
+    assert.equal(view.counts.needsYou, 1)
+  })
+
+  it('is not hidden by a notice about a different pull request', () => {
+    const view = inbox([note(), note({ number: 9, headSha: 'c'.repeat(40) })])
+    assert.equal(view.needsYou.find((i) => i.number === 412) !== undefined, true)
+  })
+})
+
+describe('outside text', () => {
+  it('cleans a title: one line, no invisible or control characters, no secret', () => {
+    const view = inbox([note({ title: `Fix\u202e the\nbug\u0007 ${FAKE_TOKEN} \u200bnow` })])
+    const title = view.needsYou[0]?.title ?? ''
+    assert.ok(!title.includes(FAKE_TOKEN))
+    const hidden = [...title].filter((ch) => {
+      const cp = ch.codePointAt(0) ?? 0
+      return cp < 0x20 || (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x202a && cp <= 0x202e)
+    })
+    assert.deepEqual(hidden, [])
+    assert.match(title, /^Fix the bug REDACTED-/)
+  })
+
+  it('cuts a long title', () => {
+    assert.ok(cleanText('x'.repeat(5000), 150).length <= 150)
+  })
+
+  it('builds the link from the stored repo and number only', () => {
+    const view = inbox([note({ title: 'see https://evil.example/pull/1' })])
+    assert.equal(view.needsYou[0]?.url, 'https://github.com/acme/api/pull/412')
+    assert.equal(pullRequestLink('acme/api', 0), null)
+    assert.equal(pullRequestLink('acme/../x', 1), null)
+    assert.equal(pullRequestLink('acme/api?x=1', 1), null)
+    assert.equal(pullRequestLink('acme/api/extra', 1), null)
+    assert.equal(pullRequestLink(null, 1), null)
+  })
+})
+
+describe('healthView', () => {
+  it('reports a running service, the queue and the holds', () => {
+    const state = {
+      ...INITIAL_WATCH_STATE,
+      lastPassAt: NOW - 40_000,
+      paused: true,
+      pausedAt: NOW - HOUR,
+      pausedFor: 'usage-limit' as const,
+      throttle: { streak: 1, until: NOW + MIN },
+    }
+    const health = healthView(
+      healthInput({
+        state,
+        lock: { held: true, pid: 4123 },
+        jobs: [
+          job({ state: 'reviewing' }),
+          job({ id: 10, state: 'queued' }),
+          job({ id: 11, state: 'failed' }),
+        ],
+        reviewsToday: 3,
+      }),
+    )
+    assert.deepEqual(health.service, { running: true, pid: 4123 })
+    assert.equal(health.lastCheckAt, NOW - 40_000)
+    assert.deepEqual(health.paused, { by: 'prowlet', since: NOW - HOUR })
+    assert.deepEqual(health.throttle, { until: NOW + MIN })
+    assert.deepEqual(health.queue, { reviewing: 1, queued: 1, backlog: 0, failed: 1 })
+    assert.equal(health.interrupted, false)
+    assert.equal(health.today.reviews, 3)
+  })
+
+  it('says a review was cut off only when no service runs', () => {
+    const jobs = [job({ state: 'reviewing' })]
+    assert.equal(healthView(healthInput({ jobs })).interrupted, true)
+    assert.equal(healthView(healthInput({ jobs, lock: { held: true, pid: 1 } })).interrupted, false)
+  })
+
+  it('leaves out an ended throttle and a cleared usage limit', () => {
+    const state = {
+      ...INITIAL_WATCH_STATE,
+      throttle: { streak: 1, until: NOW - 1 },
+      usageLimit: {
+        until: NOW + HOUR,
+        hits: 1,
+        relimits: 0,
+        cleared: true,
+        failedChecks: 0,
+        at: NOW - HOUR,
+        scope: 'x',
+        source: 'reset' as const,
+        resetText: null,
+      },
+    }
+    const health = healthView(healthInput({ state }))
+    assert.equal(health.throttle, null)
+    assert.equal(health.usageLimit, null)
+  })
+})
+
+describe('activityView and usageView', () => {
+  const event = (id: number, at: number, repo: string | null = 'acme/api'): StoredEvent => ({
+    id,
+    at,
+    kind: 'review_done',
+    repo,
+    number: repo === null ? null : 412,
+    headSha: null,
+    detail: 'review done: 2 findings',
+  })
+  const pass = (jobId: number, at: number, outputTokens: number): StoredPassUsage => ({
+    jobId,
+    attempt: 1,
+    pass: 'correctness',
+    at,
+    outcome: 'done',
+    repo: 'acme/api',
+    number: 412,
+    inputTokens: 1,
+    outputTokens,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: 0.5,
+    turns: 1,
+    durationMs: 1000,
+    apiDurationMs: 900,
+    models: [],
+  })
+
+  it('lists history newest first and cuts to the limit', () => {
+    const rows = activityView(
+      [event(1, NOW - 3 * MIN), event(2, NOW - MIN), event(3, NOW - 2 * MIN)],
+      2,
+    )
+    assert.deepEqual(
+      rows.map((r) => r.id),
+      [2, 3],
+    )
+    assert.deepEqual(activityView([], 5), [])
+  })
+
+  it('sums today, the last 7 days and all time', () => {
+    const view = usageView(
+      [pass(1, NOW - MIN, 10), pass(2, NOW - 3 * 24 * HOUR, 20), pass(3, NOW - 30 * 24 * HOUR, 40)],
+      'UTC',
+      NOW,
+    )
+    assert.equal(view.attempts.length, 3)
+    assert.equal(view.totals.today.outputTokens, 10)
+    assert.equal(view.totals.last7Days.outputTokens, 30)
+    assert.equal(view.totals.allTime.outputTokens, 70)
+    assert.equal(NO_USAGE.outputTokens, null)
+  })
+
+  it('describes one pull request from every record about it', () => {
+    const waiting = note()
+    const view = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [waiting, note({ number: 9 })],
+      jobs: [job()],
+      outcomes: [],
+      events: [event(1, NOW - MIN), event(2, NOW - MIN, 'acme/web')],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    assert.equal(view.url, 'https://github.com/acme/api/pull/412')
+    assert.equal(view.title, 'Add retry to the uploader')
+    assert.equal(view.notifications.length, 1)
+    assert.equal(view.notifications[0]?.waiting, true)
+    assert.equal(view.activity.length, 1)
+    assert.equal(view.jobs[0]?.state, 'queued')
+  })
+})

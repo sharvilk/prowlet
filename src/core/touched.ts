@@ -23,6 +23,25 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
+/**
+ * Whether the condition a notification is about still stands, from the state database alone. A
+ * notification about a pull request has no condition and is never "standing".
+ */
+export function conditionStands(
+  item: Pick<WaitingNotification, 'condition' | 'episode'>,
+  state: WatchState,
+): boolean {
+  if (item.condition === 'breaker') return readBreaker(state.breaker).raised
+  if (item.condition === 'usage_limit') {
+    // Two notices share the condition: an administrator's switch-off (cleared by a review that
+    // works) and PRowlet's own pause (cleared by `prowlet resume`).
+    const admin = item.episode?.startsWith(`usage_limit:${ADMIN_EPISODE}`) === true
+    if (admin) return state.adminPause !== null
+    return state.paused && state.pausedFor === 'usage-limit'
+  }
+  return false
+}
+
 export async function readTouch(
   http: GithubHttp,
   item: WaitingNotification,
@@ -30,16 +49,7 @@ export async function readTouch(
   now: number,
   signal?: AbortSignal,
 ): Promise<TouchReading> {
-  if (item.condition === 'breaker') {
-    return readBreaker(state.breaker).raised ? 'untouched' : 'touched'
-  }
-  if (item.condition === 'usage_limit') {
-    // Two notices share the condition: an administrator's switch-off (cleared by a review that
-    // works) and PRowlet's own pause (cleared by `prowlet resume`).
-    const admin = item.episode?.startsWith(`usage_limit:${ADMIN_EPISODE}`) === true
-    if (admin) return state.adminPause !== null ? 'untouched' : 'touched'
-    return state.paused && state.pausedFor === 'usage-limit' ? 'untouched' : 'touched'
-  }
+  if (item.condition !== null) return conditionStands(item, state) ? 'untouched' : 'touched'
   if (item.repo === null || item.number === null || !REPO.test(item.repo)) return 'unknown'
   try {
     const options = signal === undefined ? {} : { signal }

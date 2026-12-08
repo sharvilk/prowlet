@@ -2121,6 +2121,8 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-common.ts   withState: read the configuration, open the state database, close it, map errors to one line
  command-status.ts   command-queue.ts   command-review.ts   command-pause.ts   command-log.ts   command-run.ts   command-start.ts
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
+ command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
+ views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
  history.ts          every sentence shown about the queue and the history (fixed text, a table per kind)
@@ -2216,6 +2218,67 @@ setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a wh
 a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file is not an error.
+
+## The view models and `prowlet inbox` (`views.ts`, `command-inbox.ts`)
+
+`views.ts` turns the rows the store already keeps into plain data. It is pure: no clock (`now` is an argument), no I/O
+and no printing. `prowlet status` reads its shared facts from `healthView`, and `prowlet inbox` prints `inboxView`, so a
+window or a script reading them later shows the same facts.
+
+```text
+  store rows                                     views.ts (pure)                 who prints it
+  notifications (listRecent 500) ─┐
+  jobs (queued/backlog/reviewing) ┼─► inboxView ───► { needsYou, recent, counts } ─► command-inbox.ts (screen, --json)
+  state (holds, pause, breaker)  ─┤                          ▲
+  lock, jobs, usage rows, today  ─┴─► healthView ───► health ┘                    ─► command-status.ts (its rows)
+  events                          ───► activityView        pullView (one pull request) and usageView: data only, no command yet
+```
+
+What each function decides, from the code:
+
+| Function | Decides |
+| --- | --- |
+| `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts and today's reviews and usage. |
+| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and not touched since (`lastTouchedAt` null or earlier than when it was sent, which is the rule `reminder.ts` and `listWaiting` use, except that an item whose reminder went out stays, and one not sent yet is listed from its creation). A notice about PRowlet itself (a condition) waits while `conditionStands` says it still stands. Newest first, row id breaking a tie. `recent`: `approved`, `no_findings` and `failed`, not dry, within 24 hours, newest first, 10 at most. |
+| superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows the pull request moved on: a later non-reminder notice about it for another head, a later waiting item for it, or a job queued later for another head. A closed pull request is known only through `lastTouchedAt`, which the service's touched check writes from GitHub; the inbox never calls GitHub. |
+| `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first. |
+| `activityView`, `usageView` | The history, newest first and cut to a limit; the attempts with the sums for today, 7 days and all time (the same as `prowlet usage --json`). |
+
+Outside text: a pull request's title is the only text a stranger wrote. `cleanText` runs the notifier's `cleanLine`
+(control, invisible and direction characters out, one line), redacts secrets and home paths, then cuts to the
+notifier's title length. A notification's summary and a history row's detail are PRowlet's fixed sentences; they are
+cleaned the same way as a precaution. The link is `pullRequestLink(repo, number)`: `https://github.com/<repo>/pull/<n>`
+only when the stored repository is a plain `owner/name` and the number a positive whole number, else null. The inbox
+never reads the GitHub token (`app.tokens()` is not called).
+
+`prowlet inbox` prints
+
+```text
+prowlet inbox   1 needs you
+
+  needs you
+    acme/api#412  needs you  2 h ago  “Add retry to the uploader”
+      The diff is too big to review in full
+      https://github.com/acme/api/pull/412
+
+  recent (last 24 h)
+    acme/auth#31  approved  12 min ago  “Bump the session library”
+
+  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
+```
+
+and `prowlet inbox --json` prints `InboxView` on one line. The document, version 1, is `{ version, generatedAt,
+counts: { needsYou, superseded }, needsYou: Item[], recent: Item[], health }`, with `Item = { id, kind, repo, number,
+title, why, counts, at, ageMs, url }`; every field is described in [../../README.md](../../README.md#the-inbox-and-its-json),
+with an example. Times are milliseconds since 1970 and the keys are camelCase like `prowlet usage --json`. The version
+changes only when a field is removed or its meaning changes.
+
+Errors: a bad configuration, a state database that cannot be opened or is newer, and any argument other than `--json`
+(`prowlet: usage: prowlet inbox [--json]`, exit 2) are the same lines every stateful command prints. An empty store prints
+"nothing needs you" and a document with empty lists.
+
+Tests: `tests/core/views.test.ts` (each function over seeded rows) and `tests/core/inbox-command.test.ts` (both outputs,
+cleaning, the fake token never present).
 
 ## The top-up pass (`panel.ts`)
 

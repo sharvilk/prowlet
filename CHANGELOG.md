@@ -12,6 +12,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet inbox`: what needs you (drafts and decisions nobody has touched), what finished in the last day, and whether
+  PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
+  one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
 - `[limits] reserve_requests` (off unless set; `0` is none): GitHub requests left alone for your other tools. When a
   response shows fewer left in the hour, the watch pass, its confirmations, the claim sweep, the head-move pass and held
   approvals stop, and the background checks (the notifications poll included) and new reviews wait for GitHub's hourly
