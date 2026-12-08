@@ -1,7 +1,7 @@
 // `prowlet inbox [--json]`: what needs you, what finished lately and whether PRowlet is healthy, read from the
 // state database only (GitHub is not asked). "Needs you" means untouched as far as PRowlet has checked: the
-// service looks at an item once, when its 4-hour reminder goes out. The human screen shows PRowlet's fixed words and, quoted, each pull request's
-// cleaned title; `--json` prints the document `inboxView` returns, on one line.
+// service looks at an item once, when its 4-hour reminder is due. The human screen shows PRowlet's fixed words
+// and, quoted, each pull request's cleaned title; `--json` prints the document `inboxView` returns, on one line.
 //
 //   prowlet inbox   2 need you
 //
@@ -33,7 +33,7 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
     const now = clock.now()
     const zone = config.schedule.timeZone
     const health = readHealth(store, await app.lock.inspect(), zone, now)
-    const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT)
+    const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
     const view = inboxView(
       {
         notifications: store.listRecent(INBOX_ROWS),
@@ -58,6 +58,11 @@ function screen(view: ReturnType<typeof inboxView>): string {
   if (needsYou.length > 0) {
     lines.push('', '  needs you')
     for (const item of needsYou) lines.push(...describe(item, 'needs you'))
+  }
+  if (view.truncated) {
+    lines.push(
+      `    older items are not shown: only the newest ${INBOX_CANDIDATE_LIMIT} are looked at`,
+    )
   }
   if (recent.length > 0) {
     lines.push('', '  recent (last 24 h)')

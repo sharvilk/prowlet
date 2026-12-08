@@ -328,10 +328,12 @@ describe('inboxView: a superseded item', () => {
 })
 
 describe('inboxView: truncated', () => {
-  it('is false below the limit and true when the candidates fill it', () => {
+  it('is false up to the limit and true only when more candidates exist, which are not shown', () => {
     assert.equal(inbox([note()]).truncated, false)
-    const full = Array.from({ length: INBOX_CANDIDATE_LIMIT }, (_, i) => note({ number: 1000 + i }))
-    const view = inbox(full)
+    const rows = (n: number) =>
+      Array.from({ length: n }, (_, i) => note({ id: 5000 - i, number: 1000 + i }))
+    assert.equal(inbox(rows(INBOX_CANDIDATE_LIMIT)).truncated, false, 'exactly full: nothing cut')
+    const view = inbox(rows(INBOX_CANDIDATE_LIMIT + 1))
     assert.equal(view.truncated, true)
     assert.equal(view.counts.needsYou, INBOX_CANDIDATE_LIMIT)
     assert.equal(inboxDocument(view).truncated, true)

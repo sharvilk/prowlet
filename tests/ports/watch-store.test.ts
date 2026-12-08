@@ -1356,6 +1356,42 @@ describe('the notification outbox', () => {
     store.close()
   })
 
+  it('reads supersede facts from the oldest candidate of each pull request, for that repository only, past one batch', async () => {
+    const store = await openWatchStore(':memory:')
+    const raise = (over: Partial<NewNotification>): number => {
+      const id = store.raiseNotification(note({ kind: 'draft_ready', ...over }))
+      assert.ok(id)
+      return id
+    }
+    const first = raise({ number: 1, episode: 'c1' })
+    const between = raise({ number: 1, episode: 'b', kind: 'no_findings', headSha: 'b'.repeat(40) })
+    const second = raise({ number: 1, episode: 'c2' })
+    raise({ repo: 'acme/web', number: 1, episode: 'w', kind: 'no_findings' })
+    const pick = (ids: number[]) => store.listRecent(5000).filter((n) => ids.includes(n.id))
+    assert.deepEqual(
+      store
+        .listSupersedingNotifications(pick([first, second]))
+        .map((n) => n.id)
+        .sort((a, b) => a - b),
+      [between, second],
+      'newer than the oldest candidate of the pull request, and not another repository',
+    )
+    const candidates: number[] = []
+    const later: number[] = []
+    for (let i = 0; i < 650; i++) candidates.push(raise({ number: 2000 + i, episode: `k${i}` }))
+    for (let i = 0; i < 650; i++) {
+      later.push(
+        raise({ number: 2000 + i, episode: `m${i}`, kind: 'no_findings', headSha: 'c'.repeat(40) }),
+      )
+    }
+    const found = new Set(store.listSupersedingNotifications(pick(candidates)).map((n) => n.id))
+    assert.ok(
+      later.every((id) => found.has(id)),
+      'every pull request across three batches',
+    )
+    store.close()
+  })
+
   it('keeps every handled notification when notifications_kept is not set', async () => {
     const store = await openWatchStore(':memory:')
     for (let n = 0; n < 1005; n++) {

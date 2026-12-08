@@ -49,8 +49,8 @@ export const RECENT_MAX = 10
 export const INBOX_ROWS = 500
 /**
  * The most waiting rows the inbox looks at: the newest 1000 untouched draft-ready and needs-you rows. Older
- * ones are not shown, and `truncated` says so. A condition notice that no longer stands counts until
- * it is marked touched.
+ * ones are not shown, and `truncated` says so. Rows that no longer wait on the owner still take a place: a
+ * superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to.
  */
 export const INBOX_CANDIDATE_LIMIT = 1000
 
@@ -223,7 +223,11 @@ export type InboxItem = {
 export type InboxInput = {
   /** The newest notification rows, in any order (`listRecent(INBOX_ROWS)`): `recent` reads them. */
   notifications: readonly StoredNotification[]
-  /** The candidate waiting rows, newest 1000 (`listInboxCandidates(INBOX_CANDIDATE_LIMIT)`); `isWaiting` still decides. */
+  /**
+   * The candidate waiting rows, newest first, asked for with one more than the limit
+   * (`listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)`): the newest `INBOX_CANDIDATE_LIMIT` are looked at, and a row
+   * past them only says that older ones exist. `isWaiting` still decides.
+   */
   waiting: readonly StoredNotification[]
   /** What can supersede the candidates, however many newer rows exist (`listSupersedingNotifications(waiting)`). */
   superseding: readonly StoredNotification[]
@@ -244,7 +248,7 @@ export type InboxView = {
      */
     superseded: number
   }
-  /** The candidate list was cut at `INBOX_CANDIDATE_LIMIT`: older waiting rows exist and are not shown. */
+  /** More candidates than `INBOX_CANDIDATE_LIMIT` exist: the oldest are not looked at, so not shown. */
   truncated: boolean
   needsYou: InboxItem[]
   recent: InboxItem[]
@@ -335,7 +339,10 @@ function dropRepeatedConditions(rows: readonly StoredNotification[]): StoredNoti
 
 export function inboxView(input: InboxInput, health: HealthView): InboxView {
   const { notifications, jobs, state, now } = input
-  const waiting = input.waiting.filter((n) => isWaiting(n, state)).sort(newestFirst)
+  const waiting = input.waiting
+    .slice(0, INBOX_CANDIDATE_LIMIT)
+    .filter((n) => isWaiting(n, state))
+    .sort(newestFirst)
   const live = dropRepeatedConditions(waiting).filter(
     (n) => !isSuperseded(n, input.superseding, jobs),
   )
@@ -347,7 +354,7 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     version: INBOX_VERSION,
     generatedAt: now,
     counts: { needsYou: live.length, superseded: waiting.length - live.length },
-    truncated: input.waiting.length >= INBOX_CANDIDATE_LIMIT,
+    truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
     needsYou: live.map((n) => itemOf(n, now)),
     recent: recent.map((n) => itemOf(n, now)),
     health,
