@@ -37,6 +37,7 @@ Layers (derived from the code)
  │               (see core/README.md, "The scheduler")                    │
  │  pretrust.ts: the pre-trust scan for steering text and hidden          │
  │               characters (see core/README.md, "The pre-trust scan")    │
+ │  localApi.ts: the read-only local API's guards and endpoints (core/README.md)  │
  │  command-*.ts, toml.ts, config.ts, history.ts, lockfile.ts,            │
  │  reviewRecord.ts: the stateful commands and what they read             │
  │               (see core/README.md, "The configuration file ...")       │
@@ -62,6 +63,7 @@ Layers (derived from the code)
  │  app.ts, lockfile.ts, reviewRunner.ts: the files, the single-instance lock and the     │
  │                 engine call behind the commands (see ports/README.md)  │
  │  notifier.ts, notifyMacos.ts, notifyWebhook.ts: notifier channels      │
+ │  window.ts    the local API's server on 127.0.0.1 and its token file   │
  └─────────────────────────────────────────────────────────────────────────┘
 
  tests/  mirrors src/; tests hand the core fakes (tests/fakes.ts): a clock that moves when told,
@@ -144,14 +146,14 @@ prowlet status
   account      @octo-owner (stays the same if you switch accounts in gh)
   last check   40 s ago
   queue        0 reviewing · 2 queued · 1 backlog · 0 failed
-  today        3 reviews, no daily cap
+  today        3 reviews, no daily cap   (with a limit set: 3 of 20 reviews (max_reviews_per_day in config.toml))
   usage        today 3 reviews · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
   last review  12 min ago, a dry run: nothing was posted
   notify       2 notifications not sent yet; `prowlet start` sends them
   notify       1 notification could not be sent and was given up on; check the notify settings in config.toml
   notify       the webhook did not take 3 notifications since 2026-11-25 09:12 (the last 5 min ago); check its settings in config.toml
   clones       1.2 GiB of 20 GiB
-  repository   acme/api: PRowlet cannot read what it recorded to tell this repository apart, so it will not approve pull requests there; reviews are not affected
+  repository   acme/api: PRowlet cannot read the GitHub id it recorded for this repository, so every review there comes to you in the inbox instead of being posted or approved
   re-reviews   acme/api#412  3
   next         waiting until 2026-11-25 07:00: quiet hours
   last error   2026-11-25 12:55  acme/api#12  first line of what Claude printed
@@ -182,7 +184,7 @@ text from Claude, and only at your terminal. `paused` says who paused: you, or P
 came back five times in a row. The `condition` row for an administrator's switch-off shows until a review works. `today` counts reviews started on the local day. `usage` is what the review attempts that ended today used of your Claude: how many attempts (a failed or stopped one counts, so this can exceed the `today` row's reviews), their output tokens and the API-equivalent dollars `claude` reported (see `usage` below); a figure no pass reported is `-` and the dollars carry a `*` when some pass reported nothing; it reads `today 0 attempts` when none ran. The usage table is created when the state file is opened, so the row is always there. `clones` is the disk space PRowlet's own clones use
 (`<state folder>/clones`, as `du` counts it, the temporary folder of a crashed clone included) against `[clones] max_gib`;
 past the limit it adds `; no new clone is made until the store is under the limit`, and when the folder cannot be measured
-it says `the clone store could not be measured; limit 20 GiB`. `repository` appears only for a repository whose recorded GitHub id cannot be read (a stored value that is not a number): it says PRowlet will not approve pull requests there and that reviews are not affected. There is no row for a repository whose id reads fine. `next` is left out while reviewing is paused, because the `paused` row already says it. `re-reviews` has one row per pull request that PRowlet queued a fresh review for after its head moved: `owner/name#number`
+it says `the clone store could not be measured; limit 20 GiB`. `repository` appears only for a repository whose recorded GitHub id cannot be read (a stored value that is not a number), and only where `approve = true` and the repository is still on the allow-list (with approve off nothing changes, so there is no row). It says every review there comes to you in the inbox instead of being posted or approved, which is what an unreadable id does to a review where approve is on. There is no row for a repository whose id reads fine. `next` is left out while reviewing is paused unless a review is running (then it says so); the `paused` row says the rest. `today` names `max_reviews_per_day in config.toml` when a daily limit is set. `re-reviews` has one row per pull request that PRowlet queued a fresh review for after its head moved: `owner/name#number`
 and how many it has queued (any state, no cap); none when there are none, and an older state file without the column shows none. `last review` appears once a review has finished: how long
 ago, and `, a dry run: nothing was posted` when it was one (see `--dry` below). The second `condition` shows from the
 moment the circuit breaker first trips until a review works: `paused until <time>` while reviews are held, and
@@ -289,7 +291,7 @@ Exit 0 otherwise. The switch is one of three keys; the others are the switch in 
 
 ### pause and resume
 
-`pause` sets a switch in the state database; while it is on, the scheduler starts nothing (`next` says `paused by you`),
+`pause` sets a switch in the state database; while it is on, the scheduler starts nothing (the `paused` row says `by you`, and `next` is left out unless a review is running),
 but the watcher still finds and queues requests, so nothing is lost. It survives restarts and applies to every process
 using the state folder. `resume` clears it (the owner's pause or one PRowlet made itself after the usage limit came back five times in a row, with
 the queue kept) and, whichever pause it ends, sets the re-limit count back to 0. Both say what they did (`paused: no review starts until `prowlet resume`;
@@ -904,7 +906,7 @@ The state database is probed once up front and read again by the service and ver
 | `config.link` (only when it applies) | | `` `config.toml` is a link to a file outside the state folder (<path>); the permissions of that file's folder decide who can reach it.`` | |
 | `account.pinned` (only when `config.toml` reads; the id is a stable key in `--json`) | ``PRowlet acts as the GitHub account @<login>, even if you switch accounts in gh.`` | | |
 | `review.model` (only when `config.toml` reads) | `Reviews run on your default Claude model (`review_model` is not set).` or `Reviews run on the model `<name>` (`review_model` in `config.toml`).` | | |
-| `config.read` | `` `config.toml` reads with the strict reader.`` | | `` `config.toml` could not be read (it is not a file, or it is too large).``; `` `config.toml` has problems.`` with one line per problem, as `init` prints them; a file with no `[github] account` has the one line ``config.toml does not say which GitHub account PRowlet acts as: run `prowlet init``` (the sentence says to run `prowlet init`) |
+| `config.read` | `` `config.toml` reads with the strict reader.`` | | `` `config.toml` could not be read (it is not a file, or it is too large).``; `` `config.toml` has problems.`` with one line per problem, as `init` prints them; a file with no `[github] account` has the one line `` config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (the sentence says to run `prowlet init`) |
 | `approval.stale.<owner/name>` (one per repository with `approve = true` in `config.toml`; only when the file reads) | `<repo>: its default branch dismisses approvals on new commits.` | `<repo>: its default branch does not dismiss approvals on new commits; approval will need your acknowledgement for this repository.` (with the fix `To accept it, set accept_stale_approval = true in this repository's entry of config.toml.`; with `accept_stale_approval = true` in the entry the result is `ok` and says `accept_stale_approval = true accepts that, so approval is allowed there`); `<repo>: whether its default branch dismisses approvals on new commits could not be read; approval will need your acknowledgement for this repository.` (rulesets say nothing and classic branch protection could not be read: it needs admin on the repository, rulesets do not); for an `owner/*` pattern, `<pattern>: approval is on for every repository it covers, which doctor cannot list; approval will need your acknowledgement for this repository.` (the pattern as written in `config.toml`, with the fix `Name a repository in config.toml to have doctor check it.`) | |
 | `state.mode` | `The state folder is yours only.` | `The state folder does not exist yet.` | `The state folder is not a folder.` (the path is a file; move it aside and run `prowlet init`); `The state folder can be entered by other users.` (`chmod 700`; the mode checked is the link's target); `The state folder is a link to something that is not there.` |
 | `shims` | `` `claude` and `node` do not resolve into a version manager's folder.`` | `` `claude` resolves into <asdf, nvm, volta, fnm, mise, rtx, pyenv, nodenv, rbenv, proto or n>'s folder; ...: a version manager's launcher reads version files from the working folder, which in a review is the untrusted checkout.`` | |

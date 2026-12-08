@@ -336,7 +336,15 @@ listOutcomePulls(limit)          distinct { repo, number } with a not-forgotten 
                                  newest outcome first, at most `limit`
 forgetOutcomes(repo, number, now)  sets outcome_forgotten_at on that pull request's rows that have an outcome and are
                                  not already forgotten; returns how many; deletes nothing
+listPullJobs(repo, number, limit)  that pull request's jobs in any state, newest first by id, at most `limit` (a limit
+                                 of 0 or less, or a fraction, is floored at 0); `LIST_PULL_JOBS_SQL` seeks on the
+                                 (repo, number) index, never the whole table
+changeMark()                     a text that differs after any write to the database, by this connection or another
+                                 process: SQLite's `data_version` (other connections) with `total_changes()` (this one)
 ```
+
+The local API's `/api/inbox` reuses its last answer for 1.5 s while `changeMark()` is unchanged; `data_version` alone would
+not do, because it does not move for the connection's own writes.
 
 ### The approval record and the holds (version 13)
 
@@ -427,7 +435,8 @@ over ordinary review failures: the streak, the trips, when reviews are held unti
 raised; empty after a review worked), `lastReview` (when the last review finished and whether it was a dry run),
 `lastServerAttempt` (the time of the last claim-time 5xx that counted as an attempt, for the whole queue, and whether a whole claim, every one of its GitHub reads, has worked since),
 `startedWith` (the version, node and command file of the PRowlet that last started the loop, and when; init and service install compare it with their own to decide whether a live service must be restarted),
-`notifyFailures` (per notification channel, how many notifications it did not take while another channel delivered them, since when and the last time; a channel that sends clears its entry, and the next send, even one with nothing to send, drops an entry for a channel the config no longer turns on)
+`notifyFailures` (per notification channel, how many notifications it did not take while another channel delivered them, since when and the last time; a channel that sends clears its entry, and the next send, even one with nothing to send, drops an entry for a channel the config no longer turns on),
+`windowStatus` (the local API of a running service: the port it asked for and why it is not listening, in_use or failed, or null while it listens, and the id of the serving process; null before any start and after a clean stop; status and doctor show it only while that process holds the lock)
 <!-- kv-keys:end -->
 
 `recordPending(items, now, statePatch)` is the one write that finds work: it adds the pending rows and applies the
@@ -509,10 +518,48 @@ repo_pins   repo           lower-case owner/name as the watcher keys it   (prima
 20 digits is refused with a `StoreError`. The watcher calls it at its two pull reads (a pending pull request being decided, and a
 job being claimed), only for a repository still on the allow-list, and a store error there is swallowed: it is not a failed
 read of the pull request. For a repository watched before this version, the first read after the upgrade becomes the pin;
-`prowlet status` shows a `repository` row only for a repository whose recorded id reads as null (the owner is told PRowlet will not approve there). Readers do not throw for what the
+`prowlet status` shows a `repository` row only for a repository whose recorded id reads as null (where approve is on, every review there goes to the owner in the inbox instead of being posted or approved, and status says so). Readers do not throw for what the
 file holds: `getPin` answers null for a missing row or a stored value that is not 1 to 20 digits, `listPins` shows such a value as
 null, and the read-only reader (`openStateReadOnly`) answers an empty list for a file from before version 9, which has no table.
 A pull request answer with no usable id is still read and queued; it only pins nothing.
+
+## window.ts: the local API's server
+
+`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the read-only local API (the pure handler,
+its guards and every endpoint are in [../core/README.md](../core/README.md#the-local-api-localapits-command-windowts-portswindowts)). It is the only file that imports a network module, and it only accepts connections: it makes no outgoing request (`tests/lint/github-read-only.test.ts` names it as a holder of
+`network` on purpose).
+
+```text
+ start ─► window.token() ─► issueToken: <state folder>/window-token  (a new token each start: 43 base64url characters, mode 0600)
+       └► window.listen({ port, handle }) ─► node:http server on 127.0.0.1, exclusive
+              socket ─► requestListener ─► handle(request) ─► status + fixed headers + JSON
+              (peer = socket.remoteAddress, port = socket.localPort: facts of the connection, never of a header)
+```
+
+- **Token:** every start (`issueToken`) writes a new token (`crypto.randomBytes(32)`) through `files.writeAtomic` (a
+  temporary file renamed into place) with mode 0600, making the folder 0700 if it is new, whatever the file held before
+  (an old token, a link, other content). The old token, and every session made with it, stops working at the restart.
+- **Session ids:** `newSessionId` is 32 random bytes as 43 base64url characters; the handler keeps them in memory.
+- **`pid`:** the id of the serving process (`process.pid`); `command-window.ts` records it in `windowStatus`.
+- **`safeEqual`:** SHA-256 of both texts, then `crypto.timingSafeEqual`, so the compare time does not depend on the
+  length or on where the texts differ.
+- **Limits:** at most 32 connections (an extra one is dropped); every connection is destroyed after 5 s without a byte
+  (`socket.setTimeout`), so a socket that sends nothing, or stops in the middle of a header, cannot hold one of the 32 for
+  longer; 5 s from a complete request to its answer (`503`, then the socket is destroyed); a POST body read only when the
+  handler asks and at most 1 KiB (`413` and `Connection: close`; a declared `Content-Length` over it is refused without
+  reading); header and request timeouts of 5 s, checked once a second (`connectionsCheckingInterval: 1000`; Node's
+  default is 30 s), so a header sent a byte at a time, which the idle limit never sees, is closed within about 6 s;
+  keep-alive 5 s. `limitMs` replaces the 5 s for the connection, header, request and per-request limits (tests use a
+  shorter one).
+- **Host:** a request with more than one `Host` header (counted in `rawHeaders`, because the parsed `headers` keep only
+  the first) reaches the handler with no host, so it is the same fixed 403 as a wrong Host.
+- **Every answer** has `Content-Type: application/json`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
+  `Content-Length`; no CORS header is ever set.
+- **`listen` never rejects:** `EADDRINUSE` is `{ ok: false, reason: 'in_use' }`, any other error `'failed'`. `close()`
+  stops listening and drops every open connection (keep-alive ones included), so a stop is not held up by a browser tab.
+- **Stored:** only the token file. Nothing else is written, and nothing is logged here.
+
+Tests: `tests/ports/window.test.ts` (a real server on port 0).
 
 ## lockfile.ts: the single-instance lock
 

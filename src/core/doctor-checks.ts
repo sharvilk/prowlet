@@ -276,7 +276,7 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
               'fail',
               '`config.toml` has problems.',
               resolved.issues.length === 1 && resolved.issues[0]?.message === NO_ACCOUNT_SENTENCE
-                ? 'Run `prowlet init` to choose your GitHub account (your settings are kept).'
+                ? 'Run `prowlet init` to set your GitHub account (your settings are kept).'
                 : 'Fix the lines below, or move the file aside and run `prowlet init`.',
               resolved.issues.map(describeIssue),
             ),

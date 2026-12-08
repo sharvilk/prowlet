@@ -10,13 +10,27 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
+  inbox, health, one pull request, usage and recent activity, on 127.0.0.1 only, behind a token made fresh at every start
+  (`~/.prowlet/window-token`, readable by you only) that is swapped for a 12-hour session cookie holding a random session
+  id (never the token; a restart ends every session), with Host (one header only) and Origin checks, and a 5-second limit
+  for idle connections (a header sent a byte at a time is closed within about 6 seconds). Every time in every answer is ISO 8601 text, as in `prowlet inbox --json`; the inbox
+  answer is reused for 1.5 seconds while nothing changes, and a pull request's answer says `truncated` when older rows were
+  left out. Nothing in it can change a setting or what PRowlet posts or approves. The port is `[window] port` (47615 unless
+  set); when it is taken, PRowlet keeps reviewing and `prowlet status` and `prowlet doctor` say so, and they show the
+  local API only while the process that serves it holds the lock.
+
 ### Changed
 
 - `prowlet status`, `init`, `doctor` and the notices now say plainly which GitHub account PRowlet acts as, without the
   word "pinned": the `account` row reads `@<login> (stays the same if you switch accounts in gh)`, and `init` lists
   `GitHub account: none -> @<login>` and confirms `PRowlet acts as @<login>, even if you switch accounts in gh.`
 - `prowlet status` no longer lists a `pinned` row for every watched repository. It shows one `repository` line only for
-  a repository whose recorded id cannot be read (PRowlet then does not approve there; reviews are not affected).
+  a repository on your allow-list with `approve = true` whose recorded id cannot be read, because every review there then
+  comes to you in the inbox instead of being posted or approved.
+- The `today` row names where a daily limit comes from: `10 of 10 reviews (max_reviews_per_day in config.toml)`.
 - `prowlet status` says "paused" once: while reviewing is paused the `next` row, which repeated it, is left out.
 
 ## [0.1.0-beta.6] - 2026-12-08

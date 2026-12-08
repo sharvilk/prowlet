@@ -18,7 +18,7 @@ import type { PassUsage, RunUsage } from '../../src/core/usage.js'
 import type { AttemptOutcome, StoredCheck } from '../../src/core/watch-types.js'
 import { quietWriter } from '../../src/ports/terminalOutput.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
-import { fakeSetup, fixedClock, idleDeadlines, scriptedRng } from '../fakes.js'
+import { fakeSetup, fakeWindow, fixedClock, idleDeadlines, scriptedRng } from '../fakes.js'
 import { finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
@@ -168,6 +168,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
       return atHead(job.headSha, await state.reviewer(job, options, signal))
     },
   }
+  const windowDouble = fakeWindow()
   const ports: Ports = {
     clock,
     sleeper: { sleep: () => Promise.resolve() },
@@ -184,6 +185,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
       },
     },
     app,
+    window: windowDouble,
     setup: fakeSetup(),
   }
   return {
@@ -401,10 +403,18 @@ describe('prowlet status', () => {
     assert.doesNotMatch(shown, /acme\/api|acme\/web|5001/)
     assert.doesNotMatch(shown, /repository {3}/)
     store.listPins = () => [{ repo: 'acme/odd', repositoryId: null, pinnedAt: 1 }]
+    h.setConfig({ kind: 'text', text: `${WATCH_ALL}[repos."acme/odd"]\napprove = true\n` })
     assert.match(
       (await h.run('status')).out,
-      /\n {2}repository {3}acme\/odd: PRowlet cannot read what it recorded to tell this repository apart, so it will not approve pull requests there; reviews are not affected\n/,
+      /\n {2}repository {3}acme\/odd: PRowlet cannot read the GitHub id it recorded for this repository, so every review there comes to you in the inbox instead of being posted or approved\n/,
     )
+    h.setConfig({ kind: 'text', text: `${WATCH_ALL}[repos."acme/odd"]\napprove = false\n` })
+    assert.doesNotMatch((await h.run('status')).out, /repository {3}/)
+    h.setConfig({
+      kind: 'text',
+      text: `${PIN}[repos."acme/other"]\napprove = true\n[schedule]\nwait_for_interactive = false\n`,
+    })
+    assert.doesNotMatch((await h.run('status')).out, /repository {3}|acme\/odd/)
     store.listPins = () => {
       throw new Error('no such table: repo_pins')
     }
@@ -631,6 +641,10 @@ describe('prowlet status', () => {
     assert.match(
       (await h.run('status')).out,
       /next {9}waiting until 2026-11-26 00:00: 20 of 20 reviews done today/,
+    )
+    assert.match(
+      (await h.run('status')).out,
+      /\n {2}today {8}20 of 20 reviews \(max_reviews_per_day in config.toml\)\n/,
     )
   })
 })

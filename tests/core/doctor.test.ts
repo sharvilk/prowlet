@@ -84,6 +84,10 @@ type Machine = {
   reviewingAgo?: number
   /** The config.toml text, instead of the good one. */
   config?: string
+  /** A live service holds the lock. */
+  lockHeldBy?: number
+  /** Replaces the lock reader, to count its reads or make them fail. */
+  lockInspect?: () => Promise<{ held: false } | { held: true; pid: number }>
 }
 
 const BARE_HELP = ran(0, 'Usage: claude [options]\n  --bare   Minimal mode\n  --model <m>\n')
@@ -91,7 +95,11 @@ const BARE_HELP = ran(0, 'Usage: claude [options]\n  --bare   Minimal mode\n  --
 async function machine(options: Machine = {}) {
   const platform = options.platform ?? 'darwin'
   const serviceFile = platform === 'darwin' ? PLIST : UNIT
-  const r = await rig({ platform })
+  const r = await rig({
+    platform,
+    ...(options.lockHeldBy === undefined ? {} : { lockHeldBy: options.lockHeldBy }),
+    ...(options.lockInspect === undefined ? {} : { lockInspect: options.lockInspect }),
+  })
   const now = r.clock.now()
   const present = new Set(
     options.present ?? ['/usr/bin/git', '/opt/homebrew/bin/gh', `${HOME}/.local/bin/claude`],
@@ -602,6 +610,76 @@ describe('doctor: the service', () => {
     )
   })
 
+  it('the window: absent while the service reports nothing; ok when it listens; a warning with the fix when it cannot', async () => {
+    const silent = await machine({ passAgo: 1000, lockHeldBy: 99 })
+    assert.equal(
+      (await silent.checks()).parsed.checks.some((c) => c.id === 'service.window'),
+      false,
+    )
+    const listening = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      state: { windowStatus: { port: 47615, error: null, pid: 99 } },
+    })
+    assert.equal(
+      (await listening.checks()).by('service.window').message,
+      "The window's local API listens on 127.0.0.1:47615.",
+    )
+    const used = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      state: { windowStatus: { port: 47615, error: 'in_use', pid: 99 } },
+    })
+    const w = (await used.checks()).by('service.window')
+    assert.equal(w.status, 'warn')
+    assert.equal(w.message, 'The window is unavailable: port 47615 is in use by another program.')
+    assert.match(w.fix ?? '', /^Set window\.port in config\.toml to a free port/)
+    const stale = await machine({
+      passAgo: 1000,
+      state: { windowStatus: { port: 47615, error: 'in_use', pid: 99 } },
+    })
+    assert.equal(
+      (await stale.checks()).parsed.checks.some((c) => c.id === 'service.window'),
+      false,
+      'a status left by a killed service is not shown while none runs',
+    )
+    const another = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      state: { windowStatus: { port: 47615, error: null, pid: 55 } },
+    })
+    assert.equal(
+      (await another.checks()).parsed.checks.some((c) => c.id === 'service.window'),
+      false,
+      'a status left by a killed service is not shown while a run --once holds the lock',
+    )
+  })
+
+  it('the lock is read only when the service has reported a window, and a failed read hides the window instead of failing doctor', async () => {
+    let reads = 0
+    const counting = await machine({
+      passAgo: 1000,
+      lockInspect: () => {
+        reads++
+        return Promise.resolve({ held: true as const, pid: 99 })
+      },
+    })
+    assert.equal((await counting.checks()).code, 0)
+    assert.equal(reads, 0, 'no window status recorded: the lock is not read')
+    const broken = await machine({
+      passAgo: 1000,
+      state: { windowStatus: { port: 47615, error: null, pid: 99 } },
+      lockInspect: () => Promise.reject(new Error('the lock file could not be read')),
+    })
+    const out = await broken.checks()
+    assert.equal(out.code, 0)
+    assert.equal(
+      out.parsed.checks.some((c) => c.id === 'service.window'),
+      false,
+      'a lock that cannot be read leaves the window out',
+    )
+  })
+
   it('a database that cannot be opened is said so with its code, not "no state database yet"', async () => {
     const code = Object.assign(
       new Error('could not be opened (attempt to write a readonly database)'),
@@ -700,7 +778,7 @@ describe('doctor: config.toml and the state folder', () => {
     assert.equal(read.status, 'fail')
     assert.equal(
       read.fix,
-      'Run `prowlet init` to choose your GitHub account (your settings are kept).',
+      'Run `prowlet init` to set your GitHub account (your settings are kept).',
     )
     assert.deepEqual(read.details, [
       'config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`',

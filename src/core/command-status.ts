@@ -3,21 +3,23 @@
 // nobody recognised, with carriage returns turned into line breaks, invisible and control characters removed and secrets redacted, and only to the owner at the terminal.
 //
 //   service      running (process 4123) | not running
+//   window       local API on 127.0.0.1:47615 | window unavailable: port 47615 in use; set window.port   (only while a service runs)
 //   background   installed and loaded | installed but not loaded | not installed   (macOS and Linux only)
 //   account      @octo-owner (stays the same if you switch accounts in gh)
 //                (while the last pass failed on the account: that failure's own sentence, e.g. GitHub answered as another account)
 //   last check   40 s ago | never (the background service's heartbeat: every watch pass records it)
 //   queue        1 reviewing · 2 queued · 5 backlog · 0 failed
-//   today        3 reviews, no daily cap | 3 of 20 reviews (a cap set in config.toml)
+//   today        3 reviews, no daily cap | 3 of 20 reviews (max_reviews_per_day in config.toml)
 //   clones       1.2 GiB of 20 GiB   (PRowlet's own clone store, against `[clones] max_gib`)
 //   usage        today 3 attempts · 95,954 output tokens · $7.66 API-equivalent; `prowlet usage` shows more
 //   last review  12 min ago, a dry run: nothing was posted     (only after a review; "dry run" only when it was)
 //   notify       2 notifications not sent yet; `prowlet start` sends them     (only when some are waiting)
 //   notify       the webhook has not taken 3 notifications since …; check its settings   (only while a channel is failing)
 //   limits       max_diff_chars = 500000 · lens_minutes = 20     (only the limits, timeouts and tries you have set)
-//   repositories acme/api: PRowlet cannot read what it recorded to tell this repository apart; …   (only for a repository whose recorded id cannot be read)
+//   repository   acme/api: PRowlet cannot read the GitHub id it recorded for this repository, so every review there comes to you in the inbox instead of being posted or approved
+//                (only for a repository on the allow-list with approve on whose recorded id cannot be read)
 //   re-reviews   acme/api#412  3     (one line per pull request PRowlet queued a fresh review for after its head moved: how many, no cap)
-//   next         ready to review the next pull request | waiting until …: quiet hours | …   (left out while paused: the paused line says it)
+//   next         ready to review the next pull request | waiting until …: quiet hours | …   (left out while reviewing is paused, unless a review is running; the paused line says it)
 //   last error   2026-11-27 12:35  acme/api#12  first line of what Claude printed   (only after an unrecognised failure; `prowlet log --failure` shows it all)
 //   (more lines only when they apply: nothing watched, paused (by you, or by PRowlet because the
 //    usage limit kept coming back), an interrupted review, a usage-limit pause, a throttle hold,
@@ -29,12 +31,13 @@ import { formatAge, formatSize, watchFailureDetail } from './history.js'
 import { readUnrecognised } from './limitSignals.js'
 import { MAX_SEND_ATTEMPTS } from './notifySender.js'
 import { channelName } from './notifyEvent.js'
+import { windowSentence } from './localApi.js'
 import { serviceFacts } from './service.js'
 import { formatCount, formatUsd, orDash } from './usage.js'
 import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
 import { describeNextAction } from './scheduler.js'
-import { watchesNothing } from './watch-scope.js'
+import { resolveRepo, watchesNothing } from './watch-scope.js'
 import { formatLocal } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 import type { State } from './command-common.js'
@@ -62,6 +65,10 @@ async function report({ config, store, context }: State): Promise<number> {
       health.service.running ? `running (process ${health.service.pid})` : 'not running',
     ),
   )
+  const window = health.service.running
+    ? windowSentence(state.windowStatus, health.service.pid)
+    : null
+  if (window !== null) lines.push(row('window', window))
   const facts = await serviceFacts(context.ports)
   if (facts.kind !== 'unsupported') {
     lines.push(
@@ -110,7 +117,7 @@ async function report({ config, store, context }: State): Promise<number> {
       'today',
       cap === null
         ? `${usedToday.reviews} reviews, no daily cap`
-        : `${usedToday.reviews} of ${cap} reviews`,
+        : `${usedToday.reviews} of ${cap} reviews (max_reviews_per_day in config.toml)`,
     ),
   )
 
@@ -181,10 +188,12 @@ async function report({ config, store, context }: State): Promise<number> {
   }
   for (const pin of pins) {
     if (pin.repositoryId !== null) continue
+    // With approve off an unreadable id changes nothing; a repository off the allow-list has no approve setting.
+    if (!resolveRepo(config.watch, pin.repo).settings.approve) continue
     lines.push(
       row(
         'repository',
-        `${pin.repo}: PRowlet cannot read what it recorded to tell this repository apart, so it will not approve pull requests there; reviews are not affected`,
+        `${pin.repo}: PRowlet cannot read the GitHub id it recorded for this repository, so every review there comes to you in the inbox instead of being posted or approved`,
       ),
     )
   }

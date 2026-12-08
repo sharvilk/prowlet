@@ -18,6 +18,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Day to day](#day-to-day)
 - [The inbox and its JSON](#the-inbox-and-its-json)
 - [Dismissing an item](#dismissing-an-item)
+- [The local API (for the window and the menu bar)](#the-local-api-for-the-window-and-the-menu-bar)
 - [Coming next: the menu bar and the PRowlet window](#coming-next-the-menu-bar-and-the-prowlet-window)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
@@ -78,7 +79,7 @@ account = "octo-owner"
 ```
 
 - An account is always required: a `config.toml` without `[github] account` is refused by every command that reads it,
-  with ``config.toml does not say which GitHub account PRowlet acts as: run `prowlet init```. An older
+  with `` config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` ``. An older
   config needs `prowlet init` once to set it; PRowlet never edits your config by itself.
 - Run `prowlet init` again after a `gh auth switch` to switch PRowlet to the account `gh` has active now. It lists the change
   (`GitHub account: @old -> @new`) and applies it only when you answer yes at the terminal or pass `--yes`;
@@ -107,7 +108,7 @@ account = "octo-owner"
 - One private pending draft review per pull request. Only you can see it until you edit it and send it.
 - On a repository where you set `publish = "post"` in `config.toml`, a Comment review submitted in your name instead: findings above a nit (inline where they anchor), questions for findings it could not settle, or a short "No blocking findings" Comment. Nothing is posted anywhere you have not named, and a needs-you pull request (a fork, a workflow change, hidden text, and the rest) still gets only a private draft and a notice.
 - A short footer on the review: whether PRowlet posted it for you or drafted it for you to send, which review passes ran, and which files were reviewed from the diff only. The body also says what the pull request's state is (conflicts, checks, whether it is behind).
-- It approves only on repositories you opt in with `approve = true` and `publish = "post"`, behind every gate, and it never requests changes. Approving is switched on in the program, and `prowlet approvals off` stops it at once. It approves only on a repository whose exact entry in `config.toml` (a wildcard entry is refused) says `approve = true` and `publish = "post"`, with the repository's id pinned, only a review with nothing above a nit, only a pull request with no conflict, passing checks (or none required) and a base branch that does not need it brought up to date, only where the base branch dismisses an approval when new commits are pushed (or you accept that with `accept_stale_approval = true` in the entry; the key is per repository and defaults to false), never with a `no-ai-approve` label, and only while `prowlet approvals` is on. Where you accept a base branch that keeps approvals after a push (`accept_stale_approval = true`), an approval can stand on commits nobody reviewed until PRowlet takes it back, and that is not instant: the head-move pass checks for a moved head about every 5 minutes, it does not run while a watch pass is failing, and it does not run while PRowlet is stopped or the machine is asleep. A request that came only through one of your teams can be approved like a direct one. A short "No blocking findings" Comment says what stood in the way: a reason about the pull request is stated exactly, while one on your side (your settings, or PRowlet's own workings) is worded neutrally there, and the exact reason goes to your notification. It takes its own approval back when the pull request gets new commits, when you tell it to stop (the label, a skip, or `approve` removed), and when the pull request is closed without merging.
+- It approves only on repositories you opt in with `approve = true` and `publish = "post"`, behind every gate, and it never requests changes. Approving is switched on in the program, and `prowlet approvals off` stops it at once. It approves only on a repository whose exact entry in `config.toml` (a wildcard entry is refused) says `approve = true` and `publish = "post"`, with the repository's id recorded, only a review with nothing above a nit, only a pull request with no conflict, passing checks (or none required) and a base branch that does not need it brought up to date, only where the base branch dismisses an approval when new commits are pushed (or you accept that with `accept_stale_approval = true` in the entry; the key is per repository and defaults to false), never with a `no-ai-approve` label, and only while `prowlet approvals` is on. Where you accept a base branch that keeps approvals after a push (`accept_stale_approval = true`), an approval can stand on commits nobody reviewed until PRowlet takes it back, and that is not instant: the head-move pass checks for a moved head about every 5 minutes, it does not run while a watch pass is failing, and it does not run while PRowlet is stopped or the machine is asleep. A request that came only through one of your teams can be approved like a direct one. A short "No blocking findings" Comment says what stood in the way: a reason about the pull request is stated exactly, while one on your side (your settings, or PRowlet's own workings) is worded neutrally there, and the exact reason goes to your notification. It takes its own approval back when the pull request gets new commits, when you tell it to stop (the label, a skip, or `approve` removed), and when the pull request is closed without merging.
 - Your own pull requests are skipped.
 
 What leaves your machine: each review sends the pull request's code to Anthropic through your own `claude`.
@@ -152,6 +153,7 @@ refused.
 | | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
+| `[window]` | `port` (47615) | the port of the local API on 127.0.0.1, from 1024 to 65535; it is a setting, not a limit, and takes effect at the next start |
 | `[timeouts]` | `lens_minutes` (10), `topup_minutes` (5), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
 
@@ -362,9 +364,35 @@ is waiting it says `nothing to dismiss for acme/api#412: no item of it is waitin
 argument prints the usage line and exits 2. A notice about PRowlet itself (the breaker, the usage limit, GitHub
 answering as another account) cannot be dismissed: it clears when the condition clears, and the command says so.
 
+## The local API (for the window and the menu bar)
+
+This is the base of the window and the menu-bar icon described under "Coming next": the window page and the icon are not
+built yet, so today the API is something a program on your Mac can read, nothing more. While `prowlet start` (or the
+background service) runs, it also answers read-only JSON on your own machine, from the same records as `prowlet inbox`.
+
+```text
+ a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
+        │  1. POST /api/session  { "token": "<this start's token>" }   ─► a session cookie (12 hours)
+        │  2. GET  /api/inbox | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity
+        ▼
+ PRowlet service ──reads──► its state database      (never GitHub, never your GitHub token)
+```
+
+- **The token** is made fresh at every start, kept in `~/.prowlet/window-token` (readable by you only, mode 0600), and
+  the window page and whatever opens it are not built yet. A client swaps it once for a session cookie that holds a
+  random session id, not the token, and that ends after 12 hours or when the service restarts. Without a live cookie, every `/api` request is refused.
+- **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
+- **Read only:** nothing in it changes a setting, the approvals switch or what a repository publishes or approves.
+- **The port:** `[window] port` in `config.toml`, a whole number from 1024 to 65535, `47615` unless set (above the
+  well-known ports, below macOS's dynamic range, and not a usual development-server port). A change takes effect at the
+  next start. If another program holds the port, the service keeps reviewing, writes one line to its log, and
+  `prowlet status` shows `window unavailable: port 47615 in use; set window.port` (`prowlet doctor` warns).
+- **How it is guarded and what every endpoint returns** is written up in `src/core/README.md` of the source
+  repository, and the threat model in its `SECURITY.md`.
+
 ## Coming next: the menu bar and the PRowlet window
 
-**Planned, not in any release yet.** PRowlet keeps one background service, and everything you see reads the same data
+**Planned, not in any release yet** (only its read-only local API, above, exists). PRowlet keeps one background service, and everything you see reads the same data
 from it:
 
 ```text
