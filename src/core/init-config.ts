@@ -86,8 +86,8 @@ export function describeChanges(current: UnpinnedConfig, wanted: Wanted): string
     lines.push(`webhook: ${before} -> ${after}`)
   }
   if (wanted.account !== undefined && !sameAccount(current.github.account, wanted.account)) {
-    const before = current.github.account === null ? 'not pinned' : `@${current.github.account}`
-    lines.push(`GitHub account: ${before} -> pinned to @${wanted.account}`)
+    const before = current.github.account === null ? 'none' : `@${current.github.account}`
+    lines.push(`GitHub account: ${before} -> @${wanted.account}`)
   }
   return lines
 }

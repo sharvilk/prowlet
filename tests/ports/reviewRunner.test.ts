@@ -536,7 +536,7 @@ describe('running the engine on a queued job', () => {
     assert.ok(!refused.ok)
     assert.equal(
       refused.failure.detail,
-      'the pinned GitHub account is not a valid login; run `prowlet init` again',
+      'the GitHub account PRowlet acts as is not a valid login; run `prowlet init` again',
     )
     assert.deepEqual(helperOf(third.calls), [], 'no git network command ran without a pin')
   })

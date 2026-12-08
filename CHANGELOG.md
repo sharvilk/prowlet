@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- `prowlet status`, `init`, `doctor` and the notices now say plainly which GitHub account PRowlet acts as, without the
+  word "pinned": the `account` row reads `@<login> (stays the same if you switch accounts in gh)`, and `init` lists
+  `GitHub account: none -> @<login>` and confirms `PRowlet acts as @<login>, even if you switch accounts in gh.`
+- `prowlet status` no longer lists a `pinned` row for every watched repository. It shows one `repository` line only for
+  a repository whose recorded id cannot be read (PRowlet then does not approve there; reviews are not affected).
+- `prowlet status` says "paused" once: while reviewing is paused the `next` row, which repeated it, is left out.
+
 ## [0.1.0-beta.6] - 2026-12-08
 
 ### Added

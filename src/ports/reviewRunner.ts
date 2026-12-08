@@ -134,7 +134,7 @@ export function credentialArgs(
     xdgConfigHome === undefined || xdgConfigHome === ''
       ? shellQuote(gh)
       : `XDG_CONFIG_HOME=${shellQuote(xdgConfigHome)} ${shellQuote(gh)}`
-  if (!USER_LOGIN.test(account)) throw new Error('the pinned account is not a valid login')
+  if (!USER_LOGIN.test(account)) throw new Error('the GitHub account is not a valid login')
   const helper =
     `f() { test "$1" = get || exit 0; t=$(${program} auth token --hostname ${GITHUB_HOST} --user=${account}) || exit 1; ` +
     `printf 'username=%s\\npassword=%s\\n' ${account} "$t"; }; f`
@@ -357,7 +357,8 @@ export function gitReviewRunner(deps: {
             'GitHub CLI (gh) was not found on PATH; PRowlet uses it to sign git in to GitHub',
         }
       }
-      const refusal = 'the pinned GitHub account is not a valid login; run `prowlet init` again'
+      const refusal =
+        'the GitHub account PRowlet acts as is not a valid login; run `prowlet init` again'
       const account = deps.account()
       if (account === null) return { refusal }
       try {

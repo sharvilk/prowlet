@@ -692,7 +692,7 @@ describe('doctor: config.toml and the state folder', () => {
     assert.equal(ok.status, 'ok')
     assert.equal(
       ok.message,
-      'PRowlet is pinned to the GitHub account @octo-cat: a `gh auth switch` does not change it.',
+      'PRowlet acts as the GitHub account @octo-cat, even if you switch accounts in gh.',
     )
     const old = await machine({ config: '[repos."octo/app"]\n' })
     const checks = await old.checks()
@@ -700,10 +700,10 @@ describe('doctor: config.toml and the state folder', () => {
     assert.equal(read.status, 'fail')
     assert.equal(
       read.fix,
-      'Run `prowlet init` to pin your GitHub account (your settings are kept).',
+      'Run `prowlet init` to choose your GitHub account (your settings are kept).',
     )
     assert.deepEqual(read.details, [
-      'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as',
+      'config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`',
     ])
     assert.equal(
       checks.parsed.checks.some((c) => c.id === 'account.pinned'),

@@ -280,7 +280,7 @@ describe('every stateful command', () => {
       err: 'prowlet: /home/me/.prowlet/config.toml could not be read\n',
     })
     const sentence =
-      'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as'
+      'config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`'
     for (const config of [
       { kind: 'missing' as const },
       { kind: 'text' as const, text: '[watch]\nallow = "all"\n' },
@@ -351,7 +351,7 @@ describe('prowlet status', () => {
       [
         'prowlet status',
         '  service      not running',
-        '  account      pinned to @riley-owner; `gh auth switch` does not change it',
+        '  account      @riley-owner (stays the same if you switch accounts in gh)',
         '  last check   never',
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
@@ -369,7 +369,7 @@ describe('prowlet status', () => {
     const shown = (await pinned.run('status')).out
     assert.match(
       shown,
-      /\n {2}account {6}pinned to @riley-owner; `gh auth switch` does not change it\n/,
+      /\n {2}account {6}@riley-owner \(stays the same if you switch accounts in gh\)\n/,
     )
     assert.deepEqual(pinned.pins, ['riley-owner'])
     assert.deepEqual(pinned.gh.calls, [], 'status asks GitHub nothing')
@@ -383,31 +383,43 @@ describe('prowlet status', () => {
       })
       const shown = (await h.run('status')).out
       assert.match(shown, new RegExp(`\\n {2}account {6}the fixed sentence of ${kind}\\n`))
-      assert.equal(shown.includes('pinned to @riley-owner'), false)
+      assert.equal(shown.includes('@riley-owner (stays'), false)
     }
     const other = harness()
     other.store.patchState({ lastFailure: { kind: 'network', message: '', at: T0 } })
     assert.match(
       (await other.run('status')).out,
-      /\n {2}account {6}pinned to @riley-owner; `gh auth switch` does not change it\n/,
+      /\n {2}account {6}@riley-owner \(stays the same if you switch accounts in gh\)\n/,
     )
   })
 
-  it('shows each pinned repository id, none when nothing is pinned, and says so for one that is not a usable id', async () => {
+  it('shows no repository row for readable recorded ids, and one plain line for an id that cannot be read', async () => {
     const h = harness()
-    assert.doesNotMatch((await h.run('status')).out, /\n {2}pinned {7}/)
     store.pinRepository('acme/api', '5001', T0)
     store.pinRepository('acme/web', '77', T0)
     const shown = (await h.run('status')).out
-    assert.match(shown, /\n {2}pinned {7}acme\/api {2}5001\n {2}pinned {7}acme\/web {2}77\n/)
+    assert.doesNotMatch(shown, /acme\/api|acme\/web|5001/)
+    assert.doesNotMatch(shown, /repository {3}/)
     store.listPins = () => [{ repo: 'acme/odd', repositoryId: null, pinnedAt: 1 }]
-    assert.match((await h.run('status')).out, /pinned {7}acme\/odd {2}not a usable id\n/)
+    assert.match(
+      (await h.run('status')).out,
+      /\n {2}repository {3}acme\/odd: PRowlet cannot read what it recorded to tell this repository apart, so it will not approve pull requests there; reviews are not affected\n/,
+    )
     store.listPins = () => {
       throw new Error('no such table: repo_pins')
     }
     const older = await h.run('status')
     assert.equal(older.code, 0)
-    assert.doesNotMatch(older.out, /\n {2}pinned {7}/)
+    assert.doesNotMatch(older.out, /repository {3}/)
+  })
+
+  it('never uses the word pinned in a normal status', async () => {
+    const h = harness()
+    store.pinRepository('acme/api', '5001', T0)
+    enqueue(1)
+    assert.doesNotMatch((await h.run('status')).out, /pin/i)
+    store.patchState({ paused: true, pausedAt: T0 })
+    assert.doesNotMatch((await h.run('status')).out, /pin/i)
   })
 
   it('shows how many re-reviews were queued for each pull request, with no cap, and nothing when there are none', async () => {
@@ -429,12 +441,13 @@ describe('prowlet status', () => {
     assert.doesNotMatch(older.out, /re-reviews/)
   })
 
-  it('a review pins the repository id it read, and status shows it', async () => {
+  it('a review records the repository id it read, and status does not show it', async () => {
     const h = harness()
     enqueue(1)
     h.setReviewer(() => Promise.resolve(okResult(0)))
     await h.run('run', '--once')
-    assert.match((await h.run('status')).out, /pinned {7}acme\/api {2}5001\n/)
+    assert.doesNotMatch((await h.run('status')).out, /5001/)
+    assert.equal(store.getPin('acme/api'), '5001')
   })
 
   it('shows the size of the clone store against its limit, and says when a new clone is refused', async () => {
@@ -560,7 +573,7 @@ describe('prowlet status', () => {
       [
         'prowlet status',
         '  service      running (process 4123)',
-        '  account      pinned to @riley-owner; `gh auth switch` does not change it',
+        '  account      @riley-owner (stays the same if you switch accounts in gh)',
         '  last check   40 s ago',
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',
@@ -605,7 +618,10 @@ describe('prowlet status', () => {
     const h = harness()
     enqueue(1)
     store.patchState({ paused: true, pausedAt: T0 })
-    assert.match((await h.run('status')).out, /next {9}paused by you: `prowlet resume`/)
+    const paused = (await h.run('status')).out
+    assert.match(paused, /\n {2}paused {7}by you[^\n]*`prowlet resume` starts reviewing again\n/)
+    assert.equal(paused.match(/paused/g)?.length, 1)
+    assert.doesNotMatch(paused, /\n {2}next /)
     store.patchState({ paused: false, pausedAt: null })
     h.setConfig({
       kind: 'text',
@@ -1908,7 +1924,8 @@ describe('what the owner sees of a usage limit', () => {
       out,
       /paused {7}by PRowlet 2 min ago: the Claude usage limit kept coming back; the queue is kept, and `prowlet resume` starts reviewing again/,
     )
-    assert.match(out, /next {9}paused by PRowlet: the Claude usage limit kept coming back/)
+    assert.doesNotMatch(out, /\n {2}next /)
+    assert.equal(out.match(/usage limit kept coming back/g)?.length, 1)
     assert.match((await h.run('resume')).out, /^resumed/)
     const after = store.getState()
     assert.equal(after.paused, false)

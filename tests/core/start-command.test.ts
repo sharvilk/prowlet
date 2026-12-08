@@ -613,7 +613,7 @@ describe('prowlet start re-reads config.toml every turn', () => {
 
   it('a file missing from the first start, or with no account, is refused: nothing runs and no login is pinned', async () => {
     const sentence =
-      'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as'
+      'config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`'
     for (const config of [null, '[watch]\nallow = "all"\n']) {
       const r = rig()
       r.state.config = config

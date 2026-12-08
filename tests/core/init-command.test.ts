@@ -646,7 +646,7 @@ describe('init: the checks run as the service will', () => {
   })
 
   const NO_ACCOUNT =
-    '`gh` names no GitHub account PRowlet can pin (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again'
+    '`gh` names no GitHub account PRowlet can use (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again'
 
   it('a login that exists only as GH_TOKEN passes the sign-in check but names no account to pin: init stops, exit 1, and writes nothing', async () => {
     const r = await rig({ env: ENV })
@@ -798,9 +798,7 @@ describe('init: the pinned GitHub account', () => {
     assert.equal(code, 0)
     assert.equal(account(r), 'octo-cat')
     assert.ok(
-      out.includes(
-        'GitHub account: PRowlet is pinned to @octo-cat; a `gh auth switch` does not change the account it acts as.',
-      ),
+      out.includes('GitHub account: PRowlet acts as @octo-cat, even if you switch accounts in gh.'),
     )
   })
 
@@ -831,7 +829,7 @@ describe('init: the pinned GitHub account', () => {
     const { code, out } = await r.prowlet(...FLAGS)
     assert.equal(code, 0)
     assert.equal(account(r), 'jdoe_acme')
-    assert.ok(out.includes('GitHub account: PRowlet is pinned to @jdoe_acme;'))
+    assert.ok(out.includes('GitHub account: PRowlet acts as @jdoe_acme,'))
   })
 
   it('stops, and writes no config, for a login that cannot be pinned', async () => {
@@ -840,7 +838,7 @@ describe('init: the pinned GitHub account', () => {
     assert.equal(code, 1)
     assert.ok(
       err.includes(
-        'prowlet: `gh` names no GitHub account PRowlet can pin (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again',
+        'prowlet: `gh` names no GitHub account PRowlet can use (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again',
       ),
       err,
     )
@@ -854,11 +852,11 @@ describe('init: the pinned GitHub account', () => {
     const r = await rig({ files: { [CONFIG]: UNPINNED }, passOnSleep: 1 })
     const { code, out, err } = await r.prowlet('init', '--no-service')
     assert.equal(code, 1)
-    assert.ok(out.includes('GitHub account: not pinned -> pinned to @octo-cat'))
+    assert.ok(out.includes('GitHub account: none -> @octo-cat'))
     assert.ok(out.includes('Left it as it was.'))
     assert.ok(
       err.includes(
-        `prowlet: ${CONFIG} still has no [github] account, so PRowlet will not run; run \`prowlet init --yes\` to pin @octo-cat`,
+        `prowlet: ${CONFIG} still does not say which GitHub account PRowlet acts as, so PRowlet will not run; run \`prowlet init --yes\` to set it to @octo-cat`,
       ),
       err,
     )
@@ -873,20 +871,20 @@ describe('init: the pinned GitHub account', () => {
     assert.ok(text.startsWith('# mine\n[watch]\nallow = "list"\n'))
     assert.equal(account(r), 'octo-cat')
     assert.ok(out.includes('Changed it.'))
-    assert.ok(out.includes('PRowlet is pinned to @octo-cat'))
+    assert.ok(out.includes('PRowlet acts as @octo-cat'))
   })
 
   it('lists the move of the pin when gh now has another account active, and applies it only with --yes', async () => {
     const pinned = `${UNPINNED}\n[github]\naccount = "old-one"\n`
     const left = await rig({ files: { [CONFIG]: pinned }, passOnSleep: 1 })
     const listed = await left.prowlet('init', '--no-service')
-    assert.ok(listed.out.includes('GitHub account: @old-one -> pinned to @octo-cat'))
+    assert.ok(listed.out.includes('GitHub account: @old-one -> @octo-cat'))
     assert.ok(listed.out.includes('Left it as it was.'))
     assert.equal(left.files.files.get(CONFIG)?.text, pinned, 'without --yes the pin stays')
     assert.equal(listed.code, 0)
     const r = await rig({ files: { [CONFIG]: pinned }, passOnSleep: 1 })
     const { out } = await r.prowlet('init', '--yes')
-    assert.ok(out.includes('GitHub account: @old-one -> pinned to @octo-cat'))
+    assert.ok(out.includes('GitHub account: @old-one -> @octo-cat'))
     assert.equal(account(r), 'octo-cat')
   })
 })

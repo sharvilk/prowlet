@@ -48,8 +48,8 @@ prowlet init
 
 `init` checks that `git`, `gh` and `claude` are ready (it writes nothing if one check fails), lists the repositories
 behind your recent review requests and asks which to review, then installs the background service, which starts at
-login. To configure without installing the service, run `prowlet init --no-service`. It also pins PRowlet to the GitHub
-account `gh` has active (see "Which GitHub account" below) and tells you which one. If `gh` names no account it can pin
+login. To configure without installing the service, run `prowlet init --no-service`. It also sets the GitHub
+account PRowlet acts as to the one `gh` has active (see "Which GitHub account" below) and tells you which one. If `gh` names no account it can use
 (it is signed in only through `GH_TOKEN` or `GITHUB_TOKEN`, or it is too old to list its accounts), `init` stops, writes
 nothing and tells you to run `gh auth login` and try again.
 
@@ -66,10 +66,10 @@ them; only requests that arrive afterwards are reviewed automatically. `prowlet 
 
 ## Which GitHub account
 
-PRowlet acts as one GitHub account: the one `gh` had active when you ran `prowlet init`. `init` writes that login to
+PRowlet always acts as one GitHub account: the one `gh` had active when you ran `prowlet init`. `init` writes that login to
 `config.toml` and PRowlet then asks `gh` for that account's token by login every time, so a later
 `gh auth switch` to another account changes nothing: reviews, approvals and dismissals still go out as the first
-account, and its drafts are still found. Clones and fetches are pinned the same way: git's credential helper asks `gh`
+account, and its drafts are still found. Clones and fetches work the same way: git's credential helper asks `gh`
 for that login's token, not for the active account's.
 
 ```toml
@@ -78,25 +78,25 @@ account = "octo-owner"
 ```
 
 - An account is always required: a `config.toml` without `[github] account` is refused by every command that reads it,
-  with ``config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as``. An older
-  config needs `prowlet init` once to pin it; PRowlet never edits your config by itself.
-- Run `prowlet init` again after a `gh auth switch` to move the pin to the account `gh` has active now. It lists the move
-  (`GitHub account: @old -> pinned to @new`) and applies it only when you answer yes at the terminal or pass `--yes`;
-  without either, the pin stays as it was.
+  with ``config.toml does not say which GitHub account PRowlet acts as: run `prowlet init```. An older
+  config needs `prowlet init` once to set it; PRowlet never edits your config by itself.
+- Run `prowlet init` again after a `gh auth switch` to switch PRowlet to the account `gh` has active now. It lists the change
+  (`GitHub account: @old -> @new`) and applies it only when you answer yes at the terminal or pass `--yes`;
+  without either, the account stays as it was.
 - If `gh` is not signed in as that account, or is too old to pick an account, PRowlet stops all GitHub work (no pass, no
   claim of a queued review, no look at whether a waiting pull request was touched; notifications already recorded still go
   out) and says in one
   sentence what to do (`gh auth login` as that account, or upgrade `gh`). It sends one "needs you" notice per episode,
   listed in `prowlet inbox` for as long as it lasts. `prowlet status` shows the sentence on its `account` row, and
   `prowlet doctor` shows it too.
-- If GitHub ever answers as another account than the pinned one, PRowlet stops all GitHub work in the same way, drops
+- If GitHub ever answers as another account than the one PRowlet acts as, PRowlet stops all GitHub work in the same way, drops
   its cached token at once so the next pass asks `gh` again, and sends one "needs you" notice per episode. Check that
-  `gh auth status` shows the pinned account signed in; a renamed account needs `prowlet init` again. `prowlet status`
+  `gh auth status` shows that account signed in; a renamed account needs `prowlet init` again. `prowlet status`
   shows the sentence on its `account` row.
 - If you change `account` in `config.toml` while the service runs, it forgets the login it had stored, claims nothing
   and writes nothing until a pass has asked GitHub who the new account is, and keeps the queued jobs. A service started
-  after the pin moved (for example by `prowlet init`) does the same at boot.
-- After the pin moves to another account, the old account's pending drafts stay on GitHub under that account. Each
+  after the account changed (for example by `prowlet init`) does the same at boot.
+- After PRowlet switches to another account, the old account's pending drafts stay on GitHub under that account. Each
   leaves the inbox at its next check when the new account can read the pull request (GitHub shows a pending review only
   to its author); one on a pull request the new account cannot read stays in the inbox, where `prowlet dismiss` can
   take it off.
@@ -270,7 +270,7 @@ prowlet inbox   2 need you
   they are refused and looked at again 30 minutes later (6 hours for an item over a day old), so a reminder can
   wait for the hold plus up to 30 minutes, and longer while a review is running (the sender starts between reviews). Newest first. A notice about PRowlet itself (reviews
   failing in a row, the Claude usage limit, an administrator's switch-off, GitHub answering as another account than the
-  pinned one, or no token for the pinned account) is listed too, with no pull request and no
+  one PRowlet acts as, or no token for that account) is listed too, with no pull request and no
   link, for as long as that condition lasts. The same condition raised twice shows one notice, the newest. The inbox
   looks at the newest 1000 untouched draft-ready and needs-you rows; older ones are not shown, and `truncated` (and a
   line on the screen) says so. Rows that no longer wait on you still take a place: a superseded one, and a notice about

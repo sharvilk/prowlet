@@ -174,7 +174,7 @@ message. `GH_HOST` is never passed on and the host is named in the arguments, so
 every stateful command calls each time it reads the settings (and `start` again when they change). The ask is always
 `gh auth token --hostname github.com --user=<login>` (the login is one argument, so it can never be read as a flag; it passed the one login rule first: 1 to 39 letters, digits, `-` or `_`, never first `-`). There is no
 unpinned ask: until `pinAccount` has been called the source gives no token and starts no `gh`; it fails with the sentence
-"config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as" (reported as
+"config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`" (reported as
 `account_unavailable`). The cached token remembers which account it was asked for, so a changed pin drops it at once, and a
 read still in flight for the old pin is never reused for the new one. `app.forgetToken()` drops the cached token without
 changing the pin: the watcher calls it when `/user` answers as another account, so the next pass asks `gh` again.
@@ -196,9 +196,9 @@ token is never in it:
 
 | `gh` did | Sentence |
 | --- | --- |
-| exited non-zero (no sign-in for that account, or any other refusal) | ``` `gh` has no sign-in for @<login>, the account PRowlet is pinned to; run `gh auth login` and sign in as that account ``` |
+| exited non-zero (no sign-in for that account, or any other refusal) | ``` `gh` has no sign-in for @<login>, the account PRowlet acts as; run `gh auth login` and sign in as that account ``` |
 | exited non-zero and complained of an unknown flag (`gh` too old for `--user`) | ``` the GitHub CLI (`gh`) is too old to pick an account (`gh auth token` has no `--user`); upgrade it, then run `prowlet doctor` ``` |
-| exited 0 and printed no token | ``` `gh` gave no token for @<login>, the account PRowlet is pinned to; run `gh auth login` and sign in as that account ``` |
+| exited 0 and printed no token | ``` `gh` gave no token for @<login>, the account PRowlet acts as; run `gh auth login` and sign in as that account ``` |
 
 Not found, could not start, took too long, and printed-something-that-is-not-a-token keep their existing sentences.
 
@@ -509,7 +509,7 @@ repo_pins   repo           lower-case owner/name as the watcher keys it   (prima
 20 digits is refused with a `StoreError`. The watcher calls it at its two pull reads (a pending pull request being decided, and a
 job being claimed), only for a repository still on the allow-list, and a store error there is swallowed: it is not a failed
 read of the pull request. For a repository watched before this version, the first read after the upgrade becomes the pin;
-`prowlet status` shows one `pinned` row per repository (name and id) so the owner can see them. Readers do not throw for what the
+`prowlet status` shows a `repository` row only for a repository whose recorded id reads as null (the owner is told PRowlet will not approve there). Readers do not throw for what the
 file holds: `getPin` answers null for a missing row or a stored value that is not 1 to 20 digits, `listPins` shows such a value as
 null, and the read-only reader (`openStateReadOnly`) answers an empty list for a file from before version 9, which has no table.
 A pull request answer with no usable id is still read and queued; it only pins nothing.
@@ -706,7 +706,7 @@ credential.helper=!f() { test "$1" = get || exit 0; t=$(<gh> auth token --hostna
 login's stored token (`gh auth token --user=` ignores `GH_TOKEN` and `GITHUB_TOKEN`, measured) and the login as the
 username, and does nothing for `store` and `erase`. The login goes into the shell text only after it passes the login rule
 (letters, digits, `-` and `_`, never first `-`), so it needs no quoting; anything else makes the command refuse with
-`the pinned GitHub account is not a valid login; run `prowlet init` again`, which is also what a command that needs the
+`the GitHub account PRowlet acts as is not a valid login; run `prowlet init` again`, which is also what a command that needs the
 network says when no account has been pinned yet (the pin is `null`). The review runner is given the pin as a
 function (`account`, the app's current pin), read at each network command, so a pin changed in `config.toml` while the
 service runs reaches the next clone or fetch.
