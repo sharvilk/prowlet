@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto'
+
 import type { LocalApiHandle, PageFiles } from '../src/core/localApi.js'
 import type {
   BrowserPort,
@@ -183,7 +185,7 @@ export function fakeWindow(token = 'fake-token'): FakeWindow {
     ids: 0,
     pagesFail: false,
     randomId: () => `id-${++fake.ids}-0123456789abcdef`,
-    hmac: (key, text) => `hmac(${key},${text})`,
+    hmac: (key, text) => createHmac('sha256', key).update(text).digest('hex'),
     pages: () =>
       fake.pagesFail ? Promise.reject(new Error('no pages')) : Promise.resolve(FAKE_PAGES),
     token: () => (fake.tokenFails ? Promise.reject(new Error('no token')) : Promise.resolve(token)),

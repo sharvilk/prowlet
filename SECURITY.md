@@ -66,8 +66,9 @@ that comes next. Its threat model:
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
   `~/.prowlet/window-token` (mode 0600), replaced by a new one at every `start`. It never goes to a browser. `prowlet open`
   reads it and gets a **one-time code** from the service (32 random bytes, valid 60 seconds, usable once, at most 4 waiting,
-  kept in memory). It writes a **launcher file** (`window-open-<random>.html`, mode 0600) into the state folder, which it
-  first checks is owned by the user and mode 0700 (it also checks the token file is the user's and private, and refuses with
+  kept in memory). It writes a **launcher file** (`window-open-<id>.html`, mode 0600, the id derived from the code) into the state folder, which it
+  first checks is owned by the user and mode 0700 (if the state folder is a symlink it follows it and checks the folder the
+  link leads to; it also checks the token file is the user's and private, and refuses with
   a sentence otherwise), and starts the browser at that file. The file holds a form that posts the code to `POST /open`;
   the service spends the code and answers `303` to `/` with a random session id (32 random bytes, kept in memory, valid 12
   hours, at most 16 alive, the oldest dropped first) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie. Every `/api`
@@ -76,16 +77,26 @@ that comes next. Its threat model:
 - **`POST /open` is a top-level form navigation only.** It accepts a request only when `Sec-Fetch-Mode` is `navigate`,
   `Sec-Fetch-Dest` is `document`, `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own
   form for a pasted address), `Origin` is `null` or the page's own origin, the content type is a form and the body is one
-  `code` field. A script's `fetch` always carries `Sec-Fetch-Mode: cors` or `no-cors`, so no script can redeem a code, and a
-  page on another origin carries its own origin. These values were measured in headless Chrome for a form submitted from
-  a `file://` page. The one place a cross-site request is let through is `GET /` as a top-level navigation, which is how
-  the browser follows the redirect; the page holds no data and cannot be framed.
+  `code` field. A script's `fetch` always carries `Sec-Fetch-Mode: cors` or `no-cors`, so a script cannot redeem a code
+  by `fetch`. **This does not stop another site from submitting such a form:** measured in headless Chrome, a form
+  inside a sandboxed iframe on another site (`sandbox="allow-forms allow-scripts allow-top-navigation"`, target the top
+  window) sent exactly the launcher file's headers (`Origin: null`, `Sec-Fetch-Site: cross-site`, mode `navigate`,
+  destination `document`) and passed every header check. What protects the endpoint is the code: a code exists only for
+  the holder of the token (it is minted by `POST /api/code`, which needs the token, and only the owner can read the token
+  file), works once and lasts 60 seconds, so another site has no code to put in the form and cannot sign anyone in with
+  its own. The values the real requests carry were measured in headless Chrome: the launcher file's form sends `Origin:
+  null` with `Sec-Fetch-Site: cross-site`; the page's own form for a pasted address sends `Origin: null` too (the page's
+  `Referrer-Policy: no-referrer` makes the browser omit its origin) with `Sec-Fetch-Site: same-origin`. Both are
+  accepted, and so is the page's own origin as `Origin`. Two requests are deliberately reachable as top-level
+  navigations, from any site: `POST /open` (above) and `GET /`, which is how the browser follows the redirect after a
+  redeem (Chrome marks it cross-site because the chain began on a file); the page holds no data and cannot be framed.
 - **What another account on the same Mac can and cannot see.** macOS lets any user read other users' process arguments
   (measured here: arguments were visible for 62 of 217 processes owned by other users). With `prowlet open` the browser's
   command line holds only the path of the launcher file, not the code. The other account can read that path, cannot read the
   file (the file is 0600 in a 0700 folder) and cannot read the token file. It can still see that a browser was started,
   and it can connect to the port, but it holds no code and no session, so every `/api` request and every redeem is refused.
-  The file is removed about 10 seconds after the browser starts; the next `prowlet open` and the service's start remove
+  The service removes the file the moment it spends the code, and `prowlet open` returns as soon as the file is gone (it waits
+  10 seconds at most, then removes the file itself); the next `prowlet open` and the service's start remove
   any that a Ctrl-C or a crash left. `prowlet open --print` prints an address with the code to the terminal; that is safe only
   where nobody else can see the terminal (or in your own terminal and browser, pasted at once), because anyone who sees the
   address first can use it for 60 seconds. When you paste it, the page removes the code from the address and posts it
@@ -117,13 +128,14 @@ that comes next. Its threat model:
   detects by the proof. A program that does not run in a browser and can read `~/.prowlet/window-token` is the owner's own.
 - **The address with the code** exists only with `prowlet open --print`: it is printed to the terminal and, once pasted, is
   in the browser's history; it is worth nothing after one use or 60 seconds. The launcher file's address
-  (`file://…/window-open-<random>.html`) is not a secret and is in the browser's history; the file is gone.
+  (`file://…/window-open-<id>.html`) is not a secret and is in the browser's history; the file is gone.
 - **Host header:** exactly `127.0.0.1:<port>`, and only one Host header; a request with two is refused. `localhost` is not
   accepted: another program can listen on `[::1]` at the same port while PRowlet holds `127.0.0.1`, and a client that
   resolves `localhost` may reach it.
 - **Web pages:** a page on another site is stopped by the Host check (DNS rebinding sends a foreign Host), by the
   `Sec-Fetch-Site` check, by the Origin check on every write, by `SameSite=Strict`, and by the absence of any CORS header, so
-  it can neither write nor read a reply.
+  it can neither write nor read a reply. The exceptions are the two top-level navigations above (`GET /` and `POST /open`):
+  the first holds no data, and the second needs a live code that only the token holder has.
 - **Blast radius of the token or a session:** read access to the inbox, health, usage, history, one pull request's records (titles,
   repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address). It cannot change a setting, the approvals switch or what a repository
   publishes or approves (the handler has read methods only), and it never serves the GitHub token or any credential.

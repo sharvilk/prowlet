@@ -80,6 +80,8 @@ function config(): ProwletConfig {
 type Rig = {
   handle: LocalApiHandle
   refusals: RefusalKind[]
+  /** The codes the API said it spent, in order. */
+  spentCodes: string[]
   clock: ReturnType<typeof fixedClock>
   /** The store reads the API made, by method name. */
   reads: string[]
@@ -98,6 +100,7 @@ function rig(options: { login?: boolean; pages?: PageFiles | null } = {}): Rig {
   const pagesFor = options.pages
   let codesMade = 0
   const refusals: RefusalKind[] = []
+  const spentCodes: string[] = []
   const reads: string[] = []
   let settings = config()
   const clock = fixedClock(T0)
@@ -128,6 +131,7 @@ function rig(options: { login?: boolean; pages?: PageFiles | null } = {}): Rig {
     },
     clock,
     refused: (kind) => refusals.push(kind),
+    codeSpent: (code) => spentCodes.push(code),
   })
   const mintAnswer = (over: Partial<LocalApiRequest> = {}): Promise<LocalApiResponse> =>
     raw(
@@ -154,6 +158,7 @@ function rig(options: { login?: boolean; pages?: PageFiles | null } = {}): Rig {
     mint,
     handle,
     refusals,
+    spentCodes,
     clock,
     reads,
     setZone: (zone) => {
@@ -483,12 +488,37 @@ describe('the guards', () => {
     )
   })
 
-  it('accepts the form of the page itself (a pasted address) from its own origin, same-origin', async () => {
+  it('accepts the form of the page itself (a pasted address) as Chrome sends it: Origin `null` (the page sends no referrer) with Sec-Fetch-Site same-origin', async () => {
+    const r = rig({ login: false })
+    const measured = await r.handle(
+      session(await r.mint(), { origin: 'null', secFetchSite: 'same-origin' }),
+    )
+    assert.equal(measured.status, 303)
+    assert.deepEqual(r.refusals, [])
+  })
+
+  it("also accepts that form with the page's own origin as its Origin, in case a browser sends it", async () => {
     const r = rig({ login: false })
     const answer = await r.handle(
       session(await r.mint(), { origin: `http://127.0.0.1:${PORT}`, secFetchSite: 'same-origin' }),
     )
     assert.equal(answer.status, 303)
+  })
+
+  it('tells the service of a code when it is spent or found expired, once, and never of an unknown code', async () => {
+    const r = rig({ login: false })
+    const code = await r.mint()
+    assert.deepEqual(r.spentCodes, [])
+    await r.handle(session('unknown-code-unknown-code'))
+    assert.deepEqual(r.spentCodes, [])
+    assert.equal((await r.handle(session(code))).status, 303)
+    assert.deepEqual(r.spentCodes, [code])
+    assert.equal((await r.handle(session(code))).status, 403)
+    assert.deepEqual(r.spentCodes, [code], 'a used code is unknown now')
+    const late = await r.mint()
+    r.clock.set(T0 + CODE_TTL_MS + 1)
+    assert.equal((await r.handle(session(late))).status, 403)
+    assert.deepEqual(r.spentCodes, [code, late])
   })
 
   it('answers a GET at /open with 405 and a cross-site GET with the site refusal', async () => {

@@ -10,19 +10,25 @@
 //   POST /api/code  Authorization: Bearer <token>  ─► a one-time code (60 s, single use)
 //        │
 //        ├─ --print   http://127.0.0.1:<port>/#c=<code> is printed (the page posts the code itself)
-//        └─ else      <state folder>/window-open-<random>.html (0600) holds a form that posts the code to /open;
-//                     the browser (Chrome or Edge app mode, else the default browser) is started at that file, so its
-//                     command line holds only the file's path. The file is removed about 10 seconds later, and any
-//                     that is left is removed by the next `open` and by the service's start (core/launcher.ts).
+//        └─ else      <state folder>/window-open-<id>.html (0600; the id is derived from the code) holds a form that
+//                     posts the code to /open; the browser (Chrome or Edge app mode, else the default browser) is
+//                     started at that file, so its command line holds only the file's path. The service removes the
+//                     file when it spends the code and the command returns when the file is gone, or after 10 seconds
+//                     at most, when the command removes it. Any that is left is removed by the next `open` and by the
+//                     service's start (core/launcher.ts).
+//
+// A state folder that is a link is followed: the owner and mode checks, the token and the launcher all use the
+// folder the link leads to, so a link into a folder that is not yours or is open to others is refused like one.
 
 import { chooseBrowser } from './browser.js'
 import {
   LAUNCHER_KEEP_MS,
   LAUNCHER_MODE,
-  LAUNCHER_PREFIX,
+  LAUNCHER_POLL_MS,
   LAUNCHER_STALE_MS,
   fileUrl,
   launcherHtml,
+  launcherName,
   sweepLaunchers,
 } from './launcher.js'
 import type { CommandContext } from './commands.js'
@@ -98,7 +104,8 @@ async function open({ store, context }: State, print: boolean): Promise<number> 
 
   // Another user's account must not be able to read the token file or the launcher file, so the folder and the token
   // are checked before anything is read or written there (owner checks only where the system has user ids).
-  const folder = await setup.files.stat(app.paths.folder)
+  const folderPath = (await setup.files.realpath(app.paths.folder)) ?? app.paths.folder
+  const folder = await setup.files.stat(folderPath)
   if (folder === undefined || folder.kind !== 'dir') {
     return fail(context, 'the state folder is missing; run `prowlet init` or `prowlet start`')
   }
@@ -106,7 +113,7 @@ async function open({ store, context }: State, print: boolean): Promise<number> 
   if (!mine(folder.uid)) return fail(context, 'the state folder belongs to another user')
   if ((folder.mode & 0o077) !== 0) return fail(context, UNREADABLE_FOLDER)
 
-  const tokenPath = `${app.paths.folder}/${WINDOW_TOKEN_NAME}`
+  const tokenPath = `${folderPath}/${WINDOW_TOKEN_NAME}`
   const info = await setup.files.stat(tokenPath)
   if (info === undefined || info.kind !== 'file') {
     return fail(
@@ -189,8 +196,8 @@ async function open({ store, context }: State, print: boolean): Promise<number> 
     return EXIT_OK
   }
 
-  await sweepLaunchers(app.paths.folder, setup.files, LAUNCHER_STALE_MS, context.ports.clock.now())
-  const launcher = `${app.paths.folder}/${LAUNCHER_PREFIX}${window.randomId().slice(0, 22)}.html`
+  await sweepLaunchers(folderPath, setup.files, LAUNCHER_STALE_MS, context.ports.clock.now())
+  const launcher = `${folderPath}/${launcherName(window.hmac, token, code)}`
   try {
     await setup.files.writeAtomic(launcher, launcherHtml(port, code), LAUNCHER_MODE)
   } catch {
@@ -211,8 +218,12 @@ async function open({ store, context }: State, print: boolean): Promise<number> 
       )
     }
     context.io.out(`Opened PRowlet in ${choice.name}.\n`)
-    // The file holds a live code; leave it long enough for the browser to load it, then remove it.
-    await context.ports.sleeper.sleep(LAUNCHER_KEEP_MS, new AbortController().signal)
+    // The file holds a live code: the service removes it when the browser's form spends the code. Wait for that, but
+    // no longer than LAUNCHER_KEEP_MS; the `finally` then removes whatever is left.
+    const looks = Math.ceil(LAUNCHER_KEEP_MS / LAUNCHER_POLL_MS)
+    for (let look = 0; look < looks && (await setup.files.exists(launcher)); look++) {
+      await context.ports.sleeper.sleep(LAUNCHER_POLL_MS, new AbortController().signal)
+    }
     return EXIT_OK
   } finally {
     await setup.files.remove(launcher).catch(() => undefined)

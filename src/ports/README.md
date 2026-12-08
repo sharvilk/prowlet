@@ -536,7 +536,7 @@ its guards and every endpoint are in [../core/README.md](../core/README.md#the-l
               (peer = socket.remoteAddress, port = socket.localPort: facts of the connection, never of a header)
 ```
 
-- **Launcher files:** `token()` also removes every `window-open-<random>.html` that an earlier `prowlet open` left in the state folder (`sweepLaunchers`, `core/launcher.ts`, age 0): a new start has no live codes, so any such file is spent. Only names of exactly that shape are touched; a failure to list or remove is ignored.
+- **Launcher files:** `token()` also removes every `window-open-<id>.html` that an earlier `prowlet open` left in the state folder (`sweepLaunchers`, `core/launcher.ts`, age 0): a new start has no live codes, so any such file is spent. Only names of exactly that shape are touched; a failure to list or remove is ignored.
 - **Token:** every start (`issueToken`) writes a new token (`crypto.randomBytes(32)`) through `files.writeAtomic` (a
   temporary file renamed into place) with mode 0600, making the folder 0700 if it is new, whatever the file held before
   (an old token, a link, other content). The old token, and every session made with it, stops working at the restart.

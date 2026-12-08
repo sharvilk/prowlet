@@ -21,10 +21,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   PRowlet (it asks for a proof only the real service can give, before sending the token anywhere), then starts the
   browser on a small launcher file that only you can read (in the state folder, which must be yours and mode 0700, else
   it refuses), so the one-time code (once, 60 seconds) is never on a command line that another account on the Mac could
-  read; the command returns after about 10 seconds, when it has removed the file. `prowlet open --print` prints an address
+  read; the service removes the file when it spends the code and the command returns as soon as the file is gone (10 seconds at most). `prowlet open --print` prints an address
   with the code instead, which is safe only on a Mac where nobody else is signed in or when pasted at once. The page
   is served with a strict content policy, makes no request to any other site, shows pull request text only as text, and
-  a request from another site or another port of this Mac is refused. If the page files are missing from the install,
+  a request from another site or another port of this Mac is refused (except the page itself and the sign-in form, which
+  needs a one-time code only you can get). A state folder that is a symlink is followed and the folder it leads to is
+  checked. A `--print` address pasted into a tab that already shows "Open PRowlet again" signs in. The skip link moves
+  focus to the content without changing the screen. If the page files are missing from the install,
   `prowlet status` and `prowlet open` say so in one sentence. When a refresh cannot reach PRowlet the window shows
   "Could not reach PRowlet since HH:MM" until one works; keyboard focus stays put when the screen is redrawn; a screen
   reader hears a rise in "Needs you", a change of the service's state, and the loss and return of contact, once each.

@@ -6,11 +6,12 @@
 // Signing in: `prowlet open` starts the browser on a launcher file that posts the one-time code to /open, and the
 // service answers with the session cookie and a redirect to this page, so a window opened that way never sees the
 // code. A pasted address (`prowlet open --print`) carries it as `#c=<code>`: the page removes it from the address and
-// posts it to /open itself, as a form, which the service accepts only as a top-level navigation.
+// posts it to /open itself, as a form, which the service accepts only as a top-level navigation. The same happens when
+// such an address is pasted into a tab that is already open (only the fragment changes).
 import {
   activityView,
   bannerText,
-  codeFromHash,
+  hashAction,
   homeView,
   messageView,
   newRefreshState,
@@ -160,7 +161,16 @@ document.getElementById('refresh').addEventListener('click', async () => {
   await render({ moveFocus: false, manual: true })
   schedule()
 })
-window.addEventListener('hashchange', navigate)
+window.addEventListener('hashchange', () => {
+  const action = hashAction(location.hash)
+  if (action.kind === 'signIn') signIn(action.code)
+  else navigate()
+})
+// The skip link names the main region by its id, which the router would read as an unknown screen and show Home.
+document.querySelector('.skip')?.addEventListener('click', (event) => {
+  event.preventDefault()
+  screen.focus()
+})
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible') {
     await render({ moveFocus: false, manual: false })
@@ -170,9 +180,9 @@ document.addEventListener('visibilitychange', async () => {
   }
 })
 
-const code = codeFromHash(location.hash)
-if (code !== null) {
-  signIn(code)
+const first = hashAction(location.hash)
+if (first.kind === 'signIn') {
+  signIn(first.code)
 } else {
   await navigate()
 }

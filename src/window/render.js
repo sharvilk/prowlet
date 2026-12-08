@@ -318,7 +318,7 @@ function recentRow(item, now) {
 export function homeView(inbox, now) {
   const waiting = inbox.needsYou
   return [
-    h('h1', { id: 'title', tabindex: '-1' }, 'Home'),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, 'Home'),
     statusStrip(inbox.health, now),
     h(
       'section',
@@ -376,7 +376,7 @@ export function pullView(doc, now) {
   const waiting = doc.notifications.filter((n) => n.waiting)
   return compact([
     h('p', { class: 'crumb' }, h('a', { href: '#/', 'data-key': 'back' }, 'Back to Home')),
-    h('h1', { id: 'title', tabindex: '-1' }, name),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, name),
     doc.title === null ? null : h('p', { class: 'big' }, doc.title),
     githubLink(doc.repo, doc.number, 'gh-pull'),
     empty ? h('p', { class: 'quiet' }, 'PRowlet has no record of this pull request.') : null,
@@ -483,13 +483,13 @@ export function pullView(doc, now) {
 /** The Activity screen from `/api/activity`. */
 export function activityView(doc, now) {
   return [
-    h('h1', { id: 'title', tabindex: '-1' }, 'Activity'),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, 'Activity'),
     doc.activity.length === 0
       ? h('p', { class: 'quiet' }, 'Nothing has happened yet.')
       : h(
           'ul',
           { class: 'recent' },
-          doc.activity.map((a, row) =>
+          doc.activity.map((a) =>
             h(
               'li',
               {},
@@ -497,7 +497,7 @@ export function activityView(doc, now) {
               h(
                 'span',
                 { class: 'rr' },
-                a.repo === null ? null : [pullName(a.repo, a.number, `act-${row}`), ' '],
+                a.repo === null ? null : [pullName(a.repo, a.number, `act-${a.id}`), ' '],
                 a.detail,
               ),
             ),
@@ -519,10 +519,26 @@ function totalsRow(label, t) {
   )
 }
 
+/**
+ * A stable key for each attempt row. The rows carry no id, so the key is what names an attempt: pull request, attempt
+ * number and time. A new attempt is added at the top and shifts every position, but not these keys. Two rows with the
+ * same three values (not seen in practice) are told apart by their order among the equals.
+ */
+export function attemptKeys(attempts) {
+  const seen = new Map()
+  return attempts.map((a) => {
+    const base = `use-${a.repo}#${a.number}-${a.attempt}-${a.at}`
+    const count = seen.get(base) ?? 0
+    seen.set(base, count + 1)
+    return count === 0 ? base : `${base}-${count}`
+  })
+}
+
 /** The Usage screen from `/api/usage`. */
 export function usageView(doc, now) {
+  const keys = attemptKeys(doc.attempts)
   return [
-    h('h1', { id: 'title', tabindex: '-1' }, 'Usage'),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, 'Usage'),
     h(
       'p',
       { class: 'quiet' },
@@ -595,7 +611,7 @@ export function usageView(doc, now) {
                     'tr',
                     {},
                     h('td', {}, timeNode(a.at, now, undefined, true)),
-                    h('td', {}, pullName(a.repo, a.number, `use-${row}`)),
+                    h('td', {}, pullName(a.repo, a.number, keys[row])),
                     h('td', {}, String(a.attempt)),
                     h('td', {}, ATTEMPT_WORDS[a.outcome] ?? 'Unknown'),
                     h(
@@ -647,7 +663,7 @@ export function settingsView(doc) {
     return [r.pattern, parts.length === 0 ? 'default settings' : parts.join(', ')]
   })
   return [
-    h('h1', { id: 'title', tabindex: '-1' }, 'Settings'),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, 'Settings'),
     h('p', { class: 'big' }, 'Change settings in the terminal.'),
     h('p', { class: 'quiet' }, 'This window only shows them; it never changes a setting.'),
     group('s-acct', 'Account', [['GitHub account', doc.account]]),
@@ -695,7 +711,10 @@ export function settingsView(doc) {
 
 /** A one-paragraph screen: a title and a sentence. */
 export function messageView(title, text) {
-  return [h('h1', { id: 'title', tabindex: '-1' }, title), h('p', { class: 'big' }, text)]
+  return [
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, title),
+    h('p', { class: 'big' }, text),
+  ]
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -709,6 +728,15 @@ const dotted = (part) => part === '.' || part === '..'
 /** The one-time code an address carries as `#c=<code>`; null when it carries none. */
 export function codeFromHash(hash) {
   return CODE_HASH.exec(hash)?.[1] ?? null
+}
+
+/**
+ * What the page does when its address changes: post the code when the address carries one (a `--print` address pasted
+ * into a tab that is already open only changes the fragment, so the page is not loaded again), else show the screen.
+ */
+export function hashAction(hash) {
+  const code = codeFromHash(hash)
+  return code === null ? { kind: 'show' } : { kind: 'signIn', code }
 }
 
 /**
@@ -824,7 +852,7 @@ export function unkeyedFocusables(nodes) {
     const focusable =
       (node.tag === 'a' && node.attrs.href !== undefined) ||
       node.tag === 'button' ||
-      (node.attrs.tabindex !== undefined && node.attrs.id !== 'title')
+      node.attrs.tabindex !== undefined
     if (focusable && node.attrs['data-key'] === undefined) found.push(node)
     for (const child of node.children) walk(child)
   }

@@ -445,23 +445,26 @@ figures it had. Once the window has been signed out (a used or expired link), on
       │ yes
       ├─► asks the server for proof it is PRowlet's (the token is not sent yet)
       ├─► asks it for a one-time code (the token goes only in a header, on this Mac)
-      ├─► writes ~/.prowlet/window-open-<random>.html (readable by you only), a form that posts the code to the service
+      ├─► writes ~/.prowlet/window-open-<id>.html (readable by you only), a form that posts the code to the service
       └─► starts Chrome or Edge (app mode), else your default browser, at that file; the command line holds only its path
-               the service spends the code, sets the session cookie and redirects to the page; about 10 seconds
-               after the browser started, `prowlet open` removes the file (the next `prowlet open` and the service's
-               start remove any that a Ctrl-C or a crash left)
+               the service spends the code, removes the file, sets the session cookie and redirects to the page;
+               `prowlet open` returns as soon as the file is gone (after 10 seconds at most it removes the file
+               itself; the next `prowlet open` and the service's start remove any that a Ctrl-C or a crash left)
 ```
 
 - The code is kept off the browser's command line on purpose: on a Mac another user account can read the arguments of
   your processes, so an address with the code in it could be used by them first. `prowlet open` checks, before it writes
   anything, that the state folder is yours and closed to other users (mode 0700) and that the token file is yours and
-  private, and refuses with one sentence if not. The command returns after about 10 seconds, when it has removed the
-  launcher file; if the browser takes longer than that to start, run it again.
+  private, and refuses with one sentence if not (a state folder that is a symlink is followed, and the folder it leads to is the
+  one checked). The command returns as soon as the service has spent the code, which removes the launcher file, and
+  waits 10 seconds at most; if the browser takes longer than that to read the file it shows a missing-file page, so run
+  `prowlet open` again. Every launch has its own file name, so Chrome may not remember the window's size and position
+  between opens. Two `prowlet open` runs at the same moment each open their own window and sign in on their own.
 - `prowlet open --print` prints an address with the code in it instead of opening it, for pasting into a browser of your
   choice. **The printed code works once and expires after 60 seconds**; run the command again for a new one. It is safe
   only on a Mac where nobody else is signed in, or when you paste it into your own browser at once: anyone who sees the
   address first can use it. When you paste it, the page removes the code from the address and sends it to the service
-  itself.
+  itself, also when you paste it into a tab that already shows "Open PRowlet again".
 - If the service is not running, or the window could not start (the port is in use, or its page files are missing from
   the install), `prowlet open` says so in one sentence and opens nothing; `prowlet status` shows the same. If another program is answering on the port, it says that and sends it nothing.
 - **What the window never does:** it changes nothing. It has no button that pauses, reviews, posts, approves, dismisses
@@ -469,7 +472,8 @@ figures it had. Once the window has been signed out (a used or expired link), on
   or image from outside, and never shows your GitHub token. Titles and other text that come from pull requests are
   shown as text, never as page markup.
 - **Protection** is described in the source's `SECURITY.md`: the page is served only to this Mac, a request from
-  another site or another port of this Mac is refused, and the long-lived token never leaves its file.
+  another site or another port of this Mac is refused (except the page itself, and the sign-in form that needs a
+  one-time code only you can get), and the long-lived token never leaves its file.
 
 ## The local API (for the window and the menu bar)
 
@@ -479,7 +483,7 @@ This is what the window (above) reads, and what the menu-bar icon described unde
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
         │  1. a one-time code (made by `prowlet open`; 60 seconds, single use)
-        │  2. POST /open  code=<the code>  (a form posted by a page, never a script)  ─► a session cookie (12 hours)
+        │  2. POST /open  code=<the code>  (a form navigation, never a script's fetch)  ─► a session cookie (12 hours)
         │  3. GET  /api/inbox | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity | /api/settings
         ▼
  PRowlet service ──reads──► its state database      (never GitHub, never your GitHub token)

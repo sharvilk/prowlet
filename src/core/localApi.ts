@@ -221,6 +221,8 @@ export type LocalApiDeps = {
   clock: Clock
   /** Told of each refusal; the service logs it. */
   refused(kind: RefusalKind): void
+  /** Told of each code the moment it is spent or found expired (never of an unknown code); the service removes that code's launcher file. Must not throw. */
+  codeSpent?(code: string): void
 }
 
 const FORBIDDEN = '{"error":"forbidden"}'
@@ -368,6 +370,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (found === undefined) return false
     const expires = codes.get(found) ?? 0
     codes.delete(found)
+    deps.codeSpent?.(found)
     return expires > now
   }
 

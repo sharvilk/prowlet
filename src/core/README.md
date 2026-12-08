@@ -2567,7 +2567,7 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | 2 | `Host` is exactly `127.0.0.1:<port>`, with the port the connection arrived on, and the request has one `Host` header only | 403, kind `host` | DNS rebinding: a page on `evil.example` that is made to resolve to 127.0.0.1 still sends `Host: evil.example`, and a second header cannot hide the first |
 | 3 | `Sec-Fetch-Site` is absent (a program), `same-origin` or `none` (a window the owner opened); any other value, `cross-site` and `same-site` included, is refused. One exception: the page itself, `GET /`, may be `cross-site` when it is a top-level navigation (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`), because that is what the browser sends when it follows the redirect after a code was redeemed from the launcher file | 403, kind `site` | a browser says where a request came from. A page on another port of this machine is `same-site`, so the browser would send it the session cookie; this refusal is what stops it. The check runs on the page's files too. The page holds no data and cannot be framed, so letting it be navigated to exposes nothing; every other path, a frame (`Sec-Fetch-Dest: iframe`) and a script's request stay refused |
 | 4 | A `POST`'s `Origin` is exactly `http://<the Host>`; a missing or `null` one is refused. On `/api/proof` and `/api/code` the rule is the opposite: any `Origin`, and any `Sec-Fetch-*` header, is refused. `POST /open` has its own rule (guard 5) | 403, kind `origin` | a page on another site cannot make the browser write here, and a page (even this one) can never call the two paths meant for the command line |
-| 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago. A `fetch` always carries `Sec-Fetch-Mode: cors` or `no-cors`, so no script can redeem a code, and a page of another origin carries its own origin, not `null` |
+| 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
 | 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
 | 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to hold a live session id, compared in constant time | 403, kind `cookie` | the page swaps a code for a session id once; the token is not sent again, and the session id is worthless after 12 hours or a restart |
 
@@ -2694,14 +2694,18 @@ timer. Everything that can be decided without a page is a function in `render.js
 | --- | --- |
 | `parseRoute(hash)` | which screen an address names and the one API path it reads; `#/pull/<owner>/<name>/<number>` only when neither owner nor name is `.` or `..`, else Home |
 | `codeFromHash(hash)` | the one-time code of an address that is exactly `#c=<code>` |
+| `hashAction(hash)` | what a changed address does: `signIn` with the code when the address carries one (also when a `--print` address is pasted into a tab that is already open, where only the fragment changes), else `show` the screen |
+| `attemptKeys(attempts)` | the focus key of each Usage row: pull request, attempt number and time (the rows carry no id), so a new attempt on top does not shift the others' keys; equal rows get a count suffix. Activity rows use `act-<id>`, and every screen title has the key `title` |
 | `signatureOf(data, now)` | whether a screen must be drawn again: the data without `generatedAt` and `ageMs`, and the minute |
 | `newRequestCounter()` | each load takes a number; only the newest load's reply may be drawn, so a slow Home reply can never overwrite the Activity screen the owner has since opened |
 | `refreshSucceeded` and `refreshFailed` | the banner and what the live region says (below) |
 | `unkeyedFocusables(nodes)` | which links or buttons of a screen have no `data-key` (a test requires none) |
 
 *Focus.* The screen is rebuilt when its data changes and once a minute (the words of "5 minutes ago"). Every link and
-button in a screen has a stable `data-key` (`card-<id>`, `gh-<id>`, `recent-<id>`, `act-<row>`, `use-<row>`, `back`), and
-after a rebuild `app.js` puts focus back on the element with the key it had.
+button in a screen has a stable `data-key` (`card-<id>`, `gh-<id>`, `recent-<id>`, `act-<id>` (the history row's id), `use-<attempt key>`, `back`), and
+every screen title has the key `title` (so focus on it survives the minute redraw); after a rebuild `app.js` puts focus
+back on the element with the key it had. The skip link ("Skip to the content") moves focus to the main region and leaves
+the address alone: its `#screen` would otherwise be read as an unknown screen and show Home.
 
 *Announcements.* The page has one polite live region. Pressing Refresh announces what the screen holds ("2 pull requests
 need you. Updated at 15:05."). An automatic refresh announces only these, once each: the "Needs you" count went up ("3 pull
@@ -2722,15 +2726,15 @@ screen is replaced by "Open PRowlet again" and the navigation and Refresh are hi
   │◄──────────────────────────────────────────────────────────┘ equal? else "another program holds the port"
   ├─ POST /api/code  Bearer <token> ────► code (60 s, once, ≤ 4 waiting)
   │◄──────── {code}
-  ├─ writes <state folder>/window-open-<random>.html (0600): <form method=post action=http://127.0.0.1:<port>/open>
-  └─ starts the browser at file:///…/window-open-<random>.html     (its command line holds only this path)
+  ├─ writes <state folder>/window-open-<id>.html (0600): <form method=post action=http://127.0.0.1:<port>/open>
+  └─ starts the browser at file:///…/window-open-<id>.html         (its command line holds only this path)
                                                                    the file loads; its one script submits the form
                                   POST /open  code=<code>  ◄───────  Origin: null, Sec-Fetch-Site: cross-site,
-                                  code spent                          Sec-Fetch-Mode: navigate, Sec-Fetch-Dest: document
+                                  code spent, its file removed        Sec-Fetch-Mode: navigate, Sec-Fetch-Dest: document
                                   303 Location: /  + Set-Cookie ────► stores the cookie, follows the redirect
                                   GET /  (cross-site navigation, allowed for the page only) ◄─ the page loads
                                   GET /api/inbox … every 10 s  ◄───── Sec-Fetch-Site: same-origin, with the cookie
-  … about 10 s after the browser started: the file is removed
+  … the command sees the file gone and returns (10 s at most; then it removes the file itself)
 ```
 
 **What Chrome sent (measured).** Against a scratch server, in headless Chrome 158 on macOS, for a form submitted by a
@@ -2739,7 +2743,12 @@ screen is replaced by "Open PRowlet again" and the navigation and Refresh are hi
 The 303's `Set-Cookie` (`HttpOnly; SameSite=Strict; Path=/`) was stored. The redirected `GET /` was also
 `Sec-Fetch-Site: cross-site` (the chain began on a file), `navigate`, `document`, and carried no cookie (Strict). The page's
 own `fetch` afterwards was `Sec-Fetch-Site: same-origin`, `cors`, `empty`, and carried the cookie. `tests/ports/window.test.ts`
-pins these headers. The page's own form for a pasted address is the same request with `same-origin` and the page's origin.
+pins these headers. The page's own form for a pasted address (page `Referrer-Policy: no-referrer`) sent `Origin: null` with
+`Sec-Fetch-Site: same-origin`; the service accepts that, and also the page's own origin as `Origin`, and
+`tests/core/localApi.test.ts` has both so a later tightening of the Origin rule cannot break `--print` silently. A form in a
+sandboxed iframe on another site (`allow-forms allow-scripts allow-top-navigation`, target the top window) also sent the
+launcher's exact headers (`cross-site`, `Origin: null`); with a made-up code it got the signed-out page and with a code
+the test had minted it was signed in, which is why the code, not the headers, is the gate.
 Not measured: Chrome's visible app-window mode and other browsers (only headless Chrome was run); the service accepts any
 browser that sends these headers.
 
@@ -2752,14 +2761,23 @@ to run unless the folder is 0700 and owned by the user. Another account can see 
 **The launcher file (`launcher.ts`).** `launcherHtml(port, code)` checks both values (a port number; 16 to 128 URL-safe
 characters), so nothing but those goes into markup. The page is a form with a hidden `code` field, one inline script that
 submits it, and a `<noscript>` button so it still works with script off; it loads nothing and requests nothing but the
-post. `fileUrl` percent-encodes each part of the path. The file's name is `window-open-<22 random URL-safe characters>.html`.
-It is removed by `prowlet open` about 10 seconds (`LAUNCHER_KEEP_MS`) after the browser starts, which is the wait the
-command shows before it returns; a Ctrl-C or a crash leaves it, and then the next `prowlet open` removes every launcher
-file 60 seconds old or more (`LAUNCHER_STALE_MS`, the code's lifetime) and the service's start removes every one. So a
-file with a live code lives for seconds, and a stale one never survives the next open or start. The simplest correct
-choice over polling the service for the code's state: it needs no extra endpoint, and a file is gone before any code in it
-could matter even when the command is killed, because the code is worth nothing after 60 seconds either way. If the browser
-is slower than 10 seconds to read the file it shows a missing-file page and the command has to be run again.
+post. `fileUrl` percent-encodes each part of the path. The file's name is `window-open-<32 hex characters>.html`, the first 32 characters of `HMAC-SHA256(token,
+"prowlet-window-launcher:" + code)` (`launcherName`): the name says nothing about the code, but the command and the service,
+which both hold the token, can name the file of a given code. When the service spends a code (or finds it expired, never for
+an unknown one) `createLocalApi` calls `codeSpent(code)` and `command-window.ts` removes `<state folder>/<that name>`; a
+failure to remove is ignored. `prowlet open` looks for its file every 200 ms (`LAUNCHER_POLL_MS`) and returns as soon as it
+is gone, waiting at most 10 seconds (`LAUNCHER_KEEP_MS`), after which it removes the file itself. A Ctrl-C or a crash leaves
+the file, and then the next `prowlet open` removes every launcher file 60 seconds old or more (`LAUNCHER_STALE_MS`, the
+code's lifetime) and the service's start removes every one. So a file with a live code lives for seconds, and a stale one
+never survives the next open or start. If the browser is slower than 10 seconds to read the file it shows a missing-file page
+and the command has to be run again.
+
+*A fixed name was considered and not chosen.* Chrome probably keys an app window's remembered size and position by its start
+address (inferred, not measured), so a new name for every launch may mean the size is not remembered. One fixed name written
+atomically would fix that, but then a second `prowlet open` at the same moment replaces the first's file before its browser
+has read it, the spend of one code would remove a file holding another's still-live code, and the command could not tell
+whether the file it sees is its own. A per-code name keeps each launch independent, so two opens at once each sign in. Revisit
+only if the window size is confirmed not to be remembered.
 
 The token itself never leaves its file except in the `Authorization` header of one request to a server that has just
 shown it knows the token. The code is never on a command line with `prowlet open`; with `--print` it is in the printed
@@ -2775,7 +2793,7 @@ beyond the point of failure:
 | The lock is held (a service is running) | `prowlet: PRowlet is not running, so there is no window to open; run `prowlet start`, or see `prowlet status`` |
 | `windowStatus` exists and was written by the process that holds the lock | `prowlet: the running PRowlet is not serving the window (it may still be starting, or it was started by an older version); see `prowlet status`` |
 | `windowStatus.error` is null | `the window is unavailable: port N is in use; set window.port in config.toml and restart the service`, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and restart the service`, or `… could not start on port N; the service log says why` |
-| the state folder exists, is a folder, belongs to this user (where the system has user ids) and has no group or other bit | `the state folder is missing; run `prowlet init` or `prowlet start``, `the state folder belongs to another user`, or `the state folder can be read by other users; run `chmod 700` on it, then try again` |
+| the state folder (a symlink is followed: `realpath`, and everything after uses the folder it leads to) exists, is a folder, belongs to this user (where the system has user ids) and has no group or other bit | `the state folder is missing; run `prowlet init` or `prowlet start``, `the state folder belongs to another user`, or `the state folder can be read by other users; run `chmod 700` on it, then try again` |
 | `<state folder>/window-token` is a file | `the window token is missing from the state folder; restart the service to make a new one` |
 | it belongs to this user | `the window token file belongs to another user` |
 | its mode has no group or other bit | `the window token file can be read by other users; restart the service to replace it with a private one` |
@@ -2786,8 +2804,8 @@ beyond the point of failure:
 | the launcher file is written (not with `--print`) | `the launcher file could not be written to the state folder; run `prowlet open --print` and paste the address into a browser` |
 | a browser starts (not with `--print`) | `no browser could be started; run `prowlet open --print` and paste the address into one` (the launcher file is removed first) |
 
-On success it prints `Opened PRowlet in Google Chrome.` (or Microsoft Edge, or your default browser), waits about 10 seconds,
-removes the launcher file and exits; with `--print` it prints the address on standard output and, on standard error,
+On success it prints `Opened PRowlet in Google Chrome.` (or Microsoft Edge, or your default browser), waits until the service has spent
+the code and removed the launcher file (10 seconds at most, then it removes the file itself) and exits; with `--print` it prints the address on standard output and, on standard error,
 `this address works once and expires in 60 seconds; paste it into your own browser at once, because anyone who sees it first can use it`. An argument it does not
 know prints the usage line and exits 2. The nonce is a new random value every run, so an old proof cannot be replayed.
 
@@ -2828,7 +2846,7 @@ left by a killed `start` is not shown while a later `run --once` holds the lock;
 
 | File | Holds |
 | --- | --- |
-| `<state folder>/window-open-<random>.html` | the launcher file, only while `prowlet open` waits for the browser (about 10 seconds), mode `0600`: a form holding one live code. Removed by `prowlet open`, by the next `prowlet open` when 60 seconds old, and by the service's start |
+| `<state folder>/window-open-<32 hex>.html` | the launcher file, only while `prowlet open` waits for the browser (10 seconds at most), mode `0600`: a form holding one live code. Removed by the service when it spends that code, by `prowlet open` after the wait, by the next `prowlet open` when 60 seconds old, and by the service's start |
 | `<state folder>/window-token` | this start's token: 32 random bytes (`crypto.randomBytes`) as 43 base64url characters, no newline. A new one at every `start`, written whole through a temporary file renamed into place with mode `0600` (the folder is made `0700` if it did not exist), replacing whatever was there; the old token stops working. Never printed, never logged, and no command prints it |
 
 Tests: `tests/core/localApi.test.ts` (every guard with look-alikes, the Sec-Fetch-Site guard, the page's routes and headers, the code's expiry, single use and cap, the proof, each endpoint against the views, the fake GitHub token

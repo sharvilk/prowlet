@@ -36,6 +36,8 @@ type Render = {
   liveSummary(inbox: unknown): string
   safeHref(text: string): boolean
   codeFromHash(hash: string): string | null
+  hashAction(hash: string): { kind: 'show' } | { kind: 'signIn'; code: string }
+  attemptKeys(attempts: unknown[]): string[]
   parseRoute(hash: string): { name: string; title: string; api: string }
   signatureOf(data: unknown, now: number): string
   clockWords(ms: number, zone?: string): string
@@ -759,6 +761,16 @@ describe('which screen an address names', () => {
   })
 })
 
+describe('what a changed address does', () => {
+  it('posts the code of a pasted address, whether or not the page was just loaded, and shows the screen otherwise', () => {
+    const code = 'B'.repeat(43)
+    assert.deepEqual(render.hashAction(`#c=${code}`), { kind: 'signIn', code })
+    for (const hash of ['', '#/', '#/activity', '#c=short', `#/c=${code}`, `#c=${code}x y`]) {
+      assert.deepEqual(render.hashAction(hash), { kind: 'show' }, hash)
+    }
+  })
+})
+
 describe('the refresh: the banner, what is announced, and the counter that drops old replies', () => {
   const route = { name: 'home', title: 'Home' }
   const T = Date.parse('2026-12-07T15:05:00.000Z')
@@ -944,6 +956,17 @@ describe('keyboard focus survives a redraw: every focusable thing in a screen ha
     nodes.forEach(walkNode)
     return keys
   }
+  const findById = (nodes: Node[], id: string): Node | undefined => {
+    for (const node of nodes) {
+      if (node.attrs['id'] === id) return node
+      const inside = findById(
+        node.children.filter((c): c is Node => typeof c !== 'string'),
+        id,
+      )
+      if (inside !== undefined) return inside
+    }
+    return undefined
+  }
   const screens = (): [string, Node[]][] => [
     [
       'home',
@@ -991,13 +1014,68 @@ describe('keyboard focus survives a redraw: every focusable thing in a screen ha
     })
   }
 
+  it('every screen title is keyed, so focus on it survives a redraw', () => {
+    for (const [name, nodes] of screens()) {
+      const title = findById(nodes, 'title')
+      assert.equal(title?.attrs['data-key'], 'title', name)
+    }
+  })
+
+  it('activity rows are keyed by their id: a new event on top leaves the other rows their keys', () => {
+    const row = (id: number) => ({
+      id,
+      at: ago(id),
+      repo: 'acme/api',
+      number: id,
+      headSha: null,
+      detail: `row ${id}`,
+    })
+    const before = keysOf(render.activityView({ activity: [row(3), row(2), row(1)] }, NOW))
+    const after = keysOf(render.activityView({ activity: [row(4), row(3), row(2), row(1)] }, NOW))
+    assert.deepEqual(
+      before.filter((k) => k !== 'title'),
+      ['act-3', 'act-2', 'act-1'],
+    )
+    assert.deepEqual(
+      after.filter((k) => k !== 'title'),
+      ['act-4', 'act-3', 'act-2', 'act-1'],
+    )
+  })
+
+  it('usage rows keep their keys when a newer attempt is added on top, and equal rows are told apart', () => {
+    const a = (number: number, attempt: number, at: string) => ({
+      repo: 'acme/api',
+      number,
+      attempt,
+      at,
+    })
+    const old = [a(2, 1, '2026-12-06T10:00:00.000Z'), a(1, 2, '2026-12-05T10:00:00.000Z')]
+    const added = [a(3, 1, '2026-12-07T10:00:00.000Z'), ...old]
+    assert.deepEqual(render.attemptKeys(added).slice(1), render.attemptKeys(old))
+    const draw = (rows: ReturnType<typeof a>[]) =>
+      keysOf(
+        render.usageView(
+          {
+            windowDays: 30,
+            totals: { today: t(), last7Days: t(), last30Days: t() },
+            attempts: rows.map((row) => ({ ...row, outcome: 'done', totals: t() })),
+          },
+          NOW,
+        ),
+      ).filter((k) => k.startsWith('use-'))
+    assert.deepEqual(draw(added).slice(1), draw(old))
+    const twins = render.attemptKeys([old[0], old[0]])
+    assert.equal(new Set(twins).size, 2)
+  })
+
   it('the finder does see a link without a key', () => {
     const missing = render.unkeyedFocusables([
       render.h('p', {}, render.h('a', { href: '#/' }, 'x'), render.h('button', {}, 'y')),
       render.h('a', { href: '#/', 'data-key': 'k' }, 'z'),
       render.h('span', { tabindex: '0' }, 'w'),
+      render.h('h1', { id: 'title', tabindex: '-1' }, 'v'),
     ])
-    assert.equal(missing.length, 3)
+    assert.equal(missing.length, 4)
   })
 
   it('keeps the same keys when the same data is drawn again a minute later', () => {

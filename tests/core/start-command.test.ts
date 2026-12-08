@@ -17,6 +17,7 @@ import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
 import { DEFAULT_WINDOW_PORT } from '../../src/core/config.js'
 import type { NotifySettings } from '../../src/core/config.js'
+import { launcherName } from '../../src/core/launcher.js'
 import { REFUSAL_LINES } from '../../src/core/localApi.js'
 import type { LocalApiRequest } from '../../src/core/localApi.js'
 import type { AppPorts, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
@@ -222,6 +223,7 @@ function rig() {
     },
   }
   const windowDouble = fakeWindow()
+  const setup = fakeSetup()
   const ports: Ports = {
     clock,
     sleeper: {
@@ -259,7 +261,7 @@ function rig() {
     window: windowDouble,
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
-    setup: fakeSetup(),
+    setup,
     get approvalSwitchOverride() {
       return state.approvalSwitch
     },
@@ -268,6 +270,7 @@ function rig() {
     clock,
     gh,
     app,
+    setup,
     window: windowDouble,
     state,
     writerDouble,
@@ -4412,7 +4415,9 @@ describe('the local API beside the loop', () => {
           authorization: 'Bearer fake-token',
         }),
       )
-      const code = (JSON.parse(minted?.body ?? '{}') as { code?: string }).code
+      const code = (JSON.parse(minted?.body ?? '{}') as { code?: string }).code ?? ''
+      const launcher = `${r.app.paths.folder}/${launcherName(r.window.hmac, 'fake-token', code)}`
+      await r.setup.files.writeAtomic(launcher, 'a launcher', 0o600)
       const opened = await handle?.(
         requestFor(DEFAULT_WINDOW_PORT, {
           method: 'POST',
@@ -4428,6 +4433,12 @@ describe('the local API beside the loop', () => {
         }),
       )
       assert.equal(opened?.status, 303)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(
+        await r.setup.files.exists(launcher),
+        false,
+        'spending the code removed its launcher file',
+      )
       const answer = await handle?.(requestFor(DEFAULT_WINDOW_PORT))
       seen = JSON.parse(answer?.body ?? 'null')
       r.send('SIGTERM')

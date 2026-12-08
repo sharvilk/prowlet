@@ -13,7 +13,12 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { main } from '../../src/core/cli.js'
 import { resolveConfig } from '../../src/core/config.js'
-import { LAUNCHER_KEEP_MS, LAUNCHER_MODE } from '../../src/core/launcher.js'
+import {
+  LAUNCHER_KEEP_MS,
+  LAUNCHER_MODE,
+  LAUNCHER_POLL_MS,
+  launcherName,
+} from '../../src/core/launcher.js'
 import { createLocalApi, windowProof } from '../../src/core/localApi.js'
 import type { ConfigFile, Ports, WindowClient, WindowReply } from '../../src/core/ports.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
@@ -249,6 +254,37 @@ describe('prowlet open: before it opens anything', () => {
     }
   })
 
+  it('follows a state folder that is a link and checks the folder it leads to', async () => {
+    const REAL = '/data/real-prowlet'
+    const through = (folder: { mode?: number; owner?: number } | null) => {
+      const r = rig({ folderMode: null, token: null })
+      r.files.links.set(FOLDER, REAL)
+      if (folder !== null) {
+        r.files.dirs.set(REAL, folder.mode ?? 0o700)
+        if (folder.owner !== undefined) r.files.owners.set(REAL, folder.owner)
+        r.files.files.set(`${REAL}/${WINDOW_TOKEN_NAME}`, { text: `${TOKEN}\n`, mode: 0o600 })
+      }
+      return r
+    }
+    const fine = through({})
+    assert.equal((await open(fine)).code, 0)
+    assert.ok(
+      fine.files.writes.some((w) => w.path.startsWith(`${REAL}/window-open-`)),
+      'the launcher went into the folder the link leads to',
+    )
+    for (const [folder, pattern] of [
+      [{ mode: 0o755 }, /state folder can be read by other users/],
+      [{ owner: 0 }, /state folder belongs to another user/],
+      [null, /state folder is missing/],
+    ] as const) {
+      const r = through(folder)
+      const { code, err } = await open(r)
+      assert.equal(code, 1)
+      assert.match(err, pattern)
+      untouched(r)
+    }
+  })
+
   it('checks owners only where the system has user ids, and accepts a folder that is exactly 0700', async () => {
     const r = rig({ uid: -1, folderOwner: 0, tokenOwner: 0 })
     assert.equal((await open(r, '--print')).code, 0)
@@ -397,7 +433,7 @@ describe('prowlet open: the one-time code', () => {
 })
 
 describe('prowlet open: the browser', () => {
-  const LAUNCHER = `${FOLDER}/window-open-id-2-0123456789abcdef.html`
+  const LAUNCHER = `${FOLDER}/${launcherName(hmacHex, TOKEN, CODE)}`
   const URL_ = `file://${LAUNCHER}`
   const cases: [string, string[], string, string[], string][] = [
     [
@@ -496,7 +532,7 @@ describe('prowlet open: the browser', () => {
   it('writes the launcher file at mode 0600 in the state folder, holding a form that posts the code to /open, and nothing that loads from elsewhere', async () => {
     const r = rig()
     await open(r)
-    assert.equal(r.waited.length, 1)
+    assert.ok(r.waited.length > 0)
     const [seen] = r.waited[0]?.launchers ?? []
     assert.equal(seen?.path, LAUNCHER)
     assert.equal(seen?.mode, LAUNCHER_MODE)
@@ -518,14 +554,36 @@ describe('prowlet open: the browser', () => {
     assert.deepEqual(text.match(/https?:\/\/[^"']*/g), [`http://127.0.0.1:${PORT}/open`])
   })
 
-  it('waits about 10 seconds for the browser to load the file, then removes it', async () => {
+  it('names the file after its code: the same name every time for a code, a different one for another, and no part of the code in it', () => {
+    const name = launcherName(hmacHex, TOKEN, CODE)
+    assert.match(name, /^window-open-[0-9a-f]{32}\.html$/)
+    assert.equal(name, launcherName(hmacHex, TOKEN, CODE))
+    assert.notEqual(name, launcherName(hmacHex, TOKEN, `${CODE}x`))
+    assert.notEqual(name, launcherName(hmacHex, `${TOKEN}x`, CODE))
+    assert.equal(name.includes(CODE.slice(0, 8)), false)
+  })
+
+  it('returns as soon as the service has removed the file because it spent the code', async () => {
+    const r = rig()
+    const ports = r.ports
+    let sleeps = 0
+    ports.sleeper.sleep = () => {
+      sleeps++
+      if (sleeps === 3) r.files.files.delete(LAUNCHER)
+      return Promise.resolve()
+    }
+    const { code } = await open(r)
+    assert.equal(code, 0)
+    assert.equal(sleeps, 3, 'it looked again only until the file was gone')
+  })
+
+  it('waits at most 10 seconds, looking every 200 ms, when the code is never spent, then removes the file', async () => {
     const r = rig()
     await open(r)
     assert.equal(LAUNCHER_KEEP_MS, 10_000)
-    assert.deepEqual(
-      r.waited.map((w) => w.ms),
-      [LAUNCHER_KEEP_MS],
-    )
+    assert.equal(LAUNCHER_POLL_MS, 200)
+    assert.ok(r.waited.every((w) => w.ms === LAUNCHER_POLL_MS))
+    assert.equal(r.waited.length * LAUNCHER_POLL_MS, LAUNCHER_KEEP_MS)
     assert.equal(r.waited[0]?.launchers.length, 1, 'it existed while waiting')
     assert.deepEqual(
       [...r.files.files.keys()].filter((p) => p.includes('window-open-')),
@@ -593,6 +651,10 @@ describe('prowlet open against the real server and client', () => {
       },
       clock: { now: () => Date.now() },
       refused: () => undefined,
+      // what the service does (core/command-window.ts): the spent code's launcher file goes
+      codeSpent: (spent) => {
+        void nodeFiles.remove(join(dir, launcherName(window.hmac, token, spent)))
+      },
     })
     const listened = await window.listen({ port: 0, handle })
     assert.ok(listened.ok)
@@ -657,18 +719,27 @@ describe('prowlet open against the real server and client', () => {
     assert.equal(again.status, 403)
   })
 
-  it('starts the browser at a launcher file whose form signs in once, and removes the file afterwards', async () => {
+  it('starts the browser at a launcher file whose form signs in once; the spend removes the file and the command returns at once', async () => {
     const { ports, port } = await serving()
     const browser = fakeBrowser(['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'])
     let text = ''
     let mode = 0
+    let sleeps = 0
+    const headers = { ...FORM_HEADERS, 'Sec-Fetch-Site': 'cross-site', Origin: 'null' }
     const sleeper = {
       async sleep(): Promise<void> {
+        sleeps++
+        if (sleeps > 1) return
         const names = (await readdir(dir)).filter((n) => n.startsWith('window-open-'))
         assert.equal(names.length, 1)
         const file = join(dir, names[0] as string)
         text = await readFile(file, 'utf8')
         mode = (await stat(file)).mode & 0o777
+        // the browser loads the file and its form is submitted
+        const submitted = /name="code" value="([A-Za-z0-9_-]{43})"/.exec(text)
+        assert.ok(submitted, 'the launcher holds the code')
+        assert.equal((await post(port, '/open', headers, `code=${submitted[1]}`)).status, 303)
+        await new Promise((resolve) => setTimeout(resolve, 50))
       },
     }
     const code = await main(
@@ -678,10 +749,11 @@ describe('prowlet open against the real server and client', () => {
       { version: '0' },
     )
     assert.equal(code, 0)
+    assert.equal(sleeps, 1, 'the file was gone after the first look')
     assert.equal(mode, 0o600)
     assert.match(
       browser.launched[0]?.args[0] ?? '',
-      /^--app=file:\/\/\/.*\/window-open-[A-Za-z0-9_-]{22}\.html$/,
+      /^--app=file:\/\/\/.*\/window-open-[0-9a-f]{32}\.html$/,
     )
     assert.equal(/#c=|https?:/.test(browser.launched[0]?.args[0] ?? ''), false)
     assert.deepEqual(
@@ -689,11 +761,7 @@ describe('prowlet open against the real server and client', () => {
       [],
     )
     const submitted = /name="code" value="([A-Za-z0-9_-]{43})"/.exec(text)
-    assert.ok(submitted, 'the launcher holds the code')
-    const body = `code=${submitted[1]}`
-    const headers = { ...FORM_HEADERS, 'Sec-Fetch-Site': 'cross-site', Origin: 'null' }
-    assert.equal((await post(port, '/open', headers, body)).status, 303)
-    assert.equal((await post(port, '/open', headers, body)).status, 403)
+    assert.equal((await post(port, '/open', headers, `code=${submitted?.[1] ?? ''}`)).status, 403)
   })
 
   it('refuses a stand-in that is not PRowlet and never sends it the token', async () => {

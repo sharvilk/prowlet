@@ -9,6 +9,7 @@
 // The state database's `windowStatus` is what `prowlet status` and `doctor` read, from their own process.
 
 import type { CommandContext } from './commands.js'
+import { launcherName } from './launcher.js'
 import { createLocalApi, createRefusalLog } from './localApi.js'
 import type { ApiStore, PageFiles } from './localApi.js'
 import type { ProwletConfig } from './config.js'
@@ -73,6 +74,11 @@ export async function openWindow(args: {
     lock: app.lock,
     clock,
     refused: createRefusalLog({ clock, say }),
+    // The launcher file of a spent code holds nothing live any more; remove it so `prowlet open` can return.
+    codeSpent: (code) => {
+      const name = launcherName(window.hmac, token, code)
+      void context.ports.setup.files.remove(`${app.paths.folder}/${name}`).catch(() => undefined)
+    },
   })
   const listened = await window.listen({ port: asked, handle })
   if (!listened.ok) {
