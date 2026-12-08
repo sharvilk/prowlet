@@ -26,6 +26,8 @@
 //   claim_sweep_jobs             stale jobs one claim retires before it stops looking for a reviewable one
 //   history_rows_kept            rows of `prowlet log` kept; older ones are removed as new ones arrive
 //   notifications_kept           handled notifications kept; older ones are removed as new ones arrive
+//   reserve_requests             GitHub requests left alone: when a response shows fewer than this remain in the hour, the
+//                                  background passes stop and wait for the reset (reserve.ts)
 //
 // A text cut in a prompt is still scanned whole by the pre-trust scan, and the cut says so in the text.
 
@@ -48,6 +50,7 @@ export type Limits = {
   claimSweepJobs: number | null
   historyRowsKept: number | null
   notificationsKept: number | null
+  reserveRequests: number | null
 }
 
 export const NO_LIMITS: Limits = {
@@ -66,6 +69,7 @@ export const NO_LIMITS: Limits = {
   claimSweepJobs: null,
   historyRowsKept: null,
   notificationsKept: null,
+  reserveRequests: null,
 }
 
 /** The `[limits]` key of each field. */
@@ -85,6 +89,7 @@ export const LIMIT_KEYS: Readonly<Record<keyof Limits, string>> = {
   claimSweepJobs: 'claim_sweep_jobs',
   historyRowsKept: 'history_rows_kept',
   notificationsKept: 'notifications_kept',
+  reserveRequests: 'reserve_requests',
 }
 
 export type Say = (key: string, message: string) => void

@@ -25,6 +25,7 @@ import { describeSettings } from './config.js'
 import type { CommandContext } from './commands.js'
 import { formatAge, formatSize } from './history.js'
 import { breakerHold, readBreaker } from './breaker.js'
+import { readStoredReserve } from './reserve.js'
 import { readUnrecognised } from './limitSignals.js'
 import { MAX_SEND_ATTEMPTS } from './notifySender.js'
 import { channelName } from './notifyEvent.js'
@@ -185,6 +186,7 @@ async function report({ config, store, context }: State): Promise<number> {
     timeouts: config.timeouts,
     retries: config.retries,
     rng: context.ports.rng,
+    ignoreSavedReserve: !held.held,
   })
   lines.push(row('next', describeNextAction(await scheduling.nextAction(), zone)))
 
@@ -227,6 +229,20 @@ async function report({ config, store, context }: State): Promise<number> {
       row(
         'condition',
         'Claude is switched off for this account by an administrator; PRowlet does not wait this out, and a review that works clears this',
+      ),
+    )
+  }
+  // A saved hold means a running service is holding; one left by a service that stopped says nothing.
+  const reserveHold = held.held ? readStoredReserve(state.requestReserve, now) : null
+  if (reserveHold !== null) {
+    const whole =
+      reserveHold.budget !== null && reserveHold.limit >= reserveHold.budget
+        ? `; your reserve is at or above the ${reserveHold.budget} requests an hour GitHub gives your token, so the background checks wait the whole hour`
+        : ''
+    lines.push(
+      row(
+        'condition',
+        `background checks wait until ${formatLocal(reserveHold.until, zone)}: GitHub showed ${reserveHold.remaining} requests left, under your reserve_requests of ${reserveHold.limit}; a finished review is still posted, and an approval is still withdrawn when its pull request moves (checked every few minutes)${whole}`,
       ),
     )
   }

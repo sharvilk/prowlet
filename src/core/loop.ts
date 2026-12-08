@@ -19,6 +19,8 @@
 //               claim and review (one at a time; the loop does nothing else meanwhile)
 //                  ├─ reviewed ──────────────────────────────────────────────────────────────────┤
 //                  ├─ claim failed on GitHub ─► hold claims for the back-off, sleep ─────────────┤
+//                  ├─ claim refused by the request reserve ─► no back-off, back to the top ──────┤
+//                  │     (the scheduler then waits until the reset)
 //                  ├─ the pull request moved ─► sleep until the next poll ───────────────────────┤
 //                  └─ nothing to review ─► sleep a few seconds (or to the poll)                  ┘
 //
@@ -50,7 +52,12 @@ export type LoopDeps = {
   watch(): Promise<{ pollSeconds: number; failure?: WatchFailure }>
   next(): Promise<NextAction>
   /** Claims one job and reviews it. */
-  review(): Promise<{ ran: boolean; claimFailure?: FailureKind; moved?: boolean }>
+  review(): Promise<{
+    ran: boolean
+    claimFailure?: FailureKind
+    claimReserved?: true
+    moved?: boolean
+  }>
 }
 
 export async function runLoop(deps: LoopDeps): Promise<void> {
@@ -111,6 +118,11 @@ export async function runLoop(deps: LoopDeps): Promise<void> {
     const turn = await deps.review()
     if (stop.aborted) return
     if (turn.claimFailure !== undefined) {
+      if (turn.claimReserved === true) {
+        // The request reserve ends at a known time and the scheduler holds claims until then: no back-off of its own.
+        claimFailures = 0
+        continue
+      }
       claimFailures++
       claimDelayMs = delayOf(
         nextDelayMs({
