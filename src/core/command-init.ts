@@ -285,13 +285,11 @@ export async function initCommand(context: CommandContext): Promise<number> {
   if (pinnedTo === null) {
     // An older file the owner chose not to change: PRowlet refuses to run until it is pinned.
     fail(
-      `prowlet: ${app.paths.config} still has no [github] account, so PRowlet will not run; run \`prowlet init --yes\` to pin @${account}`,
+      `prowlet: ${app.paths.config} still does not say which GitHub account PRowlet acts as, so PRowlet will not run; run \`prowlet init --yes\` to set it to @${account}`,
     )
     return EXIT_FAILED
   }
-  say(
-    `GitHub account: PRowlet is pinned to @${pinnedTo}; a \`gh auth switch\` does not change the account it acts as.`,
-  )
+  say(`GitHub account: PRowlet acts as @${pinnedTo}, even if you switch accounts in gh.`)
 
   say('What leaves this machine, the same for every repository:')
   say("  - Code: each review sends the pull request's code to Anthropic through your own `claude`.")

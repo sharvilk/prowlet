@@ -278,7 +278,7 @@ max_gib = 5
 describe('the [github] table', () => {
   it('is required: a file without an account is refused with one fixed sentence, whatever else it holds', () => {
     const sentence =
-      'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as'
+      'config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`'
     for (const text of ['', '[github]\n', '[watch]\nallow = "list"\n']) {
       const r = resolveConfig(text, LA)
       assert.ok(!r.ok, text)

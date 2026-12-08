@@ -16,12 +16,12 @@ export function sameLogin(a: string, b: string): boolean {
 
 /** `gh` has no sign-in for the pinned account (it exited without a token). */
 export function accountSignedOutSentence(login: string): string {
-  return `\`gh\` has no sign-in for @${login}, the account PRowlet is pinned to; run \`gh auth login\` and sign in as that account`
+  return `\`gh\` has no sign-in for @${login}, the account PRowlet acts as; run \`gh auth login\` and sign in as that account`
 }
 
 /** `gh` exited cleanly but printed no token for the pinned account. */
 export function accountNoTokenSentence(login: string): string {
-  return `\`gh\` gave no token for @${login}, the account PRowlet is pinned to; run \`gh auth login\` and sign in as that account`
+  return `\`gh\` gave no token for @${login}, the account PRowlet acts as; run \`gh auth login\` and sign in as that account`
 }
 
 /** `gh` does not know `--user`, so it cannot pick an account. */
@@ -30,18 +30,18 @@ export const GH_TOO_OLD_SENTENCE =
 
 /** `/user` answered as another account than the pinned one. */
 export function accountMismatchSentence(login: string): string {
-  return `GitHub answered as another account than @${login}, the one PRowlet is pinned to, so it stopped all GitHub work; check \`gh auth status\` shows @${login} signed in (a renamed account needs \`prowlet init\` again)`
+  return `GitHub answered as another account than @${login}, the one PRowlet acts as, so it stopped all GitHub work; check \`gh auth status\` shows @${login} signed in (a renamed account needs \`prowlet init\` again)`
 }
 
 /** A claim found the stored login unset or another account's, so no review starts until a pass has checked `/user` for the pinned one. */
 export function accountUncheckedSentence(login: string): string {
-  return `GitHub has not yet been checked to answer as @${login}, the account PRowlet is pinned to; no review starts until the next pass has checked it, and the job stays queued`
+  return `GitHub has not yet been checked to answer as @${login}, the account PRowlet acts as; no review starts until the next pass has checked it, and the job stays queued`
 }
 
 /** The refusal for a config.toml without `[github] account`: PRowlet never runs unpinned. */
 export const NO_ACCOUNT_SENTENCE =
-  'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as'
+  'config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`'
 
 /** `init` found no account in `gh` that it can pin, so it wrote nothing. */
 export const INIT_NO_ACCOUNT_SENTENCE =
-  '`gh` names no GitHub account PRowlet can pin (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again'
+  '`gh` names no GitHub account PRowlet can use (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again'
