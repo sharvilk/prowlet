@@ -357,6 +357,27 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     assert.ok((drafted.w.created()[0]?.body ?? '').includes('does not dismiss approvals'))
   })
 
+  it('a state that could not be read is a limit: neutral in public, exact for the owner', async () => {
+    const t = build({ ...APPROVE, prState: 'throws' })
+    const step = await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes('Not approved because: approving is left to the reviewer.'), body)
+    assert.ok(!body.includes('could not be read'), body)
+    assert.equal(
+      step.notification?.summary,
+      "Not approved because: the pull request's state could not be read.",
+    )
+  })
+
+  it('a state read at another head is the unread note: the headline is about the pull request, the limit is one neutral bullet', async () => {
+    const t = build({ ...APPROVE, prState: clearState('d'.repeat(40)) })
+    await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes(`Not approved because: ${NOT_APPROVED_SENTENCES.head_moved}.`), body)
+    assert.equal(body.split('- Approving is left to the reviewer.').length, 2, body)
+    assert.ok(!body.includes('could not be read'), body)
+  })
+
   it('a state hold tells the owner the specific clause in the notification', async () => {
     const t = build({ ...APPROVE, prState: clearState(HEAD, { checks: 'failing' }) })
     const step = await t.step()

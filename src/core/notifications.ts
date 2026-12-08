@@ -313,6 +313,25 @@ export type PublisherEvent = {
 /** Longest summary a row keeps; the notifier shortens it further for display. */
 export const MAX_SUMMARY_CHARS = 300
 
+const REASON_PREFIX = 'Not approved because: '
+const MORE_CLAUSES = 'and more'
+
+/**
+ * A summary cut to `MAX_SUMMARY_CHARS`. A "Not approved because: a; b; c." summary loses whole trailing
+ * clauses and ends "; and more." instead of stopping mid-clause; any other text is cut at the limit.
+ */
+export function clipSummary(summary: string): string {
+  if (summary.length <= MAX_SUMMARY_CHARS) return summary
+  if (summary.startsWith(REASON_PREFIX) && summary.endsWith('.')) {
+    const clauses = summary.slice(REASON_PREFIX.length, -1).split('; ')
+    for (let kept = clauses.length - 1; kept >= 1; kept--) {
+      const clipped = `${REASON_PREFIX}${[...clauses.slice(0, kept), MORE_CLAUSES].join('; ')}.`
+      if (clipped.length <= MAX_SUMMARY_CHARS) return clipped
+    }
+  }
+  return summary.slice(0, MAX_SUMMARY_CHARS)
+}
+
 /**
  * The row for a publisher event. Pass it to the store call that records the publish, to share its
  * transaction. A review id that is not 1 to 15 digits throws and no row is written: a row without
@@ -327,7 +346,7 @@ export function publisherNotification(event: PublisherEvent, now: number): NewNo
     ...base(now),
     reviewId: event.reviewId,
     counts: event.counts ?? null,
-    summary: event.summary === undefined ? null : event.summary.slice(0, MAX_SUMMARY_CHARS),
+    summary: event.summary === undefined ? null : clipSummary(event.summary),
     dry: event.dry,
   }
 }

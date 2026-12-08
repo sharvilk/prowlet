@@ -7,7 +7,7 @@ import { describe, it } from 'node:test'
 
 import type { Finding } from '../../src/core/findings.js'
 import { NOT_APPROVED_SENTENCES } from '../../src/core/approvalGates.js'
-import { stateNotes } from '../../src/core/prState.js'
+import { STATE_UNREAD_NOTE, stateNotes } from '../../src/core/prState.js'
 import type { PrState } from '../../src/core/prState.js'
 import { markerFor } from '../../src/core/marker.js'
 import type { StateNote } from '../../src/core/prState.js'
@@ -758,6 +758,62 @@ describe('a posted Comment words PRowlet reading limits neutrally and tells the 
     const body = bodyOf(w.commented()[0])
     assert.ok(body.includes('- Approving is left to the reviewer.'))
     assert.ok(!body.includes('could not be read'))
+  })
+
+  it('an unread state is a limit: neutral in public, exact for the owner', async () => {
+    const { input, w } = comment({
+      decision: { kind: 'comment', reason: 'no_blocking', notApproved: 'state' },
+      stateNotes: [STATE_UNREAD_NOTE],
+    })
+    const result = await publish(input)
+    const body = bodyOf(w.commented()[0])
+    assert.ok(body.startsWith(`No blocking findings. Not approved because: ${NEUTRAL}.\n`))
+    assert.ok(!body.includes('could not be read'))
+    assert.equal(result.kind === 'posted' && result.notApprovedSentence, STATE_UNREAD_NOTE.because)
+  })
+
+  it('a limit first and a note about the pull request second: the headline is the pull request clause, the neutral bullet once, the owner has both', async () => {
+    const { body, owner } = await post({
+      checks: 'unreadable',
+      behind: true,
+      requiresUpToDate: 'yes',
+    })
+    assert.ok(
+      body.includes(
+        'Not approved because: the branch is behind its base, which needs it up to date.',
+      ),
+    )
+    assert.ok(body.includes('- The branch is behind its base.'))
+    assert.equal(body.split('- Approving is left to the reviewer.').length, 2)
+    assert.ok(!body.includes('the checks could not be read'))
+    assert.ok(owner.startsWith('the checks could not be read'), owner)
+    assert.ok(owner.includes('the branch is behind its base, which needs it up to date'), owner)
+  })
+
+  it('two limits together: the owner has both clauses joined, none twice, and the body says it once', async () => {
+    const { body, owner } = await post({ checks: 'unreadable', conflicts: 'unknown' })
+    assert.equal(
+      owner,
+      'whether the pull request has a merge conflict could not be read; the checks could not be read',
+    )
+    assert.equal(body.toLowerCase().split(NEUTRAL).length, 2)
+    assert.ok(!body.includes('could not be read'))
+  })
+
+  it('another reason that is not about the state, with a limit note: one neutral line, the reason in the owner voice', async () => {
+    const { input, w } = comment({
+      decision: { kind: 'comment', reason: 'no_blocking', notApproved: 'switch_off' },
+      stateNotes: stateNotes(clearState(HEAD, { checks: 'unreadable' })),
+    })
+    const result = await publish(input)
+    const body = bodyOf(w.commented()[0])
+    assert.ok(body.includes("Not approved because: approval is held by the reviewer's settings."))
+    assert.ok(!body.toLowerCase().includes('left to the reviewer'), body)
+    assert.ok(!body.includes('could not be read'))
+    assert.equal(
+      result.kind === 'posted' && result.notApprovedSentence,
+      NOT_APPROVED_SENTENCES.switch_off,
+    )
   })
 
   it('a private draft keeps the exact text', async () => {

@@ -1431,12 +1431,16 @@ else:
  only limits                              approving is left to the reviewer  none                                 every limit clause, in order
  only about the pull request              the first note's clause            those notes' texts                   the first note's clause
  both                                     the first pull-request clause      those texts, then "Approving is      the first note's clause, then each
-                                                                             left to the reviewer." once          limit clause
+                                                                             left to the reviewer." once          limit clause, and the first
+                                                                                                                  pull-request clause if a limit
+                                                                                                                  came first
 ```
 
 `publicNotApprovedSentence` and `publicStateLines` (in `approvalGates.ts`) build the public text; `notApprovedSentence`
-builds the owner's, and a draft lists every note's exact text. A plan saved before a note had `ownLimit` is refused
-when it is read back, like one missing `ownerSide`.
+builds the owner's, and a draft lists every note's exact text. When the line after "Not approved because:" is already
+neutral (a reason on the owner's side, such as the approvals switch being off), the bullet "Approving is left to the
+reviewer." is not added beside it. Nothing stores notes: they are rebuilt from the pull request's state at publish.
+Publish input with a note that lacks `ownLimit` or `ownerSide` is refused, so a new note must choose both.
 
 **What stops new approvals and what takes standing ones back.** The switch in code, `prowlet approvals off`, a pause and
 every other gate above stop NEW approvals. None of them dismisses an approval that already stands. A standing approval is

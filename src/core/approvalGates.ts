@@ -87,6 +87,8 @@ const PUBLIC_CLAUSES = {
   left_to_reviewer: 'approving is left to the reviewer',
 } as const
 
+const NEUTRAL_SENTENCES: ReadonlySet<string> = new Set(Object.values(PUBLIC_CLAUSES))
+
 /**
  * Who each reason speaks to. `author` reasons are about the pull request and stay as they are in a posted
  * Comment, so its author can act on them; the others are about the owner or PRowlet's own workings, which
@@ -267,14 +269,17 @@ const blockingNotes = (notes: readonly StateNote[]): StateNote[] =>
 /**
  * The sentence for a short Comment's reason that goes to the owner; for `state` the first blocking note's
  * own clause, then the clause of every other note about PRowlet's own reading, which the Comment words
- * neutrally and so would otherwise never be named.
+ * neutrally and so would otherwise never be named, and the Comment's headline clause when a limit came first.
  */
 export function notApprovedSentence(why: NotApprovedWhy, notes: readonly StateNote[]): string {
   if (why !== 'state') return NOT_APPROVED_SENTENCES[why]
-  const [first, ...rest] = blockingNotes(notes)
+  const blocking = blockingNotes(notes)
+  const [first, ...rest] = blocking
   if (first === undefined) return NOT_APPROVED_SENTENCES.state
-  const limits = rest.filter((note) => note.ownLimit)
-  return [first, ...limits].map((note) => note.because).join('; ')
+  // The first note about the pull request is what the Comment's headline says, so it stays in even after a limit.
+  const aboutPull = blocking.find((note) => !note.ownLimit)
+  const shown = rest.filter((note) => note.ownLimit || note === aboutPull)
+  return [first, ...shown].map((note) => note.because).join('; ')
 }
 
 /**
@@ -298,13 +303,13 @@ export function publicNotApprovedSentence(
 /**
  * The bullet lines a posted Comment lists for the state notes: the blocking notes about the pull request
  * itself, then the neutral sentence once when a reading limit also blocks and `sentence` (the line after
- * "Not approved because:") does not already say it.
+ * "Not approved because:") is not already neutral.
  */
 export function publicStateLines(notes: readonly StateNote[], sentence: string): string[] {
   const shown = notes.filter((note) => note.blocks && !note.ownerSide)
   const lines = shown.filter((note) => !note.ownLimit).map((note) => note.text)
   const limited = shown.some((note) => note.ownLimit)
-  if (limited && sentence !== PUBLIC_CLAUSES.left_to_reviewer) {
+  if (limited && !NEUTRAL_SENTENCES.has(sentence)) {
     lines.push('Approving is left to the reviewer.')
   }
   return lines

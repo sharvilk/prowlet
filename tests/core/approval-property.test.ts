@@ -35,6 +35,25 @@ const NOT_APPROVED_VOICE_CLAUSES = [
   'approving is left to the reviewer',
 ]
 
+/** Every limit clause PRowlet's state notes can carry, in the order a review lists them. */
+const LIMIT_CLAUSES = [
+  "the pull request's state could not be read",
+  'whether the pull request has a merge conflict could not be read',
+  'the checks could not be read',
+  'a check result was not one PRowlet recognises',
+  'the base branch has merge rules PRowlet cannot check',
+  'whether the branch is behind its base could not be read',
+  'whether the base requires an up-to-date branch could not be read',
+]
+
+/** Every owner summary a hold made only of limits can have: a non-empty run of those clauses in order. */
+const LIMIT_SUMMARIES = new Set<string>(
+  Array.from({ length: 2 ** LIMIT_CLAUSES.length - 1 }, (_, i) => i + 1).map(
+    (mask) =>
+      `Not approved because: ${LIMIT_CLAUSES.filter((_c, bit) => (mask >> bit) % 2 === 1).join('; ')}.`,
+  ),
+)
+
 const OTHER_HEAD = 'd'.repeat(40)
 
 /** A change to a file outside the ordinary source, test and documentation files. */
@@ -255,8 +274,9 @@ describe('property: an approval is written exactly when every gate holds, at bot
           (why) => summary === `Not approved because: ${NOT_APPROVED_SENTENCES[why]}.`,
         )
         const neutral = NOT_APPROVED_VOICE_CLAUSES.includes(said)
-        // A state hold made only of PRowlet's own reading limits is neutral in public and exact for the owner.
-        const stateLimits = summary.startsWith('Not approved because: ') && !summary.includes(said)
+        // A state hold made only of PRowlet's own reading limits is neutral in public and, for the owner, exactly
+        // some of the limit clauses in a review's order, joined and nothing else.
+        const stateLimits = LIMIT_SUMMARIES.has(summary)
         const sameClause =
           summary === `Not approved because: ${said}.` ||
           summary.startsWith(`Not approved because: ${said}; `)
