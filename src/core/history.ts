@@ -148,7 +148,8 @@ export function passEvents(report: PassReport): HistoryEvent[] {
   const counts = passCounts(report)
   if (counts !== null) rows.push(row(counts))
   for (const event of report.events) rows.push(row(watchEventSentence(event)))
-  if (report.failure !== undefined) {
+  // a refusal by the request reserve has its own row (the reserve's start row), not a failed check
+  if (report.failure !== undefined && report.failure.reserved !== true) {
     rows.push(row(`the check failed: ${watchFailureSentence(report.failure.kind)}`))
   }
   return rows

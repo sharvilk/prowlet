@@ -50,6 +50,7 @@ import type { Scheduling } from './scheduling.js'
 import { claimReviewJob, failedItsJob } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
 import type { StopSignal } from './ports.js'
+import type { GithubHttp } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
 import type { FailureKind, HistoryEvent } from './watch-types.js'
@@ -81,6 +82,19 @@ export const DRY_NOTE = 'dry run: nothing posted'
 
 export function logEvent({ store, context }: State, event: HistoryEvent): void {
   store.addEvent(event, context.ports.clock.now())
+}
+
+/**
+ * Clears the saved request-reserve hold. A saved hold means "a running service is holding", so whoever finds one left
+ * (a service that was killed) clears it under the lock, and `start` clears it when its loop ends. The end row is
+ * written only for a hold that has a start row: a dry run's hold is saved without one.
+ */
+export function endReserveHold(state: State, detail: string): void {
+  const saved = state.store.getState().requestReserve
+  if (saved === null) return
+  state.store.patchState({ requestReserve: null })
+  if (saved.dry === true) return
+  logEvent(state, { kind: 'request_reserve', repo: null, number: null, headSha: null, detail })
 }
 
 /** Reviews a crash left half-done go back to queued, and their count off the day's cap. Call it once, under the lock, before anything is asked. */
@@ -223,6 +237,8 @@ export type TurnResult = {
   ran: boolean
   /** Claiming failed on GitHub's side: the loop backs off by this kind of failure. */
   claimFailure?: FailureKind
+  /** The claim was refused by the request reserve, not by GitHub: the scheduler holds claims until the reset, so the loop adds no back-off. */
+  claimReserved?: true
   /** The review ended because the pull request moved: the job went behind the queue and the loop sleeps until the next poll. */
   moved?: boolean
 }
@@ -401,6 +417,8 @@ export async function claimAndReview(
   prefix: string,
   stop: AbortSignal,
   dry: boolean,
+  /** What the publish step reads and posts with: the review just paid for is never held back by the request reserve, which guards `deps.http` only. */
+  publishHttp: GithubHttp = deps.http,
 ): Promise<TurnResult> {
   const { config, store, context } = state
   const { clock, app } = context.ports
@@ -420,6 +438,17 @@ export async function claimAndReview(
       return { code: STOPPED, ran: false }
     }
     const fate = failedItsJob(error) ? 'the job is now failed' : 'the job stays queued'
+    if (error instanceof GithubError && error.reserved) {
+      say(
+        `${prefix}; no review: your reserve_requests holds the background checks until the hourly reset; ${fate}`,
+      )
+      return {
+        code: EXIT_FAILED,
+        ran: false,
+        claimFailure: kind,
+        claimReserved: true,
+      }
+    }
     say(`${prefix}; no review: ${watchFailureSentence(kind)}; ${fate}`)
     return { code: EXIT_FAILED, ran: false, claimFailure: kind }
   }
@@ -504,12 +533,12 @@ export async function claimAndReview(
         () => clock.now(),
         context.ports.approvalSwitchOverride,
       ),
-      readState: (repo, number) => readPrState(deps.http, repo, number),
+      readState: (repo, number) => readPrState(publishHttp, repo, number),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
       notified,
       now: clock.now(),
-      http: deps.http,
+      http: publishHttp,
       writer: () => app.approvalWriter(),
       sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
     })

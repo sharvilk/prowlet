@@ -170,6 +170,8 @@ export type WatchFailure = {
   message: string
   /** When GitHub said how long to wait. */
   retryAfterMs?: number
+  /** Set when the request reserve (`reserve_requests`) refused the call, so it is not GitHub's own limit. */
+  reserved?: true
 }
 
 export type DiscoveryMode = 'notifications' | 'search_only'
@@ -204,6 +206,15 @@ export type WatchState = {
   usageLimit: UsagePause | null
   /** Rate-limit signals without a usage limit in a row (a throttle), and until when reviews are held for the latest; null when none. Cleared by a review that works. */
   throttle: { streak: number; until: number } | null
+  /** While a running service holds the background passes for `reserve_requests`: until when (ms), the requests GitHub showed as left, the reserve and GitHub's hourly budget when it said; null otherwise. */
+  requestReserve: {
+    until: number
+    remaining: number
+    limit: number
+    budget: number | null
+    /** Saved by a dry run: it has no start row, so ending it writes no end row either. */
+    dry?: boolean
+  } | null
   /** Set once a run showed an administrator's switch-off: the one notification of the episode has been raised. Cleared by a review that works. */
   adminPause: { at: number } | null
   /** The newest failure whose output was not recognised as a usage limit, kept to learn real wordings; null before any. Overwritten, never grows. */
@@ -266,6 +277,7 @@ export type EventKind =
   | 'approvals'
   | 'config_unreadable'
   | 'head_move'
+  | 'request_reserve'
 
 /** One thing PRowlet did: ids and a fixed sentence, never text from a pull request or from the model. */
 export type HistoryEvent = {
@@ -344,6 +356,7 @@ export const INITIAL_WATCH_STATE: WatchState = {
   lastPassAt: null,
   usageLimit: null,
   throttle: null,
+  requestReserve: null,
   adminPause: null,
   lastUnrecognisedFailure: null,
   lastLimitTail: null,

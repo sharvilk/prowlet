@@ -10,19 +10,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- A review pass that used a tool the sandbox did not refuse and then timed out or was cut off is now reported as a
-  forbidden tool, not as a time-out.
-- Reviews no longer all end as needs-you with "The review could not cover everything". Only the risky-files lens had
-  been told to open the changed files, so the other lenses answered from the diff and the coverage proof found every
-  file unread. The correctness and intent lenses are now told to open each changed file and are given the list. If any
-  file or changed lines are still unopened after the lenses, one short extra top-up pass opens just those, and its
-  findings go through the cross-examination and the verifier like any other. That is one more pass (and its seat cost)
-  on a review whose lenses skipped files; there is never more than one per review. A review whose files are still
-  unopened after the top-up goes to you as needs-you, as before. The pass is listed under "Lenses that ran" as
-  `top-up`, and its time limit is `[timeouts]` `topup_minutes` (5). The window for "a review is still under way" grows
-  by that limit.
+- `[limits] reserve_requests` (off unless set; `0` is none): GitHub requests left alone for your other tools. When a
+  response shows fewer left in the hour, the watch pass, its confirmations, the claim sweep, the head-move pass and held
+  approvals stop, and the background checks (the notifications poll included) and new reviews wait for GitHub's hourly
+  reset. A review already paid for is still posted, and during the wait the head-move pass still runs every few minutes
+  for the pull requests whose approval still stands (or may stand), so an approval is still withdrawn when its head moves.
+  `prowlet status` shows the wait, `prowlet log` says when it began and ended, and `status` and `doctor` list the setting.
+  A reserve at or above the budget GitHub gives your token (5,000 an hour for a personal token) holds the background
+  checks for the whole hour; `status` says so while it happens.
 
 ### Changed
 
@@ -50,6 +47,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `git log` come oldest first, like GitHub's list; the intent prompt's cut notices state no size of their own.
 - Ceilings on existing settings are gone: `max_reviews_per_day` (was at most 10000), `review_budget_usd` (was 0.05 to
   50, now any number above 0), `clones.max_gib` (was 1 to 100000) and `watch.safety_net_search_minutes` (was 1 to 1440).
+
+### Fixed
+
+- A review pass that used a tool the sandbox did not refuse and then timed out or was cut off is now reported as a
+  forbidden tool, not as a time-out.
+- Reviews no longer all end as needs-you with "The review could not cover everything". Only the risky-files lens had
+  been told to open the changed files, so the other lenses answered from the diff and the coverage proof found every
+  file unread. The correctness and intent lenses are now told to open each changed file and are given the list. If any
+  file or changed lines are still unopened after the lenses, one short extra top-up pass opens just those, and its
+  findings go through the cross-examination and the verifier like any other. That is one more pass (and its seat cost)
+  on a review whose lenses skipped files; there is never more than one per review. A review whose files are still
+  unopened after the top-up goes to you as needs-you, as before. The pass is listed under "Lenses that ran" as
+  `top-up`, and its time limit is `[timeouts]` `topup_minutes` (5). The window for "a review is still under way" grows
+  by that limit.
 
 ## [0.1.0-beta.4] - 2026-12-07
 

@@ -247,6 +247,17 @@ max_gib = 5
 })
 
 describe('the [limits] table', () => {
+  it('reads reserve_requests: unset and 0 mean no reserve, a whole number sets one, anything else is refused', () => {
+    assert.equal(load('').limits.reserveRequests, null)
+    assert.equal(load('[limits]\nreserve_requests = 0\n').limits.reserveRequests, null)
+    assert.equal(load('[limits]\nreserve_requests = 500\n').limits.reserveRequests, 500)
+    for (const bad of ['-1', '1.5', '"500"', 'true']) {
+      assert.deepEqual(problems(`[limits]\nreserve_requests = ${bad}\n`), [
+        "line 2: 'limits.reserve_requests': must be a whole number, or 0 for no limit",
+      ])
+    }
+  })
+
   const KEYS = Object.entries(LIMIT_KEYS) as [keyof typeof NO_LIMITS, string][]
 
   it('has no limit for a missing table or a missing key', () => {

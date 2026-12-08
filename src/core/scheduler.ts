@@ -201,6 +201,7 @@ export type WaitReason =
   | { reason: 'paused-usage-limit' }
   | { reason: 'usage-limit-check'; scope: string; resetText: string | null }
   | { reason: 'throttle' }
+  | { reason: 'request-reserve' }
   | { reason: 'usage-limit'; scope: string; resetText: string | null }
   | { reason: 'circuit-breaker' }
   | { reason: 'quiet-hours' }
@@ -232,6 +233,8 @@ export type DecideInput = {
   breakerUntil?: number | null
   /** Reviews are held until this time after a rate-limit signal that was not a usage limit; absent or null when they are not. */
   throttleUntil?: number | null
+  /** Reviews do not start until this time because `reserve_requests` holds the GitHub reads a claim needs; absent or null when it does not. */
+  reserveUntil?: number | null
   interactive: InteractiveState
 }
 
@@ -270,6 +273,9 @@ export function decide(input: DecideInput): NextAction {
     input.throttleUntil > now
   ) {
     blocks.push({ until: input.throttleUntil, reason: 'throttle' })
+  }
+  if (input.reserveUntil !== undefined && input.reserveUntil !== null && input.reserveUntil > now) {
+    blocks.push({ until: input.reserveUntil, reason: 'request-reserve' })
   }
   if (input.breakerUntil !== undefined && input.breakerUntil !== null && input.breakerUntil > now) {
     blocks.push({ until: input.breakerUntil, reason: 'circuit-breaker' })
@@ -331,6 +337,8 @@ export function describeNextAction(action: NextAction, timeZone: string): string
     }
     case 'throttle':
       return `waiting${until}: Claude is rate-limiting requests`
+    case 'request-reserve':
+      return `waiting${until}: your \`reserve_requests\` setting keeps the GitHub requests that are left for your other tools`
     case 'circuit-breaker':
       return `paused${until}: reviews keep failing for the same kind of reason`
     case 'quiet-hours':
