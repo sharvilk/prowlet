@@ -141,6 +141,8 @@ export type PublishStepResult = {
   reviewId: number | null
   /** Set when a stop was asked for before the write was sent: nothing was posted, and the caller puts the job back. */
   stopped?: true
+  /** The body of the review this step had written (a draft, a Comment or an approval), as sent to GitHub; absent when none was written. For the review record only. */
+  draftText?: string
 }
 
 /** A review the policy cannot place goes to the owner in these words. */
@@ -962,6 +964,26 @@ async function liveEffect(
 }
 
 /**
+ * The same writer, remembering the body of the last review it wrote successfully. Every call is passed on
+ * untouched and its answer returned as it is; no method is named here, so it cannot add a call.
+ */
+function keepingBody(writer: ApprovalWriter, sent: { body?: string }): ApprovalWriter {
+  return new Proxy(writer, {
+    get(target, name) {
+      const member: unknown = Reflect.get(target, name)
+      if (typeof member !== 'function') return member
+      return async (...args: unknown[]): Promise<unknown> => {
+        const answer: unknown = await member.apply(target, args)
+        const request = args[0] as { body?: unknown } | undefined
+        const ok = (answer as { ok?: unknown } | null)?.ok === true
+        if (ok && typeof request?.body === 'string') sent.body = request.body
+        return answer
+      }
+    },
+  })
+}
+
+/**
  * Decides, and in a live run writes, what a finished review is worth on GitHub. It never throws: a
  * fault inside it ends as a needs-you notice (naming the pending review, if one was already made).
  */
@@ -969,7 +991,14 @@ export async function publishStep(input: PublishStepInput): Promise<PublishStepR
   const trace: { reviewId: number | null } = { reviewId: null }
   try {
     const p = await plan(input)
-    return input.dry ? dryEffect(input, p) : await liveEffect(input, p, trace)
+    if (input.dry) return dryEffect(input, p)
+    const sent: { body?: string } = {}
+    const step = await liveEffect(
+      { ...input, writer: () => keepingBody(input.writer(), sent) },
+      p,
+      trace,
+    )
+    return sent.body === undefined ? step : { ...step, draftText: sent.body }
   } catch {
     return unexpected(input, trace.reviewId)
   }

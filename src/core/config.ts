@@ -17,6 +17,7 @@
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
 //   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
+//   [rereview]   keep_review_days (days a closed pull request's review record is kept; 7, or 0 for ever) (retention.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:
 // all errors. Nothing here repeats a value in a message. `[github] account` is required: a file without
@@ -50,6 +51,8 @@ import {
   parseOpenLinksWith,
 } from './openLinks.js'
 import type { OpenLinksWith } from './openLinks.js'
+import { REREVIEW_KEYS, describeRereview, resolveRereview } from './retention.js'
+import type { RereviewSettings } from './retention.js'
 import { resolveScheduleConfig } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
 import { checkWebhookUrl } from './webhookPayload.js'
@@ -71,6 +74,8 @@ export type ProwletConfig = {
   limits: Limits
   timeouts: Timeouts
   retries: Retries
+  /** How long a closed pull request's review record is kept (`[rereview] keep_review_days`). */
+  rereview: RereviewSettings
 }
 
 /** The GitHub account PRowlet is pinned to. */
@@ -116,6 +121,7 @@ const TOP_LEVEL = [
   'limits',
   'timeouts',
   'retries',
+  'rereview',
 ]
 /** The keys a syntax error may name: text from the file is never put in a message otherwise. */
 const KNOWN_KEYS = new Set([
@@ -137,6 +143,7 @@ const KNOWN_KEYS = new Set([
   ...Object.values(LIMIT_KEYS).map((key) => `limits.${key}`),
   ...Object.values(TIMEOUT_KEYS).map((key) => `timeouts.${key}`),
   ...Object.values(RETRY_KEYS).map((key) => `retries.${key}`),
+  ...Object.values(REREVIEW_KEYS).map((key) => `rereview.${key}`),
 ])
 const NOTIFY_KEYS = ['macos', 'webhook']
 export const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
@@ -324,6 +331,7 @@ export function resolveUnpinnedConfig(
   const limits = resolveTable(root, 'limits', resolveLimits, add)
   const timeouts = resolveTable(root, 'timeouts', resolveTimeouts, add)
   const retries = resolveTable(root, 'retries', resolveRetries, add)
+  const rereview = resolveTable(root, 'rereview', resolveRereview, add)
 
   if (issues.length > 0 || schedule === undefined) {
     issues.sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity))
@@ -342,6 +350,7 @@ export function resolveUnpinnedConfig(
       limits,
       timeouts,
       retries,
+      rereview,
     },
   }
 }
@@ -356,6 +365,7 @@ export function describeSettings(config: ProwletConfig): string[] {
     ...clones,
     ...describeLimits(config.limits),
     ...describeGiveUp(config.timeouts, config.retries),
+    ...describeRereview(config.rereview),
   ]
 }
 

@@ -21,6 +21,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   that is installed, else in your default browser. A `command:` value is refused while `config.toml` or its folder is writable by others
   (the message says `chmod 600` and `chmod 700`). `prowlet status` and `prowlet doctor` show the setting on a `links` line of its own. A setting only: `prowlet init` does not ask.
 
+### Changed
+
+- PRowlet now keeps a record of each finished review (its findings, coverage and the review it wrote, with secrets, hidden characters and home-folder paths removed) for 7 days after the pull request closes, the base for asking about a review. `keep_review_days` under `[rereview]` in `config.toml` sets the number of days; `0` keeps the records for ever. Reviews and what they post are unchanged.
+
 ### Fixed
 
 - Stopping the service no longer cuts a GitHub write short. macOS now waits up to 180 seconds (`ExitTimeOut`, up from

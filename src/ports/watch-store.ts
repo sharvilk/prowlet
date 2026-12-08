@@ -15,12 +15,19 @@ import type {
 } from '../core/notifications.js'
 import type { NotifyKind } from '../core/notifyEvent.js'
 import type {
+  KeptCoverage,
+  KeptFinding,
+  KeptLens,
   NewJob,
   NewOutcome,
+  NewReviewRecord,
   OutcomeKind,
+  PostedKind,
+  PullRetention,
   RepoPin,
   SaveResult,
   StoredOutcome,
+  StoredReviewRecord,
   WatchStore,
 } from '../core/watch-ports.js'
 import {
@@ -332,6 +339,73 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX approval_holds_due ON approval_holds (next_check_at, job_id) WHERE settled_at IS NULL;
   `,
+  // Version 14: what PRowlet kept of a finished review, for answering questions about it later. `review_records` has
+  // one row per reviewed job (already-cleaned text only: the findings as text and as JSON, the draft, the coverage, the
+  // lenses that ran, what the review cost). `chat_turns` holds one row per question asked about a pull request (empty
+  // until questions are asked). `pull_retention` has one row per pull request that has a record or a question, with the
+  // time it was found closed, so records and questions can be removed some days after the close.
+  `
+  CREATE TABLE review_records (
+    job_id INTEGER PRIMARY KEY,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    base_sha TEXT NOT NULL,
+    gate TEXT NOT NULL CHECK (gate IN ('PASS', 'REVISE', 'STOP')),
+    reasons TEXT NOT NULL,
+    findings_text TEXT NOT NULL,
+    findings TEXT NOT NULL,
+    draft_text TEXT,
+    coverage TEXT NOT NULL,
+    lenses TEXT NOT NULL,
+    posted_kind TEXT NOT NULL CHECK (posted_kind IN ('comment', 'approval', 'draft', 'nothing')),
+    review_id INTEGER,
+    model TEXT,
+    cost_usd REAL,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX review_records_by_pull ON review_records (repo, number, created_at, job_id);
+
+  CREATE TABLE chat_turns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('asked', 'running', 'answered', 'failed', 'cancelled')),
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    stage TEXT CHECK (stage IN ('gathering', 'reading', 'writing')),
+    question TEXT NOT NULL,
+    answer TEXT,
+    sources TEXT,
+    cannot_tell INTEGER,
+    failure TEXT,
+    model TEXT,
+    cost_usd REAL,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    duration_ms REAL,
+    redactions INTEGER,
+    asked_at INTEGER NOT NULL,
+    answered_at INTEGER,
+    asked_from TEXT NOT NULL CHECK (asked_from IN ('window', 'terminal', 'command'))
+  );
+  CREATE INDEX chat_turns_by_pull ON chat_turns (repo, number, id);
+  CREATE INDEX chat_turns_by_state ON chat_turns (state, id);
+
+  CREATE TABLE pull_retention (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    closed_at INTEGER,
+    checked_at INTEGER,
+    PRIMARY KEY (repo, number)
+  );
+  `,
 ]
 
 function nullable(value: unknown): number | null {
@@ -382,6 +456,68 @@ function toPassUsage(row: Row): StoredPassUsage {
     durationMs: nullable(row['duration_ms']),
     apiDurationMs: nullable(row['api_duration_ms']),
     models: readModels(row['models']),
+  }
+}
+
+function checkReviewRecord(record: NewReviewRecord): void {
+  if (typeof record !== 'object' || record === null)
+    throw new StoreError('a review record must be an object')
+  checkJobId(record.jobId)
+  checkRepo(record.repo)
+  checkNumber(record.number)
+  checkNow(record.createdAt)
+  for (const head of [record.headSha, record.baseSha]) {
+    if (typeof head !== 'string' || !HEAD_PATTERN.test(head)) {
+      throw new StoreError('a review record commit must be 40 lower-case hex characters')
+    }
+  }
+  if (!['PASS', 'REVISE', 'STOP'].includes(record.gate)) {
+    throw new StoreError('a review record gate must be PASS, REVISE or STOP')
+  }
+}
+
+/** A JSON column read back; one that does not parse as the expected shape gives `fallback` (the row stays readable). */
+function readJson<T>(text: unknown, fallback: T, valid: (value: unknown) => boolean): T {
+  if (typeof text !== 'string') return fallback
+  try {
+    const value: unknown = JSON.parse(text)
+    return valid(value) ? (value as T) : fallback
+  } catch {
+    return fallback
+  }
+}
+
+const isArray = (value: unknown): boolean => Array.isArray(value)
+const isObject = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+function toReviewRecord(row: Row): StoredReviewRecord {
+  return {
+    jobId: row['job_id'] as number,
+    repo: row['repo'] as string,
+    number: row['number'] as number,
+    headSha: row['head_sha'] as string,
+    baseSha: row['base_sha'] as string,
+    gate: row['gate'] as StoredReviewRecord['gate'],
+    reasons: readJson<string[]>(row['reasons'], [], isArray),
+    findingsText: row['findings_text'] as string,
+    findings: readJson<KeptFinding[]>(row['findings'], [], isArray),
+    draftText: typeof row['draft_text'] === 'string' ? row['draft_text'] : null,
+    coverage: readJson<KeptCoverage>(
+      row['coverage'],
+      { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+      isObject,
+    ),
+    lenses: readJson<KeptLens[]>(row['lenses'], [], isArray),
+    postedKind: row['posted_kind'] as PostedKind,
+    reviewId: nullable(row['review_id']),
+    model: typeof row['model'] === 'string' ? row['model'] : null,
+    costUsd: nullable(row['cost_usd']),
+    inputTokens: nullable(row['input_tokens']),
+    outputTokens: nullable(row['output_tokens']),
+    cacheReadTokens: nullable(row['cache_read_tokens']),
+    cacheWriteTokens: nullable(row['cache_write_tokens']),
+    createdAt: row['created_at'] as number,
   }
 }
 
@@ -1319,6 +1455,76 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         number: r['number'] as number,
         count: Number(r['n']),
       }))
+    },
+
+    saveReviewRecord(record) {
+      checkReviewRecord(record)
+      transaction(() => {
+        run(
+          `INSERT INTO review_records
+             (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses,
+              posted_kind, review_id, model, cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          record.jobId,
+          record.repo,
+          record.number,
+          record.headSha,
+          record.baseSha,
+          record.gate,
+          JSON.stringify(record.reasons),
+          record.findingsText,
+          JSON.stringify(record.findings),
+          record.draftText,
+          JSON.stringify(record.coverage),
+          JSON.stringify(record.lenses),
+          record.postedKind,
+          record.reviewId,
+          record.model,
+          record.costUsd,
+          record.inputTokens,
+          record.outputTokens,
+          record.cacheReadTokens,
+          record.cacheWriteTokens,
+          record.createdAt,
+        )
+        run(
+          'INSERT OR IGNORE INTO pull_retention (repo, number) VALUES (?, ?)',
+          record.repo,
+          record.number,
+        )
+      })
+    },
+
+    listPullRetention() {
+      return all(
+        'SELECT repo, number, closed_at, checked_at FROM pull_retention ORDER BY repo, number',
+      ).map((row): PullRetention => ({
+        repo: row['repo'] as string,
+        number: row['number'] as number,
+        closedAt: nullable(row['closed_at']),
+        checkedAt: nullable(row['checked_at']),
+      }))
+    },
+
+    getLatestReviewRecord(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      const row = get(
+        'SELECT * FROM review_records WHERE repo = ? AND number = ? ORDER BY created_at DESC, job_id DESC LIMIT 1',
+        repo,
+        number,
+      )
+      return row === undefined ? null : toReviewRecord(row)
+    },
+
+    listReviewRecords(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      return all(
+        'SELECT * FROM review_records WHERE repo = ? AND number = ? ORDER BY created_at DESC, job_id DESC',
+        repo,
+        number,
+      ).map(toReviewRecord)
     },
 
     listOutcomes(repo, number) {

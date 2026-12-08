@@ -1720,6 +1720,21 @@ This is where `prowlet run --once` and `prowlet start` meet the publisher. After
 GitHub, then records the answer with the job in one `finish` transaction. `publishStep` itself never touches the store.
 It never throws: a fault inside it ends as a needs-you notice.
 
+**The record of the review.** Once `finish` has closed the job (and not for a dry run), `finishReviewed` builds a
+record of the review (`keptReview.ts`: `buildReviewRecord`) and hands it to `store.saveReviewRecord`, which writes it
+and the pull request's `pull_retention` row in one transaction (ports README, "The review record, the questions and
+retention"). The record holds the gate and its reasons, the findings as cleaned text and as JSON, the coverage (files read in
+full, files worked from the diff only), the lenses that ran, the review body PRowlet sent to GitHub, what was posted,
+the model, cost and tokens, and the finish time. The body is the text of the last review the publish step's writer
+accepted: `publishStep` wraps the writer it is given in one that remembers the body of each successful create call
+and puts it on the step's result as `draftText`; the wrapper changes no request and no answer. Every text is cleaned
+again in `cleanForRecord` (`stripHidden`, `redactSecrets`, `redactHomePaths`) before it is stored. The record is a note
+about the review, never part of it: it is written after the job is closed, a failure to build or save it is caught and
+becomes one history line, `the record of this review was not kept`, and the job, the outcome, the notification, the
+exit code and the output are exactly what they would have been without it. `retention.ts` holds the `[rereview]` setting and
+`pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`; nothing calls
+it yet.
+
 ```text
  review ends ok ── stop requested meanwhile? ─ yes ─► job back in the queue, nothing read or written
         │ no
@@ -2198,6 +2213,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
+| `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
 | `command-approvals.ts`, `approvalSwitch.ts` | `prowlet approvals off \| on \| status`: the owner's approval switch, a stored `approvalsOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `approvals` history row, and say when it already is so; `status` shows the switch, the switch in code and each repository whose entry has `approve = true` with its `publish` setting and whether `accept_stale_approval` accepts the stale-approval rule (it reads nothing from GitHub; `doctor` reads the rule). Off makes every would-be approval a Comment at once, also at the last look right before one is posted. Anything but one of the three words is a usage error (exit 2). |
@@ -2271,6 +2287,9 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # claim_attempts = 3
 # read_attempts = 3
 # usage_limit_repeats = 5
+
+[rereview]                     # retention.ts: days a closed pull request's review record is kept
+# keep_review_days = 7         # a whole number of days; 0 keeps them for ever
 ```
 
 The schedule settings live in `[schedule]`, not in `[watch]`: `[watch]` is what to discover (and the watcher rejects
