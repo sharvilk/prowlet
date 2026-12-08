@@ -650,4 +650,34 @@ describe('the notes that stop an approval', () => {
       )
     })
   }
+
+  describe('the clauses for a branch that is behind', () => {
+    const clauses = (change: Partial<PrState>) =>
+      stateNotes({ ...clear, behind: true, ...change })
+        .filter((n) => n.blocks)
+        .map((n) => ({ because: n.because, ownLimit: n.ownLimit }))
+
+    it('says only that the branch is behind when the requirement is not read', () => {
+      assert.deepEqual(clauses({ requiresUpToDate: 'unknown' }), [
+        { because: 'the branch is behind its base', ownLimit: false },
+        {
+          because: 'whether the base requires an up-to-date branch could not be read',
+          ownLimit: true,
+        },
+      ])
+    })
+
+    it('adds the requirement as its own clause when the base requires it', () => {
+      assert.deepEqual(clauses({ requiresUpToDate: 'yes' }), [
+        { because: 'the branch is behind its base', ownLimit: false },
+        { because: 'the base requires an up-to-date branch', ownLimit: false },
+      ])
+    })
+
+    it('does not block, and claims no requirement, when the base does not require it', () => {
+      assert.deepEqual(clauses({ requiresUpToDate: 'no' }), [])
+      const text = stateNotes({ ...clear, behind: true }).map((n) => n.because ?? '')
+      assert.ok(!text.some((t) => t.includes('needs it up to date')))
+    })
+  })
 })

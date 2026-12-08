@@ -194,7 +194,7 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     [
       'behind a base that needs an up-to-date branch',
       { prState: clearState(HEAD, { behind: true, requiresUpToDate: 'yes' }) },
-      'the branch is behind its base, which needs it up to date',
+      'the branch is behind its base',
     ],
     [
       'behind with the requirement unknown',

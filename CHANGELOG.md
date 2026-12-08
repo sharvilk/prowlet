@@ -58,6 +58,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A branch that is behind its base, where whether the base requires an up-to-date branch could not be read, was
+  reported as behind "which needs it up to date", claiming a requirement PRowlet had not read. The reason now says
+  only that the branch is behind; the requirement is stated only when it was read, and an unread one is reported as
+  a reading limit of its own.
 - A held approval whose head already had its approval record, left by a process that ended between the record and
   the outcome, was settled without a look when the pull request moved, closed or stopped qualifying, so an approval
   that had reached GitHub stayed there unrecorded and was never taken back. PRowlet now looks for it first, before

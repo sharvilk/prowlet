@@ -321,11 +321,12 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
     notes.push(CHECK_NOTES[state.checks])
   }
   if (state.behind === true) {
-    // behind a base that does not require an up-to-date branch is only a note
+    // behind a base that does not require an up-to-date branch is only a note; the clause says only
+    // that the branch is behind, because the requirement has its own note (stated, or unread)
     notes.push(
       note(
         'The branch is behind its base.',
-        'the branch is behind its base, which needs it up to date',
+        'the branch is behind its base',
         state.requiresUpToDate !== 'no',
       ),
     )

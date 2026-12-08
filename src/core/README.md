@@ -2582,7 +2582,7 @@ name, branch name or other text from GitHub is ever put in a sentence.
 | `conflicting` / `computing` / `unknown` | `Not approvable until the merge conflict is fixed.` / `GitHub is still working out whether there is a merge conflict; approval waits for it.` / `Not approvable: whether there is a merge conflict could not be read.` |
 | `failing` / `pending` / `unreadable` / `unknown` | `Not approvable until the checks pass.` / `Checks are still running; approval waits for them.` / `Not approvable: the checks could not be read.` / `Not approvable: a check result was not one PRowlet recognises.` |
 | `checks` unknown with `mergeGates` | `Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.`, after the unrecognised-result sentence when `checkUnclassified` is also set |
-| behind | `The branch is behind its base.`, then `The base requires an up-to-date branch; approval waits for it.` when required |
+| behind | `The branch is behind its base.`, then `The base requires an up-to-date branch; approval waits for it.` when required (the reason clause for the first is only `the branch is behind its base`; the requirement is claimed only by the second, and an unread requirement is the `requiresUpToDate` unknown note below) |
 | `behind` unknown, unless `requiresUpToDate` is `no` | `Whether the branch is behind its base could not be read.` |
 | `requiresUpToDate` unknown | `Whether the base requires an up-to-date branch could not be read.` |
 | `staleApprovalRule` `off` / `unreadable` | `The base branch does not dismiss approvals when new commits are pushed.` / `Whether the base branch dismisses approvals on new commits could not be read.` |
