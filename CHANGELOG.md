@@ -34,7 +34,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   reads, and the reminder's, now count toward `reserve_requests` and wait while it holds. Right after the update, every
   item waiting from before is looked at once, 5 per pass: with the service idle (a pass a minute) that is about 300
   reads an hour, so a backlog of 1000 items takes about 3 hours (up to 2 requests per read). An item with nothing to
-  send to is first looked at an hour after it was recorded.
+  send to is first looked at an hour after it was recorded. An answer that cannot be read, at the reminder or later, is
+  tried again after 30 minutes in the item's first day and every 6 hours after (the reminder's check used to retry
+  every 30 minutes for good).
 - PRowlet no longer limits a review on its own: every limit that stopped or shrank one is now a setting in `config.toml`
   and is off until you set it (a whole number, or `0` for none). New `[limits]` keys: `max_diff_chars` (was 500,000
   characters, and git's diff output was cut at 1 MiB), `max_verified_findings` (was 20), `max_commits` (was 250),

@@ -85,7 +85,7 @@ function sweepEvery(item: { notifiedAt: number | null }, now: number): number {
   return age < SWEEP_EARLY_WINDOW_MS ? SWEEP_EARLY_MS : SWEEP_LATE_MS
 }
 
-/** When the sweep looks again at an item whose answer could not be read: after TOUCH_RETRY_MS in its first day, then with the late wait. */
+/** When the reminder step or the sweep looks again at an item whose answer could not be read: after TOUCH_RETRY_MS in its first day, then with the late wait. */
 function sweepRetry(item: { notifiedAt: number | null }, now: number): number {
   return sweepEvery(item, now) === SWEEP_EARLY_MS ? TOUCH_RETRY_MS : SWEEP_LATE_MS
 }
@@ -235,7 +235,7 @@ export function createSender(deps: SenderDeps): Sender {
           // Just read: the sweep's first look comes after the usual wait, not in this same pass.
           store.deferTouchCheck(item.id, now + sweepEvery(item, now))
         }
-      } else store.deferTouchCheck(item.id, now + TOUCH_RETRY_MS)
+      } else store.deferTouchCheck(item.id, now + sweepRetry(item, now))
     }
     return raised
   }

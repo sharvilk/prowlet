@@ -133,7 +133,7 @@ the read and the writer alike, once the 10-minute token cache expires.
 A condition (`breaker`, `usage_limit`) has no pull request: it is touched when the condition has cleared in the state
 database, with no request (for the two `usage_limit` notices: when PRowlet's own pause ended with `prowlet resume`, or when
 the administrator episode ended with a review that worked). A read that fails (a network error, 5xx, 403, a body of an unexpected shape) leaves the item
-untouched and is tried again 30 minutes later (a sweep look at an item over a day old: 6 hours later); a touched item is marked with the time PRowlet saw it (`lastTouchedAt`;
+untouched and is tried again 30 minutes later (an item over a day old: 6 hours later, at the reminder step or in the sweep); a touched item is marked with the time PRowlet saw it (`lastTouchedAt`;
 GitHub gives no better time) and is never read again.
 
 #### The touch sweep

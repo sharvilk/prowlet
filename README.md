@@ -221,9 +221,9 @@ prowlet inbox   2 need you
   does not change. The service reads at most 5 pull requests per pass (each read is up to 2 GitHub requests), a
   pull request at most twice an hour in its first day (once while it reads fine) and once every 6 hours after, so the
   reads per hour never exceed twice the number of untouched items under a day old plus a sixth of the older ones (and 5
-  per pass), plus two an hour for each item whose 4-hour reminder read could not be read, which is tried every 30
-  minutes until it reads. These reads, and the reminder's, count toward `reserve_requests`; while it holds they are
-  refused and looked at again 30 minutes later (6 hours for a sweep look at an item over a day old), so a reminder can
+  per pass); an item whose answer cannot be read, at its reminder or later, is tried again after 30 minutes in its
+  first day and every 6 hours after. These reads, and the reminder's, count toward `reserve_requests`; while it holds
+  they are refused and looked at again 30 minutes later (6 hours for an item over a day old), so a reminder can
   wait for the hold plus up to 30 minutes, and longer while a review is running (the sender starts between reviews). Newest first. A notice about PRowlet itself (reviews
   failing in a row, the Claude usage limit, an administrator's switch-off) is listed too, with no pull request and no
   link, for as long as that condition lasts. The same condition raised twice shows one notice, the newest. The inbox

@@ -597,6 +597,19 @@ describe('reminders', () => {
     assert.equal(store.listWaiting(r.clock.now() + TOUCH_RETRY_MS).length, 1)
   })
 
+  it('an unreadable reminder check backs off to six hours once the item is over a day old', async () => {
+    const r = rig()
+    r.gh.get = () => Promise.reject(new Error('offline'))
+    raisePublisherEvent(store, draft(1), T0)
+    await r.pass()
+    const late = T0 + SWEEP_EARLY_WINDOW_MS + 60_000
+    r.clock.set(late)
+    await r.pass()
+    assert.deepEqual(kinds(r.sent), ['draft_ready'])
+    const [row] = store.listInboxCandidates(10).filter((n) => n.kind === 'draft_ready')
+    assert.equal(row?.touchRetryAt, late + SWEEP_LATE_MS)
+  })
+
   it('reads at most a few pull requests per pass and goes on with the rest on the next', async () => {
     const r = rig()
     const total = MAX_TOUCH_READS + 2
