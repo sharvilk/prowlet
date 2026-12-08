@@ -357,13 +357,15 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `r` | read the records again now (it also does so by itself every 7 seconds) |
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
-| `R` | review the pull request again (asks `y`/`n`; it costs one review of your Claude); the same as `prowlet review` |
+| `R` | queue a fresh review of the pull request (asks `y`/`n`; it costs one review when it runs); the same as `prowlet review` |
 | `c` | copy the pull request link with `pbcopy`; when that fails it shows the link instead |
 | `o` | show the link. Opening it in a browser comes in a later change, with a setting for how links open |
 | `q`, Ctrl-C | quit |
 
-The screen reads PRowlet's own records only and never asks GitHub or reads your token; the keys that change something
-run the same commands you would type. It uses the alternate screen and puts your terminal back however it ends
+The screen reads PRowlet's own records and writes nothing except through the actions: each refresh opens the records
+the way `prowlet inbox` does, and the keys that change something run the same commands you would type. It never asks
+GitHub and never reads your token. A `y` or `n` counts as an answer only when it is the only key in what the terminal
+sent, so a paste or fast typing cannot answer a question you have not seen. It uses the alternate screen and puts your terminal back however it ends
 (`q`, Ctrl-C, `kill`, a closed window or a crash), and it redraws when you resize the window. Colours are a black and
 green palette; `--plain` and the `NO_COLOR` variable turn them off (so does `TERM=dumb`), and a terminal that does not
 say it has true colour gets the nearest 256-colour palette. Posting a draft from here is not part of it yet.

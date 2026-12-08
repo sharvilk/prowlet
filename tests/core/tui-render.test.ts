@@ -92,7 +92,7 @@ describe('the inbox screen, plain', () => {
     const review = render(keys(inbox(), 'R'), plainView(80, 12))
     assert.equal(
       review[11],
-      ' Review acme/api#412 again? It costs one review of your Claude. (y/n)',
+      ' Queue a fresh review of acme/api#412 (costs one review when it runs)? (y/n)',
     )
   })
 
@@ -170,7 +170,7 @@ describe('the other screens, plain', () => {
       'esc backspace',
       'refresh',
       'dismiss',
-      'review the pull request again',
+      'queue a fresh review of the pull request',
       'pause',
       'copy',
       'browser',
@@ -275,6 +275,54 @@ describe('colour', () => {
   })
 })
 
+describe('wide emoji and CJK titles', () => {
+  const titles = [
+    '✅ Ship the ✅✅✅ retry ⚡⚡⚡ fast path ⚡ for the uploader and every other worker ✅ ❌ ⭐ ⏰',
+    '日本語のタイトル：アップローダーの再試行を追加する日本語のタイトル：アップローダーの再試行を追加する',
+    '⚡ mixed 日本語 ✅ title that is long enough to be cut at the edge of a narrow window ✅',
+  ]
+  // an independent count, so the test does not trust the code's own idea of a width
+  const drawn = (text: string): number =>
+    [...text].reduce(
+      (sum, ch) => sum + (/[✅⚡❌⭐⏰]|[\u3000-\u9fff\uff00-\uff60]/u.test(ch) ? 2 : 1),
+      0,
+    )
+  for (const columns of [80, 120]) {
+    it(`never draws a row wider than ${columns} columns`, () => {
+      const needsYou = titles.map((title, i) =>
+        item({
+          id: 100 + i,
+          number: 500 + i,
+          title,
+          url: `https://github.com/acme/api/pull/${500 + i}`,
+        }),
+      )
+      const recent = titles.map((title, i) =>
+        item({
+          id: 200 + i,
+          kind: 'approved',
+          number: 600 + i,
+          title,
+          why: null,
+          url: `https://github.com/acme/api/pull/${600 + i}`,
+        }),
+      )
+      const base = initialState(snapshot({ needsYou, recent }))
+      const screens = [base, keys(base, 'enter'), keys(base, 'a'), keys(base, 'd')]
+      for (const state of screens) {
+        for (const color of ['none', '256'] as const) {
+          const out = render(state, { columns, rows: 24, color })
+          assert.equal(out.length, 24)
+          for (const line of out) {
+            assert.ok(widthOf(strip(line)) <= columns, `${columns}: ${line}`)
+            assert.ok(drawn(strip(line)) <= columns, `${columns} cells: ${line}`)
+          }
+        }
+      }
+    })
+  }
+})
+
 describe('widths', () => {
   it('never draws a line wider than the window, at any size and on every screen', () => {
     const screens = [
@@ -298,6 +346,9 @@ describe('widths', () => {
   })
 
   it('counts wide characters as two cells', () => {
+    assert.equal(widthOf('✅'), 2)
+    assert.equal(widthOf('⚡'), 2)
+    assert.equal(widthOf('❌'), 2)
     assert.equal(widthOf('abc'), 3)
     assert.equal(widthOf('日本'), 4)
     assert.equal(widthOf('é'), 1)

@@ -42,9 +42,48 @@ const KEEP_TEXT = 1000
 /** One line of text with no control, invisible or direction characters: what every dynamic string passes through. */
 const safe = (text: string): string => cleanLine(text, KEEP_TEXT)
 
+/** The wide emoji of the Basic Multilingual Plane (East Asian Wide), which terminals draw two cells across. */
+const WIDE_BMP_EMOJI: readonly (readonly [number, number])[] = [
+  [0x231a, 0x231b],
+  [0x23e9, 0x23ec],
+  [0x23f0, 0x23f0],
+  [0x23f3, 0x23f3],
+  [0x25fd, 0x25fe],
+  [0x2614, 0x2615],
+  [0x2648, 0x2653],
+  [0x267f, 0x267f],
+  [0x2693, 0x2693],
+  [0x26a1, 0x26a1],
+  [0x26aa, 0x26ab],
+  [0x26bd, 0x26be],
+  [0x26c4, 0x26c5],
+  [0x26ce, 0x26ce],
+  [0x26d4, 0x26d4],
+  [0x26ea, 0x26ea],
+  [0x26f2, 0x26f3],
+  [0x26f5, 0x26f5],
+  [0x26fa, 0x26fa],
+  [0x26fd, 0x26fd],
+  [0x2705, 0x2705],
+  [0x270a, 0x270b],
+  [0x2728, 0x2728],
+  [0x274c, 0x274c],
+  [0x274e, 0x274e],
+  [0x2753, 0x2755],
+  [0x2757, 0x2757],
+  [0x2795, 0x2797],
+  [0x27b0, 0x27b0],
+  [0x27bf, 0x27bf],
+  [0x2b1b, 0x2b1c],
+  [0x2b50, 0x2b50],
+  [0x2b55, 0x2b55],
+]
+
 /** How many cells a character takes: 0 for combining marks, 2 for wide (East Asian and emoji) ones, else 1. */
 function cellsOf(cp: number): number {
   if (cp >= 0x300 && cp <= 0x36f) return 0
+  if (cp >= 0x231a && cp <= 0x2b55 && WIDE_BMP_EMOJI.some(([low, high]) => cp >= low && cp <= high))
+    return 2
   const wide =
     (cp >= 0x1100 && cp <= 0x115f) ||
     (cp >= 0x2e80 && cp <= 0xa4cf) ||
@@ -326,7 +365,7 @@ const HELP: readonly (readonly [string, string])[] = [
   ['a', 'the activity screen: the recent history'],
   ['r', 'refresh now (it also refreshes by itself every few seconds, from the local records only)'],
   ['d', 'dismiss the selected item from your inbox on this Mac only; asks y/n'],
-  ['R', 'review the pull request again; asks y/n, costs one review of your Claude'],
+  ['R', 'queue a fresh review of the pull request; asks y/n, costs one review when it runs'],
   ['p', 'pause reviewing, or resume when it is paused'],
   ['c', 'copy the pull request link (macOS pbcopy); shows it when it cannot copy'],
   ['o', 'show the link; opening a browser comes in a later change'],
@@ -362,7 +401,7 @@ function confirmText(state: UiState): string | null {
   const name = who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item)
   return confirm.action === 'dismiss'
     ? `Dismiss ${safe(name)} from your inbox on this Mac only? (y/n)`
-    : `Review ${safe(name)} again? It costs one review of your Claude. (y/n)`
+    : `Queue a fresh review of ${safe(name)} (costs one review when it runs)? (y/n)`
 }
 
 function footerLines(state: UiState, width: number): Line[] {

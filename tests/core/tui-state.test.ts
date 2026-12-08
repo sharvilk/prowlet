@@ -83,6 +83,13 @@ describe('screens', () => {
     }
   })
 
+  it('page down and page up scroll the help screen by ten', () => {
+    const help = at('?')
+    const down = reduce(help, 'pagedown').state
+    assert.equal(down.scroll, 10)
+    assert.equal(reduce(down, 'pageup').state.scroll, 0)
+  })
+
   it('ignores the item keys on the help screen', () => {
     const help = at('?')
     for (const key of ['d', 'R', 'c', 'enter', 'a']) {

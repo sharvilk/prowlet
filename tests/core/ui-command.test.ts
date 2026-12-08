@@ -186,6 +186,7 @@ async function start(
     platform?: string
     copy?: (file: string, stdin: string | undefined) => Promise<Ran>
     config?: { kind: 'unreadable' }
+    inspect?: () => Promise<{ held: true; pid: number }>
   } = {},
 ): Promise<Rig> {
   const base = fakePorts({ clock: fixedClock(T0) })
@@ -222,7 +223,7 @@ async function start(
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       lock: {
         ...base.app.lock,
-        inspect: () => Promise.resolve({ held: true as const, pid: 4123 }),
+        inspect: options.inspect ?? (() => Promise.resolve({ held: true as const, pid: 4123 })),
       },
       tokens: () => ({
         get: () => {
@@ -464,7 +465,122 @@ describe('prowlet ui drawing and leaving', () => {
   })
 })
 
+describe('prowlet ui after the screen is given back', () => {
+  /** A rig whose reads after the first stay pending until `release()`. */
+  async function held(): Promise<{ rig: Rig; hold(): void; release(): void }> {
+    let gate: Promise<void> | null = null
+    let open: () => void = () => undefined
+    const rig = await start({
+      inspect: async () => {
+        if (gate !== null) await gate
+        return { held: true as const, pid: 4123 }
+      },
+    })
+    return {
+      rig,
+      hold: () => {
+        gate = new Promise((resolve) => (open = resolve))
+      },
+      release: () => open(),
+    }
+  }
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 30; i++) await new Promise((resolve) => setImmediate(resolve))
+  }
+
+  it('draws nothing after Ctrl-C when a refresh was still pending', async () => {
+    seed()
+    const { rig, hold, release } = await held()
+    await opened(rig)
+    hold()
+    rig.screen.press('r')
+    await settle()
+    rig.screen.press('\u0003')
+    assert.equal(await rig.done, 130)
+    const count = rig.screen.writes.length
+    release()
+    await settle()
+    assert.equal(rig.screen.writes.length, count)
+    assert.equal(rig.screen.writes.at(-1), LEAVE_SCREEN)
+  })
+
+  it('draws nothing after a signal when a refresh was still pending', async () => {
+    seed()
+    const { rig, hold, release } = await held()
+    await opened(rig)
+    hold()
+    rig.sleeper.tick()
+    await settle()
+    rig.signals[0]?.('SIGTERM')
+    assert.equal(await rig.done, 143)
+    const count = rig.screen.writes.length
+    release()
+    await settle()
+    assert.equal(rig.screen.writes.length, count)
+    assert.equal(rig.screen.writes.at(-1), LEAVE_SCREEN)
+  })
+})
+
+describe('prowlet ui and a pasted or typed-ahead answer', () => {
+  it('ignores y in the same chunk as d, keeps the question open and says what to press', async () => {
+    seed()
+    const rig = await start()
+    await opened(rig)
+    rig.screen.press('dy')
+    await shows(rig, 'press y or n')
+    assert.ok(frameHas(rig, '(y/n)'))
+    assert.equal(
+      rig.screen.writes.some((w) => w.includes('dismissed')),
+      false,
+    )
+    rig.screen.press('n')
+    await shows(rig, 'cancelled')
+    await rig.stop()
+  })
+
+  it('takes y when it arrives alone in a later chunk', async () => {
+    seed()
+    const rig = await start()
+    await opened(rig)
+    rig.screen.press('d')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await shows(rig, 'dismissed')
+    await rig.stop()
+  })
+
+  it('ignores y in the same chunk as R', async () => {
+    seed()
+    const rig = await start()
+    await opened(rig)
+    rig.screen.press('Ry')
+    await shows(rig, 'press y or n')
+    assert.ok(frameHas(rig, 'Queue a fresh review'))
+    assert.equal(store.listJobs().length, 0)
+    rig.screen.press('n')
+    await shows(rig, 'cancelled')
+    await rig.stop()
+  })
+})
+
 describe('prowlet ui refreshing', () => {
+  it("keeps an action's own answer when the refresh after it fails", async () => {
+    seed()
+    const rig = await start()
+    await opened(rig)
+    rig.screen.press('p')
+    await shows(rig, 'paused')
+    const real = store.listInboxCandidates
+    store.listInboxCandidates = () => {
+      throw Object.assign(new Error('disk'), { code: 'EIO' })
+    }
+    rig.screen.press('p')
+    await shows(rig, 'failed unexpectedly (EIO)')
+    assert.ok(frameHas(rig, 'resumed'), rig.screen.frame().join('\n'))
+    store.listInboxCandidates = real
+    await rig.stop()
+  })
+
   it('reads the store again on the timer, with no key pressed, and on r', async () => {
     seed()
     const rig = await start()
@@ -630,7 +746,7 @@ describe('prowlet ui keys that act, through the same commands', () => {
     const rig = await start()
     await opened(rig)
     rig.screen.press('R')
-    await shows(rig, 'Review acme/api#412 again? It costs one review of your Claude. (y/n)')
+    await shows(rig, 'Queue a fresh review of acme/api#412 (costs one review when it runs)? (y/n)')
     rig.screen.press('n')
     await shows(rig, 'cancelled')
     assert.equal(store.listJobs()[0]?.state, 'backlog')

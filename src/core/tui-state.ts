@@ -191,6 +191,8 @@ export function reduce(before: UiState, key: Key): Step {
     if (key === 'escape' || key === 'backspace') return { state: goTo(state, state.back) }
     if (key === 'up' || key === 'k') return { state: scrolled(state, -1) }
     if (key === 'down' || key === 'j') return { state: scrolled(state, 1) }
+    if (key === 'pageup') return { state: scrolled(state, -PAGE) }
+    if (key === 'pagedown') return { state: scrolled(state, PAGE) }
     return { state }
   }
 

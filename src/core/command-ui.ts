@@ -1,6 +1,6 @@
-// `prowlet ui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads the state database only
-// (never GitHub, never the token) and refreshes itself every few seconds; the keys that change anything run the
-// very same commands as `prowlet dismiss`, `prowlet pause`, `prowlet resume` and `prowlet review`.
+// `prowlet ui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads PRowlet's records (never
+// GitHub, never the token), writes only through the actions, and refreshes itself every few seconds; the keys that
+// change anything run the very same commands as `prowlet dismiss`, `prowlet pause`, `prowlet resume` and `prowlet review`.
 //
 //   keys ──► parseKeys ──► reduce (tui-state.ts) ──► state ──► render (tui-render.ts) ──► one write per change
 //                               │ action
@@ -50,6 +50,7 @@ export const REFRESH_MS = 7_000
 export const ACTIVITY_ROWS = 200
 
 const NOTICE_MAX = 400
+const ANSWER_HINT = 'press y or n'
 const PBCOPY = '/usr/bin/pbcopy'
 const COPY_TIMEOUT_MS = 5_000
 
@@ -166,22 +167,32 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
     crash = reject
   })
 
+  // set once the screen is given back: nothing is drawn after that, whatever work is still queued
+  let closed = false
+
   const draw = (): void => {
+    if (closed) return
     const { columns, rows } = screen.size()
     const lines = render(state, { columns, rows, color })
     screen.write(`${HOME}${lines.map((l) => `${l}${ERASE_LINE_END}`).join('\r\n')}`)
   }
 
   const show = (notice: string): void => {
+    if (closed) return
     state = withNotice(state, notice)
     draw()
   }
 
-  const refresh = async (): Promise<void> => {
+  /** Reads the store again. A failure is added after `kept` (the answer of the action that asked), never over it. */
+  const refresh = async (kept: string | null = null): Promise<void> => {
     const loaded = await loadSnapshot(ports)
-    state = loaded.ok
-      ? withData(state, loaded.snapshot)
-      : withNotice(state, lastLine(loaded.message) || 'could not read the records')
+    if (closed) return
+    if (loaded.ok) {
+      state = withData(state, loaded.snapshot)
+    } else {
+      const failure = lastLine(loaded.message) || 'could not read the records'
+      state = withNotice(state, kept === null ? failure : `${kept}  (then: ${failure})`)
+    }
     draw()
   }
 
@@ -190,8 +201,10 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
     const printed = capture()
     const exit = await handler({ args: commandArgs, io: printed.io, ports })
     const answer = lastLine(printed.text())
-    state = withNotice(state, answer === '' ? `finished with exit code ${exit}` : answer)
-    await refresh()
+    const notice = answer === '' ? `finished with exit code ${exit}` : answer
+    if (closed) return
+    state = withNotice(state, notice)
+    await refresh(notice)
   }
 
   const copy = async (url: string): Promise<void> => {
@@ -251,10 +264,16 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
   // one thing at a time: a key, a refresh and a command never overlap
   let queue: Promise<void> = Promise.resolve()
   const enqueue = (work: () => Promise<void> | void): void => {
-    queue = queue.then(work).catch(crash)
+    queue = queue.then(() => (closed ? undefined : work())).catch(crash)
   }
 
-  const onKey = (key: string): Promise<void> => {
+  /** `alone` is whether the key was the only one in its chunk of input: a pasted or typed-ahead y or n is no answer. */
+  const onKey = (key: string, alone: boolean): Promise<void> => {
+    if (closed) return Promise.resolve()
+    if (state.confirm !== null && (key === 'y' || key === 'n') && !alone) {
+      show(ANSWER_HINT)
+      return Promise.resolve()
+    }
     const step = reduce(state, key)
     state = step.state
     draw()
@@ -270,7 +289,7 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
         const keys = parseKeys(chunk)
         if (keys.includes('ctrl-c')) return finish(EXIT_SIGINT)
         enqueue(async () => {
-          for (const key of keys) await onKey(key)
+          for (const key of keys) await onKey(key, keys.length === 1)
         })
       },
       onResize: () => enqueue(draw),
@@ -290,6 +309,7 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
     aborted.abort()
     unsubscribe()
     closeInput()
+    closed = true
     screen.write(LEAVE_SCREEN)
   }
 }

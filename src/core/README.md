@@ -2337,7 +2337,9 @@ kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
 ## `prowlet ui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
 
 The terminal UI shows what `prowlet inbox`, `status` and `log` show, from the same views, and lets a few keys act. It
-is three pure pieces and a thin runner:
+reads PRowlet's records and writes nothing except through the actions: each refresh opens the store the way `prowlet
+inbox` does (it is not a read-only open), and the actions are the commands `dismiss`, `pause`, `resume` and `review`. The
+screen is three pure pieces and a thin runner:
 
 ```text
   terminal ──bytes──► parseKeys ──keys──► reduce(state, key) ──► { state, action? }
@@ -2381,18 +2383,18 @@ question while one is open.
 | --- | --- | --- |
 | up, down, `j`, `k` | inbox | move the selection (it stays on the same item across refreshes, by the item's id) |
 | up, down, `j`, `k` | detail, activity, help | scroll |
-| page up, page down | inbox, others | move or scroll ten |
+| page up, page down | every screen | move the selection (inbox) or scroll (detail, activity, help) ten |
 | Enter | inbox | open the detail of the selected row |
 | Esc, Backspace | detail, activity | back to the inbox; from help back to where it came from |
 | `a` | inbox, detail, activity | the activity screen |
 | `?` | everywhere | help; `?` or Esc leaves it |
 | `r` | not on help | refresh now |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
-| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("it costs one review of your Claude"), then `review` |
+| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("queue a fresh review of ... (costs one review when it runs)?"), then `review`, which queues the job |
 | `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
 | `c` | inbox, detail | `copy` the link |
 | `o` | inbox, detail | shows the link and says opening a browser comes in a later change |
-| `y`, `n`, Esc | while a question is open | answer it; every other key leaves it open |
+| `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only as the only key of their input chunk: in a longer chunk (a paste, type-ahead such as `dy`) they are ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
 | `q` | everywhere but a question | quit, exit 0 |
 | Ctrl-C | everywhere, even a question | quit, exit 130 |
 
@@ -2410,7 +2412,10 @@ allow-list ...`). Then the store is read again. `review` is a re-ask: it queues 
 starts a review itself. `copy` runs `/usr/bin/pbcopy` through `ports.processes` with the link on standard input, on
 macOS only; if it fails, throws or the platform is not macOS the notice shows the link instead.
 
-Actions, refreshes and keys run one at a time, in the order they came, so a refresh never overlaps a command.
+Actions, refreshes and keys run one at a time, in the order they came, so a refresh never overlaps a command. When the
+refresh after an action fails, the notice keeps the action's own answer and adds the failure after it. Once the screen
+has been given back (any way out), nothing is drawn and no queued job starts; a job already running finishes without
+drawing.
 
 ### The terminal
 
@@ -2435,8 +2440,8 @@ needs you), #2FB84A secondary text, #17702F rules and hints (and the selection b
 
 A pull request's title is the only text a stranger wrote. It reaches the screen cleaned by `cleanText` in `views.ts`
 (control, invisible and direction characters out, one line, cut, secrets redacted), the same as in `prowlet inbox`; and
-`tui-render.ts` cleans every dynamic string again on its way in (`cleanLine`), so even a view that skipped it cannot put an
-escape sequence on the screen. The notice a command printed is cleaned the same way. The only escape sequences written are
+`tui-render.ts` cleans the outside text again on its way in (`cleanLine`), so even a view that skipped it cannot put an
+escape sequence on the screen. PRowlet's own fixed strings (labels, key hints, the questions) are not cleaned. The notice a command printed is cleaned the same way. The only escape sequences written are
 the fixed ones in `tui-sequences.ts` and the palette's colour codes.
 
 ### Errors and what a person sees
@@ -2446,7 +2451,7 @@ the fixed ones in `tui-sequences.ts` and the palette's colour codes.
 | no terminal | `prowlet: the terminal UI needs a terminal (a TTY on both input and output); `prowlet inbox` shows the same facts anywhere`, exit 2 |
 | an argument other than `--plain` | `prowlet: usage: prowlet ui [--plain]`, exit 2 |
 | bad configuration, store cannot be opened (at the start) | the same lines as every stateful command, exit 1, the terminal never taken |
-| a refresh fails later | the notice shows the command's usual line (`failed unexpectedly (EIO)`); the screen keeps the last data and tries again on the next refresh |
+| a refresh fails later | the notice shows the command's usual line (`failed unexpectedly (EIO)`), after the answer of the action that asked for the refresh when there was one; the screen keeps the last data and tries again on the next refresh |
 | raw mode cannot be turned on, or anything throws | the terminal is restored, `prowlet: the terminal UI stopped unexpectedly (<code>)`, exit 1 |
 | an action's command refuses (not on the allow-list, nothing to queue, nothing to dismiss) | its own sentence as the notice |
 
