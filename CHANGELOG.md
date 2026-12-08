@@ -10,6 +10,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- On macOS every review was sent to you as "could not cover everything" because PRowlet did not count the files the
+  review opened: the temporary folder is reached through a link and the reads were reported by its real path.
+
 ## [0.1.0-beta.6] - 2026-12-08
 
 ### Added

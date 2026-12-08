@@ -438,6 +438,8 @@ async function runPasses(
   let signals: TextSignals = NO_SIGNALS
   const passRecords: PassRecord[] = []
   const coverageCalls: ToolCall[] = []
+  // The checkout may be reached through a link, and Claude Code reports paths by the real folder.
+  const spellings = realRoot === undefined ? root : [root, realRoot]
 
   async function run(
     pass: PassName,
@@ -468,7 +470,6 @@ async function runPasses(
       },
       request.signal,
     )
-    const spellings = realRoot === undefined ? root : [root, realRoot]
     // The tripwire, for every kind of pass and for a pass that failed after its calls (a time limit, a stream
     // over the cap, an engine error): a call that worked on a path outside the checkout ends the review, with no
     // retry and a fixed reason. A stop the owner asked for is left as it is: the review runs again from nothing.
@@ -558,7 +559,7 @@ async function runPasses(
       changedPaths: request.changedFiles,
       diff,
       toolCalls,
-      root,
+      root: spellings,
       regularFiles: new Set(regularFiles.keys()),
       binaryByContent,
       executable,
@@ -701,7 +702,7 @@ async function runPasses(
       }
     }
     signals = addSignals(signals, answer.value.signals)
-    const opened = filesRead(ran.value.toolCalls, root)
+    const opened = filesRead(ran.value.toolCalls, spellings)
     for (const [index, item] of toVerify.entries()) {
       const verdict = answer.value.verdicts[index]
       if (verdict === undefined)
