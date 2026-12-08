@@ -15,6 +15,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [What it costs](#what-it-costs)
 - [Limits, timeouts and tries](#limits-timeouts-and-tries)
 - [Day to day](#day-to-day)
+- [Coming next: the menu bar and the PRowlet window](#coming-next-the-menu-bar-and-the-prowlet-window)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
 
@@ -177,10 +178,62 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet log` | what it did, in order |
 | `prowlet pause` | stop starting reviews (requests are still found and queued) |
 | `prowlet resume` | start reviewing again |
-| `prowlet approvals off\|on\|status` | turn approving off or on at any time (it is off in the program for now), or show where it stands |
+| `prowlet approvals off\|on\|status` | turn approving off or on at any time, or show where it stands (a repository approves only with `approve = true` and `publish = "post"`) |
 | `prowlet start --dry` | in a terminal: review and record, post nothing |
 
 `prowlet --help` lists every command.
+
+## Coming next: the menu bar and the PRowlet window
+
+**Planned, not in any release yet.** PRowlet keeps one background service, and everything you see reads the same data
+from it:
+
+```text
+            PRowlet service: one brain (reviews, settings, your GitHub token)
+                          │ the same data to every face
+         ┌────────────────┴──────────────────────┐
+  the terminal = the whole of PRowlet      the PRowlet window = a viewer
+  init · settings · inbox · one pull       see everything · open in your browser · copy a link
+  request · pause and resume               a few fixed actions
+                                           settings shown read-only, with a
+                                           "Change settings in the terminal" button
+  menu-bar or tray icon: what needs you, at a glance ─ "Open PRowlet" ─► the window
+```
+
+The planned menu, with invented example repositories:
+
+```text
+ menu bar:  [PRowlet owl] 2                           ← the icon and its count: is anything waiting?
+ ┌─────────────────────────────────────────────────┐
+ │ Running · 7 of 10 reviews today                 │ ← click: opens the window
+ │ Needs you (2)                                   │
+ │  acme/api #412 · Too big to review in full  2 h │ ← click: opens that pull request in your browser
+ │  acme/web #58 · Sensitive files · draft ready   │
+ │ Recent                                          │
+ │  Approved · acme/auth #31              12 min   │
+ │ Open PRowlet                               ⌘O   │ ← the window
+ │ Pause reviewing                                 │
+ │ Quit (reviews keep running)                     │
+ └─────────────────────────────────────────────────┘
+```
+
+- **The terminal stays the whole of PRowlet.** Setup (`prowlet init`), every setting and every command keep working,
+  with or without a window, over SSH too.
+- **A menu-bar or tray icon on macOS, Windows and Linux** shows at a glance whether anything needs you. A row opens that
+  pull request in your browser, and "Open PRowlet" opens the window. `prowlet init` sets it up with tools your system
+  already has: nothing to download, nothing to sign, no new dependency. On GNOME without a tray extension, setup says so,
+  and the window and the terminal still work.
+- **The PRowlet window** is a page the service serves on your own machine, opened as an app window in Chrome or Edge, or
+  as a tab in another browser. It shows what needs you and why, what was read and the private draft's findings; it opens
+  a pull request in the browser where you are signed in to GitHub, and copies its link. It never changes settings: they
+  decide what goes out under your name, so they change only in the terminal.
+- **How the window is protected:** it listens on 127.0.0.1 only, needs a token made for your install, refuses a request
+  whose Host is not your machine and any write from another site, never sends your GitHub token to the page, and offers
+  fixed actions only: it runs no commands.
+- **Where links open:** setup asks where you are signed in to GitHub (your default browser, a Chrome profile, Chrome
+  incognito, or a command of your own), and every link PRowlet opens goes there.
+- **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the icon's count is the
+  signal.
 
 ## Stop and remove
 
