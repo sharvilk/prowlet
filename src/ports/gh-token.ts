@@ -2,7 +2,7 @@
 // It lives in this object's memory for a few minutes and nowhere else: never written to disk or
 // the database, never in a log, and never in an error message.
 //
-// With an account pinned the ask is `gh auth token --hostname github.com --user <login>`, so
+// With an account pinned the ask is `gh auth token --hostname github.com --user=<login>`, so
 // switching the active account in `gh` changes nothing. Without one it is the active account, as
 // before. A pinned ask that fails ends in one of three fixed sentences (core's account module); `gh`'s own
 // words are never repeated for it.
@@ -29,11 +29,17 @@ const TOKEN_SHAPE = /^[\x21-\x7e]{1,255}$/
  * token would then be sent to api.github.com.
  */
 const GH_ENV = ['PATH', 'HOME', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_CONFIG_DIR', 'XDG_CONFIG_HOME']
+/** Environment tokens `gh` would answer with instead of a stored login; left out when an account is pinned. */
+const GH_TOKEN_VARS = ['GH_TOKEN', 'GITHUB_TOKEN']
 
+/** With `pinned`, the token variables are not passed on at all (the pin must come from the stored login). */
 export function ghEnv(
   env: Readonly<Record<string, string | undefined>>,
+  pinned = false,
 ): Record<string, string | undefined> {
-  return Object.fromEntries(GH_ENV.map((k) => [k, env[k]]))
+  return Object.fromEntries(
+    GH_ENV.filter((k) => !(pinned && GH_TOKEN_VARS.includes(k))).map((k) => [k, env[k]]),
+  )
 }
 
 export function ghTokenSource(options: {
@@ -48,15 +54,20 @@ export function ghTokenSource(options: {
   let inFlight: { account: string | null; promise: Promise<string> } | undefined
 
   async function ask(account: string | null): Promise<string> {
-    const args = ['auth', 'token', '--hostname', GITHUB_HOST]
-    if (account !== null) args.push('--user', account)
+    const opts = {
+      cwd: options.cwd,
+      env: ghEnv(options.env, account !== null),
+      timeoutMs: GH_TIMEOUT_MS,
+    }
     let ran
     try {
-      ran = await options.processes.run('gh', args, {
-        cwd: options.cwd,
-        env: ghEnv(options.env),
-        timeoutMs: GH_TIMEOUT_MS,
-      })
+      // The login is one argument, `--user=<login>`, so it can never be read as a flag of its own.
+      const { processes: ps } = options
+      const userFlag = `--user=${account}`
+      ran =
+        account === null
+          ? await ps.run('gh', ['auth', 'token', '--hostname', GITHUB_HOST], opts)
+          : await ps.run('gh', ['auth', 'token', '--hostname', GITHUB_HOST, userFlag], opts)
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
       throw new TokenUnavailableError(

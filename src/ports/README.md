@@ -135,7 +135,7 @@ ignored when looking for `fetch`):
 | `ports/githubWriter.ts` | `fetch` | the review writer's three routes |
 | `ports/notifyWebhook.ts` | `fetch` | the notifier's one POST, to the owner's own address, never to GitHub |
 | `ports/process.ts` | `child_process` | the one place programs are started; ESLint forbids it everywhere else |
-| `ports/gh-token.ts` | `gh` on its one `auth token` line | asks the owner's `gh` for the sign-in token |
+| `ports/gh-token.ts` | `gh` on its two `auth token` lines, each with its whole argument list written out (unpinned, and pinned with `--user=<login>`) | asks the owner's `gh` for the sign-in token |
 | `ports/reviewRunner.ts` | `gh` on a `programs.find('gh', ...)` line and on `auth git-credential` | finds `gh` to build git's credential helper for a clone (a read of the sign-in; the file may not exist on every branch, in which case nothing is checked) |
 
 Every write shape and every honest line in the test file is a regression sample: each write sample must fail in an
@@ -172,12 +172,18 @@ message. `GH_HOST` is never passed on and the host is named in the arguments, so
 
 **The pinned account.** `config.toml`'s `[github] account` reaches the token source through `app.pinAccount(login)`, which
 every stateful command calls each time it reads the settings (and `start` again when they change). With a login pinned,
-the ask is `gh auth token --hostname github.com --user <login>`; with none (a config from before the setting existed) it
+the ask is `gh auth token --hostname github.com --user=<login>` (the login is one argument, so it can never be read as a flag; it passed the one login rule first: 1 to 39 letters, digits, `-` or `_`, never first `-`); with none (a config from before the setting existed) it
 is the account `gh` has active, as before. The cached token remembers which account it was asked for, so a changed pin
 drops it at once, and a read still in flight for the old pin is never reused for the new one.
 
+With an account pinned, `GH_TOKEN` and `GITHUB_TOKEN` are left out of `gh`'s environment altogether (unpinned they are
+passed on as before). Measured with `gh` 2.106.1: `gh auth token` without `--user` answers with `GH_TOKEN` when it is set,
+while with `--user` it ignores both variables and returns the stored login's token. Leaving them out guards other `gh`
+versions that might not. A pinned clone's helper (see "Signing git in") never sees them either, because git is not
+given them.
+
 ```text
- config.toml [github] account ─► pinAccount(login) ─► ghTokenSource ─► gh auth token ... --user <login>
+ config.toml [github] account ─► pinAccount(login) ─► ghTokenSource ─► gh auth token ... --user=<login>
                                                           │ token (memory only, 10 min)
                                        app.github() ◄─────┴─────► app.approvalWriter()   (one account for both)
 ```
@@ -686,6 +692,21 @@ reach git (run `gh auth login` instead). `GH_CONFIG_DIR` is passed on, since it 
 (the value quoted for `sh`), and git's own environment does not hold it, so git never reads files under the owner's
 `$XDG_CONFIG_HOME/git`. Commands that stay on this machine (`cat-file`, `diff`) get no helper. If `gh` is not installed, a command that
 needs the network fails with the `gh` sentence; a review whose commits are already in the clone does not need it.
+
+With an account pinned the helper is not `gh auth git-credential` (measured with `gh` 2.106.1: that answers with
+`GH_TOKEN` when set and otherwise the active account, so a `gh auth switch` would change which account clones as). It is
+
+```text
+credential.helper=!f() { test "$1" = get || exit 0; t=$(<gh> auth token --hostname github.com --user=<login>) || exit 1; printf 'username=%s\npassword=%s\n' <login> "$t"; }; f
+```
+
+(with `XDG_CONFIG_HOME=<value> ` before `<gh>` when the owner has one): it answers only git's `get`, with the pinned
+login's stored token (`gh auth token --user=` ignores `GH_TOKEN` and `GITHUB_TOKEN`, measured) and the login as the
+username, and does nothing for `store` and `erase`. The login goes into the shell text only after it passes the login rule
+(letters, digits, `-` and `_`, never first `-`), so it needs no quoting; anything else makes the command refuse with
+`the pinned GitHub account is not a valid login; run prowlet init again`. The review runner is given the pin as a
+function (`account`, the app's current pin), read at each network command, so a pin changed in `config.toml` while the
+service runs reaches the next clone or fetch. Unpinned, the helper is exactly as above.
 
 ### Isolation
 

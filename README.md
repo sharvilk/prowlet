@@ -66,7 +66,8 @@ them; only requests that arrive afterwards are reviewed automatically. `prowlet 
 PRowlet acts as one GitHub account: the one `gh` had active when you ran `prowlet init`. `init` writes that login to
 `config.toml` and PRowlet then asks `gh` for that account's token by login every time, so a later
 `gh auth switch` to another account changes nothing: reviews, approvals and dismissals still go out as the first
-account, and its drafts are still found.
+account, and its drafts are still found. Clones and fetches are pinned the same way: git's credential helper asks `gh`
+for that login's token, not for the active account's.
 
 ```toml
 [github]
@@ -77,13 +78,13 @@ account = "octo-owner"
 - If `gh` is not signed in as that account, or is too old to pick an account, PRowlet stops all GitHub work and says in
   one sentence what to do (`gh auth login` as that account, or upgrade `gh`). `prowlet doctor` and `prowlet status`
   show it.
-- If GitHub ever answers as another account than the pinned one (for example a `GH_TOKEN` in the environment), PRowlet
-  stops all GitHub work and sends one "needs you" notice. Unset the variable, or run `prowlet init` to pin the account
-  you want.
+- If GitHub ever answers as another account than the pinned one, PRowlet stops all GitHub work and sends one "needs
+  you" notice. Check that `gh auth status` shows the pinned account signed in; a renamed account needs `prowlet init`
+  again.
 - A config written before this setting existed keeps the old behaviour (the active `gh` account). `prowlet status`
   says `not pinned to an account; run `prowlet init` again, or add account = "<login>" under [github] in config.toml`,
   and `prowlet doctor` warns the same. PRowlet never edits your config by itself.
-- The login is GitHub's own shape: 1 to 39 letters, digits or single hyphens, not starting or ending with a hyphen.
+- The login is 1 to 39 letters, digits, hyphens or underscores (enterprise-managed logins hold `_`), and never starts with a hyphen or underscore.
 
 ## What it posts
 

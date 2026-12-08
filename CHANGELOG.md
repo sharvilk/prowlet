@@ -17,8 +17,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
   one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
 - PRowlet is pinned to the GitHub account it was set up with. `prowlet init` records the account `gh` has active as
-  `[github] account` in `config.toml` and says which one; PRowlet then asks `gh auth token --user <login>`, so a later
-  `gh auth switch` no longer makes its reads, drafts, approvals and dismissals go out as another account. If `gh` is not
+  `[github] account` in `config.toml` and says which one; PRowlet then asks `gh auth token --user=<login>` (and git's credential helper for clones and fetches does too), so a later
+  `gh auth switch` no longer makes its reads, drafts, approvals, dismissals and clones go out as another account. If `gh` is not
   signed in as that account, or is too old for `--user`, it stops all GitHub work and says in one sentence what to do; if
   GitHub ever answers as another account it stops the same way and raises one needs-you notice. A config without the
   setting keeps using the active `gh` account, and `prowlet status` and `prowlet doctor` say it is not pinned and how to

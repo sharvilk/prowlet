@@ -52,6 +52,24 @@ async function withGithub(github: FakeGithub, options: Options = {}, slow = fals
   return { ...r, github }
 }
 
+describe('init picker: which account it reads as', () => {
+  it('pins the account init is about to pin before the first GitHub read', async () => {
+    const github = new FakeGithub()
+    github.on('/search/issues', () => json(200, searchJson(hits('acme/api', 1))))
+    const r = await rig({ interactive: true, passOnSleep: 1, answers: ['octo/app', ''] })
+    const events: string[] = []
+    r.ports.app.pinAccount = (login) => void events.push(`pin:${login}`)
+    r.ports.app.github = () => {
+      events.push('github')
+      return github
+    }
+    const { code, out } = await r.prowlet('init')
+    assert.equal(code, 0, out)
+    assert.ok(out.includes(ASKING))
+    assert.deepEqual(events.slice(0, 2), ['pin:octo-cat', 'github'])
+  })
+})
+
 describe('init picker: what it shows', () => {
   it('ranks by count across both searches, most first, then by name; counts ignore case', async () => {
     const r = await pickerRig(

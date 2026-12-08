@@ -175,6 +175,8 @@ export async function initCommand(context: CommandContext): Promise<number> {
 
   if (existing === null && asking) {
     if (wantRepos === undefined) {
+      // The suggestions are read as the account init is about to pin, not as whichever `gh` has active.
+      app.pinAccount(checks.account)
       const suggested = await suggestRepos(ports)
       if (suggested.kind === 'unreadable') say(SUGGEST_UNREADABLE)
       if (suggested.kind === 'found') {

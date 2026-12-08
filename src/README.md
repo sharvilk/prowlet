@@ -432,8 +432,9 @@ The intent lens is given the pull request's description and commit messages whol
 runs in PRowlet's own bare clone of the repository, `<state folder>/clones/<owner>/<name>.git` (lower case, folders
 mode 0700). The first review of a repository makes it with `git clone --bare --no-tags https://github.com/<owner>/<name>.git`
 (github.com only, no partial clone); every later review reuses it and fetches only the pull request's head and the base
-commit. Git is signed in through GitHub CLI (`gh auth git-credential`), so `gh auth login` must have been run; the token is
-never in an argument, a file or the remote address. The findings are kept only as the draft review on GitHub (and counted
+commit. Git is signed in through GitHub CLI (`gh auth git-credential`, or with an account pinned a helper that asks
+`gh auth token --user=<login>`, so clones and fetches act as the pinned account too), so `gh auth login` must have been run;
+the token is never in an argument, a file or the remote address. The findings are kept only as the draft review on GitHub (and counted
 in the job's `findings`): PRowlet stores no copy of them. The
 repository's `REVIEW.md` is used only for a pull request into the repository's default branch: the claim reads the
 default branch's name (`GET /repos/o/r`) and keeps it on the job, and the review runner fetches the default branch's current tip into PRowlet's own
@@ -668,7 +669,8 @@ address are shown only when they pass a strict shape check). No token is request
 
 **Repository suggestions.** The question `Repositories to review` is asked only at a terminal, without `--yes` and
 `--repos`, and only when there is no config yet. Just before asking, init reads GitHub with the same login and
-read-only port the watcher uses (after the sign-in checks have passed), twice, the first page of each (at most 100
+read-only port the watcher uses (after the sign-in checks have passed, and after the token source is pinned to the account
+init is about to pin, so `@me` is that account and not whichever `gh` has active), twice, the first page of each (at most 100
 results):
 
 - pull requests that ask for your review now: `is:pr is:open archived:false review-requested:@me`;

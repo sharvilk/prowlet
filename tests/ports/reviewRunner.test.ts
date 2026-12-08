@@ -1,5 +1,16 @@
 import assert from 'node:assert/strict'
-import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, beforeEach, describe, it } from 'node:test'
 
@@ -428,6 +439,108 @@ describe('running the engine on a queued job', () => {
       local.every((c) => !c.args.some((a) => a.startsWith('credential.helper'))),
       'commands that stay on this machine are given no credential helper',
     )
+  })
+
+  it('builds the exact helper, unpinned and pinned, with the login never quoted', () => {
+    assert.deepEqual(credentialArgs('/opt/fake/gh', undefined), [
+      '-c',
+      'credential.helper=',
+      '-c',
+      'credential.helper=!/opt/fake/gh auth git-credential',
+    ])
+    const pinned =
+      'credential.helper=!f() { test "$1" = get || exit 0; t=$(/opt/fake/gh auth token --hostname github.com --user=octo_owner) || exit 1; ' +
+      'printf \'username=%s\\npassword=%s\\n\' octo_owner "$t"; }; f'
+    assert.deepEqual(credentialArgs('/opt/fake/gh', undefined, 'octo_owner'), [
+      '-c',
+      'credential.helper=',
+      '-c',
+      pinned,
+    ])
+    assert.equal(
+      credentialArgs("/opt/it's here/gh", '/x y', 'octo-owner')[3],
+      "credential.helper=!f() { test \"$1\" = get || exit 0; t=$(XDG_CONFIG_HOME='/x y' '/opt/it'\\''s here/gh' auth token --hostname github.com --user=octo-owner) || exit 1; " +
+        'printf \'username=%s\\npassword=%s\\n\' octo-owner "$t"; }; f',
+    )
+    for (const bad of ['-x', 'a b', "a'b", 'a;b', '$(x)', '', '_x']) {
+      assert.throws(() => credentialArgs('/opt/fake/gh', undefined, bad), /not a valid login/, bad)
+    }
+  })
+
+  it('answers git `get` with the pinned login and its token, ignoring GH_TOKEN, and nothing for other verbs', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'prowlet-pinned-helper-'))
+    try {
+      const gh = join(dir, 'gh')
+      const out = join(dir, 'seen.txt')
+      await writeFile(
+        gh,
+        `#!/bin/sh\nprintf '%s ' "$@" >> '${out}'\nprintf 'tok-%s\\n' "$GH_TOKEN"\n`,
+      )
+      await chmod(gh, 0o755)
+      const helper = (credentialArgs(gh, undefined, 'octo_owner')[3] ?? '').slice(
+        'credential.helper=!'.length,
+      )
+      const get = await nodeProcesses.run('/bin/sh', ['-c', `${helper} get`], {
+        cwd: dir,
+        env: { PATH: '/usr/bin:/bin', GH_TOKEN: 'from-env' },
+        timeoutMs: 10_000,
+      })
+      assert.deepEqual(get.exit, { code: 0, signal: null })
+      assert.equal(get.stdout, 'username=octo_owner\npassword=tok-from-env\n')
+      assert.equal(
+        await readFile(out, 'utf8'),
+        'auth token --hostname github.com --user=octo_owner ',
+      )
+      const store = await nodeProcesses.run('/bin/sh', ['-c', `${helper} store`], {
+        cwd: dir,
+        env: { PATH: '/usr/bin:/bin' },
+        timeoutMs: 10_000,
+      })
+      assert.deepEqual([store.exit.code, store.stdout], [0, ''])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('gives clones and fetches the pinned helper, read again at each review so a changed pin reaches them', async () => {
+    let pin: string | null = 'octo-owner'
+    const first = recording()
+    const w = await world('pinned-clone-1')
+    assert.ok(
+      (
+        await w.runner({ processes: first.processes, account: () => pin })(
+          w.job(),
+          DEFAULT_PANEL_OPTIONS,
+        )
+      ).ok,
+    )
+    const helperOf = (calls: Call[]): string[] =>
+      calls
+        .filter((c) => ['clone', 'fetch'].includes(subcommand(c.args) ?? ''))
+        .map((c) => c.args.filter((a) => a.startsWith('credential.helper=!')).join(''))
+    const firstHelpers = helperOf(first.calls)
+    assert.ok(firstHelpers.length >= 2)
+    for (const h of firstHelpers) assert.ok(h.includes('--user=octo-owner) || exit 1'), h)
+    pin = 'second_owner'
+    const second = recording()
+    const w2 = await world('pinned-clone-2')
+    await w2.runner({ processes: second.processes, account: () => pin })(
+      w2.job(),
+      DEFAULT_PANEL_OPTIONS,
+    )
+    const secondHelpers = helperOf(second.calls)
+    assert.ok(secondHelpers.length >= 1)
+    for (const h of secondHelpers) assert.ok(h.includes('--user=second_owner) || exit 1'), h)
+    pin = null
+    const third = recording()
+    const w3 = await world('pinned-clone-3')
+    await w3.runner({ processes: third.processes, account: () => pin })(
+      w3.job(),
+      DEFAULT_PANEL_OPTIONS,
+    )
+    for (const h of helperOf(third.calls)) {
+      assert.equal(h, 'credential.helper=!/opt/fake/gh auth git-credential')
+    }
   })
 
   it('quotes a gh path that the shell would split', async () => {

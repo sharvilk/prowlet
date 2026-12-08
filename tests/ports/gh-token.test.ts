@@ -176,8 +176,7 @@ describe('the token source with an account pinned', () => {
       'token',
       '--hostname',
       'github.com',
-      '--user',
-      'octo-owner',
+      '--user=octo-owner',
     ])
 
     const none = fakeGh([ran({})])
@@ -192,6 +191,39 @@ describe('the token source with an account pinned', () => {
     const absent = fakeGh([ran({})])
     await ghTokenSource({ processes: absent, clock: fixedClock(), env, cwd: '/' }).get()
     assert.deepEqual(absent.calls[0]?.args, ['auth', 'token', '--hostname', 'github.com'])
+  })
+
+  it('passes an underscore login as one --user= argument', async () => {
+    const processes = fakeGh([ran({})])
+    await ghTokenSource({
+      processes,
+      clock: fixedClock(),
+      env,
+      cwd: '/',
+      account: () => 'octo_owner',
+    }).get()
+    assert.deepEqual(processes.calls[0]?.args.slice(-1), ['--user=octo_owner'])
+  })
+
+  it('leaves GH_TOKEN and GITHUB_TOKEN out of the environment when pinned, and passes them on when not', async () => {
+    const withTokens = { ...env, GH_TOKEN: 'a', GITHUB_TOKEN: 'b' }
+    const pinned = fakeGh([ran({})])
+    await ghTokenSource({
+      processes: pinned,
+      clock: fixedClock(),
+      env: withTokens,
+      cwd: '/',
+      account: () => 'octo-owner',
+    }).get()
+    const seen = pinned.calls[0]?.env as Record<string, string | undefined>
+    assert.equal('GH_TOKEN' in seen, false)
+    assert.equal('GITHUB_TOKEN' in seen, false)
+    assert.equal(seen['PATH'], '/usr/bin')
+    const loose = fakeGh([ran({})])
+    await ghTokenSource({ processes: loose, clock: fixedClock(), env: withTokens, cwd: '/' }).get()
+    const open = loose.calls[0]?.env as Record<string, string | undefined>
+    assert.equal(open['GH_TOKEN'], 'a')
+    assert.equal(open['GITHUB_TOKEN'], 'b')
   })
 
   it('asks again, for the new account, when the pin changes, though a token is cached', async () => {
@@ -210,7 +242,7 @@ describe('the token source with an account pinned', () => {
     account = 'octo-owner'
     await tokens.get()
     assert.equal(processes.calls.length, 2)
-    assert.ok(processes.calls[1]?.args.includes('octo-owner'))
+    assert.ok(processes.calls[1]?.args.includes('--user=octo-owner'))
   })
 
   const sentences: [string, Ran, string, string][] = [

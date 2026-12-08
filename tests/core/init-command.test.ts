@@ -836,8 +836,16 @@ describe('init: the pinned GitHub account', () => {
     assert.equal(r.files.files.has(CONFIG), false)
   })
 
+  it('pins an enterprise-managed login that holds an underscore', async () => {
+    const r = await rig({ passOnSleep: 1, gh: status(['jdoe_acme', true]) })
+    const { code, out } = await r.prowlet(...FLAGS)
+    assert.equal(code, 0)
+    assert.equal(account(r), 'jdoe_acme')
+    assert.ok(out.includes('GitHub account: PRowlet is pinned to @jdoe_acme;'))
+  })
+
   it('writes no [github] table, and says it is not pinned, for a login that cannot be pinned', async () => {
-    const r = await rig({ passOnSleep: 1, gh: status(['jdoe_acme', null]) })
+    const r = await rig({ passOnSleep: 1, gh: status(['jdoe.acme', null]) })
     const { code, out } = await r.prowlet(...FLAGS)
     assert.equal(code, 0)
     assert.equal(account(r), null)

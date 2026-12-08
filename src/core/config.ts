@@ -20,7 +20,7 @@
 // all errors. Nothing here repeats a value in a message. An empty file (or none) gives the defaults:
 // nothing is watched.
 
-import { ACCOUNT_LOGIN } from './account.js'
+import { USER_LOGIN } from './github-parse.js'
 import { parseToml } from './toml.js'
 import type { TomlTable, TomlValue } from './toml.js'
 import {
@@ -226,11 +226,11 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
     rejectUnknownKeys(githubTable, ['account'], 'github', add)
     const account = githubTable['account']
     if (account !== undefined) {
-      if (typeof account === 'string' && ACCOUNT_LOGIN.test(account)) github = { account }
+      if (typeof account === 'string' && USER_LOGIN.test(account)) github = { account }
       else
         add(
           'github.account',
-          'must be a GitHub login in quotes: 1 to 39 letters, digits or single hyphens, not starting or ending with a hyphen',
+          'must be a GitHub login in quotes: 1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore',
         )
     }
   }

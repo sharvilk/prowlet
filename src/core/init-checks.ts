@@ -11,7 +11,7 @@
 // last, passes (a foreground PRowlet can use it), and is flagged `tokenOnly`, because a service
 // file never holds a token.
 
-import { ACCOUNT_LOGIN, sameLogin } from './account.js'
+import { sameLogin } from './account.js'
 import { USER_LOGIN } from './github-parse.js'
 import type { Ports } from './ports.js'
 import { TOKEN_ENV_NAMES, serviceEnvironment, serviceRuntime } from './service.js'
@@ -82,7 +82,7 @@ export function parseGhAccounts(text: string): GhAccount[] {
   const parts = text.split(/Logged in to github\.com account\s+/).slice(1)
   return parts.flatMap((part) => {
     const login = /^(\S+)/.exec(part)?.[1]
-    if (login === undefined || !ACCOUNT_LOGIN.test(login)) return []
+    if (login === undefined || !USER_LOGIN.test(login)) return []
     const active = /Active account:\s*(true|false)/i.exec(part)?.[1]?.toLowerCase()
     return [
       {
@@ -245,7 +245,7 @@ export async function runChecks(ports: Pick<Ports, 'processes' | 'setup'>): Prom
     !github.tokenOnly &&
     github.login !== undefined &&
     github.login !== null &&
-    ACCOUNT_LOGIN.test(github.login)
+    USER_LOGIN.test(github.login)
       ? github.login
       : null
   return { passed, failed, account, tokenOnly: github.tokenOnly }

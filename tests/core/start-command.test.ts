@@ -1643,6 +1643,26 @@ describe('a pinned account', () => {
     assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
   })
 
+  it('a running service follows a pin changed in config.toml: the new login reaches the token source and the next pass reads /user again', async () => {
+    const r = rig()
+    r.state.config = pinnedTo(OWNER)
+    r.state.onSleep = (n) => {
+      if (n === 1) r.state.config = pinnedTo('second-owner')
+      if (n === 2) r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.state.pins.at(-1), 'second-owner')
+    assert.ok(r.state.pins.includes(OWNER))
+    assert.equal(
+      r.gh.paths().filter((p) => p === '/user').length,
+      2,
+      'the cached identity was not trusted for the new pin',
+    )
+    assert.ok(out.includes(`pass failed: ${accountMismatchSentence('second-owner')}`))
+    assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
+  })
+
   it('with no account pinned any login works and no notice is raised', async () => {
     const r = rig()
     enqueue(1)

@@ -146,6 +146,30 @@ describe('what the review runner is built with', () => {
       'a folder that is not a link needs no second rule',
     )
   })
+
+  it('hands the review runner the pin as it is read each time, so a changed pin reaches clones', () => {
+    const built: Parameters<typeof gitReviewRunner>[0][] = []
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state') },
+      home: dir,
+      processes: nodeProcesses,
+      clock: systemClock,
+      selfPid: process.pid,
+      makeReviewRunner: (options) => {
+        built.push(options)
+        return () => Promise.reject(new Error('no review in this test'))
+      },
+    })
+    a.reviewer(config())
+    const account = built[0]?.account
+    assert.equal(account?.(), null)
+    a.pinAccount('octo-owner')
+    assert.equal(account?.(), 'octo-owner')
+    a.pinAccount('second_owner')
+    assert.equal(account?.(), 'second_owner')
+    a.pinAccount(null)
+    assert.equal(account?.(), null)
+  })
 })
 
 describe('where PRowlet keeps its files', () => {
@@ -260,7 +284,7 @@ describe('the GitHub login', () => {
     await a.tokens().get()
     assert.deepEqual(calls, [
       'gh auth token --hostname github.com',
-      'gh auth token --hostname github.com --user octo-owner',
+      'gh auth token --hostname github.com --user=octo-owner',
       'gh auth token --hostname github.com',
     ])
   })

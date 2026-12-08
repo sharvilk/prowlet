@@ -252,8 +252,8 @@ describe('the [github] table', () => {
     assert.deepEqual(load('[github]\n').github, { account: null })
   })
 
-  it('reads a pinned login, hyphens and digits included', () => {
-    for (const login of ['octo-owner', 'a', 'A1-b2-c3', 'x'.repeat(39), '9lives']) {
+  it('reads a pinned login, hyphens, underscores and digits included', () => {
+    for (const login of ['octo-owner', 'octo_owner', 'a', 'A1-b2-c3', 'x'.repeat(39), '9lives']) {
       assert.deepEqual(load(`[github]\naccount = "${login}"\n`).github, { account: login }, login)
     }
   })
@@ -262,10 +262,8 @@ describe('the [github] table', () => {
     for (const login of [
       '',
       '-octo',
-      'octo-',
-      'oc--to',
+      '_octo',
       'octo owner',
-      'octo_owner',
       'x'.repeat(40),
       'octo/owner',
       '@octo',

@@ -133,7 +133,7 @@ export type AppPorts = {
    */
   tokens(): TokenSource
   /**
-   * Pins `tokens()` to a GitHub login (`gh auth token --user <login>`), or null for the account `gh` has
+   * Pins `tokens()` to a GitHub login (`gh auth token --user=<login>`), or null for the account `gh` has
    * active. Called with `[github] account` each time the settings are read; a changed login drops the
    * cached token.
    */

@@ -213,6 +213,7 @@ export function nodeApp(deps: {
         limits: config.limits,
         timeouts: config.timeouts,
         github: () => app.github(),
+        account: () => pinned,
         rng: deps.rng ?? systemRng,
       }),
   }
