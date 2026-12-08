@@ -66,7 +66,7 @@ that comes next. Its threat model:
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
   `~/.prowlet/window-token` (mode 0600), replaced by a new one at every `start`. It never goes to a browser. `prowlet open`
   reads it and gets a **one-time code** from the service (32 random bytes, valid 60 seconds, usable once, at most 4 waiting,
-  kept in memory). It writes a **launcher file** (`window-open-<id>.html`, mode 0600, the id derived from the code) into the state folder, which it
+  kept in memory). It writes a **launcher file** (`window-open-<id>.html`, mode 0600, the id an HMAC of the code keyed by the token, so the file name, which another account can see on the browser's command line, reveals nothing about the code) into the state folder, which it
   first checks is owned by the user and mode 0700 (if the state folder is a symlink it follows it and checks the folder the
   link leads to; it also checks the token file is the user's and private, and refuses with
   a sentence otherwise), and starts the browser at that file. The file holds a form that posts the code to `POST /open`;
