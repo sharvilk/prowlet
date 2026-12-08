@@ -2434,7 +2434,7 @@ the help screen. In a narrow window the hints before the tail are dropped one at
 `o link`, `c copy link`, `a activity`, `p pause`, and so on); the tail itself always fits, because the window is never
 narrower than 20 columns. The question for `d` and `R` always ends with `(y/n)`: when space is short it drops its
 explanation first (`It says if already reviewed.`, or `from your inbox on this Mac only`), then cuts the pull request name
-from its start, so the number stays (`…dunham-insights#1234`). Both lines stay one cell short of the window's width, so a
+from its start, so the number stays (`…dashboard-web#1234`). Both lines stay one cell short of the window's width, so a
 terminal that blanks the last column after an erase-to-end-of-line never eats the end of them. `?` still lists every key.
 
 ### The keys
