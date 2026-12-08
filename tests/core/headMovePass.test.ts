@@ -57,7 +57,14 @@ function rig(
     if (want === '404') return json(404, { message: 'Not Found' })
     return json(200, pullJson({ number: n, head: sha(0xa0 + n), users: [OWNER], ...want }))
   })
-  const deps: HeadMovePassDeps = { http: gh, store, clock, dry: false, limits: NO_LIMITS }
+  const deps: HeadMovePassDeps = {
+    http: gh,
+    store,
+    clock,
+    dry: false,
+    account: OWNER,
+    limits: NO_LIMITS,
+  }
   return {
     gh,
     clock,
@@ -379,6 +386,29 @@ describe('the head-move pass: a read that fails is soft', () => {
       store.listEvents(10).map((e) => e.detail),
       ['head moves: the signed-in login is not known yet, so the pass waited'],
     )
+  })
+})
+
+describe('the head-move pass: the stored login against the pin', () => {
+  it('waits, with the same one line, when the stored login is another account than the pin', async () => {
+    const r = rig()
+    speak(1, 'needs_you')
+    store.patchState({ login: 'old-owner' })
+    const report = await headMovePass(r.deps)
+    assert.deepEqual(pullReads(r.gh), [])
+    assert.equal(report.pulls, 0)
+    assert.deepEqual(
+      store.listEvents(10).map((e) => e.detail),
+      ['head moves: the signed-in login is not known yet, so the pass waited'],
+    )
+  })
+
+  it('compares the login without regard to case', async () => {
+    const r = rig({ 1: { head: sha(0xee) } })
+    speak(1, 'needs_you', sha(0xa1))
+    store.patchState({ login: OWNER.toUpperCase() })
+    await headMovePass(r.deps)
+    assert.deepEqual(pullReads(r.gh).length > 0, true)
   })
 })
 

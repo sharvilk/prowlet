@@ -8,8 +8,8 @@
 // these exact programs first), the user name (Claude Code finds a subscription login in the macOS
 // Keychain under it) and the configuration-location variables the service file carries.
 // A GitHub login that exists only as GH_TOKEN or GITHUB_TOKEN is the one exception: it is tried
-// last, passes (a foreground PRowlet can use it), and is flagged `tokenOnly`, because a service
-// file never holds a token.
+// last and is flagged `tokenOnly`: PRowlet cannot use it, because it reads its token from `gh` by the
+// pinned login and a service file never holds a token.
 
 import { GH_TOO_OLD_SENTENCE, sameLogin } from './account.js'
 import { USER_LOGIN } from './github-parse.js'

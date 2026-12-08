@@ -845,7 +845,13 @@ A claim is refused (`claimReviewJob` throws `account_mismatch` with "GitHub has 
 queued", before it takes any job) unless the stored login is set and equals the pin, ignoring case. Publishing without a
 stored login leaves the review a private draft for the owner (`unknown_viewer`) and the head-move pass waits ("head moves:
 the signed-in login is not known yet, so the pass waited"), so nothing is claimed, posted, approved or moved under the
-old identity before the next pass has asked `/user` for the new pin.
+old identity before the next pass has asked `/user` for the new pin. A process that boots with a stored login that is
+not the pin (`prowlet init` moved it and restarted the service) clears the same three fields in `forgetIdentity`, and the
+head-move pass takes a stored login that is not the pin, ignoring case, for "not known yet" (`HeadMovePassDeps.account`),
+so even a first pass whose `/user` read worked but whose teams read the request reserve refused cannot dismiss or approve
+with the old login's checks. The publish step reads the stored login through the same check and sees none for another
+account's. After a pin moves to another account, the old account's pending drafts leave the inbox, because the new
+account cannot see or act on them.
 
 Events a pass reports once: `first_start`, `baseline_listed`, `notifications_unavailable`, `notifications_restored`,
 `teams_unreadable` (the token cannot list the owner's teams, so a request made only to a team is skipped as

@@ -698,6 +698,10 @@ describe('doctor: config.toml and the state folder', () => {
     const checks = await old.checks()
     const read = checks.by('config.read')
     assert.equal(read.status, 'fail')
+    assert.equal(
+      read.fix,
+      'Run `prowlet init` to pin your GitHub account (your settings are kept).',
+    )
     assert.deepEqual(read.details, [
       'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as',
     ])
@@ -1385,14 +1389,14 @@ describe('doctor: fixes from review', () => {
     assert.equal(d.message, '`config.toml` is a link to something that is not there.')
   })
 
-  it('a GitHub login that works only through a token in the shell fails: the service cannot use it', async () => {
+  it('a GitHub login that works only through a token in the shell fails: PRowlet cannot use it', async () => {
     const m = await machine({ ghNeedsToken: true, env: { GH_TOKEN: 'ghp_SECRETSHELLTOKEN' } })
     const { by, parsed } = await m.checks()
     const g = by('signin.github')
     assert.equal(g.status, 'fail')
     assert.equal(
       g.message,
-      'GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; the background service cannot use it.',
+      'GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; PRowlet cannot use it.',
     )
     assert.equal(g.fix, 'Sign in with `gh auth login`.')
     assert.ok(!JSON.stringify(parsed).includes('SECRETSHELLTOKEN'))

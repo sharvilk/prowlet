@@ -1607,6 +1607,30 @@ describe('a pinned account', () => {
     assert.deepEqual(pinned.state.pins, [OWNER])
   })
 
+  it('at boot drops a stored login and teams that are not the pin, though no pass can read /user', async () => {
+    for (const command of [['run', '--once'], ['start']]) {
+      const r = rig()
+      r.gh.on('/user', json(500, { message: 'boom' }))
+      store.patchState({ login: 'old-owner', teamIds: [1], identityCheckedAt: T0 - MIN })
+      r.state.onSleep = () => r.send('SIGTERM')
+      await r.run(...command)
+      const kept = store.getState()
+      assert.deepEqual([kept.login, kept.teamIds, kept.identityCheckedAt], [null, null, null])
+    }
+  })
+
+  it('at boot keeps a stored login that is the pin in another case, and only forgets when it was read', async () => {
+    const r = rig()
+    r.gh.on('/user', json(500, { message: 'boom' }))
+    store.patchState({ login: OWNER.toUpperCase(), teamIds: [1], identityCheckedAt: T0 - MIN })
+    await r.run('run', '--once')
+    const kept = store.getState()
+    assert.deepEqual(
+      [kept.login, kept.teamIds, kept.identityCheckedAt],
+      [OWNER.toUpperCase(), [1], null],
+    )
+  })
+
   it('lets a pass and a review run when /user answers as the pinned login', async () => {
     const r = rig()
     r.state.config = pinnedTo(OWNER.toUpperCase())
@@ -4049,6 +4073,38 @@ describe('the request reserve', () => {
       store
         .listEvents(100)
         .some((e) => /could not be read this pass/.test(e.detail) || e.kind === 'head_move'),
+    )
+  })
+
+  it('boots after the pin moved with the old login stored: the reserve refuses the teams read, and the head-move pass builds no writer and dismisses nothing', async () => {
+    const r = rig()
+    r.state.config = APPROVING
+    budget(r, () => 120)
+    store.patchState({ login: 'old-owner', teamIds: [1], identityCheckedAt: T0 - MIN })
+    approvedAt(1, OLD_HEAD)
+    r.gh.on('/repos/acme/api/pulls/1/reviews', () =>
+      json(200, [
+        {
+          id: 4242,
+          state: 'APPROVED',
+          user: { login: OWNER },
+          body: `Approved by PRowlet: no blocking findings.\n\n${markerFor(OLD_HEAD)}`,
+        },
+      ]),
+    )
+    // stops at the first sleep, which is inside the hold: the reset has not come
+    r.state.onSleep = () => r.send('SIGTERM')
+    await r.run('start')
+    assert.ok(r.clock.now() < RESET, 'the run ended inside the hold')
+    assert.ok(r.gh.paths('/user').length > 0, 'the first pass asked who is signed in')
+    assert.equal(r.gh.paths('/user/teams').length, 0, 'the reserve refused the teams read')
+    assert.equal(store.getState().login, null)
+    assert.equal(r.writerDouble.dismissed().length, 0)
+    assert.equal(r.state.writerBuilt, 0)
+    assert.ok(
+      store
+        .listEvents(100)
+        .some((e) => e.kind === 'head_move' && /signed-in login is not known yet/.test(e.detail)),
     )
   })
 

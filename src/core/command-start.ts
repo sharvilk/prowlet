@@ -256,6 +256,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           store,
           clock,
           dry,
+          account: state.config.github.account,
           limits: state.config.limits,
           memory: headMoveMemory,
           approval: {

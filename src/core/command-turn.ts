@@ -22,6 +22,7 @@
 // dry) and nothing is written: no writer is built. A job that finished `done` in a dry run is never
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
+import { sameLogin } from './account.js'
 import type { CommandContext } from './commands.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
@@ -118,10 +119,15 @@ export function releaseInterruptedReviews(state: State): void {
 
 /**
  * Forgets when the signed-in login was last read, so the first pass of a start or a run reads
- * `/user` again: the owner may have signed in to `gh` as someone else since. Call it with the other
- * start-up steps, under the lock.
+ * `/user` again, and drops a stored login and teams that belong to another account than the pinned
+ * one (the pin moved while PRowlet was stopped). Call it with the other start-up steps, under the lock.
  */
 export function forgetIdentity(state: State): void {
+  const { login } = state.store.getState()
+  if (login !== null && !sameLogin(login, state.config.github.account)) {
+    state.store.patchState({ login: null, teamIds: null, identityCheckedAt: null })
+    return
+  }
   state.store.patchState({ identityCheckedAt: null })
 }
 
@@ -271,9 +277,11 @@ export type TurnResult = {
 }
 
 /** What the publish step reads of the watcher's state; a database that cannot be read gives "unknown", which the policy sends to the owner. */
-function watcherState(store: State['store']): PublishStepInput['state'] {
+function watcherState(store: State['store'], account: string): PublishStepInput['state'] {
   try {
     const { login, teamIds, paused } = store.getState()
+    // A login that is not the pinned account's is unknown, which the policy sends to the owner.
+    if (login !== null && !sameLogin(login, account)) return { login: null, teamIds: null, paused }
     return { login, teamIds, paused }
   } catch {
     return { login: null, teamIds: null, paused: false }
@@ -552,7 +560,7 @@ export async function claimAndReview(
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
       footerFiles: config.limits.footerFiles,
       dry,
-      state: watcherState(store),
+      state: watcherState(store, deps.account),
       publish: resolveRepo(deps.config, target.repo).settings.publish,
       approval: approvalStepInput(
         store,

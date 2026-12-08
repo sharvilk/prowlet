@@ -135,7 +135,7 @@ ignored when looking for `fetch`):
 | `ports/githubWriter.ts` | `fetch` | the review writer's three routes |
 | `ports/notifyWebhook.ts` | `fetch` | the notifier's one POST, to the owner's own address, never to GitHub |
 | `ports/process.ts` | `child_process` | the one place programs are started; ESLint forbids it everywhere else |
-| `ports/gh-token.ts` | `gh` on its two `auth token` lines, each with its whole argument list written out (unpinned, and pinned with `--user=<login>`) | asks the owner's `gh` for the sign-in token |
+| `ports/gh-token.ts` | `gh` on its one `auth token` line, with its whole argument list written out (`--user=<login>`) | asks the owner's `gh` for the sign-in token |
 | `ports/reviewRunner.ts` | `gh` on a `programs.find('gh', ...)` line | finds `gh` to build git's credential helper for a clone (a read of the sign-in; the file may not exist on every branch, in which case nothing is checked) |
 
 Every write shape and every honest line in the test file is a regression sample: each write sample must fail in an

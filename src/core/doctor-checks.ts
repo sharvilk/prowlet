@@ -9,6 +9,7 @@
 //
 // A broad token is reported as a warning (`BROAD_TOKEN_RESULT` below).
 
+import { NO_ACCOUNT_SENTENCE } from './account.js'
 import { describeIssue, describeSettings } from './config.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { approvalChecks } from './doctor-approval.js'
@@ -98,7 +99,7 @@ export async function signInChecks(
         result(
           id,
           'fail',
-          'GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; the background service cannot use it.',
+          'GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; PRowlet cannot use it.',
           'Sign in with `gh auth login`.',
         ),
       )
@@ -274,7 +275,9 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
               'config.read',
               'fail',
               '`config.toml` has problems.',
-              'Fix the lines below, or move the file aside and run `prowlet init`.',
+              resolved.issues.length === 1 && resolved.issues[0]?.message === NO_ACCOUNT_SENTENCE
+                ? 'Run `prowlet init` to pin your GitHub account (your settings are kept).'
+                : 'Fix the lines below, or move the file aside and run `prowlet init`.',
               resolved.issues.map(describeIssue),
             ),
       )

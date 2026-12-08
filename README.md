@@ -93,7 +93,10 @@ account = "octo-owner"
   `gh auth status` shows the pinned account signed in; a renamed account needs `prowlet init` again. `prowlet status`
   shows the sentence on its `account` row.
 - If you change `account` in `config.toml` while the service runs, it forgets the login it had stored, claims nothing
-  and writes nothing until a pass has asked GitHub who the new account is, and keeps the queued jobs.
+  and writes nothing until a pass has asked GitHub who the new account is, and keeps the queued jobs. A service started
+  after the pin moved (for example by `prowlet init`) does the same at boot.
+- After the pin moves to another account, the old account's pending drafts leave the inbox, because the new account
+  cannot see or act on them.
 - The login is 1 to 39 letters, digits, hyphens or underscores (enterprise-managed logins hold `_`), and never starts with a hyphen or underscore.
 
 ## What it posts

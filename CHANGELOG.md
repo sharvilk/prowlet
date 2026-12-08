@@ -25,7 +25,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   and raises one needs-you notice per episode. `prowlet status` shows the sentence on its `account` row while either stands.
   While one stands, the notification sender makes no read of GitHub either (recorded notifications still go out). When you
   change the account in `config.toml` while the service runs, it forgets the login it stored and claims, publishes and
-  moves nothing until a pass has checked the new account. `init` lists a move of the pin among the changes it asks about
+  moves nothing until a pass has checked the new account; a service that boots after the pin moved does the same. `init` lists a move of the pin among the changes it asks about
   when you run it again after a `gh auth switch`, and applies it only on yes or `--yes`.
 - `prowlet doctor` now judges the sign-in scopes and expiry from the pinned account's own block of `gh auth status`, and
   says `gh` is too old (not that the sign-in is missing) when it prints no account block.
