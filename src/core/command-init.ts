@@ -1,7 +1,7 @@
 // `prowlet init [--yes] [--webhook <url>|-] [--no-service] [--repos <list>]`: set PRowlet up once,
 // then leave it running in the background.
 //
-//   flags ─► checks (git, gh signed in with `repo`, claude signed in): any failure stops here, exit 1
+//   flags ─► checks (git, gh signed in with `repo`, claude signed in, and `gh` naming an account to pin): any failure stops here, exit 1
 //     │
 //     ▼
 //   questions (only at a terminal, never with --yes): repositories (offered from the repositories
@@ -9,7 +9,7 @@
 //     │
 //     ▼
 //   what leaves this machine, stated once ─► config.toml (new, or the asked-for edits to the old),
-//     │   with the GitHub login `gh` has active pinned under [github] account, and a line saying which account PRowlet is pinned to
+//     │   with the GitHub login `gh` has active pinned under [github] account (always written), and a line saying which account PRowlet is pinned to
 //     │
 //     ▼
 //   background service? ─ --no-service, no service manager, an "n", no terminal ─► skipped, exit 0
@@ -17,15 +17,16 @@
 //     ▼
 //   (a live service is restarted when config.toml was written or changed, or when another PRowlet started it)
 //   running, or waiting for a foreground PRowlet to stop ─► exit 0
-//   not running, not installed, or only a token in the environment ─► "configured ✔, background ✗", exit 3
+//   not running or not installed ─► "configured ✔, background ✗", exit 3
 //
 // Exit codes: 0 done (running, or skipped on purpose); 1 a check failed or a file could not be
 // read or written; 2 a usage error; 3 configured, but the background service is not running.
 // Nothing is written before every check has passed, and an existing file is never replaced
 // without saying what would change.
 
-import { resolveConfig, describeIssue } from './config.js'
-import type { ProwletConfig } from './config.js'
+import { resolveConfig, resolveUnpinnedConfig, describeIssue } from './config.js'
+import type { UnpinnedConfig } from './config.js'
+import { INIT_NO_ACCOUNT_SENTENCE } from './account.js'
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE } from './command-common.js'
 import { errorCodeOf } from './engineTypes.js'
@@ -148,9 +149,10 @@ export async function initCommand(context: CommandContext): Promise<number> {
     fail(`prowlet: ${app.paths.config} could not be read`)
     return EXIT_FAILED
   }
-  let existing: ProwletConfig | null = null
+  // An older file with no account reads here too: init is what pins it.
+  let existing: UnpinnedConfig | null = null
   if (file.kind === 'text') {
-    const resolved = resolveConfig(file.text, app.systemTimeZone())
+    const resolved = resolveUnpinnedConfig(file.text, app.systemTimeZone())
     if (!resolved.ok) {
       for (const issue of resolved.issues)
         fail(`prowlet: ${app.paths.config}: ${describeIssue(issue)}`)
@@ -172,11 +174,17 @@ export async function initCommand(context: CommandContext): Promise<number> {
     fail('prowlet: nothing was written')
     return EXIT_FAILED
   }
+  const account = checks.account
+  if (account === null) {
+    fail(`prowlet: ${INIT_NO_ACCOUNT_SENTENCE}`)
+    fail('prowlet: nothing was written')
+    return EXIT_FAILED
+  }
 
   if (existing === null && asking) {
     if (wantRepos === undefined) {
       // The suggestions are read as the account init is about to pin, not as whichever `gh` has active.
-      app.pinAccount(checks.account)
+      app.pinAccount(account)
       const suggested = await suggestRepos(ports)
       if (suggested.kind === 'unreadable') say(SUGGEST_UNREADABLE)
       if (suggested.kind === 'found') {
@@ -216,7 +224,7 @@ export async function initCommand(context: CommandContext): Promise<number> {
   // The configuration: written new, or changed only as far as the owner agreed.
   let webhookInEffect = existing?.notify.webhook ?? ''
   let pinnedTo = existing?.github.account ?? null
-  const wantAccount = checks.account ?? undefined
+  const wantAccount = account
   let configTouched = false
   if (existing === null) {
     webhookInEffect = wantWebhook ?? ''
@@ -224,7 +232,7 @@ export async function initCommand(context: CommandContext): Promise<number> {
       repos: wantRepos ?? [],
       webhook: webhookInEffect,
       macos: setup.platform === 'darwin',
-      account: wantAccount ?? null,
+      account: wantAccount,
     })
     try {
       await setup.files.writeAtomic(app.paths.config, text, 0o600, true)
@@ -233,7 +241,7 @@ export async function initCommand(context: CommandContext): Promise<number> {
       return EXIT_FAILED
     }
     say(`Wrote ${app.paths.config}`)
-    pinnedTo = wantAccount ?? null
+    pinnedTo = wantAccount
     configTouched = true
   } else {
     const changes = describeChanges(existing, {
@@ -269,15 +277,20 @@ export async function initCommand(context: CommandContext): Promise<number> {
         say('Changed it.')
         configTouched = true
         webhookInEffect = wantWebhook ?? webhookInEffect
-        pinnedTo = wantAccount ?? pinnedTo
+        pinnedTo = wantAccount
       }
     }
   }
 
+  if (pinnedTo === null) {
+    // An older file the owner chose not to change: PRowlet refuses to run until it is pinned.
+    fail(
+      `prowlet: ${app.paths.config} still has no [github] account, so PRowlet will not run; run \`prowlet init --yes\` to pin @${account}`,
+    )
+    return EXIT_FAILED
+  }
   say(
-    pinnedTo === null
-      ? 'GitHub account: not pinned: `gh` named no account PRowlet could pin (a token in the environment, or an answer it did not recognise), so PRowlet acts as the account `gh` has active; sign in with `gh auth login` and run init again.'
-      : `GitHub account: PRowlet is pinned to @${pinnedTo}; a \`gh auth switch\` does not change the account it acts as.`,
+    `GitHub account: PRowlet is pinned to @${pinnedTo}; a \`gh auth switch\` does not change the account it acts as.`,
   )
 
   say('What leaves this machine, the same for every repository:')
@@ -296,14 +309,13 @@ export async function initCommand(context: CommandContext): Promise<number> {
       : 'Reviews do not wait for your own Claude sessions.',
   )
 
-  return backgroundStep(context, flags, asking, checks.tokenOnly, configTouched)
+  return backgroundStep(context, flags, asking, configTouched)
 }
 
 async function backgroundStep(
   context: CommandContext,
   flags: Flags,
   asking: boolean,
-  tokenOnly: boolean,
   configTouched: boolean,
 ): Promise<number> {
   const { io, ports } = context
@@ -333,11 +345,6 @@ async function backgroundStep(
     io.err(`configured ✔, background ✗: ${reason}. Fix it, then run \`prowlet service install\`.\n`)
     io.err(`The service's output goes to ${app.paths.log}\n`)
     return EXIT_BACKGROUND_FAILED
-  }
-  if (tokenOnly) {
-    return stuck(
-      "the background service cannot use a GitHub token held in an environment variable (GH_TOKEN or GITHUB_TOKEN); sign in with `gh auth login`, or keep the token in gh's own store",
-    )
   }
   const since = ports.clock.now()
   const installed = await installService(ports, { restart: configTouched })

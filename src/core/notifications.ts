@@ -285,8 +285,31 @@ export function accountMismatchNotification(
   }
 }
 
-/** Prefix of the `episode` of the account notice; `touched.ts` tells it from the others by it. */
+/** Prefix of the `episode` of the mismatch notice; `touched.ts` tells it from the others by it. */
 export const ACCOUNT_MISMATCH_EPISODE = 'account_mismatch:'
+
+/** The pass could not get a token for the pinned account (signed out of `gh`, `gh` too old, no settings): all GitHub work waits. Once per episode. */
+export function accountUnavailableNotification(
+  sentence: string,
+  now: number,
+  dry: boolean,
+): NewNotification {
+  return {
+    kind: 'needs_you',
+    jobId: null,
+    repo: null,
+    number: null,
+    headSha: null,
+    title: 'PRowlet cannot use its GitHub account',
+    ...base(now),
+    summary: sentence,
+    episode: `${ACCOUNT_UNAVAILABLE_EPISODE}${now}`,
+    dry,
+  }
+}
+
+/** Prefix of the `episode` of the unavailable-account notice. */
+export const ACCOUNT_UNAVAILABLE_EPISODE = 'account_unavailable:'
 
 /** The second `usage_limit` notice: an administrator switched Claude off for the account, which waiting never lifts. */
 const ADMIN_TEXT = {

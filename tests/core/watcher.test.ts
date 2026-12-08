@@ -41,6 +41,8 @@ type Env = {
   store: WatchStore
   clock: ReturnType<typeof fixedClock>
   deps: WatchDeps
+  /** How many times the pass asked for the cached token to be dropped. */
+  forgotten: { count: number }
 }
 
 let store: WatchStore
@@ -59,6 +61,7 @@ function env(
   const clock = fixedClock(T0)
   const notify = { etag: 'W/"v1"', threads: [] as unknown[] }
   const search = { hits: [] as unknown[] }
+  const forgotten = { count: 0 }
   gh.on('/user', json(200, viewerJson()))
   gh.on('/repos/acme/api$', json(200, { default_branch: 'main' }))
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
@@ -73,7 +76,19 @@ function env(
     gh,
     store,
     clock,
-    deps: { http: gh, store, clock, config: cfg, retries: DEFAULT_RETRIES, limits: NO_LIMITS },
+    deps: {
+      http: gh,
+      store,
+      clock,
+      config: cfg,
+      retries: DEFAULT_RETRIES,
+      limits: NO_LIMITS,
+      account: OWNER,
+      forgetToken: () => {
+        forgotten.count++
+      },
+    },
+    forgotten,
     notify,
     hits: search.hits,
   }
@@ -453,10 +468,18 @@ describe('a pinned account', () => {
     assert.equal(e.gh.paths('/user').filter((p) => p === '/user').length, 2)
   })
 
-  it('behaves as before with no account pinned: any login is accepted and kept for a day', async () => {
+  it('drops the cached token at once when /user answers as another account, and not when it answers as the pinned one', async () => {
     const e = env()
-    const report = await watchOnce({ ...e.deps, account: null })
-    assert.equal(report.failure, undefined)
+    await watchOnce(e.deps)
+    assert.equal(e.forgotten.count, 0)
+    const report = await watchOnce({ ...e.deps, account: 'octo-owner' })
+    assert.equal(report.failure?.kind, 'account_mismatch')
+    assert.equal(e.forgotten.count, 1)
+  })
+
+  it('keeps the login for a day when it is the pinned one', async () => {
+    const e = env()
+    await watchOnce(e.deps)
     e.clock.set(T0 + 6 * MIN)
     await watchOnce(e.deps)
     assert.equal(e.gh.paths('/user').filter((p) => p === '/user').length, 1)
@@ -690,6 +713,7 @@ describe('handing a job to the engine', () => {
 
   it('gives nothing when the queue is empty', async () => {
     const e = env()
+    store.patchState({ login: OWNER })
     assert.equal(await claimReviewJob(e.deps), undefined)
   })
 
@@ -1580,6 +1604,7 @@ describe('pinning the repository id', () => {
 
   it('pins at the claim read too: a repository first read there is pinned', async () => {
     const e = env()
+    store.patchState({ login: OWNER })
     store.saveCheck(
       {
         repo: 'acme/api',

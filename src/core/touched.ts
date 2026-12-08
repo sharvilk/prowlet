@@ -10,7 +10,11 @@
 // nobody expected, is `unknown`: the item stays untouched for now and is looked at again later.
 
 import { readBreaker } from './breaker.js'
-import { ACCOUNT_MISMATCH_EPISODE, ADMIN_EPISODE } from './notifications.js'
+import {
+  ACCOUNT_MISMATCH_EPISODE,
+  ACCOUNT_UNAVAILABLE_EPISODE,
+  ADMIN_EPISODE,
+} from './notifications.js'
 import type { WaitingNotification } from './notifications.js'
 import type { GithubHttp } from './watch-ports.js'
 import type { WatchState } from './watch-types.js'
@@ -39,17 +43,25 @@ export function conditionStands(
   if (key === 'usage_limit') return state.paused && state.pausedFor === 'usage-limit'
   // GitHub answered as another account than the pinned one: it stands until a pass works again.
   if (key === 'account_mismatch') return state.lastFailure?.kind === 'account_mismatch'
+  // The pinned account's token could not be had: it stands until a pass works again.
+  if (key === 'account_unavailable') return state.lastFailure?.kind === 'account_unavailable'
   return false
 }
 
 /**
  * Which standing thing a notice about PRowlet itself is about: `breaker`, `usage_limit` (PRowlet's own pause),
- * `usage_limit:admin` (an administrator's switch-off) or `account_mismatch` (GitHub answered as another account than
- * the pinned one); null for a notice about a pull request.
+ * `usage_limit:admin` (an administrator's switch-off), `account_mismatch` (GitHub answered as another account than
+ * the pinned one) or `account_unavailable` (no token for the pinned account); null for a notice about a pull request.
  */
 export function conditionKey(
   item: Pick<WaitingNotification, 'condition' | 'episode'>,
-): 'breaker' | 'usage_limit' | 'usage_limit:admin' | 'account_mismatch' | null {
+):
+  | 'breaker'
+  | 'usage_limit'
+  | 'usage_limit:admin'
+  | 'account_mismatch'
+  | 'account_unavailable'
+  | null {
   if (item.condition === 'breaker') return 'breaker'
   if (item.condition === 'usage_limit') {
     return item.episode?.startsWith(`usage_limit:${ADMIN_EPISODE}`) === true
@@ -58,6 +70,7 @@ export function conditionKey(
   }
   // The account notice has no condition column of its own (no migration): its episode names it.
   if (item.episode?.startsWith(ACCOUNT_MISMATCH_EPISODE) === true) return 'account_mismatch'
+  if (item.episode?.startsWith(ACCOUNT_UNAVAILABLE_EPISODE) === true) return 'account_unavailable'
   return null
 }
 

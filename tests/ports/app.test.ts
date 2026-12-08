@@ -16,8 +16,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
+import { NO_ACCOUNT_SENTENCE } from '../../src/core/account.js'
 import { resolveConfig } from '../../src/core/config.js'
 import type { ProwletConfig } from '../../src/core/config.js'
+import { TokenUnavailableError } from '../../src/core/github-errors.js'
 import type { ProcessPort } from '../../src/core/ports.js'
 import type { gitReviewRunner } from '../../src/ports/reviewRunner.js'
 import { fakeSetup } from '../fakes.js'
@@ -103,7 +105,7 @@ describe('the GitHub reader and the review writer', () => {
 })
 
 const config = (): ProwletConfig => {
-  const resolved = resolveConfig('', 'UTC')
+  const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
   assert.ok(resolved.ok)
   return resolved.config
 }
@@ -167,8 +169,6 @@ describe('what the review runner is built with', () => {
     assert.equal(account?.(), 'octo-owner')
     a.pinAccount('second_owner')
     assert.equal(account?.(), 'second_owner')
-    a.pinAccount(null)
-    assert.equal(account?.(), null)
   })
 })
 
@@ -220,6 +220,8 @@ describe('the commands over the real files', () => {
   }
 
   it('create the state folder privately, keep the pause across runs, and release the lock', async () => {
+    await mkdir(join(dir, 'state'), { recursive: true, mode: 0o700 })
+    await writeFile(join(dir, 'state', 'config.toml'), '[github]\naccount = "octo-owner"\n')
     assert.match((await run(['status'])).out, /service {6}not running/)
     assert.equal((await run(['pause'])).code, 0)
     assert.match((await run(['status'])).out, /paused {7}by you/)
@@ -264,7 +266,7 @@ describe('the GitHub login', () => {
       },
     }) satisfies ProcessPort
 
-  it('asks for the pinned account once pinAccount names one, for the reader and the writer alike, and for the active one after null', async () => {
+  it('gives no token until pinAccount names an account, then asks for that account, for the reader and the writer alike', async () => {
     const calls: string[] = []
     const a = nodeApp({
       env: { PROWLET_HOME: join(dir, 'state') },
@@ -274,19 +276,36 @@ describe('the GitHub login', () => {
       selfPid: process.pid,
       fetchImpl: () => Promise.resolve(new Response('{}', { status: 200 })),
     })
-    await a.tokens().get()
+    await assert.rejects(a.tokens().get(), (error: unknown) => {
+      assert.ok(error instanceof TokenUnavailableError)
+      assert.equal(error.message, NO_ACCOUNT_SENTENCE)
+      return true
+    })
+    assert.deepEqual(calls, [], 'gh was not asked')
     a.pinAccount('octo-owner')
     await a.github().get('/user')
     await a.tokens().get()
     a.pinAccount('octo-owner')
     await a.tokens().get()
-    a.pinAccount(null)
+    assert.deepEqual(calls, ['gh auth token --hostname github.com --user=octo-owner'])
+  })
+
+  it('forgetToken drops the cached token, so the next read asks gh again', async () => {
+    const calls: string[] = []
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state') },
+      home: dir,
+      processes: gh(calls),
+      clock: systemClock,
+      selfPid: process.pid,
+    })
+    a.pinAccount('octo-owner')
     await a.tokens().get()
-    assert.deepEqual(calls, [
-      'gh auth token --hostname github.com',
-      'gh auth token --hostname github.com --user=octo-owner',
-      'gh auth token --hostname github.com',
-    ])
+    await a.tokens().get()
+    assert.equal(calls.length, 1)
+    a.forgetToken()
+    await a.tokens().get()
+    assert.equal(calls.length, 2)
   })
 
   it('is one source: the read and app.tokens() share it, and src builds it in one place', async () => {
@@ -303,6 +322,7 @@ describe('the GitHub login', () => {
         return Promise.resolve(new Response('{}', { status: 200 }))
       },
     })
+    a.pinAccount('octo-owner')
     assert.equal(a.tokens(), a.tokens())
     await a.github().get('/user')
     await a.tokens().get()

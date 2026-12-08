@@ -61,6 +61,11 @@ process.stdin.on('data', (d) => (input += d)).on('end', () => {
 `
 
 /** Finds `gh` at a fixed path (or nowhere); every other program the way the real finder does. */
+/** The credential helper git is given for a pinned login, as `credentialArgs` builds it. */
+const pinnedHelper = (program: string, login = 'octo-owner'): string =>
+  `credential.helper=!f() { test "$1" = get || exit 0; t=$(${program} auth token --hostname github.com --user=${login}) || exit 1; ` +
+  `printf 'username=%s\\npassword=%s\\n' ${login} "$t"; }; f`
+
 const withGh = (gh: string | undefined): ProgramFinder => ({
   find: (name, pathValue, excludeRoot) =>
     name === 'gh' ? Promise.resolve(gh) : nodeProgramFinder.find(name, pathValue, excludeRoot),
@@ -198,6 +203,7 @@ async function world(
       claudeFile: claude,
       remoteUrl: () => `file://${origin}`,
       github: () => githubFor(),
+      account: () => 'octo-owner',
       rng: { next: () => 0 },
       ...extra,
     })
@@ -327,6 +333,7 @@ describe('running the engine on a queued job', () => {
       limits: NO_LIMITS,
       timeouts: DEFAULT_TIMEOUTS,
       github: () => githubFor(),
+      account: () => 'octo-owner',
       rng: { next: () => 0 },
     })(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(!result.ok)
@@ -416,10 +423,7 @@ describe('running the engine on a queued job', () => {
       const at = call.args.indexOf('credential.helper=')
       assert.ok(at > 0, 'an empty helper first, so none the system configures is asked')
       assert.equal(call.args[at - 1], '-c')
-      assert.deepEqual(call.args.slice(at + 1, at + 3), [
-        '-c',
-        'credential.helper=!/opt/fake/gh auth git-credential',
-      ])
+      assert.deepEqual(call.args.slice(at + 1, at + 3), ['-c', pinnedHelper('/opt/fake/gh')])
     }
     for (const call of rec.calls) {
       assert.ok(!call.args.some((a) => a.includes(secret)), 'no token in argv')
@@ -441,21 +445,12 @@ describe('running the engine on a queued job', () => {
     )
   })
 
-  it('builds the exact helper, unpinned and pinned, with the login never quoted', () => {
-    assert.deepEqual(credentialArgs('/opt/fake/gh', undefined), [
-      '-c',
-      'credential.helper=',
-      '-c',
-      'credential.helper=!/opt/fake/gh auth git-credential',
-    ])
-    const pinned =
-      'credential.helper=!f() { test "$1" = get || exit 0; t=$(/opt/fake/gh auth token --hostname github.com --user=octo_owner) || exit 1; ' +
-      'printf \'username=%s\\npassword=%s\\n\' octo_owner "$t"; }; f'
+  it('builds the exact helper for the pinned login, with the login never quoted', () => {
     assert.deepEqual(credentialArgs('/opt/fake/gh', undefined, 'octo_owner'), [
       '-c',
       'credential.helper=',
       '-c',
-      pinned,
+      pinnedHelper('/opt/fake/gh', 'octo_owner'),
     ])
     assert.equal(
       credentialArgs("/opt/it's here/gh", '/x y', 'octo-owner')[3],
@@ -467,7 +462,7 @@ describe('running the engine on a queued job', () => {
     }
   })
 
-  it('answers git `get` with the pinned login and its token, ignoring GH_TOKEN, and nothing for other verbs', async () => {
+  it('answers git `get` with the pinned login and the token gh prints, passing its environment through to gh, and nothing for other verbs (git itself is given no token variable: see the test that signs git in)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'prowlet-pinned-helper-'))
     try {
       const gh = join(dir, 'gh')
@@ -534,13 +529,16 @@ describe('running the engine on a queued job', () => {
     pin = null
     const third = recording()
     const w3 = await world('pinned-clone-3')
-    await w3.runner({ processes: third.processes, account: () => pin })(
+    const refused = await w3.runner({ processes: third.processes, account: () => pin })(
       w3.job(),
       DEFAULT_PANEL_OPTIONS,
     )
-    for (const h of helperOf(third.calls)) {
-      assert.equal(h, 'credential.helper=!/opt/fake/gh auth git-credential')
-    }
+    assert.ok(!refused.ok)
+    assert.equal(
+      refused.failure.detail,
+      'the pinned GitHub account is not a valid login; run `prowlet init` again',
+    )
+    assert.deepEqual(helperOf(third.calls), [], 'no git network command ran without a pin')
   })
 
   it('quotes a gh path that the shell would split', async () => {
@@ -551,10 +549,7 @@ describe('running the engine on a queued job', () => {
       DEFAULT_PANEL_OPTIONS,
     )
     const clone = odd.calls.find((c) => subcommand(c.args) === 'clone') as Call
-    assert.ok(
-      clone.args.includes("credential.helper=!'/opt/it'\\''s here/gh' auth git-credential"),
-      clone.args.join(' | '),
-    )
+    assert.ok(clone.args.includes(pinnedHelper("'/opt/it'\\''s here/gh'")), clone.args.join(' | '))
   })
 
   it('refuses with a sentence, and starts nothing, when gh is not installed', async () => {
@@ -750,9 +745,7 @@ describe('running the engine on a queued job', () => {
     }
     const clone = rec.calls.find((c) => subcommand(c.args) === 'clone') as Call
     assert.ok(
-      clone.args.includes(
-        `credential.helper=!XDG_CONFIG_HOME=${xdg} /opt/fake/gh auth git-credential`,
-      ),
+      clone.args.includes(pinnedHelper(`XDG_CONFIG_HOME=${xdg} /opt/fake/gh`)),
       'gh alone gets it',
     )
   })
@@ -770,7 +763,7 @@ describe('running the engine on a queued job', () => {
       )
       await chmod(gh, 0o755)
       const xdg = join(dir, "x'dg $(touch nope)")
-      const helper = credentialArgs(gh, xdg)[3] ?? ''
+      const helper = credentialArgs(gh, xdg, 'octo-owner')[3] ?? ''
       assert.ok(helper.startsWith('credential.helper=!'))
       const ran = await nodeProcesses.run(
         '/bin/sh',
@@ -782,7 +775,7 @@ describe('running the engine on a queued job', () => {
         },
       )
       assert.deepEqual(ran.exit, { code: 0, signal: null })
-      assert.equal(await readFile(out, 'utf8'), `${xdg}|auth git-credential get`)
+      assert.equal(await readFile(out, 'utf8'), `${xdg}|auth token --hostname`)
       await assert.rejects(stat(join(dir, 'nope')), 'no command ran from the folder name')
     } finally {
       await rm(dir, { recursive: true, force: true })

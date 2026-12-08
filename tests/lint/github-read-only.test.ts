@@ -62,12 +62,11 @@ export const HOLDERS: Record<string, string[]> = {
 // (a file that may not exist on this branch) finds it to build git's credential helper.
 const GH_NAME = /(['"])(?:[^'"\n]*\/)?gh\1|\/gh(?=['"\s])|['"]gh\s/
 export const GH_LINES: Record<string, RegExp[]> = {
-  // The token source's whole argv, one literal call each (unpinned, then pinned with the `--user=` flag built on its own line).
+  // The token source's whole argv, one literal call (the `--user=` flag is built on its own line).
   [join('ports', 'gh-token.ts')]: [
-    /^\s*\? await ps\.run\('gh', \['auth', 'token', '--hostname', GITHUB_HOST\], opts\)$/,
-    /^\s*: await ps\.run\('gh', \['auth', 'token', '--hostname', GITHUB_HOST, userFlag\], opts\)$/,
+    /^\s*ran = await ps\.run\('gh', \['auth', 'token', '--hostname', GITHUB_HOST, userFlag\], opts\)$/,
   ],
-  [join('ports', 'reviewRunner.ts')]: [/programs\.find\('gh', /, /auth git-credential/],
+  [join('ports', 'reviewRunner.ts')]: [/programs\.find\('gh', /],
   // `init` and `service` only look for the program on the PATH; the sign-in question goes through the process port.
   [join('core', 'init-checks.ts')]: [/^\s*const gh = await setup\.programs\.find\('gh', search\)$/],
   [join('core', 'service.ts')]: [/^const TOOLS = \['claude', 'gh', 'git'\] as const$/],
@@ -261,32 +260,31 @@ describe('GitHub access is read-only, except the review writer', () => {
     assert.equal(strays(join('ports', 'github-http.ts'), "run('gh', ['pr'])").length, 1)
     assert.equal(strays(join('ports', 'process.ts'), 'fetch(u)').length, 1)
     assert.deepEqual(strays(join('ports', 'reviewRunner.ts'), "deps.programs.find('gh', env)"), [])
-    assert.deepEqual(
+    assert.equal(
       strays(
         join('ports', 'reviewRunner.ts'),
         "'-c', 'credential.helper=!x/gh auth git-credential'",
-      ),
-      [],
+      ).length,
+      1,
+      'the unpinned helper is gone, so naming it is a stray',
     )
     assert.equal(strays(join('ports', 'reviewRunner.ts'), "run('gh', ['pr', 'merge'])").length, 1)
     const token = join('ports', 'gh-token.ts')
-    const unpinned =
-      "          ? await ps.run('gh', ['auth', 'token', '--hostname', GITHUB_HOST], opts)"
-    const pinned =
-      "          : await ps.run('gh', ['auth', 'token', '--hostname', GITHUB_HOST, userFlag], opts)"
-    assert.deepEqual(strays(token, `${unpinned}\n${pinned}`), [])
+    const call =
+      "      ran = await ps.run('gh', ['auth', 'token', '--hostname', GITHUB_HOST, userFlag], opts)"
+    assert.deepEqual(strays(token, call), [])
     for (const extra of [
       "'auth', 'token', 'pr', 'merge'",
       "'auth', 'token', '--hostname', GITHUB_HOST, 'pr', 'merge'",
       "'api', '-X', 'POST'",
     ]) {
       assert.equal(
-        strays(token, `          ? await ps.run('gh', [${extra}], opts)`).length,
+        strays(token, `      ran = await ps.run('gh', [${extra}], opts)`).length,
         1,
         extra,
       )
     }
-    assert.equal(strays(token, pinned.replace('userFlag', "userFlag, 'pr', 'merge'")).length, 1)
+    assert.equal(strays(token, call.replace('userFlag', "userFlag, 'pr', 'merge'")).length, 1)
     assert.equal(strays(token, "const args = await ps.run('gh', args, opts)").length, 1)
     assert.deepEqual(
       strays(join('core', 'init-checks.ts'), "const gh = await setup.programs.find('gh', search)"),

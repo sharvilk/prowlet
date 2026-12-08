@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { resolveConfig } from '../../src/core/config.js'
+import { resolveUnpinnedConfig } from '../../src/core/config.js'
 import {
   applyEdits,
   describeChanges,
@@ -10,7 +10,7 @@ import {
 } from '../../src/core/init-config.js'
 
 const read = (text: string) => {
-  const result = resolveConfig(text, 'UTC')
+  const result = resolveUnpinnedConfig(text, 'UTC')
   assert.ok(result.ok)
   return result.config
 }
@@ -40,7 +40,12 @@ describe('the repository list', () => {
 describe('a new config', () => {
   it('reads back with the strict reader, with the repositories and the webhook', () => {
     const config = read(
-      newConfigText({ repos: ['octo/app', 'octo/*'], webhook: 'https://h.example/x', macos: true }),
+      newConfigText({
+        repos: ['octo/app', 'octo/*'],
+        webhook: 'https://h.example/x',
+        macos: true,
+        account: 'octo-owner',
+      }),
     )
     assert.deepEqual(
       config.watch.repos.map((r) => r.pattern),
@@ -54,13 +59,15 @@ describe('a new config', () => {
 })
 
 describe('a pinned account in a new config', () => {
-  it('writes [github] account, and no table when there is no account to pin', () => {
-    const input = { repos: ['octo/app'], webhook: '', macos: false }
-    const pinned = newConfigText({ ...input, account: 'octo-owner' })
+  it('always writes [github] account', () => {
+    const pinned = newConfigText({
+      repos: ['octo/app'],
+      webhook: '',
+      macos: false,
+      account: 'octo-owner',
+    })
     assert.ok(pinned.includes('[github]\naccount = "octo-owner"\n'))
     assert.equal(read(pinned).github.account, 'octo-owner')
-    assert.equal(newConfigText(input).includes('[github]'), false)
-    assert.equal(newConfigText({ ...input, account: null }).includes('[github]'), false)
   })
 })
 

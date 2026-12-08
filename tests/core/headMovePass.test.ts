@@ -62,7 +62,16 @@ function rig(
     gh,
     clock,
     deps,
-    watchDeps: { http: gh, store, clock, config: ALL, retries: DEFAULT_RETRIES, limits: NO_LIMITS },
+    watchDeps: {
+      http: gh,
+      store,
+      clock,
+      config: ALL,
+      retries: DEFAULT_RETRIES,
+      limits: NO_LIMITS,
+      account: OWNER,
+      forgetToken: () => undefined,
+    },
   }
 }
 

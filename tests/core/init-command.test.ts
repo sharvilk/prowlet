@@ -645,37 +645,27 @@ describe('init: the checks run as the service will', () => {
     for (const name of ['USER', 'LOGNAME']) assert.ok(plist.includes(`<key>${name}</key>`), name)
   })
 
-  it('a login that exists only as GH_TOKEN passes the check but the service is not reported ready: exit 3, nothing installed', async () => {
+  const NO_ACCOUNT =
+    '`gh` names no GitHub account PRowlet can pin (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again'
+
+  it('a login that exists only as GH_TOKEN passes the sign-in check but names no account to pin: init stops, exit 1, and writes nothing', async () => {
     const r = await rig({ env: ENV })
     const run = r.ports.processes.run
     r.ports.processes.run = (file, args, o) =>
       file.endsWith('/gh') && o?.env?.['GH_TOKEN'] === undefined
         ? Promise.resolve(ran(1, '', 'You are not logged in'))
         : run(file, args, o)
-    const { code, out, err } = await r.prowlet(...FLAGS)
-    assert.equal(code, 3)
-    assert.ok(out.includes('✔ GitHub: signed in'))
-    assert.ok(
-      err.includes(
-        'the background service cannot use a GitHub token held in an environment variable (GH_TOKEN or GITHUB_TOKEN); sign in with `gh auth login`',
-      ),
-      err,
-    )
-    assert.ok(!err.includes(TOKEN) && !out.includes(TOKEN))
-    assert.ok(r.files.files.has(CONFIG), 'the config is still written')
+    for (const extra of [[], ['--no-service']]) {
+      const { code, out, err } = await r.prowlet(...FLAGS, ...extra)
+      assert.equal(code, 1)
+      assert.ok(out.includes('✔ GitHub: signed in'))
+      assert.ok(err.includes(`prowlet: ${NO_ACCOUNT}`), err)
+      assert.ok(err.includes('prowlet: nothing was written'))
+      assert.ok(!err.includes(TOKEN) && !out.includes(TOKEN))
+    }
+    assert.equal(r.files.files.has(CONFIG), false, 'no config is written')
     assert.ok(!r.files.files.has(PLIST))
     assert.ok(!r.calls.some((c) => c.startsWith('launchctl bootstrap')))
-  })
-
-  it('the same token-only login is fine when no service is wanted', async () => {
-    const r = await rig({ env: ENV })
-    const run = r.ports.processes.run
-    r.ports.processes.run = (file, args, o) =>
-      file.endsWith('/gh') && o?.env?.['GH_TOKEN'] === undefined
-        ? Promise.resolve(ran(1, '', 'You are not logged in'))
-        : run(file, args, o)
-    const { code } = await r.prowlet(...FLAGS, '--no-service')
-    assert.equal(code, 0)
   })
 
   it('a not-signed-in gh with no token set is still just not signed in', async () => {
@@ -844,22 +834,34 @@ describe('init: the pinned GitHub account', () => {
     assert.ok(out.includes('GitHub account: PRowlet is pinned to @jdoe_acme;'))
   })
 
-  it('writes no [github] table, and says it is not pinned, for a login that cannot be pinned', async () => {
+  it('stops, and writes no config, for a login that cannot be pinned', async () => {
     const r = await rig({ passOnSleep: 1, gh: status(['jdoe.acme', null]) })
-    const { code, out } = await r.prowlet(...FLAGS)
-    assert.equal(code, 0)
-    assert.equal(account(r), null)
-    assert.equal((r.files.files.get(CONFIG)?.text ?? '').includes('[github]'), false)
-    assert.ok(out.includes('GitHub account: not pinned: `gh` named no account PRowlet could pin'))
+    const { code, err } = await r.prowlet(...FLAGS)
+    assert.equal(code, 1)
+    assert.ok(
+      err.includes(
+        'prowlet: `gh` names no GitHub account PRowlet can pin (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again',
+      ),
+      err,
+    )
+    assert.ok(err.includes('prowlet: nothing was written'))
+    assert.equal(r.files.files.has(CONFIG), false)
   })
 
   const UNPINNED = '[watch]\nallow = "list"\n\n[repos."octo/app"]\n'
 
-  it('asks before pinning an existing config, and writes nothing without --yes', async () => {
+  it('asks before pinning an existing config; without --yes (or a yes at the terminal) it writes nothing and says PRowlet will not run', async () => {
     const r = await rig({ files: { [CONFIG]: UNPINNED }, passOnSleep: 1 })
-    const { out } = await r.prowlet('init', '--no-service')
+    const { code, out, err } = await r.prowlet('init', '--no-service')
+    assert.equal(code, 1)
     assert.ok(out.includes('GitHub account: not pinned -> pinned to @octo-cat'))
     assert.ok(out.includes('Left it as it was.'))
+    assert.ok(
+      err.includes(
+        `prowlet: ${CONFIG} still has no [github] account, so PRowlet will not run; run \`prowlet init --yes\` to pin @octo-cat`,
+      ),
+      err,
+    )
     assert.equal(r.files.files.get(CONFIG)?.text, UNPINNED)
   })
 
@@ -874,8 +876,14 @@ describe('init: the pinned GitHub account', () => {
     assert.ok(out.includes('PRowlet is pinned to @octo-cat'))
   })
 
-  it('offers to move the pin when gh now has another account active', async () => {
+  it('lists the move of the pin when gh now has another account active, and applies it only with --yes', async () => {
     const pinned = `${UNPINNED}\n[github]\naccount = "old-one"\n`
+    const left = await rig({ files: { [CONFIG]: pinned }, passOnSleep: 1 })
+    const listed = await left.prowlet('init', '--no-service')
+    assert.ok(listed.out.includes('GitHub account: @old-one -> pinned to @octo-cat'))
+    assert.ok(listed.out.includes('Left it as it was.'))
+    assert.equal(left.files.files.get(CONFIG)?.text, pinned, 'without --yes the pin stays')
+    assert.equal(listed.code, 0)
     const r = await rig({ files: { [CONFIG]: pinned }, passOnSleep: 1 })
     const { out } = await r.prowlet('init', '--yes')
     assert.ok(out.includes('GitHub account: @old-one -> pinned to @octo-cat'))

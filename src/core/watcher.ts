@@ -9,7 +9,7 @@
 // GitHub port it is given cannot. What was found is written down before any cursor moves, so a
 // request is never lost to a failed read, a crash or a pass that ended early.
 
-import { accountMismatchSentence, sameLogin } from './account.js'
+import { accountMismatchSentence, accountUncheckedSentence, sameLogin } from './account.js'
 import { isBaseline } from './baseline.js'
 import { GithubError } from './github-errors.js'
 import type { Limits } from './limits.js'
@@ -57,8 +57,10 @@ export type WatchDeps = {
   retries: Pick<Retries, 'claimAttempts' | 'readAttempts'>
   /** `confirmations_per_pass` and `claim_sweep_jobs`; null for no limit. */
   limits: Pick<Limits, 'confirmationsPerPass' | 'claimSweepJobs'>
-  /** The login PRowlet is pinned to; `/user` must answer as it. Absent or null: no account is pinned. */
-  account?: string | null
+  /** The login PRowlet is pinned to; `/user` must answer as it. */
+  account: string
+  /** Drops the cached token; called when `/user` answered as another account, so the next pass asks `gh` again. */
+  forgetToken: () => void
 }
 
 /** Things that happened which the person may want to read about, once. */
@@ -132,6 +134,7 @@ export async function watchOnce(deps: WatchDeps): Promise<PassReport> {
     if (error.kind === 'auth' || error.kind === 'account_mismatch') {
       store.patchState({ identityCheckedAt: null })
     }
+    if (error.kind === 'account_mismatch') deps.forgetToken()
     report.failure ??= error.toFailure()
     return GLOBAL_FAILURES.has(error.kind)
   }
@@ -177,19 +180,19 @@ async function runStage(
 
 async function identity(deps: WatchDeps, report: PassReport, now: number): Promise<Viewer> {
   const { http, store } = deps
-  const pinned = deps.account ?? null
+  const pinned = deps.account
   const s = store.getState()
   if (
     s.login !== null &&
     s.identityCheckedAt !== null &&
     now - s.identityCheckedAt < IDENTITY_MAX_AGE_MS &&
-    (pinned === null || sameLogin(s.login, pinned))
+    sameLogin(s.login, pinned)
   ) {
     return { login: s.login, teamIds: s.teamIds }
   }
   const login = await getViewerLogin(http)
   // Fail closed: nothing is stored or read under a login other than the pinned one.
-  if (pinned !== null && !sameLogin(login, pinned)) {
+  if (!sameLogin(login, pinned)) {
     throw new GithubError('account_mismatch', accountMismatchSentence(pinned))
   }
   const teamIds = await getTeamIds(http)
@@ -588,10 +591,15 @@ export const SERVER_ATTEMPT_WINDOW_MS = 15 * 60_000
  */
 export async function claimReviewJob(deps: WatchDeps, dry = false): Promise<ReviewJob | undefined> {
   const sweep = deps.limits.claimSweepJobs ?? Infinity
+  // Nothing is claimed under a login that has not been checked against the pin: a pass checks `/user` first.
+  const login = deps.store.getState().login
+  if (login === null || !sameLogin(login, deps.account)) {
+    throw new GithubError('account_mismatch', accountUncheckedSentence(deps.account))
+  }
   for (let tried = 0; tried < sweep; tried++) {
     const job = deps.store.claimNext(deps.clock.now())
     if (job === undefined) return undefined
-    const ready = await prepareClaimed(deps, job, dry)
+    const ready = await prepareClaimed(deps, job, dry, login)
     if (ready !== null) return ready
   }
   return undefined
@@ -609,6 +617,7 @@ async function prepareClaimed(
   deps: WatchDeps,
   job: QueuedJob,
   dry: boolean,
+  login: string,
 ): Promise<ReviewJob | null> {
   const { http, store, config, clock } = deps
   if (!resolveRepo(config, job.repo).allowed) {
@@ -618,7 +627,7 @@ async function prepareClaimed(
   try {
     const state = store.getState()
     const viewer: Viewer = {
-      login: state.login ?? (await getViewerLogin(http)),
+      login,
       teamIds: state.teamIds,
     }
     const pull = await getPull(http, job.repo, job.number)

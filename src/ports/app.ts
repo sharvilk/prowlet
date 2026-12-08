@@ -150,6 +150,10 @@ export function nodeApp(deps: {
       tokenSource?.invalidate()
     },
 
+    forgetToken() {
+      tokenSource?.invalidate()
+    },
+
     github() {
       http ??= (deps.makeHttp ?? githubHttp)({
         tokens: tokens(),

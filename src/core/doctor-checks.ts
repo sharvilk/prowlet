@@ -281,18 +281,11 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
       if (resolved.ok) {
         const account = resolved.config.github.account
         out.push(
-          account === null
-            ? result(
-                'account.pinned',
-                'warn',
-                'PRowlet is not pinned to an account: it uses whichever account `gh` has active, and a `gh auth switch` changes the account it acts as.',
-                'Run `prowlet init` again, or add `account = "<login>"` under `[github]` in `config.toml`.',
-              )
-            : result(
-                'account.pinned',
-                'ok',
-                `PRowlet is pinned to the GitHub account @${account}: a \`gh auth switch\` does not change it.`,
-              ),
+          result(
+            'account.pinned',
+            'ok',
+            `PRowlet is pinned to the GitHub account @${account}: a \`gh auth switch\` does not change it.`,
+          ),
         )
         const model = resolved.config.schedule.reviewModel
         out.push(
@@ -681,11 +674,11 @@ export function platformChecks(setup: DoctorPorts['setup']): CheckResult[] {
   return out
 }
 
-/** The login in `config.toml`'s `[github] account`; undefined when the file is missing, unreadable or invalid, or has none. */
+/** The login in `config.toml`'s `[github] account`; undefined when the file is missing, unreadable or invalid (a file with no account is invalid). */
 async function pinnedAccount(ports: DoctorPorts): Promise<string | undefined> {
   try {
     const resolved = resolveConfigFile(ports.app, await ports.app.readConfig())
-    return resolved?.ok === true ? (resolved.config.github.account ?? undefined) : undefined
+    return resolved?.ok === true ? resolved.config.github.account : undefined
   } catch {
     return undefined
   }

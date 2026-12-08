@@ -30,6 +30,7 @@ import { engineReason, failureSentence, shortSha, watchFailureDetail } from './h
 import { APPROVAL_UNRECORDED_SENTENCE } from './approvalHolds.js'
 import {
   accountMismatchNotification,
+  accountUnavailableNotification,
   conditionNotification,
   failedNotification,
   needsYouNotification,
@@ -209,22 +210,25 @@ export function raiseCondition(state: State, condition: SchedulingCondition, dry
 }
 
 /**
- * A pass that found GitHub answering as another account than the pinned one raises one `needs_you`
- * notice when the failure begins (`before` is the kind the previous pass ended with), not on each retry.
+ * A pass that found GitHub answering as another account than the pinned one, or that could not get a
+ * token for it, raises one `needs_you` notice when the failure begins (`before` is the kind the previous
+ * pass ended with), not on each retry.
  */
-export function raiseAccountMismatch(
+export function raiseAccountFailure(
   state: State,
   failure: WatchFailure | undefined,
   before: FailureKind | undefined,
   dry: boolean,
 ): void {
-  const pinned = state.config.github.account
-  if (failure?.kind !== 'account_mismatch' || before === 'account_mismatch' || pinned === null) {
-    return
-  }
+  if (failure === undefined || failure.kind === before) return
+  if (failure.kind !== 'account_mismatch' && failure.kind !== 'account_unavailable') return
   try {
     const now = state.context.ports.clock.now()
-    state.store.raiseNotification(accountMismatchNotification(pinned, now, dry))
+    state.store.raiseNotification(
+      failure.kind === 'account_mismatch'
+        ? accountMismatchNotification(state.config.github.account, now, dry)
+        : accountUnavailableNotification(watchFailureDetail(failure), now, dry),
+    )
   } catch {
     // the failure shows in `prowlet status` and `prowlet doctor` either way
   }

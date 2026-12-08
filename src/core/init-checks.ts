@@ -11,7 +11,7 @@
 // last, passes (a foreground PRowlet can use it), and is flagged `tokenOnly`, because a service
 // file never holds a token.
 
-import { sameLogin } from './account.js'
+import { GH_TOO_OLD_SENTENCE, sameLogin } from './account.js'
 import { USER_LOGIN } from './github-parse.js'
 import type { Ports } from './ports.js'
 import { TOKEN_ENV_NAMES, serviceEnvironment, serviceRuntime } from './service.js'
@@ -25,8 +25,6 @@ export type Checks = {
   failed: string[]
   /** The GitHub login PRowlet would be pinned to (the account `gh` has active); null when it could not be told, or the sign-in is only a token in the environment. */
   account: string | null
-  /** The GitHub login was seen only through a token in the environment, which the service cannot use. */
-  tokenOnly: boolean
 }
 
 export type Ran = { ok: boolean; text: string; timedOut: boolean }
@@ -162,6 +160,10 @@ export async function checkGitHub(
   if (status.timedOut) return fail(timedOutLine('GitHub'))
   if (!status.ok) return fail('GitHub: not signed in; run `gh auth login`')
   const accounts = parseGhAccounts(status.text)
+  if (pinned !== undefined && accounts.length === 0) {
+    // An old `gh` prints "Logged in to github.com as <login>": it holds one account and cannot pick one.
+    return fail(`GitHub: ${GH_TOO_OLD_SENTENCE}`)
+  }
   const chosen =
     pinned !== undefined
       ? accounts.find((a) => sameLogin(a.login, pinned))
@@ -248,5 +250,5 @@ export async function runChecks(ports: Pick<Ports, 'processes' | 'setup'>): Prom
     USER_LOGIN.test(github.login)
       ? github.login
       : null
-  return { passed, failed, account, tokenOnly: github.tokenOnly }
+  return { passed, failed, account }
 }

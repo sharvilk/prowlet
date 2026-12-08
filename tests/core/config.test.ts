@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { describeIssue, resolveConfig } from '../../src/core/config.js'
+import { describeIssue, resolveConfig, resolveUnpinnedConfig } from '../../src/core/config.js'
 import {
   DEFAULT_RETRIES,
   DEFAULT_TIMEOUTS,
@@ -49,13 +49,17 @@ authors = ["dependabot[bot]"]
 
 `
 
+/** The text with a pinned account added at the end, unless it has a `[github]` table of its own. */
+const pinned = (text: string): string =>
+  /^\s*\[github\]|^github\s*=/m.test(text) ? text : `${text}\n[github]\naccount = "octo-owner"\n`
+
 function load(text: string) {
-  const r = resolveConfig(text, LA)
+  const r = resolveConfig(pinned(text), LA)
   assert.ok(r.ok, r.ok ? '' : r.issues.map(describeIssue).join('; '))
   return r.config
 }
 function problems(text: string): string[] {
-  const r = resolveConfig(text, LA)
+  const r = resolveConfig(pinned(text), LA)
   assert.ok(!r.ok, 'expected the configuration to be refused')
   return r.issues.map(describeIssue)
 }
@@ -247,9 +251,24 @@ max_gib = 5
 })
 
 describe('the [github] table', () => {
-  it('has no pinned account unless set', () => {
-    assert.deepEqual(load('').github, { account: null })
-    assert.deepEqual(load('[github]\n').github, { account: null })
+  it('is required: a file without an account is refused with one fixed sentence, whatever else it holds', () => {
+    const sentence =
+      'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as'
+    for (const text of ['', '[github]\n', '[watch]\nallow = "list"\n']) {
+      const r = resolveConfig(text, LA)
+      assert.ok(!r.ok, text)
+      assert.deepEqual(r.issues.map(describeIssue), [sentence], text)
+    }
+  })
+
+  it('is read as unpinned only by the init reader, which tells an old file from a broken one', () => {
+    const old = resolveUnpinnedConfig('[watch]\nallow = "list"\n', LA)
+    assert.ok(old.ok)
+    assert.equal(old.config.github.account, null)
+    assert.ok(!resolveUnpinnedConfig('[nope]\n', LA).ok)
+    const set = resolveUnpinnedConfig('[github]\naccount = "octo-owner"\n', LA)
+    assert.ok(set.ok)
+    assert.equal(set.config.github.account, 'octo-owner')
   })
 
   it('reads a pinned login, hyphens, underscores and digits included', () => {

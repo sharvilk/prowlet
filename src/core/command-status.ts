@@ -4,7 +4,8 @@
 //
 //   service      running (process 4123) | not running
 //   background   installed and loaded | installed but not loaded | not installed   (macOS and Linux only)
-//   account      pinned to @octo-owner | not pinned to an account; run `prowlet init` again, or add account = "<login>" under [github] in config.toml
+//   account      pinned to @octo-owner; `gh auth switch` does not change it
+//                (while the last pass failed on the account: that failure's own sentence, e.g. GitHub answered as another account)
 //   last check   40 s ago | never (the background service's heartbeat: every watch pass records it)
 //   queue        1 reviewing · 2 queued · 5 backlog · 0 failed
 //   today        3 reviews, no daily cap | 3 of 20 reviews (a cap set in config.toml)
@@ -22,10 +23,9 @@
 //    usage limit kept coming back), an interrupted review, a usage-limit pause, a throttle hold,
 //    an administrator's switch-off, the failing-reviews condition)
 
-import { NOT_PINNED_SENTENCE } from './account.js'
 import { describeSettings } from './config.js'
 import type { CommandContext } from './commands.js'
-import { formatAge, formatSize } from './history.js'
+import { formatAge, formatSize, watchFailureDetail } from './history.js'
 import { readUnrecognised } from './limitSignals.js'
 import { MAX_SEND_ATTEMPTS } from './notifySender.js'
 import { channelName } from './notifyEvent.js'
@@ -79,11 +79,16 @@ async function report({ config, store, context }: State): Promise<number> {
       ),
     )
   }
+  // The account row is the pin, or what is wrong with it while the last pass failed on it.
+  const passFailure = state.lastFailure
+  const accountFailed =
+    passFailure !== null &&
+    (passFailure.kind === 'account_mismatch' || passFailure.kind === 'account_unavailable')
   lines.push(
     row(
       'account',
-      config.github.account === null
-        ? NOT_PINNED_SENTENCE
+      accountFailed
+        ? watchFailureDetail(passFailure)
         : `pinned to @${config.github.account}; \`gh auth switch\` does not change it`,
     ),
   )

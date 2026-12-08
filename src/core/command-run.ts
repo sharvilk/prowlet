@@ -40,7 +40,7 @@ import {
   claimAndReview,
   endReserveHold,
   logEvent,
-  raiseAccountMismatch,
+  raiseAccountFailure,
   raiseCondition,
   forgetIdentity,
   releaseInterruptedReviews,
@@ -78,10 +78,11 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
     retries: config.retries,
     limits: config.limits,
     account: config.github.account,
+    forgetToken: () => app.forgetToken(),
   }
   const failedBefore = store.getState().lastFailure?.kind
   const report = await watchOnce(deps)
-  raiseAccountMismatch(state, report.failure, failedBefore, dry)
+  raiseAccountFailure(state, report.failure, failedBefore, dry)
   for (const event of passEvents(report)) logEvent(state, event)
 
   if (report.failure !== undefined) {

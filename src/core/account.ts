@@ -33,6 +33,15 @@ export function accountMismatchSentence(login: string): string {
   return `GitHub answered as another account than @${login}, the one PRowlet is pinned to, so it stopped all GitHub work; check \`gh auth status\` shows @${login} signed in (a renamed account needs \`prowlet init\` again)`
 }
 
-/** What `status` and `doctor` say when no account is pinned (a config from before the setting existed). */
-export const NOT_PINNED_SENTENCE =
-  'not pinned to an account; run `prowlet init` again, or add account = "<login>" under [github] in config.toml'
+/** A claim found the stored login unset or another account's, so no review starts until a pass has checked `/user` for the pinned one. */
+export function accountUncheckedSentence(login: string): string {
+  return `GitHub has not yet been checked to answer as @${login}, the account PRowlet is pinned to; no review starts until the next pass has checked it, and the job stays queued`
+}
+
+/** The refusal for a config.toml without `[github] account`: PRowlet never runs unpinned. */
+export const NO_ACCOUNT_SENTENCE =
+  'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as'
+
+/** `init` found no account in `gh` that it can pin, so it wrote nothing. */
+export const INIT_NO_ACCOUNT_SENTENCE =
+  '`gh` names no GitHub account PRowlet can pin (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again'

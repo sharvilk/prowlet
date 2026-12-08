@@ -401,6 +401,39 @@ describe('inboxView: a condition raised twice', () => {
     assert.deepEqual(cleared.needsYou, [], 'no longer standing, though never marked touched')
   })
 
+  it('lists the unavailable-account notice while the pinned account cannot be used, once, and drops it when that clears', () => {
+    const down = {
+      ...INITIAL_WATCH_STATE,
+      lastFailure: {
+        kind: 'account_unavailable' as const,
+        message: 'signed out',
+        at: NOW - HOUR,
+      },
+    }
+    const older = condition({
+      condition: null,
+      episode: 'account_unavailable:1',
+      notifiedAt: NOW - 3 * HOUR,
+    })
+    const newer = condition({
+      condition: null,
+      episode: 'account_unavailable:2',
+      notifiedAt: NOW - HOUR,
+    })
+    const view = inbox([older, newer], [], down)
+    assert.deepEqual(
+      view.needsYou.map((i) => i.id),
+      [newer.id],
+    )
+    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
+    assert.deepEqual(inbox([newer], [], INITIAL_WATCH_STATE).needsYou, [], 'a pass worked')
+    const mismatch = {
+      ...down,
+      lastFailure: { ...down.lastFailure, kind: 'account_mismatch' as const },
+    }
+    assert.deepEqual(inbox([newer], [], mismatch).needsYou, [], 'another failure is not this one')
+  })
+
   it('keeps the administrator switch-off apart from the usage-limit pause', () => {
     const state = {
       ...INITIAL_WATCH_STATE,
