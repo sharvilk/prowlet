@@ -61,6 +61,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   unopened after the top-up goes to you as needs-you, as before. The pass is listed under "Lenses that ran" as
   `top-up`, and its time limit is `[timeouts]` `topup_minutes` (5). The window for "a review is still under way" grows
   by that limit.
+- A held approval whose head already had its approval record, left by a process that ended between the record and
+  the outcome, was settled without a look when the pull request moved, closed or stopped qualifying, so an approval
+  that had reached GitHub stayed there unrecorded and was never taken back. PRowlet now looks for it first: found, it
+  is recorded and withdrawn by the usual rules; not found, it waits as an unconfirmed approval and you are told.
 
 ## [0.1.0-beta.4] - 2026-12-07
 

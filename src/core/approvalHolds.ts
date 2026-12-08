@@ -3,6 +3,10 @@
 // and hands it here with its due holds; this module decides, writes the record and the approval, and keeps the
 // bookkeeping. It is the only place besides the publisher that names the approval call.
 //
+//   held hold with an approval record (an earlier attempt stopped after writing it) ─► no gate is decided again:
+//        the approval is looked for at once ─► found: recorded (later passes withdraw it by the usual rules)
+//        not found ─► `unconfirmed`
+//
 //   held hold, due ─► local gates (switches, pause, config approve/publish, pin)  no GitHub read yet
 //        │              a gate does not hold ─► back off, nothing read
 //        ▼              the pull request (the pass's own read) ─► gone / closed / moved / owner not asked ─► settled
@@ -191,9 +195,17 @@ async function localGates(env: HoldEnv, hold: StoredApprovalHold): Promise<Local
 /** What `holdNeedsRead` found, kept so the re-decision of the same hold in the same pass does not read the settings again. */
 const looked = new WeakMap<StoredApprovalHold, Local>()
 
-/** Whether the pass has to read the pull request for this hold: an unconfirmed approval always, a held one only when the local gates hold. */
+/** Whether an earlier attempt for this held hold wrote the approval record: the approval may already be on GitHub. */
+const recordWritten = (env: HoldEnv, hold: StoredApprovalHold): boolean =>
+  env.store.approvalLogged(hold.repo, hold.number, hold.headSha)
+
+/**
+ * Whether the pass has to read the pull request for this hold: an unconfirmed approval always, and a held one whose
+ * record an earlier attempt wrote (looking for that approval is never held back by a gate); any other held one only
+ * when the local gates hold.
+ */
 export async function holdNeedsRead(env: HoldEnv, hold: StoredApprovalHold): Promise<boolean> {
-  if (hold.kind === 'unconfirmed') return true
+  if (hold.kind === 'unconfirmed' || recordWritten(env, hold)) return true
   const local = await localGates(env, hold)
   looked.set(hold, local)
   return local.block === null
@@ -318,6 +330,12 @@ export async function reDecideHold(
 ): Promise<HoldResult> {
   if (hold.kind === 'unconfirmed') return reconcile(env, hold, live)
   const { pull } = live
+  // The process ended between an earlier attempt's record and its outcome. One attempt per head: nothing is decided
+  // again, whatever the pull request did since (moved, closed, another author), because the approval may be live.
+  if (recordWritten(env, hold)) {
+    if (env.dry) return 'done'
+    return lookForRecordedApproval(env, hold, pull.title)
+  }
   const { store, clock } = env
   const open = pull.state === 'open' && !pull.merged
   if (!open || asciiLower(pull.headSha) !== asciiLower(hold.headSha)) {
@@ -453,14 +471,28 @@ export async function reDecideHold(
   return approve(env, hold, pull.title)
 }
 
+/** An approval that may exist and was not found: the hold carries on as an unconfirmed approval, and the owner is told. */
+function leaveUnconfirmed(env: HoldEnv, hold: StoredApprovalHold, title: string): void {
+  env.store.leaveApprovalUnconfirmed(hold.jobId, env.clock.now())
+  notice(env, hold, title, APPROVAL_UNCONFIRMED_SENTENCE)
+  logLine(env, hold, APPROVAL_FAILED_LINE)
+}
+
+/** An earlier attempt wrote this head's record: only look for its approval, and never post another. */
+async function lookForRecordedApproval(
+  env: HoldEnv,
+  hold: StoredApprovalHold,
+  title: string,
+): Promise<HoldResult> {
+  const existing = await approvalOnGithub(env, hold)
+  if (existing === null) leaveUnconfirmed(env, hold, title)
+  else recordApproval(env, hold, title, existing)
+  return 'done'
+}
+
 /** The record, then the approval, then the outcome: one attempt per head. */
 async function approve(env: HoldEnv, hold: StoredApprovalHold, title: string): Promise<HoldResult> {
   const { store, clock } = env
-  const unconfirmed = (): void => {
-    store.leaveApprovalUnconfirmed(hold.jobId, clock.now())
-    notice(env, hold, title, APPROVAL_UNCONFIRMED_SENTENCE)
-    logLine(env, hold, APPROVAL_FAILED_LINE)
-  }
   // The writer is built before the record is written: a failure here leaves no record behind.
   let writer: PassWriter
   try {
@@ -470,11 +502,7 @@ async function approve(env: HoldEnv, hold: StoredApprovalHold, title: string): P
     return 'done'
   }
   if (store.logApproval(hold.repo, hold.number, hold.headSha, clock.now()) === 'already') {
-    // An earlier attempt wrote the record: only look for its approval.
-    const existing = await approvalOnGithub(env, hold)
-    if (existing === null) unconfirmed()
-    else recordApproval(env, hold, title, existing)
-    return 'done'
+    return lookForRecordedApproval(env, hold, title)
   }
   const posted = await postHeldApproval({
     repo: hold.repo,
@@ -494,7 +522,7 @@ async function approve(env: HoldEnv, hold: StoredApprovalHold, title: string): P
       await env.approval.sleep(RETRY_AFTER_MS)
       existing = await approvalOnGithub(env, hold)
     }
-    if (existing === null) unconfirmed()
+    if (existing === null) leaveUnconfirmed(env, hold, title)
     else recordApproval(env, hold, title, existing)
     return 'done'
   }
