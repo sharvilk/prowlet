@@ -373,17 +373,17 @@ describe('the replay driver: stopping', () => {
     assert.equal(lines(work)[0]?.stoppedBy, 'call_cap')
   })
 
-  it('without --max-calls the cap is five calls per allowed review', async () => {
-    assert.equal(driver.PASSES_PER_REVIEW, 5)
+  it('without --max-calls the cap is six calls per allowed review', async () => {
+    assert.equal(driver.PASSES_PER_REVIEW, 6)
     const f = fakes()
     const { port, state } = driver.guarded(f.ports.processes, {
       noSessionPersistence: false,
-      maxClaudeCalls: 5,
+      maxClaudeCalls: 6,
       stopFile: '/nonexistent/STOP',
     })
-    for (let i = 0; i < 5; i++)
+    for (let i = 0; i < 6; i++)
       await port.run(CLAUDE, ['-p'], { cwd: '/', env: {}, timeoutMs: 1000 })
-    assert.equal(state.calls.length, 5)
+    assert.equal(state.calls.length, 6)
     await assert.rejects(port.run(CLAUDE, ['-p'], { cwd: '/', env: {}, timeoutMs: 1000 }), /cap/)
     assert.equal(state.capHit, true)
   })

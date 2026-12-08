@@ -5,19 +5,23 @@
 //        ▼  checkout + sanitize (withCheckout, runner.ts), then, strictly in this order, one run each:
 //   1 correctness lens ─► 2 intent lens ─► 3 scrutiny lens (only if a changed file is on the risk list)
 //        │                      each answer ─► findings (validated), each pass's Reads recorded
+//        ▼   every lens is told to open each changed file; coverage is then worked out from the Reads
+//   files or hunks still unread? yes ─► top-up: one extra pass that only opens them (at most one per
+//        │                              review); its findings join the panel like a lens's
 //        ▼
 //   code: shuffle every finding, relabel F1.., strip lens names (nothing is merged: each finding is its own)
 //        │   any finding above a nit?  no ─► skip 4 and 5
 //        ▼
 //   4 cross-examination: one call over all findings, anonymous ─► agree / dispute, own severity
-//   5 verifier: one call over the findings above a nit (at most 20 of them), shown the lens's
+//   5 verifier: one call over the findings above a nit (all of them, unless `max_verified_findings` is set), shown the lens's
 //     severity, never the examiner's ─► confirmed / refuted / unsure
 //        ▼
-//   code: group findings of different lenses on overlapping lines (display only), coverage of the
-//   lens passes' Reads, then decideGate ─► PanelResult
+//   code: group findings of different lenses on overlapping lines (display only), coverage of every
+//   pass's Reads (the top-up's included), then decideGate ─► PanelResult
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
-// failure and the name of the pass; there is never a result from fewer passes. A model never decides
+// failure and the name of the pass; there is never a result from fewer passes. The one exception is the
+// top-up: when it fails in an ordinary way the review goes on without it (a STOP on the files still unread). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
 import { passBudgetUsd } from './budget.js'
@@ -28,7 +32,7 @@ import { parseCrossExam } from './crossExam.js'
 import { comparablePath, findDiffFile, parseDiff } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
 import { fail } from './engineTypes.js'
-import type { EngineFailure } from './engineTypes.js'
+import type { EngineFailure, FailureKind } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
 import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
@@ -51,12 +55,15 @@ import {
   intentPrompt,
   reviewerPrompt,
   scrutinyPrompt,
+  topUpPrompt,
 } from './prompts.js'
+import type { TopUpTarget } from './prompts.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import type { ReviewDeps } from './runner.js'
 import { DEFAULT_TIMEOUTS } from './giveUp.js'
 import { foldName } from './sanitize.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from './tripwire.js'
+import { FORBIDDEN_UNREFUSED_DETAIL } from './streamRun.js'
 import type { StreamRun, ToolCall } from './streamRun.js'
 import { NO_USAGE } from './usage.js'
 import type { PassUsage } from './usage.js'
@@ -71,6 +78,7 @@ export type PanelOptions = {
    */
   totalBudgetUsd: number | null
   lensTimeoutMs: number
+  topupTimeoutMs: number
   crossTimeoutMs: number
   verifyTimeoutMs: number
   graceMs?: number
@@ -83,6 +91,7 @@ export type PanelOptions = {
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
   totalBudgetUsd: null,
   lensTimeoutMs: DEFAULT_TIMEOUTS.lensMs,
+  topupTimeoutMs: DEFAULT_TIMEOUTS.topupMs,
   crossTimeoutMs: DEFAULT_TIMEOUTS.crossMs,
   verifyTimeoutMs: DEFAULT_TIMEOUTS.verifyMs,
   maxVerifiedFindings: null,
@@ -140,6 +149,33 @@ export type PanelReviewResult = (
 }
 
 const LENSES: readonly LensName[] = ['correctness', 'intent', 'scrutiny']
+
+/**
+ * Failures that end the review even from the top-up: a stop the owner asked for, the outside-read tripwire, a
+ * call to a tool outside the sandbox that was not refused, a prompt too big for any pass, and the limits that pause the whole service. Any other top-up failure is soft.
+ */
+const HARD_TOPUP_FAILURES: ReadonlySet<FailureKind> = new Set([
+  'aborted',
+  'outside-read',
+  'forbidden-tool',
+  'prompt-too-large',
+  'usage-limit',
+  'throttle',
+  'admin-pause',
+])
+
+/**
+ * What the top-up must still open: each required file no Read covered in full, with the changed hunks no Read
+ * covered. A file with no hunks at all (a rename or a mode change) gets an empty list, which means "all of it".
+ */
+function topUpTargets(coverage: Coverage): TopUpTarget[] {
+  return coverage.required
+    .filter((file) => !file.covered && file.unreadable === undefined)
+    .map((file) => ({
+      path: file.path,
+      hunks: file.hunks.filter((hunk) => !hunk.covered).map(({ start, end }) => ({ start, end })),
+    }))
+}
 
 type Work = { finding: PanelFinding }
 
@@ -401,7 +437,7 @@ async function runPasses(
   let verifierUnread = 0
   let signals: TextSignals = NO_SIGNALS
   const passRecords: PassRecord[] = []
-  const lensCalls: ToolCall[] = []
+  const coverageCalls: ToolCall[] = []
 
   async function run(
     pass: PassName,
@@ -409,7 +445,15 @@ async function runPasses(
     timeoutMs: number,
     ahead: PassName[],
   ): Promise<
-    { ok: true; value: StreamRun; chargedUsd: number } | { ok: false; failure: EngineFailure }
+    | { ok: true; value: StreamRun; chargedUsd: number }
+    | {
+        ok: false
+        failure: EngineFailure
+        /** What the failed pass itself is charged: its reported cost, else its whole share. */
+        chargedUsd: number
+        forbiddenRefused: number
+        record: PassRecord
+      }
   > {
     const total = options.totalBudgetUsd
     const budgetUsd = total === null ? null : passBudgetUsd({ totalUsd: total, spentUsd, ahead })
@@ -435,12 +479,43 @@ async function runPasses(
       // Every pass that ran is recorded; one cut off before claude reported has no figures.
       passUsage.push({ pass, usage: failure.usage ?? NO_USAGE })
       const charged = spentUsd + (failure.spentUsd ?? 0)
-      if (failure.kind !== 'aborted' && outsideTouches(toolCalls ?? [], spellings).succeeded > 0) {
+      const outsideCalls = outsideTouches(toolCalls ?? [], spellings)
+      const reported = failure.spentUsd
+      const ownUsd =
+        reported !== undefined && Number.isFinite(reported) && reported >= 0
+          ? reported
+          : (budgetUsd ?? 0)
+      const refused = (toolCalls ?? []).filter(
+        (call) => call.forbidden === true && call.ok === false,
+      ).length
+      const record: PassRecord = {
+        pass,
+        costUsd: ownUsd,
+        readCalls: readCount(toolCalls ?? []),
+        forbiddenRefused: refused,
+        outsideRefused: outsideCalls.refused,
+      }
+      const extra = { chargedUsd: ownUsd, forbiddenRefused: refused, record }
+      if (failure.kind !== 'aborted' && outsideCalls.succeeded > 0) {
         const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)
         if (charged > 0) tripped.failure.spentUsd = charged
-        return tripped
+        return { ...tripped, ...extra }
       }
-      return { ok: false, failure: charged > 0 ? { ...failure, spentUsd: charged } : failure }
+      // A call outside the sandbox's tools that was not refused (or whose result never arrived) is a breach whatever
+      // else went wrong with the pass: the stream is only judged for it when it parses whole.
+      if (
+        failure.kind !== 'aborted' &&
+        (toolCalls ?? []).some((call) => call.forbidden === true && call.ok !== false)
+      ) {
+        const breached = fail('forbidden-tool', FORBIDDEN_UNREFUSED_DETAIL)
+        if (charged > 0) breached.failure.spentUsd = charged
+        return { ...breached, ...extra }
+      }
+      return {
+        ok: false,
+        failure: charged > 0 ? { ...failure, spentUsd: charged } : failure,
+        ...extra,
+      }
     }
     // A cost that is missing, negative or not finite is not believed: the pass is taken to have spent
     // its whole share, so the pool left for later passes can only shrink.
@@ -452,7 +527,19 @@ async function runPasses(
     if (outside.succeeded > 0) {
       const tripped = fail('outside-read', OUTSIDE_READ_DETAIL)
       if (spentUsd + costUsd > 0) tripped.failure.spentUsd = spentUsd + costUsd
-      return tripped
+      const record: PassRecord = {
+        pass,
+        costUsd,
+        readCalls: readCount(ran.value.toolCalls),
+        forbiddenRefused: ran.value.forbiddenRefused,
+        outsideRefused: outside.refused,
+      }
+      return {
+        ...tripped,
+        chargedUsd: costUsd,
+        forbiddenRefused: ran.value.forbiddenRefused,
+        record,
+      }
     }
     spentUsd += costUsd
     forbiddenRefused += ran.value.forbiddenRefused
@@ -466,17 +553,32 @@ async function runPasses(
     return { ok: true, value: ran.value, chargedUsd: costUsd }
   }
 
+  const coverageOf = (toolCalls: readonly ToolCall[]): Coverage =>
+    computeCoverage({
+      changedPaths: request.changedFiles,
+      diff,
+      toolCalls,
+      root,
+      regularFiles: new Set(regularFiles.keys()),
+      binaryByContent,
+      executable,
+    })
   const input = { title: request.title, diff: request.diff }
+  // The files a Read can open: the lenses are told to open each of them.
+  const paths = coverageOf([])
+    .required.filter((file) => file.unreadable === undefined)
+    .map((file) => file.path)
   const lensesToRun: LensName[] = risk.length > 0 ? [...LENSES] : ['correctness', 'intent']
   const lensRecords: LensRecord[] = []
   const found: { lens: LensName; findings: Finding[] }[] = []
   for (const [index, lens] of lensesToRun.entries()) {
     const prompt =
       lens === 'correctness'
-        ? reviewerPrompt({ ...input, reviewMd: request.reviewMd ?? null })
+        ? reviewerPrompt({ ...input, paths, reviewMd: request.reviewMd ?? null })
         : lens === 'intent'
           ? intentPrompt({
               ...input,
+              paths,
               body: request.body,
               commitMessages: request.commitMessages,
               bodyCut: request.bodyCut === true,
@@ -491,7 +593,7 @@ async function runPasses(
       return { ok: false, stage: lens, failure: withAnswerTail(answer.failure, ran.value.text) }
     }
     signals = addSignals(signals, answer.value.signals)
-    lensCalls.push(...ran.value.toolCalls)
+    coverageCalls.push(...ran.value.toolCalls)
     found.push({ lens, findings: answer.value.findings })
     lensRecords.push({
       lens,
@@ -502,6 +604,51 @@ async function runPasses(
     })
   }
   if (risk.length === 0) lensRecords.push({ lens: 'scrutiny', ran: false, why: 'no risk files' })
+
+  // One pass, once, that only opens what the lenses left unread. What it reads counts like a lens's
+  // Reads; what it finds goes through the cross-examination and the verifier with the lenses' findings.
+  const afterLenses = coverageOf(coverageCalls)
+  const targets = topUpTargets(afterLenses)
+  // No Read can change the gate when it is already a STOP for a reason visible now: a required file that
+  // can never be opened (a link, a submodule, a non-regular file, a binary) is a coverage gap for good, and a
+  // refused forbidden tool is its own STOP.
+  const cannotHelp =
+    forbiddenRefused > 0 || afterLenses.required.some((file) => file.unreadable !== undefined)
+  if (targets.length > 0 && !cannotHelp) {
+    const ran = await run('top-up', topUpPrompt(input, targets), options.topupTimeoutMs, [
+      'top-up',
+      'cross',
+      'verifier',
+    ])
+    if (!ran.ok && HARD_TOPUP_FAILURES.has(ran.failure.kind)) {
+      return { ok: false, stage: 'top-up', failure: ran.failure }
+    }
+    const answer = ran.ok
+      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'top-up' })
+      : null
+    if (ran.ok && answer?.ok) {
+      signals = addSignals(signals, answer.value.signals)
+      coverageCalls.push(...ran.value.toolCalls)
+      found.push({ lens: 'top-up', findings: answer.value.findings })
+      lensRecords.push({
+        lens: 'top-up',
+        ran: true,
+        findings: answer.value.findings.length,
+        costUsd: ran.chargedUsd,
+        readCalls: readCount(ran.value.toolCalls),
+      })
+    } else {
+      // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are
+      // dropped, the gate then stops on the files still unread, and the lenses' findings stand. What the pass
+      // cost is still charged, and a forbidden call it made and was refused still counts.
+      if (!ran.ok) {
+        spentUsd += ran.chargedUsd
+        forbiddenRefused += ran.forbiddenRefused
+        passRecords.push(ran.record)
+      }
+      lensRecords.push({ lens: 'top-up', ran: false, why: 'did not finish' })
+    }
+  }
 
   const work = shuffled(itemsOf(found), deps.rng)
   work.forEach((item, index) => {
@@ -598,15 +745,7 @@ async function runPasses(
   )
   const dropped = aboveNit.filter((finding) => !blocking.includes(finding))
   const groups = groupFindings(all, new Set(blocking), new Set(dropped))
-  const coverage = computeCoverage({
-    changedPaths: request.changedFiles,
-    diff,
-    toolCalls: lensCalls,
-    root,
-    regularFiles: new Set(regularFiles.keys()),
-    binaryByContent,
-    executable,
-  })
+  const coverage = coverageOf(coverageCalls)
   return {
     ok: true,
     diff: request.diff,

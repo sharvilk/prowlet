@@ -6,6 +6,7 @@
 //   [retries]   *           how many tries before PRowlet gives up         a whole number above 0
 //
 //   lens_minutes            one lens pass (correctness, intent, risk)           10
+//   topup_minutes           the top-up pass that opens files the lenses left unread  5
 //   cross_minutes           the cross-examination pass                           5
 //   verify_minutes          the verifier pass                                    5
 //   git_network_minutes     one git fetch                                       10
@@ -25,6 +26,7 @@ import type { Say } from './limits.js'
 
 export type Timeouts = {
   lensMs: number
+  topupMs: number
   crossMs: number
   verifyMs: number
   gitNetworkMs: number
@@ -44,6 +46,7 @@ export const MAX_TIMEOUT_MINUTES = Math.floor(2_147_483_647 / MINUTE)
 
 export const DEFAULT_TIMEOUTS: Timeouts = {
   lensMs: 10 * MINUTE,
+  topupMs: 5 * MINUTE,
   crossMs: 5 * MINUTE,
   verifyMs: 5 * MINUTE,
   gitNetworkMs: 10 * MINUTE,
@@ -58,6 +61,7 @@ export const DEFAULT_RETRIES: Retries = {
 
 export const TIMEOUT_KEYS: Readonly<Record<keyof Timeouts, string>> = {
   lensMs: 'lens_minutes',
+  topupMs: 'topup_minutes',
   crossMs: 'cross_minutes',
   verifyMs: 'verify_minutes',
   gitNetworkMs: 'git_network_minutes',

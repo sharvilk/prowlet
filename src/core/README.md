@@ -340,7 +340,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights correctness 3, intent 2, scrutiny 2, cross-examination 1.5, verifier 2).
+run, in whole cents, at least one cent; weights correctness 3, intent 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2).
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
 default is `run` because `ps` exists everywhere a Mac or a typical Linux server runs, and a machine without it (a
@@ -838,14 +838,14 @@ or `!` followed by a letter, digit or underscore. `breakCommands` puts a backsla
 becomes `\/approve`, `!merge` becomes `\!merge`; Markdown still shows the mark) and the validator rejects the
 answer if one is left. A mark in mid-line or in a code span is left alone.
 
-The engine reads each pass as a stream (`streamRun.ts`): first, a top-level `system` event tagged `prompt_as_file` fails the pass as `prompt-too-large` on the tag alone (`claude` prints it when a prompt was too long to send and saved it to a file for the model to read in parts, which makes a partial review look whole; recorded in `tests/fixtures/stream/stream-prompt-as-file.ndjson`, measured on Claude Code 2.1.331); never a retry, and the review ends as needs-you; then every line must be a JSON object, the stream must hold exactly
+The engine reads each pass as a stream (`streamRun.ts`): first, a top-level `system` event tagged `prompt_as_file` fails the pass as `prompt-too-large` on the tag alone (`claude` prints it when a prompt was too long to send and saved it to a file for the model to read in parts, which makes a partial review look whole; recorded in `tests/fixtures/stream/stream-prompt-as-file.ndjson`, measured on Claude Code 2.1.331); never a retry, and the review ends as needs-you (unless the stream also holds a forbidden call the sandbox did not refuse: the panel then ends it as `forbidden-tool`, which is retried through the circuit breaker); then every line must be a JSON object, the stream must hold exactly
 one `result` line and end on it, a tool outside Read, Grep and Glob fails the pass as `forbidden-tool` (a person sees
 "Claude used a tool the review sandbox does not allow") only when the sandbox did not refuse it (a refused call is
 recorded and counted in `forbiddenRefused`), the `result` line is checked as the envelope always was, and one record per
 tool call is kept (file text is not; a Glob's pattern is, since a path can hide in it). `tripwire.ts` then checks every pass's calls (lenses, cross-examination, verifier), including the calls a failed pass made before it failed (`parseStream` attaches them to its failures, and the panel removes them again): a call that worked on a path outside the checkout fails the review as `outside-read` with a fixed detail, never retried; a refused one is counted on the pass record. `engineArgs.ts` gives every pass, and the clear check, one inline `--settings` argument whose `permissions.deny` lists `Read(...)` rules for his credential folders, the state folder and Claude's own folder (see `HOME_READ_DENY`). A malformed stream (a repeated tool call id, a result with no earlier call, a non-boolean `is_error`) fails as `not-json`. A usage limit in a stream is read only from the `result` line's text, `system`
 lines and standard error, never from the model's text or tool results.
 `coverage.ts` turns the Read records, `parseDiff`'s hunks and the changed-file list into `PanelResult.coverage`: files
-and hunks read, files not read, `binaryFiles` (exempt media and font files, listed as not opened, never required and never a stop by themselves; every other binary, and a media file at an executable mode, is required and always stops the review, found by git's Binary line or by a NUL byte in the first 8,000 bytes of a file with no content diff), and `noRead` when no successful Read of a changed file happened. The model's answer is not an input to it. `filesRead` lists the files some Read opened successfully (the panel uses it for the verifier's own pass). The
+and hunks read, files not read, `binaryFiles` (exempt media and font files, listed as not opened, never required and never a stop by themselves; every other binary, and a media file at an executable mode, is required and always stops the review, found by git's Binary line or by a NUL byte in the first 8,000 bytes of a file with no content diff), and `noRead` when no successful Read of a changed file happened. The model's answer is not an input to it. `filesRead` lists the files some Read opened successfully (the panel uses it for the verifier's own pass). The panel works coverage out twice: after the lenses, to pick the top-up's targets (each required file no Read covered in full, other than the ones no Read can ever cover: a link, a submodule, a non-regular file, a binary; a file is listed with its uncovered hunks, part-read or unopened; only a file with no hunks at all, such as a rename, is listed without any), and at the end from the Reads of the lenses and the top-up together, which is the coverage the gate sees. Cross-examination and verifier Reads never count. The
 stream shape, the per-pass 32 MiB output cap, the coverage rules and every failure are in
 [../README.md](../README.md#the-stream-the-tool-call-record-and-coverage).
 
@@ -2193,6 +2193,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 
 [timeouts]                     # giveUp.ts: minutes above 0, at most 35791 (Node's timer limit); the built-in value shown
 # lens_minutes = 10
+# topup_minutes = 5
 # cross_minutes = 5
 # verify_minutes = 5
 # git_network_minutes = 10
@@ -2216,6 +2217,42 @@ a webhook that is not `https://`, has a login, or is a GitHub address, a `[clone
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file is not an error.
 
+## The top-up pass (`panel.ts`)
+
+```text
+ lenses done ─► coverage so far ─► required file or hunk unread? ─ no ─► cross-examination
+                                          │ yes
+                                          ▼
+                    gate already STOP for a reason no Read can fix?
+                    (an unreadable required file, a refused forbidden tool) ─ yes ─► skip
+                                          │ no
+                                          ▼
+                           ONE top-up pass (topup_minutes, default 5)
+                    ┌─────────┴───────────────────────┐
+                 answered                    failed or unusable answer
+        Reads join the coverage,          recorded (lens record `top-up`, ran false;
+        findings join the panel           the pass's usage), findings and Reads dropped
+```
+
+- It is told every unread file and its unread hunk ranges. A file with no hunks (a rename, a mode change) has an empty
+  list, which means "open it once"; every other file lists its uncovered hunks, opened or not.
+- A failed top-up costs coverage, not the review: the gate then stops on `coverage_gap` with the lenses' findings, as a
+  review with no top-up would. The job is not retried, so the lenses are not paid for twice. The failed pass is still
+  charged (the cost its failed run reported when that was above 0, else, when a budget is set, its whole share; with no
+  budget it is charged nothing), recorded as a pass, and a forbidden call it made and was refused
+  still counts toward `forbidden_tool_attempt`.
+- These still end the review, as for any pass, and what happens to the job differs by kind:
+  - an abort or cancel, a usage limit with a reset time PRowlet can read, and a throttle (the first three in a
+    row) put the job back in the queue without counting an attempt; a usage limit with no readable reset, and a fourth
+    or later throttle in a row, count an attempt;
+  - `admin-pause` (an administrator's switch-off) counts an attempt and goes to the circuit breaker, like
+    `forbidden-tool`; a lone job can end failed after its three attempts;
+  - `forbidden-tool` (a call outside the sandbox's tools that was not refused, also when the pass then failed another
+    way: a time-out, a cut stream, a kill) counts an attempt and goes to the circuit breaker, so it is retried;
+  - the outside-read tripwire and `prompt-too-large` end the job and notify the owner: they are never retried (a
+    `prompt_as_file` stream that also holds an unrefused forbidden call ends as `forbidden-tool` instead).
+- Its budget is its weight's share of what the lenses left; it is not reserved ahead of them.
+
 ## The review panel files
 
 The engine behind the review panel is documented in [../README.md](../README.md#the-review-panel-corepanelts); these are
@@ -2223,14 +2260,14 @@ its files in this folder. All are pure: the passes run through the process port 
 
 | File | What it holds |
 | --- | --- |
-| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, the cross-examination and the verifier one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
+| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then the cross-examination and the verifier, one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS`: the rolling split of the total budget |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: the one code-owned list of risky changed files; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts` |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
-| `prompts.ts` | the reviewer, intent, scrutiny, cross-examination and verifier (`disprovePrompt`) prompts |
+| `prompts.ts` | the reviewer, intent, scrutiny, top-up (`topUpPrompt`), cross-examination and verifier (`disprovePrompt`) prompts; the reviewer and intent prompts carry `openEveryFile`, the instruction to Read every changed file, with the paths |
 | `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
 ## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)

@@ -62,6 +62,7 @@ const result = await runPanel(
     ...DEFAULT_PANEL_OPTIONS,
     totalBudgetUsd: 2,
     lensTimeoutMs: 300_000,
+    topupTimeoutMs: 300_000,
     crossTimeoutMs: 300_000,
     verifyTimeoutMs: 300_000,
   },

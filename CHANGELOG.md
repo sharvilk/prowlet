@@ -48,6 +48,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - Ceilings on existing settings are gone: `max_reviews_per_day` (was at most 10000), `review_budget_usd` (was 0.05 to
   50, now any number above 0), `clones.max_gib` (was 1 to 100000) and `watch.safety_net_search_minutes` (was 1 to 1440).
 
+### Fixed
+
+- A review pass that used a tool the sandbox did not refuse and then timed out or was cut off is now reported as a
+  forbidden tool, not as a time-out.
+- Reviews no longer all end as needs-you with "The review could not cover everything". Only the risky-files lens had
+  been told to open the changed files, so the other lenses answered from the diff and the coverage proof found every
+  file unread. The correctness and intent lenses are now told to open each changed file and are given the list. If any
+  file or changed lines are still unopened after the lenses, one short extra top-up pass opens just those, and its
+  findings go through the cross-examination and the verifier like any other. That is one more pass (and its seat cost)
+  on a review whose lenses skipped files; there is never more than one per review. A review whose files are still
+  unopened after the top-up goes to you as needs-you, as before. The pass is listed under "Lenses that ran" as
+  `top-up`, and its time limit is `[timeouts]` `topup_minutes` (5). The window for "a review is still under way" grows
+  by that limit.
+
 ## [0.1.0-beta.4] - 2026-12-07
 
 ### Added

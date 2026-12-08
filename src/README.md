@@ -413,15 +413,15 @@ running it; the code does not count days. `prowlet init` installs a background s
 `--dry`, so for the dry day run `prowlet init --no-service`, then `prowlet start --dry` in a terminal; once you are
 satisfied, `prowlet service install` starts the live service.
 
-A pull request with more than 250 commits (GitHub lists no more) has its commit messages read with `git log base..head` from the clone; only when `max_commits` is set and exceeded, or the commit text is past the sizes the pre-trust scan reads (all messages together 500,000 characters, one message 20,000), does the review end as too big, before any paid pass (the owner is told to review it themselves; the scan sizes are a protective bound that was applied at publish already, so this only moves the refusal ahead of the spend). Otherwise a review is the review panel: between 2 and 5 `claude -p` runs, one after another (`passes` on the result is the count),
+A pull request with more than 250 commits (GitHub lists no more) has its commit messages read with `git log base..head` from the clone; only when `max_commits` is set and exceeded, or the commit text is past the sizes the pre-trust scan reads (all messages together 500,000 characters, one message 20,000), does the review end as too big, before any paid pass (the owner is told to review it themselves; the scan sizes are a protective bound that was applied at publish already, so this only moves the refusal ahead of the spend). Otherwise a review is the review panel: between 2 and 6 `claude -p` runs, one after another (`passes` on the result is the count),
 and by default none of them has a spending cap (only its time limit): `claude` is told `--max-budget-usd` only when
 `review_budget_usd` is set, and then that amount is the review's total, split across the passes by weight (`core/README.md`,
 "The scheduler"). The runs are the correctness lens and the intent lens
 (always, so 2 at the least), the scrutiny lens (only when a changed file is on the risk list), the cross-examination and the verifier
 (only when a lens left a finding above a nit; the verifier is skipped above `max_verified_findings`, when that is set). So a clean pull request costs 2 runs, a
 clean one touching a workflow or a manifest 3, one with findings 4, and one with findings and a risky file 5 (more findings than `max_verified_findings`, when that is set,
-skip the verifier: one run fewer); a review that fails at a pass has paid for the passes before it and is tried again from the
-start (up to three attempts).
+skip the verifier: one run fewer); and a top-up, when the lenses left a changed file or hunk unread, adds one more run to any of these, so 6 at the most. A review that fails at a pass has paid for the passes before it. An ordinary engine failure is tried again from the
+start (up to three attempts); an abort, a usage limit with a readable reset and a throttle (the first three in a row) put the job back in the queue without counting an attempt, an administrator's switch-off counts an attempt and goes through the circuit breaker, and a failure that ends the job at once (a diff too big, a prompt too large, a read outside the checkout) is not retried. The top-up is the exception: when it fails in an ordinary way (a time-out, an unusable answer) the review is not tried again but goes on without it. Only a failure that is also hard for any pass (see "Atomic" below) ends it: an abort, a usage limit with a readable reset or a throttle (the first three in a row) puts the job back in the queue without counting an attempt, an administrator's switch-off or a tool the sandbox does not allow counts an attempt and goes through the circuit breaker, and a read outside the checkout or a prompt too large ends the job and tells the owner.
 
 The intent lens is given the pull request's description and commit messages whole unless `prompt_body_chars`, `prompt_commit_chars` or `prompt_commits_total_chars` is set, in which case the cap limits the prompt's size and nothing else (no budget or usage limit is added, and how many passes run is unchanged): each cap is a number of characters the owner chose, and the prompt's cut labels state no number of their own. Text past a cap is cut and followed by one fixed line saying how much was left out and not checked, so the lens never claims to have checked it (the label of the description or of the commit messages says so too, and a cut never ends inside a character); the uncut text still goes to the pre-trust scan. Without the caps, 250 commits of 10 KB would be a 2.5 MB prompt on every one of the passes that carry it; past the scan's commit size such a pull request does not reach a pass at all (it is needs-you before any pass).
 
@@ -845,9 +845,9 @@ over SSH, with nobody logged in at the screen, may refuse `launchctl bootstrap g
 set the sentence gives launchctl's exit code and then says "the agent file is in place and loads at your next login at the
 screen"; without them (a refusal for another cause, such as the agent turned off in Login Items or an invalid file) it gives the exit
 code and says macOS did not load it, promising nothing. launchctl's own text is never shown for a bootstrap. The configuration is
-kept. A review row counts as life only when it was claimed within the review time limit (100 minutes: a first clone, 30, and the
+kept. A review row counts as life only when it was claimed within the review time limit (105 minutes: a first clone, 30, and the
 fetch of the pull request and of its base, 10 each, then the panel's longest run, three lens passes of 10 minutes, the
-cross-examination and the verifier of 5 each, plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
+top-up, the cross-examination and the verifier of 5 each, plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
 constants the checkout and the panel use); an older `reviewing` row is a crash leftover. A config that watches nothing records a pass
 like any other, and init adds `It watches nothing yet: list repositories under [repos] in config.toml.`
 
@@ -1007,7 +1007,7 @@ No alerts exist; there is no running service until later items.
 
 The workspace sanitizer and the runner. Given a local clone, a commit and the pull request's diff, it checks the commit
 out into a throwaway folder, strips everything Claude Code would load on its own, runs `claude` in it for each pass of the
-review panel (2 to 5 runs, "The review panel" below), and removes the folder. It never writes to GitHub and never touches a Claude
+review panel (2 to 6 runs, "The review panel" below), and removes the folder. It never writes to GitHub and never touches a Claude
 login: it starts the user's own `claude` with the user's normal HOME.
 
 ```text
@@ -1046,7 +1046,7 @@ Which file decides what:
 | `core/budget.ts` | `passBudgetUsd`: the rolling split of one review's total budget |
 | `core/fileKinds.ts` | `classifyPath`, `riskFiles`: the code-owned risk list (CI, dependency manifests and lockfiles, migrations, secrets, owners, repository settings, agent instructions, infrastructure) that triggers the scrutiny lens |
 | `core/crossExam.ts` | `parseCrossExam`: the cross-examiner's answer, one assessment per finding |
-| `core/coverage.ts` | `computeCoverage({ changedPaths, diff, toolCalls, root, regularFiles?, binaryByContent?, executable? })`: which changed files and hunks the lens passes' Reads covered |
+| `core/coverage.ts` | `computeCoverage({ changedPaths, diff, toolCalls, root, regularFiles?, binaryByContent?, executable? })`: which changed files and hunks the Reads of the lens and top-up passes covered |
 | `core/passOutput.ts` | `parseFindings`, `parseVerdicts`: the answer text must hold one JSON object: the whole text, or one Markdown code fence around it, read as they are; otherwise every closed fenced block and every balanced top-level `{...}` span (string-aware; the `{` starts are tried from the left and the braces inside a span that parses cost nothing; only failed starts are counted, at most 100, and then the latest 100 starts are tried too, so neither a big answer full of braces nor a long preamble can hide the answer; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); when the first scan was cut short, the read fails as `... is not JSON` unless the from-the-end pass finds an answer AND every `{` start was tried by one of the two passes, so a quoted empty answer at the end cannot win over a real answer in the stretch neither pass read (a preamble of roughly 200 or more failing `{` before an answer now fails too); the fail-closed cases are a cut-short scan with any untried start, nesting deeper than 64, two or more distinct accepted answers, and any other place that looks like the start of a JSON object outside the chosen answer; text nested deeper than 64 levels (`MAX_JSON_DEPTH`, counted by a loop, brackets inside strings ignored) is never a candidate on any path and is `... is not JSON` on every Node version) is a candidate, kept when it parses and has the list the caller needs (`findings`, `verdicts` or `assessments`). Identical candidates count once, whatever the order of their keys; exactly one distinct answer is read, none is `... is not JSON`, and two or more different ones fail with `the <reviewer|disprove|cross-examination> answer holds more than one JSON answer` (a quoted example or an empty answer after the real one is never allowed to win); a sentence before or after the answer is allowed, and a brace in prose is skipped; the findings go through the validator below, and the reasons in the verdicts are cleaned the same way as finding text |
 | `core/findings.ts` | the `Finding` type, the severity and category lists, `validateFindings`, `scrubText` and `scrubTextWhy` (see "Findings") |
 | `core/diffParse.ts` | `parseDiff(diff)`: per file, its new path, its old path if renamed, its status, whether it is binary, its new-side git mode and whether the mode or the type changed (a file named in a deletion section and then an addition section, such as a binary replaced by a link, is one added file taking the later section's status, binary flag and mode), and the new-side line ranges its hunks show; `incomplete` on the result is true when a hunk ended before its header's line counts were met (a diff cut short) |
@@ -1372,13 +1372,13 @@ A call record is `{ tool, path, pathTooLong?, pattern?, patternTooLong?, offset,
 or Glob's `path` (kept up to 512 characters; a longer one is recorded as `path: null` with `pathTooLong: true` and covers nothing), `offset` and `limit` are a Read's window when it gave a usable one, and `ok` is `null` when the stream
 holds no result for the call. A Glob's `pattern` is kept the same way (up to 512 characters, else `patternTooLong: true`), because a path can hide in it; a Grep's search pattern is a regular expression and is not kept. The panel uses the lens passes' records for coverage and keeps only each pass's counts on `PanelResult.passRecords`.
 
-The tripwire (`core/tripwire.ts`) reads the records of every pass, lenses, cross-examination and verifier alike, right after the pass's stream is parsed, and also for a pass that failed (a time limit, a stream over the output cap, an engine error, a usage limit, a budget stop): `parseStream` hands the failure the calls it could read from the stream (a cut stream may have lost its last line; a call with no result counts as a trip), and the panel turns an outside touch into `outside-read` before the failure goes any further. The one exception is `aborted`, a stop the owner asked for: the review runs again from nothing. For each call it takes the paths it named: a Read's `file_path`, a Grep's `path`, a Glob's `path` and its pattern (an absolute pattern, one starting with `~`, one that climbs out with `..`, or one with `{a,b}` alternatives that do). Every path, and a Glob's pattern, is judged after trimming (any Unicode white space at either end, a newline and a no-break space included), because Claude Code trims a path before it checks permission and opens the file: " /Users/x/notes.md" opens that file, and read as a relative name it would look like one inside the checkout. A path is outside the checkout when `~` starts it or when, with `.` and `..` resolved as text (the same resolver coverage uses), it does not land in the checkout, whose path is judged under every spelling known: the one it was made at, its real path when the temp folder is reached through a link (`WorkspacePort.checkout` returns it as `realRoot`), and on macOS `/var`, `/tmp` and `/etc` and their `/private` forms as one place. Coverage deliberately differs: it asks which file a Read opened, so a spelling it does not know counts as no file, while the tripwire asks only whether the path is inside. A Glob pattern with no `..`, no `~` and no `/` at its start or at the start of a `{a,b}` alternative cannot leave its folder and is not expanded; one that could leave is expanded up to 64 alternatives and trips past that. A call outside that worked, or has no result, trips the pass; a refused outside call only counts (`PassRecord.outsideRefused`). It never looks at what a tool returned.
+The tripwire (`core/tripwire.ts`) reads the records of every pass, lenses, cross-examination and verifier alike, right after the pass's stream is parsed, and also for a pass that failed (a time limit, a stream over the output cap, an engine error, a usage limit, a budget stop): a failed pass of any kind (lens, cross-examination, verifier, top-up) that made a forbidden call the sandbox did not refuse ends as `forbidden-tool`, not as its own failure, unless the owner stopped it. `parseStream` hands the failure the calls it could read from the stream (a cut stream may have lost its last line; a call with no result counts as a trip), and the panel turns an outside touch into `outside-read` before the failure goes any further. The one exception is `aborted`, a stop the owner asked for: the review runs again from nothing. For each call it takes the paths it named: a Read's `file_path`, a Grep's `path`, a Glob's `path` and its pattern (an absolute pattern, one starting with `~`, one that climbs out with `..`, or one with `{a,b}` alternatives that do). Every path, and a Glob's pattern, is judged after trimming (any Unicode white space at either end, a newline and a no-break space included), because Claude Code trims a path before it checks permission and opens the file: " /Users/x/notes.md" opens that file, and read as a relative name it would look like one inside the checkout. A path is outside the checkout when `~` starts it or when, with `.` and `..` resolved as text (the same resolver coverage uses), it does not land in the checkout, whose path is judged under every spelling known: the one it was made at, its real path when the temp folder is reached through a link (`WorkspacePort.checkout` returns it as `realRoot`), and on macOS `/var`, `/tmp` and `/etc` and their `/private` forms as one place. Coverage deliberately differs: it asks which file a Read opened, so a spelling it does not know counts as no file, while the tripwire asks only whether the path is inside. A Glob pattern with no `..`, no `~` and no `/` at its start or at the start of a `{a,b}` alternative cannot leave its folder and is not expanded; one that could leave is expanded up to 64 alternatives and trips past that. A call outside that worked, or has no result, trips the pass; a refused outside call only counts (`PassRecord.outsideRefused`). It never looks at what a tool returned.
 
 The `~/.claude` entry of the deny list does two jobs besides protecting transcripts and settings. These come from reading the installed Claude Code's code (2.1.331), not from a measurement: its permission check consults deny rules before its own allowances, so the entry (1) refuses a read-back of a Grep or Glob result that was too big and was saved under the config folder's `tool-results` (Grep results over 20,000 characters and Glob results over 100,000 are saved; the model keeps a 2,000-byte preview and has to search narrower), a read that would otherwise work and trip the review, and (2) closes the `tasks` and `teams` folders of other sessions, which `dontAsk` alone would let a pass read. If `$CLAUDE_CONFIG_DIR` is set, its folder gets the same rule.
 
 A tool outside Read, Grep and Glob is a sign the sandbox is not what it should be, but the sandbox refusing the call is
 the sandbox working. Such a call is recorded with `forbidden: true`, `path: null` and its name cut to 40 characters of
-letters, digits and `_ . : -` (any other character becomes `?`; never its arguments or result). Neither a tool name nor a path is ever logged. The pass is judged only after the whole stream is read:
+letters, digits and `_ . : -` (any other character becomes `?`; never its arguments or result). Neither a tool name nor a path is ever logged. The pass is judged only after the whole stream is read, except that a pass which failed another way (a time-out, a cut stream, a kill) and made a forbidden call the sandbox did not refuse (or left no result for it) also ends as `forbidden-tool`:
 if every forbidden call's tool result is an error, the pass goes on and `forbiddenRefused` (on `StreamRun`, and summed
 over every pass on `PanelResult.forbiddenRefused`) counts them, so a later gate can refuse to pass a review whose model
 tried; if any forbidden call's result is not an error, or the stream holds no result for it, the pass fails as
@@ -1410,12 +1410,12 @@ The output cap is per run: `ProcessPort.run` takes `outputCap`, and each review 
 fail a pass that read a few large files. Past the cap nothing more is buffered, the pass is ended, and it fails as
 `truncated`. Every other run keeps 1 MiB. The cap is memory only; the sandbox is unchanged.
 
-Coverage (`core/coverage.ts`, `PanelResult.coverage`) says what the lens passes actually opened of the changed files:
+Coverage (`core/coverage.ts`, `PanelResult.coverage`) says what the lens passes, and the top-up when it ran, actually opened of the changed files:
 
 ```text
  changed paths (git's list; the diff's own paths when none is given) ─┐
  parseDiff: new-side hunk ranges per file ───────────────────────────┼─► computeCoverage ─► Coverage
- Read calls of the lens passes, paths made relative to the checkout ┘
+ Read calls of the lens and top-up passes, paths relative to the checkout ┘
 ```
 
 A Read covers its window: `offset` to `offset + limit - 1` (`offset` is the 1-based first line; 0 is taken as 1; a `limit`
@@ -1468,7 +1468,15 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
  [2] intent lens        does the change do everything the title, description and commits say? a claim with no
    │                    matching change is one finding
  [3] scrutiny lens      only if a changed file is on the risk list (core/fileKinds.ts)
-   │        every Read, Grep and Glob call of [1] to [3] is recorded; they alone make the coverage
+   │        [1] and [2] are told to Read every changed file, with the paths; [3] its risky files
+   │        every Read, Grep and Glob call of [1] to [3] is recorded; they make the coverage
+   ▼
+ code: coverage so far; some required file or hunk still unread?
+   │     no ─► skip [3b]
+   ▼ yes
+ [3b] top-up            one extra pass, at most one per review, that only Reads the unread files and hunks
+   │                    (named exactly) and reports findings in the lenses' shape; its Reads join the coverage and
+   │                    its findings join the panel like a lens's (lens name `top-up`)
    ▼
  code: shuffle every finding (the injected Rng) ─► relabel F1.. ─► no lens name or source goes to a model
    │      nothing is merged; any finding above a nit?  no ─► skip [4] and [5]
@@ -1481,8 +1489,8 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    gave a reason (see "The verifier rule"); it is never told who found what, and is shown each
    │                    finding's lens severity, not the examiner's
    ▼
- code: group findings of different lenses on overlapping lines (display only), coverage of the lens passes'
-       Reads ─► decideGate ─► PanelResult
+ code: group findings of different lenses on overlapping lines (display only), coverage of every pass's
+       Reads (the top-up's included) ─► decideGate ─► PanelResult
 ```
 
 Every prompt says the title, description, commit messages, files and diff were written by a possibly hostile author, are
@@ -1514,8 +1522,8 @@ model's word is an input to it.
 | --- | --- | --- |
 | STOP | the diff is cut (the caller says so, or a hunk ends before the line counts in its header are met), or git's file list and the parsed diff disagree: no pass runs and nothing below is checked | `diff_truncated`, `file_list_mismatch` |
 | STOP | no file changed, or every changed file is deleted or an exempt known media or font file (so a deletion-only or media-only pull request never passes, whatever a pass read) | `nothing_to_read` |
-| STOP | files to read exist and no lens pass made a successful Read of a changed file (a failed Read, one outside the checkout, one with an unusable window, or of an unchanged file does not count) | `no_read_call` |
-| STOP | a required file (every changed file that is not deleted or an exempt media or font file) has a hunk that no Read of a lens pass covered, a required file with no hunks was never opened, or the file is a link, a submodule, not a regular file in the checkout, or a binary that is not exempt (found by git's Binary line or by a NUL byte in a file with no content diff), none of which any Read covers | `coverage_gap` |
+| STOP | files to read exist and no lens or top-up pass made a successful Read of a changed file (a failed Read, one outside the checkout, one with an unusable window, or of an unchanged file does not count) | `no_read_call` |
+| STOP | a required file (every changed file that is not deleted or an exempt media or font file) has a hunk that no Read of a lens or top-up pass covered (a lens pass that leaves a file or hunk unread is followed by one top-up pass that opens it, so this stops a review only when that pass did not cover it either), a required file with no hunks was never opened, or the file is a link, a submodule, not a regular file in the checkout, or a binary that is not exempt (found by git's Binary line or by a NUL byte in a file with no content diff), none of which any Read covers | `coverage_gap` |
 | STOP | a finding's lens and the examiner are on both sides of the nit line (a kept finding), or overlapping findings of different lenses are (a group with a nit and an above-nit member, whatever the verifier said) | `severity_split` |
 | STOP | any pass tried a tool outside Read, Grep and Glob and the sandbox refused it | `forbidden_tool_attempt` |
 | REVISE | a finding above a nit was confirmed by the verifier, was never put to it because there were more than `max_verified_findings` (when set), or was refuted without the verifier reading its file or giving a reason | `surviving_finding` |
@@ -1562,8 +1570,13 @@ The budget (`core/budget.ts`): `PanelOptions.totalBudgetUsd` is `null` by defaul
 a rolling split. A pass's `--max-budget-usd` is what is left of the total (the total minus the `total_cost_usd` of the
 passes so far; a pass whose `total_cost_usd` is missing, negative or not finite is counted as having spent its whole
 share, so the pool only shrinks) times the pass's weight over the summed weights of the passes that have not run and can still run, to the
-cent and never below one cent. Weights: correctness 3, intent 2, scrutiny 2, cross-examination 1.5, verifier 2. Scrutiny
+cent and never below one cent. Weights: correctness 3, intent 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2. Scrutiny
 counts only when its trigger matched; cross-examination and the verifier count until it is known they will not run.
+The top-up is not reserved ahead of the lenses, because it runs only when they left files unread: it takes its weight's
+share of whatever is left when it starts. A top-up starved by a small budget costs coverage only (the review then ends
+needs-you with a coverage gap), never the review. A top-up that fails and is dropped is still charged: the cost its failed
+run reported when that was above 0, or, when a budget is set, its whole share otherwise (with no budget it is charged nothing), so the pool the cross-examination and the verifier draw on
+shrinks by it and it appears in the review's cost and its pass count.
 What a pass did not spend stays in the pool, so a clean pull request gives each lens more room. `claude` checks the cap
 between turns, so a pass can overshoot by one turn: the total is a target, not a hard ceiling.
 
@@ -1575,10 +1588,15 @@ between turns, so a pass can overshoot by one turn: the total is a target, not a
 ```
 
 Atomic: a pass that fails or answers badly fails the whole review (`ok: false` with the engine failure and a `stage`
-naming the pass); there is never a result from a thinner panel, and the passes after it do not run. Money spent on
+naming the pass); there is never a result from a thinner panel, and the passes after it do not run. The one exception
+is the top-up: unless it hit a stop the owner asked for, the outside-read tripwire, a call to a tool outside the sandbox
+that was not refused (`forbidden-tool`), a prompt too large for any pass or a
+limit that pauses the service (`usage-limit`, `throttle`, `admin-pause`), a top-up that fails or answers badly is recorded
+(a `top-up` lens record with `ran: false`, and its usage) and dropped, and the review goes on with the lenses' findings
+and coverage, ending as a STOP `coverage_gap`. Money spent on
 the earlier passes is lost; resuming from saved pass outputs is not built.
 
-Failures (the `stage` is `workspace`, `correctness`, `intent`, `scrutiny`, `cross` or `verifier`):
+Failures (the `stage` is `workspace`, `correctness`, `intent`, `scrutiny`, `top-up`, `cross` or `verifier`):
 
 | `failure.kind` | `stage` | Cause, and what a person sees |
 | --- | --- | --- |
@@ -1659,11 +1677,11 @@ is stored in `pass_usage`, one row per job, attempt and pass (below).
 ### What it stores
 
 `pass_usage` (state database, version 11): `job_id`, `attempt` (1, 2, 3 for the job's attempts, counting failed ones),
-`pass` (`correctness`, `intent`, `scrutiny`, `cross`, `verifier`), `at`, `outcome` (`done`, `failed`, `stopped`), `repo`,
+`pass` (`correctness`, `intent`, `scrutiny`, `top-up`, `cross`, `verifier`), `at`, `outcome` (`done`, `failed`, `stopped`), `repo`,
 `number`, the four token counts, `cost_usd`, `turns`, `duration_ms`, `api_duration_ms` (all null when `claude` did not
 say) and `models` (JSON, per model). Unique on job, attempt and pass. Written once per review attempt by `recordUsage`,
 in the same turn as the outcome, even when the attempt failed, one row for every pass that ran (all figures null for a
-pass cut off before `claude` reported). Rows are kept and never pruned (about five per attempt). An older database gets the empty
+pass cut off before `claude` reported). Rows are kept and never pruned (up to six per attempt). An older database gets the empty
 table when it is opened (see ports/README.md).
 
 The temp folder `<os temp folder>/prowlet-workspaces/run-XXXX/` (the `tree` it checked out, git's private repository

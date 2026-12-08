@@ -112,7 +112,7 @@ describe('capPullText', () => {
 
   describe('the intent prompt says when text was cut', () => {
     const prompt = (cut: { bodyCut?: boolean; commitsCut?: boolean }): string =>
-      intentPrompt({ title: 't', body: 'b', commitMessages: ['m'], diff: 'd', ...cut })
+      intentPrompt({ title: 't', body: 'b', commitMessages: ['m'], diff: 'd', paths: [], ...cut })
 
     it('names the description when it was cut', () => {
       assert.match(
@@ -151,6 +151,7 @@ describe('capPullText', () => {
       const out = intentPrompt({
         title: 't',
         diff: 'x',
+        paths: [],
         body: text.body,
         commitMessages: text.commitMessages,
         bodyCut: text.bodyCut,

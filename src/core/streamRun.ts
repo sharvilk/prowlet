@@ -53,6 +53,10 @@ const TOOL_NAME_MAX = 40
 /** The longest path kept in a record. A longer one is recorded as too long and is never taken to cover a file. */
 export const PATH_MAX = 512
 
+/** What a run is told when a call to a tool outside the sandbox's tools was not refused. */
+export const FORBIDDEN_UNREFUSED_DETAIL =
+  'the stream shows a call to a tool the sandbox does not allow that was not refused'
+
 export type ToolCall = {
   /** Read, Grep or Glob; for a forbidden call, its name cut to a short plain identifier. */
   tool: string
@@ -218,7 +222,8 @@ function lenientCalls(stdout: string): ToolCall[] {
  */
 export function parseStream(ran: Ran): Result<StreamRun> {
   // A prompt the model could not take whole is deterministic: whatever else the run did, the review is
-  // partial and is sent to the owner, never retried.
+  // partial and is sent to the owner, never retried. The panel turns it into `forbidden-tool` instead when the
+  // stream also holds a forbidden call the sandbox did not refuse.
   const parsed = promptSavedToFile(ran.stdout)
     ? fail(
         'prompt-too-large',
@@ -325,10 +330,7 @@ function parseStreamStrict(ran: Ran): Result<StreamRun> {
 
   const forbidden = toolCalls.filter((call) => call.forbidden === true)
   if (forbidden.some((call) => call.ok !== false)) {
-    return fail(
-      'forbidden-tool',
-      'the stream shows a call to a tool the sandbox does not allow that was not refused',
-    )
+    return fail('forbidden-tool', FORBIDDEN_UNREFUSED_DETAIL)
   }
   const envelope = parseResultObject(results[0], ran, scan, own)
   if (!envelope.ok) return envelope

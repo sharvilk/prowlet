@@ -10,12 +10,13 @@
 // `--max-budget-usd` is checked by claude between turns, so a pass can overshoot by one turn: the
 // total is a target, not a hard ceiling.
 
-export type PassName = 'correctness' | 'intent' | 'scrutiny' | 'cross' | 'verifier'
+export type PassName = 'correctness' | 'intent' | 'scrutiny' | 'top-up' | 'cross' | 'verifier'
 
 export const PASS_WEIGHTS: Readonly<Record<PassName, number>> = {
   correctness: 3,
   intent: 2,
   scrutiny: 2,
+  'top-up': 1,
   cross: 1.5,
   verifier: 2,
 }

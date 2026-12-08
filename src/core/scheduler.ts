@@ -179,7 +179,7 @@ export function reviewOptionsFor(
 export function panelOptionsFor(
   config: Pick<ScheduleConfig, 'reviewBudgetUsd'> & Partial<Pick<ScheduleConfig, 'reviewModel'>>,
   limits: Pick<Limits, 'maxVerifiedFindings'>,
-  timeouts: Pick<Timeouts, 'lensMs' | 'crossMs' | 'verifyMs'>,
+  timeouts: Pick<Timeouts, 'lensMs' | 'topupMs' | 'crossMs' | 'verifyMs'>,
   base: PanelOptions = DEFAULT_PANEL_OPTIONS,
 ): PanelOptions {
   const budget = config.reviewBudgetUsd
@@ -189,6 +189,7 @@ export function panelOptionsFor(
     model: config.reviewModel ?? null,
     maxVerifiedFindings: limits.maxVerifiedFindings,
     lensTimeoutMs: timeouts.lensMs,
+    topupTimeoutMs: timeouts.topupMs,
     crossTimeoutMs: timeouts.crossMs,
     verifyTimeoutMs: timeouts.verifyMs,
   }

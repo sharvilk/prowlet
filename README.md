@@ -72,7 +72,15 @@ default).
 
 ## What it costs
 
-Each review runs up to 5 `claude -p` passes on your own Claude seat. A pull request that gets new commits can be
+Each review runs up to 6 `claude -p` passes on your own Claude seat (2 to 3 lenses, a top-up when some files were left
+unopened, the cross-examination and the verifier). The correctness and intent lenses are told to open each changed file
+and the scrutiny lens its risky ones; if some files or changed lines are still unopened after the lenses, one extra
+short top-up pass opens just those (never more than one per review). A review whose files are still unopened after the
+top-up, or whose top-up failed in an ordinary way (a time-out, an unusable answer), goes to you as needs-you; a top-up
+that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
+throttle (the first three in a row) put the job back in the queue without counting an attempt; an administrator's switch-off and a tool the sandbox
+does not allow count an attempt and go through the circuit breaker; a read outside the checkout and a prompt too large
+for the model end the job and tell you, and are not retried. A pull request that gets new commits can be
 reviewed again, so a busy repository costs more. There is no spending cap by default. In `config.toml`, under
 `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and `max_reviews_per_day` caps the
 reviews in a day. `prowlet pause` stops starting reviews at any time.
@@ -99,7 +107,7 @@ refused.
 | | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
-| `[timeouts]` | `lens_minutes` (10), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
+| `[timeouts]` | `lens_minutes` (10), `topup_minutes` (5), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
 
 ### What stays fixed
@@ -118,7 +126,8 @@ A diff that fits the scan can still be too large for the model's context. PRowle
 saves it to a file and the model reads parts of it, which would give a review that looks complete and is not. `claude`
 says so with an event tagged `prompt_as_file`; PRowlet fails closed on that tag alone: the review ends as needs-you
 ("too large to send to the model in full"), is not retried (the result would be the same, and a retry spends your seat
-again) and never posts or approves. Any other failure of the engine is an ordinary failure: retried up to
+again) and never posts or approves. The one exception is a stream that also holds a forbidden tool call the sandbox did
+not refuse: that ends as a forbidden tool and is retried through the circuit breaker. Any other failure of the engine is an ordinary failure: retried up to
 `claim_attempts` times, and three in a row from at least two pull requests pause reviews for 15 minutes, then 30, then
 60 (the circuit breaker).
 
@@ -156,7 +165,7 @@ its tokens and its API-equivalent dollars, which is what `claude` reports for th
 subscription it is a measure of usage, not a bill. How much of your plan is left is not available to PRowlet. Today is
 the calendar day in your time zone; the last 7 days and `--days N` are rolling windows counted back from now.
 `prowlet status` shows today's total, and `prowlet log` has one line per attempt. The records are kept and never pruned
-(about five small rows per attempt).
+(up to six small rows per attempt).
 
 ## Day to day
 
