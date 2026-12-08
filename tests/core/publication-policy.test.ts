@@ -718,19 +718,24 @@ describe('hashes-only lockfile changes', () => {
 })
 
 describe('property: approve only when every precondition holds', () => {
-  // A small deterministic generator, so a failure repeats.
-  let seed = 12345
-  const rnd = (n: number): number => {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff
-    return seed % n
+  // A small deterministic generator (mulberry32), so a failure repeats. Its bits are well mixed, so picks
+  // made one after another vary independently. A plain modulo of a linear congruential generator would
+  // not: its low bits cycle, and the four-way picks would all move together.
+  const mulberry32 = (start: number): (() => number) => {
+    let state = start
+    return () => {
+      state = (state + 0x6d2b79f5) | 0
+      let x = Math.imul(state ^ (state >>> 15), 1 | state)
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296
+    }
   }
+  const next = mulberry32(12345)
+  const rnd = (n: number): number => Math.floor(next() * n)
   const pick = <T>(xs: T[]): T => xs[rnd(xs.length)]!
-  // the review-hold choices draw from their own stream, so the rest of the generated inputs are unchanged
-  let reviewSeed = 777
-  const pickReview = <T>(xs: T[]): T => {
-    reviewSeed = (reviewSeed * 1103515245 + 12345) & 0x7fffffff
-    return xs[(reviewSeed >> 8) % xs.length]!
-  }
+  // the review-hold choices draw from their own stream
+  const nextReview = mulberry32(777)
+  const pickReview = <T>(xs: T[]): T => xs[Math.floor(nextReview() * xs.length)]!
 
   const random = (): PolicyInput => {
     const b = base()
@@ -806,43 +811,129 @@ describe('property: approve only when every precondition holds', () => {
     }
   }
 
-  const holds = (i: PolicyInput): boolean =>
-    i.verdict.gate === 'PASS' &&
-    i.verdict.reasons.length === 0 &&
-    i.verdict.blocking === 0 &&
-    i.verdict.dropped === 0 &&
-    i.verdict.questions === 0 &&
-    Number.isInteger(i.verdict.nits) &&
-    i.verdict.nits >= 0 &&
-    i.verdict.redactions === 0 &&
-    !i.verdict.tooBig &&
-    i.verdict.reviewedHead === i.currentHead &&
-    i.facts.authorLogin !== null &&
-    i.facts.viewerLogin !== null &&
-    i.facts.authorLogin !== i.facts.viewerLogin &&
-    ['MEMBER', 'OWNER', 'COLLABORATOR'].includes(i.facts.authorAssociation ?? '') &&
-    !i.facts.fork &&
-    i.facts.teamsListable === true &&
-    i.facts.fork === false &&
-    typeof i.facts.requestedOnlyViaTeam === 'boolean' &&
-    i.publish === 'post' &&
-    i.approval.ownerSwitch &&
-    i.approval.state !== null &&
-    i.approval.state.headSha === i.verdict.reviewedHead &&
-    i.approval.state.checks === 'passing' &&
-    i.approval.state.conflicts === 'clean' &&
-    (i.approval.state.staleApprovalRule === 'on' || i.approval.acceptStaleApproval) &&
-    (!i.approval.holdForOthers || i.approval.state.changeRequestedBy?.length === 0) &&
-    i.optIn?.approve === true &&
-    i.optIn.repositoryId === i.facts.repositoryId &&
-    typeof i.facts.repositoryId === 'string' &&
-    i.facts.repositoryId.trim() !== '' &&
-    !i.labels.includes('no-ai-approve') &&
-    i.paused === false &&
-    !i.preTrust.hit &&
-    i.verdict.lensesRan.includes('intent') &&
-    i.files.length > 0 &&
-    i.files.every((f) => f.path === 'src/a.ts')
+  // Independent random draws almost never leave every gate holding, so a fully random input fails many gates
+  // at once and a gate that is the only one failing is rare. This one starts from an input that approves and
+  // takes each field from a random input with a small chance, so most inputs differ from the good one in
+  // zero, one or two fields.
+  const nextMix = mulberry32(4242)
+  const nearlyGood = (odds = 1 / 16): PolicyInput => {
+    const g = base()
+    g.publish = 'post'
+    g.files = [file('src/a.ts')]
+    const r = random()
+    const m = <T>(good: T, drawn: T, boost = 1): T => (nextMix() < odds * boost ? drawn : good)
+    return {
+      verdict: {
+        ...g.verdict,
+        gate: m(g.verdict.gate, r.verdict.gate),
+        reasons: m(g.verdict.reasons, r.verdict.reasons),
+        reviewedHead: m(g.verdict.reviewedHead, r.verdict.reviewedHead),
+        blocking: m(g.verdict.blocking, r.verdict.blocking),
+        dropped: m(g.verdict.dropped, r.verdict.dropped),
+        questions: m(g.verdict.questions, r.verdict.questions),
+        nits: m(g.verdict.nits, r.verdict.nits),
+        redactions: m(g.verdict.redactions, r.verdict.redactions),
+        lensesRan: m(g.verdict.lensesRan, r.verdict.lensesRan),
+        tooBig: m(g.verdict.tooBig, r.verdict.tooBig),
+      },
+      currentHead: m(g.currentHead, r.currentHead),
+      facts: {
+        authorLogin: m(g.facts.authorLogin, r.facts.authorLogin),
+        viewerLogin: m(g.facts.viewerLogin, r.facts.viewerLogin),
+        authorAssociation: m(g.facts.authorAssociation, r.facts.authorAssociation),
+        fork: m(g.facts.fork, r.facts.fork),
+        requestedOnlyViaTeam: m(g.facts.requestedOnlyViaTeam, r.facts.requestedOnlyViaTeam),
+        teamsListable: m(g.facts.teamsListable, r.facts.teamsListable),
+        repositoryId: m(g.facts.repositoryId, r.facts.repositoryId),
+      },
+      optIn: {
+        approve: m(g.optIn!.approve, r.optIn!.approve),
+        repositoryId: m(g.optIn!.repositoryId, r.optIn!.repositoryId),
+      },
+      labels: m(g.labels, r.labels),
+      paused: m(g.paused, r.paused),
+      files: m(g.files, r.files),
+      preTrust: m(g.preTrust, r.preTrust),
+      publish: m(g.publish, r.publish),
+      approval: {
+        ...g.approval,
+        // the state has six ways to fail, most of them rare in a random draw, so it is taken more often
+        state: m(g.approval.state, r.approval.state, 3),
+        acceptStaleApproval: m(g.approval.acceptStaleApproval, r.approval.acceptStaleApproval),
+        holdForOthers: m(g.approval.holdForOthers, r.approval.holdForOthers),
+        ownerSwitch: m(g.approval.ownerSwitch, r.approval.ownerSwitch),
+      },
+    }
+  }
+
+  // The preconditions, one named test each and none implied by another, so a run can say which ones it
+  // failed. Each reads defensively: a mangled input must be judged, not throw.
+  const PRECONDITIONS: readonly [string, (i: PolicyInput) => boolean][] = [
+    ['gate PASS', (i) => i.verdict.gate === 'PASS'],
+    ['no gate reasons', (i) => i.verdict.reasons.length === 0],
+    ['no blocking findings', (i) => i.verdict.blocking === 0],
+    ['no dropped findings', (i) => i.verdict.dropped === 0],
+    ['no open question', (i) => i.verdict.questions === 0],
+    [
+      'nit count is a whole number from 0',
+      (i) => Number.isInteger(i.verdict.nits) && i.verdict.nits >= 0,
+    ],
+    ['no redactions', (i) => i.verdict.redactions === 0],
+    ['not too big', (i) => !i.verdict.tooBig],
+    ['head unchanged', (i) => i.verdict.reviewedHead === i.currentHead],
+    ['author known', (i) => i.facts.authorLogin !== null],
+    ['viewer known', (i) => i.facts.viewerLogin !== null],
+    ['author is not the viewer', (i) => i.facts.authorLogin !== i.facts.viewerLogin],
+    [
+      'author trusted',
+      (i) => ['MEMBER', 'OWNER', 'COLLABORATOR'].includes(i.facts.authorAssociation ?? ''),
+    ],
+    ['not a fork', (i) => i.facts.fork === false],
+    ['teams listable', (i) => i.facts.teamsListable === true],
+    ['team flag read', (i) => typeof i.facts.requestedOnlyViaTeam === 'boolean'],
+    ['publish is post', (i) => i.publish === 'post'],
+    ['owner switch on', (i) => i.approval.ownerSwitch],
+    ['state read', (i) => i.approval.state !== null],
+    // the next five read the state, and are judged only when there is one: its absence is the line above
+    [
+      'state is for the reviewed head',
+      (i) => i.approval.state === null || i.approval.state.headSha === i.verdict.reviewedHead,
+    ],
+    ['checks passing', (i) => i.approval.state === null || i.approval.state.checks === 'passing'],
+    ['no conflict', (i) => i.approval.state === null || i.approval.state.conflicts === 'clean'],
+    [
+      'stale-approval rule on or accepted',
+      (i) =>
+        i.approval.state === null ||
+        i.approval.state.staleApprovalRule === 'on' ||
+        i.approval.acceptStaleApproval,
+    ],
+    [
+      'no standing request for changes',
+      (i) =>
+        i.approval.state === null ||
+        !i.approval.holdForOthers ||
+        i.approval.state.changeRequestedBy?.length === 0,
+    ],
+    ['repository opted in', (i) => i.optIn?.approve === true],
+    [
+      'repository id pinned and equal',
+      (i) =>
+        // without an opt-in the opt-in precondition already fails, so this one is judged only with one
+        (i.optIn === undefined || i.optIn.repositoryId === i.facts.repositoryId) &&
+        typeof i.facts.repositoryId === 'string' &&
+        i.facts.repositoryId.trim() !== '',
+    ],
+    ['no no-ai-approve label', (i) => !i.labels.includes('no-ai-approve')],
+    ['not paused', (i) => i.paused === false],
+    ['pre-trust scan clear', (i) => !i.preTrust.hit],
+    ['intent lens ran', (i) => i.verdict.lensesRan.includes('intent')],
+    ['files known', (i) => i.files.length > 0],
+    ['only ordinary source files', (i) => i.files.every((f) => f.path === 'src/a.ts')],
+  ]
+  const failed = (i: PolicyInput): string[] =>
+    PRECONDITIONS.filter(([, holdsHere]) => !holdsHere(i)).map(([name]) => name)
+  const holds = (i: PolicyInput): boolean => failed(i).length === 0
 
   const mangle = (i: PolicyInput): PolicyInput => {
     const o = i as unknown as {
@@ -884,13 +975,22 @@ describe('property: approve only when every precondition holds', () => {
 
   it('with the switch on, approve happens exactly when every precondition holds', () => {
     let approvals = 0
+    const alone = new Map<string, number>(PRECONDITIONS.map(([name]) => [name, 0]))
     for (let n = 0; n < 20000; n++) {
-      const i = n % 4 === 0 ? mangle(random()) : random()
+      // half the inputs are fully random, half start from an approving input and differ in a field or two
+      const drawn = n % 2 === 0 ? random() : nearlyGood()
+      const i = n % 4 === 0 || n % 16 === 1 ? mangle(drawn) : drawn
       const d = on(i)
       assert.equal(d.kind === 'approve', holds(i), JSON.stringify(i))
       if (d.kind === 'approve') approvals++
+      const only = failed(i)
+      if (only.length === 1) alone.set(only[0]!, (alone.get(only[0]!) ?? 0) + 1)
     }
     assert.ok(approvals > 100, `only ${approvals} approvals were generated`)
+    // every precondition must be the one and only failure in some inputs, so each gate is tested by itself
+    // (the least any of them got was 41 with this seed; the floor leaves room for a change to the draws)
+    const thin = [...alone].filter(([, count]) => count < 25)
+    assert.deepEqual(thin, [], 'preconditions that were the only failure in fewer than 25 inputs')
   })
 
   it('a mangled input never approves and never throws', () => {
