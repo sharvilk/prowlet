@@ -457,27 +457,51 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
 function keyLine(screen: UiState['screen'], width: number): string {
   const { hints, dropFirst, tail } = KEYS[screen]
   const join = (parts: string[]): string => parts.join('  ')
-  const room = Math.max(0, width - 1)
+  // One cell for the leading space and one left empty, so the last column is never written.
+  const room = Math.max(0, width - 2)
   let kept = [...hints]
   for (const drop of dropFirst) {
-    if ([...join([...kept, ...tail])].length <= room) break
+    if (widthOf(join([...kept, ...tail])) <= room) break
     kept = kept.filter((hint) => hint !== drop)
   }
-  const line = join([...kept, ...tail])
-  const chars = [...line]
-  return chars.length <= room ? line : chars.slice(chars.length - room).join('')
+  return join([...kept, ...tail])
 }
 
-function confirmText(state: UiState): string | null {
+/** The text's last `width` cells, with an ellipsis in front when something was cut. */
+function clipStart(text: string, width: number): string {
+  if (width <= 0) return ''
+  if (widthOf(text) <= width) return text
+  let out = ''
+  let used = 0
+  for (const ch of [...text].reverse()) {
+    const w = widthOf(ch)
+    if (used + w > width - 1) break
+    out = ch + out
+    used += w
+  }
+  return `${ELLIPSIS}${out}`
+}
+
+/**
+ * The question for the open confirmation. It always ends with "(y/n)": when space is short the optional
+ * explanation goes first, then the name is cut from its start (so the pull request number stays), and only then
+ * the beginning of the line.
+ */
+function confirmText(state: UiState, width: number): string | null {
   const { confirm } = state
   if (confirm === null) return null
-  const name = clip(
-    safe(who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item)),
-    24,
-  )
-  return confirm.action === 'dismiss'
-    ? `Dismiss ${name} from your inbox on this Mac only? (y/n)`
-    : `Ask for a fresh review of ${name}? It says if already reviewed. (y/n)`
+  const name = safe(who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item))
+  const [lead, full, short] =
+    confirm.action === 'dismiss'
+      ? ['Dismiss ', ' from your inbox on this Mac only? (y/n)', '? (y/n)']
+      : ['Ask for a fresh review of ', '? It says if already reviewed. (y/n)', '? (y/n)']
+  // One cell for the leading space and one left empty, so the last column is never written.
+  const room = Math.max(0, width - 2)
+  for (const rest of [full, short]) {
+    if (widthOf(`${lead}${name}${rest}`) <= room) return `${lead}${name}${rest}`
+  }
+  const line = `${lead}${clipStart(name, room - widthOf(`${lead}${short}`))}${short}`
+  return widthOf(line) <= room ? line : clipStart(line, room)
 }
 
 /** The bottom of the screen in the order it is dropped from when the window is short: notice, then health. */
@@ -491,7 +515,7 @@ function footerParts(
   )
     .slice(0, 2)
     .map((t): Line => [span(`${MARGIN}${t}`, 'normal')])
-  const asked = confirmText(state)
+  const asked = confirmText(state, width)
   const notice = state.notice === null ? [] : paragraph(state.notice, 'bright', width).slice(0, 3)
   const keys: Line =
     asked === null

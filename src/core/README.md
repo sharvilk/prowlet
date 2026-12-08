@@ -2429,9 +2429,13 @@ pull request on the inbox, and `activityView`. Nothing else is read: the store o
 test counts the token reads over a whole session, actions included). The history of one pull request is drawn from the
 newest 200 history rows, so an older row is not shown there. The top line says how many need you; the bottom has the
 health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
-question while one is open. The key line always ends with `? help  q quit`: in a narrow window the hints before it are
-dropped one at a time, lowest value first (`r refresh`, `o link`, `c copy link`, `a activity`, `p pause`, and so on), and
-only if even those two do not fit is the line cut from its start. `?` still lists every key.
+question while one is open. The key line always ends with its tail: `? help  q quit` on the inbox, detail and activity screens, `esc back  q quit` on
+the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
+`o link`, `c copy link`, `a activity`, `p pause`, and so on); the tail itself always fits, because the window is never
+narrower than 20 columns. The question for `d` and `R` always ends with `(y/n)`: when space is short it drops its
+explanation first (`It says if already reviewed.`, or `from your inbox on this Mac only`), then cuts the pull request name
+from its start, so the number stays (`…dunham-insights#1234`). Both lines stay one cell short of the window's width, so a
+terminal that blanks the last column after an erase-to-end-of-line never eats the end of them. `?` still lists every key.
 
 ### The keys
 
