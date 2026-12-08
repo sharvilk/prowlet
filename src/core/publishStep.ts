@@ -125,6 +125,8 @@ export type PublishStepInput = {
   approval: ApprovalStepInput
   /** Builds the review writer. Called only when a review is about to be written, never in a dry run. */
   writer: () => ApprovalWriter
+  /** Whether a stop has been asked for; no approval record is written once it is, and the writer refuses the write. */
+  stopped?: () => boolean
   /** Waits before the one retry of a transient read; tests pass one that does not wait. */
   sleep: Sleep
 }
@@ -139,6 +141,8 @@ export type PublishStepResult = {
   events: string[]
   /** The pending review that exists on GitHub for this job, so a failed store write can still say where it is. */
   reviewId: number | null
+  /** Set when a stop was asked for before the write was sent: nothing was posted, and the caller puts the job back. */
+  stopped?: true
 }
 
 /** A review the policy cannot place goes to the owner in these words. */
@@ -823,7 +827,11 @@ async function liveEffect(
             decision,
             writer: input.writer(),
             beforeApprove: async (live) => approvalLook(input, await look(live), live),
-            logApproval: async () => input.approval.logApproval(),
+            logApproval: async () => {
+              // The record means "an approval was tried": it is not written for one a stop will refuse.
+              if (input.stopped?.() === true) throw new Error('a stop was requested')
+              return input.approval.logApproval()
+            },
             beforeSubmit: beforeSubmitLook,
             lookUpPosted,
           })
@@ -899,6 +907,14 @@ async function liveEffect(
         )
       )
     case 'write_failed': {
+      if (result.failure === 'stopped') {
+        return {
+          note: 'a stop was asked for before the write: nothing was posted',
+          events: [],
+          reviewId: null,
+          stopped: true,
+        }
+      }
       // These may mean GitHub made the review and the answer was lost: look before declaring failure.
       if (AMBIGUOUS.has(result.failure)) {
         const found = (await owned()).pending

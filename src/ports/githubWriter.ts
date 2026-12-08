@@ -66,6 +66,7 @@ const SENTENCES: Record<WriteFailureKind, string> = {
   server: 'GitHub had a problem; try again later',
   network: 'could not reach GitHub; will try again',
   bad_response: 'GitHub sent a reply that was not what was expected',
+  stopped: 'PRowlet was asked to stop, so nothing was sent to GitHub',
   internal: 'the review writer hit an unexpected error; check the pull request for a review',
 }
 

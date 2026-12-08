@@ -378,7 +378,7 @@ started` when the pass failed) and exits the same way; the claim's own handling 
 be reviewed is still dropped, and a GitHub error still counts its attempt). This also holds for a signal that lands while the commits are
 being fetched: the job goes back with no attempt. If the lock file cannot be removed at the end, one line
 `prowlet: the lock file could not be removed (<code>)` goes to stderr; the exit code stays as it was, or becomes 1 if it
-was 0. A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun (its reads of the pull request, its commits and its reviews, and its one write), a stop no longer stops it: the step finishes, including any draft it decided to write, the job is recorded `done`, and the run then exits. Known limit: the watch pass and the
+was 0. A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun, a stop does not cut a write short but starts no new one: a write already sent finishes and the job is recorded `done`; a stop that lands during the step's reads (the pull request, its commits and its reviews) means the write is refused (the writer answers a `stopped` failure and sends nothing), no approval record is written, the job goes back to `queued` with no attempt and the day given back (`<repo>#<n> was stopped and is back in the queue`), and the next start reviews it again and posts it once. A draft or Comment that was sent before the stop is found by that next review (it looks at the pull request's reviews before it writes), so nothing is posted twice. Known limit: the watch pass and the
 claim's GitHub reads cannot be cut short, so a signal there takes effect only when they finish (each GitHub read has
 a 30-second timeout), and a second Ctrl-C does not force an earlier exit.
 
@@ -564,7 +564,7 @@ too but sends none; the next `prowlet start` sends them (`prowlet status` shows 
 Stopping: SIGINT, SIGTERM or SIGHUP ends a sleep at once and aborts the review in flight through the engine's abort signal
 (which ends the whole `claude` process group); the job goes back to `queued` with no attempt and today's count is taken back,
 the lock is released and the exit code is 130, 143 or 129. A stop that lands during a pass or a claim takes effect when that
-read finishes (each GitHub read has a 30-second timeout). A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun (its reads of the pull request, its commits and its reviews, and its one write), a stop no longer stops it: the step finishes, including any draft it decided to write, the job is recorded `done`, and the run then exits. Starting while another PRowlet holds the lock, a configuration
+read finishes (each GitHub read has a 30-second timeout). A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun, a stop does not cut a write short but starts no new one: a write already sent finishes and the job is recorded `done`; a stop that lands during the step's reads (the pull request, its commits and its reviews) means the write is refused (the writer answers a `stopped` failure and sends nothing), no approval record is written, the job goes back to `queued` with no attempt and the day given back (`<repo>#<n> was stopped and is back in the queue`), and the next start reviews it again and posts it once. A draft or Comment that was sent before the stop is found by that next review (it looks at the pull request's reviews before it writes), so nothing is posted twice. Starting while another PRowlet holds the lock, a configuration
 problem or a state database that cannot be opened print the lines in the table above and exit 0 or 1 without looping.
 
 | Line | What it means | Exit |
@@ -804,7 +804,7 @@ last, so `node@22` installed beside `node` would run the other major). Without t
 A restart of a live service on macOS sends SIGTERM (`launchctl kill SIGTERM`) and lets launchd start it again: `kickstart -k`
 does not document its signal, and a kill the handler never sees would leave the review's `claude` running while the job is
 claimed again. `prowlet start` answers SIGTERM by aborting the review in flight (the engine ends its whole `claude` process
-group), putting the job back with no attempt counted and exiting 143; the agent file's `KeepAlive` is `SuccessfulExit = false`,
+group), putting the job back with no attempt counted and exiting 143; the agent file's `ExitTimeOut` is 60 seconds (launchd's default is 20), so a write that has begun can finish before the SIGKILL: the token read (15 s at its limit) and the request (30 s at its limit) are 45 s, and 15 s more covers the review's own `claude` process group (10 s grace) and the lock release; `prowlet service install` and `prowlet init` rewrite and reload an installed file that lacks it, like any other change; the agent file's `KeepAlive` is `SuccessfulExit = false`,
 so any non-zero exit, 143 included, is restarted (after `ThrottleInterval`, at most once in 30 s). Then the install waits for
 a heartbeat after the restart as for any other change.
 

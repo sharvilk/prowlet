@@ -43,6 +43,11 @@ prowlet --version
 Always name the `beta` tag when you install or update. To update, run the same install
 again, then `prowlet service install` once so the background service restarts on the new code.
 
+When macOS stops the service (logout, a restart or a reload by `prowlet service install`), launchd waits 60 seconds before it ends the
+process, so a GitHub write that has begun can finish; PRowlet starts no new write after the stop is asked for, and the
+review it was posting goes back in the queue and is posted once at the next start. An agent file installed before this
+wait existed gets it from `prowlet service install` or `prowlet init`.
+
 ## Set it up
 
 ```bash

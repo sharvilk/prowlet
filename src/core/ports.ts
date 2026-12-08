@@ -146,8 +146,9 @@ export type AppPorts = {
   /**
    * The approval path's writer: the drafts and Comments, the fixed-event approval, and the dismissal of
    * PRowlet's own approval; built on first use, then the same instance. Held only by the publish step's approval branch and the head-move pass; same token source.
+   * Given a stop signal, every call answers the `stopped` failure without sending anything once the signal is aborted.
    */
-  approvalWriter(): ApprovalWriter & WithdrawWriter
+  approvalWriter(stop?: AbortSignal): ApprovalWriter & WithdrawWriter
   /** Looks for the owner's open Claude Code sessions. */
   sessions(): SessionDetector
   /** Disk space PRowlet's own clones use, in bytes (0 when there are none). */

@@ -271,7 +271,11 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           limits: state.config.limits,
           memory: headMoveMemory,
           approval: {
-            writer: () => app.approvalWriter(),
+            writer: () => {
+              // A pass that finds the stop already asked starts no write: the hold is left for the next start.
+              if (stop.aborted) throw new Error('a stop was requested')
+              return app.approvalWriter(stop)
+            },
             readState: (repo, number) => readPrState(deps.http, repo, number),
             readSettings: (repo) => postSettingsNow(state, repo),
             sleep: (ms) => sleeper.sleep(ms, stop),

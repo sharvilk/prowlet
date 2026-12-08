@@ -62,6 +62,13 @@ const SYSTEM_FOLDERS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
 const LAUNCHCTL = '/bin/launchctl'
 const TOOL_TIMEOUT_MS = 30_000
 const THROTTLE_SECONDS = 30
+/**
+ * How long launchd waits after SIGTERM before it sends SIGKILL (its default is 20 s). One GitHub write that has
+ * begun must be able to finish: the owner's token read (15 s at its limit) and the request (30 s at its limit)
+ * are 45 s, and 15 s more covers ending a review in flight (10 s grace before its `claude` group is killed) and
+ * releasing the lock. systemd already waits 90 s, so the unit needs nothing.
+ */
+export const EXIT_TIMEOUT_SECONDS = 60
 /** A Homebrew node's versioned path; the formula's `opt/<formula>/bin/node` link survives upgrades. */
 const HOMEBREW_NODE = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/
 
@@ -149,6 +156,8 @@ export function launchdPlist(input: FileInput): string {
     '  </dict>',
     '  <key>ThrottleInterval</key>',
     `  <integer>${THROTTLE_SECONDS}</integer>`,
+    '  <key>ExitTimeOut</key>',
+    `  <integer>${EXIT_TIMEOUT_SECONDS}</integer>`,
     '  <key>StandardOutPath</key>',
     `  <string>${xml(input.logPath)}</string>`,
     '  <key>StandardErrorPath</key>',

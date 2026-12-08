@@ -10,6 +10,7 @@ import { checkoutLimitMs } from '../../src/core/runner.js'
 import {
   PLIST_MARKER,
   reviewLimitMs,
+  EXIT_TIMEOUT_SECONDS,
   launchdPlist,
   systemdUnit,
   waitForHeartbeat,
@@ -64,6 +65,8 @@ const GOLDEN_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
   </dict>
   <key>ThrottleInterval</key>
   <integer>30</integer>
+  <key>ExitTimeOut</key>
+  <integer>60</integer>
   <key>StandardOutPath</key>
   <string>/home/test/.prowlet/prowlet.log</string>
   <key>StandardErrorPath</key>
@@ -101,6 +104,11 @@ WantedBy=default.target
 describe('the startup files', () => {
   it('the LaunchAgent is exactly this text', () => {
     assert.equal(launchdPlist(INPUT), GOLDEN_PLIST)
+  })
+
+  it('the LaunchAgent gives launchd 60 seconds between SIGTERM and SIGKILL', () => {
+    assert.match(launchdPlist(INPUT), /<key>ExitTimeOut<\/key>\s*<integer>60<\/integer>/)
+    assert.equal(EXIT_TIMEOUT_SECONDS, 60)
   })
 
   it('the systemd unit is exactly this text', () => {
@@ -147,6 +155,21 @@ describe('service install', () => {
       files: { [PLIST]: OLD_PLIST },
       loaded: true,
     })
+    const { code } = await r.prowlet('service', 'install')
+    assert.equal(code, 0)
+    assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)
+    const bootout = r.calls.findIndex((c) => c.startsWith('launchctl bootout'))
+    const bootstrap = r.calls.findIndex((c) => c.startsWith('launchctl bootstrap'))
+    assert.ok(bootout >= 0 && bootstrap > bootout)
+  })
+
+  it('an installed file from before ExitTimeOut counts as changed: it is rewritten and the service reloaded', async () => {
+    const withoutIt = GOLDEN_PLIST.replace(
+      '  <key>ExitTimeOut</key>\n  <integer>60</integer>\n',
+      '',
+    )
+    assert.notEqual(withoutIt, GOLDEN_PLIST)
+    const r = await rig({ passOnSleep: 1, files: { [PLIST]: withoutIt }, loaded: true })
     const { code } = await r.prowlet('service', 'install')
     assert.equal(code, 0)
     assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)

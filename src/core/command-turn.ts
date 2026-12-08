@@ -575,9 +575,21 @@ export async function claimAndReview(
       notified,
       now: clock.now(),
       http: publishHttp,
-      writer: () => app.approvalWriter(),
+      writer: () => app.approvalWriter(stop),
+      stopped: () => stop.aborted,
       sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
     })
+    if (step.stopped === true) {
+      // A stop that arrived during the publish step's reads: the write was refused, so the job is queued again.
+      settle(() => store.abandonClaim(job.jobId, clock.now(), ticket.day))
+      log({
+        kind: 'review_requeued',
+        ...target,
+        detail: 'the review was stopped before it was posted: back in the queue',
+      })
+      say(`${prefix}; review: ${label} was stopped and is back in the queue`)
+      return { code: STOPPED, ran: true }
+    }
     const doneAt = clock.now()
     finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt, notified)
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`

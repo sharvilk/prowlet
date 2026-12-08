@@ -97,6 +97,44 @@ describe('the GitHub reader and the review writer', () => {
     assert.equal('deletePendingReview' in a.approvalWriter(), false)
   })
 
+  it('given a stop signal, send nothing once it is aborted and refuse with the stopped failure', async () => {
+    let sent = 0
+    const ok = (): Promise<{ ok: true; reviewId: number }> => {
+      sent++
+      return Promise.resolve({ ok: true, reviewId: 1 })
+    }
+    const a = nodeApp({
+      env: {},
+      home: '/home/t',
+      processes: { run: () => Promise.reject(new Error('no program may be started')) },
+      clock: systemClock,
+      selfPid: 1,
+      makeWriter: () => ({
+        createPendingReview: ok,
+        createCommentReview: ok,
+        createApprovalReview: ok,
+        dismissReview: () => Promise.resolve({ ok: true, reviewId: 1, state: 'DISMISSED' }),
+        deletePendingReview: () => Promise.resolve({ ok: true }),
+      }),
+    })
+    const stop = new AbortController()
+    const writer = a.approvalWriter(stop.signal)
+    const input = { repo: 'a/b', number: 1, commitId: 'c'.repeat(40), body: '', comments: [] }
+    assert.equal((await writer.createCommentReview(input)).ok, true)
+    stop.abort()
+    for (const call of [
+      writer.createPendingReview(input),
+      writer.createCommentReview(input),
+      writer.createApprovalReview(input),
+      writer.dismissReview({ repo: 'a/b', number: 1, reviewId: 2, message: 'm' }),
+    ]) {
+      const result = await call
+      assert.equal(result.ok, false)
+      assert.equal(!result.ok && result.kind, 'stopped')
+    }
+    assert.equal(sent, 1, 'only the call made before the stop was sent')
+  })
+
   it('give the real writer a token source it asks for each request, never a copy of the token', () => {
     const a = app()
     assert.equal(typeof a.approvalWriter().createPendingReview, 'function')
