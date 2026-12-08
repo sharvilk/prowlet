@@ -2747,7 +2747,7 @@ A handler's reads are bounded but synchronous, and the review loop and the serve
 between two steps of the loop and holds the loop while it reads. The worst is `/api/inbox` at the largest inbox: its
 scan for superseded notifications (`listSupersedingNotifications`) takes up to about half a second. The 1.5 s inbox cache
 means a poller or several tabs cost one such read per change or per 1.5 s, not one per request; every other endpoint reads
-a few capped queries and one `lock.inspect()` (a file read, for `/api/inbox` and `/api/health` only). The 5 s timer cannot
+a few capped queries and one `lock.inspect()` (a file read, for `/api/inbox` and `/api/health` only; the API runs inside the process that holds the lock, so it always answers `service.running: true` with that process's id, and the window's state line says Paused or Running from `paused`). The 5 s timer cannot
 interrupt a synchronous read; it limits a handler that waits.
 
 ### The window page and how it gets a session

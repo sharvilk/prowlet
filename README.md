@@ -340,7 +340,7 @@ An item of `needsYou` or `recent`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `service` | `{ running, pid }` | whether a service holds the lock; `pid` is null when none |
+| `service` | `{ running, pid }` | whether a service holds the lock; `pid` is null when none. The window is served by the process that holds the lock, so from the window it is always running |
 | `lastCheckAt` | text or null | the last watch pass, ISO 8601 |
 | `paused` | `{ by, since }` or null | `by` is `you`, or `prowlet` when the usage limit kept coming back; `since` is ISO 8601 text and can be null |
 | `adminSwitchedOff` | boolean | an administrator switched Claude off for the account |

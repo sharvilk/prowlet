@@ -89,6 +89,7 @@ type Render = {
   canSelectTab(last: unknown, hash: string, tab: string, name: string): boolean
   escapeAction(open: boolean, inside: boolean): { close: boolean; focusMenu: boolean }
   frameErrorView(): Node[]
+  newNavigationFocus(): { next(): boolean }
 }
 type State = { failedSince: number | null; needs: number | null; service: string | null }
 
@@ -2083,5 +2084,20 @@ describe('a tooltip for an empty title', () => {
     const view = render.sidebarView(inbox({ needsYou: [item({ title: '' })], recent: [] }), '#/')
     const link = build(view).elements.find((e) => e.name === 'a')
     assert.equal(link?.attrs['title'], 'acme/api#412')
+  })
+})
+
+describe('focus on the page heading', () => {
+  it('moves focus to the page heading on a later navigation, never on the first load', () => {
+    const focus = render.newNavigationFocus()
+    assert.equal(focus.next(), false)
+    assert.equal(focus.next(), true)
+    assert.equal(focus.next(), true)
+    assert.equal(render.newNavigationFocus().next(), false)
+  })
+
+  it('asks the first navigation of the page script for no focus move, and later ones for one', () => {
+    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(script, /render\(\{ moveFocus: navigation\.next\(\), manual: false \}\)/)
   })
 })
