@@ -23,6 +23,39 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
+/**
+ * Whether the condition a notification is about still stands, from the state database alone. A
+ * notification about a pull request has no condition and is never "standing".
+ */
+export function conditionStands(
+  item: Pick<WaitingNotification, 'condition' | 'episode'>,
+  state: WatchState,
+): boolean {
+  const key = conditionKey(item)
+  if (key === 'breaker') return readBreaker(state.breaker).raised
+  // Two notices share the usage-limit condition: an administrator's switch-off (cleared by a review
+  // that works) and PRowlet's own pause (cleared by `prowlet resume`).
+  if (key === 'usage_limit:admin') return state.adminPause !== null
+  if (key === 'usage_limit') return state.paused && state.pausedFor === 'usage-limit'
+  return false
+}
+
+/**
+ * Which standing thing a condition notice is about: `breaker`, `usage_limit` (PRowlet's own pause) or
+ * `usage_limit:admin` (an administrator's switch-off); null for a notice about a pull request.
+ */
+export function conditionKey(
+  item: Pick<WaitingNotification, 'condition' | 'episode'>,
+): 'breaker' | 'usage_limit' | 'usage_limit:admin' | null {
+  if (item.condition === 'breaker') return 'breaker'
+  if (item.condition === 'usage_limit') {
+    return item.episode?.startsWith(`usage_limit:${ADMIN_EPISODE}`) === true
+      ? 'usage_limit:admin'
+      : 'usage_limit'
+  }
+  return null
+}
+
 export async function readTouch(
   http: GithubHttp,
   item: WaitingNotification,
@@ -30,16 +63,7 @@ export async function readTouch(
   now: number,
   signal?: AbortSignal,
 ): Promise<TouchReading> {
-  if (item.condition === 'breaker') {
-    return readBreaker(state.breaker).raised ? 'untouched' : 'touched'
-  }
-  if (item.condition === 'usage_limit') {
-    // Two notices share the condition: an administrator's switch-off (cleared by a review that
-    // works) and PRowlet's own pause (cleared by `prowlet resume`).
-    const admin = item.episode?.startsWith(`usage_limit:${ADMIN_EPISODE}`) === true
-    if (admin) return state.adminPause !== null ? 'untouched' : 'touched'
-    return state.paused && state.pausedFor === 'usage-limit' ? 'untouched' : 'touched'
-  }
+  if (item.condition !== null) return conditionStands(item, state) ? 'untouched' : 'touched'
   if (item.repo === null || item.number === null || !REPO.test(item.repo)) return 'unknown'
   try {
     const options = signal === undefined ? {} : { signal }

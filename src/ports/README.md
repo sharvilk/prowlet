@@ -766,7 +766,7 @@ The notification outbox is part of the store: `raiseNotification` (null when the
 `listUnsent` (not sent, not dry, not waiting for a retry), `countUnsent`, `countGivenUp(maxAttempts)` (rows recorded after that many failed sends, not dry, still stored), `markSent`, `markHandled` (nothing to send to:
 recorded as handled and never reminded about), `markSendFailed` (a retry, then `gave_up` at the limit, also never
 reminded about), `listWaiting`, `markTouched`, `raiseReminder` (marks the item reminded and writes its
-`reminder` row in one transaction, so a reminder is never raised twice), `deferTouchCheck` and `listRecent`. The ports
+`reminder` row in one transaction, so a reminder is never raised twice), `deferTouchCheck`, `listRecent`, `listInboxCandidates(limit)` (the inbox's waiting rows by SQL, the newest `limit`, whatever the touch-retry or reminder state) and `listSupersedingNotifications(candidates)` (for each candidate's pull request, the non-dry, non-reminder rows newer than its oldest candidate, by SQL over the notifications table, with no new index). The ports
 the sender needs are `Ports.notifier(settings)` (the real one is `createNotifier`; `start` calls it with the `[notify]` settings in force at each send, so a change in config.toml applies without a restart) and `Ports.deadlines` (the real one is
 `systemSleeper`, a separate sleeper so a send's time limit never moves the loop's clock in a test).
 

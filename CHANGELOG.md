@@ -10,6 +10,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; PRowlet checks each once, when its
+  4-hour reminder is due), what finished in the last day, and whether
+  PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
+  one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
+
 ### Fixed
 
 - A held approval whose head already had its approval record, left by a process that ended between the record and
@@ -21,6 +28,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   with such an approval, or one whose approval write was not confirmed, is no longer forgotten before it is looked
   for, so an approval found on it is still taken back; and an unconfirmed approval is no longer given up on because
   its review list could not be read.
+- Notifications and `prowlet inbox` now drop every character Unicode marks as default-ignorable (the soft hyphen, the
+  Hangul fillers, the variation selectors including the supplement, the Arabic letter mark, the combining grapheme
+  joiner, the Mongolian vowel separator and the tag characters) from text taken from a pull request.
 
 ## [0.1.0-beta.5] - 2026-12-07
 

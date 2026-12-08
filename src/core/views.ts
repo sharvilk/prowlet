@@ -1,0 +1,526 @@
+// The view models: what PRowlet knows, as plain data, computed from the state database's rows and
+// nothing else. Every function here is pure (no clock, no I/O, no printing; `now` is an argument), so the
+// terminal screens, `--json` and any later viewer show the same facts.
+//
+//   store rows ──► inboxView ─────► what needs you, what just finished, health
+//              ├─► pullView ──────► everything recorded about one pull request
+//              ├─► activityView ──► the history, newest first
+//              ├─► usageView ─────► attempts and sums
+//              └─► healthView ────► service, holds, queue, today
+//
+// Outside text: a pull request's title is the only text a stranger wrote. It is cleaned the way the
+// notifier cleans it (invisible and control characters out, one line, cut) and secrets are redacted; it
+// is never used to build a link. Every other string is PRowlet's own fixed wording (a notification's
+// summary, an event's detail) and is cleaned as well, as a precaution.
+
+import { breakerHold, readBreaker } from './breaker.js'
+import { cleanLine, LIMITS } from './notifyEvent.js'
+import type { FindingCounts, NotifyKind } from './notifyEvent.js'
+import type { StoredNotification } from './notifications.js'
+import { MAX_SUMMARY_CHARS, pullRequestUrl } from './notifications.js'
+import { redactHomePaths, redactSecrets } from './redact.js'
+import { readStoredReserve } from './reserve.js'
+import type { StoredReserve } from './reserve.js'
+import { conditionKey, conditionStands } from './touched.js'
+import { attemptsOf, totalsOf } from './usageReport.js'
+import type { UsageAttempt } from './usageReport.js'
+import type { UsageTotals } from './usage.js'
+import type { StoredOutcome, WatchStore } from './watch-ports.js'
+import type {
+  QueuedJob,
+  QueueState,
+  StoredEvent,
+  StoredPassUsage,
+  WatchState,
+} from './watch-types.js'
+import { localDay } from './zonedTime.js'
+
+/** The version of the JSON `prowlet inbox --json` prints; it changes only when a field is removed or its meaning changes. */
+export const INBOX_VERSION = 1
+
+/** One day in milliseconds. */
+export const DAY_MS = 24 * 60 * 60 * 1000
+
+/** How long a finished review stays under "recent": a day. */
+export const RECENT_WINDOW_MS = DAY_MS
+/** The most rows "recent" shows, whatever the window holds. */
+export const RECENT_MAX = 10
+/** How many of the newest notification rows `recent` reads; older rows are not looked at. */
+export const INBOX_ROWS = 500
+/**
+ * The most waiting rows the inbox looks at: the newest 1000 untouched draft-ready and needs-you rows. Older
+ * ones are not shown, and `truncated` says so. Rows that no longer wait on the owner still take a place: a
+ * superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to.
+ */
+export const INBOX_CANDIDATE_LIMIT = 1000
+
+const WAITING_KINDS: readonly NotifyKind[] = ['draft_ready', 'needs_you']
+const RECENT_KINDS: readonly NotifyKind[] = ['approved', 'no_findings', 'posted', 'failed']
+const OUTSIDE_TEXT_MAX = 1000
+const REPO = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
+
+/** A pull request's title or any stored line, made safe to show: one line, no invisible characters, no secrets, cut. */
+export function cleanText(text: unknown, max: number): string {
+  const first = cleanLine(text, OUTSIDE_TEXT_MAX)
+  return cleanLine(redactHomePaths(redactSecrets(first).text).text, max)
+}
+
+/**
+ * The address of a pull request on GitHub, built from the stored repository and number only; null when
+ * either is not a plain `owner/name` and a positive whole number.
+ */
+export function pullRequestLink(repo: string | null, number: number | null): string | null {
+  if (repo === null || number === null) return null
+  if (!isPlainRepo(repo) || !Number.isSafeInteger(number) || number < 1) return null
+  return pullRequestUrl(repo, number)
+}
+
+/** A plain `owner/name`: the allowed characters only, and neither part is `.` or `..`. */
+function isPlainRepo(repo: string): boolean {
+  return REPO.test(repo) && !repo.split('/').some((part) => part === '.' || part === '..')
+}
+
+/** A stored repository made safe to show: as stored when it is a plain `owner/name`, else cleaned like any outside text. */
+function cleanRepo(repo: string | null): string | null {
+  if (repo === null) return null
+  return isPlainRepo(repo) ? repo : cleanText(repo, LIMITS.repo)
+}
+
+// ---------------------------------------------------------------------------------------------
+// health
+
+export type HealthInput = {
+  state: WatchState
+  /** Who holds the lock of a running service, as the lock file reports it. */
+  lock: { held: false } | { held: true; pid: number }
+  /** The jobs in the states `reviewing`, `queued`, `backlog` and `failed` (others are ignored). */
+  jobs: readonly QueuedJob[]
+  /** Reviews finished today, in the owner's time zone. */
+  reviewsToday: number
+  /** Pass rows that include today's (older ones are ignored). */
+  usage: readonly StoredPassUsage[]
+  zone: string
+  now: number
+}
+
+export type HealthView = {
+  service: { running: boolean; pid: number | null }
+  /** When the last watch pass ran (ms); null before any. */
+  lastCheckAt: number | null
+  /** Reviewing is paused: by the owner, or by PRowlet because the usage limit kept coming back. */
+  paused: { by: 'you' | 'prowlet'; since: number | null } | null
+  /** An administrator switched Claude off for the account. */
+  adminSwitchedOff: boolean
+  /** Reviews are held after failing in a row; `until` is null while the next review is the test. */
+  breaker: { until: number | null } | null
+  /** Reviews wait for the Claude usage limit to end. */
+  usageLimit: { until: number } | null
+  /** Reviews wait out a rate-limit throttle. */
+  throttle: { until: number } | null
+  /** Background checks wait for GitHub requests to come back; only while a service is running. */
+  reserve: StoredReserve | null
+  /** The service stopped while a review was running. */
+  interrupted: boolean
+  queue: { reviewing: number; queued: number; backlog: number; failed: number }
+  today: {
+    reviews: number
+    attempts: number
+    outputTokens: number | null
+    costUsd: number | null
+    /** Some figure was not reported or is partial. */
+    partial: boolean
+  }
+}
+
+const countState = (jobs: readonly QueuedJob[], state: QueueState): number =>
+  jobs.filter((j) => j.state === state).length
+
+export function healthView(input: HealthInput): HealthView {
+  const { state, lock, jobs, now } = input
+  const day = localDay(now, input.zone)
+  const attempts = attemptsOf(input.usage).filter((a) => localDay(a.at, input.zone) === day)
+  const used = totalsOf(attempts)
+  const breaker = readBreaker(state.breaker)
+  const usageLimit = state.usageLimit
+  const queue = {
+    reviewing: countState(jobs, 'reviewing'),
+    queued: countState(jobs, 'queued'),
+    backlog: countState(jobs, 'backlog'),
+    failed: countState(jobs, 'failed'),
+  }
+  return {
+    service: { running: lock.held, pid: lock.held ? lock.pid : null },
+    lastCheckAt: state.lastPassAt,
+    paused: state.paused
+      ? { by: state.pausedFor === 'usage-limit' ? 'prowlet' : 'you', since: state.pausedAt }
+      : null,
+    adminSwitchedOff: state.adminPause !== null,
+    breaker: breaker.raised ? { until: breakerHold(breaker, now) } : null,
+    usageLimit:
+      usageLimit !== null && !usageLimit.cleared && usageLimit.until > now
+        ? { until: usageLimit.until }
+        : null,
+    throttle:
+      state.throttle !== null && state.throttle.until > now
+        ? { until: state.throttle.until }
+        : null,
+    reserve: lock.held ? readStoredReserve(state.requestReserve, now) : null,
+    interrupted: !lock.held && queue.reviewing > 0,
+    queue,
+    today: {
+      reviews: input.reviewsToday,
+      attempts: used.attempts,
+      outputTokens: used.outputTokens,
+      costUsd: used.costUsd,
+      partial: used.unreportedPasses > 0 || used.partialPasses > 0,
+    },
+  }
+}
+
+/** The store reads `readHealth` makes. */
+export type HealthStore = Pick<WatchStore, 'getState' | 'listJobs' | 'reviewsOn' | 'listUsage'>
+
+/** `healthView` over what the store holds: the one place that decides which rows health is made from. */
+export function readHealth(
+  store: HealthStore,
+  lock: HealthInput['lock'],
+  zone: string,
+  now: number,
+): HealthView {
+  return healthView({
+    state: store.getState(),
+    lock,
+    jobs: store.listJobs(['queued', 'backlog', 'reviewing', 'failed']),
+    reviewsToday: store.reviewsOn(localDay(now, zone)),
+    usage: store.listUsage(now - 2 * DAY_MS),
+    zone,
+    now,
+  })
+}
+
+// ---------------------------------------------------------------------------------------------
+// inbox
+
+export type InboxItem = {
+  /** The notification row's id; stable for as long as the row is kept. */
+  id: number
+  kind: NotifyKind
+  /** The repository name as stored (cleaned when it is not a plain `owner/name`); null for a notice about PRowlet itself. */
+  repo: string | null
+  number: number | null
+  /** The pull request's title, cleaned: outside text. For a notice about PRowlet, its fixed title. */
+  title: string
+  /** Why it needs you, or what happened: PRowlet's own sentence; null when it has none. */
+  why: string | null
+  counts: FindingCounts | null
+  /** When it began waiting (or, under recent, when it ended), in ms since the epoch. */
+  at: number
+  ageMs: number
+  /** `https://github.com/<owner>/<repo>/pull/<number>`, built from `repo` and `number`; null when there is no pull request. */
+  url: string | null
+}
+
+export type InboxInput = {
+  /** The newest notification rows, in any order (`listRecent(INBOX_ROWS)`): `recent` reads them. */
+  notifications: readonly StoredNotification[]
+  /**
+   * The candidate waiting rows, newest first, asked for with one more than the limit
+   * (`listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)`): the newest `INBOX_CANDIDATE_LIMIT` are looked at, and a row
+   * past them only says that older ones exist. `isWaiting` still decides.
+   */
+  waiting: readonly StoredNotification[]
+  /** What can supersede the candidates, however many newer rows exist (`listSupersedingNotifications(waiting)`). */
+  superseding: readonly StoredNotification[]
+  /** Jobs that are `queued`, `reviewing` or `backlog`; any other state is ignored. */
+  jobs: readonly QueuedJob[]
+  state: WatchState
+  now: number
+}
+
+export type InboxView = {
+  version: typeof INBOX_VERSION
+  generatedAt: number
+  counts: {
+    needsYou: number
+    /**
+     * Items that wait on nobody any more: their pull request has a newer head or a newer notice, or a newer
+     * notice for the same condition stands.
+     */
+    superseded: number
+  }
+  /** More candidates than `INBOX_CANDIDATE_LIMIT` exist: the oldest are not looked at, so not shown. */
+  truncated: boolean
+  needsYou: InboxItem[]
+  recent: InboxItem[]
+  health: HealthView
+}
+
+const stamp = (n: StoredNotification): number => n.notifiedAt ?? n.createdAt
+
+function itemOf(n: StoredNotification, now: number): InboxItem {
+  const at = stamp(n)
+  return {
+    id: n.id,
+    kind: n.kind,
+    repo: cleanRepo(n.repo),
+    number: n.number,
+    title: cleanText(n.title, LIMITS.prTitle),
+    why: n.summary === null || n.summary === '' ? null : cleanText(n.summary, MAX_SUMMARY_CHARS),
+    counts: n.counts,
+    at,
+    ageMs: Math.max(0, now - at),
+    url: pullRequestLink(n.repo, n.number),
+  }
+}
+
+/** Newest first; the row id breaks a tie. */
+const newestFirst = (a: StoredNotification, b: StoredNotification): number =>
+  stamp(b) - stamp(a) || b.id - a.id
+
+const samePull = (a: StoredNotification, b: StoredNotification): boolean =>
+  a.repo !== null && a.repo === b.repo && a.number === b.number
+
+/**
+ * A waiting item is still waiting when it has not been touched since it was sent (`lastTouchedAt` is null
+ * or earlier). A dry run's row is never waiting. The service writes `lastTouchedAt` only when it checks
+ * an item at its 4-hour reminder, so a reminded item stays waiting until its pull request moves on.
+ */
+function isWaiting(n: StoredNotification, state: WatchState): boolean {
+  if (n.dry || !WAITING_KINDS.includes(n.kind)) return false
+  if (n.condition !== null) return conditionStands(n, state)
+  return n.lastTouchedAt === null || n.lastTouchedAt < stamp(n)
+}
+
+/**
+ * The pull request moved on after the item: a later notice about it for another head, a later item that
+ * waits on the owner, or a job queued later for another head. The store alone says so; whether the
+ * owner handled the item or GitHub closed the pull request is known only if the service's one check, at
+ * the item's 4-hour reminder, found it touched.
+ */
+function isSuperseded(
+  n: StoredNotification,
+  all: readonly StoredNotification[],
+  jobs: readonly QueuedJob[],
+): boolean {
+  if (n.repo === null || n.number === null) return false
+  const later = all.some(
+    (m) =>
+      m.id > n.id &&
+      !m.dry &&
+      m.kind !== 'reminder' &&
+      samePull(n, m) &&
+      (WAITING_KINDS.includes(m.kind) || (m.headSha !== null && m.headSha !== n.headSha)),
+  )
+  if (later) return true
+  return jobs.some(
+    (j) =>
+      j.repo === n.repo &&
+      j.number === n.number &&
+      j.headSha !== n.headSha &&
+      j.createdAt > stamp(n) &&
+      (j.state === 'queued' || j.state === 'reviewing' || j.state === 'backlog'),
+  )
+}
+
+/**
+ * A condition raised twice before the service marked the first notice touched leaves two standing rows
+ * for the same thing; the newest one stays. `rows` is newest first.
+ */
+function dropRepeatedConditions(rows: readonly StoredNotification[]): StoredNotification[] {
+  const seen = new Set<string>()
+  return rows.filter((n) => {
+    const key = conditionKey(n)
+    if (key === null) return true
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+export function inboxView(input: InboxInput, health: HealthView): InboxView {
+  const { notifications, jobs, state, now } = input
+  const waiting = input.waiting
+    .slice(0, INBOX_CANDIDATE_LIMIT)
+    .filter((n) => isWaiting(n, state))
+    .sort(newestFirst)
+  const live = dropRepeatedConditions(waiting).filter(
+    (n) => !isSuperseded(n, input.superseding, jobs),
+  )
+  const recent = notifications
+    .filter((n) => !n.dry && RECENT_KINDS.includes(n.kind) && now - stamp(n) <= RECENT_WINDOW_MS)
+    .sort(newestFirst)
+    .slice(0, RECENT_MAX)
+  return {
+    version: INBOX_VERSION,
+    generatedAt: now,
+    counts: { needsYou: live.length, superseded: waiting.length - live.length },
+    truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
+    needsYou: live.map((n) => itemOf(n, now)),
+    recent: recent.map((n) => itemOf(n, now)),
+    health,
+  }
+}
+
+/** An absolute time as ISO 8601 text, the way `prowlet usage --json` writes it. */
+const iso = (ms: number): string => new Date(ms).toISOString()
+const isoOrNull = (ms: number | null): string | null => (ms === null ? null : iso(ms))
+
+/** The document `prowlet inbox --json` prints: the view with every absolute time as ISO 8601 text; `ageMs` stays a number. */
+export type InboxDocument = Omit<InboxView, 'generatedAt' | 'needsYou' | 'recent' | 'health'> & {
+  generatedAt: string
+  needsYou: (Omit<InboxItem, 'at'> & { at: string })[]
+  recent: (Omit<InboxItem, 'at'> & { at: string })[]
+  health: Omit<
+    HealthView,
+    'lastCheckAt' | 'paused' | 'breaker' | 'usageLimit' | 'throttle' | 'reserve'
+  > & {
+    lastCheckAt: string | null
+    paused: { by: 'you' | 'prowlet'; since: string | null } | null
+    breaker: { until: string | null } | null
+    usageLimit: { until: string } | null
+    throttle: { until: string } | null
+    reserve: (Omit<StoredReserve, 'until'> & { until: string }) | null
+  }
+}
+
+export function inboxDocument(view: InboxView): InboxDocument {
+  const { health } = view
+  const item = (i: InboxItem): InboxDocument['needsYou'][number] => ({ ...i, at: iso(i.at) })
+  return {
+    ...view,
+    generatedAt: iso(view.generatedAt),
+    needsYou: view.needsYou.map(item),
+    recent: view.recent.map(item),
+    health: {
+      ...health,
+      lastCheckAt: isoOrNull(health.lastCheckAt),
+      paused:
+        health.paused === null ? null : { ...health.paused, since: isoOrNull(health.paused.since) },
+      breaker: health.breaker === null ? null : { until: isoOrNull(health.breaker.until) },
+      usageLimit: health.usageLimit === null ? null : { until: iso(health.usageLimit.until) },
+      throttle: health.throttle === null ? null : { until: iso(health.throttle.until) },
+      reserve:
+        health.reserve === null ? null : { ...health.reserve, until: iso(health.reserve.until) },
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// one pull request
+
+export type PullInput = {
+  repo: string
+  number: number
+  notifications: readonly StoredNotification[]
+  jobs: readonly QueuedJob[]
+  outcomes: readonly StoredOutcome[]
+  events: readonly StoredEvent[]
+  state: WatchState
+  now: number
+}
+
+export type PullView = {
+  repo: string
+  number: number
+  url: string | null
+  /** The newest title any record carries, cleaned. */
+  title: string | null
+  /** The job states, newest first. */
+  jobs: { id: number; state: QueueState; headSha: string; at: number }[]
+  /** What the finished reviews did, newest first. */
+  outcomes: { kind: StoredOutcome['kind']; headSha: string; at: number }[]
+  /** Notifications about it, newest first; `waiting` is true while one still waits on you. */
+  notifications: (InboxItem & { waiting: boolean })[]
+  /** The history rows about it, newest first. */
+  activity: ActivityRow[]
+}
+
+export function pullView(input: PullInput): PullView {
+  const { repo, number, now } = input
+  const mine = input.notifications
+    .filter((n) => n.repo === repo && n.number === number)
+    .sort(newestFirst)
+  const jobs = input.jobs
+    .filter((j) => j.repo === repo && j.number === number)
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id)
+  const newestJob = jobs[0]
+  const newestNotification = mine[0]
+  return {
+    repo,
+    number,
+    url: pullRequestLink(repo, number),
+    title:
+      newestJob !== undefined
+        ? cleanText(newestJob.title, LIMITS.prTitle)
+        : newestNotification !== undefined
+          ? cleanText(newestNotification.title, LIMITS.prTitle)
+          : null,
+    jobs: jobs.map((j) => ({ id: j.id, state: j.state, headSha: j.headSha, at: j.updatedAt })),
+    outcomes: input.outcomes
+      .filter((o) => o.repo === repo && o.number === number)
+      .sort((a, b) => b.outcomeAt - a.outcomeAt || b.jobId - a.jobId)
+      .map((o) => ({ kind: o.kind, headSha: o.postedHead, at: o.outcomeAt })),
+    notifications: mine.map((n) => ({
+      ...itemOf(n, now),
+      waiting: isWaiting(n, input.state) && !isSuperseded(n, input.notifications, input.jobs),
+    })),
+    activity: activityView(
+      input.events.filter((e) => e.repo === repo && e.number === number),
+      Number.MAX_SAFE_INTEGER,
+    ),
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// activity
+
+export type ActivityRow = {
+  id: number
+  at: number
+  repo: string | null
+  number: number | null
+  headSha: string | null
+  /** PRowlet's own sentence. */
+  detail: string
+}
+
+/** The newest `limit` history rows, newest first. */
+export function activityView(events: readonly StoredEvent[], limit: number): ActivityRow[] {
+  return [...events]
+    .sort((a, b) => b.at - a.at || b.id - a.id)
+    .slice(0, limit)
+    .map((e) => ({
+      id: e.id,
+      at: e.at,
+      repo: e.repo,
+      number: e.number,
+      headSha: e.headSha,
+      detail: cleanText(e.detail, MAX_SUMMARY_CHARS),
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// usage
+
+export type UsageView = {
+  attempts: UsageAttempt[]
+  totals: {
+    today: UsageTotals & { attempts: number }
+    last7Days: UsageTotals & { attempts: number }
+    allTime: UsageTotals & { attempts: number }
+  }
+}
+
+/** All attempts (newest first) with the sums for today (the owner's calendar day), the last 7 days and all time. */
+export function usageView(rows: readonly StoredPassUsage[], zone: string, now: number): UsageView {
+  const all = attemptsOf(rows)
+  const day = localDay(now, zone)
+  return {
+    attempts: all,
+    totals: {
+      today: totalsOf(all.filter((a) => localDay(a.at, zone) === day)),
+      last7Days: totalsOf(all.filter((a) => a.at >= now - 7 * DAY_MS)),
+      allTime: totalsOf(all),
+    },
+  }
+}

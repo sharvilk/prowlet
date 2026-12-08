@@ -1462,6 +1462,49 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         .reverse()
     },
 
+    listInboxCandidates(limit) {
+      // Rows the service never marks touched (a reminded item, one with nobody to send to) stay
+      // candidates for good, so the table can hold more than any screen could show; the newest `limit`
+      // are kept and the oldest, longest-ignored rows fall off.
+      return all(
+        `SELECT * FROM notifications
+         WHERE kind IN ('draft_ready', 'needs_you') AND dry = 0
+           AND (last_touched_at IS NULL OR last_touched_at < COALESCE(notified_at, created_at))
+         ORDER BY id DESC LIMIT ?`,
+        limit,
+      ).map(toNotification)
+    },
+
+    listSupersedingNotifications(candidates) {
+      // No index on repo and number: this scans the notifications table, which keeps every row unless
+      // `notifications_kept` is set. SQLite builds a temporary index per batch; measured at about 1-2 ms for
+      // 50 candidate pull requests over 50,000 rows, and about half a second for 1000 over 100,000.
+      const oldest = new Map<string, { repo: string; number: number; id: number }>()
+      for (const c of candidates) {
+        if (c.repo === null || c.number === null) continue
+        const key = `${c.repo}#${c.number}`
+        const seen = oldest.get(key)
+        if (seen === undefined || c.id < seen.id) {
+          oldest.set(key, { repo: c.repo, number: c.number, id: c.id })
+        }
+      }
+      const pulls = [...oldest.values()]
+      const found: StoredNotification[] = []
+      // 300 pull requests a query keeps the bound variables (3 each) far under SQLite's limit.
+      for (let i = 0; i < pulls.length; i += 300) {
+        const chunk = pulls.slice(i, i + 300)
+        const rows = all(
+          `WITH pulls(repo, number, min_id) AS (VALUES ${chunk.map(() => '(?, ?, ?)').join(', ')})
+           SELECT n.* FROM notifications n
+           JOIN pulls p ON n.repo = p.repo AND n.number = p.number
+           WHERE n.id > p.min_id AND n.dry = 0 AND n.kind <> 'reminder'`,
+          ...chunk.flatMap((p) => [p.repo, p.number, p.id]),
+        )
+        found.push(...rows.map(toNotification))
+      }
+      return found
+    },
+
     countUnsent() {
       const row = get(
         'SELECT COUNT(*) AS n FROM notifications WHERE notified_at IS NULL AND dry = 0',
