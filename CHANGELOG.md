@@ -10,6 +10,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- A held approval whose head already had its approval record, left by a process that ended between the record and
+  the outcome, was settled without a look when the pull request moved, closed or stopped qualifying, so an approval
+  that had reached GitHub stayed there unrecorded and was never taken back. PRowlet now looks for it first, before
+  anything else about the pull request is decided and whatever the request reserve says: found, it is recorded and
+  withdrawn in the same pass when the head moved or the pull request closed; not found, it waits as an unconfirmed
+  approval and you are told; a review list that cannot be read leaves it for the next pass. A closed pull request
+  with such an approval, or one whose approval write was not confirmed, is no longer forgotten before it is looked
+  for, so an approval found on it is still taken back; and an unconfirmed approval is no longer given up on because
+  its review list could not be read.
+
+## [0.1.0-beta.5] - 2026-12-07
+
 ### Added
 
 - `[limits] reserve_requests` (off unless set; `0` is none): GitHub requests left alone for your other tools. When a
@@ -61,15 +75,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
   unopened after the top-up goes to you as needs-you, as before. The pass is listed under "Lenses that ran" as
   `top-up`, and its time limit is `[timeouts]` `topup_minutes` (5). The window for "a review is still under way" grows
   by that limit.
-- A held approval whose head already had its approval record, left by a process that ended between the record and
-  the outcome, was settled without a look when the pull request moved, closed or stopped qualifying, so an approval
-  that had reached GitHub stayed there unrecorded and was never taken back. PRowlet now looks for it first, before
-  anything else about the pull request is decided and whatever the request reserve says: found, it is recorded and
-  withdrawn in the same pass when the head moved or the pull request closed; not found, it waits as an unconfirmed
-  approval and you are told; a review list that cannot be read leaves it for the next pass. A closed pull request
-  with such an approval, or one whose approval write was not confirmed, is no longer forgotten before it is looked
-  for, so an approval found on it is still taken back; and an unconfirmed approval is no longer given up on because
-  its review list could not be read.
 
 ## [0.1.0-beta.4] - 2026-12-07
 
