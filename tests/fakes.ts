@@ -1,10 +1,12 @@
-import type { LocalApiHandle } from '../src/core/localApi.js'
+import type { LocalApiHandle, PageFiles } from '../src/core/localApi.js'
 import type {
+  BrowserPort,
   FilePort,
   Ports,
   Screen,
   SetupPorts,
   Terminal,
+  WindowClient,
   WindowListen,
   WindowPort,
 } from '../src/core/ports.js'
@@ -131,6 +133,19 @@ export type FakeWindow = WindowPort & {
   tokenFails: boolean
   /** How many session ids were handed out. */
   sessions: number
+  /** How many one-time codes or nonces were handed out. */
+  ids: number
+  /** Makes `pages` reject. */
+  pagesFail: boolean
+}
+
+/** Page files that say nothing; a test that reads the real ones passes a folder to `nodeWindow`. */
+export const FAKE_PAGES: PageFiles = {
+  'index.html': '<!doctype html><title>fake</title>',
+  'window.css': 'body{}',
+  'app.js': '',
+  'render.js': '',
+  'favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
 }
 
 export function fakeWindow(token = 'fake-token'): FakeWindow {
@@ -142,6 +157,12 @@ export function fakeWindow(token = 'fake-token'): FakeWindow {
     pid: 4242,
     newSessionId: () => `session-${++fake.sessions}`,
     sessions: 0,
+    ids: 0,
+    pagesFail: false,
+    randomId: () => `id-${++fake.ids}-0123456789abcdef`,
+    hmac: (key, text) => `hmac(${key},${text})`,
+    pages: () =>
+      fake.pagesFail ? Promise.reject(new Error('no pages')) : Promise.resolve(FAKE_PAGES),
     token: () => (fake.tokenFails ? Promise.reject(new Error('no token')) : Promise.resolve(token)),
     safeEqual: (a, b) => a === b,
     listen(options) {
@@ -163,6 +184,35 @@ export function fakeWindow(token = 'fake-token'): FakeWindow {
   return fake
 }
 
+/** A client that reaches nothing; a test that needs an answer replaces `post`. */
+export function fakeWindowClient(): WindowClient & { posted: { port: number; path: string }[] } {
+  const client = {
+    posted: [] as { port: number; path: string }[],
+    post(options: { port: number; path: string }) {
+      client.posted.push({ port: options.port, path: options.path })
+      return Promise.resolve({ ok: false as const })
+    },
+  }
+  return client
+}
+
+/** A browser port that starts nothing: it records what it was asked to start and knows only the files a test lists. */
+export function fakeBrowser(installed: readonly string[] = []): BrowserPort & {
+  launched: { file: string; args: readonly string[] }[]
+  launchWorks: boolean
+} {
+  const browser = {
+    launched: [] as { file: string; args: readonly string[] }[],
+    launchWorks: true,
+    exists: (path: string) => Promise.resolve(installed.includes(path)),
+    launch(file: string, args: readonly string[]) {
+      browser.launched.push({ file, args })
+      return Promise.resolve(browser.launchWorks)
+    },
+  }
+  return browser
+}
+
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {
   return {
     clock: fixedClock(),
@@ -178,6 +228,8 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     screen: noScreen,
     signals: { subscribe: () => () => undefined },
     window: fakeWindow(),
+    windowClient: fakeWindowClient(),
+    browser: fakeBrowser(),
     app: {
       paths: {
         folder: '/home/test/.prowlet',

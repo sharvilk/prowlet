@@ -15,6 +15,11 @@ import {
   MAX_RESPONSE_CHARS,
   MAX_SESSIONS,
   MAX_SESSION_BODY_BYTES,
+  CODE_TTL_MS,
+  MAX_CODES,
+  PAGE_HEADERS,
+  PAGE_ROUTES,
+  PROOF_LABEL,
   REFUSAL_LINES,
   REFUSAL_LOG_EVERY_MS,
   SESSION_COOKIE,
@@ -22,12 +27,14 @@ import {
   USAGE_ATTEMPTS_SHOWN,
   createLocalApi,
   createRefusalLog,
+  windowProof,
   windowSentence,
 } from '../../src/core/localApi.js'
 import type {
   LocalApiHandle,
   LocalApiRequest,
   LocalApiResponse,
+  PageFiles,
   RefusalKind,
 } from '../../src/core/localApi.js'
 import type { NewNotification } from '../../src/core/notifications.js'
@@ -41,10 +48,11 @@ import {
   pullView,
   readHealth,
   readInbox,
+  settingsDocument,
   usageView,
 } from '../../src/core/views.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
-import { fixedClock } from '../fakes.js'
+import { FAKE_PAGES, fixedClock } from '../fakes.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
@@ -79,10 +87,16 @@ type Rig = {
   setZone(zone: string): void
   /** From the next read on, the API reads this store instead (its reads are counted too). */
   setStore(other: WatchStore): void
+  /** Asks the command-line path for a one-time code; the answer as the handler gave it. */
+  mintAnswer(over?: Partial<LocalApiRequest>): Promise<LocalApiResponse>
+  /** A fresh one-time code. */
+  mint(): Promise<string>
 }
 
 /** A handler over the test store; unless `login` is false, the first session (`SID`) is already open. */
-function rig(options: { login?: boolean } = {}): Rig {
+function rig(options: { login?: boolean; pages?: PageFiles | null } = {}): Rig {
+  const pagesFor = options.pages
+  let codesMade = 0
   const refusals: RefusalKind[] = []
   const reads: string[] = []
   let settings = config()
@@ -104,6 +118,9 @@ function rig(options: { login?: boolean } = {}): Rig {
     token: TOKEN,
     safeEqual: (a, b) => a === b,
     newSessionId: () => `sid-${++minted}`,
+    randomId: () => `code-${++codesMade}-abcdefghijklmnop`,
+    hmac: hmacOf,
+    pages: pagesFor === undefined ? FAKE_PAGES : pagesFor,
     read: () => ({ config: settings, store: counted }),
     lock: {
       inspect: () => Promise.resolve(LOCK),
@@ -112,15 +129,29 @@ function rig(options: { login?: boolean } = {}): Rig {
     clock,
     refused: (kind) => refusals.push(kind),
   })
+  const mintAnswer = (over: Partial<LocalApiRequest> = {}): Promise<LocalApiResponse> =>
+    raw(
+      request({
+        method: 'POST',
+        target: '/api/code',
+        cookie: undefined,
+        authorization: `Bearer ${TOKEN}`,
+        ...over,
+      }),
+    )
+  const mint = async (): Promise<string> =>
+    (JSON.parse((await mintAnswer()).body) as { code: string }).code
   let open = options.login === false
   const handle: LocalApiHandle = async (req) => {
     if (!open) {
       open = true
-      await raw(session(`{"token":"${TOKEN}"}`))
+      await raw(session(JSON.stringify({ code: await mint() })))
     }
     return raw(req)
   }
   return {
+    mintAnswer,
+    mint,
     handle,
     refusals,
     clock,
@@ -144,10 +175,15 @@ function request(over: Partial<LocalApiRequest> = {}): LocalApiRequest {
     host: `127.0.0.1:${PORT}`,
     origin: undefined,
     cookie: `${SESSION_COOKIE}=${SID}`,
+    secFetchSite: undefined,
+    fetchMetadata: false,
+    authorization: undefined,
     body: () => Promise.resolve(null),
     ...over,
   }
 }
+
+const hmacOf = (key: string, text: string): string => `h(${key}|${text})`
 const session = (body: string, over: Partial<LocalApiRequest> = {}): LocalApiRequest =>
   request({
     method: 'POST',
@@ -254,20 +290,37 @@ describe('the guards', () => {
     }
   })
 
-  it('refuses a wrong token at /api/session and sets no cookie', async () => {
+  it('refuses a wrong, unknown, empty or reused code at /api/session and sets no cookie', async () => {
     const r = rig()
-    for (const body of ['{"token":"nope"}', `{"token":"${TOKEN}x"}`, `{"token":""}`]) {
+    const code = await r.mint()
+    for (const body of [
+      `{"code":"nope"}`,
+      `{"code":"${code}x"}`,
+      `{"code":""}`,
+      `{"code":"${TOKEN}"}`,
+    ]) {
       const answer = await r.handle(session(body))
-      assert.equal(answer.status, 403)
+      assert.equal(answer.status, 403, body)
       assert.equal(answer.body, FORBIDDEN)
       assert.equal(answer.setCookie, undefined)
     }
-    assert.deepEqual(new Set(r.refusals), new Set(['token']))
+    assert.deepEqual(new Set(r.refusals), new Set(['code']))
+    assert.equal((await r.handle(session(JSON.stringify({ code })))).status, 200)
   })
 
-  it('swaps the token for a session id in an HttpOnly, SameSite=Strict, Path=/ cookie with a 12 hour life', async () => {
-    const r = rig({ login: false })
+  it('no longer swaps the long-lived token for a session: only a one-time code does', async () => {
+    const r = rig()
     const answer = await r.handle(session(`{"token":"${TOKEN}"}`))
+    assert.equal(answer.status, 400)
+    assert.equal(answer.setCookie, undefined)
+    const asCode = await r.handle(session(`{"code":"${TOKEN}"}`))
+    assert.equal(asCode.status, 403)
+    assert.deepEqual(r.refusals, ['code'])
+  })
+
+  it('swaps a code for a session id in an HttpOnly, SameSite=Strict, Path=/ cookie with a 12 hour life', async () => {
+    const r = rig({ login: false })
+    const answer = await r.handle(session(JSON.stringify({ code: await r.mint() })))
     assert.equal(answer.status, 200)
     assert.equal(answer.body, '{"ok":true}')
     assert.equal(
@@ -298,7 +351,7 @@ describe('the guards', () => {
   it('keeps at most 16 sessions: minting one more drops the oldest', async () => {
     const r = rig()
     for (let n = 2; n <= MAX_SESSIONS + 1; n++) {
-      const answer = await r.handle(session(`{"token":"${TOKEN}"}`))
+      const answer = await r.handle(session(JSON.stringify({ code: await r.mint() })))
       assert.match(answer.setCookie ?? '', new RegExp(`^${SESSION_COOKIE}=sid-${n};`))
     }
     assert.equal(MAX_SESSIONS, 16)
@@ -308,9 +361,9 @@ describe('the guards', () => {
     assert.equal((await r.handle(request({ cookie: cookie(MAX_SESSIONS + 1) }))).status, 200)
   })
 
-  it('answers a session body that is not a token with 400, and one that is too large with 413', async () => {
+  it('answers a session body that is not a code with 400, and one that is too large with 413', async () => {
     const r = rig()
-    for (const body of ['', 'not json', '{}', '{"token":5}', 'null', '[]']) {
+    for (const body of ['', 'not json', '{}', '{"code":5}', 'null', '[]']) {
       assert.equal((await r.handle(session(body))).status, 400, body)
     }
     const large = await r.handle(session('', { body: () => Promise.resolve(null) }))
@@ -347,7 +400,7 @@ describe('the guards', () => {
   it('checks the Host before the cookie and the token, so a rebinding page learns nothing', async () => {
     const r = rig()
     const answer = await r.handle(
-      session(`{"token":"${TOKEN}"}`, {
+      session(`{"code":"${TOKEN}"}`, {
         host: `evil.example:${PORT}`,
         origin: 'http://evil.example',
       }),
@@ -357,8 +410,9 @@ describe('the guards', () => {
     assert.deepEqual(r.refusals, ['host'])
   })
 
-  it('refuses a POST whose Origin is bad or missing, with the right token in the body', async () => {
+  it('refuses a POST whose Origin is bad or missing, with a live code in the body', async () => {
     const r = rig()
+    const code = await r.mint()
     const origins = [
       undefined,
       '',
@@ -371,14 +425,14 @@ describe('the guards', () => {
       `http://localhost:${PORT}`, // the page is at 127.0.0.1: a write from the other name is another origin
     ]
     for (const origin of origins) {
-      const answer = await r.handle(session(`{"token":"${TOKEN}"}`, { origin }))
+      const answer = await r.handle(session(JSON.stringify({ code }), { origin }))
       assert.equal(answer.status, 403, String(origin))
       assert.equal(answer.body, FORBIDDEN)
       assert.equal(answer.setCookie, undefined)
     }
     assert.deepEqual(new Set(r.refusals), new Set(['origin']))
-    const own = await r.handle(session(`{"token":"${TOKEN}"}`))
-    assert.equal(own.status, 200)
+    const own = await r.handle(session(JSON.stringify({ code })))
+    assert.equal(own.status, 200, 'the refused tries did not spend the code')
   })
 
   it('refuses any POST with a bad Origin, whatever the path', async () => {
@@ -398,7 +452,281 @@ describe('the guards', () => {
         assert.equal(answer.status, 405, `${method} ${target}`)
       }
     }
-    assert.equal((await r.handle(request({ target: '/api/session' }))).status, 405)
+    for (const target of ['/api/session', '/api/proof', '/api/code']) {
+      assert.equal((await r.handle(request({ target }))).status, 405, target)
+    }
+  })
+})
+
+describe('the Sec-Fetch-Site guard', () => {
+  it('refuses cross-site and same-site requests, to the page, the API and the code paths alike', async () => {
+    const r = rig()
+    for (const secFetchSite of [
+      'cross-site',
+      'same-site',
+      'Cross-Site',
+      'same-site, cross-site',
+      '',
+    ]) {
+      for (const target of ['/', '/api/health', '/app.js', '/api/code']) {
+        const answer = await r.handle(
+          request({
+            target,
+            secFetchSite,
+            fetchMetadata: true,
+            method: target === '/api/code' ? 'POST' : 'GET',
+          }),
+        )
+        assert.equal(answer.status, 403, `${secFetchSite} ${target}`)
+        assert.equal(answer.body, FORBIDDEN)
+      }
+    }
+    assert.deepEqual(new Set(r.refusals), new Set(['site']))
+  })
+
+  it('allows no header (a program), same-origin and none (a window opened from the command line)', async () => {
+    const r = rig()
+    for (const secFetchSite of [undefined, 'same-origin', 'none']) {
+      assert.equal((await r.handle(request({ secFetchSite, fetchMetadata: true }))).status, 200)
+    }
+    assert.deepEqual(r.refusals, [])
+  })
+
+  it('is checked before the session, so another port of this machine learns nothing', async () => {
+    const r = rig()
+    const answer = await r.handle(
+      request({ secFetchSite: 'same-site', cookie: `${SESSION_COOKIE}=${SID}` }),
+    )
+    assert.equal(answer.status, 403)
+    assert.deepEqual(r.refusals, ['site'])
+  })
+})
+
+describe('the page', () => {
+  it('serves each file at its fixed path with the exact content type and security headers', async () => {
+    const r = rig()
+    const expected: [string, string, string][] = [
+      ['/', 'index.html', 'text/html; charset=utf-8'],
+      ['/window.css', 'window.css', 'text/css; charset=utf-8'],
+      ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
+      ['/render.js', 'render.js', 'text/javascript; charset=utf-8'],
+      ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
+    ]
+    assert.equal(PAGE_ROUTES.size, expected.length)
+    for (const [path, file, type] of expected) {
+      const answer = await r.handle(request({ target: path, cookie: undefined }))
+      assert.equal(answer.status, 200, path)
+      assert.equal(answer.body, FAKE_PAGES[file as keyof PageFiles])
+      assert.equal(answer.contentType, type, path)
+      assert.equal(answer.headers, PAGE_HEADERS)
+    }
+    assert.deepEqual(PAGE_HEADERS, {
+      'Content-Security-Policy':
+        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      'Referrer-Policy': 'no-referrer',
+    })
+    assert.equal((await r.handle(request({ target: '/?x=1', cookie: undefined }))).status, 200)
+  })
+
+  it('needs no session, and a missing session does not stop a page file', async () => {
+    const r = rig()
+    assert.equal(
+      (await r.handle(request({ target: '/', cookie: 'prowlet_session=junk' }))).status,
+      200,
+    )
+    assert.deepEqual(r.refusals, [])
+  })
+
+  it('answers 404 for any other path and 405 for a write to a page path', async () => {
+    const r = rig()
+    for (const target of [
+      '/index.html',
+      '/app.js/',
+      '/APP.JS',
+      '/../package.json',
+      '/%2e%2e/package.json',
+      '/window.css/../app.js',
+      '/__proto__',
+      '/constructor',
+      '//evil.example/',
+      'http://127.0.0.1/',
+      '/favicon.ico',
+      '/secret.txt',
+      '',
+    ]) {
+      const answer = await r.handle(request({ target, cookie: undefined }))
+      assert.equal(answer.status, 404, target)
+      assert.equal(answer.body, '{"error":"not found"}')
+      assert.equal(answer.headers, undefined)
+    }
+    const post = await r.handle(
+      request({ method: 'POST', target: '/', origin: `http://127.0.0.1:${PORT}` }),
+    )
+    assert.equal(post.status, 405)
+  })
+
+  it('serves no page when the files could not be read, and the API still answers', async () => {
+    const r = rig({ pages: null })
+    assert.equal((await r.handle(request({ target: '/' }))).status, 404)
+    assert.equal((await r.handle(request())).status, 200)
+  })
+
+  it('still needs the session for every /api path', async () => {
+    const r = rig()
+    for (const target of [
+      '/api/inbox',
+      '/api/health',
+      '/api/usage',
+      '/api/activity',
+      '/api/settings',
+    ]) {
+      assert.equal((await r.handle(request({ target, cookie: undefined }))).status, 403, target)
+    }
+    assert.equal((await r.handle(request({ target: '/api/settings' }))).status, 200)
+  })
+})
+
+describe('the one-time code and the server proof', () => {
+  it('makes a code only for the right token in an Authorization header', async () => {
+    const r = rig()
+    for (const authorization of [
+      undefined,
+      '',
+      'Bearer',
+      'Bearer ',
+      `Bearer ${TOKEN}x`,
+      `Bearer x${TOKEN}`,
+      `bearer ${TOKEN}`,
+      `Basic ${TOKEN}`,
+      TOKEN,
+      `Bearer ${TOKEN} extra`,
+    ]) {
+      const answer = await r.mintAnswer({ authorization })
+      assert.equal(answer.status, 403, String(authorization))
+      assert.equal(answer.body, FORBIDDEN)
+    }
+    assert.deepEqual(new Set(r.refusals), new Set(['token']))
+    const ok = await r.mintAnswer()
+    assert.equal(ok.status, 200)
+    assert.deepEqual(parse(ok), { code: 'code-1-abcdefghijklmnop', expiresInSeconds: 60 })
+  })
+
+  it('refuses a request with an Origin or any Sec-Fetch header on the code and proof paths, whatever the token', async () => {
+    const r = rig()
+    for (const target of ['/api/code', '/api/proof']) {
+      for (const over of [
+        { origin: `http://127.0.0.1:${PORT}` },
+        { origin: 'http://evil.example' },
+        { origin: '' },
+        { fetchMetadata: true, secFetchSite: 'same-origin' },
+        { fetchMetadata: true },
+      ]) {
+        const answer = await r.handle(
+          request({
+            method: 'POST',
+            target,
+            cookie: undefined,
+            authorization: `Bearer ${TOKEN}`,
+            body: () => Promise.resolve('{"nonce":"abcdefghijklmnopqrstuvwx"}'),
+            ...over,
+          }),
+        )
+        assert.equal(answer.status, 403, `${target} ${JSON.stringify(over)}`)
+      }
+    }
+    assert.deepEqual(new Set(r.refusals), new Set(['origin']))
+    assert.equal((await r.mintAnswer()).status, 200, 'without them the same request works')
+  })
+
+  it('keeps a code for 60 seconds and not longer', async () => {
+    const r = rig({ login: false })
+    const code = await r.mint()
+    assert.equal(CODE_TTL_MS, 60_000)
+    r.clock.set(T0 + CODE_TTL_MS - 1)
+    assert.equal((await r.handle(session(JSON.stringify({ code })))).status, 200)
+    const late = await r.mint()
+    r.clock.set(T0 + CODE_TTL_MS - 1 + CODE_TTL_MS)
+    const answer = await r.handle(session(JSON.stringify({ code: late })))
+    assert.equal(answer.status, 403, 'expired exactly at 60 s')
+    assert.equal(answer.setCookie, undefined)
+  })
+
+  it('works once: a second use of the same code is refused', async () => {
+    const r = rig({ login: false })
+    const code = await r.mint()
+    const first = await r.handle(session(JSON.stringify({ code })))
+    assert.equal(first.status, 200)
+    const again = await r.handle(session(JSON.stringify({ code })))
+    assert.equal(again.status, 403)
+    assert.equal(again.setCookie, undefined)
+    assert.deepEqual(r.refusals, ['code'])
+  })
+
+  it('spends an expired code too, so it cannot be tried again later', async () => {
+    const r = rig({ login: false })
+    const code = await r.mint()
+    r.clock.set(T0 + CODE_TTL_MS + 1)
+    assert.equal((await r.handle(session(JSON.stringify({ code })))).status, 403)
+    r.clock.set(T0)
+    assert.equal((await r.handle(session(JSON.stringify({ code })))).status, 403)
+  })
+
+  it('keeps at most 4 codes waiting, counts only live ones, and frees a place when one is used', async () => {
+    const r = rig({ login: false })
+    assert.equal(MAX_CODES, 4)
+    const codes: string[] = []
+    for (let n = 0; n < MAX_CODES; n++) codes.push(await r.mint())
+    const full = await r.mintAnswer()
+    assert.equal(full.status, 429)
+    assert.equal(full.body, '{"error":"too many codes waiting"}')
+    assert.equal((await r.handle(session(JSON.stringify({ code: codes[0] })))).status, 200)
+    assert.equal((await r.mintAnswer()).status, 200, 'a used code frees its place')
+    assert.equal((await r.mintAnswer()).status, 429)
+    r.clock.set(T0 + CODE_TTL_MS)
+    assert.equal((await r.mintAnswer()).status, 200, 'expired codes do not count')
+  })
+
+  it('answers the proof for a nonce with the HMAC of the nonce keyed by the token, without the token or a session', async () => {
+    const r = rig()
+    const nonce = 'n'.repeat(32)
+    const answer = await r.handle(
+      request({
+        method: 'POST',
+        target: '/api/proof',
+        cookie: undefined,
+        body: () => Promise.resolve(JSON.stringify({ nonce })),
+      }),
+    )
+    assert.equal(answer.status, 200)
+    assert.deepEqual(parse(answer), { proof: hmacOf(TOKEN, PROOF_LABEL + nonce) })
+    assert.equal(windowProof(hmacOf, TOKEN, nonce), hmacOf(TOKEN, PROOF_LABEL + nonce))
+    assert.equal(
+      answer.body.includes(`"${TOKEN}"`),
+      false,
+      'the token itself is never in the answer',
+    )
+  })
+
+  it('answers 400 to a nonce that is missing, short, long or not made of URL-safe characters', async () => {
+    const r = rig()
+    for (const body of [
+      '{}',
+      '{"nonce":5}',
+      '{"nonce":"short"}',
+      `{"nonce":"${'a'.repeat(129)}"}`,
+      '{"nonce":"abcdefghijklmnop qrstuv"}',
+      'x',
+    ]) {
+      const answer = await r.handle(
+        request({
+          method: 'POST',
+          target: '/api/proof',
+          cookie: undefined,
+          body: () => Promise.resolve(body),
+        }),
+      )
+      assert.equal(answer.status, 400, body)
+    }
   })
 })
 
@@ -631,7 +959,6 @@ describe('the endpoints', () => {
   it('answers 404 with a fixed body for a path that is not an endpoint', async () => {
     const r = rig()
     for (const target of [
-      '/',
       '/index.html',
       '/api',
       '/api/',
@@ -818,5 +1145,37 @@ describe('windowSentence', () => {
   it("says nothing for a status that is not the lock holder's, or when nobody holds the lock", () => {
     assert.equal(windowSentence({ port: 47615, error: null, pid: 5 }, 6), null)
     assert.equal(windowSentence({ port: 47615, error: null, pid: 5 }, null), null)
+  })
+})
+
+describe('/api/settings', () => {
+  it('is settingsDocument of the settings in force, with no token, no path and no webhook address', async () => {
+    const answer = await rig().handle(request({ target: '/api/settings' }))
+    assert.equal(answer.status, 200)
+    assert.equal(answer.body, JSON.stringify(settingsDocument(config())))
+    const body = parse(answer) as {
+      account: string
+      notify: { macos: boolean; webhook: boolean }
+      windowPort: number
+    }
+    assert.equal(body.account, 'octo-owner')
+    assert.deepEqual(body.notify, { macos: false, webhook: false })
+    assert.equal(body.windowPort, 47615)
+    assert.equal(answer.body.includes(FAKE_GITHUB_TOKEN), false)
+    assert.equal(answer.body.includes(TOKEN), false)
+    assert.equal(/\/(Users|home)\//.test(answer.body), false)
+  })
+
+  it('says a webhook is set and never shows its address, and writes quiet hours as times', () => {
+    const resolved = resolveConfig(
+      '[github]\naccount = "octo-owner"\n[notify]\nwebhook = "https://hooks.example.com/services/SECRET-PATH-123"\n[schedule]\nquiet_hours = "22:00-07:00"\n',
+      'UTC',
+    )
+    assert.ok(resolved.ok)
+    const document = settingsDocument(resolved.config)
+    assert.equal(document.notify.webhook, true)
+    assert.equal(document.schedule.quietHours, '22:00 to 07:00')
+    assert.equal(JSON.stringify(document).includes('SECRET-PATH-123'), false)
+    assert.equal(JSON.stringify(document).includes('hooks.example.com'), false)
   })
 })

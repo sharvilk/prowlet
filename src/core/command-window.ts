@@ -1,6 +1,6 @@
 // Starts the local API beside the loop of `prowlet start` and stops it with the service.
 //
-//   token file ─► createLocalApi ─► window.listen(port) ─► ok:     status "listening", closed at stop
+//   token file, page files ─► createLocalApi ─► window.listen(port) ─► ok:     status "listening", closed at stop
 //                                                       └ not ok:  status "in_use" or "failed", one log line,
 //                                                                  and the service keeps reviewing
 //
@@ -8,7 +8,7 @@
 
 import type { CommandContext } from './commands.js'
 import { createLocalApi, createRefusalLog } from './localApi.js'
-import type { ApiStore } from './localApi.js'
+import type { ApiStore, PageFiles } from './localApi.js'
 import type { ProwletConfig } from './config.js'
 import type { WatchState } from './watch-types.js'
 
@@ -49,10 +49,19 @@ export async function openWindow(args: {
       'window: the token file in the state folder could not be read or written; the window is unavailable',
     )
   }
+  let pages: PageFiles | null = null
+  try {
+    pages = await window.pages()
+  } catch {
+    say('window: the page files could not be read; the local API runs without the window page')
+  }
   const handle = createLocalApi({
     token,
     safeEqual: window.safeEqual,
     newSessionId: window.newSessionId,
+    randomId: window.randomId,
+    hmac: window.hmac,
+    pages,
     read,
     lock: app.lock,
     clock,

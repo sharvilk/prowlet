@@ -12,6 +12,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet open`: opens the PRowlet window, a page your own service serves on this Mac (Home with what needs you and the
+  status of PRowlet, one pull request, Activity, Usage and read-only Settings), in Chrome or Microsoft Edge as an app
+  window when installed, else in your default browser. It looks like a green-on-black terminal, reads again every 10
+  seconds while visible, and shows words rather than symbols, so a screen reader can use it. The window changes nothing:
+  settings stay in the terminal, and its pause, review-again, post and dismiss buttons come later. `prowlet open` first
+  checks that the service is serving the window (else one sentence, nothing opened) and that the program on the port is
+  PRowlet (it asks for a proof only the real service can give, before sending the token anywhere), then opens an address
+  with a one-time code that works once for 60 seconds; `prowlet open --print` prints the address instead. The page
+  is served with a strict content policy, makes no request to any other site, shows pull request text only as text, and
+  a request from another site or another port of this Mac is refused.
+- `GET /api/settings` in the local API: the settings in force, read only, never a token, a path or a webhook address.
+
 - `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each
   about hourly for a day, then every 6 hours), what finished in the last day, and whether
   PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
@@ -61,6 +73,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The local API no longer swaps the install's token for a session cookie: a session now comes from a one-time code that
+  `prowlet open` makes (60 seconds, single use, at most 4 waiting). The token stays in its file and goes only in the
+  header of the request that asks for a code. A request whose `Sec-Fetch-Site` header says `cross-site` or `same-site` is
+  refused. (The local API has no release yet, so nothing outside the repository used the old swap.)
 - A draft that is ready or an item that needs you is now checked again for whether you handled it (the pull request
   merged, closed or got a new head, or its draft was sent or deleted): about hourly for a day after its notification,
   then every 6 hours, including items that had no notification channel. Before, it was checked once, at its 4-hour

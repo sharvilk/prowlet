@@ -11,6 +11,7 @@ import type { Socket } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import { cp } from 'node:fs/promises'
 import { createServer as createHttpServer } from 'node:http'
 
 import { resolveConfig } from '../../src/core/config.js'
@@ -19,6 +20,7 @@ import {
   MAX_SESSION_BODY_BYTES,
   SESSION_COOKIE,
   SESSION_TTL_MS,
+  PAGE_HEADERS,
   createLocalApi,
 } from '../../src/core/localApi.js'
 import type { LocalApiHandle, LocalApiRequest } from '../../src/core/localApi.js'
@@ -27,12 +29,16 @@ import { nodeFiles } from '../../src/ports/files.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import {
   WINDOW_TOKEN_NAME,
+  hmacHex,
   issueToken,
   newSessionId,
   nodeWindow,
   requestListener,
   safeEqual,
 } from '../../src/ports/window.js'
+
+const ROOT = join(import.meta.dirname, '..', '..', '..')
+const PAGE_FOLDER = join(ROOT, 'src', 'window')
 
 let dir: string
 let servers: WindowServer[]
@@ -90,9 +96,17 @@ function call(
   })
 }
 
-async function serve(limitMs?: number): Promise<{ port: number; token: string }> {
+async function serve(
+  limitMs?: number,
+  pageFolder: string = PAGE_FOLDER,
+): Promise<{ port: number; token: string }> {
   const files = nodeFiles
-  const window = nodeWindow({ folder: dir, files, ...(limitMs === undefined ? {} : { limitMs }) })
+  const window = nodeWindow({
+    folder: dir,
+    files,
+    pageFolder,
+    ...(limitMs === undefined ? {} : { limitMs }),
+  })
   const token = await window.token()
   const store = await openWatchStore(':memory:')
   const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
@@ -101,6 +115,9 @@ async function serve(limitMs?: number): Promise<{ port: number; token: string }>
     token,
     safeEqual: window.safeEqual,
     newSessionId: window.newSessionId,
+    randomId: window.randomId,
+    hmac: window.hmac,
+    pages: await window.pages(),
     read: () => ({ config: resolved.config, store }),
     lock: {
       inspect: () => Promise.resolve({ held: true, pid: 1 }),
@@ -121,17 +138,29 @@ async function serve(limitMs?: number): Promise<{ port: number; token: string }>
   return { port: listened.server.port, token }
 }
 
-const sessionBody = (token: string): string => JSON.stringify({ token })
+/** A one-time code, asked for the way `prowlet open` does: the token in a header, no Origin. */
+async function codeFor(port: number, token: string): Promise<string> {
+  const minted = await call(port, {
+    method: 'POST',
+    path: '/api/code',
+    headers: { Authorization: `Bearer ${token}` },
+    body: '{}',
+  })
+  assert.equal(minted.status, 200)
+  return (JSON.parse(minted.body) as { code: string }).code
+}
+const sessionBody = async (port: number, token: string): Promise<string> =>
+  JSON.stringify({ code: await codeFor(port, token) })
 
 describe('the server on the wire', () => {
-  it('swaps the token for a cookie, then serves every endpoint with fixed headers and no CORS', async () => {
+  it('swaps a one-time code for a cookie, then serves every endpoint with fixed headers and no CORS', async () => {
     const { port, token } = await serve()
     const origin = `http://127.0.0.1:${port}`
     const posted = await call(port, {
       method: 'POST',
       path: '/api/session',
       headers: { Origin: origin },
-      body: sessionBody(token),
+      body: await sessionBody(port, token),
     })
     assert.equal(posted.status, 200)
     assert.equal(posted.body, '{"ok":true}')
@@ -201,7 +230,7 @@ describe('the server on the wire', () => {
         method: 'POST',
         path: '/api/session',
         headers: { Origin: origin },
-        body: sessionBody('wrong'),
+        body: JSON.stringify({ code: 'wrong' }),
       }),
       await call(port, {
         path: '/api/inbox',
@@ -213,12 +242,16 @@ describe('the server on the wire', () => {
         headers: { Cookie: `${SESSION_COOKIE}=${token}` },
         host: `127.0.0.1.evil:${port}`,
       }),
-      await call(port, { method: 'POST', path: '/api/session', body: sessionBody(token) }),
+      await call(port, {
+        method: 'POST',
+        path: '/api/session',
+        body: await sessionBody(port, token),
+      }),
       await call(port, {
         method: 'POST',
         path: '/api/session',
         headers: { Origin: 'http://evil.example' },
-        body: sessionBody(token),
+        body: await sessionBody(port, token),
       }),
     ]
     for (const answer of refused) {
@@ -234,7 +267,7 @@ describe('the server on the wire', () => {
       method: 'POST',
       path: '/api/session',
       headers: { Origin: `http://127.0.0.1:${port}` },
-      body: sessionBody(token),
+      body: await sessionBody(port, token),
     })
     const cookie = (posted.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
     const withHost = (host: string): Promise<string> =>
@@ -261,7 +294,7 @@ describe('the server on the wire', () => {
       method: 'POST',
       path: '/api/session',
       headers: { Origin: `http://127.0.0.1:${port}` },
-      body: sessionBody(token),
+      body: await sessionBody(port, token),
     })
     const cookie = (posted.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
     const raw = (hosts: string[]): Promise<string> =>
@@ -318,6 +351,133 @@ describe('the server on the wire', () => {
   })
 })
 
+describe('the page on the wire', () => {
+  const PAGE_FILES_LIST: [string, string][] = [
+    ['/', 'text/html; charset=utf-8'],
+    ['/window.css', 'text/css; charset=utf-8'],
+    ['/app.js', 'text/javascript; charset=utf-8'],
+    ['/render.js', 'text/javascript; charset=utf-8'],
+    ['/favicon.svg', 'image/svg+xml'],
+  ]
+
+  it('serves every file without a session with the exact types and headers', async () => {
+    const { port } = await serve()
+    for (const [path, type] of PAGE_FILES_LIST) {
+      const answer = await call(port, { path })
+      assert.equal(answer.status, 200, path)
+      assert.equal(answer.headers['content-type'], type, path)
+      assert.equal(
+        answer.headers['content-security-policy'],
+        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        path,
+      )
+      assert.equal(answer.headers['referrer-policy'], 'no-referrer', path)
+      assert.equal(answer.headers['x-content-type-options'], 'nosniff', path)
+      assert.equal(answer.headers['cache-control'], 'no-store', path)
+      assert.equal(Number(answer.headers['content-length']), Buffer.byteLength(answer.body))
+      assert.equal(answer.headers['set-cookie'], undefined)
+      assert.deepEqual(
+        Object.keys(answer.headers).filter((name) => name.startsWith('access-control-')),
+        [],
+      )
+    }
+    assert.deepEqual(Object.keys(PAGE_HEADERS), ['Content-Security-Policy', 'Referrer-Policy'])
+  })
+
+  it('serves the files as they are in the package folder', async () => {
+    const { port } = await serve()
+    const html = await call(port, { path: '/' })
+    assert.equal(html.body, await readFile(join(PAGE_FOLDER, 'index.html'), 'utf8'))
+    assert.match(html.body, /<script type="module" src="\/app\.js"><\/script>/)
+    assert.equal(/<script(?![^>]*\bsrc=)/.test(html.body), false, 'no inline script')
+    assert.equal(/\sstyle=|<style/.test(html.body), false, 'no inline style')
+  })
+
+  it('answers 404 for any path that is not on the list, never looking at the file system', async () => {
+    const folder = join(dir, 'pages')
+    await cp(PAGE_FOLDER, folder, { recursive: true })
+    await writeFile(join(folder, 'secret.txt'), 'the secret')
+    await writeFile(join(dir, 'outside.txt'), 'the outside')
+    const { port } = await serve(undefined, folder)
+    // The files are in memory now: removing the folder changes nothing, so no request reads a file.
+    await rm(folder, { recursive: true, force: true })
+    const paths = [
+      '/secret.txt',
+      '/../outside.txt',
+      '/%2e%2e/outside.txt',
+      '/..%2foutside.txt',
+      '/pages/secret.txt',
+      '/index.html',
+      '/app.js/',
+      '/window.css%00.txt',
+      '//secret.txt',
+    ]
+    for (const path of paths) {
+      const answer = await call(port, { path })
+      assert.equal(answer.status, 404, path)
+      assert.equal(answer.body, '{"error":"not found"}')
+      assert.equal(answer.body.includes('secret'), false)
+    }
+    for (const [path] of PAGE_FILES_LIST)
+      assert.equal((await call(port, { path })).status, 200, path)
+  })
+
+  it('refuses a cross-site or same-site browser request with the fixed 403, the page included', async () => {
+    const { port } = await serve()
+    for (const site of ['cross-site', 'same-site']) {
+      for (const path of ['/', '/app.js', '/api/health']) {
+        const answer = await call(port, { path, headers: { 'Sec-Fetch-Site': site } })
+        assert.equal(answer.status, 403, `${site} ${path}`)
+        assert.equal(answer.body, '{"error":"forbidden"}')
+      }
+    }
+    for (const site of ['same-origin', 'none']) {
+      assert.equal(
+        (await call(port, { path: '/', headers: { 'Sec-Fetch-Site': site } })).status,
+        200,
+      )
+    }
+  })
+
+  it('does not take the data endpoints without a session, the page being open or not', async () => {
+    const { port } = await serve()
+    await call(port, { path: '/' })
+    for (const path of ['/api/inbox', '/api/settings', '/api/usage']) {
+      assert.equal((await call(port, { path })).status, 403, path)
+    }
+  })
+
+  it('refuses the code path with an Origin or a Sec-Fetch header on the wire, whatever the token', async () => {
+    const { port, token } = await serve()
+    const headers = { Authorization: `Bearer ${token}` }
+    for (const extra of [
+      { Origin: `http://127.0.0.1:${port}` },
+      { Origin: 'http://evil.example' },
+      { 'Sec-Fetch-Mode': 'cors' },
+      { 'Sec-Fetch-Site': 'same-origin' },
+    ]) {
+      const answer = await call(port, {
+        method: 'POST',
+        path: '/api/code',
+        headers: { ...headers, ...extra },
+        body: '{}',
+      })
+      assert.equal(answer.status, 403, JSON.stringify(extra))
+    }
+    assert.equal(
+      (await call(port, { method: 'POST', path: '/api/code', headers, body: '{}' })).status,
+      200,
+    )
+  })
+
+  it('reading the pages fails for a folder that lacks one of them', async () => {
+    const folder = join(dir, 'half')
+    await cp(PAGE_FOLDER, folder, { recursive: true })
+    await rm(join(folder, 'render.js'))
+    await assert.rejects(nodeWindow({ folder: dir, files: nodeFiles, pageFolder: folder }).pages())
+  })
+})
+
 describe('the peer address', () => {
   it('is read from the socket: a connection from another address gets the 403 and nothing else', async () => {
     const seen: LocalApiRequest[] = []
@@ -352,6 +512,9 @@ describe('the peer address', () => {
       token: 'T'.repeat(43),
       safeEqual,
       newSessionId,
+      randomId: newSessionId,
+      hmac: hmacHex,
+      pages: null,
       read: () => {
         throw new Error('a refused request reads nothing')
       },
@@ -410,15 +573,15 @@ describe('the token file', () => {
     const second = await serve()
     assert.notEqual(first.token, second.token)
     assert.equal((await readFile(join(dir, WINDOW_TOKEN_NAME), 'utf8')).trim(), second.token)
-    const post = (port: number, token: string): Promise<Answer> =>
+    const mint = (port: number, token: string): Promise<Answer> =>
       call(port, {
         method: 'POST',
-        path: '/api/session',
-        headers: { Origin: `http://127.0.0.1:${port}` },
-        body: sessionBody(token),
+        path: '/api/code',
+        headers: { Authorization: `Bearer ${token}` },
+        body: '{}',
       })
-    assert.equal((await post(second.port, first.token)).status, 403)
-    assert.equal((await post(second.port, second.token)).status, 200)
+    assert.equal((await mint(second.port, first.token)).status, 403)
+    assert.equal((await mint(second.port, second.token)).status, 200)
   })
 })
 
@@ -509,14 +672,14 @@ describe('stop', () => {
 })
 
 describe('the limits', () => {
-  it('reads at most 1 KiB of a session body: a larger one is 413 and never reaches the token check', async () => {
+  it('reads at most 1 KiB of a session body: a larger one is 413 and never reaches the code check', async () => {
     const { port, token } = await serve()
     const headers = { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' }
     const big = await call(port, {
       method: 'POST',
       path: '/api/session',
       headers,
-      body: JSON.stringify({ token, pad: 'x'.repeat(MAX_SESSION_BODY_BYTES) }),
+      body: JSON.stringify({ code: token, pad: 'x'.repeat(MAX_SESSION_BODY_BYTES) }),
     })
     assert.equal(big.status, 413)
     assert.equal(big.body, '{"error":"request too large"}')
@@ -525,7 +688,7 @@ describe('the limits', () => {
       method: 'POST',
       path: '/api/session',
       headers,
-      body: sessionBody(token),
+      body: await sessionBody(port, token),
     })
     assert.equal(fits.status, 200)
   })

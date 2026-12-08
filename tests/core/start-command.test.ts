@@ -30,7 +30,9 @@ import { nodeApp } from '../../src/ports/app.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
   fakeSetup,
+  fakeBrowser,
   fakeWindow,
+  fakeWindowClient,
   fixedClock,
   idleDeadlines,
   noScreen,
@@ -255,6 +257,8 @@ function rig() {
     },
     app,
     window: windowDouble,
+    windowClient: fakeWindowClient(),
+    browser: fakeBrowser(),
     setup: fakeSetup(),
     get approvalSwitchOverride() {
       return state.approvalSwitch
@@ -4385,6 +4389,9 @@ describe('the local API beside the loop', () => {
     host: `127.0.0.1:${port}`,
     origin: undefined,
     cookie: COOKIE,
+    secFetchSite: undefined,
+    fetchMetadata: false,
+    authorization: undefined,
     body: () => Promise.resolve(null),
     ...over,
   })
@@ -4397,13 +4404,22 @@ describe('the local API beside the loop', () => {
       if (n !== 1) return
       statusWhileRunning = store.getState().windowStatus
       const handle = r.window.listened[0]?.handle
+      const minted = await handle?.(
+        requestFor(DEFAULT_WINDOW_PORT, {
+          method: 'POST',
+          target: '/api/code',
+          cookie: undefined,
+          authorization: 'Bearer fake-token',
+        }),
+      )
+      const code = (JSON.parse(minted?.body ?? '{}') as { code?: string }).code
       const opened = await handle?.(
         requestFor(DEFAULT_WINDOW_PORT, {
           method: 'POST',
           target: '/api/session',
           cookie: undefined,
           origin: `http://127.0.0.1:${DEFAULT_WINDOW_PORT}`,
-          body: () => Promise.resolve('{"token":"fake-token"}'),
+          body: () => Promise.resolve(JSON.stringify({ code })),
         }),
       )
       assert.equal(opened?.status, 200)

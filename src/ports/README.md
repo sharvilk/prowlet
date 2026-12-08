@@ -539,7 +539,8 @@ its guards and every endpoint are in [../core/README.md](../core/README.md#the-l
 - **Token:** every start (`issueToken`) writes a new token (`crypto.randomBytes(32)`) through `files.writeAtomic` (a
   temporary file renamed into place) with mode 0600, making the folder 0700 if it is new, whatever the file held before
   (an old token, a link, other content). The old token, and every session made with it, stops working at the restart.
-- **Session ids:** `newSessionId` is 32 random bytes as 43 base64url characters; the handler keeps them in memory.
+- **Session ids, codes and nonces:** `newSessionId` and `randomId` are each 32 random bytes as 43 base64url characters; the handler keeps sessions and one-time codes in memory. `hmac` is HMAC-SHA256 as hex (the server proof).
+- **The page:** `pages()` reads the five files named in `PAGE_FILES` (`core/localApi.ts`) from `pageFolder` (`DEFAULT_PAGE_FOLDER`: `dist/window` beside `dist/ports`, where `scripts/copy-window.mjs` puts the page's source from `src/window`) once, when the service starts, and rejects if any is missing; the handler serves them from memory, so no request reads a file. `readPageFiles(folder)` is exported for the smoke test, which loads the built folder.
 - **`pid`:** the id of the serving process (`process.pid`); `command-window.ts` records it in `windowStatus`.
 - **`safeEqual`:** SHA-256 of both texts, then `crypto.timingSafeEqual`, so the compare time does not depend on the
   length or on where the texts differ.
@@ -553,13 +554,47 @@ its guards and every endpoint are in [../core/README.md](../core/README.md#the-l
   shorter one).
 - **Host:** a request with more than one `Host` header (counted in `rawHeaders`, because the parsed `headers` keep only
   the first) reaches the handler with no host, so it is the same fixed 403 as a wrong Host.
-- **Every answer** has `Content-Type: application/json`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
-  `Content-Length`; no CORS header is ever set.
+- **Every answer** has `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and `Content-Length`, and the content
+  type the handler names (JSON unless it is a page file); a page file also carries the handler's `Content-Security-Policy` and
+  `Referrer-Policy`. No CORS header is ever set. The handler's headers are written first, so none of them can replace one of
+  these.
+- **What the handler is told of a request:** besides the method, target, peer, port, `Host`, `Origin` and `Cookie`, the
+  value of `Sec-Fetch-Site`, whether any `Sec-Fetch-*` header is present, and `Authorization`.
 - **`listen` never rejects:** `EADDRINUSE` is `{ ok: false, reason: 'in_use' }`, any other error `'failed'`. `close()`
   stops listening and drops every open connection (keep-alive ones included), so a stop is not held up by a browser tab.
 - **Stored:** only the token file. Nothing else is written, and nothing is logged here.
 
-Tests: `tests/ports/window.test.ts` (a real server on port 0).
+Tests: `tests/ports/window.test.ts` (a real server on port 0, the page's files and headers on the wire, the unknown paths).
+
+## windowClient.ts: the client of `prowlet open`
+
+`nodeWindowClient({ timeoutMs? })` is the `WindowClient` port: one `post({ port, path, headers?, body })` to
+`127.0.0.1:<port>` with `node:http`, resolving `{ ok: true, status, body }` for any answer (a 403 and a 429 too) and
+`{ ok: false }` for no answer, a timeout (3 s for the whole exchange) or a reply over 8 KiB. It exists apart from `fetch` because
+`fetch` adds `Sec-Fetch-*` headers, which the service refuses on `/api/proof` and `/api/code`: the request carries only `Host`,
+`Content-Type`, `Content-Length` and what the caller names, never an `Origin`. It is a network holder like `window.ts`
+(`tests/lint/github-read-only.test.ts`), and it only ever connects to the loopback address.
+
+```text
+ prowlet open ─► windowClient.post({ port, path: '/api/proof' | '/api/code', headers?, body }) ─► 127.0.0.1:<port>
+                                                                          └► { ok, status, body } | { ok: false }
+```
+
+Errors: no listener, a reset or a timeout is `{ ok: false }`, which `prowlet open` turns into "nothing answered on port N";
+it never throws. Tests: `tests/ports/windowClient.test.ts`, and `tests/core/open-command.test.ts` against the real server.
+
+## browser.ts: starting a browser for `prowlet open`
+
+`nodeBrowser({ env })` is the `BrowserPort`: `exists(path)` (can the file be reached) and `launch(file, args)`, which starts
+the program through `launchDetached` in `process.ts`: `spawn` with an argument array, `shell: false`, `detached`, no standard
+streams, `unref`, resolving true once it has started and false when it could not (a missing file, no permission). It is
+the only code that starts a browser, and `process.ts` stays the only file that imports `child_process`. The program and its
+arguments come from `core/browser.ts`; nothing from a request, a page or the environment picks them.
+
+The program gets a minimal environment (`BROWSER_ENV_NAMES`): `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, the display and
+session variables (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_*`, `DBUS_SESSION_BUS_ADDRESS`) and what Windows needs to start a
+program (`SystemRoot`, `windir`, `ComSpec`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `ProgramFiles`, `ProgramFiles(x86)`, `TEMP`, `TMP`), and
+nothing else, so `PROWLET_HOME`, a webhook or any other variable stays behind. Tests: `tests/ports/browser.test.ts`.
 
 ## lockfile.ts: the single-instance lock
 

@@ -60,27 +60,58 @@ request that PRowlet refuses with a clear message.
 
 ## The local API
 
-`prowlet start` serves read-only JSON on `127.0.0.1` for the window and menu bar that come next. Its threat model:
+`prowlet start` serves the PRowlet window (a static page) and read-only JSON on `127.0.0.1`, for the window and the menu bar
+that comes next. Its threat model:
 
-- **Who may call it:** this Mac, and only a caller that holds the token of this start. The token is 32 random bytes in
-  `~/.prowlet/window-token` (mode 0600), replaced by a new one at every `start`. It is swapped once for a random session id
-  (32 random bytes, kept in memory, valid 12 hours, at most 16 alive, the oldest dropped first) in an
-  `HttpOnly; SameSite=Strict; Max-Age=43200` cookie; every `/api` request needs a live session id, compared in constant
-  time. A restart ends every session. Browsers send a `127.0.0.1` cookie to every `127.0.0.1` port, so another program on
-  the machine that the browser visits would see it: that is why the cookie is a short-lived session id and not the token.
+- **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
+  `~/.prowlet/window-token` (mode 0600), replaced by a new one at every `start`. It never goes to a browser. `prowlet open`
+  reads it and gets a **one-time code** from the service (32 random bytes, valid 60 seconds, usable once, at most 4 waiting,
+  kept in memory). It opens `http://127.0.0.1:<port>/#c=<code>`; the page removes the code from the address bar and trades it
+  once, with its own Origin, for a random session id (32 random bytes, kept in memory, valid 12 hours, at most 16 alive, the
+  oldest dropped first) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie. Every `/api` request needs a live session id,
+  compared in constant time. A restart ends every session and every code. The old swap of the token itself for a session
+  was removed: nothing needs it any more.
+- **The code endpoints are for the command line only:** `POST /api/code` needs the token in an `Authorization: Bearer`
+  header, and it, like `POST /api/proof`, refuses any request that carries an `Origin` or any `Sec-Fetch-*` header, which a
+  browser always adds to a request a page makes (a page cannot remove or forge them). So no page, this one included, can
+  ask for a code, even with a token it somehow had.
+- **The server proves itself before the token is sent:** `prowlet open` first sends a random nonce to `POST /api/proof`
+  (no token) and expects the HMAC-SHA256 of it keyed by the token, which only a program that holds the token can compute. If
+  the answer is wrong, because another program holds the port, it prints a sentence and sends nothing more: the token is never
+  put in a request to an unproven server. A new nonce every run means a recorded proof cannot be replayed.
+- **The page:** `/`, `/window.css`, `/app.js`, `/render.js` and `/favicon.svg` are a fixed list of five files read into
+  memory when the service starts; no part of a request reaches the file system. They are served without a session (they hold
+  no data) with `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
+  (no inline script or style, nothing from another origin, no framing, no form posts), `Referrer-Policy: no-referrer`,
+  `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. The page builds everything from data with text nodes,
+  never `innerHTML`, so a pull request title or a repository name is only ever text, and its links are only screens of the page
+  or a GitHub pull request address made from a stored repository name and number.
+- **`Sec-Fetch-Site`:** a request whose `Sec-Fetch-Site` is anything but absent, `same-origin` or `none` is refused, the page
+  and the API alike. This is what stops a page on another port of this machine: browsers send a `127.0.0.1` cookie to every
+  `127.0.0.1` port, and such a page is *same-site*, so `SameSite=Strict` does not hold it back; the header says what it is.
+  Browsers send the header; a program that does not is allowed, and one that forges it is a same-user program (below).
+- **What an attacker on another loopback port can and cannot do:** it cannot read a reply (no CORS header is ever set), cannot
+  make the browser send a session-bearing request that is accepted (`Sec-Fetch-Site: same-site` is refused, and any write also
+  needs the page's own Origin), cannot ask for a code (no Origin and no `Sec-Fetch-*` is possible from a browser), and cannot read the
+  token. It can overwrite the `prowlet_session` cookie of `127.0.0.1` with junk, because cookies ignore ports, which only makes
+  the window say it needs a new link (`prowlet open` again), and it can race to listen on the port first, which `prowlet open`
+  detects by the proof. A program that does not run in a browser and can read `~/.prowlet/window-token` is the owner's own.
+- **The address with the code** is in the browser's history and in the argument list of the browser process while it runs, and
+  `prowlet open --print` prints it to the terminal; it is worth nothing after one use or 60 seconds.
 - **Host header:** exactly `127.0.0.1:<port>`, and only one Host header; a request with two is refused. `localhost` is not
   accepted: another program can listen on `[::1]` at the same port while PRowlet holds `127.0.0.1`, and a client that
   resolves `localhost` may reach it.
-- **Web pages:** a page on another site is stopped by the Host check (DNS rebinding sends a foreign Host), by the Origin
-  check on every write, by `SameSite=Strict`, and by the absence of any CORS header, so it can neither write nor read a reply.
-- **Blast radius of the token:** read access to the inbox, health, usage, history and one pull request's records (titles,
-  repository names, PRowlet's own sentences). It cannot change a setting, the approvals switch or what a repository
+- **Web pages:** a page on another site is stopped by the Host check (DNS rebinding sends a foreign Host), by the
+  `Sec-Fetch-Site` check, by the Origin check on every write, by `SameSite=Strict`, and by the absence of any CORS header, so
+  it can neither write nor read a reply.
+- **Blast radius of the token or a session:** read access to the inbox, health, usage, history, one pull request's records (titles,
+  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address). It cannot change a setting, the approvals switch or what a repository
   publishes or approves (the handler has read methods only), and it never serves the GitHub token or any credential.
 - **Same-user programs** on the Mac can read the token file as the owner can; that is outside the model, as is a
   compromised account.
 - **Availability:** at most 32 connections, each destroyed after 5 seconds without a byte (a connection that sends nothing is closed at 5 seconds; a
   header sent a byte at a time is closed within about 6 seconds, because the header limit is 5 seconds and is checked once a
-  second), 5 seconds from a complete request to its answer, 1 KiB for the one POST body,
+  second), 5 seconds from a complete request to its answer, 1 KiB for a POST body,
   and bounded reads: up to about half a second at the largest inbox, run on the review loop's thread, with the inbox answer
   reused for 1.5 seconds so a poller costs one read. A flood can fill the 32 connections and slow the loop by those reads,
   but not stop it.

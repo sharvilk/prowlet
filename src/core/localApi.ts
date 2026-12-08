@@ -1,18 +1,23 @@
 // The read-only local API: what the PRowlet window and the menu-bar icon read from the running service. The
 // functions here are pure; the HTTP server that carries them is ports/window.ts.
 //
-//   request (method, target, peer, port, Host, Origin, Cookie, body) ──► handle
-//        │ 1 peer is the loopback address            else 403 (peer)
-//        │ 2 Host is 127.0.0.1:<port>                       else 403 (host)       DNS rebinding
-//        │ 3 a POST's Origin is this page's own origin      else 403 (origin)     other sites
+//   request (method, target, peer, port, Host, Sec-Fetch-*, Origin, Cookie, Authorization, body) ──► handle
+//        │ 1 peer is the loopback address                        else 403 (peer)
+//        │ 2 Host is 127.0.0.1:<port>                            else 403 (host)       DNS rebinding
+//        │ 3 Sec-Fetch-Site is absent, same-origin or none       else 403 (site)       other sites and other ports
+//        │ 4 a POST's Origin is this page's own origin           else 403 (origin)     other pages
+//        │   (the two command-line paths instead refuse any Origin or Sec-Fetch-* header at all)
 //        ▼
-//   POST /api/session  { "token": … } ─ the install's token ─► a new session id in Set-Cookie            else 403 (token)
-//   GET  /api/*        the cookie must carry a live session id ─► the view as JSON                        else 403 (cookie)
+//   GET  / and the page files        the fixed list in PAGE_ROUTES, no session needed (they hold no data)
+//   POST /api/proof  { nonce }       HMAC of the nonce keyed by the token: only this service can answer      (CLI only)
+//   POST /api/code   Bearer <token>  a one-time code, 60 s, at most 4 waiting                                (CLI only)
+//   POST /api/session { code }       the code, once ─► a new session id in Set-Cookie       else 403 (code)
+//   GET  /api/*        the cookie must carry a live session id ─► the view as JSON          else 403 (cookie)
 //   anything else      404 or 405
 //
 // The handler holds a read-only slice of the store (`ApiStore`: no method that writes), so no endpoint can change a
-// setting, the approvals switch or a repository's publish or approve; the one write it makes is the cookie it hands
-// back, and the session ids it keeps in memory. Every refusal is a fixed 403 body, and each kind is logged as one fixed line at most once a minute.
+// setting, the approvals switch or a repository's publish or approve; the writes it makes are the cookie it hands
+// back, and the session ids and codes it keeps in memory. Every refusal is a fixed 403 body, and each kind is logged as one fixed line at most once a minute.
 
 import type { ProwletConfig } from './config.js'
 import type { LockPort } from './lockfile.js'
@@ -30,14 +35,25 @@ import {
   pullView,
   readHealth,
   readInbox,
+  settingsDocument,
   usageAttemptDocument,
   usageView,
 } from './views.js'
 
 /** The name of the session cookie. */
 export const SESSION_COOKIE = 'prowlet_session'
-/** The largest body `POST /api/session` reads: the token is 43 characters. */
+/** The token file's name in the state folder. */
+export const WINDOW_TOKEN_NAME = 'window-token'
+/** The largest body any POST reads: a code or a nonce is under 200 characters. */
 export const MAX_SESSION_BODY_BYTES = 1024
+/** How long a one-time code works after it is made. */
+export const CODE_TTL_MS = 60_000
+/** The most codes waiting at once; another request is refused until one is used or has expired. */
+export const MAX_CODES = 4
+/** What the server proof is computed over, in front of the caller's nonce. */
+export const PROOF_LABEL = 'prowlet-window-proof:'
+/** The shape of a nonce the proof endpoint accepts. */
+const NONCE = /^[A-Za-z0-9_-]{16,128}$/
 /** The longest a request may take, from its arrival to its answer. */
 export const REQUEST_TIMEOUT_MS = 5000
 /** How long a session lasts; a restart of the service ends every session sooner. */
@@ -61,6 +77,38 @@ export const PULL_JOBS = 100
 export const PULL_NOTIFICATION_ROWS = 500
 export const PULL_EVENT_ROWS = 500
 
+/** The page's files by name; the shell reads them once. Nothing in a request ever names a file. */
+export const PAGE_FILES = [
+  'index.html',
+  'window.css',
+  'app.js',
+  'render.js',
+  'favicon.svg',
+] as const
+export type PageFile = (typeof PAGE_FILES)[number]
+export type PageFiles = Readonly<Record<PageFile, string>>
+
+const HTML = 'text/html; charset=utf-8'
+const CSS = 'text/css; charset=utf-8'
+const JS = 'text/javascript; charset=utf-8'
+const SVG = 'image/svg+xml'
+
+/** The only paths that serve a page file: each maps to one file and its content type. */
+export const PAGE_ROUTES: ReadonlyMap<string, { file: PageFile; type: string }> = new Map([
+  ['/', { file: 'index.html', type: HTML }],
+  ['/window.css', { file: 'window.css', type: CSS }],
+  ['/app.js', { file: 'app.js', type: JS }],
+  ['/render.js', { file: 'render.js', type: JS }],
+  ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
+])
+
+/** The headers a page file carries beyond the ones every answer has: no inline script or style, no framing, no other origin. */
+export const PAGE_HEADERS: Readonly<Record<string, string>> = {
+  'Content-Security-Policy':
+    "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'Referrer-Policy': 'no-referrer',
+}
+
 export type LocalApiRequest = {
   method: string
   /** The request target as sent: the path and any query. */
@@ -72,6 +120,11 @@ export type LocalApiRequest = {
   host: string | undefined
   origin: string | undefined
   cookie: string | undefined
+  /** The `Sec-Fetch-Site` header; browsers send it, other clients do not. */
+  secFetchSite: string | undefined
+  /** Whether the request carries any `Sec-Fetch-*` header. */
+  fetchMetadata: boolean
+  authorization: string | undefined
   /** The body as text, read only when asked for; null when it is larger than `MAX_SESSION_BODY_BYTES`. */
   body(): Promise<string | null>
 }
@@ -82,19 +135,25 @@ export type LocalApiResponse = {
   body: string
   /** The whole `Set-Cookie` value, only for a session. */
   setCookie?: string
+  /** The content type; JSON when absent. */
+  contentType?: string
+  /** Headers added to the ones every answer has. */
+  headers?: Readonly<Record<string, string>>
 }
 
 export type LocalApiHandle = (request: LocalApiRequest) => Promise<LocalApiResponse>
 
-export type RefusalKind = 'peer' | 'host' | 'origin' | 'cookie' | 'token'
+export type RefusalKind = 'peer' | 'host' | 'site' | 'origin' | 'cookie' | 'token' | 'code'
 
 /** The one line the service logs for each kind of refusal; never the request's own text. */
 export const REFUSAL_LINES: Record<RefusalKind, string> = {
   peer: 'window: refused a request that did not come from this machine',
   host: 'window: refused a request addressed to another host name',
+  site: 'window: refused a request from another site',
   origin: 'window: refused a write from another page',
   cookie: 'window: refused a request without a valid session',
-  token: 'window: refused a session request with the wrong token',
+  token: 'window: refused a code request with the wrong token',
+  code: 'window: refused a session request with a wrong, used or expired code',
 }
 
 /** Each kind is logged at most once in this long. */
@@ -138,6 +197,12 @@ export type LocalApiDeps = {
   safeEqual(a: string, b: string): boolean
   /** A new random session id (32 random bytes as base64url). */
   newSessionId(): string
+  /** A new random one-time code (32 random bytes as base64url). */
+  randomId(): string
+  /** HMAC-SHA256 of `text` keyed by `key`, as hex. */
+  hmac(key: string, text: string): string
+  /** The page's files; null when they could not be read, and then no page is served. */
+  pages: PageFiles | null
   /** What this request reads: the settings and the store in force now. */
   read(): { config: ProwletConfig; store: ApiStore }
   lock: LockPort
@@ -150,6 +215,7 @@ const FORBIDDEN = '{"error":"forbidden"}'
 const NOT_FOUND = '{"error":"not found"}'
 const NOT_ALLOWED = '{"error":"method not allowed"}'
 const BAD_REQUEST = '{"error":"bad request"}'
+const TOO_MANY_CODES = '{"error":"too many codes waiting"}'
 const TOO_LARGE = '{"error":"request too large"}'
 const FAILED = '{"error":"the service could not answer"}'
 const RESPONSE_TOO_LARGE = '{"error":"response too large"}'
@@ -174,17 +240,38 @@ function sessionCookie(header: string | undefined): string | undefined {
   return undefined
 }
 
-/** Which of the first three guards the request fails (peer, Host, a write's Origin); null when it passes them. */
+/** The proof a server gives for a nonce: what `prowlet open` expects before it sends the token anywhere. */
+export function windowProof(
+  hmac: (key: string, text: string) => string,
+  token: string,
+  nonce: string,
+): string {
+  return hmac(token, PROOF_LABEL + nonce)
+}
+
+/** The two paths only the command line may call: a page never can, so a request with an Origin or any Sec-Fetch-* header is refused there. */
+const CLI_PATHS = ['/api/proof', '/api/code']
+const pathOf = (target: string): string => target.split('?')[0] ?? ''
+
+/** Which of the guards before any route the request fails (peer, Host, Sec-Fetch-Site, a write's Origin); null when it passes them. */
 export function guardRefusal(request: LocalApiRequest): RefusalKind | null {
-  const { peer, host, port } = request
+  const { peer, host, port, secFetchSite } = request
   if (peer === undefined || !LOOPBACK_PEERS.includes(peer)) return 'peer'
   if (host !== `127.0.0.1:${port}`) return 'host'
+  // A page on another port of this machine is same-site, so its requests carry the cookie; the header says so.
+  if (secFetchSite !== undefined && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return 'site'
+  }
+  if (CLI_PATHS.includes(pathOf(request.target))) {
+    return request.origin !== undefined || request.fetchMetadata ? 'origin' : null
+  }
   if (request.method === 'POST' && request.origin !== `http://${host}`) return 'origin'
   return null
 }
 
 export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   const sessions = new Map<string, number>()
+  const codes = new Map<string, number>()
   let inboxCache: {
     store: ApiStore
     zone: string
@@ -218,22 +305,80 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return answer(403, FORBIDDEN)
   }
 
-  const session = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
+  const pruneCodes = (now: number): void => {
+    for (const [code, expires] of codes) if (expires <= now) codes.delete(code)
+  }
+
+  /** Spends the code if it is one of the live ones; every code is compared, so the time does not say which matched. */
+  const spendCode = (code: string, now: number): boolean => {
+    let found: string | undefined
+    for (const known of codes.keys()) if (deps.safeEqual(code, known)) found = known
+    if (found === undefined) return false
+    const expires = codes.get(found) ?? 0
+    codes.delete(found)
+    return expires > now
+  }
+
+  const readJson = async (
+    request: LocalApiRequest,
+  ): Promise<Record<string, unknown> | LocalApiResponse> => {
     const text = await request.body()
     if (text === null) return answer(413, TOO_LARGE)
-    let token: unknown
     try {
-      token = (JSON.parse(text) as { token?: unknown } | null)?.token
+      const value = JSON.parse(text) as unknown
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+        return value as Record<string, unknown>
+      }
     } catch {
-      return answer(400, BAD_REQUEST)
+      // falls through to the same answer as a body that is not an object
     }
-    if (typeof token !== 'string') return answer(400, BAD_REQUEST)
-    if (!deps.safeEqual(token, deps.token)) return refuse('token')
-    const id = mintSession(deps.clock.now())
+    return answer(400, BAD_REQUEST)
+  }
+  const isAnswer = (value: Record<string, unknown> | LocalApiResponse): value is LocalApiResponse =>
+    typeof value['status'] === 'number' && typeof value['body'] === 'string'
+
+  const session = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
+    const body = await readJson(request)
+    if (isAnswer(body)) return body
+    const code = body['code']
+    if (typeof code !== 'string') return answer(400, BAD_REQUEST)
+    const now = deps.clock.now()
+    if (!spendCode(code, now)) return refuse('code')
+    const id = mintSession(now)
     return {
       status: 200,
       body: '{"ok":true}',
       setCookie: `${SESSION_COOKIE}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`,
+    }
+  }
+
+  const proof = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
+    const body = await readJson(request)
+    if (isAnswer(body)) return body
+    const nonce = body['nonce']
+    if (typeof nonce !== 'string' || !NONCE.test(nonce)) return answer(400, BAD_REQUEST)
+    return json({ proof: windowProof(deps.hmac, deps.token, nonce) })
+  }
+
+  const mintCode = (request: LocalApiRequest): LocalApiResponse => {
+    const given = /^Bearer (\S+)$/.exec(request.authorization ?? '')?.[1]
+    if (given === undefined || !deps.safeEqual(given, deps.token)) return refuse('token')
+    const now = deps.clock.now()
+    pruneCodes(now)
+    if (codes.size >= MAX_CODES) return answer(429, TOO_MANY_CODES)
+    const code = deps.randomId()
+    codes.set(code, now + CODE_TTL_MS)
+    return json({ code, expiresInSeconds: CODE_TTL_MS / 1000 })
+  }
+
+  const page = (path: string): LocalApiResponse => {
+    const route = PAGE_ROUTES.get(path)
+    if (route === undefined || deps.pages === null) return answer(404, NOT_FOUND)
+    return {
+      status: 200,
+      body: deps.pages[route.file],
+      contentType: route.type,
+      headers: PAGE_HEADERS,
     }
   }
 
@@ -273,6 +418,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
           },
         })
       }
+      case '/api/settings':
+        return json(settingsDocument(config))
       case '/api/activity':
         return json({
           activity: activityDocument(activityView(store.listEvents(ACTIVITY_ROWS), ACTIVITY_ROWS)),
@@ -308,11 +455,19 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     try {
       const kind = guardRefusal(request)
       if (kind !== null) return refuse(kind)
-      const path = request.target.split('?')[0] ?? ''
-      if (path === '/api/session') {
-        return request.method === 'POST' ? await session(request) : answer(405, NOT_ALLOWED)
+      const path = pathOf(request.target)
+      if (path === '/api/session' || path === '/api/proof' || path === '/api/code') {
+        if (request.method !== 'POST') return answer(405, NOT_ALLOWED)
+        if (path === '/api/session') return await session(request)
+        return path === '/api/proof' ? await proof(request) : mintCode(request)
       }
-      if (!path.startsWith('/api/')) return answer(404, NOT_FOUND)
+      if (!path.startsWith('/api/')) {
+        return request.method === 'GET'
+          ? page(path)
+          : PAGE_ROUTES.has(path)
+            ? answer(405, NOT_ALLOWED)
+            : answer(404, NOT_FOUND)
+      }
       const cookie = sessionCookie(request.cookie)
       if (cookie === undefined || !liveSession(cookie, deps.clock.now())) return refuse('cookie')
       if (request.method !== 'GET') return answer(405, NOT_ALLOWED)
