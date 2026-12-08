@@ -17,18 +17,19 @@
 // config.toml is read again at the start of every turn, so a repository taken off the allow-list
 // stops being reviewed within one poll. A file that no longer reads keeps the last good settings
 // and adds one history row ("config_unreadable") until it reads again; `prowlet status` then
-// reports what is wrong with the file itself. A file that goes missing after one turn has read it
-// (init's own advice is to move it aside) is treated the same way, so queued jobs are not dropped
-// as "not on the allow-list"; a service that never saw the file reads a missing one as empty settings.
+// reports what is wrong with the file itself. A file that goes missing (init's own advice is to
+// move it aside) is treated the same way, so queued jobs are not dropped as "not on the allow-list".
+// A file that lost its `[github] account` no longer reads either: the service never runs unpinned.
 //
 // A sender runs beside the loop (notifySender.ts): each turn kicks it and goes on, so a slow
 // notification never delays a pass or a review. `--dry` reviews and records but posts and sends
 // nothing, exactly as in `run --once`.
 
 import type { CommandContext } from './commands.js'
+import { sameLogin } from './account.js'
 import { resolveConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
-import { passCounts, passEvents, watchFailureSentence } from './history.js'
+import { passCounts, passEvents, watchFailureDetail } from './history.js'
 import { DEFAULT_POLL_SECONDS } from './pacing.js'
 import { createReserve, readStoredReserve } from './reserve.js'
 import { formatLocal } from './zonedTime.js'
@@ -51,6 +52,7 @@ import {
   endReserveHold,
   logEvent,
   postSettingsNow,
+  raiseAccountFailure,
   raiseCondition,
   forgetIdentity,
   releaseInterruptedReviews,
@@ -67,17 +69,17 @@ export async function startCommand(context: CommandContext): Promise<number> {
   return underLock(context, (state, stop) => start(state, stop, dry), EXIT_BUSY)
 }
 
-type Reread = { kind: 'text' | 'missing'; config: ProwletConfig } | { kind: 'unreadable' }
+type Reread = { kind: 'text'; config: ProwletConfig } | { kind: 'missing' | 'unreadable' }
 
-/** The settings again from config.toml; a missing file carries the empty settings it reads as, and one that is unreadable or no longer valid says so. */
+/** The settings again from config.toml; a file that is missing, unreadable or no longer valid (no `[github] account` is one) says so. */
 async function reread({ context }: State): Promise<Reread> {
   const { app } = context.ports
   try {
     const file = await app.readConfig()
-    if (file.kind === 'unreadable') return { kind: 'unreadable' }
-    const resolved = resolveConfig(file.kind === 'text' ? file.text : '', app.systemTimeZone())
+    if (file.kind !== 'text') return { kind: file.kind }
+    const resolved = resolveConfig(file.text, app.systemTimeZone())
     if (!resolved.ok) return { kind: 'unreadable' }
-    return { kind: file.kind, config: resolved.config }
+    return { kind: 'text', config: resolved.config }
   } catch {
     return { kind: 'unreadable' }
   }
@@ -100,6 +102,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     config: state.config.watch,
     retries: state.config.retries,
     limits: state.config.limits,
+    account: state.config.github.account,
+    forgetToken: () => app.forgetToken(),
   }
   const build = (): Scheduling =>
     createScheduling({
@@ -121,13 +125,9 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     })
   let scheduling = build()
   let unreadable = false
-  // Whether a turn has read config.toml as a file: from then on a missing file keeps the last
-  // good settings (it was moved aside), where before that it is empty settings as at a first start.
-  let sawFile = false
   const turn = async (): Promise<void> => {
     const read = await reread(state)
-    const gone = read.kind === 'unreadable' || (read.kind === 'missing' && sawFile)
-    if (gone) {
+    if (read.kind !== 'text') {
       if (!unreadable) {
         unreadable = true
         logEvent(state, {
@@ -145,7 +145,6 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     }
     unreadable = false
     const config = read.config
-    if (read.kind === 'text') sawFile = true
     if (JSON.stringify(config) === JSON.stringify(state.config)) return
     const scheduleChanged =
       JSON.stringify([config.schedule, config.limits, config.timeouts, config.retries]) !==
@@ -155,8 +154,21 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         state.config.timeouts,
         state.config.retries,
       ])
+    const previous = state.config
     state = { ...state, config }
-    deps = { ...deps, config: config.watch, retries: config.retries, limits: config.limits }
+    deps = {
+      ...deps,
+      config: config.watch,
+      retries: config.retries,
+      limits: config.limits,
+      account: config.github.account,
+    }
+    app.pinAccount(config.github.account)
+    // The stored login and teams belong to the account that was pinned: until a pass has asked
+    // `/user` for the new pin, nothing is claimed, published or moved under the old identity.
+    if (!sameLogin(config.github.account, previous.github.account)) {
+      store.patchState({ login: null, teamIds: null, identityCheckedAt: null })
+    }
     store.setRetention(config.limits)
     if (scheduleChanged) scheduling = build()
   }
@@ -230,7 +242,9 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     async watch() {
       await turn()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
+      const failedBefore = store.getState().lastFailure?.kind
       const report = syncReserve() === null ? await watchOnce(deps) : null
+      if (report !== null) raiseAccountFailure(state, report.failure, failedBefore, dry)
       const holding = syncReserve()
       const reserveStopped =
         holding !== null && (report === null || report.failure?.reserved === true)
@@ -242,6 +256,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
           store,
           clock,
           dry,
+          account: state.config.github.account,
           limits: state.config.limits,
           memory: headMoveMemory,
           approval: {
@@ -266,7 +281,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       const found = passCounts(report)
       prefix = `pass: ${found ?? (report.idle ? 'nothing is watched' : 'nothing new')}`
       if (report.failure !== undefined) {
-        say(`pass failed: ${watchFailureSentence(report.failure.kind)}`)
+        say(`pass failed: ${watchFailureDetail(report.failure)}`)
       } else if (found !== null) say(prefix)
       return {
         pollSeconds: report.pollSeconds,

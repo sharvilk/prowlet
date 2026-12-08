@@ -16,6 +16,7 @@ import {
 } from '../../src/core/service.js'
 import { LOG, PLIST, UNIT, ran, rig } from '../setup-rig.js'
 
+const PIN = '[github]\naccount = "octo-owner"\n'
 const INPUT = {
   nodePath: '/opt/node/bin/node',
   cliPath: '/opt/prowlet/bin/prowlet.mjs',
@@ -316,7 +317,7 @@ describe('the heartbeat', () => {
 })
 
 describe('status: the background row', () => {
-  const CONFIG_TEXT = '[watch]\nallow = "all"\n'
+  const CONFIG_TEXT = `${PIN}[watch]\nallow = "all"\n`
   const status = async (options: Parameters<typeof rig>[0]) => {
     const r = await rig({
       ...options,
@@ -731,7 +732,10 @@ describe('a PRowlet running in the foreground', () => {
 
   it('status in a container says the service cannot be installed here', async () => {
     const r = await rig({
-      files: { '/.dockerenv': '', '/home/test/.prowlet/config.toml': '[watch]\nallow = "all"\n' },
+      files: {
+        '/.dockerenv': '',
+        '/home/test/.prowlet/config.toml': `${PIN}[watch]\nallow = "all"\n`,
+      },
     })
     const { out } = await r.prowlet('status')
     assert.ok(out.includes('cannot be installed here: this is a container'))
@@ -745,7 +749,7 @@ describe('a systemd unit that is restarting itself', () => {
     files: {
       '/run/systemd/system': '',
       [UNIT]: GOLDEN_UNIT,
-      '/home/test/.prowlet/config.toml': '[watch]\nallow = "all"\n',
+      '/home/test/.prowlet/config.toml': `${PIN}[watch]\nallow = "all"\n`,
     },
   }
 
@@ -926,11 +930,11 @@ describe('a long review is still life', () => {
   }
 
   it('a review claimed 200 minutes ago counts only when [timeouts] allow a review that long', async () => {
-    const raised = '[watch]\nallow = "all"\n[timeouts]\nlens_minutes = 60\n'
+    const raised = `${PIN}[watch]\nallow = "all"\n[timeouts]\nlens_minutes = 60\n`
     const kept = await claimedMinutesAgo(200, raised)
     assert.equal(kept.code, 0)
     assert.ok(kept.out.includes('busy with a review'), kept.out)
-    for (const config of ['[watch]\nallow = "all"\n', null, 'not toml [[[']) {
+    for (const config of [`${PIN}[watch]\nallow = "all"\n`, null, 'not toml [[[']) {
       const dead = await claimedMinutesAgo(200, config)
       assert.equal(dead.code, 1, String(config))
       assert.ok(dead.err.includes('no recent successful pass'), dead.err)

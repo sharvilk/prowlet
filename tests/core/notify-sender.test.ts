@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import {
   MAX_SUMMARY_CHARS,
+  accountMismatchNotification,
   noFindingsNotification,
   publisherNotification,
   raisePublisherEvent,
@@ -495,6 +496,67 @@ describe('reminders', () => {
       await r.pass()
     }
     assert.deepEqual(kinds(r.sent), ['draft_ready', 'reminder'])
+  })
+
+  it('reminds once about an account notice while the mismatch stands, and never once a pass has worked', async () => {
+    const still = rig()
+    store.patchState({ lastFailure: { kind: 'account_mismatch', message: '', at: T0 } })
+    store.raiseNotification(accountMismatchNotification('octo-owner', T0, false))
+    await still.pass()
+    assert.deepEqual(kinds(still.sent), ['needs_you'])
+    assert.equal(still.sent[0]?.repo, 'prowlet')
+    still.clock.set(T0 + REMINDER_AFTER_MS)
+    await still.pass()
+    assert.deepEqual(kinds(still.sent), ['needs_you', 'reminder'])
+    assert.deepEqual(still.gh.calls, [], 'the state database answers; GitHub is not asked')
+  })
+
+  for (const kind of ['account_mismatch', 'account_unavailable'] as const) {
+    it(`reads nothing from GitHub while the last pass failed as ${kind}, still sends what is recorded, and reads again once a pass works`, async () => {
+      const r = rig()
+      untouched(r.gh)
+      raisePublisherEvent(store, draft(1, { kind: 'needs_you' }), T0)
+      await r.pass()
+      store.patchState({ lastFailure: { kind, message: '', at: T0 } })
+      r.clock.set(T0 + 5 * 3_600_000)
+      await r.pass()
+      assert.deepEqual(kinds(r.sent), ['needs_you'], `${kind}: no reminder, which needs a read`)
+      assert.deepEqual(r.gh.calls, [], `${kind}: GitHub is not asked`)
+      raisePublisherEvent(store, draft(2, { kind: 'approved' }), T0 + 5 * 3_600_000)
+      await r.pass()
+      assert.deepEqual(kinds(r.sent), ['needs_you', 'approved'], `${kind}: a recorded one goes out`)
+      assert.deepEqual(r.gh.calls, [])
+      store.patchState({ lastFailure: null })
+      await r.pass()
+      assert.deepEqual(kinds(r.sent), ['needs_you', 'approved', 'reminder'])
+      assert.ok(r.gh.calls.length > 0, 'it reads again')
+    })
+  }
+
+  it('sweeps nothing from GitHub while the last pass failed on the account', async () => {
+    const r = rig()
+    untouched(r.gh)
+    store.raiseNotification(noFindingsNotification(job(2), T0, false))
+    raisePublisherEvent(store, draft(1, { kind: 'needs_you' }), T0)
+    await r.pass()
+    store.patchState({ lastFailure: { kind: 'account_mismatch', message: '', at: T0 } })
+    r.gh.clear()
+    r.clock.set(T0 + 30 * 3_600_000)
+    await r.pass()
+    r.clock.set(T0 + 60 * 3_600_000)
+    await r.pass()
+    assert.deepEqual(r.gh.calls, [])
+  })
+
+  it('does not remind about an account notice once the mismatch has cleared', async () => {
+    const r = rig()
+    store.patchState({ lastFailure: { kind: 'account_mismatch', message: '', at: T0 } })
+    store.raiseNotification(accountMismatchNotification('octo-owner', T0, false))
+    await r.pass()
+    store.patchState({ lastFailure: null })
+    r.clock.set(T0 + 5 * 3_600_000)
+    await r.pass()
+    assert.deepEqual(kinds(r.sent), ['needs_you'])
   })
 
   it('reminds about needs_you, but never about no_findings, approved or failed', async () => {

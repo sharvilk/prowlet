@@ -141,6 +141,7 @@ $ prowlet status
 prowlet status
   service      running (process 4123)
   background   installed and loaded
+  account      pinned to @octo-owner; `gh auth switch` does not change it
   last check   40 s ago
   queue        0 reviewing · 2 queued · 1 backlog · 0 failed
   today        3 reviews, no daily cap
@@ -162,6 +163,8 @@ prowlet status
   condition    reviews failed in a row across pull requests; paused until 2026-11-25 14:15, and a review that works clears this
   watching     nothing: list repositories under [repos] in config.toml
 ```
+
+`account` is `[github] account`: `pinned to @<login>; `gh auth switch` does not change it`. While the last watch pass failed on the account (`account_mismatch` or `account_unavailable`) the row shows that failure's own sentence instead, the same one `doctor` and the pass line show: for example ``GitHub answered as another account than @<login>, the one PRowlet is pinned to, so it stopped all GitHub work; check `gh auth status` shows @<login> signed in (a renamed account needs `prowlet init` again)``, or ``` `gh` has no sign-in for @<login>, the account PRowlet is pinned to; run `gh auth login` and sign in as that account ```. A `config.toml` with no `[github] account` is refused before any row is printed (see "Configuration errors" in the core README).
 
 `service` is the single-instance lock. `background` is the startup file for the background service (macOS and
 Linux only; no row on another platform): `installed and loaded`, ``installed but not loaded; `prowlet service install` loads
@@ -429,8 +432,9 @@ The intent lens is given the pull request's description and commit messages whol
 runs in PRowlet's own bare clone of the repository, `<state folder>/clones/<owner>/<name>.git` (lower case, folders
 mode 0700). The first review of a repository makes it with `git clone --bare --no-tags https://github.com/<owner>/<name>.git`
 (github.com only, no partial clone); every later review reuses it and fetches only the pull request's head and the base
-commit. Git is signed in through GitHub CLI (`gh auth git-credential`), so `gh auth login` must have been run; the token is
-never in an argument, a file or the remote address. The findings are kept only as the draft review on GitHub (and counted
+commit. Git is signed in through a credential helper that asks GitHub CLI for the pinned account's token
+(`gh auth token --user=<login>`, so clones and fetches act as the pinned account too), so `gh auth login` must have been run;
+the token is never in an argument, a file or the remote address. The findings are kept only as the draft review on GitHub (and counted
 in the job's `findings`): PRowlet stores no copy of them. The
 repository's `REVIEW.md` is used only for a pull request into the repository's default branch: the claim reads the
 default branch's name (`GET /repos/o/r`) and keeps it on the job, and the review runner fetches the default branch's current tip into PRowlet's own
@@ -665,7 +669,8 @@ address are shown only when they pass a strict shape check). No token is request
 
 **Repository suggestions.** The question `Repositories to review` is asked only at a terminal, without `--yes` and
 `--repos`, and only when there is no config yet. Just before asking, init reads GitHub with the same login and
-read-only port the watcher uses (after the sign-in checks have passed), twice, the first page of each (at most 100
+read-only port the watcher uses (after the sign-in checks have passed, and after the token source is pinned to the account
+init is about to pin, so `@me` is that account and not whichever `gh` has active), twice, the first page of each (at most 100
 results):
 
 - pull requests that ask for your review now: `is:pr is:open archived:false review-requested:@me`;
@@ -712,11 +717,12 @@ read at all.
 | --- | --- | --- |
 | configured and running | 0 | `PRowlet is running; its first check is done` |
 | configured, the background skipped | 0 | `Configured. Not running in the background: <why>.` then the command to use: `--no-service was given`, `CI=true: a CI runner is thrown away after the job`, ``this is a container; the container's own restart policy is the service``, `Windows has no service support yet; use WSL with systemd, or Docker`, ``this Linux has no systemd; use cron with `prowlet run --once`, or Docker``, `you chose not to`, or `not at a terminal, and --yes was not given` |
+| gh names no account to pin, nothing written | 1 | ``prowlet: `gh` names no GitHub account PRowlet can pin (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again`` then `prowlet: nothing was written` |
 | a check failed, nothing written | 1 | one stderr line per failed check, then `prowlet: nothing was written`: ``GitHub: `gh` was not found; install it (https://cli.github.com), then run `gh auth login` ``, ``GitHub: not signed in; run `gh auth login` ``, ``GitHub: the token has no `repo` scope; run `gh auth refresh --scopes repo` ``, ``Claude: `claude` was not found; install Claude Code, then run `claude auth login` ``, ``Claude: not signed in; run `claude auth login` ``, ``git: `git` was not found; install it`` |
 | the existing config does not read | 1 | its problems, one per line, then `prowlet: fix the file, or move it aside, then run init again` |
 | the config could not be read, written, or edited safely | 1 | `prowlet: <path> could not be read` / `... could not be written (<code>)` / `... could not be edited safely; change it by hand` |
 | a usage error | 2 | ``prowlet: usage: prowlet init [--yes] [--webhook <url>\|-] [--no-service] [--repos <list>]`` (an unknown flag, a flag without its value); `prowlet: --repos must be a comma-separated list of owner/name or owner/* entries`; `prowlet: --webhook <what is wrong>` / `prowlet: --webhook - <what is wrong>` / `prowlet: PROWLET_WEBHOOK <what is wrong>` (never the address); `prowlet: --webhook - needs the address as one line on standard input`; ``prowlet: init needs the repositories to watch: pass --repos "owner/name,owner/*"`` (no config yet and `--yes` or no terminal, or a blank answer); `prowlet: run as yourself, not as root: ...` |
-| configured, but the background failed | 3 | ``configured ✔, background ✗: <reason>. Fix it, then run `prowlet service install`.`` then `The service's output goes to <log path>`. The reason is one of the service reasons below, `installed but not running yet (check <log path>)` when no sign of life showed within the wait, `its first check failed (<the fixed reason>); PRowlet keeps retrying. Check `prowlet status` and <log path>` when the first watch pass failed (when the reason is the network, the machine may simply be offline at login: the service keeps retrying, so this is not broken setup, and a later `prowlet status` shows the check passing), or, when the only GitHub sign-in is a token in `GH_TOKEN` or `GITHUB_TOKEN`, `the background service cannot use a GitHub token held in an environment variable (GH_TOKEN or GITHUB_TOKEN); sign in with `gh auth login`, or keep the token in gh's own store` (the service file never holds a token; nothing is installed) |
+| configured, but the background failed | 3 | ``configured ✔, background ✗: <reason>. Fix it, then run `prowlet service install`.`` then `The service's output goes to <log path>`. The reason is one of the service reasons below, `installed but not running yet (check <log path>)` when no sign of life showed within the wait, or `its first check failed (<the fixed reason>); PRowlet keeps retrying. Check `prowlet status` and <log path>` when the first watch pass failed (when the reason is the network, the machine may simply be offline at login: the service keeps retrying, so this is not broken setup, and a later `prowlet status` shows the check passing) |
 | configured, a PRowlet is running in the foreground | 0 | `Another PRowlet is running in the foreground (process <n>); the background service starts by itself when it stops.` The service is installed; it exits 75 while the foreground one holds the lock and is restarted every 30 s until the lock is free |
 
 The webhook has three ways in, and the address is never echoed by any of them:
@@ -733,9 +739,15 @@ The address must be an `https://` address (`http://` only for 127.0.0.1 and `loc
 
 `--repos` takes comma-separated `owner/name` or `owner/*` entries (lower-cased, repeats dropped). A new config is
 written with `[watch] allow = "list"`, `[schedule] wait_for_interactive = false`, `[notify] macos = true` on a Mac
-(false elsewhere) and `webhook`, and one empty `[repos."..."]` table per entry (so a repository is reviewed with the
+(false elsewhere) and `webhook`, `[github] account = "<login>"` (always written: the account `gh` has active, from `gh auth status`, the
+block marked `Active account: true`, else the only one listed; when `gh` is signed in only through `GH_TOKEN` or
+`GITHUB_TOKEN`, is too old to list its accounts, or names a login that is not a GitHub login, `init` stops with
+``prowlet: `gh` names no GitHub account PRowlet can pin (it is signed in only through a token in the environment, is too old to list its accounts, or answered in a form PRowlet does not recognise); run `gh auth login` and try again`` and
+`prowlet: nothing was written`, exit 1), and one empty `[repos."..."]` table per entry (so a repository is reviewed with the
 defaults: team requests count, approval off). At a terminal, with no `--yes`, no `--repos` and no config yet, it first lists the repositories behind
 recent review requests ("Repository suggestions" above) and asks which to review; otherwise it makes no suggestion read.
+
+After the config step `init` always says which account PRowlet is pinned to: ``GitHub account: PRowlet is pinned to @<login>; a `gh auth switch` does not change the account it acts as.`` Running `init` again on a config with no account (a file written by an older beta; it reads here, and nowhere else), or a pin to another account than the active one (after a `gh auth switch`), lists `GitHub account: not pinned -> pinned to @<login>` (or `@<old> -> pinned to @<login>`) among the changes, and applies it only on `--yes` or a yes at the terminal. A move of the pin declined that way leaves the file as it was and exits 0; an older file with no account that is left that way ends with ``prowlet: <path> still has no [github] account, so PRowlet will not run; run `prowlet init --yes` to pin @<login>`` and exit 1, with no service installed.
 
 Running `init` again never overwrites silently. With neither `--repos` nor `--webhook` it prints `Kept <path>; nothing to
 change.` With them it lists what would change (`allow-list: a, b -> c`, `webhook: none -> set`; never the address) and
@@ -748,9 +760,10 @@ background step runs again: a live service is restarted when init wrote or chang
 service whose file is already exactly right and loaded is left alone. `start` also reads config.toml again at the start of every
 turn, so an allow-list change reaches a running service within one poll even without a restart; a file that no longer reads
 keeps the last good settings, adds one history row (`config.toml no longer reads: ...`) and is reported by `prowlet status`
-(which refuses an invalid file and prints what is wrong with it) until it is fixed. A file that goes missing after a turn has read it
+(which refuses an invalid file and prints what is wrong with it) until it is fixed. A file that goes missing
 (moved aside, as `init` itself advises) is treated the same way, with the row `config.toml is gone: ...`, so the queued jobs are not
-dropped as not on the allow-list; a service that never saw the file reads a missing one as empty settings, as at a first start.
+dropped as not on the allow-list. So is one that lost its `[github] account` (it no longer reads: PRowlet never runs unpinned). A service
+started with no file, or one without the account, does not start: the command refuses before opening the database.
 
 ### service install | remove
 
@@ -880,7 +893,7 @@ The state database is probed once up front and read again by the service and ver
 | `node.version` | `Node <x.y.z> is new enough (22.15.0 or newer is needed).` | | `Node <x.y.z> is too old: PRowlet needs 22.15.0 or newer.` -> Install a current Node, then run `prowlet doctor` again. |
 | `platform` (only on Linux) | | `PRowlet is tested on macOS only; its Linux service file has never been run on a real machine.` -> use `prowlet run --once` from cron or a terminal if the service does not start | |
 | `git` | `` `git` is installed.`` | | `` `git` was not found.`` -> Install it. |
-| `signin.github` | `GitHub: signed in as @<login>.` | | `GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; the background service cannot use it.` (run `gh auth login`);  `GitHub: not signed in.` (run `gh auth login`); `` GitHub: `gh` was not found.``; ``GitHub: the token has no `repo` scope.`` (run `gh auth refresh --scopes repo`) |
+| `signin.github` | `GitHub: signed in as @<login>.` | | `GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; PRowlet cannot use it.` (run `gh auth login`);  `GitHub: not signed in.` (run `gh auth login`); `` GitHub: `gh` was not found.``; ``GitHub: the token has no `repo` scope.`` (run `gh auth refresh --scopes repo`); ``GitHub: `gh` has no sign-in for @<login>.`` (the pinned account is not signed in to `gh`, whichever account is active; run `gh auth login` and sign in as that account); ``GitHub: the GitHub CLI (`gh`) is too old to pick an account (`gh auth token` has no `--user`).`` (`gh auth status` succeeded but printed no account block, as an old `gh` does with `Logged in to github.com as <login>`; upgrade it, then run `prowlet doctor`). The scopes and the expiry are those of the pinned account's own block of `gh auth status`; with no readable config the active account is checked |
 | `signin.claude` | `Claude: signed in as <email>.` (the email only when it passes `init`'s shape check) | | `Claude: not signed in.` (run `claude auth login`); `` Claude: `claude` was not found.``; and for either sign-in, `<who>: the sign-in check did not answer within 20 s.` (run it again) |
 | `signin.expiry` | `Neither sign-in reports that it expires.` | `The <GitHub and/or Claude> sign-in expires soon.` | `The <...> sign-in has expired.` |
 | `token.scopes` | `The GitHub token's scopes: <list>.`; or that GitHub reported none (a fine-grained token) | one of `admin:org`, `workflow`, `delete_repo`, `write:packages`, `gist`: `The GitHub token carries broad scopes: <scope> (can <what it allows>); ... Its scopes: <list>.`; ``GitHub is signed in, but the token lacks the `repo` scope. Its scopes: <list>[; broad: ...].`` (a scopes line is parsed whenever there is one); or `The token's scopes were not checked: GitHub is not signed in.` (no scopes line and `gh` failed) | |
@@ -893,8 +906,9 @@ The state database is probed once up front and read again by the service and ver
 | `state.database` (only when it applies) | | | `The state database does not read.` (an empty file, random bytes or a damaged file; fix: move `state.db` aside and run `prowlet start` to make a new one; no SQLite text is printed); `The state database was written by a newer PRowlet.` (fix: update PRowlet) |
 | `config.mode` | `` `config.toml` is readable by you only.`` | | `` `config.toml` does not exist.``; `` `config.toml` is a link to something that is not there.``; `` `config.toml` can be read by other users, and it may hold the webhook address.`` (`chmod 600`; the mode checked is the link's target) |
 | `config.link` (only when it applies) | | `` `config.toml` is a link to a file outside the state folder (<path>); the permissions of that file's folder decide who can reach it.`` | |
+| `account.pinned` (only when `config.toml` reads) | ``PRowlet is pinned to the GitHub account @<login>: a `gh auth switch` does not change it.`` | | |
 | `review.model` (only when `config.toml` reads) | `Reviews run on your default Claude model (`review_model` is not set).` or `Reviews run on the model `<name>` (`review_model` in `config.toml`).` | | |
-| `config.read` | `` `config.toml` reads with the strict reader.`` | | `` `config.toml` could not be read (it is not a file, or it is too large).``; `` `config.toml` has problems.`` with one line per problem, as `init` prints them |
+| `config.read` | `` `config.toml` reads with the strict reader.`` | | `` `config.toml` could not be read (it is not a file, or it is too large).``; `` `config.toml` has problems.`` with one line per problem, as `init` prints them; a file with no `[github] account` has the one line ``config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as`` (run `prowlet init`) |
 | `approval.stale.<owner/name>` (one per repository with `approve = true` in `config.toml`; only when the file reads) | `<repo>: its default branch dismisses approvals on new commits.` | `<repo>: its default branch does not dismiss approvals on new commits; approval will need your acknowledgement for this repository.` (with the fix `To accept it, set accept_stale_approval = true in this repository's entry of config.toml.`; with `accept_stale_approval = true` in the entry the result is `ok` and says `accept_stale_approval = true accepts that, so approval is allowed there`); `<repo>: whether its default branch dismisses approvals on new commits could not be read; approval will need your acknowledgement for this repository.` (rulesets say nothing and classic branch protection could not be read: it needs admin on the repository, rulesets do not); for an `owner/*` pattern, `<pattern>: approval is on for every repository it covers, which doctor cannot list; approval will need your acknowledgement for this repository.` (the pattern as written in `config.toml`, with the fix `Name a repository in config.toml to have doctor check it.`) | |
 | `state.mode` | `The state folder is yours only.` | `The state folder does not exist yet.` | `The state folder is not a folder.` (the path is a file; move it aside and run `prowlet init`); `The state folder can be entered by other users.` (`chmod 700`; the mode checked is the link's target); `The state folder is a link to something that is not there.` |
 | `shims` | `` `claude` and `node` do not resolve into a version manager's folder.`` | `` `claude` resolves into <asdf, nvm, volta, fnm, mise, rtx, pyenv, nodenv, rbenv, proto or n>'s folder; ...: a version manager's launcher reads version files from the working folder, which in a review is the untrusted checkout.`` | |

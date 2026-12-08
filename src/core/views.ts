@@ -287,7 +287,7 @@ const samePull = (a: StoredNotification, b: StoredNotification): boolean =>
  */
 function isWaiting(n: StoredNotification, state: WatchState): boolean {
   if (n.dry || !WAITING_KINDS.includes(n.kind)) return false
-  if (n.condition !== null) return conditionStands(n, state)
+  if (conditionKey(n) !== null) return conditionStands(n, state)
   return n.lastTouchedAt === null || n.lastTouchedAt < stamp(n)
 }
 

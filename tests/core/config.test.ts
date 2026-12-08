@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { describeIssue, resolveConfig } from '../../src/core/config.js'
+import { describeIssue, resolveConfig, resolveUnpinnedConfig } from '../../src/core/config.js'
 import {
   DEFAULT_RETRIES,
   DEFAULT_TIMEOUTS,
@@ -49,13 +49,17 @@ authors = ["dependabot[bot]"]
 
 `
 
+/** The text with a pinned account added at the end, unless it has a `[github]` table of its own. */
+const pinned = (text: string): string =>
+  /^\s*\[github\]|^github\s*=/m.test(text) ? text : `${text}\n[github]\naccount = "octo-owner"\n`
+
 function load(text: string) {
-  const r = resolveConfig(text, LA)
+  const r = resolveConfig(pinned(text), LA)
   assert.ok(r.ok, r.ok ? '' : r.issues.map(describeIssue).join('; '))
   return r.config
 }
 function problems(text: string): string[] {
-  const r = resolveConfig(text, LA)
+  const r = resolveConfig(pinned(text), LA)
   assert.ok(!r.ok, 'expected the configuration to be refused')
   return r.issues.map(describeIssue)
 }
@@ -243,6 +247,63 @@ max_gib = 5
     const bad = problems('[repos."acme/api"]\naccept_stale_approval = "yes"\n')
     assert.equal(bad.length, 1)
     assert.match(bad[0] ?? '', /^line 2: .*accept_stale_approval' must be true or false/)
+  })
+})
+
+describe('the [github] table', () => {
+  it('is required: a file without an account is refused with one fixed sentence, whatever else it holds', () => {
+    const sentence =
+      'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as'
+    for (const text of ['', '[github]\n', '[watch]\nallow = "list"\n']) {
+      const r = resolveConfig(text, LA)
+      assert.ok(!r.ok, text)
+      assert.deepEqual(r.issues.map(describeIssue), [sentence], text)
+    }
+  })
+
+  it('is read as unpinned only by the init reader, which tells an old file from a broken one', () => {
+    const old = resolveUnpinnedConfig('[watch]\nallow = "list"\n', LA)
+    assert.ok(old.ok)
+    assert.equal(old.config.github.account, null)
+    assert.ok(!resolveUnpinnedConfig('[nope]\n', LA).ok)
+    const set = resolveUnpinnedConfig('[github]\naccount = "octo-owner"\n', LA)
+    assert.ok(set.ok)
+    assert.equal(set.config.github.account, 'octo-owner')
+  })
+
+  it('reads a pinned login, hyphens, underscores and digits included', () => {
+    for (const login of ['octo-owner', 'octo_owner', 'a', 'A1-b2-c3', 'x'.repeat(39), '9lives']) {
+      assert.deepEqual(load(`[github]\naccount = "${login}"\n`).github, { account: login }, login)
+    }
+  })
+
+  it('refuses a login GitHub would not allow, naming the key and never repeating the value', () => {
+    for (const login of [
+      '',
+      '-octo',
+      '_octo',
+      'octo owner',
+      'x'.repeat(40),
+      'octo/owner',
+      '@octo',
+      'octo\\n',
+    ]) {
+      const found = problems(`[github]\naccount = "${login}"\n`)
+      assert.equal(found.length, 1, login)
+      assert.match(found[0] ?? '', /^line 2: 'github.account': must be a GitHub login in quotes/)
+      assert.equal((found[0] ?? '').includes('octo'), false)
+    }
+  })
+
+  it('refuses a login that is not text, an unknown key and a table in the wrong place', () => {
+    assert.match(
+      problems('[github]\naccount = 5\n')[0] ?? '',
+      /'github.account': must be a GitHub login/,
+    )
+    assert.deepEqual(problems('[github]\nuser = "octo"\n'), [
+      "line 2: 'github.user': unknown setting",
+    ])
+    assert.deepEqual(problems('github = "octo"\n'), ["line 1: 'github': 'github' must be a table"])
   })
 })
 

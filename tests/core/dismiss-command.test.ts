@@ -33,7 +33,8 @@ function ports(): Ports {
     ...base,
     app: {
       ...base.app,
-      readConfig: () => Promise.resolve({ kind: 'missing' as const }),
+      readConfig: () =>
+        Promise.resolve({ kind: 'text' as const, text: '[github]\naccount = "octo-owner"\n' }),
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       lock: {
         ...base.app.lock,

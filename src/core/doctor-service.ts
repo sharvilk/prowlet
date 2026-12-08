@@ -12,7 +12,7 @@
 
 import { STATE_UNREADABLE, result } from './doctor-types.js'
 import type { CheckResult } from './doctor-types.js'
-import { watchFailureSentence } from './history.js'
+import { watchFailureDetail } from './history.js'
 import type { Ports } from './ports.js'
 import {
   configuredTimeouts,
@@ -300,7 +300,7 @@ export async function serviceChecks(
       result(
         'service.heartbeat',
         'fail',
-        `The service's last watch pass failed: ${watchFailureSentence(state.lastFailure.kind)}.`,
+        `The service's last watch pass failed: ${watchFailureDetail(state.lastFailure)}.`,
         'Fix that, then wait a few minutes and run `prowlet doctor` again; the service log has more.',
       ),
     )

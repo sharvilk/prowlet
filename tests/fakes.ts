@@ -135,6 +135,8 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       tokens: () => {
         throw new Error('no GitHub login in this test')
       },
+      pinAccount: () => undefined,
+      forgetToken: () => undefined,
       github: () => {
         throw new Error('no GitHub in this test')
       },

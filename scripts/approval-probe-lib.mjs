@@ -4,13 +4,16 @@
 /** The only repositories the probe will touch: a name that ends in this. */
 export const THROWAWAY_SUFFIX = '-approval-test'
 
+/** The login rule of `src/core/github-parse.ts` (`USER_LOGIN`); a test pins the two to the same source. */
+export const ACCOUNT_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/
+
 const REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
 
 export const USAGE =
-  'usage: node scripts/approval-probe.mjs --repo owner/name-approval-test --pr N [--owner <login>] [--wait-minutes M] [--poll-seconds S]'
+  'usage: node scripts/approval-probe.mjs --repo owner/name-approval-test --pr N --account <login> [--owner <login>] [--wait-minutes M] [--poll-seconds S]'
 
 /**
- * `{ repo, number, waitMinutes, pollSeconds }` from the arguments, or `{ error }` with the one sentence to print.
+ * `{ repo, number, account, owner, waitMinutes, pollSeconds }` from the arguments, or `{ error }` with the one sentence to print.
  * The repository has to be `owner/name` with a name ending in `-approval-test`; anything else is refused.
  */
 export function parseArgs(argv) {
@@ -18,7 +21,11 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i]
     const value = argv[i + 1]
-    if (!['--repo', '--pr', '--owner', '--wait-minutes', '--poll-seconds'].includes(flag ?? '')) {
+    if (
+      !['--repo', '--pr', '--account', '--owner', '--wait-minutes', '--poll-seconds'].includes(
+        flag ?? '',
+      )
+    ) {
       return { error: `unknown argument ${JSON.stringify(flag)}; ${USAGE}` }
     }
     if (value === undefined || value.startsWith('--') || values.has(flag)) {
@@ -28,7 +35,9 @@ export function parseArgs(argv) {
   }
   const repo = values.get('--repo')
   const pr = values.get('--pr')
-  if (repo === undefined || pr === undefined) return { error: USAGE }
+  const account = values.get('--account')
+  if (repo === undefined || pr === undefined || account === undefined) return { error: USAGE }
+  if (!ACCOUNT_LOGIN.test(account)) return { error: `--account must be a GitHub login; ${USAGE}` }
   if (!REPO.test(repo)) return { error: `--repo must be written owner/name; ${USAGE}` }
   const name = repo.split('/')[1] ?? ''
   if (!name.endsWith(THROWAWAY_SUFFIX) || name === THROWAWAY_SUFFIX) {
@@ -56,6 +65,7 @@ export function parseArgs(argv) {
   return {
     repo: repo.toLowerCase(),
     number: Number(pr),
+    account,
     owner: owner?.toLowerCase() ?? null,
     waitMinutes,
     pollSeconds,

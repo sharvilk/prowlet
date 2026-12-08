@@ -22,13 +22,16 @@
 // dry) and nothing is written: no writer is built. A job that finished `done` in a dry run is never
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
+import { sameLogin } from './account.js'
 import type { CommandContext } from './commands.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
-import { engineReason, failureSentence, shortSha, watchFailureSentence } from './history.js'
+import { engineReason, failureSentence, shortSha, watchFailureDetail } from './history.js'
 import { APPROVAL_UNRECORDED_SENTENCE } from './approvalHolds.js'
 import {
+  accountMismatchNotification,
+  accountUnavailableNotification,
   conditionNotification,
   failedNotification,
   needsYouNotification,
@@ -53,7 +56,7 @@ import type { StopSignal } from './ports.js'
 import type { GithubHttp } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
-import type { FailureKind, HistoryEvent } from './watch-types.js'
+import type { FailureKind, HistoryEvent, WatchFailure } from './watch-types.js'
 import { formatLocal, localDay } from './zonedTime.js'
 import {
   EXIT_FAILED,
@@ -116,10 +119,15 @@ export function releaseInterruptedReviews(state: State): void {
 
 /**
  * Forgets when the signed-in login was last read, so the first pass of a start or a run reads
- * `/user` again: the owner may have signed in to `gh` as someone else since. Call it with the other
- * start-up steps, under the lock.
+ * `/user` again, and drops a stored login and teams that belong to another account than the pinned
+ * one (the pin moved while PRowlet was stopped). Call it with the other start-up steps, under the lock.
  */
 export function forgetIdentity(state: State): void {
+  const { login } = state.store.getState()
+  if (login !== null && !sameLogin(login, state.config.github.account)) {
+    state.store.patchState({ login: null, teamIds: null, identityCheckedAt: null })
+    return
+  }
   state.store.patchState({ identityCheckedAt: null })
 }
 
@@ -207,6 +215,31 @@ export function raiseCondition(state: State, condition: SchedulingCondition, dry
   }
 }
 
+/**
+ * A pass that found GitHub answering as another account than the pinned one, or that could not get a
+ * token for it, raises one `needs_you` notice when the failure begins (`before` is the kind the previous
+ * pass ended with), not on each retry.
+ */
+export function raiseAccountFailure(
+  state: State,
+  failure: WatchFailure | undefined,
+  before: FailureKind | undefined,
+  dry: boolean,
+): void {
+  if (failure === undefined || failure.kind === before) return
+  if (failure.kind !== 'account_mismatch' && failure.kind !== 'account_unavailable') return
+  try {
+    const now = state.context.ports.clock.now()
+    state.store.raiseNotification(
+      failure.kind === 'account_mismatch'
+        ? accountMismatchNotification(state.config.github.account, now, dry)
+        : accountUnavailableNotification(watchFailureDetail(failure), now, dry),
+    )
+  } catch {
+    // the failure shows in `prowlet status` and `prowlet doctor` either way
+  }
+}
+
 /** The failing-reviews condition: once per episode, when the breaker first trips. */
 export function raiseBreakerAlert(state: State, dry: boolean): void {
   raiseOnce(state, 'breaker', dry)
@@ -244,9 +277,11 @@ export type TurnResult = {
 }
 
 /** What the publish step reads of the watcher's state; a database that cannot be read gives "unknown", which the policy sends to the owner. */
-function watcherState(store: State['store']): PublishStepInput['state'] {
+function watcherState(store: State['store'], account: string): PublishStepInput['state'] {
   try {
     const { login, teamIds, paused } = store.getState()
+    // A login that is not the pinned account's is unknown, which the policy sends to the owner.
+    if (login !== null && !sameLogin(login, account)) return { login: null, teamIds: null, paused }
     return { login, teamIds, paused }
   } catch {
     return { login: null, teamIds: null, paused: false }
@@ -431,7 +466,8 @@ export async function claimAndReview(
   } catch (error) {
     let kind: FailureKind
     if (error instanceof GithubError) kind = error.kind
-    else if (error instanceof TokenUnavailableError) kind = 'token_unavailable'
+    else if (error instanceof TokenUnavailableError)
+      kind = error.account ? 'account_unavailable' : 'token_unavailable'
     else throw error
     if (stop.aborted) {
       say(`${prefix}; stopped before a review started`)
@@ -449,7 +485,7 @@ export async function claimAndReview(
         claimReserved: true,
       }
     }
-    say(`${prefix}; no review: ${watchFailureSentence(kind)}; ${fate}`)
+    say(`${prefix}; no review: ${watchFailureDetail({ kind, message: error.message })}; ${fate}`)
     return { code: EXIT_FAILED, ran: false, claimFailure: kind }
   }
   if (job === undefined) {
@@ -524,7 +560,7 @@ export async function claimAndReview(
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
       footerFiles: config.limits.footerFiles,
       dry,
-      state: watcherState(store),
+      state: watcherState(store, deps.account),
       publish: resolveRepo(deps.config, target.repo).settings.publish,
       approval: approvalStepInput(
         store,
