@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import { INBOX_CANDIDATE_LIMIT } from '../../src/core/views.js'
 
 import { main } from '../../src/core/cli.js'
 import type { ConfigFile, Ports } from '../../src/core/ports.js'
@@ -248,6 +249,16 @@ describe('prowlet inbox', () => {
       ['The old one'],
     )
     assert.equal(doc.recent.length, 10)
+  })
+
+  it('says on the screen when older waiting items are not shown', async () => {
+    for (let i = 0; i <= INBOX_CANDIDATE_LIMIT; i += 1) {
+      sent({ title: `waiting ${i}`, number: 3000 + i }, T0 - HOUR)
+    }
+    const human = (await run('inbox')).out
+    assert.match(human, /older items are not shown: only the newest 1000 are looked at/)
+    const doc = JSON.parse((await run('inbox', '--json')).out) as { truncated: boolean }
+    assert.equal(doc.truncated, true)
   })
 
   it('keeps a reminded item listed', async () => {

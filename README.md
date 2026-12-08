@@ -210,16 +210,18 @@ prowlet inbox   2 need you
 - **Needs you** is every notification of the kind "draft ready" or "needs you" that is untouched as far as PRowlet has
   checked. While the service runs, it looks at GitHub about every hour for a day after the notification was sent, then
   every 6 hours, for as long as the item stays untouched (an item with nobody to send to, or one whose send was given
-  up, is looked at too). The item is marked touched and leaves the list when its pull request closes or merges or gets a
+  up, is looked at too; an answer it cannot read is tried again 30 minutes later). The item is marked touched and leaves the list when its pull request closes or merges or gets a
   new head, or its pending review is sent or deleted. The inbox itself never asks GitHub, so an item you handled stays
   listed until the next look (an hour, or 6 hours after the first day), and while the service is not running the list
   does not change. The service reads at most 5 pull requests per pass (each read is up to 2 GitHub requests), a
   pull request at most once an hour in its first day and once every 6 hours after, so the reads per hour never exceed
-  the number of untouched items that are under a day old plus a sixth of the older ones (and 5 per pass). Newest first. A notice about PRowlet itself (reviews
+  the number of untouched items that are under a day old plus a sixth of the older ones (and 5 per pass); these reads
+  count toward `reserve_requests` and wait while it holds. Newest first. A notice about PRowlet itself (reviews
   failing in a row, the Claude usage limit, an administrator's switch-off) is listed too, with no pull request and no
   link, for as long as that condition lasts. The same condition raised twice shows one notice, the newest. The inbox
-  looks at the newest 1000 untouched draft-ready and needs-you rows; older ones are not shown, and `truncated` says so
-  (a notice about a condition that no longer stands counts until it is marked touched).
+  looks at the newest 1000 untouched draft-ready and needs-you rows; older ones are not shown, and `truncated` (and a
+  line on the screen) says so. Rows that no longer wait on you still take a place: a superseded one, and a notice about
+  a condition that no longer stands but was reminded or had nobody to send to.
 - **Hidden as superseded:** an item is not listed when the store already shows its pull request moved on: a later
   notice about another head, a later item for the same pull request, or a review queued later for another head; an
   older notice for a condition that a newer notice stands for is hidden the same way. The count of hidden items is

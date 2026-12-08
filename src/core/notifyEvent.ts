@@ -83,7 +83,8 @@ const ELLIPSIS = '…'
 
 // Every character the Unicode standard marks as ignorable when displayed (soft hyphen, Hangul fillers,
 // variation selectors and the like), the same property `markup.ts` strips. A zero-width joiner inside an
-// emoji sequence is dropped too, so such a sequence may show as separate emoji.
+// emoji sequence is dropped too, so such a sequence may show as separate emoji, and dropping the emoji
+// presentation selector shows some emoji (a heart, a warning sign, a keycap) as plain text symbols.
 const IGNORABLE = /^\p{Default_Ignorable_Code_Point}$/u
 
 /** Controls, the invisible and direction-changing characters, tag characters, and line and paragraph separators. */

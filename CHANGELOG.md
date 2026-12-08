@@ -12,7 +12,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
-- `prowlet inbox`: what needs you (drafts and decisions nobody has touched), what finished in the last day, and whether
+- `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each
+  about hourly for a day, then every 6 hours), what finished in the last day, and whether
   PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
   one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
 - `[limits] reserve_requests` (off unless set; `0` is none): GitHub requests left alone for your other tools. When a
@@ -26,9 +27,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- `prowlet inbox`: an item that needs you is now looked at again, about hourly for a day after its notification and then
-  every 6 hours, so one you handled later (the pull request merged or closed, or its draft sent or deleted) leaves the
-  list, including items with no notification channel. Before, it was looked at once, at its 4-hour reminder.
+- A draft that is ready or an item that needs you is now checked again for whether you handled it (the pull request
+  merged, closed or got a new head, or its draft was sent or deleted): about hourly for a day after its notification,
+  then every 6 hours, including items that had no notification channel. Before, it was checked once, at its 4-hour
+  reminder. `prowlet inbox` drops an item once a check finds it handled. The reminder still goes out at most once. These
+  reads, and the reminder's, now count toward `reserve_requests` and wait while it holds.
 - PRowlet no longer limits a review on its own: every limit that stopped or shrank one is now a setting in `config.toml`
   and is off until you set it (a whole number, or `0` for none). New `[limits]` keys: `max_diff_chars` (was 500,000
   characters, and git's diff output was cut at 1 MiB), `max_verified_findings` (was 20), `max_commits` (was 250),

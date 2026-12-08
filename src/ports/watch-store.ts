@@ -1447,7 +1447,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     listInboxCandidates(limit) {
-      // Rows nobody ever marks touched (a reminded item, an owner who never opens the inbox) stay
+      // Rows the service never marks touched (a reminded item, one with nobody to send to) stay
       // candidates for good, so the table can hold more than any screen could show; the newest `limit`
       // are kept and the oldest, longest-ignored rows fall off.
       return all(
@@ -1460,7 +1460,9 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     listSupersedingNotifications(candidates) {
-      // No index on repo and number: this scans the notifications table, which the store keeps small.
+      // No index on repo and number: this scans the notifications table, which keeps every row unless
+      // `notifications_kept` is set. SQLite builds a temporary index per batch; measured at about 1-2 ms for
+      // 50 candidate pull requests over 50,000 rows, and about half a second for 1000 over 100,000.
       const oldest = new Map<string, { repo: string; number: number; id: number }>()
       for (const c of candidates) {
         if (c.repo === null || c.number === null) continue
