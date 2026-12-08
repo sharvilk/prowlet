@@ -51,6 +51,7 @@ export type CrashPoint =
   | 'before-publish'
   | 'after-draft'
   | 'after-comment'
+  | 'before-approval-write'
   | 'after-approval'
   | 'after-dismiss'
   | 'send'
@@ -195,6 +196,7 @@ export function world(folder: string) {
       return { ok: true, reviewId: id }
     },
     async createApprovalReview(input) {
+      if (hit('before-approval-write')) return hang()
       writes.createApprovalReview++
       const id = add(input, 'APPROVED')
       if (hit('after-approval')) return hang()

@@ -32,6 +32,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- An approval written to GitHub by a process that was killed before it recorded the result was never taken back or
+  announced: the restart only put the review back in the queue, and the claim then dropped it because GitHub removes
+  the owner from the requested reviewers once his review is submitted. A review whose approval record exists and has no
+  outcome is now finished at the restart as an unconfirmed approval: PRowlet looks for the approval on the first pass,
+  records it, and withdraws it when the pull request moved or closed, or settles after a day if there is none. `run
+  --once` does the same. The approval record is also committed with a full sync, so a power loss cannot lose it.
 - A held approval whose head already had its approval record, left by a process that ended between the record and
   the outcome, was settled without a look when the pull request moved, closed or stopped qualifying, so an approval
   that had reached GitHub stayed there unrecorded and was never taken back. PRowlet now looks for it first, before

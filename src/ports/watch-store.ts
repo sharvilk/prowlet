@@ -1143,14 +1143,26 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       checkNumber(number)
       checkNow(now)
       checkHead(headSha)
-      const added = run(
-        'INSERT OR IGNORE INTO approval_log (repo, number, head_sha, logged_at) VALUES (?, ?, ?, ?)',
-        repo,
-        number,
-        headSha,
-        now,
+      // The row must survive a power loss: under WAL with `synchronous = NORMAL` a committed row can be rolled
+      // back, and the restart's search for a lost approval starts from this row. This one commit pays for a full
+      // sync (and, on macOS, a full fsync); the setting goes back after it.
+      db.exec(
+        `PRAGMA synchronous = FULL${process.platform === 'darwin' ? '; PRAGMA fullfsync = ON' : ''}`,
       )
-      return added > 0 ? 'logged' : 'already'
+      try {
+        const added = run(
+          'INSERT OR IGNORE INTO approval_log (repo, number, head_sha, logged_at) VALUES (?, ?, ?, ?)',
+          repo,
+          number,
+          headSha,
+          now,
+        )
+        return added > 0 ? 'logged' : 'already'
+      } finally {
+        db.exec(
+          `PRAGMA synchronous = NORMAL${process.platform === 'darwin' ? '; PRAGMA fullfsync = OFF' : ''}`,
+        )
+      }
     },
 
     approvalLogged(repo, number, headSha) {

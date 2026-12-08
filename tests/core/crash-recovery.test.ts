@@ -12,6 +12,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { markerFor } from '../../src/core/marker.js'
+import { loadSqlite } from '../../src/ports/sqlite.js'
 import { fileLock } from '../../src/ports/lockfile.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
@@ -162,8 +163,8 @@ describe('a hard kill at each step of a review', () => {
     assert.ok(w.reviews[0]?.body.trimEnd().endsWith(markerFor(HEAD1) ?? '?'))
   })
 
-  // Known gap: same cause as the approval case below (the recovered job is dropped as not_requested), so the
-  // Comment is never posted twice but is also never recorded or announced.
+  // Known gap (see "Crash and sleep" in src/core/README.md): the recovered job is dropped at the claim as
+  // not_requested, so the Comment is never posted twice but is also never recorded or announced.
   it('after a Comment was posted, before it was recorded: never posted twice, and nothing left claimed', async () => {
     const w = make()
     const seed = await boot(w)
@@ -185,7 +186,7 @@ describe('a hard kill at each step of a review', () => {
 
   it(
     'after a Comment was posted, before it was recorded: the Comment is found and recorded as posted',
-    { todo: 'the recovered job is dropped as not_requested' },
+    { todo: 'documented gap: no record is written before a Comment, so nothing marks the job' },
     async () => {
       const w = make()
       const seed = await boot(w)
@@ -221,23 +222,130 @@ describe('a hard kill at each step of a review', () => {
       assert.equal(w.count('APPROVED'), 1, 'one approval on GitHub')
       assert.equal(w.writes.createApprovalReview, 1, 'no second approval attempt')
       assert.equal(jobStates(second.store).includes('reviewing'), false)
-      assert.equal(second.store.reviewsOn(DAY) <= 1, true)
+      assert.equal(second.store.reviewsOn(DAY), 1, 'the review ran, so it stays counted')
     })
 
-    // Known gap, see "Crash and sleep" in src/core/README.md: GitHub clears the owner from the requested reviewers
-    // when his review is submitted, so the recovered job is dropped at the claim as `not_requested` before the
-    // publish step can find the approval; no outcome, hold or notice is ever written for it.
-    it(
-      'is found and recorded as approved, so a later push withdraws it',
-      { todo: 'the recovered job is dropped as not_requested' },
-      async () => {
-        const { second } = await run()
-        assert.deepEqual(
-          second.store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
-          [['approved', 9000]],
-        )
-        assert.equal(kinds(second.store).filter((k) => k === 'approved').length, 1)
-      },
+    it('is found by the head-move pass and recorded as approved, with one notice and one approval', async () => {
+      const { w, second } = await run()
+      assert.deepEqual(
+        second.store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
+        [['approved', 9000]],
+      )
+      assert.equal(kinds(second.store).filter((k) => k === 'approved').length, 1)
+      assert.equal(kinds(second.store).filter((k) => k === 'needs_you').length, 1)
+      assert.equal(w.writes.createApprovalReview, 1)
+      assert.equal(second.store.listApprovalHolds(null, T0 + 7 * 24 * 60 * MIN).length, 0)
+    })
+
+    it('is withdrawn once when the head moves, five minutes later', async () => {
+      const { w, second } = await run()
+      w.state.head = HEAD2
+      w.clock.set(w.clock.now() + 5 * MIN)
+      const third = await boot(w, { reviewer: () => panelReview({}) })
+      await third.start(APPROVE, 2)
+      assert.equal(w.writes.dismissReview, 1, 'dismissed exactly once')
+      assert.equal(w.reviews.find((r) => r.id === 9000)?.state, 'DISMISSED')
+      assert.equal(second.store.listOutcomes('acme/api', 1)[0]?.approvalSettled, true)
+    })
+  })
+
+  it('after an approval record was written, before the approval was: needs you, no approval, no second paid review, the hold settles after a day', async () => {
+    const w = make()
+    const seed = await boot(w, { reviewer: () => panelReview({}) })
+    seed.store.pinRepository('acme/api', '5001', T0)
+    enqueue(seed.store)
+    const first = await killAt(w, 'before-approval-write', APPROVE, 1, () => panelReview({}))
+    assert.equal(first.store.approvalLogged('acme/api', 1, HEAD1), true, 'the record is there')
+    assert.deepEqual(w.reviews, [], 'nothing was written to GitHub')
+
+    const second = await boot(w, { reviewer: () => panelReview({}) })
+    await second.start(APPROVE, 3)
+    assert.equal(w.state.reviewerRuns, 1, 'no second paid review')
+    assert.equal(w.writes.createApprovalReview, 0)
+    assert.equal(w.writes.createCommentReview, 0)
+    assert.deepEqual(w.reviews, [])
+    assert.deepEqual(jobStates(second.store), ['done'])
+    assert.deepEqual(
+      second.store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
+      [['needs_you', null]],
+    )
+    assert.deepEqual(kinds(second.store), ['needs_you'])
+    const open = second.store.listApprovalHolds(null, T0 + 7 * 24 * 60 * MIN)
+    assert.deepEqual(
+      open.map((h) => h.kind),
+      ['unconfirmed'],
+      'the approval is still unconfirmed',
+    )
+
+    w.clock.set(w.clock.now() + 25 * 60 * MIN)
+    const third = await boot(w, { reviewer: () => panelReview({}) })
+    await third.start(APPROVE, 2)
+    assert.deepEqual(third.store.listApprovalHolds(null, w.clock.now() + 7 * 24 * 60 * MIN), [])
+    assert.equal(w.state.reviewerRuns, 1)
+    assert.deepEqual(w.reviews, [])
+  })
+
+  it('a review killed before it was published, with approval on and no record: put back in the queue, count given back, reviewed again', async () => {
+    const w = make()
+    const seed = await boot(w, { reviewer: () => panelReview({}) })
+    seed.store.pinRepository('acme/api', '5001', T0)
+    enqueue(seed.store)
+    const first = await killAt(w, 'review', APPROVE, 1, () => panelReview({}))
+    assert.equal(first.store.reviewsOn(DAY), 1)
+    assert.equal(first.store.approvalLogged('acme/api', 1, HEAD1), false)
+
+    const second = await boot(w, { reviewer: () => panelReview({}) })
+    await second.start(APPROVE, 3)
+    assert.equal(w.state.reviewerRuns, 2, 'reviewed again')
+    assert.deepEqual(
+      second.store
+        .listEvents(50)
+        .filter((e) => e.kind === 'review_requeued')
+        .map((e) => e.detail),
+      ['1 interrupted review put back in the queue'],
+    )
+    assert.equal(
+      second.store.reviewsOn(DAY),
+      1,
+      'the lost claim was given back and the new one counted',
+    )
+    assert.equal(w.count('APPROVED'), 1)
+  })
+
+  it('a claimed job whose head is already approved and recorded is left alone: put back in the queue, no second notice or hold', async () => {
+    const w = make()
+    const approver = await boot(w, { reviewer: () => panelReview({}) })
+    approver.store.pinRepository('acme/api', '5001', T0)
+    enqueue(approver.store)
+    await approver.start(APPROVE, 1)
+    assert.deepEqual(
+      approver.store.listOutcomes('acme/api', 1).map((o) => o.kind),
+      ['approved'],
+    )
+    const before = kinds(approver.store)
+    const sqlite = await loadSqlite()
+    const db = new sqlite.DatabaseSync(join(folder, 'state.db'))
+    try {
+      db.exec(`UPDATE jobs SET state = 'reviewing'`)
+    } finally {
+      db.close()
+    }
+    assert.equal(approver.store.listJobs(['reviewing']).length, 1)
+
+    const second = await boot(w, { reviewer: () => panelReview({}) })
+    await second.start(APPROVE, 1)
+    assert.deepEqual(
+      second.store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
+      [['approved', 9000]],
+      'still the one outcome',
+    )
+    assert.deepEqual(kinds(second.store), before, 'no new notice')
+    assert.deepEqual(second.store.listApprovalHolds(null, T0 + 7 * 24 * 60 * MIN), [])
+    assert.equal(w.writes.createApprovalReview, 1)
+    assert.equal(
+      second.store.listEvents(50).filter((e) => e.kind === 'review_requeued').length,
+      1,
+      'it went back in the queue, as any interrupted review does',
     )
   })
 

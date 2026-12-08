@@ -160,7 +160,7 @@ const NONE_FOUND_SUMMARY =
 export const MAYBE_APPROVED_SUMMARY =
   'The approval may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.'
 /** Said when an earlier attempt recorded an approval for this head and no review was found. */
-const APPROVAL_UNCONFIRMED_SUMMARY =
+export const APPROVAL_UNCONFIRMED_SUMMARY =
   'PRowlet recorded an approval for this commit earlier and could not find the review, so it does not approve a second time: check the pull request.'
 const APPROVAL_FAILED_SUMMARY =
   'The approval could not be posted, so the review stays a private draft for you to send.'

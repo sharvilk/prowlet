@@ -2543,8 +2543,10 @@ do not show what survives a power loss.
  during the review                                     same; the day's count is given back, then counted once yes
  after the review, before the publish step             nothing was written; the review is paid again          yes
  after a draft was written, before it was recorded     draft found by its marker, recorded, one on GitHub     yes
+ after the approval record, before the approval        needs-you, unconfirmed hold, nothing approved, no second review; settled after a day  yes
  after a Comment was posted, before it was recorded    never posted twice; NOT recorded (gap 1)               partly
- after an approval was written, before it was recorded never approved twice; NOT recorded (gap 1)            partly
+ after an approval was written, before it was recorded finished as needs-you with an unconfirmed hold; the head-move yes
+                                                       pass finds it, records it, withdraws it when the head moves
  during the head-move pass, after a dismissal          dismissed once, one re-review at most                  yes
  during a notification send, after the send            sent again after the restart, never a third time (gap 2) yes
  half a transaction (process killed with SIGKILL)      rolled back on reopen; earlier commits kept            yes
@@ -2567,15 +2569,27 @@ There are no leases with an expiry: a claimed job is `reviewing` until its own p
 `run --once` (`releaseInterrupted`) puts a job found `reviewing` back, so a clock jump cannot expire a claim and a sleeping Mac
 keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
 
+An approval is the one case where the restart does more than put the job back. The approval record is committed before
+the approval is posted, so a job found `reviewing` whose head has a record and no outcome may have its approval on
+GitHub, and a job put back in the queue would be dropped at the claim (GitHub removed the owner from the requested
+reviewers when his review was submitted) with nothing looking for the approval. `releaseInterruptedReviews` (used by
+`start` and `run --once`) therefore finishes such a job as `done` with the unconfirmed-approval notice and an
+`unconfirmedApproval` outcome, the same state the publish step produces when `logApproval` answers `already`; `finish`
+writes the `unconfirmed` hold. The head-move pass on the first turn looks for the approval by its marker: found, it is
+recorded as `approved` (one notice) and withdrawn in the same pass if the head moved or the pull request closed; not
+found, the hold settles after a day. Nothing is read from GitHub at boot, and the review ran, so it stays counted on the
+day. A job whose head has no record, or already has an outcome, is put back in the queue as before. The record's commit
+is made with `synchronous = FULL` (and `fullfsync` on macOS), then the setting returns to `NORMAL`: one extra sync per
+approval, so that a power loss cannot roll the record back and leave an approval nothing looks for.
+
 Known gaps:
 
-1. After a crash that follows a Comment or an approval being written, the recovered job is dropped at the claim as
-   `not_requested`: GitHub takes the owner off the requested reviewers when his review is submitted, so the claim-time
-   read refuses the job before the publish step can find the review by its marker. Nothing is posted twice, but the
-   Comment gets no `posted` outcome or notice, and an approval gets no `approved` outcome, no hold and no notice, so
-   PRowlet itself never withdraws it. Where the base branch dismisses approvals on a push, GitHub still removes it on the
-   next push; where it does not (`accept_stale_approval = true`), the approval stays on the new commits. The draft case is not affected (a pending review does not clear the request). The
-   two tests that pin the intended behaviour are marked `todo` in `crash-recovery.test.ts`.
+1. After a crash that follows a Comment being written, the recovered job is dropped at the claim as `not_requested`:
+   GitHub takes the owner off the requested reviewers when his review is submitted, so the claim-time read refuses the
+   job before the publish step can find the review by its marker. No record is written before a Comment, so nothing
+   marks the job. Nothing is posted twice, but the Comment gets no `posted` outcome or notice. The test that pins the
+   intended behaviour is marked `todo` in `crash-recovery.test.ts`. The draft case is not affected (a pending review
+   does not clear the request), and an approval is handled (see below).
 2. A hard kill between a notification going out and its row being marked sent makes the owner hear it a second time
    after the restart. This is the documented at-least-once rule of the sender (see the top of `notifySender.ts`); the
    test pins that it is twice at most and never none.
