@@ -16,6 +16,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Limits, timeouts and tries](#limits-timeouts-and-tries)
 - [Day to day](#day-to-day)
 - [The inbox and its JSON](#the-inbox-and-its-json)
+- [Dismissing an item](#dismissing-an-item)
 - [Coming next: the menu bar and the PRowlet window](#coming-next-the-menu-bar-and-the-prowlet-window)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
@@ -177,6 +178,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet status` | running? last check, queue, reviews today, what is next |
 | `prowlet inbox` | what needs you, what finished lately, and whether PRowlet is healthy (`--json` for programs) |
 | `prowlet queue` | the pull requests by state: reviewing, queued, backlog, failed |
+| `prowlet dismiss <owner/repo#N \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
 | `prowlet log` | what it did, in order |
 | `prowlet pause` | stop starting reviews (requests are still found and queued) |
@@ -297,6 +299,25 @@ An example, with invented repositories:
 ```json
 {"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0},"truncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
 ```
+
+## Dismissing an item
+
+PRowlet cannot see every way you handled an item. A needs-you item with no draft, for example, is judged by the pull
+request alone, so a review you wrote by hand leaves it listed until the pull request closes or gets a new head. And
+sometimes you just decide not to review. `prowlet dismiss acme/api#412` takes that pull request's waiting items off
+"needs you"; `prowlet dismiss 12` takes the one item whose `id` `prowlet inbox --json` printed.
+
+```text
+$ prowlet dismiss acme/api#412
+dismissed 2 items for acme/api#412: off your inbox on this Mac only; nothing changed on GitHub
+```
+
+It works on this Mac only: it reads and writes PRowlet's own records and never calls GitHub, so a draft PRowlet left
+there stays for you. A dismissed item leaves both inbox outputs, gets no reminder and is not looked at again. A later
+notice about a new head of the same pull request is a new item. Each dismissal is a line in `prowlet log`. When nothing
+is waiting it says `nothing to dismiss for acme/api#412: no item of it is waiting on you` and exits 0; a malformed
+argument prints the usage line and exits 2. A notice about PRowlet itself (the breaker, the usage limit, GitHub
+answering as another account) cannot be dismissed: it clears when the condition clears, and the command says so.
 
 ## Coming next: the menu bar and the PRowlet window
 

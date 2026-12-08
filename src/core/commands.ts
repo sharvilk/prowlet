@@ -3,6 +3,7 @@
 // `handler` when it is built; until then it is listed and answers that it is not built.
 
 import { approvalsCommand } from './command-approvals.js'
+import { dismissCommand } from './command-dismiss.js'
 import { doctorCommand } from './command-doctor.js'
 import { inboxCommand } from './command-inbox.js'
 import { initCommand } from './command-init.js'
@@ -100,6 +101,12 @@ export const COMMANDS: readonly Command[] = [
       summary: 'print as JSON',
     },
     handler: inboxCommand,
+  },
+  {
+    name: 'dismiss',
+    synopsis: 'dismiss <owner/repo#N | id>',
+    summary: 'take an item off "needs you" on this Mac only; nothing changes on GitHub',
+    handler: dismissCommand,
   },
   {
     name: 'queue',

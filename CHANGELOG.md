@@ -16,6 +16,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   about hourly for a day, then every 6 hours), what finished in the last day, and whether
   PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
   one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
+- `prowlet dismiss <owner/repo#N | id>`: takes a pull request's waiting items (or the one item with that `id` from
+  `prowlet inbox --json`) off "needs you" on this Mac only. It never calls GitHub, so a draft left there stays. A
+  dismissed item gets no reminder and is not checked again, and each one is a line in `prowlet log`. Notices about
+  PRowlet itself cannot be dismissed.
 
 ### Changed
 
