@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.5] - 2026-12-07
+
 ### Added
 
 - `[limits] reserve_requests` (off unless set; `0` is none): GitHub requests left alone for your other tools. When a
