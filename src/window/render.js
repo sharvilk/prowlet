@@ -310,24 +310,65 @@ export function actionRequest(action) {
 }
 
 const ACTION_UNREADABLE = 'PRowlet could not do that: its answer could not be read.'
-/** What the page says when the service cannot be reached during an action. */
-export const ACTION_UNREACHABLE =
-  'Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.'
+/**
+ * What the page says when an action's answer did not arrive: the request timed out (503) or the connection dropped.
+ * The command may still have run, so this is neither a success nor a failure.
+ */
+export const ACTION_PENDING = 'PRowlet may still be doing that; the screen will show it shortly.'
 const ANSWER_MAX = 400
+
+/** How long a notice that is not a failure stays on the screen. */
+export const NOTICE_FADE_MS = 15000
+
+/**
+ * The window's own sentence for each known result of the four actions; the commands print these for a terminal, where
+ * they point at other terminal commands. Each entry is a test on the command's sentence and the window's version.
+ */
+const WINDOW_SENTENCES = {
+  pause: [
+    [
+      /^paused: /,
+      'Paused. No review starts until you resume; requests are still found and queued.',
+    ],
+    [/^already paused/, 'Already paused. Resume when you want reviews to start again.'],
+  ],
+  resume: [
+    [/^resumed: /, 'Resumed. Reviews start again when the schedule allows.'],
+    [/^not paused$/, 'Not paused.'],
+  ],
+}
+
+/** The sentence the window shows for a command's sentence: its own for a known result, else the command's without backticks. */
+function windowSentence(kind, text) {
+  for (const [pattern, sentence] of WINDOW_SENTENCES[kind] ?? []) {
+    if (pattern.test(text)) return sentence
+  }
+  return text.replaceAll('`', '')
+}
 
 /**
  * What an action's reply means: `signedOut` for a refusal of the session, else `ok` and the sentence to show and say.
- * A failure is shown with a lead in words, so it never relies on colour.
+ * A failure is shown with a lead in words, so it never relies on colour. A 503, or no reply at all (`status` 0), is
+ * `pending`: the action may still be running. `kind` is the action's own name; it picks the window's wording.
  */
-export function actionOutcome(status, body) {
+export function actionOutcome(status, body, kind) {
   if (status === 403) return { signedOut: true }
+  if (status === 503 || status === 0) {
+    return { signedOut: false, ok: false, pending: true, say: ACTION_PENDING }
+  }
   const text = typeof body === 'object' && body !== null ? body['message'] : null
   const ok = typeof body === 'object' && body !== null ? body['ok'] : null
   if (typeof text !== 'string' || text === '' || typeof ok !== 'boolean') {
     return { signedOut: false, ok: false, say: ACTION_UNREADABLE }
   }
-  const sentence = text.length > ANSWER_MAX ? `${text.slice(0, ANSWER_MAX)}...` : text
+  const shown = windowSentence(kind, text)
+  const sentence = shown.length > ANSWER_MAX ? `${shown.slice(0, ANSWER_MAX)}...` : shown
   return { signedOut: false, ok, say: ok ? sentence : `Could not do that: ${sentence}` }
+}
+
+/** How long to keep an action's notice: a failure stays until the next action or navigation (null); the rest fade. */
+export function noticeLifetime(outcome) {
+  return outcome.ok || outcome.pending === true ? NOTICE_FADE_MS : null
 }
 
 /** One action at a time: `start` says whether this one may begin; `release` frees the place. */

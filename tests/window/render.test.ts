@@ -58,11 +58,17 @@ type Render = {
   newRequestCounter(): { next(): number; isCurrent(id: number): boolean }
   unkeyedFocusables(nodes: Node[]): Node[]
   ACTION_KINDS: string[]
-  ACTION_UNREACHABLE: string
+  ACTION_PENDING: string
+  NOTICE_FADE_MS: number
+  noticeLifetime(outcome: { ok?: boolean; pending?: boolean }): number | null
   parseAction(data: unknown): { kind: string; repo?: string; number?: number } | null
   confirmView(action: unknown): { text: string; confirm: string }
   actionRequest(action: unknown): { path: string; body: string }
-  actionOutcome(status: number, body: unknown): { signedOut: boolean; ok?: boolean; say?: string }
+  actionOutcome(
+    status: number,
+    body: unknown,
+    kind?: string,
+  ): { signedOut: boolean; ok?: boolean; pending?: boolean; say?: string }
   newActionGate(): { busy(): boolean; start(): boolean; release(): void }
 }
 type State = { failedSince: number | null; needs: number | null; service: string | null }
@@ -1348,6 +1354,84 @@ describe('what an action asks and says', () => {
       },
     )
     assert.deepEqual(render.actionOutcome(403, { error: 'forbidden' }), { signedOut: true })
+  })
+
+  it("says the window's own sentence for the known results of pause and resume, and drops backticks from any other", () => {
+    const say = (kind: string, message: string): string | undefined =>
+      render.actionOutcome(200, { ok: true, result: 'done', message }, kind).say
+    assert.equal(
+      say(
+        'pause',
+        'paused: no review starts until `prowlet resume`; requests are still found and queued',
+      ),
+      'Paused. No review starts until you resume; requests are still found and queued.',
+    )
+    assert.equal(
+      say('pause', 'already paused (since 3m ago); `prowlet resume` starts reviewing again'),
+      'Already paused. Resume when you want reviews to start again.',
+    )
+    assert.equal(
+      say('resume', 'resumed: reviews start again when the schedule allows'),
+      'Resumed. Reviews start again when the schedule allows.',
+    )
+    assert.equal(say('resume', 'not paused'), 'Not paused.')
+    assert.equal(
+      say('dismiss', 'dismissed acme/api#412 from your inbox on this Mac only'),
+      'dismissed acme/api#412 from your inbox on this Mac only',
+    )
+    assert.equal(
+      say('pause', 'something new: run `prowlet x` later'),
+      'something new: run prowlet x later',
+    )
+    assert.equal(
+      say(
+        'review-again',
+        'queued acme/api#412 (head bbbbbbb): it is reviewed when the next review may start',
+      ),
+      'queued acme/api#412 (head bbbbbbb): it is reviewed when the next review may start',
+    )
+    for (const kind of [undefined, 'unknown']) {
+      assert.equal(render.actionOutcome(200, { ok: true, message: 'a `b` c' }, kind).say, 'a b c')
+    }
+    // a failure keeps its lead and loses the backticks too
+    assert.equal(
+      render.actionOutcome(422, { ok: false, message: 'try `prowlet resume`' }, 'resume').say,
+      'Could not do that: try prowlet resume',
+    )
+  })
+
+  it('treats a 503 and a dropped connection as an action that may still be running', () => {
+    for (const status of [503, 0]) {
+      const outcome = render.actionOutcome(status, { error: 'busy' }, 'pause')
+      assert.deepEqual(outcome, {
+        signedOut: false,
+        ok: false,
+        pending: true,
+        say: 'PRowlet may still be doing that; the screen will show it shortly.',
+      })
+    }
+    assert.equal(render.actionOutcome(503, null, 'dismiss').say, render.ACTION_PENDING)
+  })
+
+  it('keeps a failure notice until the next action, and fades a success or a pending one after 15 seconds', () => {
+    assert.equal(render.NOTICE_FADE_MS, 15000)
+    assert.equal(
+      render.noticeLifetime(render.actionOutcome(200, { ok: true, message: 'x' }, 'pause')),
+      15000,
+    )
+    assert.equal(render.noticeLifetime(render.actionOutcome(503, null, 'pause')), 15000)
+    assert.equal(
+      render.noticeLifetime(render.actionOutcome(422, { ok: false, message: 'x' }, 'pause')),
+      null,
+    )
+    assert.equal(render.noticeLifetime(render.actionOutcome(500, null, 'pause')), null)
+  })
+
+  it('wires the notice timer and the pending sentence into the page script', () => {
+    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(script, /showNotice\(outcome\.say, noticeLifetime\(outcome\)\)/)
+    assert.match(script, /setTimeout\(\(\) => showNotice\(null\), lifetimeMs\)/)
+    assert.match(script, /actionOutcome\(0, null, action\.kind\)/)
   })
 
   it('says one fixed sentence for an answer it cannot read, and cuts a long sentence', () => {

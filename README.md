@@ -443,8 +443,12 @@ Every button first asks in a dialog that names the pull request and says what wi
 your inbox on this Mac? Nothing changes on GitHub."; "Ask for a fresh review of acme/api#412? It costs one review when it
 runs; PRowlet says if it is already reviewed at its current head."). Focus moves into the dialog on Cancel, Esc cancels
 and returns focus to the button, and Enter on the confirm button confirms. While a request is running every action
-button is disabled; afterwards the answer is shown at the top and announced once, and the screen reads again. If the
-request fails, the page says why in a sentence. "Post the draft" is not in the window yet.
+button is disabled; afterwards the answer is shown at the top and announced once, and the screen reads again. The page words the
+answers of Pause and Resume itself ("Paused. No review starts until you resume; ..."), and the other answers are the
+command's own sentence. A success fades after 15 seconds; a failure says why in a sentence and stays until your next
+action or screen. If PRowlet is slow to answer (or the connection drops) the page says it may still be doing that, and the
+screen shows the result shortly. An action never changes which GitHub account the running service uses, even if
+`config.toml` was edited since it started (that needs a restart); the four actions make no GitHub call. "Post the draft" is not in the window yet.
 
 The page reads again every 10 seconds while it is visible, and stops while it is hidden. It is built for keyboard and
 screen-reader use: headings and landmarks, words instead of symbols ("Approved", not a tick), times also given in
@@ -495,7 +499,7 @@ figures it had. Once the window has been signed out (a used or expired link), on
 ## The local API (for the window and the menu bar)
 
 This is what the window (above) reads, and what the menu-bar icon described under "Coming next" will. While `prowlet start`
-(or the background service) runs, it answers read-only JSON on your own machine, from the same records as `prowlet inbox`.
+(or the background service) runs, it answers JSON on your own machine (read-only apart from four actions, below), from the same records as `prowlet inbox`.
 
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
@@ -526,7 +530,7 @@ This is what the window (above) reads, and what the menu-bar icon described unde
 
 ## Coming next: the menu bar
 
-**Planned, not in any release yet** (the window and its read-only local API, above, exist). PRowlet keeps one background service, and everything you see reads the same data
+**Planned, not in any release yet** (the window and its local API, above, exist). PRowlet keeps one background service, and everything you see reads the same data
 from it:
 
 ```text

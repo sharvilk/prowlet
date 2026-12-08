@@ -16,7 +16,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   (on the status strip), **Ask for a fresh review** and **Dismiss** (on each Home card and on the pull request screen).
   Each asks first in a dialog that names the pull request and what will happen (a dismissal is on this Mac only and
   changes nothing on GitHub; a fresh review costs one review when it runs, and PRowlet says if it is already reviewed
-  at its current head). The answer is the command's own sentence, shown and announced once. The window still never
+  at its current head). The answer is shown and announced once: the command's own sentence, except that Pause and Resume are worded for the
+  window ("Paused. No review starts until you resume; ..."); a success fades after 15 seconds, a failure stays, and a
+  slow answer reads "PRowlet may still be doing that; the screen will show it shortly." An action never changes the
+  GitHub account the running service uses. The window still never
   changes a setting, the approvals switch or a repository's publish or approve, and posting the draft is not in it yet.
   In the local API: `POST /api/pause`, `/api/resume`, `/api/review-again/<owner>/<repo>/<number>` and
   `/api/dismiss/<owner>/<repo>/<number>`, each needing the session cookie, the page's own origin, `Sec-Fetch-Site:

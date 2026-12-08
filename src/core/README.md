@@ -2574,7 +2574,12 @@ runs with an `Io` that keeps what the command printed, and its answer is the com
 `prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. None of the four reads the GitHub
 token (`dismiss`, `pause` and `resume` only write the state database, and `review` only queues a job; the process that
 reviews takes it from there). A command opens its own connection to the state database, as it does when the terminal runs
-it beside the service. `dismiss` is `prowlet dismiss`: it marks the items touched on this Mac and writes a history line,
+it beside the service. A command also re-reads `config.toml` and pins the GitHub account on its app port, which here is the
+running service's own; the service pins once, at start (and clears a stored login that belongs to another account then),
+and only a restart moves the pin. So `windowActions` hands the commands a copy of the context whose `pinAccount` does
+nothing: an action never changes the service's account, and it still runs when `config.toml` was edited to another
+account meanwhile, which is safe because none of the four reads the token or calls GitHub (a test records the pins).
+`dismiss` is `prowlet dismiss`: it marks the items touched on this Mac and writes a history line,
 and it never calls GitHub, so a draft left on GitHub stays. The store is the service's own connection: every read is a synchronous call that runs
 between two awaits of the loop, so a handler never sees a half-written transaction and needs no second connection.
 
@@ -2668,8 +2673,13 @@ not plain, or a pull request the store does not know), `400 {"error":"bad reques
 `405` and `500 {"error":"the service could not answer"}` when a command throws (never its text). A command that cannot
 open the state database or read the settings answers `422` with its own sentence (for example the config's error). The
 page shows a failed answer as "Could not do that: <sentence>", an answer it cannot read as "PRowlet could not do that: its
-answer could not be read.", no answer at all as "Could not reach PRowlet. It may have stopped; the terminal shows
-prowlet status.", and a refused session as the "Open PRowlet again" screen. Actions run one at a time (a second one waits
+answer could not be read.", a `503` (the 5-second answer limit, while the command may still run and keeps its place in the
+queue) or no answer at all (a dropped connection) as "PRowlet may still be doing that; the screen will show it shortly.",
+and a refused session as the "Open PRowlet again" screen. The sentence of a success is the command's own, except that the
+page shows its own wording for the known results of pause and resume, whose terminal sentences name `prowlet resume`
+("Paused. No review starts until you resume; requests are still found and queued.", "Already paused. Resume when you want
+reviews to start again.", "Resumed. Reviews start again when the schedule allows.", "Not paused."); any other sentence is
+shown with its backticks removed. The API's own `message` and the terminal's output are unchanged. Actions run one at a time (a second one waits
 for the first), and each clears the 1.5-second inbox cache, so the next read shows the change at once. A pause, a resume
 and a dismissal are one write each; a review request is one job update. At 100 requests a day the cost is nothing; a
 flood of valid POSTs is bounded by the connection limit, one-at-a-time and the commands' own idempotence.
@@ -2754,7 +2764,8 @@ timer. Everything that can be decided without a page is a function in `render.js
 | `parseAction(data)` | the action a button stands for, from its `data-action`, `data-repo` and `data-number`; null when the kind is unknown or a pull request action's repository or number fails the same plain-name rule as a link, so an edited button asks for nothing |
 | `confirmView(action)` | the dialog's sentence and its confirm label for each action ("Dismiss acme/api#412 from your inbox on this Mac? Nothing changes on GitHub.") |
 | `actionRequest(action)` | the one path an action posts to, built from the checked parts, and the fixed body `{}` |
-| `actionOutcome(status, body)` | what an answer means: a refused session (403) signs out; otherwise the command's sentence, led by "Could not do that:" when it refused, or one fixed sentence for an answer that cannot be read |
+| `actionOutcome(status, body, kind)` | what an answer means: a refused session (403) signs out; a `503` or status 0 (no reply) is `pending`, "PRowlet may still be doing that; the screen will show it shortly."; otherwise the window's wording for a known pause or resume result, else the command's sentence without backticks, led by "Could not do that:" when it refused, or one fixed sentence for an answer that cannot be read |
+| `noticeLifetime(outcome)` | how long the notice stays: 15 seconds (`NOTICE_FADE_MS`) for a success or a pending answer, null for a failure, which stays until the next action or screen |
 | `newActionGate()` | one action at a time: `start` says whether another may begin while one is running, `release` ends it |
 
 *Focus.* The screen is rebuilt when its data changes and once a minute (the words of "5 minutes ago"). Every link and
@@ -2772,7 +2783,7 @@ drawn the screen again meanwhile), Enter on the confirm button confirms. Confirm
 session cookie, disables every action button until the answer arrives (the buttons drawn by a refresh meanwhile are disabled
 too), then shows the sentence in the notice at the top of the page and announces it once (the live region is cleared
 first, so a repeated sentence is heard again), reads the screen again without its own announcement, and puts focus back on
-the button's key, or on the title when the card is gone. A new screen clears the notice. Observed in headless Chrome against
+the button's key, or on the title when the card is gone. A new screen clears the notice; a success or pending notice also clears itself after 15 seconds, and a failure stays until the next action or screen. Observed in headless Chrome against
 a scratch server (the guards require an `Origin` equal to the page's own and `Sec-Fetch-Site: same-origin`): the page's POST
 from a signed-in window passed every guard, and nothing was refused or logged.
 

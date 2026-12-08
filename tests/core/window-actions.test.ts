@@ -161,6 +161,35 @@ describe('the window actions run the terminal commands', () => {
     assert.deepEqual(tokenReads, [])
   })
 
+  it("never moves the service's pinned account, even when config.toml names another one", async () => {
+    waiting()
+    seen()
+    const pins: string[] = []
+    const base = ports()
+    const other: Ports = {
+      ...base,
+      app: {
+        ...base.app,
+        readConfig: () =>
+          Promise.resolve({
+            kind: 'text' as const,
+            text: '[github]\naccount = "someone-else"\n[watch]\nallow = "all"\n',
+          }),
+        pinAccount: (login) => void pins.push(login),
+      },
+    }
+    const context = { args: [], io: { out: () => undefined, err: () => undefined }, ports: other }
+    const a = windowActions(context)
+    assert.equal((await a.pause()).exit, 0)
+    assert.equal((await a.resume()).exit, 0)
+    assert.equal((await a.reviewAgain('acme/api', 412)).exit, 0)
+    assert.equal((await a.dismiss('acme/api', 412)).exit, 0)
+    assert.deepEqual(pins, [])
+    // control: the terminal's own command, given the same ports, does pin its process to the file's account
+    await main(['pause'], { out: () => undefined, err: () => undefined }, other, { version: '0' })
+    assert.deepEqual(pins, ['someone-else'])
+  })
+
   it('review again for a pull request that never asked for a review is a refusal with the terminal sentence', async () => {
     const result = await actions().reviewAgain('acme/api', 999)
     assert.equal(result.exit, 1)

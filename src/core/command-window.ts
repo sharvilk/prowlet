@@ -26,8 +26,23 @@ import type { WatchState } from './watch-types.js'
 /** The longest sentence an action answers with. */
 const ANSWER_MAX = 400
 
-/** The actions of the window: each calls the terminal's handler with the arguments the terminal would be given. */
-export function windowActions(context: CommandContext): WindowActions {
+/**
+ * The actions of the window: each calls the terminal's handler with the arguments the terminal would be given.
+ *
+ * The handlers re-read config.toml and pin the account on their app port, which is the running service's own. The
+ * service pins once, at start, and only a restart moves the pin, so an action must not move it: the context given
+ * to the handlers has a `pinAccount` that does nothing. This is safe because none of the four commands reads a
+ * token or calls GitHub; they only read the clock and write the state database. An action therefore still runs
+ * when config.toml names another account than the one the service runs with.
+ */
+export function windowActions(serviceContext: CommandContext): WindowActions {
+  const context: CommandContext = {
+    ...serviceContext,
+    ports: {
+      ...serviceContext.ports,
+      app: { ...serviceContext.ports.app, pinAccount: () => undefined },
+    },
+  }
   const run = async (handler: Handler, args: readonly string[]): Promise<ActionResult> => {
     const lines: string[] = []
     const keep = (text: string): void => {

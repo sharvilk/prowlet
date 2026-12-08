@@ -1,4 +1,4 @@
-// The PRowlet window's shell: connects the page to the read-only local API and to the pure functions in render.js
+// The PRowlet window's shell: connects the page to the local API (read-only apart from four actions) and to the pure functions in render.js
 // (which screen an address names, what to announce, the banner, the stale-reply counter). It shows one screen at a
 // time and reads again every 10 seconds while the window is visible. It changes nothing by itself: the only writes
 // are the four buttons (pause or resume, ask for a fresh review, dismiss), each behind a confirmation dialog that names
@@ -10,7 +10,6 @@
 // posts it to /open itself, as a form, which the service accepts only as a top-level navigation. The same happens when
 // such an address is pasted into a tab that is already open (only the fragment changes).
 import {
-  ACTION_UNREACHABLE,
   actionOutcome,
   actionRequest,
   activityView,
@@ -22,6 +21,7 @@ import {
   newActionGate,
   newRefreshState,
   newRequestCounter,
+  noticeLifetime,
   parseAction,
   parseRoute,
   pullView,
@@ -131,8 +131,13 @@ function say(sentences) {
   if (sentences.length > 0) live.textContent = sentences.join(' ')
 }
 
+let noticeTimer
+
 /** Shows an action's answer where everyone can read it and says it once; clearing first makes a repeated sentence be heard again. */
-function showNotice(text) {
+function showNotice(text, lifetimeMs = null) {
+  clearTimeout(noticeTimer)
+  if (text !== null && lifetimeMs !== null)
+    noticeTimer = setTimeout(() => showNotice(null), lifetimeMs)
   notice.hidden = text === null
   notice.textContent = text ?? ''
   if (text === null) return
@@ -213,13 +218,13 @@ async function perform(action, key) {
   try {
     const request = actionRequest(action)
     const reply = await post(request.path, request.body)
-    outcome = actionOutcome(reply.status, reply.body)
+    outcome = actionOutcome(reply.status, reply.body, action.kind)
   } catch {
-    outcome = { signedOut: false, ok: false, say: ACTION_UNREACHABLE }
+    outcome = actionOutcome(0, null, action.kind)
   }
   gate.release()
   if (outcome.signedOut) return stop(NEEDS_OPEN)
-  showNotice(outcome.say)
+  showNotice(outcome.say, noticeLifetime(outcome))
   await render({ moveFocus: false, manual: false, quiet: true })
   markBusy()
   focusKey(key)

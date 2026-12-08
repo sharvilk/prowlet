@@ -1,4 +1,5 @@
-// The read-only local API: what the PRowlet window and the menu-bar icon read from the running service. The
+// The local API, read-only apart from four actions: what the PRowlet window and the menu-bar icon read from the
+// running service, and the window's pause, resume, review-again and dismiss. The
 // functions here are pure; the HTTP server that carries them is ports/window.ts.
 //
 //   request (method, target, peer, port, Host, Sec-Fetch-*, Origin, Cookie, Authorization, body) ──► handle
