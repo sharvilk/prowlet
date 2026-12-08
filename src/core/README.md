@@ -692,10 +692,10 @@ say so. The setting is not refused, because no limit is set on the owner; `docto
 *Not held back, on purpose.* (1) The publish step: a review that was claimed and paid for is posted (or approved) with the
 observed, unguarded port, and the approval writer is not guarded either. (2) Withdrawal: while the reserve holds, the
 head-move pass still runs on its 5-minute cadence and reads a pull request that stands: one with an approval of PRowlet's
-own that is not yet settled (settled means already withdrawn or found dismissed), or an unconfirmed hold (a write that may
-have landed), through the unguarded port. A moved head, a stop or a closed pull request therefore still dismisses the
+own that is not yet settled (settled means already withdrawn or found dismissed), an unconfirmed hold (a write that may
+have landed), or a held approval whose head already has its record (an earlier attempt that may have landed), through the unguarded port. A moved head, a stop or a closed pull request therefore still dismisses the
 approval during the hold; those reads still cost about 2 requests each every 5 minutes, and GitHub's own limit still
-applies to them. Only an unconfirmed hold is re-decided for a standing pull request during the hold: a held approval
+applies to them. Only an unconfirmed hold, or a held one whose head already has its record (only looked for, never approved), is re-decided for a standing pull request during the hold: any other held approval
 (one waiting on a gate) is not re-decided: it is deferred to the reset and re-decided then, because re-deciding it reads
 the pull request's state and can post an approval, which the reserve must not allow. Each pass defers the held approvals it lists, so they leave the due list: with `holds_per_pass` set, those
 ahead of an unconfirmed approval clear within a few passes (with N stale held approvals ahead and a cap of C, about
@@ -1982,6 +1982,10 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
         ▼  for each pull request
    store.listOutcomes ─► records            a due hold stopped by a local gate (switch, pause, config approve/publish, pin) ─► deferred, nothing read
         │                                   GET /repos/o/n/pulls/N (once; its title and description kept) ─► facts
+        │                                   a due hold whose approval may be live (unconfirmed, or held with its head's approval
+        │                                     record) ─► looked for now (reDecideHold), before any decision: found ─► recorded,
+        │                                     and the outcomes are listed again
+        │                                   any open hold whose approval may be live, due or not ─► `forget` is not applied
         │                                   approved record and (head moved | closed | told to stop), approval not yet recorded as withdrawn
         │                                     ─► the viewer's reviews (up to 5 pages), and `stop`
         └───────────────────────┬─────────────────────────────────┘
@@ -1990,13 +1994,17 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
    withdraw ──► withdrawApproval                 one dismissal with a fixed message; ok only when GitHub says DISMISSED
                   ├─ ok ─► `approval_settled_at` is set on the job (its reviews are not read again), a history line
                   └─ failed ─► a history line and a needs-you notification (episode `withdraw_failed:<job id>`, once); the approval stays recorded, so the next pass decides to withdraw again
-   forget ────► store.forgetOutcomes             the pull request is closed or merged; hides its outcomes, deletes nothing; skipped while a withdrawal of this pull request is unresolved
+   forget ────► store.forgetOutcomes             the pull request is closed or merged; hides its outcomes, deletes nothing; skipped while a withdrawal of this pull request is unresolved, or while it has an open hold whose approval may be live (due or not)
    re_review ─► one queued job for the new head  flagged `rereview`; source `search`; `via` as the earlier job's; a new `head_move` history line
    needs_you ─► one notification                 a fixed sentence, once per stored record (episode `head_move:<job id>`)
    wait ──────► nothing                          the pull request is a draft now; looked at again next pass
    none ──────► nothing                          head unchanged, draft outcome, an older record; an approval found already dismissed is recorded as settled
         │
         ▼  then each due hold of this pull request (approvalHolds.ts): reDecideHold, over the pass's own read of the pull request
+   held, with an approval record for its head (an earlier attempt stopped between the record and the outcome), handled
+                before decideHeadMoves (above), never deferred by a local gate or the request reserve:
+                no gate is decided again ─► the approval looked for ─► found: recorded as the approval; not found: unconfirmed + notice;
+                the review list unreadable: left as it is for the next pass
    held:        closed, merged, head moved, author not a member/owner/collaborator or head in a fork ─► settled (ends)
                 owner not in the requested list ─► his reviews read: latest is PRowlet's Comment for this head ─► goes on;
                   a review of his own newer than the hold ─► settled + notice; otherwise ─► settled (ends)
@@ -2005,8 +2013,9 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
                 the pre-trust scan over the live title and description: a hit ─► settled and a needs-you notice
                 the owner's own review (no PRowlet marker) newer than the hold ─► settled and a notice, no approval
                 logApproval ─► postHeldApproval ─► recordApproval (the job's outcome becomes `approved`, the hold settled, an `approved` notification)
-   unconfirmed: an APPROVED review with the head's marker and an approval record ─► recorded as the approval; not found once the pull request
-                closed or moved, or after a day ─► settled
+   unconfirmed (handled before decideHeadMoves, above): an APPROVED review with the head's marker and an approval record ─► recorded as the
+                approval; not found by a look that could read the review list, once the pull request closed or moved, or after a day ─► settled;
+                the review list unreadable ─► left as it is for the next pass
 ```
 
 **Told to stop.** The owner tells PRowlet to stop approving a pull request by any of: the `no-ai-approve` label, a skip label
@@ -2024,6 +2033,8 @@ A team request counts as his only when his teams can be listed. The live pull re
 *Cap:* none unless set. With `holds_per_pass` set, at most that many holds per pass, in due order, so every hold gets its turn; with `pulls_per_pass` set, at most that many outcome pull requests, pull requests with an unsettled approval first but `reserved_non_approval_pulls` places kept for the others (it needs `pulls_per_pass`), so approvals never starve a needs-you pull request of its re-review. With neither set the pass reads every open pull request with an outcome and every due hold: about 2 GitHub requests each, every 5 minutes, so about 24 requests an hour per pull request against the token's 5,000 an hour; the number of reads one pass makes, and so how long a stop request waits, grows with them. A hold on a pull request that closed while a local
 gate stopped it stays open until that gate lifts (it costs nothing but a local look every 30 minutes). Only when every gate holds, the text is clean and the owner has not reviewed it himself does the pass write the approval record (`logApproval`) and post.
 No model pass runs and no job is queued; the review that was posted for this head stands, and the approval is added. A head that already has a record is never approved again: `already` means an earlier attempt, so the pass only looks for the approval on GitHub. The writer is built before the record is written, so a failure there leaves no record.
+*A process that ended between the record and the outcome* (a crash, a power loss, a kill) leaves a held hold whose head already has a record, and the approval may be live on GitHub. The next pass decides nothing again for it: before any gate, and whatever the pull request did since (its head moved, it closed, its author no longer qualifies, approvals were switched off), it reads the pull request and looks for the approval, before the pass decides anything about the pull request's outcomes. Found, it is recorded as an `approved` outcome and the outcomes are listed again, so the same pass takes it back when the head moved or the pull request closed (a closed pull request's outcomes are forgotten only after that); not found, the hold becomes `unconfirmed` with the same notice as a write that was not confirmed, and later passes reconcile it as below; a review list that cannot be read proves nothing, so the hold is left as it is and looked at again at the next pass. The request reserve never defers it. A dry pass writes nothing for it.
+*While a pull request has an open hold whose approval may be live* (an `unconfirmed` one, or a `held` one whose head has its record), due or not and whatever `holds_per_pass` lets through, the pass does not forget its outcomes, even when it is closed or merged: forgotten, a later look could not record the approval it finds, and so could not take it back. An unconfirmed hold due in the same pass is looked for before the decisions too.
 PRowlet claims only an `APPROVED` review of the owner that has this head's marker, the approval headline in its body and an id other than the review the job's outcome names (the private draft kept after an ambiguous write, which the owner may send by hand as an Approve); a store refuses to promote an outcome to the review it already names.
 *A write that was not confirmed* (network, server, a reply that is not a review): the pass waits once and looks again, as the publish step does; still unknown, the hold becomes `unconfirmed` and the owner is told (`PRowlet may already have approved this pull request but could not confirm it, so check the pull request.`).
 Later passes reconcile it: an `APPROVED` review is claimed as PRowlet's own only when it carries the head's marker and the approval headline, is not the private draft PRowlet kept for that head, and `approval_log` holds a row for that head (the owner could send PRowlet's draft as an approval by hand); it is then recorded as an `approved` outcome, and then withdrawn by the ordinary rules when the head moves or the pull request closes.

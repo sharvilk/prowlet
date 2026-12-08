@@ -2949,6 +2949,33 @@ describe('the approval record and the holds', () => {
     store.close()
   })
 
+  it('knows when a pull request has a hold whose approval may be live, due or not', async () => {
+    const store = await openWatchStore(':memory:')
+    const held = finished(store, 1, true)
+    store.deferApprovalHold(held, 99_000)
+    assert.equal(
+      store.hasLiveApprovalHold('acme/api', 1),
+      false,
+      'held with no record: nothing posted yet',
+    )
+    store.logApproval('acme/api', 1, HEAD, 10)
+    assert.equal(
+      store.hasLiveApprovalHold('acme/api', 1),
+      true,
+      'held with its record, though not due',
+    )
+    assert.equal(store.hasLiveApprovalHold('ACME/API', 1), true, 'the repository in any case')
+    assert.equal(store.hasLiveApprovalHold('acme/api', 2), false)
+    const other = finished(store, 2, true)
+    store.leaveApprovalUnconfirmed(other, 300)
+    assert.equal(store.hasLiveApprovalHold('acme/api', 2), true, 'unconfirmed')
+    store.settleApprovalHold(held, 400)
+    store.settleApprovalHold(other, 400)
+    assert.equal(store.hasLiveApprovalHold('acme/api', 1), false, 'settled')
+    assert.equal(store.hasLiveApprovalHold('acme/api', 2), false, 'settled')
+    store.close()
+  })
+
   it('knows which heads have an approval record, and keeps a withdrawn approval marked', async () => {
     const store = await openWatchStore(':memory:')
     assert.equal(store.approvalLogged('acme/api', 1, HEAD), false)
