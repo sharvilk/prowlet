@@ -134,10 +134,13 @@ export function nodeWindow(deps: {
     newSessionId,
     safeEqual,
     listen({ port, handle }) {
-      const server = createServer(requestListener(handle, limit))
+      // Node checks the header and request timeouts only every connectionsCheckingInterval (30 s by default), which
+      // would let a header sent a byte at a time live for about 30 s past the limit.
+      const server = createServer(
+        { connectionsCheckingInterval: 1000, headersTimeout: limit, requestTimeout: limit },
+        requestListener(handle, limit),
+      )
       server.maxConnections = MAX_CONNECTIONS
-      server.headersTimeout = limit
-      server.requestTimeout = limit
       server.keepAliveTimeout = 5000
       // A socket that sends nothing, or stops in the middle of a header, never reaches the request timers.
       server.on('connection', (socket) => {

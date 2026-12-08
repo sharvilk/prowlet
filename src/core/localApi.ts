@@ -3,7 +3,7 @@
 //
 //   request (method, target, peer, port, Host, Origin, Cookie, body) ──► handle
 //        │ 1 peer is the loopback address            else 403 (peer)
-//        │ 2 Host is 127.0.0.1:<port> or localhost:<port>   else 403 (host)       DNS rebinding
+//        │ 2 Host is 127.0.0.1:<port>                       else 403 (host)       DNS rebinding
 //        │ 3 a POST's Origin is this page's own origin      else 403 (origin)     other sites
 //        ▼
 //   POST /api/session  { "token": … } ─ the install's token ─► a new session id in Set-Cookie            else 403 (token)
@@ -178,7 +178,7 @@ function sessionCookie(header: string | undefined): string | undefined {
 export function guardRefusal(request: LocalApiRequest): RefusalKind | null {
   const { peer, host, port } = request
   if (peer === undefined || !LOOPBACK_PEERS.includes(peer)) return 'peer'
-  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return 'host'
+  if (host !== `127.0.0.1:${port}`) return 'host'
   if (request.method === 'POST' && request.origin !== `http://${host}`) return 'origin'
   return null
 }

@@ -2399,7 +2399,7 @@ launch and no icon exist yet; this step is the API and its guards. It runs insid
                         ▼
   browser or program ──► ports/window.ts: socket limits ─► LocalApiRequest ─► handle (localApi.ts, pure)
                               ≤ 32 connections                 │ 1 peer    loopback address        403 (peer)
-                              5 s idle, 5 s per request        │ 2 Host    127.0.0.1:<port> | localhost:<port>   403 (host)
+                              5 s idle, 5 s per request        │ 2 Host    127.0.0.1:<port>   403 (host)
                               ≤ 1 KiB POST body                │ 3 Origin  a POST's own origin    403 (origin)
                                                                │ 4 POST /api/session: the token   403 (token) ─► Set-Cookie (a session id)
                                                                │ 5 every other /api path: a live session id   403 (cookie)
@@ -2420,7 +2420,7 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | # | Guard | Refused with | Why |
 | --- | --- | --- | --- |
 | 1 | The peer address is `127.0.0.1` (or `::ffff:127.0.0.1`); the server also binds `127.0.0.1` only | 403, kind `peer` | nothing but this Mac may talk to it, even if the bind were widened by mistake |
-| 2 | `Host` is exactly `127.0.0.1:<port>` or `localhost:<port>`, with the port the connection arrived on, and the request has one `Host` header only | 403, kind `host` | DNS rebinding: a page on `evil.example` that is made to resolve to 127.0.0.1 still sends `Host: evil.example`; a second header is refused, not guessed between |
+| 2 | `Host` is exactly `127.0.0.1:<port>`, with the port the connection arrived on, and the request has one `Host` header only | 403, kind `host` | DNS rebinding: a page on `evil.example` that is made to resolve to 127.0.0.1 still sends `Host: evil.example`; a second header is refused, not guessed between; `localhost` is not accepted, because another program can listen on `[::1]` at the same port while PRowlet holds `127.0.0.1`, and a client that resolves `localhost` may reach it |
 | 3 | A `POST`'s `Origin` is exactly `http://<the Host>`; a missing or `null` one is refused | 403, kind `origin` | a page on another site cannot make the browser write here (`SameSite=Strict` on the cookie says the same); no CORS header is ever sent, so another origin cannot read a reply either |
 | 4 | `POST /api/session` carries `{"token": "<this start's token>"}`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
 | 5 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to hold a live session id, compared in constant time | 403, kind `cookie` | the page swaps the token for a session id once; the token is not sent again, and the cookie never holds it |
@@ -2433,10 +2433,10 @@ nothing.
 session, and so does the new token each start writes. At most 16 sessions are alive (`MAX_SESSIONS`); minting one more
 drops the oldest, so minting cannot grow memory. The cookie is
 `prowlet_session=<id>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`: there is no `Secure` (the page is
-`http://127.0.0.1`) and no `Domain`. Browsers send a `localhost` cookie to every `localhost` port, whatever the port, so
+`http://127.0.0.1`) and no `Domain`. Browsers send a `127.0.0.1` cookie to every `127.0.0.1` port, whatever the port, so
 any other program serving on this machine that the browser visits would see it; that is why the cookie holds a short-lived
-session id and never the token. An unknown or expired id is refused as a missing cookie. The token travels in the address
-after `#t=` (a fragment is never sent in a request). Constant time is `crypto.timingSafeEqual` over the SHA-256 of both
+session id and never the token. An unknown or expired id is refused as a missing cookie. The window page and whatever
+opens it are not built yet. Constant time is `crypto.timingSafeEqual` over the SHA-256 of both
 texts (`safeEqual`, `ports/window.ts`), so neither the length nor the first difference shows; a cookie is compared with
 every live session id, with no early exit.
 
@@ -2487,7 +2487,7 @@ Set-Cookie: prowlet_session=Zr9…; HttpOnly; SameSite=Strict; Path=/; Max-Age=4
 $ curl -s http://127.0.0.1:47615/api/health -H 'Cookie: prowlet_session=Zr9…'
 {"service":{"running":true,"pid":4123},"lastCheckAt":"2025-11-25T20:59:10.000Z","paused":null,…,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":3,…}}
 
-$ curl -s http://localhost:47615/api/health        # no cookie
+$ curl -s http://127.0.0.1:47615/api/health        # no cookie
 {"error":"forbidden"}
 ```
 
@@ -2496,8 +2496,9 @@ $ curl -s http://localhost:47615/api/health        # no cookie
 | Limit | Value | Where | Past it |
 | --- | --- | --- | --- |
 | Open connections | 32 (`MAX_CONNECTIONS`) | `server.maxConnections` | the extra connection is dropped without an answer |
-| Idle connection | 5 s (`REQUEST_TIMEOUT_MS`) without a byte, whether it sent nothing or stopped inside a header | `socket.setTimeout` on each connection | the socket is destroyed |
-| Time per request | 5 s (`REQUEST_TIMEOUT_MS`), also the header and body timeouts | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
+| Idle connection | 5 s (`REQUEST_TIMEOUT_MS`) without a byte, whether it sent nothing or stopped inside a header | `socket.setTimeout` on each connection | the socket is destroyed at 5 s |
+| Header and request time | 5 s (`REQUEST_TIMEOUT_MS`) from the first byte of a request to its complete header (`headersTimeout`) and to its end (`requestTimeout`); Node checks them once a second (`connectionsCheckingInterval: 1000`) | the HTTP server | a header sent a byte at a time, so the idle limit never fires, is closed within about 6 s (5 s plus the check); a silent socket is closed at 5 s by the idle limit |
+| Time per request | 5 s (`REQUEST_TIMEOUT_MS`) from a complete request to its answer | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
 | `POST /api/session` body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 3 pass | `readBody` | `413`, with `Connection: close` |
 | Response | 1,000,000 characters of JSON | `json()` | `500 response too large` |
 | Rows read | inbox: the inbox's own bounds (1000 candidates, 500 recent rows); usage: 30 days, 100 attempts shown; activity 200; one pull: 100 jobs, 500 and 500 rows | `localApi.ts` constants | older rows are not shown |
@@ -2524,7 +2525,7 @@ the service). `listen` is `{ host: '127.0.0.1', port, exclusive: true }`.
 
 `windowStatus` is a key of the existing key-value table, so there is no schema migration. A service that is killed leaves
 its last value; `status` and `doctor` show it only while the lock is held by the process named in its `pid`, so a status
-left by a killed `start` is not shown while a later `run --once` holds the lock; the next start replaces it.
+left by a killed `start` is not shown while a later `run --once` holds the lock; the next start replaces it. `doctor` reads the lock only when a `windowStatus` is recorded, and a lock it cannot read leaves the `service.window` line out instead of failing the check.
 
 ### Files
 

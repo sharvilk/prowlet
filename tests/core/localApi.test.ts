@@ -75,25 +75,31 @@ type Rig = {
   clock: ReturnType<typeof fixedClock>
   /** The store reads the API made, by method name. */
   reads: string[]
+  /** From the next read on, the API sees this time zone. */
+  setZone(zone: string): void
+  /** From the next read on, the API reads this store instead (its reads are counted too). */
+  setStore(other: WatchStore): void
 }
 
 /** A handler over the test store; unless `login` is false, the first session (`SID`) is already open. */
 function rig(options: { login?: boolean } = {}): Rig {
   const refusals: RefusalKind[] = []
   const reads: string[] = []
-  const settings = config()
+  let settings = config()
   const clock = fixedClock(T0)
   let minted = 0
-  const counted = new Proxy(store, {
-    get(target, name, receiver) {
-      const value = Reflect.get(target, name, receiver) as unknown
-      if (typeof value !== 'function') return value
-      return (...args: unknown[]) => {
-        reads.push(String(name))
-        return (value as (...a: unknown[]) => unknown).apply(target, args)
-      }
-    },
-  })
+  const count = (inner: WatchStore): WatchStore =>
+    new Proxy(inner, {
+      get(target, name, receiver) {
+        const value = Reflect.get(target, name, receiver) as unknown
+        if (typeof value !== 'function') return value
+        return (...args: unknown[]) => {
+          reads.push(String(name))
+          return (value as (...a: unknown[]) => unknown).apply(target, args)
+        }
+      },
+    })
+  let counted = count(store)
   const raw = createLocalApi({
     token: TOKEN,
     safeEqual: (a, b) => a === b,
@@ -114,7 +120,18 @@ function rig(options: { login?: boolean } = {}): Rig {
     }
     return raw(req)
   }
-  return { handle, refusals, clock, reads }
+  return {
+    handle,
+    refusals,
+    clock,
+    reads,
+    setZone: (zone) => {
+      settings = { ...settings, schedule: { ...settings.schedule, timeZone: zone } }
+    },
+    setStore: (other) => {
+      counted = count(other)
+    },
+  }
 }
 
 /** A request that passes every guard; each test breaks one thing. */
@@ -313,6 +330,7 @@ describe('the guards', () => {
       `127.0.0.1:${PORT + 1}`,
       `127.0.0.1:${PORT} `,
       `LOCALHOST:${PORT}`,
+      `localhost:${PORT}`,
       `[::1]:${PORT}`,
       '',
       undefined,
@@ -323,7 +341,6 @@ describe('the guards', () => {
       assert.equal(answer.body, FORBIDDEN)
     }
     assert.deepEqual(new Set(r.refusals), new Set(['host']))
-    assert.equal((await r.handle(request({ host: `localhost:${PORT}` }))).status, 200)
     assert.equal((await r.handle(request({ host: `127.0.0.1:${PORT}` }))).status, 200)
   })
 
@@ -360,12 +377,7 @@ describe('the guards', () => {
       assert.equal(answer.setCookie, undefined)
     }
     assert.deepEqual(new Set(r.refusals), new Set(['origin']))
-    const own = await r.handle(
-      session(`{"token":"${TOKEN}"}`, {
-        host: `localhost:${PORT}`,
-        origin: `http://localhost:${PORT}`,
-      }),
-    )
+    const own = await r.handle(session(`{"token":"${TOKEN}"}`))
     assert.equal(own.status, 200)
   })
 
@@ -677,6 +689,37 @@ describe('the inbox cache', () => {
     r.clock.set(T0 + INBOX_CACHE_MS - 1 + INBOX_CACHE_MS)
     await inbox(r)
     assert.equal(scans(r), 3, 'the window ended: read again')
+  })
+
+  it('reads again when the time zone changes', async () => {
+    const r = rig()
+    await inbox(r)
+    await inbox(r)
+    assert.equal(scans(r), 1)
+    r.setZone('America/Los_Angeles')
+    await inbox(r)
+    assert.equal(scans(r), 2, 'another zone is another answer')
+  })
+
+  it('reads again when it is given another store', async () => {
+    const r = rig()
+    await inbox(r)
+    const other = await openWatchStore(':memory:')
+    try {
+      r.setStore(other)
+      await inbox(r)
+      assert.equal(scans(r), 2, 'another store is another answer')
+    } finally {
+      other.close()
+    }
+  })
+
+  it('reads again when the clock steps backwards', async () => {
+    const r = rig()
+    await inbox(r)
+    r.clock.set(T0 - 1000)
+    await inbox(r)
+    assert.equal(scans(r), 2, 'a clock behind the cached answer is not a fresh cache')
   })
 
   it('keeps no answer for a failed read', async () => {

@@ -228,6 +228,33 @@ describe('the server on the wire', () => {
     }
   })
 
+  it('accepts only 127.0.0.1:<port> as the Host: the localhost name gets the fixed 403', async () => {
+    const { port, token } = await serve()
+    const posted = await call(port, {
+      method: 'POST',
+      path: '/api/session',
+      headers: { Origin: `http://127.0.0.1:${port}` },
+      body: sessionBody(token),
+    })
+    const cookie = (posted.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
+    const withHost = (host: string): Promise<string> =>
+      new Promise((resolve) => {
+        const socket = connect({ host: '127.0.0.1', port })
+        sockets.push(socket)
+        let text = ''
+        socket.on('data', (chunk) => (text += chunk.toString()))
+        socket.on('close', () => resolve(text))
+        socket.on('error', () => undefined)
+        socket.write(
+          `GET /api/health HTTP/1.1\r\nHost: ${host}\r\nCookie: ${cookie}\r\nConnection: close\r\n\r\n`,
+        )
+      })
+    assert.match(await withHost(`127.0.0.1:${port}`), /^HTTP\/1\.1 200/)
+    const text = await withHost(`localhost:${port}`)
+    assert.match(text, /^HTTP\/1\.1 403/)
+    assert.match(text, /\{"error":"forbidden"\}$/)
+  })
+
   it('refuses a request with two Host headers, whatever order, with the fixed 403', async () => {
     const { port, token } = await serve()
     const posted = await call(port, {
@@ -539,6 +566,32 @@ describe('the limits', () => {
       assert.ok(took >= 100, `closed after ${took} ms, not at once`)
       assert.ok(took < 2000, `closed after ${took} ms`)
     }
+  })
+
+  it('closes a header that is sent a byte at a time within about a second of the limit', async () => {
+    const limit = 1000
+    const { port } = await serve(limit)
+    const took = await new Promise<number>((resolve) => {
+      const started = Date.now()
+      const socket = connect({ host: '127.0.0.1', port })
+      sockets.push(socket)
+      socket.on('error', () => undefined)
+      socket.on('close', () => resolve(Date.now() - started))
+      const gave = setTimeout(() => resolve(Number.POSITIVE_INFINITY), 6000)
+      gave.unref()
+      // Every byte lands well inside the idle limit, so only the header timeout can end this.
+      const drip = setInterval(() => {
+        if (socket.destroyed) clearInterval(drip)
+        else socket.write('X')
+      }, 200)
+      drip.unref()
+      socket.on('connect', () =>
+        socket.write('GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:1\r\nX-Slow: '),
+      )
+    })
+    assert.ok(took >= limit - 100, `closed after ${took} ms, before the limit`)
+    assert.ok(took < limit + 1500, `closed after ${took} ms`)
+    console.log(`drip closed after ${took} ms`)
   })
 
   it('drops a connection past the cap without answering it', async () => {

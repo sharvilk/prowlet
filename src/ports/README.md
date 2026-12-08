@@ -547,8 +547,10 @@ its guards and every endpoint are in [../core/README.md](../core/README.md#the-l
   (`socket.setTimeout`), so a socket that sends nothing, or stops in the middle of a header, cannot hold one of the 32 for
   longer; 5 s from a complete request to its answer (`503`, then the socket is destroyed); a POST body read only when the
   handler asks and at most 1 KiB (`413` and `Connection: close`; a declared `Content-Length` over it is refused without
-  reading); header and request timeouts of 5 s; keep-alive 5 s. `limitMs` replaces the 5 s for the connection, header,
-  request and per-request limits (tests use a shorter one).
+  reading); header and request timeouts of 5 s, checked once a second (`connectionsCheckingInterval: 1000`; Node's
+  default is 30 s), so a header sent a byte at a time, which the idle limit never sees, is closed within about 6 s;
+  keep-alive 5 s. `limitMs` replaces the 5 s for the connection, header, request and per-request limits (tests use a
+  shorter one).
 - **Host:** a request with more than one `Host` header (counted in `rawHeaders`, because the parsed `headers` keep only
   the first) reaches the handler with no host, so it is the same fixed 403 as a wrong Host.
 - **Every answer** has `Content-Type: application/json`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and

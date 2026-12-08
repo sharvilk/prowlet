@@ -58,6 +58,8 @@ export type Options = {
   enabled?: boolean
   /** A live PRowlet (not the service) or the service itself holds the lock, with this process id. */
   lockHeldBy?: number
+  /** Replaces the lock reader, to count its reads or make them fail. */
+  lockInspect?: () => Promise<{ held: false } | { held: true; pid: number }>
   /** Which call to sleep records a failed watch pass with this failure kind instead. */
   failOnSleep?: { call: number; kind: 'token_unavailable' | 'network' }
   /** Which call to sleep leaves a review claimed (state `reviewing`) instead. */
@@ -212,12 +214,14 @@ export async function rig(options: Options = {}) {
       },
       lock: {
         acquire: () => Promise.reject(new Error('no lock may be taken in this test')),
-        inspect: () =>
-          Promise.resolve(
-            options.lockHeldBy === undefined
-              ? { held: false as const }
-              : { held: true as const, pid: options.lockHeldBy },
-          ),
+        inspect:
+          options.lockInspect ??
+          (() =>
+            Promise.resolve(
+              options.lockHeldBy === undefined
+                ? { held: false as const }
+                : { held: true as const, pid: options.lockHeldBy },
+            )),
       },
       openStore: () => Promise.resolve({ ...store, close: () => undefined } as WatchStore),
       openStateReadOnly: () =>
