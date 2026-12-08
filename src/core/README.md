@@ -2794,7 +2794,7 @@ below):
 when the inbox, the minute or the address changed, and puts focus back on the same key inside it (else on the first
 link of the sidebar). Long text in lists is cut by the stylesheet (`.cut`: one line with an ellipsis, the whole text in `title`); a repository
 name is cut and the number after it is not (`pullTag`); the pull request heading wraps (`.wrap`) instead. A title that is
-empty after cleaning shows `owner/repo#N` in its place (list rows, the heading, the sidebar tooltip). Below 900 pixels the sidebar is hidden and the Menu button (`#side-toggle`,
+empty after cleaning shows the repository and number in its place (`acme/api#412` in list rows and the sidebar tooltip, `acme/api #412` in the heading). Below 900 pixels the sidebar is hidden and the Menu button (`#side-toggle`,
 `aria-expanded`) opens it over the screen; a navigation, a click outside it, Esc (focus returns to the Menu button when it was inside the
 sidebar) or widening the window past 900 pixels closes it. The stylesheet makes `body` a fixed-height
 column, `.side` and `main` scroll (`overflow-y: auto`) and `.ptabs` sticky, and gives `main` and `.side`
@@ -2824,7 +2824,8 @@ back on the element with the key it had. The skip link ("Skip to the content") m
 the address alone: its `#screen` would otherwise be read as an unknown screen and show Home.
 
 *Actions.* A button (`pause`, `resume`, `review-again`, `dismiss`; keys `action-pause`, `action-resume`,
-`review-pull`, `dismiss-pull`; Home rows carry none) carries only its action and, for a pull request, the repository and number
+`review-<id>`, `dismiss-<id>` on each Home card, `review-pull`, `dismiss-pull`; a card's buttons carry that card's own
+repository and number and a card with no usable pull request has none) carries only its action and, for a pull request, the repository and number
 it was drawn for. A click is read by one delegated listener on the screen, checked again by `parseAction`, and opens the
 page's static `<dialog>` (`showModal`, so the rest of the page is inert and Tab stays inside). Focus starts on Cancel;
 Esc fires the dialog's cancel and closes it; Cancel and Esc put focus back on the button by its key (a refresh may have

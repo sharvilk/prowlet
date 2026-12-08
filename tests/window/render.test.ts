@@ -1162,7 +1162,7 @@ describe('the waiting time and where it sits', () => {
     assert.ok(fresh.texts.includes('less than a minute'))
   })
 
-  it('puts the title, the repository and number, the tag, the waiting time and "Open in GitHub" in every Home row, and no action button', () => {
+  it('puts the title, the repository and number, the tag, the waiting time and "Open in GitHub" in every Home row, with its own Review again and Dismiss', () => {
     const view = render.homeView(
       inbox({
         needsYou: [
@@ -1178,7 +1178,7 @@ describe('the waiting time and where it sits', () => {
     for (const row of rows) {
       assert.deepEqual(
         row.kids.map((k) => (k as Fake).attrs['class']),
-        ['item-main', 'btn small'],
+        ['item-main', 'item-acts'],
       )
       const main = row.kids[0] as Fake
       assert.deepEqual(
@@ -1191,10 +1191,10 @@ describe('the waiting time and where it sits', () => {
     const long = rows[1]?.kids[0] as Fake
     const title = long.kids[0] as Fake
     assert.equal(title.attrs['title'], 'a very long title '.repeat(12))
-    assert.equal(
-      elements.some((e) => e.name === 'button' && e.attrs['data-action'] !== 'pause'),
-      false,
-    )
+    for (const row of rows) {
+      const acts = (row.kids[1] as Fake).kids.map((k) => (k as Fake).attrs['class'])
+      assert.deepEqual(acts, ['btn small', 'btn small', 'btn small'])
+    }
   })
 })
 
@@ -1241,14 +1241,48 @@ describe('the action buttons', () => {
     )
   })
 
-  it('puts no review or dismiss button on a Home row: they are on the pull request screen', () => {
-    const rows = buttonsOf(
+  it("puts Review again and Dismiss on each Home card, each naming that card's own pull request, and none on a notice about PRowlet", () => {
+    const cards = buttonsOf(
       render.homeView(
-        inbox({ needsYou: [item({ id: 1 }), item({ id: 2, repo: null, number: null })] }),
+        inbox({
+          needsYou: [
+            item({ id: 1 }),
+            item({ id: 2, repo: 'octo/web', number: 9 }),
+            item({ id: 3, repo: null, number: null }),
+            item({ id: 4, repo: '../x/y', number: 3 }),
+          ],
+        }),
         NOW,
       ),
     ).filter((b) => b.attrs['data-action'] !== 'pause')
-    assert.deepEqual(rows, [])
+    assert.deepEqual(
+      cards.map((b) => [
+        b.attrs['data-action'],
+        b.attrs['data-key'],
+        b.attrs['data-repo'],
+        b.attrs['data-number'],
+      ]),
+      [
+        ['review-again', 'review-1', 'acme/api', '412'],
+        ['dismiss', 'dismiss-1', 'acme/api', '412'],
+        ['review-again', 'review-2', 'octo/web', '9'],
+        ['dismiss', 'dismiss-2', 'octo/web', '9'],
+      ],
+    )
+    assert.match(textOf(cards[2] as Node), /^Review again \(octo\/web number 9\)$/)
+    assert.match(textOf(cards[3] as Node), /^Dismiss \(octo\/web number 9\)$/)
+    for (const b of cards) {
+      const action = render.parseAction({
+        action: b.attrs['data-action'],
+        repo: b.attrs['data-repo'],
+        number: b.attrs['data-number'],
+      })
+      assert.ok(action !== null)
+      assert.match(
+        render.confirmView(action).text,
+        new RegExp(`${b.attrs['data-repo']}#${b.attrs['data-number']}`),
+      )
+    }
   })
 
   it('puts Open in GitHub, Copy link, Review again and Dismiss on the pull request screen, in that order, and Dismiss only while something waits on you', () => {
@@ -2007,6 +2041,8 @@ describe('empty titles and the wiring of app.js', () => {
     assert.match(copy, /copyField\.focus\(\)/)
     assert.match(copy, /copyField\.select\(\)/)
     assert.match(copy, /showNotice\(result\.say/)
+    assert.match(copy, /const focusWas = document\.activeElement\s+const url/)
+    assert.match(copy, /document\.activeElement === focusWas\) copyField\.focus\(\)/)
     assert.match(copy, /location\.hash !== at \|\| !signedIn\) return/)
   })
 

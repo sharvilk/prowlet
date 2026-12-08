@@ -428,11 +428,11 @@ with how it ended: Approved, Comment posted, Review failed), and a status bar al
 running, the queue and today's cost at API prices. The tabs, the sidebar and the status bar stay in place: the sidebar
 scrolls on its own when its lists are long and so does the main area. In a window narrower than about 900 pixels the
 sidebar folds behind a **Menu** button (Esc, a click outside or widening the window closes it). Long titles and repository names in lists are cut with an ellipsis, with the full text on
-hover; the pull request heading wraps instead, and a title that is empty shows `owner/repo#N`.
+hover; the pull request heading wraps instead, and a title that is empty shows the repository and number (`acme/api#412` in lists, `acme/api #412` in the heading).
 
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
-  **Open in GitHub** link; and what finished in the last day.
+  **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
 - **A pull request**: its title and four buttons (**Open in GitHub**, **Copy link**, **Review again**, **Dismiss**), then
   two tabs. **Detail** shows why it needs you, its reviews, what PRowlet did on GitHub, and its history. **Ask** says that
   asking about a pull request comes in the next version. The window shows no draft: read it on GitHub. The tabs are a
@@ -445,8 +445,8 @@ hover; the pull request heading wraps instead, and a title that is empty shows `
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
 | **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the page's own sentence ("Paused. No review starts until you resume; ...", "Already paused ...", "Not paused") |
-| **Review again** | the pull request screen | `prowlet review <owner/repo#N>` | "queued ...", or "already reviewed at its current head" when there is nothing new, or "being reviewed now" |
-| **Dismiss** | the pull request screen, while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
+| **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ...", or "already reviewed at its current head" when there is nothing new, or "being reviewed now" |
+| **Dismiss** | each card on Home (everything there waits on you), and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
 
 **Copy link** and the two tabs are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
 address on your clipboard and says "Copied"; when the browser will not allow that, it shows the address in a small
@@ -463,7 +463,7 @@ action or screen. If PRowlet is slow to answer (or the connection drops) the pag
 screen shows the result shortly. An action never changes which GitHub account the running service uses, even if
 `config.toml` was edited since it started: the service moves its account only at the start of its next watch pass,
 clearing the stored login in the same step, and a window action must not move it earlier. The four actions make no
-GitHub call. A pull request screen that says PRowlet has no record of the pull request has no Review again or Dismiss button, and an error
+GitHub call. A pull request screen that says PRowlet has no record of the pull request has no Review again or Dismiss button (a Home card for a notice about PRowlet itself has none either), and an error
 the page cannot read a sentence from is worded by its status ("PRowlet has no record of this pull request." for a 404). "Post the draft" is not in the window yet.
 
 The page reads again every 10 seconds while it is visible, and stops while it is hidden. It is built for keyboard and

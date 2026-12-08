@@ -71,10 +71,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
   **Copy link**, **Review again** and **Dismiss**, and two tabs, Detail and Ask; Ask says that asking about a pull
   request comes in the next version.
 - **Copy link** copies the pull request's GitHub address; when the browser will not allow it, the address is shown in a
-  small box, already selected, to copy by hand.
+  small box, already selected, to copy by hand (it takes focus in every browser, including those where a click does not focus a button).
 - "Ask for a fresh review" is now **Review again**, in the window, its confirmation, and the terminal screen's key hint
-  and question (the command `prowlet review` is unchanged). The Home cards no longer carry Review again and Dismiss; they
-  are on the pull request screen, one click away.
+  and question (the command `prowlet review` is unchanged). Each Home card has Open in GitHub, Review again and Dismiss
+  (the same confirmation and answers as on the pull request screen; each acts on that card's own pull request).
 - The local API no longer swaps the install's token for a session cookie: a session now comes from a one-time code that
   `prowlet open` makes (60 seconds, single use, at most 4 waiting). The token stays in its file and goes only in the
   header of the request that asks for a code. A request whose `Sec-Fetch-Site` header says `cross-site` or `same-site` is

@@ -451,6 +451,13 @@ h1:focus-visible {
 .act-row:last-child {
   border-bottom: 0;
 }
+.item-acts {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
 .item-main {
   flex: 1;
   min-width: 0;

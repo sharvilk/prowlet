@@ -529,7 +529,17 @@ function card(item, now) {
         waitNode(item.at, now),
       ),
     ),
-    githubLink(item.repo, item.number, `gh-${item.id}`),
+    h(
+      'div',
+      { class: 'item-acts' },
+      githubLink(item.repo, item.number, `gh-${item.id}`),
+      pullActions(
+        item.repo,
+        item.number,
+        { review: `review-${item.id}`, dismiss: `dismiss-${item.id}` },
+        { dismiss: true },
+      ),
+    ),
   )
 }
 

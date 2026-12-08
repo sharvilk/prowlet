@@ -341,6 +341,7 @@ function selectTab(name) {
 
 /** Copies the pull request's GitHub address; when the clipboard refuses, shows it in a small read-only box to copy by hand. */
 async function copy(button) {
+  const focusWas = document.activeElement
   const url = copyTarget(button.dataset)
   const at = location.hash
   const clipboard = window.navigator.clipboard
@@ -349,11 +350,10 @@ async function copy(button) {
     clipboard === undefined ? undefined : (text) => clipboard.writeText(text),
   )
   if (location.hash !== at || !signedIn) return
-  const focusWas = document.activeElement
   copyField.hidden = result.copied || url === null
   if (!copyField.hidden && url !== null) {
     copyField.value = url
-    if (focusWas === button || focusWas === document.body) copyField.focus()
+    if (document.activeElement === focusWas) copyField.focus()
     copyField.select()
   }
   showNotice(result.say, result.copied ? COPIED_LIFETIME_MS : null)
