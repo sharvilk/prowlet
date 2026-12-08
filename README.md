@@ -11,6 +11,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [What you need](#what-you-need)
 - [Install](#install)
 - [Set it up](#set-it-up)
+- [Which GitHub account](#which-github-account)
 - [What it posts](#what-it-posts)
 - [What it costs](#what-it-costs)
 - [Limits, timeouts and tries](#limits-timeouts-and-tries)
@@ -45,7 +46,8 @@ prowlet init
 
 `init` checks that `git`, `gh` and `claude` are ready (it writes nothing if one check fails), lists the repositories
 behind your recent review requests and asks which to review, then installs the background service, which starts at
-login. To configure without installing the service, run `prowlet init --no-service`.
+login. To configure without installing the service, run `prowlet init --no-service`. It also pins PRowlet to the GitHub
+account `gh` has active (see "Which GitHub account" below) and tells you which one.
 
 ```bash
 prowlet doctor
@@ -57,6 +59,30 @@ version, and says what to do about anything that is not right. A warning is advi
 The first time PRowlet runs it records the review requests that are already waiting as a backlog and reviews none of
 them; only requests that arrive afterwards are reviewed automatically. `prowlet queue` lists the backlog, and
 `prowlet review owner/repo#123` queues one of them.
+
+## Which GitHub account
+
+PRowlet acts as one GitHub account: the one `gh` had active when you ran `prowlet init`. `init` writes that login to
+`config.toml` and PRowlet then asks `gh` for that account's token by login every time, so a later
+`gh auth switch` to another account changes nothing: reviews, approvals and dismissals still go out as the first
+account, and its drafts are still found.
+
+```toml
+[github]
+account = "octo-owner"
+```
+
+- Run `prowlet init` again to move the pin to the account `gh` has active now; it shows the change and asks first.
+- If `gh` is not signed in as that account, or is too old to pick an account, PRowlet stops all GitHub work and says in
+  one sentence what to do (`gh auth login` as that account, or upgrade `gh`). `prowlet doctor` and `prowlet status`
+  show it.
+- If GitHub ever answers as another account than the pinned one (for example a `GH_TOKEN` in the environment), PRowlet
+  stops all GitHub work and sends one "needs you" notice. Unset the variable, or run `prowlet init` to pin the account
+  you want.
+- A config written before this setting existed keeps the old behaviour (the active `gh` account). `prowlet status`
+  says `not pinned to an account; run `prowlet init` again, or add account = "<login>" under [github] in config.toml`,
+  and `prowlet doctor` warns the same. PRowlet never edits your config by itself.
+- The login is GitHub's own shape: 1 to 39 letters, digits or single hyphens, not starting or ending with a hyphen.
 
 ## What it posts
 

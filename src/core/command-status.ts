@@ -4,6 +4,7 @@
 //
 //   service      running (process 4123) | not running
 //   background   installed and loaded | installed but not loaded | not installed   (macOS and Linux only)
+//   account      pinned to @octo-owner | not pinned to an account; run `prowlet init` again, or add account = "<login>" under [github] in config.toml
 //   last check   40 s ago | never (the background service's heartbeat: every watch pass records it)
 //   queue        1 reviewing · 2 queued · 5 backlog · 0 failed
 //   today        3 reviews, no daily cap | 3 of 20 reviews (a cap set in config.toml)
@@ -21,6 +22,7 @@
 //    usage limit kept coming back), an interrupted review, a usage-limit pause, a throttle hold,
 //    an administrator's switch-off, the failing-reviews condition)
 
+import { NOT_PINNED_SENTENCE } from './account.js'
 import { describeSettings } from './config.js'
 import type { CommandContext } from './commands.js'
 import { formatAge, formatSize } from './history.js'
@@ -74,6 +76,14 @@ async function report({ config, store, context }: State): Promise<number> {
       ),
     )
   }
+  lines.push(
+    row(
+      'account',
+      config.github.account === null
+        ? NOT_PINNED_SENTENCE
+        : `pinned to @${config.github.account}; \`gh auth switch\` does not change it`,
+    ),
+  )
   lines.push(
     row(
       'last check',

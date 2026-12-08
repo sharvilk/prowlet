@@ -163,12 +163,36 @@ fields follow GitHub's REST documentation, the 422 message texts are guesses.
 
 ## gh-token.ts
 
-`app.ts` builds `ghTokenSource` once per app and exposes it as `app.tokens()`; `app.github()` reads with that same instance, and a test in `tests/ports/app.test.ts` proves it. `ghTokenSource` runs `gh auth token --hostname github.com` through the process port (an argument vector, no shell)
+`app.ts` builds `ghTokenSource` once per app and exposes it as `app.tokens()`; `app.github()` and the review writer (`app.approvalWriter()`) read and write with that same instance, and a test in `tests/ports/app.test.ts` proves it. `ghTokenSource` runs `gh auth token --hostname github.com` through the process port (an argument vector, no shell)
 with only `PATH`, `HOME`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` passed on, and keeps the token in
 memory for ten minutes (invalidated after a 401, so a fresh `gh auth login` is picked up). It is never written to a
 file or the database, never logged, and never in an error: if `gh` echoes the token on stderr it is cut out of the
 message. `GH_HOST` is never passed on and the host is named in the arguments, so the token of an Enterprise host that
 `gh` is pointed at can never be sent to api.github.com. A token must be printable ASCII with no space, so it cannot end a header line.
+
+**The pinned account.** `config.toml`'s `[github] account` reaches the token source through `app.pinAccount(login)`, which
+every stateful command calls each time it reads the settings (and `start` again when they change). With a login pinned,
+the ask is `gh auth token --hostname github.com --user <login>`; with none (a config from before the setting existed) it
+is the account `gh` has active, as before. The cached token remembers which account it was asked for, so a changed pin
+drops it at once, and a read still in flight for the old pin is never reused for the new one.
+
+```text
+ config.toml [github] account ─► pinAccount(login) ─► ghTokenSource ─► gh auth token ... --user <login>
+                                                          │ token (memory only, 10 min)
+                                       app.github() ◄─────┴─────► app.approvalWriter()   (one account for both)
+```
+
+What a pinned ask that fails becomes (a `TokenUnavailableError` with `account` set, so the watcher reports it as
+`account_unavailable`). The sentence is fixed text plus the pinned login; `gh`'s own words are never repeated and the
+token is never in it:
+
+| `gh` did | Sentence |
+| --- | --- |
+| exited non-zero (no sign-in for that account, or any other refusal) | ``` `gh` has no sign-in for @<login>, the account PRowlet is pinned to; run `gh auth login` and sign in as that account ``` |
+| exited non-zero and complained of an unknown flag (`gh` too old for `--user`) | ``` the GitHub CLI (`gh`) is too old to pick an account (`gh auth token` has no `--user`); upgrade it, then run `prowlet doctor` ``` |
+| exited 0 and printed no token | ``` `gh` gave no token for @<login>, the account PRowlet is pinned to; run `gh auth login` and sign in as that account ``` |
+
+Not found, could not start, took too long, and printed-something-that-is-not-a-token keep their existing sentences.
 
 ## watch-store.ts and sqlite.ts: the state database
 

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import {
   MAX_SUMMARY_CHARS,
+  accountMismatchNotification,
   noFindingsNotification,
   publisherNotification,
   raisePublisherEvent,
@@ -488,6 +489,30 @@ describe('reminders', () => {
       await r.pass()
     }
     assert.deepEqual(kinds(r.sent), ['draft_ready', 'reminder'])
+  })
+
+  it('reminds once about an account notice while the mismatch stands, and never once a pass has worked', async () => {
+    const still = rig()
+    store.patchState({ lastFailure: { kind: 'account_mismatch', message: '', at: T0 } })
+    store.raiseNotification(accountMismatchNotification('octo-owner', T0, false))
+    await still.pass()
+    assert.deepEqual(kinds(still.sent), ['needs_you'])
+    assert.equal(still.sent[0]?.repo, 'prowlet')
+    still.clock.set(T0 + REMINDER_AFTER_MS)
+    await still.pass()
+    assert.deepEqual(kinds(still.sent), ['needs_you', 'reminder'])
+    assert.deepEqual(still.gh.calls, [], 'the state database answers; GitHub is not asked')
+  })
+
+  it('does not remind about an account notice once the mismatch has cleared', async () => {
+    const r = rig()
+    store.patchState({ lastFailure: { kind: 'account_mismatch', message: '', at: T0 } })
+    store.raiseNotification(accountMismatchNotification('octo-owner', T0, false))
+    await r.pass()
+    store.patchState({ lastFailure: null })
+    r.clock.set(T0 + 5 * 3_600_000)
+    await r.pass()
+    assert.deepEqual(kinds(r.sent), ['needs_you'])
   })
 
   it('reminds about needs_you, but never about no_findings, approved or failed', async () => {

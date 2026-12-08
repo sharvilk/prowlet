@@ -246,6 +246,50 @@ max_gib = 5
   })
 })
 
+describe('the [github] table', () => {
+  it('has no pinned account unless set', () => {
+    assert.deepEqual(load('').github, { account: null })
+    assert.deepEqual(load('[github]\n').github, { account: null })
+  })
+
+  it('reads a pinned login, hyphens and digits included', () => {
+    for (const login of ['octo-owner', 'a', 'A1-b2-c3', 'x'.repeat(39), '9lives']) {
+      assert.deepEqual(load(`[github]\naccount = "${login}"\n`).github, { account: login }, login)
+    }
+  })
+
+  it('refuses a login GitHub would not allow, naming the key and never repeating the value', () => {
+    for (const login of [
+      '',
+      '-octo',
+      'octo-',
+      'oc--to',
+      'octo owner',
+      'octo_owner',
+      'x'.repeat(40),
+      'octo/owner',
+      '@octo',
+      'octo\\n',
+    ]) {
+      const found = problems(`[github]\naccount = "${login}"\n`)
+      assert.equal(found.length, 1, login)
+      assert.match(found[0] ?? '', /^line 2: 'github.account': must be a GitHub login in quotes/)
+      assert.equal((found[0] ?? '').includes('octo'), false)
+    }
+  })
+
+  it('refuses a login that is not text, an unknown key and a table in the wrong place', () => {
+    assert.match(
+      problems('[github]\naccount = 5\n')[0] ?? '',
+      /'github.account': must be a GitHub login/,
+    )
+    assert.deepEqual(problems('[github]\nuser = "octo"\n'), [
+      "line 2: 'github.user': unknown setting",
+    ])
+    assert.deepEqual(problems('github = "octo"\n'), ["line 1: 'github': 'github' must be a table"])
+  })
+})
+
 describe('the [limits] table', () => {
   it('reads reserve_requests: unset and 0 mean no reserve, a whole number sets one, anything else is refused', () => {
     assert.equal(load('').limits.reserveRequests, null)

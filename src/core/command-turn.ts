@@ -26,9 +26,10 @@ import type { CommandContext } from './commands.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
-import { engineReason, failureSentence, shortSha, watchFailureSentence } from './history.js'
+import { engineReason, failureSentence, shortSha, watchFailureDetail } from './history.js'
 import { APPROVAL_UNRECORDED_SENTENCE } from './approvalHolds.js'
 import {
+  accountMismatchNotification,
   conditionNotification,
   failedNotification,
   needsYouNotification,
@@ -53,7 +54,7 @@ import type { StopSignal } from './ports.js'
 import type { GithubHttp } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
-import type { FailureKind, HistoryEvent } from './watch-types.js'
+import type { FailureKind, HistoryEvent, WatchFailure } from './watch-types.js'
 import { formatLocal, localDay } from './zonedTime.js'
 import {
   EXIT_FAILED,
@@ -204,6 +205,28 @@ export function raiseCondition(state: State, condition: SchedulingCondition, dry
     }
     case 'usage-limit-state-malformed':
       return
+  }
+}
+
+/**
+ * A pass that found GitHub answering as another account than the pinned one raises one `needs_you`
+ * notice when the failure begins (`before` is the kind the previous pass ended with), not on each retry.
+ */
+export function raiseAccountMismatch(
+  state: State,
+  failure: WatchFailure | undefined,
+  before: FailureKind | undefined,
+  dry: boolean,
+): void {
+  const pinned = state.config.github.account
+  if (failure?.kind !== 'account_mismatch' || before === 'account_mismatch' || pinned === null) {
+    return
+  }
+  try {
+    const now = state.context.ports.clock.now()
+    state.store.raiseNotification(accountMismatchNotification(pinned, now, dry))
+  } catch {
+    // the failure shows in `prowlet status` and `prowlet doctor` either way
   }
 }
 
@@ -431,7 +454,8 @@ export async function claimAndReview(
   } catch (error) {
     let kind: FailureKind
     if (error instanceof GithubError) kind = error.kind
-    else if (error instanceof TokenUnavailableError) kind = 'token_unavailable'
+    else if (error instanceof TokenUnavailableError)
+      kind = error.account ? 'account_unavailable' : 'token_unavailable'
     else throw error
     if (stop.aborted) {
       say(`${prefix}; stopped before a review started`)
@@ -449,7 +473,7 @@ export async function claimAndReview(
         claimReserved: true,
       }
     }
-    say(`${prefix}; no review: ${watchFailureSentence(kind)}; ${fate}`)
+    say(`${prefix}; no review: ${watchFailureDetail({ kind, message: error.message })}; ${fate}`)
     return { code: EXIT_FAILED, ran: false, claimFailure: kind }
   }
   if (job === undefined) {

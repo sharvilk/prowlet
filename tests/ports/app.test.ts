@@ -240,6 +240,31 @@ describe('the GitHub login', () => {
       },
     }) satisfies ProcessPort
 
+  it('asks for the pinned account once pinAccount names one, for the reader and the writer alike, and for the active one after null', async () => {
+    const calls: string[] = []
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state') },
+      home: dir,
+      processes: gh(calls),
+      clock: systemClock,
+      selfPid: process.pid,
+      fetchImpl: () => Promise.resolve(new Response('{}', { status: 200 })),
+    })
+    await a.tokens().get()
+    a.pinAccount('octo-owner')
+    await a.github().get('/user')
+    await a.tokens().get()
+    a.pinAccount('octo-owner')
+    await a.tokens().get()
+    a.pinAccount(null)
+    await a.tokens().get()
+    assert.deepEqual(calls, [
+      'gh auth token --hostname github.com',
+      'gh auth token --hostname github.com --user octo-owner',
+      'gh auth token --hostname github.com',
+    ])
+  })
+
   it('is one source: the read and app.tokens() share it, and src builds it in one place', async () => {
     const calls: string[] = []
     const seen: (string | null)[] = []

@@ -141,6 +141,7 @@ $ prowlet status
 prowlet status
   service      running (process 4123)
   background   installed and loaded
+  account      pinned to @octo-owner; `gh auth switch` does not change it
   last check   40 s ago
   queue        0 reviewing · 2 queued · 1 backlog · 0 failed
   today        3 reviews, no daily cap
@@ -162,6 +163,8 @@ prowlet status
   condition    reviews failed in a row across pull requests; paused until 2026-11-25 14:15, and a review that works clears this
   watching     nothing: list repositories under [repos] in config.toml
 ```
+
+`account` is `[github] account`: `pinned to @<login>; `gh auth switch` does not change it`, or, for a config from before the setting existed, ``not pinned to an account; run `prowlet init` again, or add account = "<login>" under [github] in config.toml``.
 
 `service` is the single-instance lock. `background` is the startup file for the background service (macOS and
 Linux only; no row on another platform): `installed and loaded`, ``installed but not loaded; `prowlet service install` loads
@@ -733,9 +736,13 @@ The address must be an `https://` address (`http://` only for 127.0.0.1 and `loc
 
 `--repos` takes comma-separated `owner/name` or `owner/*` entries (lower-cased, repeats dropped). A new config is
 written with `[watch] allow = "list"`, `[schedule] wait_for_interactive = false`, `[notify] macos = true` on a Mac
-(false elsewhere) and `webhook`, and one empty `[repos."..."]` table per entry (so a repository is reviewed with the
+(false elsewhere) and `webhook`, `[github] account = "<login>"` (the account `gh` has active: from `gh auth status`, the
+block marked `Active account: true`, else the only one listed; none when `gh` is signed in only through `GH_TOKEN` or
+`GITHUB_TOKEN`, or names a login that is not a GitHub login, and then no `[github]` table is written), and one empty `[repos."..."]` table per entry (so a repository is reviewed with the
 defaults: team requests count, approval off). At a terminal, with no `--yes`, no `--repos` and no config yet, it first lists the repositories behind
 recent review requests ("Repository suggestions" above) and asks which to review; otherwise it makes no suggestion read.
+
+After the config step `init` always says which account PRowlet is pinned to: ``GitHub account: PRowlet is pinned to @<login>; a `gh auth switch` does not change the account it acts as.`` or, when none could be pinned, `GitHub account: not pinned: `gh` named no account PRowlet could pin (a token in the environment, or an answer it did not recognise), so PRowlet acts as the account `gh` has active; sign in with `gh auth login` and run init again.` Running `init` again on a config with no pin, or a pin to another account than the active one, lists `GitHub account: not pinned -> pinned to @<login>` (or `@<old> -> pinned to @<login>`) among the changes, and applies it only on `--yes` or a yes at the terminal.
 
 Running `init` again never overwrites silently. With neither `--repos` nor `--webhook` it prints `Kept <path>; nothing to
 change.` With them it lists what would change (`allow-list: a, b -> c`, `webhook: none -> set`; never the address) and
@@ -880,7 +887,7 @@ The state database is probed once up front and read again by the service and ver
 | `node.version` | `Node <x.y.z> is new enough (22.15.0 or newer is needed).` | | `Node <x.y.z> is too old: PRowlet needs 22.15.0 or newer.` -> Install a current Node, then run `prowlet doctor` again. |
 | `platform` (only on Linux) | | `PRowlet is tested on macOS only; its Linux service file has never been run on a real machine.` -> use `prowlet run --once` from cron or a terminal if the service does not start | |
 | `git` | `` `git` is installed.`` | | `` `git` was not found.`` -> Install it. |
-| `signin.github` | `GitHub: signed in as @<login>.` | | `GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; the background service cannot use it.` (run `gh auth login`);  `GitHub: not signed in.` (run `gh auth login`); `` GitHub: `gh` was not found.``; ``GitHub: the token has no `repo` scope.`` (run `gh auth refresh --scopes repo`) |
+| `signin.github` | `GitHub: signed in as @<login>.` | | `GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; the background service cannot use it.` (run `gh auth login`);  `GitHub: not signed in.` (run `gh auth login`); `` GitHub: `gh` was not found.``; ``GitHub: the token has no `repo` scope.`` (run `gh auth refresh --scopes repo`); ``GitHub: `gh` has no sign-in for @<login>.`` (the pinned account is not signed in to `gh`, whichever account is active; run `gh auth login` and sign in as that account). With an account pinned the scopes and the expiry are those of that account |
 | `signin.claude` | `Claude: signed in as <email>.` (the email only when it passes `init`'s shape check) | | `Claude: not signed in.` (run `claude auth login`); `` Claude: `claude` was not found.``; and for either sign-in, `<who>: the sign-in check did not answer within 20 s.` (run it again) |
 | `signin.expiry` | `Neither sign-in reports that it expires.` | `The <GitHub and/or Claude> sign-in expires soon.` | `The <...> sign-in has expired.` |
 | `token.scopes` | `The GitHub token's scopes: <list>.`; or that GitHub reported none (a fine-grained token) | one of `admin:org`, `workflow`, `delete_repo`, `write:packages`, `gist`: `The GitHub token carries broad scopes: <scope> (can <what it allows>); ... Its scopes: <list>.`; ``GitHub is signed in, but the token lacks the `repo` scope. Its scopes: <list>[; broad: ...].`` (a scopes line is parsed whenever there is one); or `The token's scopes were not checked: GitHub is not signed in.` (no scopes line and `gh` failed) | |
@@ -893,6 +900,7 @@ The state database is probed once up front and read again by the service and ver
 | `state.database` (only when it applies) | | | `The state database does not read.` (an empty file, random bytes or a damaged file; fix: move `state.db` aside and run `prowlet start` to make a new one; no SQLite text is printed); `The state database was written by a newer PRowlet.` (fix: update PRowlet) |
 | `config.mode` | `` `config.toml` is readable by you only.`` | | `` `config.toml` does not exist.``; `` `config.toml` is a link to something that is not there.``; `` `config.toml` can be read by other users, and it may hold the webhook address.`` (`chmod 600`; the mode checked is the link's target) |
 | `config.link` (only when it applies) | | `` `config.toml` is a link to a file outside the state folder (<path>); the permissions of that file's folder decide who can reach it.`` | |
+| `account.pinned` (only when `config.toml` reads) | ``PRowlet is pinned to the GitHub account @<login>: a `gh auth switch` does not change it.`` | ``PRowlet is not pinned to an account: it uses whichever account `gh` has active, and a `gh auth switch` changes the account it acts as.`` (add `account = "<login>"` under `[github]`, or run `prowlet init` again) | |
 | `review.model` (only when `config.toml` reads) | `Reviews run on your default Claude model (`review_model` is not set).` or `Reviews run on the model `<name>` (`review_model` in `config.toml`).` | | |
 | `config.read` | `` `config.toml` reads with the strict reader.`` | | `` `config.toml` could not be read (it is not a file, or it is too large).``; `` `config.toml` has problems.`` with one line per problem, as `init` prints them |
 | `approval.stale.<owner/name>` (one per repository with `approve = true` in `config.toml`; only when the file reads) | `<repo>: its default branch dismisses approvals on new commits.` | `<repo>: its default branch does not dismiss approvals on new commits; approval will need your acknowledgement for this repository.` (with the fix `To accept it, set accept_stale_approval = true in this repository's entry of config.toml.`; with `accept_stale_approval = true` in the entry the result is `ok` and says `accept_stale_approval = true accepts that, so approval is allowed there`); `<repo>: whether its default branch dismisses approvals on new commits could not be read; approval will need your acknowledgement for this repository.` (rulesets say nothing and classic branch protection could not be read: it needs admin on the repository, rulesets do not); for an `owner/*` pattern, `<pattern>: approval is on for every repository it covers, which doctor cannot list; approval will need your acknowledgement for this repository.` (the pattern as written in `config.toml`, with the fix `Name a repository in config.toml to have doctor check it.`) | |

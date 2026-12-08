@@ -28,7 +28,7 @@
 import type { CommandContext } from './commands.js'
 import { resolveConfig } from './config.js'
 import type { ProwletConfig } from './config.js'
-import { passCounts, passEvents, watchFailureSentence } from './history.js'
+import { passCounts, passEvents, watchFailureDetail } from './history.js'
 import { DEFAULT_POLL_SECONDS } from './pacing.js'
 import { createReserve, readStoredReserve } from './reserve.js'
 import { formatLocal } from './zonedTime.js'
@@ -51,6 +51,7 @@ import {
   endReserveHold,
   logEvent,
   postSettingsNow,
+  raiseAccountMismatch,
   raiseCondition,
   forgetIdentity,
   releaseInterruptedReviews,
@@ -100,6 +101,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     config: state.config.watch,
     retries: state.config.retries,
     limits: state.config.limits,
+    account: state.config.github.account,
   }
   const build = (): Scheduling =>
     createScheduling({
@@ -156,7 +158,14 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         state.config.retries,
       ])
     state = { ...state, config }
-    deps = { ...deps, config: config.watch, retries: config.retries, limits: config.limits }
+    deps = {
+      ...deps,
+      config: config.watch,
+      retries: config.retries,
+      limits: config.limits,
+      account: config.github.account,
+    }
+    app.pinAccount(config.github.account)
     store.setRetention(config.limits)
     if (scheduleChanged) scheduling = build()
   }
@@ -227,7 +236,9 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
     async watch() {
       await turn()
       // While the reserve holds, no check of new pull requests runs; the head-move pass still does, for the approvals.
+      const failedBefore = store.getState().lastFailure?.kind
       const report = syncReserve() === null ? await watchOnce(deps) : null
+      if (report !== null) raiseAccountMismatch(state, report.failure, failedBefore, dry)
       const holding = syncReserve()
       const reserveStopped =
         holding !== null && (report === null || report.failure?.reserved === true)
@@ -263,7 +274,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       const found = passCounts(report)
       prefix = `pass: ${found ?? (report.idle ? 'nothing is watched' : 'nothing new')}`
       if (report.failure !== undefined) {
-        say(`pass failed: ${watchFailureSentence(report.failure.kind)}`)
+        say(`pass failed: ${watchFailureDetail(report.failure)}`)
       } else if (found !== null) say(prefix)
       return {
         pollSeconds: report.pollSeconds,

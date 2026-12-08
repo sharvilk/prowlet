@@ -106,6 +106,7 @@ export function nodeApp(deps: {
     return fullWriter
   }
   let tokenSource: TokenSource | undefined
+  let pinned: string | null = null
 
   const tokens = (): TokenSource => {
     tokenSource ??= ghTokenSource({
@@ -113,6 +114,7 @@ export function nodeApp(deps: {
       clock: deps.clock,
       env: deps.env,
       cwd: deps.home,
+      account: () => pinned,
     })
     return tokenSource
   }
@@ -141,6 +143,12 @@ export function nodeApp(deps: {
     lock: fileLock({ path: paths.lock, processes: deps.processes, selfPid: deps.selfPid }),
 
     tokens,
+
+    pinAccount(login) {
+      if (login === pinned) return
+      pinned = login
+      tokenSource?.invalidate()
+    },
 
     github() {
       http ??= (deps.makeHttp ?? githubHttp)({

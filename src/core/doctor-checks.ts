@@ -79,13 +79,15 @@ function claudeExpiry(text: string, now: number): Expiry {
 export async function signInChecks(
   ports: DoctorPorts,
   context: CheckContext,
+  /** The login PRowlet is pinned to: its sign-in in `gh` is checked, not the active account's. */
+  pinned?: string,
 ): Promise<CheckResult[]> {
   const out: CheckResult[] = []
   if (context.git === undefined) {
     out.push(result('git', 'fail', '`git` was not found.', 'Install it.'))
   } else out.push(result('git', 'ok', '`git` is installed.'))
 
-  const gh = await checkGitHub(ports, context)
+  const gh = await checkGitHub(ports, context, pinned)
   const claude = await checkClaude(ports, context)
   for (const [id, check] of [
     ['signin.github', gh],
@@ -277,6 +279,21 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
             ),
       )
       if (resolved.ok) {
+        const account = resolved.config.github.account
+        out.push(
+          account === null
+            ? result(
+                'account.pinned',
+                'warn',
+                'PRowlet is not pinned to an account: it uses whichever account `gh` has active, and a `gh auth switch` changes the account it acts as.',
+                'Run `prowlet init` again, or add `account = "<login>"` under `[github]` in `config.toml`.',
+              )
+            : result(
+                'account.pinned',
+                'ok',
+                `PRowlet is pinned to the GitHub account @${account}: a \`gh auth switch\` does not change it.`,
+              ),
+        )
         const model = resolved.config.schedule.reviewModel
         out.push(
           result(
@@ -664,6 +681,16 @@ export function platformChecks(setup: DoctorPorts['setup']): CheckResult[] {
   return out
 }
 
+/** The login in `config.toml`'s `[github] account`; undefined when the file is missing, unreadable or invalid, or has none. */
+async function pinnedAccount(ports: DoctorPorts): Promise<string | undefined> {
+  try {
+    const resolved = resolveConfigFile(ports.app, await ports.app.readConfig())
+    return resolved?.ok === true ? (resolved.config.github.account ?? undefined) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function runDoctor(
   ports: DoctorPorts,
   store: StateView | null,
@@ -672,7 +699,7 @@ export async function runDoctor(
   const context = await checkContext(ports)
   return [
     ...platformChecks(ports.setup),
-    ...(await signInChecks(ports, context)),
+    ...(await signInChecks(ports, context, await pinnedAccount(ports))),
     ...(await serviceChecks(ports, store, openFailure)),
     ...stateDatabaseChecks(openFailure),
     ...(await fileChecks(ports)),

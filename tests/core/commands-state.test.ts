@@ -48,6 +48,8 @@ type Harness = {
   checkBudgets: (number | null)[]
   /** The model each `clearCheck` was asked for, in order. */
   checkModels: (string | null)[]
+  /** The login each `pinAccount` call was given, in order. */
+  pins: (string | null)[]
   /** Delivers a stop signal to whoever is subscribed. */
   send(signal: StopSignal): void
   listeners(): number
@@ -100,6 +102,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
   const reviewed: string[] = []
   const checkBudgets: (number | null)[] = []
   const checkModels: (string | null)[] = []
+  const pins: (string | null)[] = []
   const subscribers = new Set<(signal: StopSignal) => void>()
   const app: AppPorts = {
     clearCheck: (budget, model) => {
@@ -140,6 +143,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
       },
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
+    pinAccount: (login) => void pins.push(login),
     github: () => gh,
     approvalWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
@@ -178,6 +182,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     reviewed,
     checkBudgets,
     checkModels,
+    pins,
     setConfig: (file) => void (state.config = file),
     failLock: (error) => void (state.lockError = error),
     failRelease: (error) => void (state.releaseError = error),
@@ -322,6 +327,7 @@ describe('prowlet status', () => {
       [
         'prowlet status',
         '  service      not running',
+        '  account      not pinned to an account; run `prowlet init` again, or add account = "<login>" under [github] in config.toml',
         '  last check   never',
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
@@ -334,9 +340,27 @@ describe('prowlet status', () => {
     )
   })
 
+  it('says which account PRowlet is pinned to, or that none is and how to pin one, and pins the token source to it', async () => {
+    const pinned = harness({ kind: 'text', text: `${WATCH_ALL}[github]\naccount = "octo-owner"\n` })
+    const shown = (await pinned.run('status')).out
+    assert.match(
+      shown,
+      /\n {2}account {6}pinned to @octo-owner; `gh auth switch` does not change it\n/,
+    )
+    assert.deepEqual(pinned.pins, ['octo-owner'])
+    const none = harness()
+    const old = (await none.run('status')).out
+    assert.match(
+      old,
+      /\n {2}account {6}not pinned to an account; run `prowlet init` again, or add account = "<login>" under \[github\] in config.toml\n/,
+    )
+    assert.deepEqual(none.pins, [null])
+    assert.deepEqual(none.gh.calls, [], 'status asks GitHub nothing')
+  })
+
   it('shows each pinned repository id, none when nothing is pinned, and says so for one that is not a usable id', async () => {
     const h = harness()
-    assert.doesNotMatch((await h.run('status')).out, /pinned/)
+    assert.doesNotMatch((await h.run('status')).out, /\n {2}pinned {7}/)
     store.pinRepository('acme/api', '5001', T0)
     store.pinRepository('acme/web', '77', T0)
     const shown = (await h.run('status')).out
@@ -348,7 +372,7 @@ describe('prowlet status', () => {
     }
     const older = await h.run('status')
     assert.equal(older.code, 0)
-    assert.doesNotMatch(older.out, /pinned/)
+    assert.doesNotMatch(older.out, /\n {2}pinned {7}/)
   })
 
   it('shows how many re-reviews were queued for each pull request, with no cap, and nothing when there are none', async () => {
@@ -501,6 +525,7 @@ describe('prowlet status', () => {
       [
         'prowlet status',
         '  service      running (process 4123)',
+        '  account      not pinned to an account; run `prowlet init` again, or add account = "<login>" under [github] in config.toml',
         '  last check   40 s ago',
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',

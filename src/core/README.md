@@ -25,6 +25,7 @@ One pass: watchOnce(deps)                                                       
         │
         ▼
  identity, once a day, at each `start` and `run --once`, and on the pass after a 401:  GET /user  +  GET /user/teams            (teams unreadable → noted, see below)
+        │   with an account pinned, /user must answer as it (case-blind), else the pass fails as `account_mismatch`
         │
         ▼
  notifications ───────────────────────────────────────────────────────────────┐
@@ -804,6 +805,8 @@ A failed pass returns a `WatchFailure { kind, message, retryAfterMs? }` in its r
 | kind | When | message |
 | --- | --- | --- |
 | `token_unavailable` | `gh` missing, signed out, timed out, or printed something that is not a token | "the GitHub CLI (`gh`) was not found; install it and run `gh auth login`", "`gh auth token` gave no token: <first line of gh's complaint>; run `gh auth login`", "`gh auth token` took too long", "`gh auth token` printed something that is not a token" |
+| `account_unavailable` | an account is pinned and `gh` has no sign-in for it, is too old for `--user`, or gave no token (ports README, "gh-token.ts") | the fixed sentences in the ports README: "`gh` has no sign-in for @<login>, the account PRowlet is pinned to; run `gh auth login` and sign in as that account", "the GitHub CLI (`gh`) is too old to pick an account (`gh auth token` has no `--user`); upgrade it, then run `prowlet doctor`", "`gh` gave no token for @<login>, ..." |
+| `account_mismatch` | an account is pinned and `GET /user` answered as another login | "GitHub answered as another account than @<login>, the one PRowlet is pinned to, so it stopped all GitHub work; make sure GH_TOKEN and GITHUB_TOKEN are unset or belong to @<login>, or run `prowlet init` to pin the account you want" |
 | `auth` | GitHub answered 401 | "GitHub rejected the token (401); sign in again with `gh auth login`" |
 | `forbidden` | 403 that is not a rate limit (on one pull request: recorded as a skip with GitHub's message, not a pass failure; elsewhere: the pass failure; at claim: an attempt is counted against the job) | "GitHub refused the request (403): <GitHub's message, 200 characters at most>"; "GitHub says not found (404); the token may not see it" (an organisation's single sign-on rule comes through in GitHub's own message) |
 | `rate_limited` | 429, or a 403 with `Retry-After`, an exhausted limit, or a secondary-limit message | "GitHub is rate limiting this token; waiting" (`retryAfterMs` carries the wait) |
@@ -811,6 +814,18 @@ A failed pass returns a `WatchFailure { kind, message, retryAfterMs? }` in its r
 | `server` | a 5xx (on one pull request: counted, not a pass failure; the third failed read skips it as `unreadable` with this message as its detail; elsewhere: the pass failure; at claim: an attempt counts only when 15 minutes have passed since the last one that counted, for any job, and a whole claim has worked since (every GitHub read it made answered), so one outage counts once, and a job given up on stores the fixed reason `claim:server`, shown as "GitHub kept answering with an error when it was read") | "GitHub had a problem (503); will try again" |
 | `bad_request` | a 422 (on one pull request: handled like a 5xx above) | "GitHub rejected the request (422): <message>" |
 | `bad_response` | an envelope or a pull request with a missing field or the wrong shape, an unknown status, a response over 8 MiB | "GitHub sent something unexpected (pull.head.sha)". The one pull request is skipped as `unreadable` and looked at again when it changes or after six hours; the rest of the pass goes on |
+
+**The pinned account** (`account.ts`, `watcher.ts`). `[github] account` is the login PRowlet acts as. The identity step
+compares `/user`'s login with it, ignoring case. On a mismatch the pass stops with `account_mismatch` before anything is
+stored or read under the wrong login (the login in the state is not replaced), and the identity is read again on the next
+pass; a login kept in the state that is not the pinned one is not trusted either, so a newly pinned config is checked on
+its first pass. A failed pass stops the whole turn, as for `auth`: no claim, no review, no head-move pass, and no write.
+When a pass first ends this way (the previous pass had not), `raiseAccountMismatch` raises one `needs_you` notification
+with no pull request: title "GitHub is answering as another account", summary the fixed mismatch sentence; the episode is
+`account_mismatch:<time>`, so it is raised once while the failure goes on and again if it returns after a pass that
+worked. If it is still failing four hours later, the one reminder is sent, and none once a pass has worked (`touched.ts`
+reads `lastFailure`). `status` and `doctor` show the sentence from the stored failure. With no account pinned, the check
+is not made and nothing here applies.
 
 Events a pass reports once: `first_start`, `baseline_listed`, `notifications_unavailable`, `notifications_restored`,
 `teams_unreadable` (the token cannot list the owner's teams, so a request made only to a team is skipped as
@@ -2143,6 +2158,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | File | Decides |
 | --- | --- |
 | `toml.ts` | A strict reader for the part of TOML the configuration uses: tables, quoted and dotted keys, text in `"` or `'`, whole numbers, decimals, `true` and `false`, lists of text (over several lines, with comments). Anything else (arrays of tables, inline tables, multi-line text, dates, lists of numbers, hex, underscores in numbers) is an error that names the line (and the key only when it is a setting PRowlet knows) and never repeats a value. A stray line is reported as ``line N: a line that is not `key = value` ``; also refused: a list missing a comma across a line break, a table that dotted keys already defined and a header then reopens, a lone carriage return as a line break, a delete character in text, and a byte-order mark (`the file starts with a byte-order mark; save it as plain UTF-8`). A new dependency was not added: the subset is small, a general parser would accept syntax PRowlet must refuse, and a configuration that holds a webhook address is read by code that can be audited in one file. |
+| `account.ts` | The pinned account's login shape (`ACCOUNT_LOGIN`), the case-blind comparison and every fixed sentence about it (signed out, no token, `gh` too old, mismatch, not pinned). |
 | `config.ts` | `resolveConfig(text, systemTimeZone)`: the tree into `ProwletConfig`, or every problem as `{ key, line, message }`, sorted by line. An unknown key anywhere is an error; a string where a switch belongs (`macos = "true"`) is an error, never "off"; the webhook address goes through the notifier's own check and is never echoed. An empty file is the defaults: nothing watched. |
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
@@ -2184,6 +2200,9 @@ interactive_unknown = "run"
 macos = false
 webhook = ""
 
+[github]                       # written by `prowlet init`
+account = "octo-owner"         # the login PRowlet acts as (`gh auth token --user`); absent: the account `gh` has active
+
 [clones]                       # PRowlet's own clone store under the state folder
 max_gib = 20                   # a new clone is refused once the store is this big; no limit unless set, 0 is none
 
@@ -2218,13 +2237,13 @@ max_gib = 20                   # a new clone is refused once the store is this b
 
 The schedule settings live in `[schedule]`, not in `[watch]`: `[watch]` is what to discover (and the watcher rejects
 any key it does not know), `[schedule]` is when a review may start. Keys the earlier product sketch showed but nothing
-reads yet (`engine`, `auth`, `[github]`, `watch.interval`, a repository's `lane`) are errors too, so a setting that does
+reads yet (`engine`, `auth`, `watch.interval`, a repository's `lane`) are errors too, so a setting that does
 nothing is never silently accepted.
 
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
 setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
-a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
+a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits or single hyphens, not starting or ending with a hyphen: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file is not an error.
 

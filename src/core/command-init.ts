@@ -8,7 +8,8 @@
 //     │   that recently asked for a review, read from GitHub; Enter takes them all), webhook
 //     │
 //     ▼
-//   what leaves this machine, stated once ─► config.toml (new, or the asked-for edits to the old)
+//   what leaves this machine, stated once ─► config.toml (new, or the asked-for edits to the old),
+//     │   with the GitHub login `gh` has active pinned under [github] account, and a line saying which account PRowlet is pinned to
 //     │
 //     ▼
 //   background service? ─ --no-service, no service manager, an "n", no terminal ─► skipped, exit 0
@@ -212,6 +213,8 @@ export async function initCommand(context: CommandContext): Promise<number> {
 
   // The configuration: written new, or changed only as far as the owner agreed.
   let webhookInEffect = existing?.notify.webhook ?? ''
+  let pinnedTo = existing?.github.account ?? null
+  const wantAccount = checks.account ?? undefined
   let configTouched = false
   if (existing === null) {
     webhookInEffect = wantWebhook ?? ''
@@ -219,6 +222,7 @@ export async function initCommand(context: CommandContext): Promise<number> {
       repos: wantRepos ?? [],
       webhook: webhookInEffect,
       macos: setup.platform === 'darwin',
+      account: wantAccount ?? null,
     })
     try {
       await setup.files.writeAtomic(app.paths.config, text, 0o600, true)
@@ -227,9 +231,14 @@ export async function initCommand(context: CommandContext): Promise<number> {
       return EXIT_FAILED
     }
     say(`Wrote ${app.paths.config}`)
+    pinnedTo = wantAccount ?? null
     configTouched = true
   } else {
-    const changes = describeChanges(existing, { repos: wantRepos, webhook: wantWebhook })
+    const changes = describeChanges(existing, {
+      repos: wantRepos,
+      webhook: wantWebhook,
+      account: wantAccount,
+    })
     if (changes.length === 0) say(`Kept ${app.paths.config}; nothing to change.`)
     else {
       say(`${app.paths.config} would change:`)
@@ -238,7 +247,11 @@ export async function initCommand(context: CommandContext): Promise<number> {
         flags.yes || (asking && yes(await setup.terminal.ask('Apply these changes? [y/N] ')))
       const edited =
         apply && file.kind === 'text'
-          ? applyEdits(file.text, { repos: wantRepos, webhook: wantWebhook }, app.systemTimeZone())
+          ? applyEdits(
+              file.text,
+              { repos: wantRepos, webhook: wantWebhook, account: wantAccount },
+              app.systemTimeZone(),
+            )
           : undefined
       if (!apply) say('Left it as it was. To apply the changes, run init again with --yes.')
       else if (edited === null || edited === undefined) {
@@ -254,9 +267,16 @@ export async function initCommand(context: CommandContext): Promise<number> {
         say('Changed it.')
         configTouched = true
         webhookInEffect = wantWebhook ?? webhookInEffect
+        pinnedTo = wantAccount ?? pinnedTo
       }
     }
   }
+
+  say(
+    pinnedTo === null
+      ? 'GitHub account: not pinned: `gh` named no account PRowlet could pin (a token in the environment, or an answer it did not recognise), so PRowlet acts as the account `gh` has active; sign in with `gh auth login` and run init again.'
+      : `GitHub account: PRowlet is pinned to @${pinnedTo}; a \`gh auth switch\` does not change the account it acts as.`,
+  )
 
   say('What leaves this machine, the same for every repository:')
   say("  - Code: each review sends the pull request's code to Anthropic through your own `claude`.")

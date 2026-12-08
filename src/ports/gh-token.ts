@@ -1,7 +1,17 @@
 // The owner's GitHub token, asked of the GitHub CLI (`gh auth token`) through the process port.
 // It lives in this object's memory for a few minutes and nowhere else: never written to disk or
 // the database, never in a log, and never in an error message.
+//
+// With an account pinned the ask is `gh auth token --hostname github.com --user <login>`, so
+// switching the active account in `gh` changes nothing. Without one it is the active account, as
+// before. A pinned ask that fails ends in one of three fixed sentences (core's account module); `gh`'s own
+// words are never repeated for it.
 
+import {
+  GH_TOO_OLD_SENTENCE,
+  accountNoTokenSentence,
+  accountSignedOutSentence,
+} from '../core/account.js'
 import type { Clock, ProcessPort } from '../core/ports.js'
 import { TokenUnavailableError } from '../core/github-errors.js'
 import type { TokenSource } from '../core/watch-ports.js'
@@ -31,14 +41,18 @@ export function ghTokenSource(options: {
   clock: Clock
   env: Readonly<Record<string, string | undefined>>
   cwd: string
+  /** The pinned login now, or null for the account `gh` has active. Read at each ask. */
+  account?: () => string | null
 }): TokenSource {
-  let cached: { token: string; at: number } | undefined
-  let inFlight: Promise<string> | undefined
+  let cached: { token: string; at: number; account: string | null } | undefined
+  let inFlight: { account: string | null; promise: Promise<string> } | undefined
 
-  async function ask(): Promise<string> {
+  async function ask(account: string | null): Promise<string> {
+    const args = ['auth', 'token', '--hostname', GITHUB_HOST]
+    if (account !== null) args.push('--user', account)
     let ran
     try {
-      ran = await options.processes.run('gh', ['auth', 'token', '--hostname', GITHUB_HOST], {
+      ran = await options.processes.run('gh', args, {
         cwd: options.cwd,
         env: ghEnv(options.env),
         timeoutMs: GH_TIMEOUT_MS,
@@ -53,6 +67,15 @@ export function ghTokenSource(options: {
     }
     if (ran.timedOut) throw new TokenUnavailableError('`gh auth token` took too long')
     const token = ran.stdout.trim()
+    if (account !== null && (ran.exit.code !== 0 || token === '')) {
+      if (ran.exit.code !== 0 && /unknown flag/i.test(ran.stderr)) {
+        throw new TokenUnavailableError(GH_TOO_OLD_SENTENCE, { account: true })
+      }
+      throw new TokenUnavailableError(
+        ran.exit.code === 0 ? accountNoTokenSentence(account) : accountSignedOutSentence(account),
+        { account: true },
+      )
+    }
     if (ran.exit.code !== 0 || token === '') {
       const line = (ran.stderr.split('\n')[0] ?? '').replaceAll(token, '').trim().slice(0, 200)
       throw new TokenUnavailableError(
@@ -68,16 +91,22 @@ export function ghTokenSource(options: {
   return {
     async get() {
       const now = options.clock.now()
-      if (cached !== undefined && now - cached.at < TOKEN_TTL_MS) return cached.token
-      inFlight ??= ask()
-        .then((token) => {
-          cached = { token, at: options.clock.now() }
-          return token
-        })
-        .finally(() => {
-          inFlight = undefined
-        })
-      return inFlight
+      const account = options.account?.() ?? null
+      if (cached !== undefined && cached.account === account && now - cached.at < TOKEN_TTL_MS) {
+        return cached.token
+      }
+      if (inFlight?.account !== account) {
+        const promise = ask(account)
+          .then((token) => {
+            cached = { token, at: options.clock.now(), account }
+            return token
+          })
+          .finally(() => {
+            if (inFlight?.promise === promise) inFlight = undefined
+          })
+        inFlight = { account, promise }
+      }
+      return inFlight.promise
     },
     invalidate() {
       cached = undefined

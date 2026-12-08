@@ -10,7 +10,7 @@
 // nobody expected, is `unknown`: the item stays untouched for now and is looked at again later.
 
 import { readBreaker } from './breaker.js'
-import { ADMIN_EPISODE } from './notifications.js'
+import { ACCOUNT_MISMATCH_EPISODE, ADMIN_EPISODE } from './notifications.js'
 import type { WaitingNotification } from './notifications.js'
 import type { GithubHttp } from './watch-ports.js'
 import type { WatchState } from './watch-types.js'
@@ -30,6 +30,9 @@ export async function readTouch(
   now: number,
   signal?: AbortSignal,
 ): Promise<TouchReading> {
+  if (item.episode?.startsWith(ACCOUNT_MISMATCH_EPISODE) === true) {
+    return state.lastFailure?.kind === 'account_mismatch' ? 'untouched' : 'touched'
+  }
   if (item.condition === 'breaker') {
     return readBreaker(state.breaker).raised ? 'untouched' : 'touched'
   }

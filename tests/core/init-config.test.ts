@@ -53,6 +53,46 @@ describe('a new config', () => {
   })
 })
 
+describe('a pinned account in a new config', () => {
+  it('writes [github] account, and no table when there is no account to pin', () => {
+    const input = { repos: ['octo/app'], webhook: '', macos: false }
+    const pinned = newConfigText({ ...input, account: 'octo-owner' })
+    assert.ok(pinned.includes('[github]\naccount = "octo-owner"\n'))
+    assert.equal(read(pinned).github.account, 'octo-owner')
+    assert.equal(newConfigText(input).includes('[github]'), false)
+    assert.equal(newConfigText({ ...input, account: null }).includes('[github]'), false)
+  })
+})
+
+describe('edits to the pinned account', () => {
+  const unpinned = '[watch]\nallow = "list"\n'
+
+  it('describes pinning an account that was not pinned, and a change of account, in words', () => {
+    assert.deepEqual(describeChanges(read(unpinned), { account: 'octo-owner' }), [
+      'GitHub account: not pinned -> pinned to @octo-owner',
+    ])
+    const pinned = '[github]\naccount = "octo-owner"\n'
+    assert.deepEqual(describeChanges(read(pinned), { account: 'other-one' }), [
+      'GitHub account: @octo-owner -> pinned to @other-one',
+    ])
+  })
+
+  it('sees the same account in another letter case, and no wanted account, as no change', () => {
+    const pinned = read('[github]\naccount = "octo-owner"\n')
+    assert.deepEqual(describeChanges(pinned, { account: 'Octo-Owner' }), [])
+    assert.deepEqual(describeChanges(pinned, {}), [])
+  })
+
+  it('adds the table, or replaces the key, leaving the rest of the file as it was', () => {
+    const added = applyEdits(`# mine\n${unpinned}`, { account: 'octo-owner' }, 'UTC') ?? ''
+    assert.ok(added.startsWith('# mine\n[watch]\nallow = "list"\n'))
+    assert.equal(read(added).github.account, 'octo-owner')
+    const replaced =
+      applyEdits('[github]\naccount = "old-one" # mine\n', { account: 'octo-owner' }, 'UTC') ?? ''
+    assert.equal(replaced, '[github]\naccount = "octo-owner" # mine\n')
+  })
+})
+
 describe('edits', () => {
   const base = '[watch]\nallow = "all"\n\n[notify]\nwebhook = "https://old.example/x" # mine\n'
 

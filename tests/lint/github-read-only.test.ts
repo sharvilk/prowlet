@@ -62,9 +62,7 @@ export const HOLDERS: Record<string, string[]> = {
 // (a file that may not exist on this branch) finds it to build git's credential helper.
 const GH_NAME = /(['"])(?:[^'"\n]*\/)?gh\1|\/gh(?=['"\s])|['"]gh\s/
 export const GH_LINES: Record<string, RegExp[]> = {
-  [join('ports', 'gh-token.ts')]: [
-    /processes\.run\('gh', \['auth', 'token', '--hostname', GITHUB_HOST\], \{$/,
-  ],
+  [join('ports', 'gh-token.ts')]: [/processes\.run\('gh', args, \{$/],
   [join('ports', 'reviewRunner.ts')]: [/programs\.find\('gh', /, /auth git-credential/],
   // `init` and `service` only look for the program on the PATH; the sign-in question goes through the process port.
   [join('core', 'init-checks.ts')]: [/^\s*const gh = await setup\.programs\.find\('gh', search\)$/],

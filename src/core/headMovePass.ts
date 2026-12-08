@@ -230,6 +230,8 @@ const SHARED_FAULT: ReadonlySet<string> = new Set([
   'network',
   'auth',
   'token_unavailable',
+  'account_unavailable',
+  'account_mismatch',
   'rate_limited',
 ])
 

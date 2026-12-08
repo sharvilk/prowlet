@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
+import { accountMismatchSentence } from '../../src/core/account.js'
 import { GithubError, TokenUnavailableError } from '../../src/core/github-errors.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import { failureSentence } from '../../src/core/history.js'
@@ -415,6 +416,46 @@ describe('a token the notifications API refuses', () => {
     assert.ok(third.events.some((x) => x.type === 'notifications_restored'))
     assert.equal(third.mode, 'notifications')
     assert.equal(store.getState().notificationsEtag, 'W/"v9"')
+  })
+})
+
+describe('a pinned account', () => {
+  it('lets the pass run when /user answers as the pinned login, whatever its letter case', async () => {
+    const e = env()
+    const report = await watchOnce({ ...e.deps, account: OWNER.toUpperCase() })
+    assert.equal(report.failure, undefined)
+    assert.equal(store.getState().login, OWNER)
+  })
+
+  it('stops the pass at once when /user answers as another account, and stores no login', async () => {
+    const e = env()
+    const report = await watchOnce({ ...e.deps, account: 'octo-owner' })
+    assert.equal(report.failure?.kind, 'account_mismatch')
+    assert.equal(report.failure?.message, accountMismatchSentence('octo-owner'))
+    assert.deepEqual(e.gh.paths(), ['/user'])
+    assert.equal(store.getState().login, null)
+    assert.equal(store.getState().identityCheckedAt, null)
+    assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
+    assert.deepEqual(store.listJobs(), [])
+  })
+
+  it('reads the login again when the one it kept is not the pinned one', async () => {
+    const e = env()
+    await watchOnce(e.deps)
+    assert.equal(e.gh.paths('/user').filter((p) => p === '/user').length, 1)
+    e.clock.set(T0 + 6 * MIN)
+    const report = await watchOnce({ ...e.deps, account: 'octo-owner' })
+    assert.equal(report.failure?.kind, 'account_mismatch')
+    assert.equal(e.gh.paths('/user').filter((p) => p === '/user').length, 2)
+  })
+
+  it('behaves as before with no account pinned: any login is accepted and kept for a day', async () => {
+    const e = env()
+    const report = await watchOnce({ ...e.deps, account: null })
+    assert.equal(report.failure, undefined)
+    e.clock.set(T0 + 6 * MIN)
+    await watchOnce(e.deps)
+    assert.equal(e.gh.paths('/user').filter((p) => p === '/user').length, 1)
   })
 })
 

@@ -41,6 +41,7 @@ import {
 } from '../tripwireFixtures.js'
 import type { Step } from '../tripwireFixtures.js'
 import type { PanelRunSpec } from '../panelFixtures.js'
+import { accountMismatchSentence } from '../../src/core/account.js'
 import { FakeGithub, json } from '../fake-github.js'
 import {
   OWNER,
@@ -109,6 +110,8 @@ function rig() {
     clearCheck: (() => Promise.resolve({ kind: 'answered' })) as () => Promise<ClearCheck>,
     /** How many times the code under test asked for the review writer. */
     writerBuilt: 0,
+    /** The login each `pinAccount` call was given, in order. */
+    pins: [] as (string | null)[],
   }
   const writerDouble = fakeWriter()
   const sent: NotifyEvent[] = []
@@ -177,6 +180,7 @@ function rig() {
       },
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
+    pinAccount: (login) => void state.pins.push(login),
     github: () => gh,
     approvalWriter: () => {
       state.writerBuilt++
@@ -1555,6 +1559,99 @@ describe('the circuit breaker', () => {
       assert.deepEqual(r.reviewed.slice(0, 3), ['acme/api#1', 'acme/api#2', 'acme/api#3'])
       assert.equal(store.listJobs().filter((j) => j.state === 'done').length, 2)
     })
+  })
+})
+
+describe('a pinned account', () => {
+  const pinnedTo = (login: string): string => `${CONFIG}[github]\naccount = "${login}"\n`
+  const rows = () => store.listRecent(50)
+
+  it('pins the token source to the configured login, or to none, each time the settings are read', async () => {
+    const pinned = rig()
+    pinned.state.config = pinnedTo(OWNER)
+    await pinned.run('run', '--once')
+    assert.deepEqual(pinned.state.pins, [OWNER])
+    const unpinned = rig()
+    await unpinned.run('run', '--once')
+    assert.deepEqual(unpinned.state.pins, [null])
+  })
+
+  it('lets a pass and a review run when /user answers as the pinned login', async () => {
+    const r = rig()
+    r.state.config = pinnedTo(OWNER.toUpperCase())
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    const { code } = await r.run('run', '--once')
+    assert.equal(code, 0)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    assert.deepEqual(
+      rows().filter((n) => n.kind === 'needs_you'),
+      [],
+    )
+  })
+
+  it('on a mismatch run --once stops before any GitHub work, says the fixed sentence, and raises one notice for the episode', async () => {
+    const r = rig()
+    r.state.config = pinnedTo('octo-owner')
+    enqueue(1)
+    const first = await r.run('run', '--once')
+    assert.equal(first.code, 1)
+    assert.equal(first.out, `pass failed: ${accountMismatchSentence('octo-owner')}\n`)
+    assert.deepEqual(r.reviewed, [], 'no review started')
+    assert.deepEqual(r.gh.paths(), ['/user'], 'nothing but the identity read')
+    assert.deepEqual(
+      rows().map((n) => [n.kind, n.condition, n.repo, n.title, n.summary]),
+      [
+        [
+          'needs_you',
+          null,
+          null,
+          'GitHub is answering as another account',
+          accountMismatchSentence('octo-owner'),
+        ],
+      ],
+    )
+    r.clock.set(r.clock.now() + MIN)
+    await r.run('run', '--once')
+    assert.equal(rows().length, 1, 'a failure that goes on does not raise a second notice')
+  })
+
+  it('raises a new notice when the mismatch returns after a pass that worked', async () => {
+    const r = rig()
+    r.state.config = pinnedTo('octo-owner')
+    await r.run('run', '--once')
+    r.state.config = pinnedTo(OWNER)
+    r.clock.set(r.clock.now() + MIN)
+    assert.equal((await r.run('run', '--once')).code, 0)
+    r.state.config = pinnedTo('octo-owner')
+    r.clock.set(r.clock.now() + MIN)
+    await r.run('run', '--once')
+    assert.equal(rows().length, 2)
+  })
+
+  it('a running service stops its review turns on a mismatch and raises the notice once', async () => {
+    const r = rig()
+    r.state.config = pinnedTo('octo-owner')
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    stopOnSleep(r, 3)
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(r.reviewed, [])
+    assert.ok(out.includes(`pass failed: ${accountMismatchSentence('octo-owner')}`))
+    assert.equal(rows().length, 1)
+    assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
+  })
+
+  it('with no account pinned any login works and no notice is raised', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    assert.equal((await r.run('run', '--once')).code, 0)
+    assert.deepEqual(
+      rows().filter((n) => n.kind === 'needs_you'),
+      [],
+    )
   })
 })
 

@@ -31,6 +31,9 @@ describe('init: configured and running', () => {
         'macos = true',
         `webhook = "${HOOK}"`,
         '',
+        '[github]',
+        'account = "octo-cat"',
+        '',
         '[repos."octo/app"]',
         '',
         '[repos."octo/*"]',
@@ -471,7 +474,7 @@ describe('init: the questions', () => {
 
 describe('init: run again on an existing config', () => {
   const EXISTING =
-    '# mine\n[watch]\nallow = "list"\n\n[repos."octo/app"]\napprove = true\n\n[repos."old/one"]\n\n[skip]\nlabels = ["wip"]\n\n[notify]\nmacos = false\n'
+    '# mine\n[watch]\nallow = "list"\n\n[repos."octo/app"]\napprove = true\n\n[repos."old/one"]\n\n[skip]\nlabels = ["wip"]\n\n[notify]\nmacos = false\n\n[github]\naccount = "octo-cat"\n'
 
   it('with no flags it keeps the file and writes nothing', async () => {
     const r = await rig({ files: { [CONFIG]: EXISTING }, passOnSleep: 1 })
@@ -779,5 +782,95 @@ describe('init reaches a service that is already running', () => {
     const { code, out } = await r.prowlet('init', '--yes')
     assert.equal(code, 0)
     assert.ok(out.includes('It watches nothing yet'), out)
+  })
+})
+
+describe('init: the pinned GitHub account', () => {
+  const status = (...accounts: [string, boolean | null][]): ReturnType<typeof ran> =>
+    ran(
+      0,
+      `github.com\n${accounts
+        .map(
+          ([login, active]) =>
+            `  ✓ Logged in to github.com account ${login} (keyring)\n${active === null ? '' : `  - Active account: ${active}\n`}  - Token scopes: 'gist', 'repo'\n`,
+        )
+        .join('\n')}`,
+    )
+  const account = (r: Awaited<ReturnType<typeof rig>>): string | null => {
+    const found = resolveConfig(r.files.files.get(CONFIG)?.text ?? '', 'UTC')
+    assert.ok(found.ok)
+    return found.config.github.account
+  }
+
+  it('records the active account and tells the owner which account PRowlet is pinned to', async () => {
+    const r = await rig({ passOnSleep: 1 })
+    const { code, out } = await r.prowlet(...FLAGS)
+    assert.equal(code, 0)
+    assert.equal(account(r), 'octo-cat')
+    assert.ok(
+      out.includes(
+        'GitHub account: PRowlet is pinned to @octo-cat; a `gh auth switch` does not change the account it acts as.',
+      ),
+    )
+  })
+
+  it('pins the active account when gh lists several, not the first one listed', async () => {
+    const r = await rig({
+      passOnSleep: 1,
+      gh: status(['first-one', false], ['octo-cat', true], ['third-one', false]),
+    })
+    const { out } = await r.prowlet(...FLAGS)
+    assert.equal(account(r), 'octo-cat')
+    assert.ok(out.includes('✔ GitHub: signed in as @octo-cat'))
+  })
+
+  it('takes the repo scope from the pinned account, not from another one gh lists', async () => {
+    const withoutRepo = ran(
+      0,
+      "github.com\n  ✓ Logged in to github.com account first-one (keyring)\n  - Active account: false\n  - Token scopes: 'repo'\n\n  ✓ Logged in to github.com account octo-cat (keyring)\n  - Active account: true\n  - Token scopes: 'gist'\n",
+    )
+    const r = await rig({ gh: withoutRepo })
+    const { code, err } = await r.prowlet(...FLAGS)
+    assert.equal(code, 1)
+    assert.ok(err.includes('the token has no `repo` scope'))
+    assert.equal(r.files.files.has(CONFIG), false)
+  })
+
+  it('writes no [github] table, and says it is not pinned, for a login that cannot be pinned', async () => {
+    const r = await rig({ passOnSleep: 1, gh: status(['jdoe_acme', null]) })
+    const { code, out } = await r.prowlet(...FLAGS)
+    assert.equal(code, 0)
+    assert.equal(account(r), null)
+    assert.equal((r.files.files.get(CONFIG)?.text ?? '').includes('[github]'), false)
+    assert.ok(out.includes('GitHub account: not pinned: `gh` named no account PRowlet could pin'))
+  })
+
+  const UNPINNED = '[watch]\nallow = "list"\n\n[repos."octo/app"]\n'
+
+  it('asks before pinning an existing config, and writes nothing without --yes', async () => {
+    const r = await rig({ files: { [CONFIG]: UNPINNED }, passOnSleep: 1 })
+    const { out } = await r.prowlet('init', '--no-service')
+    assert.ok(out.includes('GitHub account: not pinned -> pinned to @octo-cat'))
+    assert.ok(out.includes('Left it as it was.'))
+    assert.equal(r.files.files.get(CONFIG)?.text, UNPINNED)
+  })
+
+  it('with --yes pins an existing config and keeps the rest of the file', async () => {
+    const r = await rig({ files: { [CONFIG]: `# mine\n${UNPINNED}` }, passOnSleep: 1 })
+    const { code, out } = await r.prowlet('init', '--yes')
+    assert.equal(code, 0)
+    const text = r.files.files.get(CONFIG)?.text ?? ''
+    assert.ok(text.startsWith('# mine\n[watch]\nallow = "list"\n'))
+    assert.equal(account(r), 'octo-cat')
+    assert.ok(out.includes('Changed it.'))
+    assert.ok(out.includes('PRowlet is pinned to @octo-cat'))
+  })
+
+  it('offers to move the pin when gh now has another account active', async () => {
+    const pinned = `${UNPINNED}\n[github]\naccount = "old-one"\n`
+    const r = await rig({ files: { [CONFIG]: pinned }, passOnSleep: 1 })
+    const { out } = await r.prowlet('init', '--yes')
+    assert.ok(out.includes('GitHub account: @old-one -> pinned to @octo-cat'))
+    assert.equal(account(r), 'octo-cat')
   })
 })

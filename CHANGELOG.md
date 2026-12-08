@@ -10,6 +10,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- PRowlet is pinned to the GitHub account it was set up with. `prowlet init` records the account `gh` has active as
+  `[github] account` in `config.toml` and says which one; PRowlet then asks `gh auth token --user <login>`, so a later
+  `gh auth switch` no longer makes its reads, drafts, approvals and dismissals go out as another account. If `gh` is not
+  signed in as that account, or is too old for `--user`, it stops all GitHub work and says in one sentence what to do; if
+  GitHub ever answers as another account it stops the same way and raises one needs-you notice. A config without the
+  setting keeps using the active `gh` account, and `prowlet status` and `prowlet doctor` say it is not pinned and how to
+  pin it; nothing is written to your config on its own. `init` lists the pin among the changes it asks about when you
+  run it again.
+
 ### Fixed
 
 - A held approval whose head already had its approval record, left by a process that ended between the record and

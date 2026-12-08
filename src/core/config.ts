@@ -11,6 +11,7 @@
 //   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
 //                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)
 //   [notify]     macos (true or false), webhook ("" or an address)
+//   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; absent means the account `gh` has active)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
 //   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
@@ -19,6 +20,7 @@
 // all errors. Nothing here repeats a value in a message. An empty file (or none) gives the defaults:
 // nothing is watched.
 
+import { ACCOUNT_LOGIN } from './account.js'
 import { parseToml } from './toml.js'
 import type { TomlTable, TomlValue } from './toml.js'
 import {
@@ -51,11 +53,15 @@ export type ProwletConfig = {
   watch: WatchConfig
   schedule: ScheduleConfig
   notify: NotifySettings
+  github: GithubSettings
   clones: CloneSettings
   limits: Limits
   timeouts: Timeouts
   retries: Retries
 }
+
+/** The GitHub account PRowlet is pinned to; null for a config written before the setting existed. */
+export type GithubSettings = { account: string | null }
 
 /** PRowlet's own clone store: a new clone is refused once the store is this large; null for no limit. */
 export type CloneSettings = { maxGib: number | null }
@@ -77,6 +83,7 @@ const TOP_LEVEL = [
   'skip',
   'schedule',
   'notify',
+  'github',
   'clones',
   'limits',
   'timeouts',
@@ -96,6 +103,7 @@ const KNOWN_KEYS = new Set([
   'schedule.review_model',
   'notify.macos',
   'notify.webhook',
+  'github.account',
   'clones.max_gib',
   ...Object.values(LIMIT_KEYS).map((key) => `limits.${key}`),
   ...Object.values(TIMEOUT_KEYS).map((key) => `timeouts.${key}`),
@@ -211,6 +219,22 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
     }
   }
 
+  let github: GithubSettings = { account: null }
+  const githubTable = root['github']
+  if (githubTable !== undefined && !isTable(githubTable)) add('github', "'github' must be a table")
+  else if (githubTable !== undefined) {
+    rejectUnknownKeys(githubTable, ['account'], 'github', add)
+    const account = githubTable['account']
+    if (account !== undefined) {
+      if (typeof account === 'string' && ACCOUNT_LOGIN.test(account)) github = { account }
+      else
+        add(
+          'github.account',
+          'must be a GitHub login in quotes: 1 to 39 letters, digits or single hyphens, not starting or ending with a hyphen',
+        )
+    }
+  }
+
   let clones: CloneSettings = { maxGib: null }
   const clonesTable = root['clones']
   if (clonesTable !== undefined && !isTable(clonesTable)) add('clones', "'clones' must be a table")
@@ -228,7 +252,10 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
     issues.sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity))
     return { ok: false, issues }
   }
-  return { ok: true, config: { watch, schedule, notify, clones, limits, timeouts, retries } }
+  return {
+    ok: true,
+    config: { watch, schedule, notify, github, clones, limits, timeouts, retries },
+  }
 }
 
 /**
