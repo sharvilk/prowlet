@@ -268,7 +268,9 @@ describe('what a posted Comment says in public', () => {
 
 describe('the state clause of a posted Comment', () => {
   it('skips a blocking owner-side note and falls back to the generic state sentence', () => {
-    const ownerOnly = [{ text: 'x', blocks: true, ownerSide: true, because: 'owner words' }]
+    const ownerOnly = [
+      { text: 'x', blocks: true, ownerSide: true, ownLimit: false, because: 'owner words' },
+    ]
     assert.equal(notApprovedSentence('state', ownerOnly), NOT_APPROVED_SENTENCES.state)
   })
 })

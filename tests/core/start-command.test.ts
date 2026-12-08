@@ -3054,7 +3054,8 @@ describe('the review panel in the run loop', () => {
     )
     const body = post.writerDouble.commented()[0]?.body ?? ''
     assert.ok(body.includes('Posted by PRowlet for @'), body)
-    assert.ok(body.includes('\n- Not approvable: the checks could not be read.\n'), body)
+    assert.ok(body.includes('\n- Approving is left to the reviewer.\n'), body)
+    assert.ok(!body.includes('could not be read'), body)
 
     store.close()
     store = await openWatchStore(':memory:')

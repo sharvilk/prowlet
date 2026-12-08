@@ -249,12 +249,19 @@ describe('publish: what each decision does', () => {
   })
 
   it('refuses a state note whose ownerSide is not a boolean', async () => {
-    const bad = { text: 'x', blocks: true, ownerSide: 'yes' } as unknown as StateNote
+    const bad = {
+      text: 'x',
+      blocks: true,
+      ownerSide: 'yes',
+      ownLimit: false,
+    } as unknown as StateNote
     const { input, rec } = build({ stateNotes: [bad] })
     assert.equal((await publish(input)).kind, 'bad_input')
     assert.equal(rec.creates.length, 0)
     const missing = { text: 'x', blocks: true } as unknown as StateNote
     assert.equal((await publish(build({ stateNotes: [missing] }).input)).kind, 'bad_input')
+    const noLimit = { text: 'x', blocks: true, ownerSide: false } as unknown as StateNote
+    assert.equal((await publish(build({ stateNotes: [noLimit] }).input)).kind, 'bad_input')
   })
 
   it('writes nothing for silent', async () => {

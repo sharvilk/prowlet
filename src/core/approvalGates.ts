@@ -260,21 +260,52 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
   }
 }
 
-/** The sentence for a short Comment's reason; for `state` the first blocking note's own clause. */
+/** The state notes that stop an approval and are not the owner's own configuration, in a review's order. */
+const blockingNotes = (notes: readonly StateNote[]): StateNote[] =>
+  notes.filter((note) => note.blocks && !note.ownerSide && note.because !== undefined)
+
+/**
+ * The sentence for a short Comment's reason that goes to the owner; for `state` the first blocking note's
+ * own clause, then the clause of every other note about PRowlet's own reading, which the Comment words
+ * neutrally and so would otherwise never be named.
+ */
 export function notApprovedSentence(why: NotApprovedWhy, notes: readonly StateNote[]): string {
   if (why !== 'state') return NOT_APPROVED_SENTENCES[why]
-  const first = notes.find((note) => note.blocks && !note.ownerSide && note.because !== undefined)
-  return first?.because ?? NOT_APPROVED_SENTENCES.state
+  const [first, ...rest] = blockingNotes(notes)
+  if (first === undefined) return NOT_APPROVED_SENTENCES.state
+  const limits = rest.filter((note) => note.ownLimit)
+  return [first, ...limits].map((note) => note.because).join('; ')
 }
 
 /**
  * The sentence a posted Comment shows for a reason: the exact one when it is about the pull request,
- * otherwise a neutral clause that names no setting.
+ * otherwise a neutral clause that names no setting. For `state` it is the first clause about the pull
+ * request itself, or the neutral clause when every blocking note is a limit of PRowlet's own reading.
  */
 export function publicNotApprovedSentence(
   why: NotApprovedWhy,
   notes: readonly StateNote[],
 ): string {
   const voice = NOT_APPROVED_VOICE[why]
-  return voice === 'author' ? notApprovedSentence(why, notes) : PUBLIC_CLAUSES[voice]
+  if (voice !== 'author') return PUBLIC_CLAUSES[voice]
+  if (why !== 'state') return NOT_APPROVED_SENTENCES[why]
+  const blocking = blockingNotes(notes)
+  if (blocking.length === 0) return NOT_APPROVED_SENTENCES.state
+  const first = blocking.find((note) => !note.ownLimit)
+  return first?.because ?? PUBLIC_CLAUSES.left_to_reviewer
+}
+
+/**
+ * The bullet lines a posted Comment lists for the state notes: the blocking notes about the pull request
+ * itself, then the neutral sentence once when a reading limit also blocks and `sentence` (the line after
+ * "Not approved because:") does not already say it.
+ */
+export function publicStateLines(notes: readonly StateNote[], sentence: string): string[] {
+  const shown = notes.filter((note) => note.blocks && !note.ownerSide)
+  const lines = shown.filter((note) => !note.ownLimit).map((note) => note.text)
+  const limited = shown.some((note) => note.ownLimit)
+  if (limited && sentence !== PUBLIC_CLAUSES.left_to_reviewer) {
+    lines.push('Approving is left to the reviewer.')
+  }
+  return lines
 }

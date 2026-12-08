@@ -1378,7 +1378,8 @@ can stop on them reads nothing (the head-move pass does that for a held approval
   15    no other reviewer's request   others_changes_requested  approving is left to the reviewer                      another reviewer's request for changes still stands (`hold_for_others = false` in this
         for changes standing, or                                                                                       repository's entry of config.toml lets PRowlet approve over it)
         `hold_for_others` off
-  16    no state blocker              state                     the first blocking state note's own clause (below)     (same)
+  16    no state blocker              state                     the first clause about the pull request, or neutral     (same)
+                                                                  when only PRowlet's reading limits block (below)
         (also, added by the policy and the publisher:)
         verifier dropped a finding    dropped                   approving is left to the reviewer                      the verifier dropped a finding it could not confirm, which PRowlet leaves to you
         no reason given               unspecified               approving is left to the reviewer                      PRowlet leaves approving this pull request to you
@@ -1416,6 +1417,26 @@ and an unknown requirement matters only while the branch may be behind. Each blo
 (`because`) that a short Comment uses, so it names the real blocker: `Not approved because: the checks have not passed.`
 The stale-approval notes block only where the repository has not accepted the rule (`stateNotes(state, acknowledged)`);
 `stateBlocks(state)` is the state-only list the gate uses.
+
+A `state` reason is also split by who can act on each blocking note. Every note carries `ownLimit`, required so a new
+note must choose: true for what PRowlet could not read or does not recognise (`STATE_UNREAD_NOTE`, an unknown merge
+conflict, checks that are `unreadable` or `unknown`, the merge-gate note, an unknown `behind`, an unknown up-to-date
+requirement, an unreadable stale-approval rule), false for a condition of the pull request itself (closed, draft,
+conflicting, `computing`, failing or pending checks, behind, a required up-to-date branch). A posted Comment keeps the
+exact clause and text of the second kind. For the first kind it says `approving is left to the reviewer` and nothing
+else:
+
+```text
+ blocking notes                           "Not approved because:" (posted)   bullets (posted)                     notification summary
+ only limits                              approving is left to the reviewer  none                                 every limit clause, in order
+ only about the pull request              the first note's clause            those notes' texts                   the first note's clause
+ both                                     the first pull-request clause      those texts, then "Approving is      the first note's clause, then each
+                                                                             left to the reviewer." once          limit clause
+```
+
+`publicNotApprovedSentence` and `publicStateLines` (in `approvalGates.ts`) build the public text; `notApprovedSentence`
+builds the owner's, and a draft lists every note's exact text. A plan saved before a note had `ownLimit` is refused
+when it is read back, like one missing `ownerSide`.
 
 **What stops new approvals and what takes standing ones back.** The switch in code, `prowlet approvals off`, a pause and
 every other gate above stop NEW approvals. None of them dismisses an approval that already stands. A standing approval is

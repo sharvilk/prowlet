@@ -189,7 +189,7 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     [
       'unreadable checks',
       { prState: clearState(HEAD, { checks: 'unreadable' }) },
-      'the checks could not be read',
+      'approving is left to the reviewer',
     ],
     [
       'behind a base that needs an up-to-date branch',
@@ -199,12 +199,12 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     [
       'behind with the requirement unknown',
       { prState: clearState(HEAD, { behind: 'unknown', requiresUpToDate: 'unknown' }) },
-      'whether the branch is behind its base could not be read',
+      'approving is left to the reviewer',
     ],
     [
       'a merge gate',
       { prState: clearState(HEAD, { checks: 'unknown', mergeGates: true }) },
-      'the base branch has merge rules PRowlet cannot check',
+      'approving is left to the reviewer',
     ],
     ['an unreadable state', { prState: 'throws' }, 'approving is left to the reviewer'],
     [

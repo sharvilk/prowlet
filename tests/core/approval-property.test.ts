@@ -255,8 +255,13 @@ describe('property: an approval is written exactly when every gate holds, at bot
           (why) => summary === `Not approved because: ${NOT_APPROVED_SENTENCES[why]}.`,
         )
         const neutral = NOT_APPROVED_VOICE_CLAUSES.includes(said)
+        // A state hold made only of PRowlet's own reading limits is neutral in public and exact for the owner.
+        const stateLimits = summary.startsWith('Not approved because: ') && !summary.includes(said)
+        const sameClause =
+          summary === `Not approved because: ${said}.` ||
+          summary.startsWith(`Not approved because: ${said}; `)
         assert.ok(
-          neutral ? exact.length === 1 : summary === `Not approved because: ${said}.`,
+          neutral ? exact.length === 1 || stateLimits : sameClause,
           `the owner is told the exact reason: ${summary} for ${said}`,
         )
       }

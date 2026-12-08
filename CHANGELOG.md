@@ -28,6 +28,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A posted "No blocking findings" Comment no longer spells out PRowlet's own reading limits, which the pull
+  request's author cannot act on: checks that could not be read, a check result PRowlet does not recognise, merge
+  rules on the base branch it cannot check, whether the base requires an up-to-date branch, whether there is a merge
+  conflict or whether the branch is behind that could not be read, and a pull request state that could not be read.
+  The Comment says "approving is left to the reviewer" once instead, after any clauses about the pull request itself
+  (failing checks, a conflict, a branch that is behind, a draft), which stay as they were. Your notification and a
+  private draft keep the exact clauses, and the notification now names a reading limit even when a clause about the
+  pull request comes first.
 - The review list of a pull request is now read while GitHub's `Link` header names a next page or the page is full
   (up to 500 reviews), instead of stopping at the first page of fewer than 100 reviews. A list is complete only when
   the last page has no next link and is short or empty; a next link or a full page at the fifth page, or a next link
