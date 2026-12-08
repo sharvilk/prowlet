@@ -326,6 +326,7 @@ logApproval(repo, number, headSha, now)   INSERT OR IGNORE: 'logged' the first t
 approvalLogged(repo, number, headSha)     whether the head has a row
 listApprovalHolds(limit, now)             the open holds that are due, in due order (next_check_at, then job id), at most `limit`
 hasLiveApprovalHold(repo, number)         whether the pull request has an open hold whose approval may be live, due or not: `unconfirmed`, or `held` with an approval record for its head
+                                          A bad repo or number is a StoreError before any SQL.
 deferApprovalHold(jobId, nextCheckAt)     postpones a hold; it stays open (the pass backs off: every pass for the first hour, then every 30 minutes)
 leaveApprovalUnconfirmed(jobId, now)      a held approval becomes `unconfirmed`, due at once
 settleApprovalHold(jobId, now)            sets settled_at on an open hold; never deletes

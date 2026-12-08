@@ -969,6 +969,28 @@ describe('an approval whose write was not confirmed', () => {
     assert.doesNotMatch(notices().at(-1)?.summary ?? '', /could not record it/)
   })
 
+  it('a review list that cannot be read on a pull request that closed: the hold waits and nothing is forgotten; once readable, the approval is taken back', async () => {
+    const r = rig()
+    hold()
+    lostPost(r)
+    await headMovePass(r.deps)
+    r.reviews.set(2, 'fail')
+    r.pulls.set(2, { head: OLD, state: 'closed' })
+    const first = await headMovePass(r.deps)
+    assert.equal(first.forgotten, 0)
+    assert.deepEqual(
+      store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).map((h) => h.kind),
+      ['unconfirmed'],
+    )
+    r.reviews.set(2, [approvedReview(901)])
+    const second = await headMovePass(r.deps)
+    assert.deepEqual([second.approved, second.withdrawn], [1, 1])
+    assert.deepEqual(
+      r.w.dismissed().map((d) => d.reviewId),
+      [901],
+    )
+  })
+
   it('not found, the pull request moved on: the hold is settled, nothing to take back', async () => {
     const r = rig()
     const job = hold()

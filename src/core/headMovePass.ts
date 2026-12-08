@@ -7,8 +7,8 @@
 // read-only port.
 //
 //   listOutcomePulls(pulls_per_pass) + listApprovalHolds(holds_per_pass) ─► per pull request:
-//        one pull read, then first a held hold whose head already has its approval record (an earlier attempt ended
-//        between the record and the outcome): its approval is looked for and, found, recorded, before any decision
+//        one pull read, then first each due hold whose approval may be live (an unconfirmed write, or a held hold whose
+//        head already has its approval record): its approval is looked for and, found, recorded, before any decision
 //        listOutcomes ─► records       the pull read ─► facts       the viewer's reviews, read only when an
 //                  └──────────────────────┬──────────────────────  approved record may need withdrawing
 //                                  decideHeadMoves
@@ -21,6 +21,7 @@
 //        wait, none ─► nothing
 //        withdraw ───► dismiss the approval (head moved, told to stop, closed unmerged); a failed dismissal raises a
 //                      needs-you notification and is tried again at the next pass; a closed pull request is then forgotten
+//        (no forget at all while the pull request has an open hold whose approval may be live, due or not)
 //
 //   each open approval hold (a Comment held back from approval by the pull request's state alone), same head:
 //        gone, moved, owner not asked ─► the hold ends

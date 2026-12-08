@@ -1994,7 +1994,7 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
    withdraw ──► withdrawApproval                 one dismissal with a fixed message; ok only when GitHub says DISMISSED
                   ├─ ok ─► `approval_settled_at` is set on the job (its reviews are not read again), a history line
                   └─ failed ─► a history line and a needs-you notification (episode `withdraw_failed:<job id>`, once); the approval stays recorded, so the next pass decides to withdraw again
-   forget ────► store.forgetOutcomes             the pull request is closed or merged; hides its outcomes, deletes nothing; skipped while a withdrawal of this pull request is unresolved
+   forget ────► store.forgetOutcomes             the pull request is closed or merged; hides its outcomes, deletes nothing; skipped while a withdrawal of this pull request is unresolved, or while it has an open hold whose approval may be live (due or not)
    re_review ─► one queued job for the new head  flagged `rereview`; source `search`; `via` as the earlier job's; a new `head_move` history line
    needs_you ─► one notification                 a fixed sentence, once per stored record (episode `head_move:<job id>`)
    wait ──────► nothing                          the pull request is a draft now; looked at again next pass
@@ -2013,8 +2013,9 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
                 the pre-trust scan over the live title and description: a hit ─► settled and a needs-you notice
                 the owner's own review (no PRowlet marker) newer than the hold ─► settled and a notice, no approval
                 logApproval ─► postHeldApproval ─► recordApproval (the job's outcome becomes `approved`, the hold settled, an `approved` notification)
-   unconfirmed: an APPROVED review with the head's marker and an approval record ─► recorded as the approval; not found once the pull request
-                closed or moved, or after a day ─► settled
+   unconfirmed (handled before decideHeadMoves, above): an APPROVED review with the head's marker and an approval record ─► recorded as the
+                approval; not found by a look that could read the review list, once the pull request closed or moved, or after a day ─► settled;
+                the review list unreadable ─► left as it is for the next pass
 ```
 
 **Told to stop.** The owner tells PRowlet to stop approving a pull request by any of: the `no-ai-approve` label, a skip label

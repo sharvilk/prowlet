@@ -19,9 +19,10 @@
 //   logApproval ─► createApprovalReview ─► recordApproval (the job's outcome becomes `approved`)
 //        a lost answer ─► wait once, look again ─► found: record   not found: `unconfirmed`
 //
-//   unconfirmed hold ─► an APPROVED review for the head with an approval record ─► recorded as the approval (a later
-//        pass withdraws it if the head moved or the pull request closed); not found once the pull request
-//        closed or moved, or after a day ─► settled
+//   unconfirmed hold ─► an APPROVED review for the head with an approval record ─► recorded as the approval (the
+//        head-move pass withdraws it in the same pass if the head moved or the pull request closed); not found by a
+//        look that could read the review list, once the pull request closed or moved, or after a day ─► settled;
+//        the review list unreadable ─► left as it is for the next pass
 //
 // Backoff: a hold is looked at every pass for its first hour and every 30 minutes after that, and never dropped while
 // the pull request is open at the same head and the owner is asked. With `holds_per_pass` set, at most that many holds are
@@ -307,7 +308,11 @@ const settle = (env: HoldEnv, hold: StoredApprovalHold, line: string): void => {
 /** `stop` says the pass should end: GitHub is rate limiting. */
 export type HoldResult = 'done' | 'stop'
 
-/** One unconfirmed approval: look for it, record it when found, and give up when the pull request moved on or a day passed. */
+/**
+ * One unconfirmed approval: look for it, record it when found, and give up when a look that could read the review list
+ * found nothing and the pull request moved on or a day passed. A list that cannot be read proves nothing, so the hold
+ * waits for the next pass however old it is.
+ */
 async function reconcile(
   env: HoldEnv,
   hold: StoredApprovalHold,
@@ -315,18 +320,22 @@ async function reconcile(
 ): Promise<HoldResult> {
   const { pull } = live
   const sleep = env.approval.sleep
-  let found = await approvalOnGithub(env, hold)
+  let look = await lookOnGithub(env, hold)
   const moved =
     pull.state !== 'open' || pull.merged || asciiLower(pull.headSha) !== asciiLower(hold.headSha)
-  if (found === null && moved && sleep !== undefined) {
+  if (look.approvalId === null && moved && sleep !== undefined) {
     await sleep(RETRY_AFTER_MS)
-    found = await approvalOnGithub(env, hold)
+    look = await lookOnGithub(env, hold)
   }
-  if (found !== null) {
-    if (!env.dry) recordApproval(env, hold, pull.title, found)
+  if (look.approvalId !== null) {
+    if (!env.dry) recordApproval(env, hold, pull.title, look.approvalId)
     return 'done'
   }
   if (env.dry) return 'done'
+  if (look.unreadable) {
+    env.store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, env.clock.now()))
+    return 'done'
+  }
   if (moved || env.clock.now() - hold.heldAt > UNCONFIRMED_GIVE_UP_MS) {
     settle(env, hold, SETTLED_LINES.unconfirmed)
   } else env.store.deferApprovalHold(hold.jobId, nextHoldCheck(hold, env.clock.now()))

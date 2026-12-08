@@ -68,7 +68,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   withdrawn in the same pass when the head moved or the pull request closed; not found, it waits as an unconfirmed
   approval and you are told; a review list that cannot be read leaves it for the next pass. A closed pull request
   with such an approval, or one whose approval write was not confirmed, is no longer forgotten before it is looked
-  for, so an approval found on it is still taken back.
+  for, so an approval found on it is still taken back; and an unconfirmed approval is no longer given up on because
+  its review list could not be read.
 
 ## [0.1.0-beta.4] - 2026-12-07
 
