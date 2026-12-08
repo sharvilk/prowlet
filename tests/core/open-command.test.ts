@@ -68,6 +68,7 @@ function rig(
     tokenOwner?: number
     uid?: number
     now?: number
+    config?: string
   } = {},
 ): Rig {
   const base = fakePorts({ clock: fixedClock(over.now ?? 1000) })
@@ -120,7 +121,12 @@ function rig(
     window,
     app: {
       ...base.app,
-      readConfig: () => Promise.resolve(PINNED),
+      readConfig: () =>
+        Promise.resolve(
+          over.config === undefined
+            ? PINNED
+            : { kind: 'text' as const, text: `${over.config}\n[github]\naccount = "octo-owner"\n` },
+        ),
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       lock: {
         ...base.app.lock,
@@ -616,6 +622,56 @@ describe('prowlet open: the browser', () => {
     assert.equal(code, 1)
     assert.match(err, /launcher file could not be written/)
     assert.deepEqual(r.browser.launched, [])
+  })
+})
+
+describe('prowlet open: open_links_with', () => {
+  const URL_ = `file://${FOLDER}/${launcherName(hmacHex, TOKEN, CODE)}`
+  const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+
+  it('adds --incognito beside --app, and still keeps the code off the command line', async () => {
+    const r = rig({ installed: [CHROME], config: 'open_links_with = "chrome-incognito"' })
+    const { code, out, err } = await open(r)
+    assert.equal(code, 0)
+    assert.equal(out, 'Opened PRowlet in Google Chrome.\n')
+    assert.equal(err, '')
+    assert.deepEqual(r.browser.launched, [{ file: CHROME, args: ['--incognito', `--app=${URL_}`] }])
+    assert.equal(JSON.stringify(r.browser.launched).includes(CODE), false)
+    assert.equal(/#c=/.test(JSON.stringify(r.browser.launched)), false)
+  })
+
+  it('adds --profile-directory=<name> beside --app', async () => {
+    const r = rig({ installed: [CHROME], config: 'open_links_with = "chrome-profile:Profile 2"' })
+    await open(r)
+    assert.deepEqual(r.browser.launched, [
+      { file: CHROME, args: ['--profile-directory=Profile 2', `--app=${URL_}`] },
+    ])
+    assert.equal(JSON.stringify(r.browser.launched).includes(CODE), false)
+  })
+
+  it('says in one sentence that Chrome is missing and opens the usual browser, without the flag', async () => {
+    const edge = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
+    const r = rig({ installed: [edge], config: 'open_links_with = "chrome-incognito"' })
+    const { code, err } = await open(r)
+    assert.equal(code, 0)
+    assert.equal(err, 'prowlet: Google Chrome is not installed, so PRowlet used another browser\n')
+    assert.deepEqual(r.browser.launched, [{ file: edge, args: [`--app=${URL_}`] }])
+  })
+
+  it('leaves the window as it was for the default and for a command', async () => {
+    for (const config of ['', 'open_links_with = "command:open -a Firefox {url}"']) {
+      const r = rig({ installed: [CHROME], config })
+      await open(r)
+      assert.deepEqual(r.browser.launched, [{ file: CHROME, args: [`--app=${URL_}`] }])
+    }
+  })
+
+  it('refuses a bad setting before anything is sent or started', async () => {
+    const r = rig({ installed: [CHROME], config: 'open_links_with = "chrome-profile:a/b"' })
+    const { code, err } = await open(r)
+    assert.equal(code, 1)
+    assert.match(err, /'open_links_with': the Chrome profile name must be/)
+    untouched(r)
   })
 })
 

@@ -599,6 +599,35 @@ session variables (`DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `XDG_*`, `DBUS_SE
 program (`SystemRoot`, `windir`, `ComSpec`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `ProgramFiles`, `ProgramFiles(x86)`, `TEMP`, `TMP`), and
 nothing else, so `PROWLET_HOME`, a webhook or any other variable stays behind. Tests: `tests/ports/browser.test.ts`.
 
+## links.ts: opening a pull request's link
+
+`nodeLinks({ platform, home, env, browser, programs })` is the `LinkPort`: `open(url, setting)` opens a pull request's link where
+`open_links_with` says. It is the only way PRowlet itself opens a link. It uses the browser port's `launch` (a detached
+`spawn` with an argument array, `shell: false`, the minimal environment above) and `core/browser.ts` for finding Chrome, so no
+shell is ever involved and nothing but the link is put in an argument.
+
+```text
+ url ──► exactly https://github.com/<owner>/<repo>/pull/<n> ?  no ─► { ok: false, sentence }, nothing looked up or started
+          │ yes
+          ├─ default           /usr/bin/open <url>            (Linux /usr/bin/xdg-open, Windows cmd.exe /c start "" <url>)
+          ├─ chrome-incognito  <Chrome binary> --incognito <url>
+          ├─ chrome-profile    <Chrome binary> --profile-directory=<name> <url>
+          └─ command           <program> <arguments, each {url} replaced>   (a plain name is found on PATH; an absolute path is used as is)
+```
+
+What the owner can see:
+
+| Case | Result |
+| --- | --- |
+| The address is not a pull request link | `only a pull request link on github.com can be opened; nothing was started` |
+| Chrome asked for and not installed | opens in the default browser; the outcome carries `Google Chrome is not installed, so the link opened in your default browser` |
+| The command's program is not found | `the program in open_links_with was not found` |
+| The program could not be started | `the program that opens links could not be started` |
+| No opener on this system | `this system has no way to open a link; nothing was started` |
+
+`prowlet ui` shows the sentence followed by `; the link is <url>`. Chrome is the installed Google Chrome in a usual place (the same
+paths `prowlet open` tries). Tests: `tests/ports/links.test.ts`.
+
 ## lockfile.ts: the single-instance lock
 
 `fileLock({ path, processes, selfPid })` is the lock behind `run --once` (and later `start`): `<state folder>/prowlet.lock`

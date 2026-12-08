@@ -434,6 +434,16 @@ describe('init: the questions', () => {
     assert.ok(r.files.files.has(PLIST))
   })
 
+  it('does not ask where links open, and writes no open_links_with', async () => {
+    const r = await rig({ interactive: true, answers: ['octo/app', '', 'y'], passOnSleep: 1 })
+    await r.prowlet('init')
+    assert.equal(
+      r.terminal.asked.some((q) => /link|browser|chrome/i.test(q)),
+      false,
+    )
+    assert.equal((r.files.files.get(CONFIG)?.text ?? '').includes('open_links_with'), false)
+  })
+
   it('a blank webhook answer means none', async () => {
     const r = await rig({ interactive: true, answers: ['octo/app', '', 'y'], passOnSleep: 1 })
     await r.prowlet('init')

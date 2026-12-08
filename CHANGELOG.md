@@ -10,6 +10,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `open_links_with` in `config.toml` chooses where PRowlet opens a pull request's link: your default browser (the default), a
+  Chrome profile (`"chrome-profile:Profile 2"`), Chrome incognito (`"chrome-incognito"`), or your own command with `{url}`
+  in it (`"command:open -a Firefox {url}"`, started directly, never through a shell). `o` in `prowlet ui` now opens the link
+  that way, and `prowlet open` starts its window in the same Chrome incognito window or profile so **Open in GitHub** opens
+  where you are signed in. With the default or a command the window's links open in the window's own browser. If Chrome is
+  not installed PRowlet says so in one sentence: `o` uses your default browser, and `prowlet open` starts its window in Edge if
+  that is installed, else in your default browser. A `command:` value is refused while `config.toml` or its folder is writable by others
+  (the message says `chmod 600` and `chmod 700`). `prowlet status` and `prowlet doctor` show the setting on a `links` line of its own. A setting only: `prowlet init` does not ask.
+
 ### Fixed
 
 - Stopping the service no longer cuts a GitHub write short. macOS now waits up to 180 seconds (`ExitTimeOut`, up from

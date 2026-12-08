@@ -5,7 +5,7 @@
 //   keys ──► parseKeys ──► reduce (tui-state.ts) ──► state ──► render (tui-render.ts) ──► one write per change
 //                               │ action
 //                               ▼
-//             quit · refresh · dismiss · review · pause · resume · copy      (this file runs them)
+//             quit · refresh · dismiss · review · pause · resume · copy · open     (this file runs them)
 //   timer (the sleeper port) ─► refresh: loadSnapshot reads the store, `withData` keeps the selection
 //
 // The terminal is put back on every way out: `q`, Ctrl-C (the key, since raw mode makes it a byte), SIGINT,
@@ -18,6 +18,7 @@ import {
   EXIT_SIGINT,
   EXIT_SIGTERM,
   EXIT_USAGE,
+  loadConfig,
   usage,
   withState,
 } from './command-common.js'
@@ -223,6 +224,15 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
     show(copied ? `link copied: ${url}` : `could not copy; the link is ${url}`)
   }
 
+  const openLink = async (url: string): Promise<void> => {
+    const printed = capture()
+    const loaded = await loadConfig({ args: [], io: printed.io, ports })
+    if (!loaded.ok) return show(lastLine(printed.text()) || 'could not read config.toml')
+    const opened = await ports.links.open(url, loaded.config.openLinksWith)
+    if (!opened.ok) return show(`${opened.sentence}; the link is ${url}`)
+    show(opened.note === undefined ? `opened in ${opened.via}: ${url}` : `${opened.note}: ${url}`)
+  }
+
   const perform = async (action: Action): Promise<void> => {
     switch (action.kind) {
       case 'quit':
@@ -233,6 +243,9 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
         return
       case 'copy':
         await copy(action.url)
+        return
+      case 'open':
+        await openLink(action.url)
         return
       case 'pause':
         await runCommand(pauseCommand, [])

@@ -14,7 +14,7 @@
 // summary, an event's detail) and is cleaned as well, as a precaution.
 
 import { breakerHold, readBreaker } from './breaker.js'
-import { describeSettings } from './config.js'
+import { describeLinks, describeSettings } from './config.js'
 import type { ProwletConfig } from './config.js'
 import { cleanLine, LIMITS } from './notifyEvent.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
@@ -666,6 +666,8 @@ export function settingsDocument(config: ProwletConfig): {
     notify: { macos: config.notify.macos, webhook: config.notify.webhook !== '' },
     clonesMaxGib: config.clones.maxGib,
     windowPort: config.window.port,
-    other: describeSettings(config).map((line) => cleanText(line, LIMITS.repo)),
+    other: [describeLinks(config) ?? [], describeSettings(config)]
+      .flat()
+      .map((line) => cleanText(line, LIMITS.repo)),
   }
 }

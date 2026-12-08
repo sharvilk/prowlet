@@ -12,6 +12,7 @@
 //                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)
 //   [notify]     macos (true or false), webhook ("" or an address)
 //   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; required)
+//   open_links_with  where a pull request's link opens: a top-level key (openLinks.ts)
 //   [window]     port (the local API the window and the menu bar read; 127.0.0.1 only)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
@@ -42,6 +43,13 @@ import {
 } from './limits.js'
 import type { Say } from './limits.js'
 import type { Limits } from './limits.js'
+import {
+  COMMAND_IN_OPEN_FILE,
+  DEFAULT_OPEN_LINKS_WITH,
+  describeOpenLinksWith,
+  parseOpenLinksWith,
+} from './openLinks.js'
+import type { OpenLinksWith } from './openLinks.js'
 import { resolveScheduleConfig } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
 import { checkWebhookUrl } from './webhookPayload.js'
@@ -58,6 +66,8 @@ export type ProwletConfig = {
   github: GithubSettings
   clones: CloneSettings
   window: WindowSettings
+  /** Where a pull request's link opens (`open_links_with`). */
+  openLinksWith: OpenLinksWith
   limits: Limits
   timeouts: Timeouts
   retries: Retries
@@ -94,6 +104,7 @@ export type UnpinnedConfigResult =
   { ok: true; config: UnpinnedConfig } | { ok: false; issues: ConfigIssue[] }
 
 const TOP_LEVEL = [
+  'open_links_with',
   'watch',
   'repos',
   'skip',
@@ -158,8 +169,12 @@ function asPlain(value: TomlValue | undefined): unknown {
 }
 
 /** The settings, or the issues; a file with no `[github] account` is one (PRowlet never runs unpinned). */
-export function resolveConfig(text: string, systemTimeZone: string): ConfigResult {
-  const resolved = resolveUnpinnedConfig(text, systemTimeZone)
+export function resolveConfig(
+  text: string,
+  systemTimeZone: string,
+  file: { writableByOthers?: boolean } = {},
+): ConfigResult {
+  const resolved = resolveUnpinnedConfig(text, systemTimeZone, file)
   if (!resolved.ok) return resolved
   const { account } = resolved.config.github
   if (account === null) return { ok: false, issues: [{ key: null, message: NO_ACCOUNT_SENTENCE }] }
@@ -167,7 +182,11 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
 }
 
 /** Like `resolveConfig`, but a file with no `[github] account` is read, with a null account. */
-export function resolveUnpinnedConfig(text: string, systemTimeZone: string): UnpinnedConfigResult {
+export function resolveUnpinnedConfig(
+  text: string,
+  systemTimeZone: string,
+  file: { writableByOthers?: boolean } = {},
+): UnpinnedConfigResult {
   const read = parseToml(text)
   if (!read.ok) {
     const { line, key, message } = read.error
@@ -292,6 +311,16 @@ export function resolveUnpinnedConfig(text: string, systemTimeZone: string): Unp
     }
   }
 
+  let openLinksWith = DEFAULT_OPEN_LINKS_WITH
+  const openLinks = root['open_links_with']
+  if (openLinks !== undefined) {
+    const parsed = parseOpenLinksWith(openLinks)
+    if (parsed.ok && parsed.value.kind === 'command' && file.writableByOthers === true)
+      add('open_links_with', COMMAND_IN_OPEN_FILE)
+    else if (parsed.ok) openLinksWith = parsed.value
+    else add('open_links_with', parsed.message)
+  }
+
   const limits = resolveTable(root, 'limits', resolveLimits, add)
   const timeouts = resolveTable(root, 'timeouts', resolveTimeouts, add)
   const retries = resolveTable(root, 'retries', resolveRetries, add)
@@ -309,6 +338,7 @@ export function resolveUnpinnedConfig(text: string, systemTimeZone: string): Unp
       github,
       clones,
       window: windowSettings,
+      openLinksWith,
       limits,
       timeouts,
       retries,
@@ -327,6 +357,13 @@ export function describeSettings(config: ProwletConfig): string[] {
     ...describeLimits(config.limits),
     ...describeGiveUp(config.timeouts, config.retries),
   ]
+}
+
+/** The `links` line of `status` and `doctor` (`open_links_with = "chrome-incognito"`); null while the setting is the default. */
+export function describeLinks(config: ProwletConfig): string | null {
+  return config.openLinksWith.kind === 'default'
+    ? null
+    : describeOpenLinksWith(config.openLinksWith)
 }
 
 /** One line per issue, in fixed wording: `line 12: 'notify.macos': must be true or false`. */

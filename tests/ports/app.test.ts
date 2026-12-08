@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  chmod,
   copyFile,
   mkdir,
   mkdtemp,
@@ -13,7 +14,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { NO_ACCOUNT_SENTENCE } from '../../src/core/account.js'
@@ -22,7 +23,14 @@ import type { ProwletConfig } from '../../src/core/config.js'
 import { TokenUnavailableError } from '../../src/core/github-errors.js'
 import type { ProcessPort } from '../../src/core/ports.js'
 import type { gitReviewRunner } from '../../src/ports/reviewRunner.js'
-import { fakeBrowser, fakeSetup, fakeWindow, fakeWindowClient, noScreen } from '../fakes.js'
+import {
+  fakeBrowser,
+  fakeLinks,
+  fakeSetup,
+  fakeWindow,
+  fakeWindowClient,
+  noScreen,
+} from '../fakes.js'
 import { main } from '../../src/core/cli.js'
 import { run as runCli } from '../../src/index.js'
 import { systemClock } from '../../src/ports/clock.js'
@@ -232,7 +240,21 @@ describe('where PRowlet keeps its files', () => {
     assert.deepEqual(await a.readConfig(), { kind: 'missing' })
     await mkdir(join(dir, 'state'), { recursive: true })
     await writeFile(a.paths.config, '[watch]\n')
-    assert.deepEqual(await a.readConfig(), { kind: 'text', text: '[watch]\n' })
+    await chmod(a.paths.config, 0o600)
+    await chmod(dirname(a.paths.config), 0o700)
+    assert.deepEqual(await a.readConfig(), {
+      kind: 'text',
+      text: '[watch]\n',
+      writableByOthers: false,
+    })
+    await chmod(a.paths.config, 0o620)
+    const fileOpen = await a.readConfig()
+    assert.equal(fileOpen.kind === 'text' && fileOpen.writableByOthers, true)
+    await chmod(a.paths.config, 0o600)
+    await chmod(dirname(a.paths.config), 0o770)
+    const folderOpen = await a.readConfig()
+    assert.equal(folderOpen.kind === 'text' && folderOpen.writableByOthers, true)
+    await chmod(dirname(a.paths.config), 0o700)
     await writeFile(a.paths.config, 'x'.repeat(MAX_CONFIG_BYTES + 1))
     assert.deepEqual(await a.readConfig(), { kind: 'unreadable' })
     await rm(a.paths.config)
@@ -261,6 +283,7 @@ describe('the commands over the real files', () => {
         window: fakeWindow(),
         windowClient: fakeWindowClient(),
         browser: fakeBrowser(),
+        links: fakeLinks(),
         setup: fakeSetup(),
       },
       { version: '0' },

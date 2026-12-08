@@ -13,7 +13,7 @@ import type { Ports, Ran, Screen, StopSignal } from '../../src/core/ports.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from '../../src/core/tui-sequences.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
-import { fakePorts, fakeSetup, fixedClock } from '../fakes.js'
+import { fakeLinks, fakePorts, fakeSetup, fixedClock } from '../fakes.js'
 import { PALETTE_ESCAPE, escapesOf, hasControl, stripEscapes } from '../tuiFixtures.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
@@ -158,6 +158,7 @@ type Rig = {
   err: string[]
   copied: { file: string; args: readonly string[]; stdin: string | undefined }[]
   signals: ((s: StopSignal) => void)[]
+  links: ReturnType<typeof fakeLinks>
   done: Promise<number>
   stop(): Promise<number>
 }
@@ -186,7 +187,7 @@ async function start(
     env?: Record<string, string>
     platform?: string
     copy?: (file: string, stdin: string | undefined) => Promise<Ran>
-    config?: { kind: 'unreadable' }
+    config?: { kind: 'unreadable' } | { kind: 'text'; text: string }
     inspect?: () => Promise<{ held: true; pid: number }>
   } = {},
 ): Promise<Rig> {
@@ -197,10 +198,12 @@ async function start(
   const err: string[] = []
   const copied: Rig['copied'] = []
   const signals: Rig['signals'] = []
+  const links = fakeLinks()
   const ports: Ports = {
     ...base,
     screen,
     sleeper,
+    links,
     signals: {
       subscribe(handler) {
         signals.push(handler)
@@ -249,6 +252,7 @@ async function start(
     err,
     copied,
     signals,
+    links,
     done,
     stop: async () => {
       if (screen.rawOn) screen.press('q')
@@ -815,15 +819,50 @@ describe('prowlet ui links', () => {
     await other.stop()
   })
 
-  it('o shows the link and says that opening a browser comes later', async () => {
+  it('o opens the checked link with the setting in config.toml', async () => {
+    seed()
+    const text = `open_links_with = "chrome-incognito"\n${WATCH_ALL}`
+    const rig = await start({ config: { kind: 'text', text } })
+    await opened(rig)
+    rig.screen.press('o')
+    await shows(rig, 'opened in your default browser: https://github.com/acme/api/pull/412')
+    assert.deepEqual(rig.links.opened, [
+      { url: 'https://github.com/acme/api/pull/412', setting: { kind: 'chrome-incognito' } },
+    ])
+    await rig.stop()
+  })
+
+  it('o opens with the default browser when the setting is not set', async () => {
     seed()
     const rig = await start()
     await opened(rig)
     rig.screen.press('o')
+    await shows(rig, 'opened in your default browser')
+    assert.deepEqual(
+      rig.links.opened.map((o) => o.setting),
+      [{ kind: 'default' }],
+    )
+    await rig.stop()
+  })
+
+  it('o says what went wrong, with the link, and says when Chrome was not found', async () => {
+    seed()
+    const rig = await start()
+    await opened(rig)
+    rig.links.outcome = { ok: false, sentence: 'the program that opens links could not be started' }
+    rig.screen.press('o')
     await shows(
       rig,
-      'https://github.com/acme/api/pull/412 (opening a browser comes in a later change; c copies the link)',
+      'the program that opens links could not be started; the link is https://github.com/acme/api/pull/412',
     )
+    rig.links.outcome = {
+      ok: true,
+      via: 'your default browser',
+      note: 'Google Chrome is not installed',
+    }
+    rig.screen.press('o')
+    await shows(rig, 'Google Chrome is not installed: https://github.com/acme/api/pull/412')
+    assert.equal(frameHas(rig, 'opened in your default browser'), false)
     await rig.stop()
   })
 })

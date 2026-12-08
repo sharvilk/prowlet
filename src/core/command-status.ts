@@ -25,7 +25,7 @@
 //    usage limit kept coming back), an interrupted review, a usage-limit pause, a throttle hold,
 //    an administrator's switch-off, the failing-reviews condition)
 
-import { describeSettings } from './config.js'
+import { describeLinks, describeSettings } from './config.js'
 import type { CommandContext } from './commands.js'
 import { formatAge, formatSize, watchFailureDetail } from './history.js'
 import { readUnrecognised } from './limitSignals.js'
@@ -176,6 +176,9 @@ async function report({ config, store, context }: State): Promise<number> {
           : `${formatSize(used)} of ${maxGib} GiB${used >= limit ? '; no new clone is made until the store is under the limit' : ''}`,
     ),
   )
+
+  const link = describeLinks(config)
+  if (link !== null) lines.push(row('links', link))
 
   const set = describeSettings(config).filter((entry) => !entry.startsWith('clones.max_gib'))
   if (set.length > 0) lines.push(row('limits', set.join(' · ')))
