@@ -73,7 +73,12 @@ export function memoryFiles(initial: Record<string, string> = {}): MemoryFiles {
       files.delete(path)
       return Promise.resolve()
     },
-    realpath: (path) => Promise.resolve(links.get(path) ?? path),
+    realpath: (path) => {
+      const target = links.get(path)
+      if (target === undefined) return Promise.resolve(path)
+      const there = files.has(target) || dirs.has(target) || links.has(target)
+      return Promise.resolve(there ? target : undefined)
+    },
     exists: (path) => Promise.resolve(files.has(path)),
     stat: (path) => {
       const uid = owners.get(path) ?? 501

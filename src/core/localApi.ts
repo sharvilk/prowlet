@@ -15,7 +15,7 @@
 //   POST /api/code   Bearer <token>  a one-time code, 60 s, at most 4 waiting                                (CLI only)
 //   POST /open       code=<code>     the code, once ─► 303 to / with a new session id in Set-Cookie  else 403 page
 //                                    only as a top-level form navigation (Sec-Fetch-Mode navigate, Sec-Fetch-Dest
-//                                    document, Origin `null` from the launcher file or this page's own origin)
+//                                    document, Origin `null`, from the launcher file or from this page's own form)
 //   GET  /api/*        the cookie must carry a live session id ─► the view as JSON          else 403 (cookie)
 //   anything else      404 or 405
 //
@@ -289,9 +289,10 @@ function isPageNavigation(request: LocalApiRequest): boolean {
 }
 
 /**
- * The one request that may carry a code from a page: a top-level form navigation, never a script's request. Measured
- * in Chrome for a form submitted by the launcher file: Origin `null`, Sec-Fetch-Site cross-site, Sec-Fetch-Mode
- * navigate, Sec-Fetch-Dest document. The page's own form (the pasted address) is same-origin with this origin.
+ * The one request that may carry a code from a page: a top-level form navigation, not a script's fetch. Measured in
+ * Chrome: the launcher file's form sends Origin `null` with Sec-Fetch-Site cross-site; the page's own form also sends
+ * Origin `null`, with Sec-Fetch-Site same-origin. A sandboxed iframe on another site can send the launcher's headers,
+ * so the headers do not prove who is asking: the gate is the one-time code, which only the token's holder can mint.
  */
 function openRefusal(request: LocalApiRequest): RefusalKind | null {
   const site = request.secFetchSite
