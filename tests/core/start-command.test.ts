@@ -17,6 +17,7 @@ import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
 import { DEFAULT_WINDOW_PORT } from '../../src/core/config.js'
 import type { NotifySettings } from '../../src/core/config.js'
+import { launcherName } from '../../src/core/launcher.js'
 import { REFUSAL_LINES } from '../../src/core/localApi.js'
 import type { LocalApiRequest } from '../../src/core/localApi.js'
 import type { AppPorts, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
@@ -30,7 +31,9 @@ import { nodeApp } from '../../src/ports/app.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
   fakeSetup,
+  fakeBrowser,
   fakeWindow,
+  fakeWindowClient,
   fixedClock,
   idleDeadlines,
   noScreen,
@@ -220,6 +223,7 @@ function rig() {
     },
   }
   const windowDouble = fakeWindow()
+  const setup = fakeSetup()
   const ports: Ports = {
     clock,
     sleeper: {
@@ -255,7 +259,9 @@ function rig() {
     },
     app,
     window: windowDouble,
-    setup: fakeSetup(),
+    windowClient: fakeWindowClient(),
+    browser: fakeBrowser(),
+    setup,
     get approvalSwitchOverride() {
       return state.approvalSwitch
     },
@@ -264,6 +270,7 @@ function rig() {
     clock,
     gh,
     app,
+    setup,
     window: windowDouble,
     state,
     writerDouble,
@@ -4385,6 +4392,9 @@ describe('the local API beside the loop', () => {
     host: `127.0.0.1:${port}`,
     origin: undefined,
     cookie: COOKIE,
+    secFetchSite: undefined,
+    fetchMetadata: false,
+    authorization: undefined,
     body: () => Promise.resolve(null),
     ...over,
   })
@@ -4397,16 +4407,38 @@ describe('the local API beside the loop', () => {
       if (n !== 1) return
       statusWhileRunning = store.getState().windowStatus
       const handle = r.window.listened[0]?.handle
+      const minted = await handle?.(
+        requestFor(DEFAULT_WINDOW_PORT, {
+          method: 'POST',
+          target: '/api/code',
+          cookie: undefined,
+          authorization: 'Bearer fake-token',
+        }),
+      )
+      const code = (JSON.parse(minted?.body ?? '{}') as { code?: string }).code ?? ''
+      const launcher = `${r.app.paths.folder}/${launcherName(r.window.hmac, 'fake-token', code)}`
+      await r.setup.files.writeAtomic(launcher, 'a launcher', 0o600)
       const opened = await handle?.(
         requestFor(DEFAULT_WINDOW_PORT, {
           method: 'POST',
-          target: '/api/session',
+          target: '/open',
           cookie: undefined,
-          origin: `http://127.0.0.1:${DEFAULT_WINDOW_PORT}`,
-          body: () => Promise.resolve('{"token":"fake-token"}'),
+          origin: 'null',
+          secFetchSite: 'cross-site',
+          secFetchMode: 'navigate',
+          secFetchDest: 'document',
+          fetchMetadata: true,
+          contentType: 'application/x-www-form-urlencoded',
+          body: () => Promise.resolve(`code=${code}`),
         }),
       )
-      assert.equal(opened?.status, 200)
+      assert.equal(opened?.status, 303)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(
+        await r.setup.files.exists(launcher),
+        false,
+        'spending the code removed its launcher file',
+      )
       const answer = await handle?.(requestFor(DEFAULT_WINDOW_PORT))
       seen = JSON.parse(answer?.body ?? 'null')
       r.send('SIGTERM')
@@ -4477,6 +4509,33 @@ describe('the local API beside the loop', () => {
         `\\n  window       window unavailable: port ${DEFAULT_WINDOW_PORT} in use; set window.port\\n`,
       ),
     )
+  })
+
+  it('page files that cannot be read: the API still listens, the status says the page files are missing, and status says so', async () => {
+    const r = rig()
+    r.window.pagesFail = true
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(0))
+    let during: unknown = null
+    r.state.onSleep = (n) => {
+      if (n === 1) {
+        during = store.getState().windowStatus
+        r.send('SIGTERM')
+      }
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.listened.length, 1, 'the API still listens')
+    assert.deepEqual(during, { port: DEFAULT_WINDOW_PORT, error: 'no_page', pid: r.window.pid })
+    assert.match(
+      out,
+      /window: the page files could not be read; the local API runs without the window page\n/,
+    )
+    assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+    store.patchState({ windowStatus: { port: DEFAULT_WINDOW_PORT, error: 'no_page', pid: 77 } })
+    r.state.held = true
+    const status = await r.run('status')
+    assert.match(status.out, /\n {2}window {7}window unavailable: page files missing\n/)
   })
 
   it('a token file that cannot be made: the window is unavailable, the loop keeps running', async () => {

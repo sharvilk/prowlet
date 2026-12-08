@@ -44,6 +44,7 @@ describe('help', () => {
         'inbox',
         'dismiss',
         'ui',
+        'open',
         'queue',
         'usage',
         'review',

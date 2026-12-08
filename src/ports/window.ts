@@ -7,19 +7,47 @@
 //     │ idle 5 s (nothing, or half a header), else destroyed      │ 5 s from arrival to answer, else 503 and the socket is dropped
 //                                                                 └ POST body: read only when the handler asks, at most 1 KiB
 //
-// Every answer carries `Content-Type: application/json`, `Cache-Control: no-store` and `X-Content-Type-Options:
-// nosniff`, and never a CORS header: a page on another origin cannot read a reply.
+// Every answer carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and never a CORS header: a
+// page on another origin cannot read a reply. Its content type is JSON unless the handler names another (the page's
+// files). The page's files are read once, by name, from the package's own folder; no request ever reaches the file system.
+// At start the service also removes any launcher file `prowlet open` left in the state folder (core/launcher.ts).
 
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-import { MAX_CONNECTIONS, MAX_SESSION_BODY_BYTES, REQUEST_TIMEOUT_MS } from '../core/localApi.js'
-import type { LocalApiHandle, LocalApiRequest, LocalApiResponse } from '../core/localApi.js'
+import {
+  MAX_CONNECTIONS,
+  MAX_SESSION_BODY_BYTES,
+  PAGE_FILES,
+  REQUEST_TIMEOUT_MS,
+  WINDOW_TOKEN_NAME,
+} from '../core/localApi.js'
+import type {
+  LocalApiHandle,
+  LocalApiRequest,
+  LocalApiResponse,
+  PageFile,
+  PageFiles,
+} from '../core/localApi.js'
+import { sweepLaunchers } from '../core/launcher.js'
 import type { FilePort, WindowPort } from '../core/ports.js'
 
-export const WINDOW_TOKEN_NAME = 'window-token'
+export { WINDOW_TOKEN_NAME }
+
+/** Where the built package keeps the page: `dist/window`, beside `dist/ports` (the build copies `src/window` there). */
+export const DEFAULT_PAGE_FOLDER = fileURLToPath(new URL('../window/', import.meta.url))
+
+/** The page's files, each read by its fixed name from `folder`; rejects when one is missing or unreadable. */
+export async function readPageFiles(folder: string): Promise<PageFiles> {
+  const entries = await Promise.all(
+    PAGE_FILES.map(async (name) => [name, await readFile(join(folder, name), 'utf8')] as const),
+  )
+  return Object.fromEntries(entries) as Record<PageFile, string>
+}
 const TOKEN_MODE = 0o600
 const TIMED_OUT = '{"error":"timed out"}'
 const FAILED = '{"error":"the service could not answer"}'
@@ -44,11 +72,16 @@ export async function issueToken(folder: string, files: FilePort): Promise<strin
 /** A new random session id. */
 export const newSessionId = (): string => randomBytes(32).toString('base64url')
 
+/** HMAC-SHA256 as hex. */
+export const hmacHex = (key: string, text: string): string =>
+  createHmac('sha256', key).update(text).digest('hex')
+
 function send(response: ServerResponse, answer: LocalApiResponse): void {
   if (response.headersSent) return
   const length = Buffer.byteLength(answer.body)
   response.writeHead(answer.status, {
-    'Content-Type': 'application/json',
+    ...answer.headers,
+    'Content-Type': answer.contentType ?? 'application/json',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
     'Content-Length': length,
@@ -90,6 +123,9 @@ function hostHeaders(request: IncomingMessage): number {
 /** The request as the handler sees it: only what the guards and the routes read. A second Host header leaves no host at all. */
 function describe(request: IncomingMessage): LocalApiRequest {
   const { headers, socket } = request
+  const site = headers['sec-fetch-site']
+  const one = (value: string | string[] | undefined): string | undefined =>
+    Array.isArray(value) ? value.join(', ') : value
   return {
     method: request.method ?? '',
     target: request.url ?? '',
@@ -98,6 +134,12 @@ function describe(request: IncomingMessage): LocalApiRequest {
     host: hostHeaders(request) > 1 ? undefined : headers.host,
     origin: headers.origin,
     cookie: headers.cookie,
+    secFetchSite: one(site),
+    secFetchMode: one(headers['sec-fetch-mode']),
+    secFetchDest: one(headers['sec-fetch-dest']),
+    contentType: headers['content-type'],
+    fetchMetadata: Object.keys(headers).some((name) => name.startsWith('sec-fetch-')),
+    authorization: headers.authorization,
     body: () => readBody(request),
   }
 }
@@ -126,12 +168,22 @@ export function nodeWindow(deps: {
   pid?: number
   /** How long a connection may sit idle, and a request may take; tests shorten it. */
   limitMs?: number
+  /** The folder holding the page's files; the package's own `window` folder when omitted. */
+  pageFolder?: string
 }): WindowPort {
   const limit = deps.limitMs ?? REQUEST_TIMEOUT_MS
   return {
     pid: deps.pid ?? process.pid,
-    token: () => issueToken(deps.folder, deps.files),
+    token: async () => {
+      const token = await issueToken(deps.folder, deps.files)
+      // A new start has no live codes, so any launcher file left by an earlier run is spent.
+      await sweepLaunchers(deps.folder, deps.files, 0, Date.now()).catch(() => undefined)
+      return token
+    },
     newSessionId,
+    randomId: newSessionId,
+    hmac: hmacHex,
+    pages: () => readPageFiles(deps.pageFolder ?? DEFAULT_PAGE_FOLDER),
     safeEqual,
     listen({ port, handle }) {
       // Node checks the header and request timeouts only every connectionsCheckingInterval (30 s by default), which

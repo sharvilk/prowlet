@@ -20,7 +20,9 @@ import { quietWriter } from '../../src/ports/terminalOutput.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
   fakeSetup,
+  fakeBrowser,
   fakeWindow,
+  fakeWindowClient,
   fixedClock,
   idleDeadlines,
   noScreen,
@@ -194,6 +196,8 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     },
     app,
     window: windowDouble,
+    windowClient: fakeWindowClient(),
+    browser: fakeBrowser(),
     setup: fakeSetup(),
   }
   return {

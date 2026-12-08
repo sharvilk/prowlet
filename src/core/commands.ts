@@ -8,6 +8,7 @@ import { doctorCommand } from './command-doctor.js'
 import { inboxCommand } from './command-inbox.js'
 import { initCommand } from './command-init.js'
 import { logCommand } from './command-log.js'
+import { openCommand } from './command-open.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { queueCommand } from './command-queue.js'
 import { reviewCommand } from './command-review.js'
@@ -119,6 +120,16 @@ export const COMMANDS: readonly Command[] = [
       summary: 'no colour (NO_COLOR does the same)',
     },
     handler: uiCommand,
+  },
+  {
+    name: 'open',
+    synopsis: 'open',
+    summary: 'open the PRowlet window: what needs you, pull requests, activity and usage',
+    options: {
+      synopsis: '--print',
+      summary: 'print the address instead of opening it (it works once, for 60 seconds)',
+    },
+    handler: openCommand,
   },
   {
     name: 'queue',

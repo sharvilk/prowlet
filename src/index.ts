@@ -19,7 +19,9 @@ import { processSignals } from './ports/signals.js'
 import { systemSleeper } from './ports/sleep.js'
 import { nodeTerminal } from './ports/terminal.js'
 import { quietWriter } from './ports/terminalOutput.js'
+import { nodeBrowser } from './ports/browser.js'
 import { nodeWindow } from './ports/window.js'
+import { nodeWindowClient } from './ports/windowClient.js'
 
 function version(): string {
   const manifest = new URL('../package.json', import.meta.url)
@@ -68,6 +70,8 @@ export function run(
       signals: processSignals,
       app,
       window: nodeWindow({ folder: app.paths.folder, files: nodeFiles }),
+      windowClient: nodeWindowClient(),
+      browser: nodeBrowser({ env: shell.env }),
       setup: {
         platform: process.platform,
         uid: process.getuid?.() ?? -1,

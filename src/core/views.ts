@@ -14,6 +14,8 @@
 // summary, an event's detail) and is cleaned as well, as a precaution.
 
 import { breakerHold, readBreaker } from './breaker.js'
+import { describeSettings } from './config.js'
+import type { ProwletConfig } from './config.js'
 import { cleanLine, LIMITS } from './notifyEvent.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { StoredNotification } from './notifications.js'
@@ -594,4 +596,76 @@ export type UsageAttemptDocument = Omit<UsageAttempt, 'at'> & { at: string }
 
 export function usageAttemptDocument(attempt: UsageAttempt): UsageAttemptDocument {
   return { ...attempt, at: iso(attempt.at) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// settings
+
+const clock = (minute: number): string =>
+  `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
+
+/**
+ * The settings in force, for the window to show and never to change. Only values the owner wrote or the defaults:
+ * a webhook is reported as set or not (its address can carry a secret), and no path or token is in it.
+ */
+export function settingsDocument(config: ProwletConfig): {
+  account: string
+  watch: {
+    allow: 'list' | 'all'
+    safetyNetMinutes: number
+    repos: {
+      pattern: string
+      teams: boolean | null
+      approve: boolean | null
+      publish: string | null
+    }[]
+    skipLabels: string[]
+    skipAuthors: string[]
+  }
+  schedule: {
+    timeZone: string
+    dailyCap: number | null
+    quietHours: string | null
+    waitForInteractive: boolean
+    whenInteractiveUnknown: 'run' | 'wait'
+    reviewBudgetUsd: number | null
+    reviewModel: string | null
+  }
+  notify: { macos: boolean; webhook: boolean }
+  clonesMaxGib: number | null
+  windowPort: number
+  other: string[]
+} {
+  const { watch, schedule } = config
+  const quiet = schedule.quietHours
+  return {
+    account: cleanText(config.github.account, LIMITS.repo),
+    watch: {
+      allow: watch.allow,
+      safetyNetMinutes: watch.safetyNetMinutes,
+      repos: watch.repos.map((r) => ({
+        pattern: cleanText(r.pattern, LIMITS.repo),
+        teams: r.settings.teams ?? null,
+        approve: r.settings.approve ?? null,
+        publish: r.settings.publish ?? null,
+      })),
+      skipLabels: watch.skipLabels.map((label) => cleanText(label, LIMITS.repo)),
+      skipAuthors: watch.skipAuthors.map((author) => cleanText(author, LIMITS.repo)),
+    },
+    schedule: {
+      timeZone: cleanText(schedule.timeZone, LIMITS.repo),
+      dailyCap: schedule.dailyCap,
+      quietHours:
+        quiet === null ? null : `${clock(quiet.startMinute)} to ${clock(quiet.endMinute)}`,
+      waitForInteractive: schedule.waitForInteractive,
+      whenInteractiveUnknown: schedule.whenInteractiveUnknown,
+      reviewBudgetUsd: schedule.reviewBudgetUsd,
+      reviewModel:
+        schedule.reviewModel === null ? null : cleanText(schedule.reviewModel, LIMITS.repo),
+    },
+    notify: { macos: config.notify.macos, webhook: config.notify.webhook !== '' },
+    clonesMaxGib: config.clones.maxGib,
+    windowPort: config.window.port,
+    other: describeSettings(config).map((line) => cleanText(line, LIMITS.repo)),
+  }
 }
