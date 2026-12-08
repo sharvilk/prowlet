@@ -30,7 +30,7 @@ import { cleanLine } from './notifyEvent.js'
 import type { Ports, StopSignal } from './ports.js'
 import { parseKeys } from './tui-keys.js'
 import type { ColorMode } from './tui-render.js'
-import { render } from './tui-render.js'
+import { maxScroll, render } from './tui-render.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from './tui-sequences.js'
 import type { Action, Snapshot, UiState } from './tui-state.js'
 import { initialState, pullKey, reduce, withData, withNotice } from './tui-state.js'
@@ -173,7 +173,11 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
   const draw = (): void => {
     if (closed) return
     const { columns, rows } = screen.size()
-    const lines = render(state, { columns, rows, color })
+    const view = { columns, rows, color }
+    // the state may scroll past the end; the view cannot, so Up moves it at once after holding Down
+    const limit = maxScroll(state, view)
+    if (state.scroll > limit) state = { ...state, scroll: limit }
+    const lines = render(state, view)
     screen.write(`${HOME}${lines.map((l) => `${l}${ERASE_LINE_END}`).join('\r\n')}`)
   }
 
@@ -267,16 +271,22 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
     queue = queue.then(() => (closed ? undefined : work())).catch(crash)
   }
 
-  /** `alone` is whether the key was the only one in its chunk of input: a pasted or typed-ahead y or n is no answer. */
-  const onKey = (key: string, alone: boolean): Promise<void> => {
+  // Input chunks are numbered as they arrive; `askedAt` is how many had arrived when the open question was drawn.
+  // A y or n from a chunk up to that number was typed before the question could be seen, so it is no answer.
+  let arrived = 0
+  let askedAt = 0
+
+  const onKey = (key: string, chunk: number): Promise<void> => {
     if (closed) return Promise.resolve()
-    if (state.confirm !== null && (key === 'y' || key === 'n') && !alone) {
+    if (state.confirm !== null && (key === 'y' || key === 'n') && chunk <= askedAt) {
       show(ANSWER_HINT)
       return Promise.resolve()
     }
+    const wasAsking = state.confirm !== null
     const step = reduce(state, key)
     state = step.state
     draw()
+    if (!wasAsking && state.confirm !== null) askedAt = arrived
     return step.action === undefined ? Promise.resolve() : perform(step.action)
   }
 
@@ -288,8 +298,9 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
       onInput: (chunk) => {
         const keys = parseKeys(chunk)
         if (keys.includes('ctrl-c')) return finish(EXIT_SIGINT)
+        const chunkNumber = ++arrived
         enqueue(async () => {
-          for (const key of keys) await onKey(key, keys.length === 1)
+          for (const key of keys) await onKey(key, chunkNumber)
         })
       },
       onResize: () => enqueue(draw),

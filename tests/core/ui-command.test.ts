@@ -555,7 +555,7 @@ describe('prowlet ui and a pasted or typed-ahead answer', () => {
     await opened(rig)
     rig.screen.press('Ry')
     await shows(rig, 'press y or n')
-    assert.ok(frameHas(rig, 'Queue a fresh review'))
+    assert.ok(frameHas(rig, 'Ask for a fresh review'))
     assert.equal(store.listJobs().length, 0)
     rig.screen.press('n')
     await shows(rig, 'cancelled')
@@ -727,7 +727,7 @@ describe('prowlet ui keys that act, through the same commands', () => {
     await rig.stop()
   })
 
-  it('R asks that it costs one review; n queues nothing; y queues it through `prowlet review`', async () => {
+  it('R asks for a fresh review; n queues nothing; y queues it through `prowlet review`', async () => {
     seed()
     store.saveCheck(
       {
@@ -746,7 +746,7 @@ describe('prowlet ui keys that act, through the same commands', () => {
     const rig = await start()
     await opened(rig)
     rig.screen.press('R')
-    await shows(rig, 'Queue a fresh review of acme/api#412 (costs one review when it runs)? (y/n)')
+    await shows(rig, 'Ask for a fresh review of acme/api#412? It says if already reviewed. (y/n)')
     rig.screen.press('n')
     await shows(rig, 'cancelled')
     assert.equal(store.listJobs()[0]?.state, 'backlog')
@@ -773,6 +773,7 @@ describe('prowlet ui keys that act, through the same commands', () => {
     const rig = await start()
     await opened(rig)
     rig.screen.press('R')
+    await shows(rig, '(y/n)')
     rig.screen.press('y')
     await shows(
       rig,
@@ -889,9 +890,11 @@ describe('prowlet ui and the token', () => {
     }
     rig.screen.press('\u001b')
     rig.screen.press('R')
+    await shows(rig, '(y/n)')
     rig.screen.press('y')
     await shows(rig, 'queued acme/api#412')
     rig.screen.press('d')
+    await shows(rig, '(y/n)')
     rig.screen.press('y')
     await shows(rig, 'dismissed')
     rig.sleeper.tick()
@@ -926,5 +929,62 @@ describe('colour choice', () => {
     await opened(colored)
     assert.ok(colored.screen.writes.join('').includes(`${ESC}[0;48;2;11;14;20;`))
     await colored.stop()
+  })
+})
+
+describe('prowlet ui scrolling past the end', () => {
+  const screens: [string, string[], string][] = [
+    ['detail', ['\r'], 'PRowlet pull request'],
+    ['help', ['?'], 'PRowlet help'],
+    ['activity', ['a'], 'PRowlet activity'],
+  ]
+  for (const [name, open, title] of screens) {
+    it(`one k moves the ${name} view after holding j past the end`, async () => {
+      seed()
+      for (let i = 0; i < 12; i++) {
+        store.addEvent(
+          { kind: 'dismissed', repo: 'acme/api', number: 412, headSha: null, detail: `event ${i}` },
+          T0 - i * 1000,
+        )
+      }
+      const rig = await start()
+      await opened(rig)
+      rig.screen.resize(80, 9)
+      for (const key of open) rig.screen.press(key)
+      await shows(rig, title)
+      for (let i = 0; i < 80; i++) rig.screen.press(i % 4 === 0 ? '\u001b[6~' : 'j')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      const atEnd = rig.screen.frame().join('\n')
+      rig.screen.press('k')
+      await waitFor(
+        () => rig.screen.frame().join('\n') !== atEnd,
+        'the view to move up after one k',
+      )
+      await rig.stop()
+    })
+  }
+})
+
+describe('prowlet ui and an answer typed before the question was drawn', () => {
+  it('ignores a y that arrived while the question was still waiting to be drawn', async () => {
+    seed()
+    let release!: (r: Ran) => void
+    const rig = await start({ copy: () => new Promise<Ran>((resolve) => (release = resolve)) })
+    await opened(rig)
+    rig.screen.press('c')
+    await waitFor(() => rig.copied.length === 1, 'the copy to start')
+    rig.screen.press('d')
+    rig.screen.press('y')
+    release(ran(0))
+    await shows(rig, 'press y or n')
+    assert.ok(frameHas(rig, '(y/n)'))
+    assert.equal(store.listJobs().length, 0)
+    assert.equal(
+      rig.screen.writes.some((w) => w.includes('dismissed')),
+      false,
+    )
+    rig.screen.press('y')
+    await shows(rig, 'dismissed')
+    await rig.stop()
   })
 })

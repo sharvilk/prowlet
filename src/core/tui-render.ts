@@ -92,7 +92,11 @@ function cellsOf(cp: number): number {
     (cp >= 0xfe30 && cp <= 0xfe6f) ||
     (cp >= 0xff00 && cp <= 0xff60) ||
     (cp >= 0xffe0 && cp <= 0xffe6) ||
-    (cp >= 0x1f300 && cp <= 0x1faff) ||
+    cp === 0x1f004 ||
+    cp === 0x1f0cf ||
+    cp === 0x1f18e ||
+    (cp >= 0x1f191 && cp <= 0x1f19a) ||
+    (cp >= 0x1f200 && cp <= 0x1faff) ||
     (cp >= 0x20000 && cp <= 0x3fffd)
   return wide ? 2 : 1
 }
@@ -365,7 +369,10 @@ const HELP: readonly (readonly [string, string])[] = [
   ['a', 'the activity screen: the recent history'],
   ['r', 'refresh now (it also refreshes by itself every few seconds, from the local records only)'],
   ['d', 'dismiss the selected item from your inbox on this Mac only; asks y/n'],
-  ['R', 'queue a fresh review of the pull request; asks y/n, costs one review when it runs'],
+  [
+    'R',
+    'ask for a fresh review of the pull request (asks y/n); PRowlet says "already reviewed at its current head" when there is nothing new',
+  ],
   ['p', 'pause reviewing, or resume when it is paused'],
   ['c', 'copy the pull request link (macOS pbcopy); shows it when it cannot copy'],
   ['o', 'show the link; opening a browser comes in a later change'],
@@ -388,9 +395,9 @@ function helpLines(width: number): Line[] {
 
 const KEYS: Record<UiState['screen'], string> = {
   inbox:
-    'j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
+    'j/k move  enter open  d dismiss  R ask for review  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
   detail:
-    'esc back  j/k scroll  d dismiss  R review again  p pause  c copy link  o link  ? help  q quit',
+    'esc back  j/k scroll  d dismiss  R ask for review  p pause  c copy link  o link  ? help  q quit',
   activity: 'esc back  j/k scroll  r refresh  p pause  ? help  q quit',
   help: 'esc back  q quit',
 }
@@ -398,13 +405,20 @@ const KEYS: Record<UiState['screen'], string> = {
 function confirmText(state: UiState): string | null {
   const { confirm } = state
   if (confirm === null) return null
-  const name = who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item)
+  const name = clip(
+    safe(who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item)),
+    24,
+  )
   return confirm.action === 'dismiss'
-    ? `Dismiss ${safe(name)} from your inbox on this Mac only? (y/n)`
-    : `Queue a fresh review of ${safe(name)} (costs one review when it runs)? (y/n)`
+    ? `Dismiss ${name} from your inbox on this Mac only? (y/n)`
+    : `Ask for a fresh review of ${name}? It says if already reviewed. (y/n)`
 }
 
-function footerLines(state: UiState, width: number): Line[] {
+/** The bottom of the screen in the order it is dropped from when the window is short: notice, then health. */
+function footerParts(
+  state: UiState,
+  width: number,
+): { rule: Line; health: Line[]; notice: Line[]; keys: Line } {
   const health = wrap(
     healthLine(state.snapshot.inbox.health, state.snapshot.inbox.generatedAt),
     width - 2,
@@ -415,7 +429,19 @@ function footerLines(state: UiState, width: number): Line[] {
   const notice = state.notice === null ? [] : paragraph(state.notice, 'bright', width).slice(0, 3)
   const keys: Line =
     asked === null ? [span(` ${KEYS[state.screen]}`, 'dim')] : [span(` ${asked}`, 'bright')]
-  return [[span(RULE.repeat(width), 'dim')], ...health, ...notice, clipLine(keys, width)]
+  return { rule: [span(RULE.repeat(width), 'dim')], health, notice, keys: clipLine(keys, width) }
+}
+
+/** Header, footer and the lines left for the body. In a short window the notice and then the health lines give way; the last footer line stays. */
+function layout(state: UiState, view: View): { head: Line[]; foot: Line[]; room: number } {
+  const { columns: width, rows } = view
+  const head = headerLines(state, width)
+  const parts = footerParts(state, width)
+  const fits = (foot: Line[]): boolean => head.length + foot.length <= rows
+  let foot = [parts.rule, ...parts.health, ...parts.notice, parts.keys]
+  if (!fits(foot)) foot = [parts.rule, ...parts.health, parts.keys]
+  if (!fits(foot)) foot = [parts.rule, parts.keys]
+  return { head, foot, room: Math.max(0, rows - head.length - foot.length) }
 }
 
 function body(state: UiState, width: number, height: number): Line[] {
@@ -472,18 +498,39 @@ function paint(line: Line, width: number, color: ColorMode): string {
   return `${spans.map((s) => `${sgr(s.tone, color)}${s.text}`).join('')}${RESET}`
 }
 
+const tooSmall = (view: View): boolean => view.columns < MIN_COLUMNS || view.rows < MIN_ROWS
+
+function bodyLines(state: UiState, width: number): Line[] | null {
+  switch (state.screen) {
+    case 'detail':
+      return detailLines(state, width)
+    case 'activity':
+      return activityLines(state, width)
+    case 'help':
+      return helpLines(width)
+    case 'inbox':
+      return null
+  }
+}
+
+/** How far the current screen can scroll: the lines past what fits. `render` stops showing more at this point. */
+export function maxScroll(state: UiState, view: View): number {
+  if (tooSmall(view)) return 0
+  const lines = bodyLines(state, view.columns)
+  if (lines === null) return 0
+  return Math.max(0, lines.length - layout(state, view).room)
+}
+
 /** The whole screen as `view.rows` strings. */
 export function render(state: UiState, view: View): string[] {
   const { columns: width, rows } = view
   let lines: Line[]
-  if (width < MIN_COLUMNS || rows < MIN_ROWS) {
+  if (tooSmall(view)) {
     lines = [[span(clip('the window is too small for PRowlet', width), 'normal')]]
   } else {
-    const head = headerLines(state, width)
-    const foot = footerLines(state, width)
-    const room = Math.max(0, rows - head.length - foot.length)
-    const middle = body(state, width, room)
-    const filler = Array.from({ length: Math.max(0, room - middle.length) }, blank)
+    const { head, foot, room } = layout(state, view)
+    const middle = body(state, width, room).slice(0, room)
+    const filler = Array.from({ length: room - middle.length }, blank)
     lines = [...head, ...middle, ...filler, ...foot]
   }
   const painted = lines.slice(0, rows).map((l) => paint(clipLine(l, width), width, view.color))

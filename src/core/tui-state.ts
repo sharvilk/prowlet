@@ -86,7 +86,7 @@ export function initialState(snapshot: Snapshot): UiState {
   )
 }
 
-/** Fresh data in: the selection stays on the same item when it is still there; detail closes when its item is gone. */
+/** Fresh data in: the selection stays on the same item when it is still there; detail (or help over it) leaves it when its item is gone. */
 export function withData(state: UiState, snapshot: Snapshot): UiState {
   const rows = rowsOf(snapshot)
   const found =
@@ -100,11 +100,14 @@ export function withData(state: UiState, snapshot: Snapshot): UiState {
     selectedId: rows[cursor]?.item.id ?? null,
   }
   if (!gone) return next
-  const closed = next.confirm !== null || next.screen === 'detail'
+  // detail, or help opened over a detail, is about the item that is gone: both go back to the inbox
+  const onItem = next.screen === 'detail' || (next.screen === 'help' && next.back === 'detail')
+  const closed = next.confirm !== null || onItem
   return {
     ...next,
     confirm: null,
     screen: next.screen === 'detail' ? 'inbox' : next.screen,
+    back: next.screen === 'help' && next.back === 'detail' ? 'inbox' : next.back,
     scroll: next.screen === 'detail' ? 0 : next.scroll,
     notice: closed ? 'that item is no longer on the list' : next.notice,
   }

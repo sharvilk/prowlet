@@ -2390,16 +2390,16 @@ question while one is open.
 | `?` | everywhere | help; `?` or Esc leaves it |
 | `r` | not on help | refresh now |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
-| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("queue a fresh review of ... (costs one review when it runs)?"), then `review`, which queues the job |
+| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("ask for a fresh review of ...? It says if already reviewed."), then `review`, which queues the job, or answers "already reviewed at its current head" when there is nothing new |
 | `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
 | `c` | inbox, detail | `copy` the link |
 | `o` | inbox, detail | shows the link and says opening a browser comes in a later change |
-| `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only as the only key of their input chunk: in a longer chunk (a paste, type-ahead such as `dy`) they are ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
+| `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only when their input arrived after the question was drawn (input chunks are numbered as they arrive, and the number is noted when the question is drawn): a paste such as `dy`, or a `y` typed while a copy or a refresh was still running, is ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
 | `q` | everywhere but a question | quit, exit 0 |
 | Ctrl-C | everywhere, even a question | quit, exit 130 |
 
 Any other key does nothing and clears the notice. A refresh that drops the selected item closes its question and a
-detail of it, with the notice "that item is no longer on the list".
+detail of it, with the notice "that item is no longer on the list"; the same when help was opened over that detail, where Esc then goes to the inbox instead of another pull request's detail.
 
 ### The actions call the same core as the commands
 
@@ -2431,7 +2431,7 @@ drawing.
 
 A frame is `HOME`, then every line followed by an erase-to-end-of-line, joined by CR LF, in one `write`: no clear, so no
 flicker. Colour mode pads each line to the full width so the background has no gaps; plain mode does not. A resize event
-draws again at the new size; a window under 20 columns or 6 rows shows "the window is too small for PRowlet". Colour is
+draws again at the new size; a window under 20 columns or 6 rows shows "the window is too small for PRowlet". In a window too short for the header and footer, the notice lines and then the health lines are dropped; the last footer line (the question or the keys) always stays. Scrolling stops at the last screenful: `draw` limits the scroll to `maxScroll` (from the render module) before it renders, so one Up moves the view at once after holding Down. Colour is
 off for `--plain`, a non-empty `NO_COLOR` and `TERM=dumb`; otherwise true colour when `COLORTERM` is `truecolor` or
 `24bit`, and the nearest 256 colours when it is not. The palette: #0B0E14 background, #5CF25C bright (title, marker, what
 needs you), #2FB84A secondary text, #17702F rules and hints (and the selection bar's background), #D8FFD8 text.

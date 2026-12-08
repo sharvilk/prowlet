@@ -280,6 +280,20 @@ describe('new data', () => {
     assert.match(next.notice ?? '', /no longer on the list/)
   })
 
+  it('sends Esc from help to the inbox when the detail it was opened over lost its item', () => {
+    const help = at('j', 'enter', '?')
+    const next = withData(help, snapshot({ needsYou: [NEEDS_FIRST], recent: [RECENT_SECOND] }))
+    assert.equal(next.screen, 'help')
+    assert.match(next.notice ?? '', /no longer on the list/)
+    const back = reduce(next, 'escape').state
+    assert.equal(back.screen, 'inbox')
+  })
+
+  it('keeps Esc from help on the detail while its item is still there', () => {
+    const next = withData(at('j', 'enter', '?'), snapshot({ recent: [RECENT_SECOND] }))
+    assert.equal(reduce(next, 'escape').state.screen, 'detail')
+  })
+
   it('closes a question about an item that is gone', () => {
     const asking = reduce(at('j'), 'd').state
     const next = withData(asking, snapshot({ needsYou: [NEEDS_FIRST], recent: [] }))

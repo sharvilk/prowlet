@@ -4,13 +4,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { clip, render, widthOf, wrap } from '../../src/core/tui-render.js'
+import { clip, maxScroll, render, widthOf, wrap } from '../../src/core/tui-render.js'
 import type { View } from '../../src/core/tui-render.js'
 import { initialState, reduce } from '../../src/core/tui-state.js'
 import type { UiState } from '../../src/core/tui-state.js'
 import {
   NEEDS_FIRST,
+  NOW,
   PALETTE_ESCAPE,
+  health,
   escapesOf,
   hasControl,
   item,
@@ -43,7 +45,7 @@ describe('the inbox screen, plain', () => {
       '',
       '--------------------------------------------------------------------------------',
       '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
-      ' j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link …',
+      ' j/k move  enter open  d dismiss  R ask for review  p pause  c copy link  o lin…',
     ])
   })
 
@@ -62,7 +64,7 @@ describe('the inbox screen, plain', () => {
       '',
       '-'.repeat(120),
       '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
-      ' j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
+      ' j/k move  enter open  d dismiss  R ask for review  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
     ])
   })
 
@@ -92,7 +94,7 @@ describe('the inbox screen, plain', () => {
     const review = render(keys(inbox(), 'R'), plainView(80, 12))
     assert.equal(
       review[11],
-      ' Queue a fresh review of acme/api#412 (costs one review when it runs)? (y/n)',
+      ' Ask for a fresh review of acme/api#412? It says if already reviewed. (y/n)',
     )
   })
 
@@ -170,7 +172,7 @@ describe('the other screens, plain', () => {
       'esc backspace',
       'refresh',
       'dismiss',
-      'queue a fresh review of the pull request',
+      'ask for a fresh review of the pull request',
       'pause',
       'copy',
       'browser',
@@ -358,6 +360,30 @@ describe('widths', () => {
     assert.equal(clip('abc', 0), '')
   })
 
+  it('counts the squared and enclosed emoji as two cells', () => {
+    for (const ch of ['🆕', '🆗', '🀄', '🈁', '🃏', '🆎', '🆑', '🆚'])
+      assert.equal(widthOf(ch), 2, ch)
+    assert.equal(widthOf('🅰'), 1)
+  })
+
+  it('never draws a row with those emoji wider than the window', () => {
+    const title = '🆕 🆗 🀄 🈁 add export for the uploader and every other worker 🆕 🆗 🀄 🈁 end'
+    const base = initialState(
+      snapshot({
+        needsYou: [item({ id: 5, number: 5, title, url: 'https://github.com/acme/api/pull/5' })],
+        recent: [],
+      }),
+    )
+    const drawn = (text: string): number =>
+      [...text].reduce((sum, ch) => sum + (/[🆕🆗🀄🈁]/u.test(ch) ? 2 : 1), 0)
+    for (const columns of [30, 50, 80]) {
+      for (const state of [base, keys(base, 'enter'), keys(base, 'a')]) {
+        for (const line of render(state, plainView(columns, 16)))
+          assert.ok(drawn(strip(line)) <= columns, `${columns}: ${line}`)
+      }
+    }
+  })
+
   it('wraps at spaces and breaks a word that is longer than the line', () => {
     assert.deepEqual(wrap('one two three', 7), ['one two', 'three'])
     assert.deepEqual(wrap('abcdefghij', 4), ['abcd', 'efgh', 'ij'])
@@ -413,5 +439,42 @@ describe('text from outside', () => {
       plainView(80, 14),
     )
     assert.ok(out.some((l) => l.includes('https://github.com/acme/api/pull/412')))
+  })
+})
+
+describe('a very short window', () => {
+  it('keeps the question on screen, dropping the notice and the health lines first', () => {
+    const paused = snapshot({
+      health: health({ paused: { by: 'you', since: NOW - 3_600_000 } }),
+    })
+    const asking = keys(initialState(paused), 'd')
+    const noticed = { ...asking, notice: 'press y or n' }
+    for (const rows of [6, 7, 8]) {
+      const out = render(noticed, plainView(80, rows))
+      assert.equal(out.length, rows)
+      assert.ok(out.at(-1)?.includes('(y/n)'), `${rows}: ${out.at(-1)}`)
+    }
+  })
+
+  it('shows the key line when nothing is asked', () => {
+    const out = render(inbox(), plainView(80, 6))
+    assert.ok(out.at(-1)?.includes('j/k move'))
+  })
+})
+
+describe('how far a screen scrolls', () => {
+  it('is what render can show: zero on the inbox, then the lines past the window', () => {
+    const view = plainView(80, 10)
+    assert.equal(maxScroll(inbox(), view), 0)
+    const help = keys(inbox(), '?')
+    const most = maxScroll(help, view)
+    assert.ok(most > 0)
+    const atEnd = render({ ...help, scroll: most }, view)
+    assert.deepEqual(render({ ...help, scroll: most + 40 }, view), atEnd)
+    assert.notDeepEqual(render({ ...help, scroll: most - 1 }, view), atEnd)
+  })
+
+  it('is zero in a window too small to draw', () => {
+    assert.equal(maxScroll(keys(inbox(), '?'), plainView(10, 3)), 0)
   })
 })
