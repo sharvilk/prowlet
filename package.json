@@ -1,7 +1,7 @@
 {
   "name": "prowlet",
   "private": true,
-  "version": "0.1.0-beta.4",
+  "version": "0.1.0-beta.5",
   "description": "Reviews the pull requests that ask for you with your own Claude and leaves a private draft for you to edit and send, or posts a Comment where you say so.",
   "keywords": [
     "github",
