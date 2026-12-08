@@ -1,24 +1,24 @@
 // `prowlet inbox [--json]`: what needs you, what finished lately and whether PRowlet is healthy, read from the
-// state database only (GitHub is not asked, so a pull request that closed since is hidden only once the
-// background service has noticed). The human screen shows PRowlet's fixed words and, quoted, each pull request's
+// state database only (GitHub is not asked). "Needs you" means untouched as far as PRowlet has checked: the
+// service looks at an item once, when its 4-hour reminder goes out. The human screen shows PRowlet's fixed words and, quoted, each pull request's
 // cleaned title; `--json` prints the document `inboxView` returns, on one line.
 //
 //   prowlet inbox   2 need you
 //
 //     needs you
 //       acme/api#412  needs you  2 h ago  “Add retry to the uploader”
-//         The diff is too big to review in full
+//         The pull request comes from a fork, so it needs your own review.
 //         https://github.com/acme/api/pull/412
 //
 //     recent (last 24 h)
-//       approved   acme/auth#31  12 min ago  “Bump the session library”
+//       acme/auth#31  approved  12 min ago  “Bump the session library”
 //
 //     running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
 
 import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
 import { describeCounts, headline, quoteTitle } from './notifyEvent.js'
-import { INBOX_ROWS, inboxDocument, inboxView, readHealth } from './views.js'
+import { INBOX_CANDIDATE_LIMIT, INBOX_ROWS, inboxDocument, inboxView, readHealth } from './views.js'
 import type { HealthView, InboxItem } from './views.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
@@ -33,10 +33,12 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
     const now = clock.now()
     const zone = config.schedule.timeZone
     const health = readHealth(store, await app.lock.inspect(), zone, now)
+    const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT)
     const view = inboxView(
       {
         notifications: store.listRecent(INBOX_ROWS),
-        waiting: store.listInboxCandidates(),
+        waiting,
+        superseding: store.listSupersedingNotifications(waiting),
         jobs: store.listJobs(['queued', 'backlog', 'reviewing']),
         state: store.getState(),
         now,

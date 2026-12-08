@@ -2227,12 +2227,13 @@ window or a script reading them later shows the same facts.
 
 ```text
   store rows                                     views.ts (pure)                 who prints it
-  waiting rows (listInboxCandidates) ─┐
-  notifications (listRecent 500)     ─┤
+  waiting rows (listInboxCandidates 1000) ─┐
+  newer rows per pull (listSupersedingNotifications) ─┤
+  notifications (listRecent 500, for recent) ─┤
   jobs (queued/backlog/reviewing)    ─┼─► inboxView ───► { needsYou, recent, counts } ─► command-inbox.ts (screen, --json)
   state (holds, pause, breaker)      ─┤                          ▲
   lock, jobs, usage rows, today      ─┴─► readHealth ─► healthView ─► health ┘      ─► command-status.ts (its rows)
-  events                          ───► activityView        pullView (one pull request) and usageView: data only, no command yet
+  events                          ───► activityView        pullView (one pull request): data only, no command yet; usageView feeds prowlet usage
 ```
 
 What each function decides, from the code:
@@ -2240,10 +2241,10 @@ What each function decides, from the code:
 | Function | Decides |
 | --- | --- |
 | `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts and today's reviews and usage. |
-| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and not touched since (`lastTouchedAt` null or earlier than when it was sent, which is the rule `reminder.ts` and `listWaiting` use, except that an item whose reminder went out stays, and one not sent yet is listed from its creation). A notice about PRowlet itself (a condition) waits while `conditionStands` says it still stands. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates` (SQL: the two waiting kinds, not dry, not touched since sent or created; newest 1000), not from the newest-500 window, so an old waiting item is never cut off by newer rows; reminders and touch-retry times do not hide it. When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most. |
-| superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows the pull request moved on: a later non-reminder notice about it for another head, a later waiting item for it, or a job queued later for another head. A closed pull request is known only through `lastTouchedAt`, which the service's touched check writes from GitHub; the inbox never calls GitHub. |
+| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from its reminder pass (`notifySender.ts`, `markTouched`), which reads GitHub for the rows `listWaiting` returns, so only rows with `reminded = 0`. A row is marked `reminded = 1` when its reminder goes out at 4 hours, and also when there was nothing to send to (`markHandled`) or a send was given up. So an item is checked at most once, at its 4-hour reminder, and only if a notification went out; after that it stays in `needsYou` until its pull request gets a newer head or a newer notice (the supersede rules). The inbox does not claim the service notices every handled item. A notice about PRowlet itself (a condition) waits while `conditionStands` says it still stands. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true when that list came back full: older rows are not shown. Condition rows that no longer stand count toward the limit until touched, because the state that says so is not in the table. When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most. |
+| superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, or a job queued later for another head) or a newer notice for the same condition stands. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (it scans the notifications table, which is small; no index, schema stays at 13), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's one check at the 4-hour reminder; the inbox never calls GitHub. |
 | `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first. |
-| `activityView`, `usageView` | The history, newest first and cut to a limit; the attempts with the sums for today, 7 days and all time (the same as `prowlet usage --json`). |
+| `activityView`, `usageView` | The history, newest first and cut to a limit; the attempts with the sums for today, 7 days and all time. `prowlet usage` takes its sums from `usageView`. |
 
 Outside text: a pull request's title is the only text a stranger wrote. `cleanText` runs the notifier's `cleanLine`
 (control, invisible and direction characters out, one line), redacts secrets and home paths, then cuts to the
@@ -2259,7 +2260,7 @@ prowlet inbox   1 needs you
 
   needs you
     acme/api#412  needs you  2 h ago  “Add retry to the uploader”
-      The diff is too big to review in full
+      The pull request comes from a fork, so it needs your own review.
       https://github.com/acme/api/pull/412
 
   recent (last 24 h)
@@ -2271,16 +2272,17 @@ prowlet inbox   1 needs you
 and `prowlet inbox --json` prints `inboxDocument(view)` on one line: the view with every absolute time as ISO 8601 text
 (`generatedAt`, each item's `at`, `lastCheckAt`, every `until` and `since`), as `prowlet usage --json` writes times;
 `ageMs` stays a number. The conversion lives in `inboxDocument`, so `healthView` keeps numbers for `prowlet status`. The
-document, version 1, is `{ version, generatedAt, counts: { needsYou, superseded }, needsYou: Item[], recent: Item[],
+document, version 1, is `{ version, generatedAt, counts: { needsYou, superseded }, truncated, needsYou: Item[], recent: Item[],
 health }`, with `Item = { id, kind, repo, number, title, why, counts, at, ageMs, url }`; every field is described in
 [../../README.md](../../README.md#the-inbox-and-its-json), with an example. The keys are camelCase.
 
 - `"version": 1` changes only when a field is removed or its meaning changes.
 - Consumers must ignore fields and `kind` values they do not know.
-- `counts` holds only the keys that are present, plus the null cases.
+- An item's `counts` lists only the severities found (a missing key means none) and is null when it has none; the
+  top-level `counts` always has `needsYou` and `superseded`.
 
 `readHealth(store, lock, zone, now)` reads the rows `healthView` needs (the jobs, today's reviews, two days of usage), so
-`status` and `inbox` build health the same way. `DAY_MS` is the one day constant.
+`status` and `inbox` build health the same way.
 
 A stored repository that is not a plain `owner/name` (the allowed characters, no `.` or `..` part) is cleaned like any
 outside text before it is shown, in the screen and the JSON; the link is null for it. The condition key (`breaker`,

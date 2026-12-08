@@ -195,7 +195,7 @@ prowlet inbox   2 need you
 
   needs you
     acme/api#412  needs you  2 h ago  “Add retry to the uploader”
-      The diff is too big to review in full
+      The pull request comes from a fork, so it needs your own review.
       https://github.com/acme/api/pull/412
     acme/web#58  draft ready  35 min ago  “Rename the settings page”
       1 major, 2 nits
@@ -207,16 +207,21 @@ prowlet inbox   2 need you
   running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
 ```
 
-- **Needs you** is every notification of the kind "draft ready" or "needs you" that has not been touched since it was
-  sent (you submitted or deleted the pending review, the head moved, or the pull request closed: PRowlet's background
-  service notices these and marks the item touched). Newest first. A notice about PRowlet itself (reviews failing in a
-  row, the Claude usage limit, an administrator's switch-off) is listed too, with no pull request and no link, for as
-  long as that condition lasts. The same condition raised twice shows one notice, the newest. Every waiting item is
-  looked at, however many newer rows the store holds (up to the newest 1000 of them).
+- **Needs you** is every notification of the kind "draft ready" or "needs you" that is untouched as far as PRowlet has
+  checked. PRowlet's background service reads GitHub for an item once: when its 4-hour reminder goes out, and only if a
+  notification was sent (an item with nobody to send to, or one whose send was given up, is never checked). If you
+  submitted or deleted the pending review, or the pull request closed, by then, the item is marked touched and leaves
+  the list. After that one check an item stays listed until its pull request gets a newer head or a newer notice (see
+  superseded below), so an item you handled later can still show. Newest first. A notice about PRowlet itself (reviews
+  failing in a row, the Claude usage limit, an administrator's switch-off) is listed too, with no pull request and no
+  link, for as long as that condition lasts. The same condition raised twice shows one notice, the newest. The inbox
+  looks at the newest 1000 untouched draft-ready and needs-you rows; older ones are not shown, and `truncated` says so
+  (a notice about a condition that no longer stands counts until it is marked touched).
 - **Hidden as superseded:** an item is not listed when the store already shows its pull request moved on: a later
-  notice about another head, a later item for the same pull request, or a review queued later for another head. The
-  count of hidden items is `counts.superseded`. A pull request that closed is hidden only once the service has marked it
-  touched, because the inbox does not call GitHub.
+  notice about another head, a later item for the same pull request, or a review queued later for another head; an
+  older notice for a condition that a newer notice stands for is hidden the same way. The count of hidden items is
+  `counts.superseded`: items whose pull request moved on, or for which a newer notice for the same condition stands.
+  Those lookups read the store by pull request, so a superseded item does not come back however many newer rows exist.
 - **Recent** is the approved, "no findings", posted (a Comment review PRowlet posted) and failed outcomes of the last 24
   hours, newest first, at most 10. Dry runs are never listed.
 - A pull request's title is written by someone else, so it is shown cleaned (one line, no invisible or control
@@ -229,14 +234,16 @@ ISO 8601 text (`2026-11-25T21:00:00.000Z`, as in `prowlet usage --json`) for eve
 
 - `"version": 1` changes only when a field is removed or its meaning changes.
 - Consumers must ignore fields and `kind` values they do not know.
-- `counts` holds only the keys that are present, plus the null cases.
+- An item's `counts` lists only the severities found (a missing key means none) and is null when it has none; the
+  top-level `counts` always has `needsYou` and `superseded`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `version` | number | `1`: the shape of this document |
 | `generatedAt` | text | when it was made, ISO 8601 |
 | `counts.needsYou` | number | the length of `needsYou` |
-| `counts.superseded` | number | waiting items hidden because their pull request moved on |
+| `counts.superseded` | number | waiting items hidden because their pull request moved on or a newer notice for the same condition stands |
+| `truncated` | boolean | true when the list was cut at the newest 1000 untouched draft-ready and needs-you rows; older ones are not shown |
 | `needsYou` | list | what waits on you, newest first (items below) |
 | `recent` | list | the last day's outcomes, newest first, at most 10 (items below) |
 | `health` | object | PRowlet's own state (below) |
@@ -275,7 +282,7 @@ An item of `needsYou` or `recent`:
 An example, with invented repositories:
 
 ```json
-{"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0},"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The diff is too big to review in full","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
+{"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0},"truncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
 ```
 
 ## Coming next: the menu bar and the PRowlet window

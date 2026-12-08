@@ -6,6 +6,7 @@ import { describe, it } from 'node:test'
 
 import type { StoredNotification } from '../../src/core/notifications.js'
 import {
+  INBOX_CANDIDATE_LIMIT,
   INBOX_VERSION,
   DAY_MS,
   RECENT_MAX,
@@ -95,7 +96,7 @@ const inbox = (
   state = INITIAL_WATCH_STATE,
 ): ReturnType<typeof inboxView> =>
   inboxView(
-    { notifications, waiting: notifications, jobs, state, now: NOW },
+    { notifications, waiting: notifications, superseding: notifications, jobs, state, now: NOW },
     healthView(healthInput({ state })),
   )
 
@@ -290,7 +291,14 @@ describe('inboxView: a superseded item', () => {
     const old = note()
     const later = note({ kind: 'approved', headSha: 'c'.repeat(40) })
     const view = inboxView(
-      { notifications: [later], waiting: [old], jobs: [], state: INITIAL_WATCH_STATE, now: NOW },
+      {
+        notifications: [later],
+        waiting: [old],
+        superseding: [later],
+        jobs: [],
+        state: INITIAL_WATCH_STATE,
+        now: NOW,
+      },
       healthView(healthInput()),
     )
     assert.deepEqual(view.counts, { needsYou: 0, superseded: 1 })
@@ -316,6 +324,17 @@ describe('inboxView: a superseded item', () => {
   it('is not hidden by a notice about a different pull request', () => {
     const view = inbox([note(), note({ number: 9, headSha: 'c'.repeat(40) })])
     assert.equal(view.needsYou.find((i) => i.number === 412) !== undefined, true)
+  })
+})
+
+describe('inboxView: truncated', () => {
+  it('is false below the limit and true when the candidates fill it', () => {
+    assert.equal(inbox([note()]).truncated, false)
+    const full = Array.from({ length: INBOX_CANDIDATE_LIMIT }, (_, i) => note({ number: 1000 + i }))
+    const view = inbox(full)
+    assert.equal(view.truncated, true)
+    assert.equal(view.counts.needsYou, INBOX_CANDIDATE_LIMIT)
+    assert.equal(inboxDocument(view).truncated, true)
   })
 })
 

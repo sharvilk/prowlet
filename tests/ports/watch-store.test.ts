@@ -1298,6 +1298,64 @@ describe('the notification outbox', () => {
     second.store.close()
   })
 
+  it('lists inbox candidates newest first up to the limit, reminded rows included, dry and touched out', async () => {
+    const store = await openWatchStore(':memory:')
+    const raise = (over: Partial<NewNotification>): number => {
+      const id = store.raiseNotification(note({ kind: 'draft_ready', ...over }))
+      assert.ok(id)
+      store.markSent(id, 200)
+      return id
+    }
+    const reminded = raise({ number: 1, episode: 'a' })
+    const first = store.listRecent(5).find((n) => n.id === reminded)
+    assert.ok(first)
+    assert.equal(
+      store.raiseReminder(reminded, { ...first, kind: 'reminder', episode: 'r', createdAt: 300 }),
+      true,
+    )
+    const touched = raise({ number: 2, episode: 'b' })
+    store.markTouched(touched, 300)
+    raise({ number: 3, episode: 'c', dry: true })
+    raise({ number: 4, episode: 'd', kind: 'approved' })
+    const newest = raise({ number: 5, episode: 'e', kind: 'needs_you' })
+    assert.deepEqual(
+      store.listInboxCandidates(10).map((n) => n.id),
+      [newest, reminded],
+    )
+    assert.deepEqual(
+      store.listInboxCandidates(1).map((n) => n.id),
+      [newest],
+    )
+    store.close()
+  })
+
+  it('lists what can supersede candidates: newer, not dry, not a reminder, same pull request only', async () => {
+    const store = await openWatchStore(':memory:')
+    const raise = (over: Partial<NewNotification>): number => {
+      const id = store.raiseNotification(note({ kind: 'draft_ready', ...over }))
+      assert.ok(id)
+      return id
+    }
+    const older = raise({ number: 1, episode: 'o', kind: 'approved' })
+    const candidate = raise({ number: 1, episode: 'c' })
+    const other = raise({ number: 2, episode: 'x' })
+    const later = raise({ number: 1, episode: 'l', kind: 'no_findings', headSha: 'b'.repeat(40) })
+    raise({ number: 1, episode: 'd', kind: 'no_findings', dry: true })
+    raise({ number: 1, episode: 'r', kind: 'reminder' })
+    raise({ number: 3, episode: 'z' })
+    for (let i = 0; i < 520; i++) raise({ number: 100 + i, episode: `n${i}`, kind: 'approved' })
+    const found = store.listSupersedingNotifications(
+      store.listRecent(2000).filter((n) => n.id === candidate || n.id === other),
+    )
+    assert.deepEqual(
+      found.map((n) => n.id).sort((a, b) => a - b),
+      [later],
+    )
+    assert.ok(!found.some((n) => n.id === older))
+    assert.deepEqual(store.listSupersedingNotifications([]), [])
+    store.close()
+  })
+
   it('keeps every handled notification when notifications_kept is not set', async () => {
     const store = await openWatchStore(':memory:')
     for (let n = 0; n < 1005; n++) {

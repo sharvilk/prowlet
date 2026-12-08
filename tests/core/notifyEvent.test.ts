@@ -25,6 +25,12 @@ const event: NotifyEvent = {
 }
 
 describe('cleanLine', () => {
+  it('drops every default-ignorable character and keeps ordinary text', () => {
+    assert.equal(cleanLine('a\u00adb\u3164c\uffa0d\ufe0fe\u{e0100}f', 100), 'abcdef')
+    assert.equal(cleanLine('caf\u00e9 na\u00efve 日本語 😀 👍🏽', 100), 'café naïve 日本語 😀 👍🏽')
+    assert.equal(cleanLine('👩\u200d💻', 100), '👩💻')
+  })
+
   it('turns line breaks and tabs into one space and drops control and invisible characters', () => {
     const bidi = String.fromCodePoint(0x202e)
     assert.equal(cleanLine(`a\nb\r\n\tc${bidi}d\u0000e\u001b[31m`, 100), 'a b cde[31m')

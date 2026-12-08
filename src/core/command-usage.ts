@@ -21,13 +21,13 @@
 import type { CommandContext } from './commands.js'
 import { formatCount, formatDuration, formatUsd, isMarked, orDash } from './usage.js'
 import type { UsageTotals } from './usage.js'
-import { attemptsOf, totalsOf } from './usageReport.js'
 import type { UsageAttempt } from './usageReport.js'
 import { formatLocal, localDay } from './zonedTime.js'
+import { DAY_MS, usageView } from './views.js'
+import type { UsageView } from './views.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
 const SYNOPSIS = 'usage [--today | --days <n> | --all] [--json]'
-const DAY_MS = 24 * 60 * 60 * 1000
 export const DEFAULT_USAGE_DAYS = 7
 export const MAX_USAGE_DAYS = 3650
 
@@ -129,7 +129,7 @@ function attemptRow(a: UsageAttempt, zone: string): string[] {
   ]
 }
 
-function totalRow(label: string, t: ReturnType<typeof totalsOf>): string[] {
+function totalRow(label: string, t: UsageView['totals']['today']): string[] {
   const [input, output, read, write, usd] = numbers(t)
   const attempts = `${t.attempts} ${t.attempts === 1 ? 'attempt' : 'attempts'}`
   return [
@@ -157,15 +157,13 @@ export async function usageCommand(context: CommandContext): Promise<number> {
   return withState(context, async ({ config, store }) => {
     const now = context.ports.clock.now()
     const zone = config.schedule.timeZone
+    const { attempts: all, totals } = usageView(store.listUsage(null), zone, now)
     const today = localDay(now, zone)
-    const all = attemptsOf(store.listUsage(null))
-    const inToday = all.filter((a) => localDay(a.at, zone) === today)
-    const inWeek = all.filter((a) => a.at >= now - DEFAULT_USAGE_DAYS * DAY_MS)
     const shown =
       window.kind === 'all'
         ? all
         : window.kind === 'today'
-          ? inToday
+          ? all.filter((a) => localDay(a.at, zone) === today)
           : all.filter((a) => a.at >= now - window.days * DAY_MS)
 
     if (json) {
@@ -173,7 +171,7 @@ export async function usageCommand(context: CommandContext): Promise<number> {
         `${JSON.stringify({
           window: windowTitle(window),
           attempts: shown.map((a) => ({ ...a, at: new Date(a.at).toISOString() })),
-          totals: { today: totalsOf(inToday), last7Days: totalsOf(inWeek), allTime: totalsOf(all) },
+          totals,
         })}\n`,
       )
       return EXIT_OK
@@ -185,9 +183,9 @@ export async function usageCommand(context: CommandContext): Promise<number> {
     const table = [
       COLUMNS.map(([title]) => title),
       ...shown.map((a) => attemptRow(a, zone)),
-      totalRow('today', totalsOf(inToday)),
-      totalRow('last 7 days', totalsOf(inWeek)),
-      totalRow('all time', totalsOf(all)),
+      totalRow('today', totals.today),
+      totalRow('last 7 days', totals.last7Days),
+      totalRow('all time', totals.allTime),
     ]
     const lines = layout(table)
     const split = 1 + shown.length
@@ -195,7 +193,7 @@ export async function usageCommand(context: CommandContext): Promise<number> {
     if (shown.length === 0) out.push('  no review attempts in this window')
     else out.push(...lines.slice(0, split))
     out.push('', ...lines.slice(split), '')
-    const marked = shown.some((a) => isMarked(a.totals)) || isMarked(totalsOf(all))
+    const marked = shown.some((a) => isMarked(a.totals)) || isMarked(totals.allTime)
     if (marked) out.push(`  ${UNREPORTED_NOTE}`)
     out.push(`  ${WINDOW_NOTE}`, `  ${USAGE_NOTE}`)
     context.io.out(`${out.join('\n')}\n`)

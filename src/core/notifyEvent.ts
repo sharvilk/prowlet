@@ -81,7 +81,12 @@ export const LIMITS = {
 
 const ELLIPSIS = '…'
 
-/** Controls, the byte-order mark, zero-width and direction-changing characters (the Arabic letter mark too), the combining grapheme joiner, the Mongolian vowel separator, tag characters, and line and paragraph separators. */
+// Every character the Unicode standard marks as ignorable when displayed (soft hyphen, Hangul fillers,
+// variation selectors and the like), the same property `markup.ts` strips. A zero-width joiner inside an
+// emoji sequence is dropped too, so such a sequence may show as separate emoji.
+const IGNORABLE = /^\p{Default_Ignorable_Code_Point}$/u
+
+/** Controls, the invisible and direction-changing characters, tag characters, and line and paragraph separators. */
 function isDroppedCodePoint(cp: number): boolean {
   return (
     cp <= 0x1f ||
@@ -95,7 +100,8 @@ function isDroppedCodePoint(cp: number): boolean {
     cp === 0xfeff ||
     (cp >= 0xe0000 && cp <= 0xe0fff) ||
     (cp >= 0xfff9 && cp <= 0xfffb) ||
-    (cp >= 0xd800 && cp <= 0xdfff)
+    (cp >= 0xd800 && cp <= 0xdfff) ||
+    (cp >= 0xad && IGNORABLE.test(String.fromCodePoint(cp)))
   )
 }
 

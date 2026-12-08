@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { main } from '../../src/core/cli.js'
 import type { ConfigFile, Ports } from '../../src/core/ports.js'
+import { reminderNotification } from '../../src/core/notifications.js'
 import type { NewNotification } from '../../src/core/notifications.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
@@ -105,7 +106,7 @@ describe('prowlet inbox', () => {
       reviewId: null,
       counts: null,
       title: 'Big one',
-      summary: 'The diff is too big to review in full',
+      summary: 'The pull request comes from a fork, so it needs your own review.',
     })
     sent(
       {
@@ -125,7 +126,7 @@ describe('prowlet inbox', () => {
         '',
         '  needs you',
         '    acme/api#7  needs you  2 h ago  “Big one”',
-        '      The diff is too big to review in full',
+        '      The pull request comes from a fork, so it needs your own review.',
         '      https://github.com/acme/api/pull/7',
         '    acme/api#412  draft ready  2 h ago  “Add retry to the uploader”',
         '      1 major',
@@ -151,6 +152,7 @@ describe('prowlet inbox', () => {
       'version',
       'generatedAt',
       'counts',
+      'truncated',
       'needsYou',
       'recent',
       'health',
@@ -158,6 +160,7 @@ describe('prowlet inbox', () => {
     assert.equal(doc['version'], 1)
     assert.equal(doc['generatedAt'], '2026-11-25T21:00:00.000Z')
     assert.deepEqual(doc['counts'], { needsYou: 1, superseded: 0 })
+    assert.equal(doc['truncated'], false)
     const [item] = doc['needsYou'] as Record<string, unknown>[]
     assert.deepEqual(item, {
       id: item?.['id'],
@@ -245,6 +248,35 @@ describe('prowlet inbox', () => {
       ['The old one'],
     )
     assert.equal(doc.recent.length, 10)
+  })
+
+  it('keeps a reminded item listed', async () => {
+    const id = sent({ title: 'Reminded one' }, T0 - 5 * HOUR)
+    const first = store.listRecent(5).find((n) => n.id === id)
+    assert.ok(first)
+    assert.equal(store.raiseReminder(id, reminderNotification(first, T0 - HOUR)), true)
+    const doc = JSON.parse((await run('inbox', '--json')).out) as { needsYou: { title: string }[] }
+    assert.deepEqual(
+      doc.needsYou.map((i) => i.title),
+      ['Reminded one'],
+    )
+  })
+
+  it('keeps a superseded item hidden although more than 500 newer rows exist', async () => {
+    sent({ title: 'Old draft', number: 1, headSha: 'a'.repeat(40) }, T0 - 6 * HOUR)
+    const id = store.raiseNotification(
+      row({ kind: 'no_findings', number: 1, headSha: 'b'.repeat(40), counts: null }),
+    )
+    assert.notEqual(id, null)
+    for (let i = 0; i < 520; i += 1) {
+      sent({ kind: 'approved', number: 1000 + i, title: `done ${i}`, counts: null }, T0 - MIN)
+    }
+    const doc = JSON.parse((await run('inbox', '--json')).out) as {
+      counts: unknown
+      needsYou: unknown[]
+    }
+    assert.deepEqual(doc.counts, { needsYou: 0, superseded: 1 })
+    assert.deepEqual(doc.needsYou, [])
   })
 
   it('lists a finished posted review under recent', async () => {
