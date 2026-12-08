@@ -42,6 +42,7 @@ describe('help', () => {
         'run',
         'status',
         'inbox',
+        'dismiss',
         'queue',
         'usage',
         'review',

@@ -1330,6 +1330,26 @@ describe('the notification outbox', () => {
     store.close()
   })
 
+  it('raises no reminder for an item touched since it was sent, though it was due', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = store.raiseNotification(note({ kind: 'draft_ready', episode: 'x' }))
+    assert.ok(id)
+    store.markSent(id, 200)
+    const row = store.listRecent(5).find((n) => n.id === id)
+    assert.ok(row)
+    store.markTouched(id, 250)
+    assert.equal(
+      store.raiseReminder(id, { ...row, kind: 'reminder', episode: 'r', createdAt: 300 }),
+      false,
+    )
+    assert.equal(
+      store.listRecent(10).filter((n) => n.kind === 'reminder').length,
+      0,
+      'no reminder row written',
+    )
+    store.close()
+  })
+
   it('lists inbox candidates newest first up to the limit, reminded rows included, dry and touched out', async () => {
     const store = await openWatchStore(':memory:')
     const raise = (over: Partial<NewNotification>): number => {

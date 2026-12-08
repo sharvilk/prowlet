@@ -2176,6 +2176,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-status.ts   command-queue.ts   command-review.ts   command-pause.ts   command-log.ts   command-run.ts   command-start.ts
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
+ command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
@@ -2352,6 +2353,34 @@ Errors: a bad configuration, a state database that cannot be opened or is newer,
 
 Tests: `tests/core/views.test.ts` (each function over seeded rows) and `tests/core/inbox-command.test.ts` (both outputs,
 cleaning, the fake token never present).
+
+## `prowlet dismiss` (`command-dismiss.ts`)
+
+```text
+ owner/repo#N | id ─► listInboxCandidates (untouched, not dry, draft_ready | needs_you; newest 1000)
+                          │ match by pull request (condition rows skipped) or by row id
+                          ▼
+   per row:  not sent yet? ─► markHandled   (never sent afterwards)
+             markTouched(now)               (what the service writes when it sees an item handled)
+             addEvent('dismissed')          (one `prowlet log` line each)
+```
+
+It reads and writes the state database only: no `github()`, no `tokens()`, no writer (a test builds ports that fail on
+any of them). Effects: the item leaves `prowlet inbox` (both outputs) because `lastTouchedAt` is no earlier than when it
+was sent; `listWaiting` and so the reminder never return it (a touched item is never reminded); `listTouchSweep` reads
+untouched rows only, so it is not swept; a notice for a new head of the pull request is a new row and shows as usual.
+By pull request it dismisses every untouched waiting row, including an older one a newer item already hides from the
+inbox, and the printed line says how many when there is more than one. A row older than the newest 1000 candidates is
+not reached. A dismissal that lands while the service's reminder check is reading the same item still stops the
+reminder: `raiseReminder` marks an item reminded only while it is untouched since it was sent.
+
+Lines (stdout, exit 0): `dismissed <n> item(s) for <repo>#<N>: off your inbox on this Mac only; nothing changed on
+GitHub`; `nothing to dismiss for <repo>#<N>|item <id>: no item of it is waiting on you`; `item <id> is a notice about
+PRowlet itself and cannot be dismissed: it clears when the condition clears` (a condition row, by id). A missing,
+extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#N | id>` and exits 2; a bad
+configuration or an unopenable database prints the same lines as every stateful command. The history line is the event
+kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
+kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
 
 ## The top-up pass (`panel.ts`)
 

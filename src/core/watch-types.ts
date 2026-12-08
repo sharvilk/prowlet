@@ -280,6 +280,7 @@ export type EventKind =
   | 'config_unreadable'
   | 'head_move'
   | 'request_reserve'
+  | 'dismissed'
 
 /** One thing PRowlet did: ids and a fixed sentence, never text from a pull request or from the model. */
 export type HistoryEvent = {
