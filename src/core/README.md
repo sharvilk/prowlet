@@ -2134,6 +2134,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
+ localApi.ts         the read-only local API: guards and endpoints, pure (below); command-window.ts starts it beside `start`
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
@@ -2190,6 +2191,9 @@ webhook = ""
 [clones]                       # PRowlet's own clone store under the state folder
 max_gib = 20                   # a new clone is refused once the store is this big; no limit unless set, 0 is none
 
+[window]                       # the local API of `prowlet start` (localApi.ts), 127.0.0.1 only
+# port = 47615                 # 1024 to 65535; takes effect at the next start
+
 [limits]                       # limits.ts: every key off until set, 0 is none (a whole number)
 # max_diff_chars = 500000      # a longer diff ends as too big
 # max_verified_findings = 20   # more findings skip the verifier
@@ -2227,7 +2231,7 @@ nothing is never silently accepted.
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
 setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
-a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
+a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `port`, or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file is not an error.
 
@@ -2332,6 +2336,139 @@ extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#
 configuration or an unopenable database prints the same lines as every stateful command. The history line is the event
 kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
 kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
+
+## The local API (`localApi.ts`, `command-window.ts`, `ports/window.ts`)
+
+**Where it sits:** this is the read-only base of the PRowlet window and the menu-bar icon (the README's "Coming next"):
+one service holds the reviews, the settings and the GitHub token, and the faces only read from it. No page, no browser
+launch and no icon exist yet; this step is the API and its guards. It runs inside `prowlet start`, beside the loop.
+
+```text
+  prowlet start ──► openWindow (command-window.ts)
+                        │ token()  ─► <state folder>/window-token   (ports/window.ts: made once, mode 0600)
+                        │ listen({ port: [window] port, handle })   (node:http, 127.0.0.1 only)
+                        ▼
+  browser or program ──► ports/window.ts: socket limits ─► LocalApiRequest ─► handle (localApi.ts, pure)
+                              ≤ 32 connections                 │ 1 peer    loopback address        403 (peer)
+                              5 s per request                  │ 2 Host    127.0.0.1:<port> | localhost:<port>   403 (host)
+                              ≤ 1 KiB POST body                │ 3 Origin  a POST's own origin    403 (origin)
+                                                               │ 4 POST /api/session: the token   403 (token) ─► Set-Cookie
+                                                               │ 5 every other /api path: the cookie   403 (cookie)
+                                                               ▼
+                                          GET only ─► ApiStore reads ─► views.ts ─► JSON, Cache-Control: no-store
+```
+
+The handler holds an `ApiStore`: a `Pick` of the store's read methods (`getState`, `listJobs`, `reviewsOn`, `listUsage`,
+`listRecent`, `listInboxCandidates`, `listSupersedingNotifications`, `listEvents`, `listOutcomes`, `listPullJobs`), so
+no endpoint can write a setting, the approvals switch or a repository's `publish` or `approve` (the type has no method
+for it), and it holds no token source, so the GitHub token cannot reach a body. The one write is the cookie
+`POST /api/session` hands back. The store is the service's own connection: every read is a synchronous call that runs
+between two awaits of the loop, so a handler never sees a half-written transaction and needs no second connection.
+
+### The guards, in the order they run
+
+| # | Guard | Refused with | Why |
+| --- | --- | --- | --- |
+| 1 | The peer address is `127.0.0.1` (or `::ffff:127.0.0.1`); the server also binds `127.0.0.1` only | 403, kind `peer` | nothing but this Mac may talk to it, even if the bind were widened by mistake |
+| 2 | `Host` is exactly `127.0.0.1:<port>` or `localhost:<port>`, with the port the connection arrived on | 403, kind `host` | DNS rebinding: a page on `evil.example` that is made to resolve to 127.0.0.1 still sends `Host: evil.example` |
+| 3 | A `POST`'s `Origin` is exactly `http://<the Host>`; a missing or `null` one is refused | 403, kind `origin` | a page on another site cannot make the browser write here (`SameSite=Strict` on the cookie says the same); no CORS header is ever sent, so another origin cannot read a reply either |
+| 4 | `POST /api/session` carries `{"token": "<the install's token>"}`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
+| 5 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session`, compared in constant time | 403, kind `cookie` | the page swaps the token for the cookie once; the token is not sent again |
+
+Guards 1 to 3 run before any route, body read or token check, so a refused request reads nothing and learns the caller
+nothing. The cookie is `prowlet_session=<token>; HttpOnly; SameSite=Strict; Path=/`: there is no `Secure` (the page is
+`http://127.0.0.1`), no `Max-Age` (it ends with the browser session) and no `Domain`. The token travels in the address
+after `#t=` (a fragment is never sent in a request), and the cookie holds the same value, so a launcher that puts the
+token in a command line is as private as the user's own processes are. Constant time is `crypto.timingSafeEqual` over
+the SHA-256 of both texts (`safeEqual`, `ports/window.ts`), so neither the length nor the first difference shows.
+
+**A refusal** is `403` with the body `{"error":"forbidden"}`, the same for every kind. The service logs one fixed line
+per kind, at most once a minute each, never the token, the Host, the Origin or any request text:
+
+| Kind | Log line (the service's output, `prowlet.log`) |
+| --- | --- |
+| `peer` | `window: refused a request that did not come from this machine` |
+| `host` | `window: refused a request addressed to another host name` |
+| `origin` | `window: refused a write from another page` |
+| `cookie` | `window: refused a request without a valid session` |
+| `token` | `window: refused a session request with the wrong token` |
+
+The owner sees these only in the log: a rebinding attempt, a stray script or a stale tab is not an event to wake anyone for.
+
+### The endpoints
+
+All answer `Content-Type: application/json`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
+`Content-Length`, and never a CORS header. The query string is ignored. Times in `/api/inbox` are ISO 8601 text, like
+`prowlet inbox --json`; in the four others they are milliseconds since the epoch, as the views hold them.
+
+| Request | Answer |
+| --- | --- |
+| `POST /api/session` | `200 {"ok":true}` and `Set-Cookie`; `400 {"error":"bad request"}` when the body is not JSON with a text `token`; `413 {"error":"request too large"}` over 1 KiB; guards 1 to 4 otherwise |
+| `GET /api/inbox` | exactly `prowlet inbox --json`: `inboxDocument(readInbox(...))`, one shared function (`readInbox` in `views.ts`) |
+| `GET /api/health` | `healthView`: `{ service: { running, pid }, lastCheckAt, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, today }` |
+| `GET /api/pull/<owner>/<repo>/<number>` | `pullView` for that pull request: `{ repo, number, url, title, jobs, outcomes, notifications, activity }`. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), the newest 500 notification rows and the newest 500 history rows, so an older one is not shown |
+| `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts: `{ windowDays, attempts, totals: { today, last7Days, allTime } }`; here `allTime` is the whole 30-day window, not the store's whole life, so the read stays small |
+| `GET /api/activity` | `{ "activity": ActivityRow[] }`: the newest 200 history rows, newest first, each cleaned like `prowlet log` |
+| anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
+| a path outside `/api` | `404 {"error":"not found"}` (the page comes in a later step) |
+| a read that throws | `500 {"error":"the service could not answer"}`, never the error |
+| a body over 1,000,000 characters | `500 {"error":"response too large"}`, never sent; the fullest inbox (1000 items with full-length text) measured about 650,000 characters |
+
+Example (the token and the cookie are the same text here, shortened):
+
+```text
+$ curl -si -X POST http://127.0.0.1:47615/api/session -H 'Origin: http://127.0.0.1:47615' -d '{"token":"Qk3…"}'
+HTTP/1.1 200 OK
+Set-Cookie: prowlet_session=Qk3…; HttpOnly; SameSite=Strict; Path=/
+{"ok":true}
+
+$ curl -s http://127.0.0.1:47615/api/health -H 'Cookie: prowlet_session=Qk3…'
+{"service":{"running":true,"pid":4123},"lastCheckAt":1764104350000,"paused":null,…,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":3,…}}
+
+$ curl -s http://localhost:47615/api/health        # no cookie
+{"error":"forbidden"}
+```
+
+### Limits
+
+| Limit | Value | Where | Past it |
+| --- | --- | --- | --- |
+| Open connections | 32 (`MAX_CONNECTIONS`) | `server.maxConnections` | the extra connection is dropped without an answer |
+| Time per request | 5 s (`REQUEST_TIMEOUT_MS`), also the header and body timeouts | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
+| `POST /api/session` body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 3 pass | `readBody` | `413`, with `Connection: close` |
+| Response | 1,000,000 characters of JSON | `json()` | `500 response too large` |
+| Rows read | inbox: the inbox's own bounds (1000 candidates, 500 recent rows); usage: 30 days, 100 attempts shown; activity 200; one pull: 100 jobs, 500 and 500 rows | `localApi.ts` constants | older rows are not shown |
+
+No request can hold the review loop: a handler is a few synchronous, bounded reads and one `lock.inspect()` (a file read,
+only for `/api/inbox` and `/api/health`); the review loop and the server share one thread, so a handler runs between two
+steps of the loop, never inside one.
+
+### The port, and when it is taken
+
+`[window] port` is read once, when `prowlet start` begins (a change needs a restart: `prowlet service install` restarts
+the service). `listen` is `{ host: '127.0.0.1', port, exclusive: true }`.
+
+| Outcome | What is recorded | What the owner sees |
+| --- | --- | --- |
+| Listening | state key `windowStatus` = `{ port, error: null }` | `prowlet status`: `window       local API on 127.0.0.1:47615` (only while a service runs); `prowlet doctor`: `service.window` ok |
+| Port in use (`EADDRINUSE`) | `{ port, error: "in_use" }` | the service logs `window: port 47615 is in use; the window is unavailable until the port is free or window.port in config.toml names another` once, keeps reviewing; `status`: `window       window unavailable: port 47615 in use; set window.port`; `doctor`: `service.window` warns, with the fix |
+| Any other listen error | `{ port, error: "failed" }` | log `window: could not listen on port 47615; the window is unavailable`; `status`: `window unavailable: could not start on port 47615; the service log says why` |
+| The token file cannot be read or written | `{ port, error: "failed" }` | log `window: the token file in the state folder could not be read or written; the window is unavailable` |
+| Stop (Ctrl-C, `kill`, a closed terminal) | `windowStatus` back to null | the server is closed and every open connection dropped before the lock is released |
+
+`windowStatus` is a key of the existing key-value table, so there is no schema migration. A service that is killed leaves
+its last value; `status` and `doctor` read it only while the lock is held, and the next start replaces it.
+
+### Files
+
+| File | Holds |
+| --- | --- |
+| `<state folder>/window-token` | the install's token: 32 random bytes (`crypto.randomBytes`) as 43 base64url characters, no newline. Made on the first start, written whole through a temporary file with mode `0600` (the folder is made `0700` if it did not exist). A file that is missing, not a plain file, not 43 base64url characters or readable by anyone but the owner is replaced by a new token and the old one stops working. Never printed, never logged, and no command prints it |
+
+Tests: `tests/core/localApi.test.ts` (every guard with look-alikes, each endpoint against the views, the fake GitHub token
+scanned out of every body), `tests/ports/window.test.ts` (the same on a real server on an ephemeral port: headers, no
+CORS, the peer taken from the socket, the token file and its mode, the port in use, stop, the size, time and connection
+limits), and the `prowlet start`, `status`, `doctor` and config tests.
 
 ## The top-up pass (`panel.ts`)
 

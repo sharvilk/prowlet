@@ -17,6 +17,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Day to day](#day-to-day)
 - [The inbox and its JSON](#the-inbox-and-its-json)
 - [Dismissing an item](#dismissing-an-item)
+- [The local API (for the window and the menu bar)](#the-local-api-for-the-window-and-the-menu-bar)
 - [Coming next: the menu bar and the PRowlet window](#coming-next-the-menu-bar-and-the-prowlet-window)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
@@ -110,6 +111,7 @@ refused.
 | | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
+| `[window]` | `port` (47615) | the port of the local API on 127.0.0.1, from 1024 to 65535; it is a setting, not a limit, and takes effect at the next start |
 | `[timeouts]` | `lens_minutes` (10), `topup_minutes` (5), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
 
@@ -319,9 +321,34 @@ is waiting it says `nothing to dismiss for acme/api#412: no item of it is waitin
 argument prints the usage line and exits 2. A notice about PRowlet itself (the breaker, the usage limit, GitHub
 answering as another account) cannot be dismissed: it clears when the condition clears, and the command says so.
 
+## The local API (for the window and the menu bar)
+
+This is the base of the window and the menu-bar icon described under "Coming next": the window page and the icon are not
+built yet, so today the API is something a program on your Mac can read, nothing more. While `prowlet start` (or the
+background service) runs, it also answers read-only JSON on your own machine, from the same records as `prowlet inbox`.
+
+```text
+ a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
+        │  1. POST /api/session  { "token": "<your install's token>" }   ─► a cookie
+        │  2. GET  /api/inbox | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity
+        ▼
+ PRowlet service ──reads──► its state database      (never GitHub, never your GitHub token)
+```
+
+- **The token** is made on the first start, kept in `~/.prowlet/window-token` (readable by you only, mode 0600), and
+  whatever opens the page later passes it once, in the address after `#t=`, so it never goes to the server in a
+  request line. Without the cookie it is given for, every `/api` request is refused.
+- **Read only:** nothing in it changes a setting, the approvals switch or what a repository publishes or approves.
+- **The port:** `[window] port` in `config.toml`, a whole number from 1024 to 65535, `47615` unless set (above the
+  well-known ports, below macOS's dynamic range, and not a usual development-server port). A change takes effect at the
+  next start. If another program holds the port, the service keeps reviewing, writes one line to its log, and
+  `prowlet status` shows `window unavailable: port 47615 in use; set window.port` (`prowlet doctor` warns).
+- **How it is guarded and what every endpoint returns** is written up in `src/core/README.md` of the source
+  repository, and the threat model in its `SECURITY.md`.
+
 ## Coming next: the menu bar and the PRowlet window
 
-**Planned, not in any release yet.** PRowlet keeps one background service, and everything you see reads the same data
+**Planned, not in any release yet** (only its read-only local API, above, exists). PRowlet keeps one background service, and everything you see reads the same data
 from it:
 
 ```text

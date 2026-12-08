@@ -313,5 +313,24 @@ export async function serviceChecks(
       ),
     )
   }
+  const window = state?.windowStatus
+  if (window != null && (await ports.app.lock.inspect()).held) {
+    out.push(
+      window.error === null
+        ? result(
+            'service.window',
+            'ok',
+            `The window's local API listens on 127.0.0.1:${window.port}.`,
+          )
+        : result(
+            'service.window',
+            'warn',
+            window.error === 'in_use'
+              ? `The window is unavailable: port ${window.port} is in use by another program.`
+              : `The window is unavailable: the service could not listen on port ${window.port}.`,
+            'Set window.port in config.toml to a free port (1024 to 65535), then run `prowlet service install` to restart the service.',
+          ),
+    )
+  }
   return out
 }

@@ -193,6 +193,8 @@ export type WatchStore = NotificationStore & {
   listPending(limit: number | null): PendingCheck[]
   countPending(): number
   listJobs(states?: readonly QueueState[]): QueuedJob[]
+  /** The newest `limit` jobs of one pull request (any state), newest first; reads the `(repo, number)` index, never the whole table. */
+  listPullJobs(repo: string, number: number, limit: number): QueuedJob[]
   /**
    * Takes the next queued job and marks it being reviewed. Jobs that never failed come first (the
    * ones the owner asked for ahead of the rest, then oldest first); then the rest, the one that

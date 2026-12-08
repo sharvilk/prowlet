@@ -55,6 +55,8 @@ export const HOLDERS: Record<string, string[]> = {
   [join('ports', 'githubWriter.ts')]: ['fetch'],
   [join('ports', 'notifyWebhook.ts')]: ['fetch'],
   [join('ports', 'process.ts')]: ['child_process'],
+  // The local API's server: it accepts connections on 127.0.0.1 and makes no outgoing request.
+  [join('ports', 'window.ts')]: ['network'],
 }
 
 // The program `gh` (a quoted name, a quoted path ending in /gh, or a shell string starting with it)

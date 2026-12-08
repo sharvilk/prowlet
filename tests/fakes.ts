@@ -1,4 +1,12 @@
-import type { FilePort, Ports, SetupPorts, Terminal } from '../src/core/ports.js'
+import type { LocalApiHandle } from '../src/core/localApi.js'
+import type {
+  FilePort,
+  Ports,
+  SetupPorts,
+  Terminal,
+  WindowListen,
+  WindowPort,
+} from '../src/core/ports.js'
 import type { FileFacts } from '../src/core/runner.js'
 
 /** A clock that only moves when told to. */
@@ -102,6 +110,45 @@ export function fakeSetup(overrides: Partial<SetupPorts> = {}): SetupPorts {
   }
 }
 
+/** A window port that listens nowhere: it keeps the handler it was given, and answers `listen` as the test says. */
+export type FakeWindow = WindowPort & {
+  /** The options of each `listen` call, in order. */
+  listened: { port: number; handle: LocalApiHandle }[]
+  /** How many servers were closed. */
+  closed: number
+  /** What the next `listen` answers; the default is a server on the port asked for. */
+  result: WindowListen | undefined
+  /** Makes `token` reject. */
+  tokenFails: boolean
+}
+
+export function fakeWindow(token = 'fake-token'): FakeWindow {
+  const fake: FakeWindow = {
+    listened: [],
+    closed: 0,
+    result: undefined,
+    tokenFails: false,
+    token: () => (fake.tokenFails ? Promise.reject(new Error('no token')) : Promise.resolve(token)),
+    safeEqual: (a, b) => a === b,
+    listen(options) {
+      fake.listened.push(options)
+      return Promise.resolve(
+        fake.result ?? {
+          ok: true,
+          server: {
+            port: options.port,
+            close: () => {
+              fake.closed++
+              return Promise.resolve()
+            },
+          },
+        },
+      )
+    },
+  }
+  return fake
+}
+
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {
   return {
     clock: fixedClock(),
@@ -115,6 +162,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       run: () => Promise.reject(new Error('no program may be started in this test')),
     },
     signals: { subscribe: () => () => undefined },
+    window: fakeWindow(),
     app: {
       paths: {
         folder: '/home/test/.prowlet',

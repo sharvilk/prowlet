@@ -395,7 +395,8 @@ over ordinary review failures: the streak, the trips, when reviews are held unti
 raised; empty after a review worked), `lastReview` (when the last review finished and whether it was a dry run),
 `lastServerAttempt` (the time of the last claim-time 5xx that counted as an attempt, for the whole queue, and whether a whole claim, every one of its GitHub reads, has worked since),
 `startedWith` (the version, node and command file of the PRowlet that last started the loop, and when; init and service install compare it with their own to decide whether a live service must be restarted),
-`notifyFailures` (per notification channel, how many notifications it did not take while another channel delivered them, since when and the last time; a channel that sends clears its entry, and the next send, even one with nothing to send, drops an entry for a channel the config no longer turns on)
+`notifyFailures` (per notification channel, how many notifications it did not take while another channel delivered them, since when and the last time; a channel that sends clears its entry, and the next send, even one with nothing to send, drops an entry for a channel the config no longer turns on),
+`windowStatus` (the local API of a running service: the port it asked for and why it is not listening, in_use or failed, or null while it listens; null before any start and after a clean stop; status and doctor read it only while a service runs)
 <!-- kv-keys:end -->
 
 `recordPending(items, now, statePatch)` is the one write that finds work: it adds the pending rows and applies the
@@ -481,6 +482,35 @@ read of the pull request. For a repository watched before this version, the firs
 file holds: `getPin` answers null for a missing row or a stored value that is not 1 to 20 digits, `listPins` shows such a value as
 null, and the read-only reader (`openStateReadOnly`) answers an empty list for a file from before version 9, which has no table.
 A pull request answer with no usable id is still read and queued; it only pins nothing.
+
+## window.ts: the local API's server
+
+`nodeWindow({ folder, files })` is the `WindowPort` that `prowlet start` uses for the read-only local API (the pure handler,
+its guards and every endpoint are in [../core/README.md](../core/README.md#the-local-api-localapits-command-windowts-portswindowts)). It is the only file that imports a network module, and it only accepts connections: it makes no outgoing request (`tests/lint/github-read-only.test.ts` names it as a holder of
+`network` on purpose).
+
+```text
+ start ─► window.token() ─► loadToken: <state folder>/window-token  (43 base64url characters, mode 0600)
+       └► window.listen({ port, handle }) ─► node:http server on 127.0.0.1, exclusive
+              socket ─► requestListener ─► handle(request) ─► status + fixed headers + JSON
+              (peer = socket.remoteAddress, port = socket.localPort: facts of the connection, never of a header)
+```
+
+- **Token:** `loadToken` reads the file, and trusts it only when it is a plain file, mode exactly 0600 and 43 base64url
+  characters; otherwise it writes a new token (`crypto.randomBytes(32)`) through `files.writeAtomic` with mode 0600, making
+  the folder 0700 if it is new. The old token then stops working.
+- **`safeEqual`:** SHA-256 of both texts, then `crypto.timingSafeEqual`, so the compare time does not depend on the
+  length or on where the texts differ.
+- **Limits:** at most 32 connections (an extra one is dropped), 5 s from arrival to answer (`503`, then the socket is
+  destroyed), a POST body read only when the handler asks and at most 1 KiB (`413` and `Connection: close`; a declared
+  `Content-Length` over it is refused without reading), header and request timeouts of 5 s, keep-alive 5 s.
+- **Every answer** has `Content-Type: application/json`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
+  `Content-Length`; no CORS header is ever set.
+- **`listen` never rejects:** `EADDRINUSE` is `{ ok: false, reason: 'in_use' }`, any other error `'failed'`. `close()`
+  stops listening and drops every open connection (keep-alive ones included), so a stop is not held up by a browser tab.
+- **Stored:** only the token file. Nothing else is written, and nothing is logged here.
+
+Tests: `tests/ports/window.test.ts` (a real server on port 0).
 
 ## lockfile.ts: the single-instance lock
 

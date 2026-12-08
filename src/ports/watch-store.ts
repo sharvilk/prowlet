@@ -1011,6 +1011,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return rows.map(toJob)
     },
 
+    listPullJobs(repo, number, limit) {
+      return all(
+        'SELECT * FROM jobs WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?',
+        repo,
+        number,
+        Math.max(0, Math.floor(limit)),
+      ).map(toJob)
+    },
+
     claimNext(now) {
       const row = get(
         `UPDATE jobs SET state = 'reviewing', updated_at = ?

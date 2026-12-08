@@ -20,6 +20,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `prowlet inbox --json`) off "needs you" on this Mac only. It never calls GitHub, so a draft left there stays. A
   dismissed item gets no reminder and is not checked again, and each one is a line in `prowlet log`. Notices about
   PRowlet itself cannot be dismissed.
+- A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
+  inbox, health, one pull request, usage and recent activity, on 127.0.0.1 only, behind a per-install token
+  (`~/.prowlet/window-token`, readable by you only) that is swapped for a session cookie, with Host and Origin checks,
+  and nothing in it can change a setting or what PRowlet posts or approves. The port is `[window] port` (47615 unless
+  set); when it is taken, PRowlet keeps reviewing and `prowlet status` and `prowlet doctor` say so.
 
 ### Changed
 

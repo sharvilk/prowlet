@@ -1,0 +1,67 @@
+// Starts the local API beside the loop of `prowlet start` and stops it with the service.
+//
+//   token file ─► createLocalApi ─► window.listen(port) ─► ok:     status "listening", closed at stop
+//                                                       └ not ok:  status "in_use" or "failed", one log line,
+//                                                                  and the service keeps reviewing
+//
+// The state database's `windowStatus` is what `prowlet status` and `doctor` read, from their own process.
+
+import type { CommandContext } from './commands.js'
+import { createLocalApi, createRefusalLog } from './localApi.js'
+import type { ApiStore } from './localApi.js'
+import type { ProwletConfig } from './config.js'
+import type { WatchState } from './watch-types.js'
+
+export type RunningWindow = { close(): Promise<void> }
+
+export async function openWindow(args: {
+  context: CommandContext
+  /** The settings and store in force at each request. */
+  read: () => { config: ProwletConfig; store: ApiStore }
+  /** Records the window's status where `status` and `doctor` read it. */
+  record(status: WatchState['windowStatus']): void
+  say(line: string): void
+}): Promise<RunningWindow> {
+  const { context, read, record, say } = args
+  const { window, clock, app } = context.ports
+  const asked = read().config.window.port
+  const unavailable = (error: 'in_use' | 'failed', line: string): RunningWindow => {
+    record({ port: asked, error })
+    say(line)
+    return { close: () => Promise.resolve(record(null)) }
+  }
+
+  let token: string
+  try {
+    token = await window.token()
+  } catch {
+    return unavailable(
+      'failed',
+      'window: the token file in the state folder could not be read or written; the window is unavailable',
+    )
+  }
+  const handle = createLocalApi({
+    token,
+    safeEqual: window.safeEqual,
+    read,
+    lock: app.lock,
+    clock,
+    refused: createRefusalLog({ clock, say }),
+  })
+  const listened = await window.listen({ port: asked, handle })
+  if (!listened.ok) {
+    return unavailable(
+      listened.reason,
+      listened.reason === 'in_use'
+        ? `window: port ${asked} is in use; the window is unavailable until the port is free or window.port in config.toml names another`
+        : `window: could not listen on port ${asked}; the window is unavailable`,
+    )
+  }
+  record({ port: listened.server.port, error: null })
+  return {
+    async close() {
+      await listened.server.close()
+      record(null)
+    },
+  }
+}

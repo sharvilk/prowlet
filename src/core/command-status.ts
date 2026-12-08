@@ -3,6 +3,7 @@
 // nobody recognised, with carriage returns turned into line breaks, invisible and control characters removed and secrets redacted, and only to the owner at the terminal.
 //
 //   service      running (process 4123) | not running
+//   window       local API on 127.0.0.1:47615 | window unavailable: port 47615 in use; set window.port   (only while a service runs)
 //   background   installed and loaded | installed but not loaded | not installed   (macOS and Linux only)
 //   last check   40 s ago | never (the background service's heartbeat: every watch pass records it)
 //   queue        1 reviewing · 2 queued · 5 backlog · 0 failed
@@ -27,6 +28,7 @@ import { formatAge, formatSize } from './history.js'
 import { readUnrecognised } from './limitSignals.js'
 import { MAX_SEND_ATTEMPTS } from './notifySender.js'
 import { channelName } from './notifyEvent.js'
+import { windowSentence } from './localApi.js'
 import { serviceFacts } from './service.js'
 import { formatCount, formatUsd, orDash } from './usage.js'
 import { readHealth } from './views.js'
@@ -60,6 +62,8 @@ async function report({ config, store, context }: State): Promise<number> {
       health.service.running ? `running (process ${health.service.pid})` : 'not running',
     ),
   )
+  const window = health.service.running ? windowSentence(state.windowStatus) : null
+  if (window !== null) lines.push(row('window', window))
   const facts = await serviceFacts(context.ports)
   if (facts.kind !== 'unsupported') {
     lines.push(

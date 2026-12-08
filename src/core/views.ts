@@ -76,7 +76,7 @@ export function pullRequestLink(repo: string | null, number: number | null): str
 }
 
 /** A plain `owner/name`: the allowed characters only, and neither part is `.` or `..`. */
-function isPlainRepo(repo: string): boolean {
+export function isPlainRepo(repo: string): boolean {
   return REPO.test(repo) && !repo.split('/').some((part) => part === '.' || part === '..')
 }
 
@@ -359,6 +359,32 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     recent: recent.map((n) => itemOf(n, now)),
     health,
   }
+}
+
+/** The store reads `readInbox` makes. */
+export type InboxStore = HealthStore &
+  Pick<WatchStore, 'listRecent' | 'listInboxCandidates' | 'listSupersedingNotifications'>
+
+/** `inboxView` over what the store holds: `prowlet inbox` and the local API both read the inbox through here. */
+export function readInbox(
+  store: InboxStore,
+  lock: HealthInput['lock'],
+  zone: string,
+  now: number,
+): InboxView {
+  const health = readHealth(store, lock, zone, now)
+  const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
+  return inboxView(
+    {
+      notifications: store.listRecent(INBOX_ROWS),
+      waiting,
+      superseding: store.listSupersedingNotifications(waiting),
+      jobs: store.listJobs(['queued', 'backlog', 'reviewing']),
+      state: store.getState(),
+      now,
+    },
+    health,
+  )
 }
 
 /** An absolute time as ISO 8601 text, the way `prowlet usage --json` writes it. */

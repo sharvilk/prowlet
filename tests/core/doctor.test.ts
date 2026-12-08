@@ -82,6 +82,8 @@ type Machine = {
   reviewingAgo?: number
   /** The config.toml text, instead of the good one. */
   config?: string
+  /** A live service holds the lock. */
+  lockHeldBy?: number
 }
 
 const BARE_HELP = ran(0, 'Usage: claude [options]\n  --bare   Minimal mode\n  --model <m>\n')
@@ -89,7 +91,10 @@ const BARE_HELP = ran(0, 'Usage: claude [options]\n  --bare   Minimal mode\n  --
 async function machine(options: Machine = {}) {
   const platform = options.platform ?? 'darwin'
   const serviceFile = platform === 'darwin' ? PLIST : UNIT
-  const r = await rig({ platform })
+  const r = await rig({
+    platform,
+    ...(options.lockHeldBy === undefined ? {} : { lockHeldBy: options.lockHeldBy }),
+  })
   const now = r.clock.now()
   const present = new Set(
     options.present ?? ['/usr/bin/git', '/opt/homebrew/bin/gh', `${HOME}/.local/bin/claude`],
@@ -597,6 +602,41 @@ describe('doctor: the service', () => {
     assert.equal(
       b.message,
       'There is no state database yet, so the last watch pass cannot be checked.',
+    )
+  })
+
+  it('the window: absent while the service reports nothing; ok when it listens; a warning with the fix when it cannot', async () => {
+    const silent = await machine({ passAgo: 1000, lockHeldBy: 99 })
+    assert.equal(
+      (await silent.checks()).parsed.checks.some((c) => c.id === 'service.window'),
+      false,
+    )
+    const listening = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      state: { windowStatus: { port: 47615, error: null } },
+    })
+    assert.equal(
+      (await listening.checks()).by('service.window').message,
+      "The window's local API listens on 127.0.0.1:47615.",
+    )
+    const used = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      state: { windowStatus: { port: 47615, error: 'in_use' } },
+    })
+    const w = (await used.checks()).by('service.window')
+    assert.equal(w.status, 'warn')
+    assert.equal(w.message, 'The window is unavailable: port 47615 is in use by another program.')
+    assert.match(w.fix ?? '', /^Set window\.port in config\.toml to a free port/)
+    const stale = await machine({
+      passAgo: 1000,
+      state: { windowStatus: { port: 47615, error: 'in_use' } },
+    })
+    assert.equal(
+      (await stale.checks()).parsed.checks.some((c) => c.id === 'service.window'),
+      false,
+      'a status left by a killed service is not shown while none runs',
     )
   })
 

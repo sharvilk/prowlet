@@ -21,6 +21,9 @@
 // (init's own advice is to move it aside) is treated the same way, so queued jobs are not dropped
 // as "not on the allow-list"; a service that never saw the file reads a missing one as empty settings.
 //
+// The read-only local API (localApi.ts, started by command-window.ts) listens beside the loop and is closed when it
+// ends; a port it cannot take costs the loop nothing.
+//
 // A sender runs beside the loop (notifySender.ts): each turn kicks it and goes on, so a slow
 // notification never delays a pass or a review. `--dry` reviews and records but posts and sends
 // nothing, exactly as in `run --once`.
@@ -36,6 +39,7 @@ import { HEAD_MOVE_EVERY_MS, headMovePass } from './headMovePass.js'
 import { runLoop } from './loop.js'
 import { readPrState } from './prStateReader.js'
 import { createSender } from './notifySender.js'
+import { openWindow } from './command-window.js'
 import { reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import type { Scheduling } from './scheduling.js'
@@ -220,6 +224,13 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
   let nextHeadMoveAt = 0
   const headMoveMemory = { unread: '', dry: '', wait: '' }
   say(`prowlet: watching${dry ? ` (${DRY_NOTE}; no notifications sent)` : ''}; Ctrl-C stops it`)
+  // The local API reads the same store and settings as the loop; a port it cannot take costs nothing else.
+  const window = await openWindow({
+    context,
+    read: () => ({ config: state.config, store }),
+    record: (windowStatus) => store.patchState({ windowStatus }),
+    say,
+  })
 
   await runLoop({
     clock,
@@ -279,7 +290,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       return scheduling.nextAction()
     },
     review: () => claimAndReview(state, deps, scheduling, prefix, stop, dry, observed),
-  })
+  }).finally(() => window.close())
   await sender?.settled()
   endReserveHold(state, 'the request reserve ended: the service stopped')
   return STOPPED
