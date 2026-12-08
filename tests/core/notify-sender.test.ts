@@ -16,6 +16,9 @@ import {
   MAX_TOUCH_READS,
   RETRY_AFTER_MS,
   SEND_LIMIT_MS,
+  SWEEP_EARLY_MS,
+  SWEEP_EARLY_WINDOW_MS,
+  SWEEP_LATE_MS,
   TOUCH_RETRY_MS,
   createSender,
 } from '../../src/core/notifySender.js'
@@ -448,7 +451,7 @@ describe('reminders', () => {
     assert.equal(store.listWaiting(r.clock.now()).length, 1, 'nothing was decided about the item')
   })
 
-  it('a notification given up on, or with no channel to send to, gets no reminder reads', async () => {
+  it('a notification given up on, or with no channel to send to, gets no reminder', async () => {
     const r = rig()
     raisePublisherEvent(store, draft(1), T0)
     r.state.send = () =>
@@ -466,7 +469,11 @@ describe('reminders', () => {
     assert.equal(store.countUnsent(), 0)
     r.clock.set(T0 + 9 * 3_600_000)
     await r.pass()
-    assert.deepEqual(r.gh.calls, [])
+    assert.deepEqual(
+      kinds(r.sent).filter((k) => k === 'reminder'),
+      [],
+      'no reminder went out',
+    )
     assert.deepEqual(store.listWaiting(r.clock.now()), [])
   })
 
@@ -670,6 +677,193 @@ describe('reminders', () => {
     r.clock.set(T0 + 5 * 3_600_000)
     await r.pass()
     assert.deepEqual(kinds(r.sent), ['needs_you'])
+  })
+})
+
+describe('the touch sweep', () => {
+  const pullPaths = (gh: FakeGithub): string[] =>
+    gh.paths('/repos/acme/api/pulls/').filter((p) => !p.includes('/reviews/'))
+
+  /** One sent draft whose reminder has gone out, standing at the clock's 5 hours. */
+  async function reminded(r: ReturnType<typeof rig>, n = 1): Promise<void> {
+    untouched(r.gh, n)
+    raisePublisherEvent(store, draft(n), r.clock.now())
+    await r.pass()
+    r.clock.set(r.clock.now() + 5 * 3_600_000)
+    await r.pass()
+  }
+
+  it('a reminded item later merged on GitHub is marked touched at the next due sweep and leaves the inbox', async () => {
+    const r = rig()
+    await reminded(r)
+    assert.deepEqual(kinds(r.sent), ['draft_ready', 'reminder'])
+    assert.equal(store.listInboxCandidates(10).filter((n) => n.kind === 'draft_ready').length, 1)
+    r.gh.on(
+      '/repos/acme/api/pulls/1$',
+      json(200, { state: 'closed', merged: true, head: { sha: HEAD } }),
+    )
+    r.clock.set(r.clock.now() + SWEEP_EARLY_MS - 1)
+    await r.pass()
+    assert.equal(
+      store.listInboxCandidates(10).filter((n) => n.kind === 'draft_ready').length,
+      1,
+      'not due yet',
+    )
+    r.clock.set(r.clock.now() + 1)
+    await r.pass()
+    assert.equal(store.listInboxCandidates(10).filter((n) => n.kind === 'draft_ready').length, 0)
+    assert.deepEqual(store.listTouchSweep(r.clock.now() + 1e12, 10), [])
+  })
+
+  it('an item with no channel to send to (handled) is swept too', async () => {
+    const r = rig()
+    untouched(r.gh)
+    raisePublisherEvent(store, draft(1), T0)
+    r.state.send = () =>
+      Promise.resolve([{ channel: 'macos', status: 'unavailable', reason: 'not macOS' }])
+    await r.pass()
+    assert.equal(pullPaths(r.gh).length, 1, 'looked at in the pass that found nothing to send to')
+    r.gh.on(
+      '/repos/acme/api/pulls/1$',
+      json(200, { state: 'closed', merged: false, head: { sha: HEAD } }),
+    )
+    r.clock.set(T0 + SWEEP_EARLY_MS)
+    await r.pass()
+    assert.deepEqual(store.listTouchSweep(r.clock.now() + 1e12, 10), [])
+    assert.equal(store.listInboxCandidates(10).length, 0)
+  })
+
+  it('an untouched item is deferred by an hour in its first day, and by six hours after it', async () => {
+    const r = rig()
+    await reminded(r)
+    const row = (): { touchRetryAt: number | null } => {
+      const [found] = store.listInboxCandidates(10).filter((n) => n.kind === 'draft_ready')
+      assert.ok(found)
+      return found
+    }
+    // the reminder read at 5 h set the first wait
+    assert.equal(row().touchRetryAt, T0 + 5 * 3_600_000 + SWEEP_EARLY_MS)
+    r.clock.set(T0 + 6 * 3_600_000)
+    await r.pass()
+    assert.equal(row().touchRetryAt, T0 + 6 * 3_600_000 + SWEEP_EARLY_MS)
+    const late = T0 + SWEEP_EARLY_WINDOW_MS + 60_000
+    r.clock.set(late)
+    await r.pass()
+    assert.equal(row().touchRetryAt, late + SWEEP_LATE_MS)
+    r.gh.clear()
+    r.clock.set(late + SWEEP_LATE_MS - 1)
+    await r.pass()
+    assert.deepEqual(r.gh.calls, [], 'not read before it is due')
+  })
+
+  it('an unreadable item is looked at again after the usual retry', async () => {
+    const r = rig()
+    await reminded(r)
+    r.gh.get = () => Promise.reject(new Error('offline'))
+    r.clock.set(T0 + 7 * 3_600_000)
+    await r.pass()
+    const [found] = store.listInboxCandidates(10).filter((n) => n.kind === 'draft_ready')
+    assert.equal(found?.touchRetryAt, T0 + 7 * 3_600_000 + TOUCH_RETRY_MS)
+  })
+
+  it('shares the read cap with the reminders, and the reminders go first', async () => {
+    const r = rig()
+    for (let n = 1; n <= 3; n++) await reminded(r, n)
+    for (let n = 11; n < 11 + MAX_TOUCH_READS; n++) {
+      untouched(r.gh, n)
+      raisePublisherEvent(store, draft(n), r.clock.now())
+    }
+    await r.pass()
+    r.clock.set(r.clock.now() + REMINDER_AFTER_MS)
+    r.gh.clear()
+    await r.pass()
+    const reads = pullPaths(r.gh)
+    assert.equal(reads.length, MAX_TOUCH_READS, 'one shared cap')
+    assert.deepEqual(
+      reads.map((p) => Number(p.split('/').pop())).sort((a, b) => a - b),
+      [11, 12, 13, 14, 15],
+      'every read went to a reminder',
+    )
+  })
+
+  it('the sweep gets what the reminders leave of the cap', async () => {
+    const r = rig()
+    for (let n = 1; n <= 4; n++) await reminded(r, n)
+    for (let n = 11; n <= 12; n++) {
+      untouched(r.gh, n)
+      raisePublisherEvent(store, draft(n), r.clock.now())
+    }
+    await r.pass()
+    r.clock.set(r.clock.now() + REMINDER_AFTER_MS)
+    r.gh.clear()
+    await r.pass()
+    assert.equal(pullPaths(r.gh).length, MAX_TOUCH_READS)
+    assert.equal(kinds(r.sent).filter((k) => k === 'reminder').length, 4 + 2)
+  })
+
+  it('gives every row its turn when there are more than a pass can read', async () => {
+    const r = rig()
+    const total = MAX_TOUCH_READS + 3
+    for (let n = 1; n <= total; n++) await reminded(r, n)
+    r.clock.set(r.clock.now() + SWEEP_LATE_MS)
+    r.gh.clear()
+    await r.pass()
+    await r.pass()
+    const seen = new Set(pullPaths(r.gh))
+    assert.equal(seen.size, total, 'the second pass reads the rows the first one left')
+  })
+
+  it('never reads a dry row or a condition notice', async () => {
+    const r = rig()
+    raisePublisherEvent(store, draft(1, { dry: true }), T0)
+    store.patchState({
+      breaker: { failures: 2, firstJobId: 1, mixed: true, trips: 1, until: T0 + 1, raised: true },
+    })
+    const id = store.raiseNotification({
+      ...publisherNotification(draft(1, { kind: 'needs_you' }), T0),
+      jobId: null,
+      repo: null,
+      number: null,
+      headSha: null,
+      reviewId: null,
+      condition: 'breaker',
+      episode: 'breaker:1',
+    })
+    assert.ok(id !== null)
+    store.markHandled(id, T0)
+    r.clock.set(T0 + 30 * 3_600_000)
+    await r.pass()
+    assert.deepEqual(r.gh.calls, [])
+    assert.deepEqual(store.listTouchSweep(r.clock.now(), 10), [])
+  })
+
+  it('a stop request during a sweep read ends the pass with the item undecided', async () => {
+    const r = rig()
+    await reminded(r)
+    let asked: AbortSignal | undefined
+    r.gh.get = (_path, options) => {
+      asked = options?.signal
+      return new Promise(() => undefined)
+    }
+    r.clock.set(T0 + 7 * 3_600_000)
+    r.sender.kick()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.ok(asked)
+    r.stop.abort()
+    await r.sender.settled()
+    const [found] = store.listInboxCandidates(10).filter((n) => n.kind === 'draft_ready')
+    assert.equal(found?.touchRetryAt, T0 + 5 * 3_600_000 + SWEEP_EARLY_MS, 'nothing was decided')
+    assert.equal(found?.lastTouchedAt, null)
+  })
+
+  it('a stop request before the sweep reads nothing', async () => {
+    const r = rig()
+    await reminded(r)
+    r.gh.clear()
+    r.clock.set(T0 + 7 * 3_600_000)
+    r.stop.abort()
+    await r.pass()
+    assert.deepEqual(r.gh.calls, [])
   })
 })
 

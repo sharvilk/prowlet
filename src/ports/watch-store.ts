@@ -1543,6 +1543,19 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       ).map((row) => toNotification(row) as WaitingNotification)
     },
 
+    listTouchSweep(now, limit) {
+      return all(
+        `SELECT * FROM notifications
+         WHERE kind IN ('draft_ready', 'needs_you') AND notified_at IS NOT NULL AND dry = 0 AND reminded = 1
+           AND condition IS NULL AND repo IS NOT NULL AND number IS NOT NULL
+           AND (last_touched_at IS NULL OR last_touched_at < notified_at)
+           AND (touch_retry_at IS NULL OR touch_retry_at <= ?)
+         ORDER BY COALESCE(touch_retry_at, 0), id LIMIT ?`,
+        now,
+        limit,
+      ).map((row) => toNotification(row) as WaitingNotification)
+    },
+
     markTouched(id, now) {
       run('UPDATE notifications SET last_touched_at = ? WHERE id = ?', now, id)
     },

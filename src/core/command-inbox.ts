@@ -1,6 +1,6 @@
 // `prowlet inbox [--json]`: what needs you, what finished lately and whether PRowlet is healthy, read from the
 // state database only (GitHub is not asked). "Needs you" means untouched as far as PRowlet has checked: the
-// service looks at an item once, when its 4-hour reminder goes out. The human screen shows PRowlet's fixed words and, quoted, each pull request's
+// service looks again at an untouched item about hourly for a day after it was sent, then every 6 hours. The human screen shows PRowlet's fixed words and, quoted, each pull request's
 // cleaned title; `--json` prints the document `inboxView` returns, on one line.
 //
 //   prowlet inbox   2 need you

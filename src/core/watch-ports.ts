@@ -146,6 +146,13 @@ export type NotificationStore = {
   markSendFailed(id: number, now: number, retryAt: number, maxAttempts: number): 'retry' | 'gave_up'
   /** Sent `draft_ready` and `needs_you` rows nobody was reminded about and nobody touched, whose touched check is not waiting for a retry. */
   listWaiting(now: number): WaitingNotification[]
+  /**
+   * Sent `draft_ready` and `needs_you` rows about a pull request that the reminders no longer cover
+   * (`reminded = 1`: the reminder went out, there was nothing to send to, or a send was given up), not a
+   * dry run, not a condition notice, not touched since sent, and whose touched check is not waiting for a
+   * later time. Never-checked rows first, then the oldest check time, then the id; at most `limit`.
+   */
+  listTouchSweep(now: number, limit: number): WaitingNotification[]
   markTouched(id: number, now: number): void
   /** Marks the item reminded and writes its `reminder` row, in one transaction; false when it was already reminded. */
   raiseReminder(id: number, reminder: NewNotification): boolean

@@ -26,6 +26,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- `prowlet inbox`: an item that needs you is now looked at again, about hourly for a day after its notification and then
+  every 6 hours, so one you handled later (the pull request merged or closed, or its draft sent or deleted) leaves the
+  list, including items with no notification channel. Before, it was looked at once, at its 4-hour reminder.
 - PRowlet no longer limits a review on its own: every limit that stopped or shrank one is now a setting in `config.toml`
   and is off until you set it (a whole number, or `0` for none). New `[limits]` keys: `max_diff_chars` (was 500,000
   characters, and git's diff output was cut at 1 MiB), `max_verified_findings` (was 20), `max_commits` (was 250),

@@ -103,7 +103,8 @@ characters); for a decision that needs the owner,
 ### Touched
 
 An item waiting on the owner counts as touched when GitHub shows any of these (read through the read-only port, only
-for items that are four hours old and not yet reminded, five pull requests per pass at most):
+by the reminder step for items that are four hours old and not yet reminded, and by the touch sweep below for items already
+past their reminder; five pull requests per pass at most between the two):
 
 | What GitHub shows | Read |
 | --- | --- |
@@ -127,6 +128,29 @@ database, with no request (for the two `usage_limit` notices: when PRowlet's own
 the administrator episode ended with a review that worked). A read that fails (a network error, 5xx, 403, a body of an unexpected shape) leaves the item
 untouched and is tried again 30 minutes later; a touched item is marked with the time PRowlet saw it (`lastTouchedAt`;
 GitHub gives no better time) and is never read again.
+
+#### The touch sweep
+
+The reminder step looks at an item once, when its reminder is due, and the one-reminder rule stays as it was. An item that is
+still untouched afterwards, or whose reminder never applied (nothing to send to, or a send given up: those rows are marked
+reminded without one), would otherwise stay untouched for good, so after the reminders each pass sweeps them:
+
+```text
+ sender pass:  drain ─► reminders (due items, 5 reads at most) ─► sweep (the rest of the same 5)
+ sweep rows:   draft_ready / needs_you about a pull request, not dry, reminded = 1, untouched,
+               touch_retry_at empty or due; never-looked-at rows first, then the oldest look, then id
+   touched   ─► markTouched
+   untouched ─► looked at again after SWEEP_EARLY_MS (1 h) if sent under SWEEP_EARLY_WINDOW_MS (24 h) ago, else SWEEP_LATE_MS (6 h)
+   unknown   ─► looked at again after TOUCH_RETRY_MS (30 min)
+```
+
+Condition rows are left out (the state database decides them), and dry rows are never read. The reads per hour are
+bounded by the number of due rows, not by how often the pass runs: each row is read at most once an hour in its first
+day and once every 6 hours after, 5 rows a pass at most (each is one request for the pull request and, while it is open
+and has a draft, a second for the review). The loop kicks the sender at the top of every turn (a turn is a watch pass, a
+review, or an idle wait of a few seconds up to the 60-second poll), so a backlog of N untouched rows costs about N reads
+an hour on the first day. `readTouch` is not widened here: an item with no review id (`readTouch` then reads only the
+pull request) that the owner answered with a review of their own is not seen while the pull request stays open on the same head.
 
 ### Limits and failures
 
