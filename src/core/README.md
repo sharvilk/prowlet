@@ -850,8 +850,10 @@ not the pin (`prowlet init` moved it and restarted the service) clears the same 
 head-move pass takes a stored login that is not the pin, ignoring case, for "not known yet" (`HeadMovePassDeps.account`),
 so even a first pass whose `/user` read worked but whose teams read the request reserve refused cannot dismiss or approve
 with the old login's checks. The publish step reads the stored login through the same check and sees none for another
-account's. After a pin moves to another account, the old account's pending drafts leave the inbox, because the new
-account cannot see or act on them.
+account's. After a pin moves to another account, the old account's pending drafts stay on GitHub under that account:
+each leaves the inbox at its next check (the reminder or the sweep) when the new account can read the pull request,
+because the review read returns 404 for another author's pending review (`readTouch`); one on a pull request the new
+account cannot read stays listed, because the pull read itself fails and the item is only deferred.
 
 Events a pass reports once: `first_start`, `baseline_listed`, `notifications_unavailable`, `notifications_restored`,
 `teams_unreadable` (the token cannot list the owner's teams, so a request made only to a team is skipped as
