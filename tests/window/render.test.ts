@@ -29,7 +29,7 @@ type Render = {
   absoluteTime(iso: unknown, zone?: string): string
   findingWords(counts: unknown): string | null
   homeView(inbox: unknown, now: number): Node[]
-  pullView(doc: unknown, now: number): Node[]
+  pullView(doc: unknown, now: number, tab?: string): Node[]
   activityView(doc: unknown, now: number): Node[]
   usageView(doc: unknown, now: number): Node[]
   settingsView(doc: unknown): Node[]
@@ -70,6 +70,25 @@ type Render = {
     kind?: string,
   ): { signedOut: boolean; ok?: boolean; pending?: boolean; say?: string }
   newActionGate(): { busy(): boolean; start(): boolean; release(): void }
+  TABS: string[]
+  ASK_SOON: string
+  COPIED: string
+  COPY_FAILED: string
+  parseTab(name: unknown): string
+  nextTab(current: string, key: string): string | null
+  copyTarget(data: unknown): string | null
+  copyLink(
+    url: unknown,
+    writeText: ((text: string) => Promise<void>) | undefined,
+  ): Promise<{ copied: boolean; say: string }>
+  sidebarView(inbox: unknown, hash: string): Node[]
+  statusBarView(health: unknown): Node[]
+  tabBarView(hash: string): Node[]
+  loadedScreen(route: unknown, data: unknown, hash: string): unknown
+  tabAfterLoad(last: unknown, hash: string, tab: string): string
+  canSelectTab(last: unknown, hash: string, tab: string, name: string): boolean
+  escapeAction(open: boolean, inside: boolean): { close: boolean; focusMenu: boolean }
+  frameErrorView(): Node[]
 }
 type State = { failedSince: number | null; needs: number | null; service: string | null }
 
@@ -463,7 +482,7 @@ describe('the screens', () => {
     const { elements, texts } = build(render.homeView(inbox(), NOW))
     assert.deepEqual(
       elements.filter((e) => e.name === 'h1' || e.name === 'h2').map((e) => e.kids[0]),
-      ['Home', 'Needs you (1)', 'Recent'],
+      ['Home', 'Status', 'Needs you', 'Recent'],
     )
     const all = texts.join('|')
     assert.ok(all.includes('Running'))
@@ -677,15 +696,22 @@ describe('the page file', () => {
     }
   })
 
-  it('stops the cursor blink when the system asks for less motion', () => {
+  it('is flat: nothing blinks or glows, and no scanlines, and motion is off when the system asks', () => {
     const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
-    const blink = css.indexOf('animation: blink')
-    assert.ok(blink > 0)
-    assert.match(
-      css.slice(0, blink).split('@media').at(-1) ?? '',
-      /prefers-reduced-motion: no-preference/,
+    assert.equal(
+      /@keyframes|animation: (?!none)|text-shadow|repeating-linear-gradient|blink/.test(css),
+      false,
     )
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
+  })
+
+  it('keeps the top bar, the sidebar and the status bar fixed while the main area scrolls on its own', () => {
+    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    assert.match(css, /body\s*\{[^}]*height: 100vh;[^}]*flex-direction: column;/)
+    assert.match(css, /\.side\s*\{[^}]*overflow-y: auto;/)
+    assert.match(css, /\nmain\s*\{[^}]*overflow-y: auto;/)
+    assert.match(css, /\.ptabs\s*\{[^}]*position: sticky;/)
+    assert.match(css, /@media \(max-width: 899px\)/)
   })
 
   it('takes the code from the address, removes it first, and posts it to /open as a form: no fetch of the code', () => {
@@ -702,13 +728,16 @@ describe('the page file', () => {
     assert.ok(html.indexOf('id="banner"') < html.indexOf('<main id="screen"'))
   })
 
-  it('hides the navigation and Refresh once signed out, and gives the blinking cursor no spoken text', () => {
+  it('hides the frame and Refresh once signed out, and has the frame regions and the Menu button', () => {
     const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
     assert.match(
       css,
-      /\[data-signed-out\] nav,\s*\[data-signed-out\] #refresh\s*\{\s*display: none;/,
+      /\[data-signed-out\] \.side,[^{]*\[data-signed-out\] #refresh[^{]*\{\s*display: none;/,
     )
-    assert.match(css, /content: '_' \/ '';/)
+    for (const id of ['tabbar', 'side', 'side-lists', 'statusbar', 'side-toggle', 'copy-field']) {
+      assert.ok(html.includes(`id="${id}"`), id)
+    }
+    assert.match(html, /<input\s+id="copy-field"[^>]*readonly[^>]*hidden/)
     const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
     assert.match(app, /document\.body\.dataset\.signedOut = 'true'/)
   })
@@ -1133,7 +1162,7 @@ describe('the waiting time and where it sits', () => {
     assert.ok(fresh.texts.includes('less than a minute'))
   })
 
-  it('puts the waiting time, "Open on GitHub" and the two action buttons in one footer of every card, after the text', () => {
+  it('puts the title, the repository and number, the tag, the waiting time and "Open in GitHub" in every Home row, with its own Review again and Dismiss', () => {
     const view = render.homeView(
       inbox({
         needsYou: [
@@ -1144,16 +1173,27 @@ describe('the waiting time and where it sits', () => {
       NOW,
     )
     const { elements } = build(view)
-    const cards = elements.filter((e) => e.attrs['class'] === 'card')
-    assert.equal(cards.length, 2)
-    for (const card of cards) {
-      const parts = card.kids.map((k) => (k as Fake).attrs['class'])
-      assert.deepEqual(parts, ['c-main', 'c-foot'])
-      const foot = card.kids[1] as Fake
+    const rows = elements.filter((e) => e.attrs['class'] === 'item')
+    assert.equal(rows.length, 2)
+    for (const row of rows) {
       assert.deepEqual(
-        foot.kids.map((k) => (k as Fake).attrs['class']),
-        ['wait', 'btn small', 'btn small', 'btn small'],
+        row.kids.map((k) => (k as Fake).attrs['class']),
+        ['item-main', 'item-acts'],
       )
+      const main = row.kids[0] as Fake
+      assert.deepEqual(
+        main.kids.map((k) => (k as Fake).attrs['class']),
+        ['cut ttl', 'meta'],
+      )
+      const meta = (main.kids[1] as Fake).kids.map((k) => (k as Fake).attrs['class'])
+      assert.deepEqual(meta, ['mono label', 'tag t-draft', 'why-text', 'wait'])
+    }
+    const long = rows[1]?.kids[0] as Fake
+    const title = long.kids[0] as Fake
+    assert.equal(title.attrs['title'], 'a very long title '.repeat(12))
+    for (const row of rows) {
+      const acts = (row.kids[1] as Fake).kids.map((k) => (k as Fake).attrs['class'])
+      assert.deepEqual(acts, ['btn small', 'btn small', 'btn small'])
     }
   })
 })
@@ -1201,10 +1241,17 @@ describe('the action buttons', () => {
     )
   })
 
-  it('puts a fresh review and Dismiss on each Home card, naming the pull request, and none on a notice about PRowlet', () => {
+  it("puts Review again and Dismiss on each Home card, each naming that card's own pull request, and none on a notice about PRowlet", () => {
     const cards = buttonsOf(
       render.homeView(
-        inbox({ needsYou: [item({ id: 1 }), item({ id: 2, repo: null, number: null })] }),
+        inbox({
+          needsYou: [
+            item({ id: 1 }),
+            item({ id: 2, repo: 'octo/web', number: 9 }),
+            item({ id: 3, repo: null, number: null }),
+            item({ id: 4, repo: '../x/y', number: 3 }),
+          ],
+        }),
         NOW,
       ),
     ).filter((b) => b.attrs['data-action'] !== 'pause')
@@ -1218,28 +1265,58 @@ describe('the action buttons', () => {
       [
         ['review-again', 'review-1', 'acme/api', '412'],
         ['dismiss', 'dismiss-1', 'acme/api', '412'],
+        ['review-again', 'review-2', 'octo/web', '9'],
+        ['dismiss', 'dismiss-2', 'octo/web', '9'],
       ],
     )
-    assert.match(textOf(cards[0] as Node), /^Ask for a fresh review \(acme\/api number 412\)$/)
-    assert.match(textOf(cards[1] as Node), /^Dismiss \(acme\/api number 412\)$/)
+    assert.match(textOf(cards[2] as Node), /^Review again \(octo\/web number 9\)$/)
+    assert.match(textOf(cards[3] as Node), /^Dismiss \(octo\/web number 9\)$/)
+    for (const b of cards) {
+      const action = render.parseAction({
+        action: b.attrs['data-action'],
+        repo: b.attrs['data-repo'],
+        number: b.attrs['data-number'],
+      })
+      assert.ok(action !== null)
+      assert.match(
+        render.confirmView(action).text,
+        new RegExp(`${b.attrs['data-repo']}#${b.attrs['data-number']}`),
+      )
+    }
   })
 
-  it('puts them on the pull request screen, and Dismiss only while something waits on you', () => {
-    const waiting = buttonsOf(render.pullView(pullDoc(true), NOW))
-    assert.deepEqual(
-      waiting.map((b) => b.attrs['data-key']),
-      ['review-pull', 'dismiss-pull'],
-    )
-    const idle = buttonsOf(render.pullView(pullDoc(false), NOW))
-    assert.deepEqual(
-      idle.map((b) => b.attrs['data-key']),
-      ['review-pull'],
-    )
+  it('puts Open in GitHub, Copy link, Review again and Dismiss on the pull request screen, in that order, and Dismiss only while something waits on you', () => {
+    const order = (nodes: Node[]): string[] => {
+      const found: string[] = []
+      const visit = (node: Node | string): void => {
+        if (typeof node === 'string') return
+        const key = node.attrs['data-key']
+        if (typeof key === 'string' && key.endsWith('-pull'))
+          found.push(`${key}:${textOf(node).split(' (')[0]}`)
+        node.children.forEach(visit)
+      }
+      nodes.forEach(visit)
+      return found
+    }
+    assert.deepEqual(order(render.pullView(pullDoc(true), NOW)), [
+      'gh-pull:Open in GitHub',
+      'copy-pull:Copy link',
+      'review-pull:Review again',
+      'dismiss-pull:Dismiss',
+    ])
+    assert.deepEqual(order(render.pullView(pullDoc(false), NOW)), [
+      'gh-pull:Open in GitHub',
+      'copy-pull:Copy link',
+      'review-pull:Review again',
+    ])
   })
 
-  it('gives no button on a pull request screen that says PRowlet has no record of it', () => {
+  it('gives only Open in GitHub and Copy link on a pull request screen that says PRowlet has no record of it', () => {
     const empty = { ...pullDoc(false), notifications: [] }
-    assert.deepEqual(buttonsOf(render.pullView(empty, NOW)), [])
+    assert.deepEqual(
+      buttonsOf(render.pullView(empty, NOW)).map((b) => b.attrs['data-key']),
+      ['copy-pull', 'tab-detail', 'tab-ask'],
+    )
   })
 
   it('says what an error status means when its body has no sentence', () => {
@@ -1335,8 +1412,8 @@ describe('what an action asks and says', () => {
       confirm: 'Dismiss',
     })
     assert.deepEqual(render.confirmView({ kind: 'review-again', ...pull }), {
-      text: 'Ask for a fresh review of acme/api#412? It costs one review when it runs; PRowlet says if it is already reviewed at its current head.',
-      confirm: 'Ask for a fresh review',
+      text: 'Review acme/api#412 again? It costs one review when it runs; PRowlet says if it is already reviewed at its current head.',
+      confirm: 'Review again',
     })
     assert.match(
       render.confirmView({ kind: 'pause' }).text,
@@ -1509,5 +1586,502 @@ describe('what an action asks and says', () => {
     // the request is built from the checked action, never from the button's own text
     assert.match(app, /actionRequest\(action\)/)
     assert.equal(/innerHTML|eval\(|new Function/.test(app), false)
+  })
+})
+
+describe('the pull request screen: tabs, no draft, Copy link', () => {
+  const pullDoc = (over: Record<string, unknown> = {}) => ({
+    repo: 'acme/api',
+    number: 412,
+    url: null,
+    title: 'Add retry to the uploader',
+    jobs: [],
+    outcomes: [],
+    notifications: [{ ...item(), waiting: true }],
+    activity: [],
+    truncated: false,
+    ...over,
+  })
+  const find = (nodes: Node[], match: (n: Node) => boolean): Node[] => {
+    const found: Node[] = []
+    const visit = (node: Node | string): void => {
+      if (typeof node === 'string') return
+      if (match(node)) found.push(node)
+      node.children.forEach(visit)
+    }
+    nodes.forEach(visit)
+    return found
+  }
+
+  it('never draws a draft, even when the data carries one', () => {
+    const secret = 'THE-DRAFT-TEXT-SHOULD-NOT-BE-HERE'
+    const nodes = render.pullView(
+      pullDoc({ draft: secret, findings: [{ body: secret }], read: [secret] }),
+      NOW,
+    )
+    const { texts, elements } = build(nodes)
+    assert.equal(texts.join('|').includes(secret), false)
+    const headings = elements.filter((e) => e.name === 'h2').map((e) => e.kids[0])
+    assert.equal(headings.includes('The draft'), false)
+    assert.equal(headings.includes('What was read'), false)
+    assert.deepEqual(headings, ['Why it needs you', 'Notices'])
+  })
+
+  it('has the title and the buttons, then a real tablist of Detail and Ask, then the selected tab', () => {
+    const nodes = render.pullView(pullDoc(), NOW)
+    const [list] = find(nodes, (n) => n.attrs['role'] === 'tablist')
+    assert.ok(list)
+    const tabs = find(nodes, (n) => n.attrs['role'] === 'tab')
+    assert.deepEqual(
+      tabs.map((n) => [n.attrs['data-tab'], n.attrs['aria-selected'], n.attrs['tabindex']]),
+      [
+        ['detail', 'true', '0'],
+        ['ask', 'false', '-1'],
+      ],
+    )
+    const [panelNode] = find(nodes, (n) => n.attrs['role'] === 'tabpanel')
+    assert.equal(panelNode?.attrs['aria-labelledby'], 'tab-detail')
+    assert.ok(tabs.every((n) => n.attrs['aria-controls'] === panelNode?.attrs['id']))
+    const asked = render.pullView(pullDoc(), NOW, 'ask')
+    const askTabs = find(asked, (n) => n.attrs['role'] === 'tab')
+    assert.deepEqual(
+      askTabs.map((n) => [n.attrs['aria-selected'], n.attrs['tabindex']]),
+      [
+        ['false', '-1'],
+        ['true', '0'],
+      ],
+    )
+  })
+
+  it('draws the same title and buttons above the tabs on both tabs', () => {
+    const above = (nodes: Node[]): Node[] =>
+      nodes.slice(
+        0,
+        nodes.findIndex((n) => n.attrs['role'] === 'tablist'),
+      )
+    const detail = render.pullView(pullDoc(), NOW, 'detail')
+    const ask = render.pullView(pullDoc(), NOW, 'ask')
+    assert.ok(above(detail).length >= 3)
+    assert.deepEqual(above(detail), above(ask))
+  })
+
+  it('shows the Ask tab as one short line and nothing of the Detail tab', () => {
+    const all = build(render.pullView(pullDoc(), NOW, 'ask')).texts.join('|')
+    assert.ok(all.includes('Asking about this pull request comes in the next version.'))
+    assert.equal(all.includes('Why it needs you'), false)
+    const detail = build(render.pullView(pullDoc(), NOW, 'detail')).texts.join('|')
+    assert.equal(detail.includes('comes in the next version'), false)
+    assert.ok(detail.includes('Why it needs you'))
+    assert.equal(render.ASK_SOON, 'Asking about this pull request comes in the next version.')
+  })
+
+  it('falls back to Detail for a tab name it does not know', () => {
+    assert.equal(render.parseTab('ask'), 'ask')
+    assert.equal(render.parseTab('chat'), 'detail')
+    assert.equal(render.parseTab(undefined), 'detail')
+    const sel = find(
+      render.pullView(pullDoc(), NOW, 'chat'),
+      (n) => n.attrs['aria-selected'] === 'true',
+    )
+    assert.equal(sel[0]?.attrs['data-tab'], 'detail')
+  })
+
+  it('moves between tabs with the arrow keys, wraps, and ignores the rest', () => {
+    assert.deepEqual(render.TABS, ['detail', 'ask'])
+    assert.equal(render.nextTab('detail', 'ArrowRight'), 'ask')
+    assert.equal(render.nextTab('ask', 'ArrowRight'), 'detail')
+    assert.equal(render.nextTab('detail', 'ArrowLeft'), 'ask')
+    assert.equal(render.nextTab('ask', 'ArrowLeft'), 'detail')
+    assert.equal(render.nextTab('ask', 'Home'), 'detail')
+    assert.equal(render.nextTab('detail', 'End'), 'ask')
+    assert.equal(render.nextTab('detail', 'Enter'), null)
+    assert.equal(render.nextTab('detail', 'ArrowDown'), null)
+    assert.equal(render.nextTab('nope', 'ArrowRight'), null)
+  })
+
+  it('keeps every focusable thing of the screen keyed, tabs included, with no key twice', () => {
+    for (const tab of ['detail', 'ask']) {
+      const nodes = render.pullView(pullDoc(), NOW, tab)
+      assert.deepEqual(render.unkeyedFocusables(nodes), [], tab)
+      const keys = find(nodes, (n) => typeof n.attrs['data-key'] === 'string').map(
+        (n) => n.attrs['data-key'],
+      )
+      assert.equal(new Set(keys).size, keys.length, keys.join(','))
+      assert.ok(keys.includes('tab-detail') && keys.includes('tab-ask'))
+    }
+  })
+
+  it('wraps a long title on the pull request screen instead of cutting it, and keeps it whole in the title attribute', () => {
+    const long = 'a very long title '.repeat(20)
+    const [h1] = find(render.pullView(pullDoc({ title: long }), NOW), (n) => n.tag === 'h1')
+    assert.match(String(h1?.attrs['class']), /\bwrap\b/)
+    assert.doesNotMatch(String(h1?.attrs['class']), /\bcut\b/)
+    assert.equal(h1?.attrs['title'], long)
+    assert.deepEqual(h1?.children, [long])
+  })
+
+  it('names the pull request in the Copy link button, and builds the address only from a checked repository and number', () => {
+    assert.equal(
+      render.copyTarget({ repo: 'acme/api', number: '412' }),
+      'https://github.com/acme/api/pull/412',
+    )
+    for (const bad of [
+      { repo: '../x/y', number: '1' },
+      { repo: 'acme/api', number: '0' },
+      { repo: 'acme/api', number: '1e3' },
+      { repo: 'acme/api', number: 5 },
+      { repo: 5, number: '5' },
+      {},
+      null,
+    ]) {
+      assert.equal(render.copyTarget(bad), null, JSON.stringify(bad))
+    }
+    const [copy] = find(render.pullView(pullDoc(), NOW), (n) => n.attrs['data-copy'] === 'link')
+    assert.equal(copy?.attrs['data-repo'], 'acme/api')
+    assert.equal(copy?.attrs['data-number'], '412')
+    const none = find(
+      render.pullView(pullDoc({ repo: '../x/y' }), NOW),
+      (n) => n.attrs['data-copy'] !== undefined,
+    )
+    assert.deepEqual(none, [])
+  })
+
+  it('says Copied when the clipboard takes the link', async () => {
+    const written: string[] = []
+    const result = await render.copyLink('https://github.com/acme/api/pull/412', async (text) => {
+      written.push(text)
+    })
+    assert.deepEqual(result, { copied: true, say: 'Copied' })
+    assert.deepEqual(written, ['https://github.com/acme/api/pull/412'])
+  })
+
+  it('falls back to the read-only box and says so when the clipboard refuses or is missing', async () => {
+    const refused = await render.copyLink('https://github.com/acme/api/pull/412', async () => {
+      throw new Error('denied')
+    })
+    assert.equal(refused.copied, false)
+    assert.equal(refused.say, render.COPY_FAILED)
+    assert.match(refused.say, /selected in the box below/)
+    const missing = await render.copyLink('https://github.com/acme/api/pull/412', undefined)
+    assert.deepEqual(missing, { copied: false, say: render.COPY_FAILED })
+    let called = false
+    const noUrl = await render.copyLink(null, async () => {
+      called = true
+    })
+    assert.equal(noUrl.copied, false)
+    assert.equal(called, false)
+  })
+
+  it('builds a tab, copy or selected attribute only with a known value', () => {
+    const built = (attrs: Record<string, unknown>) =>
+      render.toDom(doc, render.h('button', attrs, 'x')) as Fake
+    assert.equal(built({ 'data-tab': 'ask' }).attrs['data-tab'], 'ask')
+    assert.equal(built({ 'data-tab': 'x" onclick="y' }).attrs['data-tab'], undefined)
+    assert.equal(built({ 'data-copy': 'link' }).attrs['data-copy'], 'link')
+    assert.equal(built({ 'data-copy': 'https://evil.example' }).attrs['data-copy'], undefined)
+    assert.equal(built({ 'aria-selected': 'true' }).attrs['aria-selected'], 'true')
+    assert.equal(built({ 'aria-selected': 'maybe' }).attrs['aria-selected'], undefined)
+    assert.equal(built({ title: HOSTILE }).attrs['title'], HOSTILE)
+  })
+})
+
+describe('the frame: sidebar lists, tab bar and status bar', () => {
+  const many = (n: number, kind: string, from = 1) =>
+    Array.from({ length: n }, (_, i) =>
+      item({
+        id: from + i,
+        kind,
+        number: from + i,
+        title: `Pull request number ${from + i} `.repeat(6),
+        repo: 'acme/a-rather-long-repository-name',
+      }),
+    )
+  const flat = (nodes: Node[]): Node[] => {
+    const out: Node[] = []
+    const visit = (node: Node | string): void => {
+      if (typeof node === 'string') return
+      out.push(node)
+      node.children.forEach(visit)
+    }
+    nodes.forEach(visit)
+    return out
+  }
+
+  it('lists what needs you and the recent ones with each outcome, and counts them', () => {
+    const view = render.sidebarView(
+      inbox({
+        needsYou: [item({ id: 1 }), item({ id: 2, number: 9, kind: 'needs_you' })],
+        recent: [
+          item({ id: 3, number: 15, kind: 'approved' }),
+          item({ id: 4, number: 16, kind: 'posted' }),
+          item({ id: 5, number: 17, kind: 'failed' }),
+        ],
+      }),
+      '#/',
+    )
+    const { texts, elements } = build(view)
+    const headings = elements.filter((e) => e.name === 'h2')
+    assert.deepEqual(
+      headings.map((e) => [e.kids[0], (e.kids[1] as Fake).kids[0]]),
+      [
+        ['Needs you', '2'],
+        ['Recent', '3'],
+      ],
+    )
+    const all = texts.join('|')
+    for (const word of ['acme/api', '#412', '#9', 'Approved', 'Comment posted', 'Review failed']) {
+      assert.ok(all.includes(word), word)
+    }
+    const links = elements.filter((e) => e.name === 'a')
+    assert.deepEqual(
+      links.map((e) => e.attrs['href']),
+      [
+        '#/pull/acme/api/412',
+        '#/pull/acme/api/9',
+        '#/pull/acme/api/15',
+        '#/pull/acme/api/16',
+        '#/pull/acme/api/17',
+      ],
+    )
+  })
+
+  it('marks the open pull request as the current page, and gives each link its full text in a title', () => {
+    const view = render.sidebarView(inbox(), '#/pull/acme/api/412')
+    const links = flat(view).filter((n) => n.tag === 'a')
+    assert.equal(links[0]?.attrs['aria-current'], 'page')
+    assert.equal(links[0]?.attrs['title'], 'acme/api#412: Add retry')
+    const other = render.sidebarView(inbox(), '#/')
+    assert.equal(flat(other).filter((n) => n.attrs['aria-current'] === 'page').length, 0)
+  })
+
+  it('stays usable with 40 waiting and 50 recent: every item keyed once, text cut, no link without a key', () => {
+    const view = render.sidebarView(
+      inbox({ needsYou: many(40, 'draft_ready'), recent: many(50, 'approved', 100) }),
+      '#/',
+    )
+    assert.deepEqual(render.unkeyedFocusables(view), [])
+    const keys = flat(view)
+      .map((n) => n.attrs['data-key'])
+      .filter((k): k is string => typeof k === 'string')
+    assert.equal(keys.length, 90)
+    assert.equal(new Set(keys).size, 90)
+    assert.ok(keys.includes('side-need-1') && keys.includes('side-recent-149'))
+    const labels = flat(view).filter((n) => n.attrs['class'] === 'mono label grow')
+    assert.equal(labels.length, 90)
+  })
+
+  it('says so when a list is empty, and shows a notice about PRowlet itself as text, not a link', () => {
+    const empty = build(render.sidebarView(inbox({ needsYou: [], recent: [] }), '#/')).texts.join(
+      '|',
+    )
+    assert.ok(empty.includes('Nothing needs you.'))
+    assert.ok(empty.includes('Nothing recent.'))
+    const own = render.sidebarView(inbox({ needsYou: [item({ repo: null, number: null })] }), '#/')
+    assert.equal(flat(own).filter((n) => n.tag === 'a').length, 0)
+    assert.ok(build(own).texts.includes('PRowlet'))
+  })
+
+  it('keeps hostile repository names and titles in text and attributes only', () => {
+    const view = render.sidebarView(
+      inbox({
+        needsYou: [item({ repo: HOSTILE, title: HOSTILE })],
+        recent: [item({ id: 2, repo: `x/${HOSTILE}`, title: HOSTILE, kind: 'approved' })],
+      }),
+      '#/',
+    )
+    const { elements } = build(view)
+    assert.equal(
+      elements.some((e) => ['img', 'script', 'iframe', 'style'].includes(e.name)),
+      false,
+    )
+    for (const e of elements) assert.equal(e.attrs['href']?.startsWith('#/pull/') ?? true, true)
+  })
+
+  it('has a Home tab and, for any other screen, a tab for it that carries its full name', () => {
+    const home = build(render.tabBarView('#/')).elements.filter((e) => e.name === 'a')
+    assert.deepEqual(
+      home.map((e) => [e.attrs['href'], e.attrs['aria-current']]),
+      [['#/', 'page']],
+    )
+    const pull = build(render.tabBarView('#/pull/acme/api/412')).elements.filter(
+      (e) => e.name === 'a',
+    )
+    assert.deepEqual(
+      pull.map((e) => [e.attrs['href'], e.attrs['aria-current'] ?? null, e.attrs['title'] ?? null]),
+      [
+        ['#/', null, null],
+        ['#/pull/acme/api/412', 'page', 'acme/api #412'],
+      ],
+    )
+    assert.deepEqual(build(render.tabBarView('#/pull/acme/api/412')).texts.slice(1), [
+      'acme/api',
+      '#412',
+    ])
+    const usage = build(render.tabBarView('#/usage')).texts
+    assert.ok(usage.includes('Usage'))
+    assert.deepEqual(render.unkeyedFocusables(render.tabBarView('#/pull/acme/api/412')), [])
+    const odd = build(render.tabBarView('#/pull/../../x/1')).elements.filter((e) => e.name === 'a')
+    assert.equal(odd.length, 1)
+  })
+
+  it("shows the state, the counts and today's cost in the status bar, and no cost when there is none", () => {
+    const running = build(render.statusBarView(health)).texts.join('|')
+    assert.ok(running.includes('Running'))
+    assert.ok(running.includes('1 reviewing · 2 queued · 0 backlog · 0 failed'))
+    assert.ok(running.includes('$1.50 today'))
+    const paused = build(
+      render.statusBarView({ ...health, paused: { by: 'you', since: null } }),
+    ).texts.join('|')
+    assert.ok(paused.includes('Paused'))
+    const noCost = build(
+      render.statusBarView({ ...health, today: { ...health.today, costUsd: null } }),
+    ).texts.join('|')
+    assert.equal(noCost.includes('today'), false)
+    const stopped = build(
+      render.statusBarView({ ...health, service: { running: false, pid: null } }),
+    ).texts.join('|')
+    assert.ok(stopped.includes('Stopped'))
+  })
+})
+
+describe('empty titles and the wiring of app.js', () => {
+  const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+  const body = (start: string): string => {
+    const at = app.indexOf(start)
+    assert.ok(at >= 0, start)
+    return app.slice(at, app.indexOf('\n}\n', at))
+  }
+
+  it('falls back to the repository and number when a title is empty: Home rows, Recent rows and the pull request heading', () => {
+    const home = build(
+      render.homeView(
+        inbox({
+          needsYou: [item({ title: '' })],
+          recent: [item({ id: 2, kind: 'approved', number: 9, title: '' })],
+        }),
+        NOW,
+      ),
+    )
+    const links = home.elements.filter((e) => e.name === 'a' && e.attrs['class']?.includes('ttl'))
+    assert.deepEqual(
+      links.map((e) => [e.kids[0], e.attrs['title']]),
+      [
+        ['acme/api#412', 'acme/api#412'],
+        ['acme/api#9', 'acme/api#9'],
+      ],
+    )
+    const pull = render.pullView(
+      {
+        repo: 'acme/api',
+        number: 412,
+        url: null,
+        title: '',
+        jobs: [],
+        outcomes: [],
+        notifications: [{ ...item(), waiting: true }],
+        activity: [],
+        truncated: false,
+      },
+      NOW,
+    )
+    const h1 = build(pull).elements.find((e) => e.name === 'h1')
+    assert.equal(h1?.kids[0], 'acme/api #412')
+  })
+
+  it('draws a small error in the frame when the inbox could not be read', () => {
+    assert.match(build(render.frameErrorView()).texts.join(''), /Could not read the lists/)
+    assert.deepEqual(render.unkeyedFocusables(render.frameErrorView()), [])
+    assert.match(body('async function load('), /Promise\.allSettled/)
+    assert.match(
+      body('async function load('),
+      /inbox\.status === 'fulfilled' \? inbox\.value : null/,
+    )
+    assert.match(body('function drawFrame('), /inbox === null/)
+  })
+
+  it('draws a pull request screen only from its own address: navigation clears the data, and the tab is decided after the load', () => {
+    assert.match(body('async function navigate('), /last = null/)
+    assert.equal(/tab = 'detail'/.test(body('async function navigate(')), false)
+    const r = body('async function render(')
+    assert.match(r, /const hash = location\.hash\s+const route = parseRoute\(hash\)/)
+    assert.match(r, /tab = tabAfterLoad\(last, hash, tab\)/)
+    assert.match(r, /last = loadedScreen\(route, data, hash\)/)
+    assert.ok(
+      r.indexOf('tabAfterLoad(') < r.indexOf('last = loadedScreen('),
+      'the tab is decided from the old last',
+    )
+    assert.match(body('function selectTab('), /canSelectTab\(last, location\.hash, tab, name\)/)
+  })
+
+  it('decides the tab after a load and whether one may be chosen, as plain functions', () => {
+    const route = { name: 'pull', title: 't', api: 'a' }
+    const loaded = render.loadedScreen(route, { x: 1 }, '#/pull/a/b/1')
+    assert.deepEqual(loaded, { route, data: { x: 1 }, hash: '#/pull/a/b/1' })
+    assert.equal(render.tabAfterLoad(null, '#/pull/a/b/1', 'ask'), 'detail')
+    assert.equal(render.tabAfterLoad(loaded, '#/pull/a/b/2', 'ask'), 'detail')
+    assert.equal(render.tabAfterLoad(loaded, '#/pull/a/b/1', 'ask'), 'ask')
+    assert.equal(render.canSelectTab(loaded, '#/pull/a/b/1', 'detail', 'ask'), true)
+    assert.equal(render.canSelectTab(loaded, '#/pull/a/b/1', 'ask', 'ask'), false)
+    assert.equal(render.canSelectTab(null, '#/pull/a/b/1', 'detail', 'ask'), false)
+    assert.equal(render.canSelectTab(loaded, '#/pull/a/b/2', 'detail', 'ask'), false)
+    const home = render.loadedScreen({ name: 'home', title: 'Home', api: 'x' }, {}, '#/')
+    assert.equal(render.canSelectTab(home, '#/', 'detail', 'ask'), false)
+  })
+
+  it('decides what Esc does to the Menu: nothing when closed, close when open, focus Menu only from inside the sidebar', () => {
+    assert.deepEqual(render.escapeAction(false, true), { close: false, focusMenu: false })
+    assert.deepEqual(render.escapeAction(true, false), { close: true, focusMenu: false })
+    assert.deepEqual(render.escapeAction(true, true), { close: true, focusMenu: true })
+  })
+
+  it('Copy link: shows the box with the address, focuses and selects it, and ignores a late answer for another address', () => {
+    const copy = body('async function copy(')
+    assert.match(copy, /copyField\.hidden = result\.copied \|\| url === null/)
+    assert.match(copy, /copyField\.value = url/)
+    assert.match(copy, /copyField\.focus\(\)/)
+    assert.match(copy, /copyField\.select\(\)/)
+    assert.match(copy, /showNotice\(result\.say/)
+    assert.match(copy, /const focusWas = document\.activeElement\s+const url/)
+    assert.match(copy, /document\.activeElement === focusWas\) copyField\.focus\(\)/)
+    assert.match(copy, /location\.hash !== at \|\| !signedIn\) return/)
+  })
+
+  it('tabs: a click or an arrow key selects through selectTab and moves focus only when it switched; a key with a modifier does nothing', () => {
+    assert.match(app, /event\.ctrlKey \|\| event\.metaKey \|\| event\.altKey \|\| event\.shiftKey/)
+    assert.ok(
+      app.indexOf('event.ctrlKey') < app.indexOf('nextTab(parseTab(target.dataset.tab)'),
+      'the modifier check comes before the key is read',
+    )
+    assert.match(app, /if \(selectTab\(next\)\) focusKey\(`tab-\$\{next\}`\)/)
+    assert.match(app, /selectTab\(parseTab\(tabButton\.dataset\.tab\)\)/)
+    assert.match(body('function selectTab('), /VIEWS\.pull\(last\.data, now\)/)
+  })
+
+  it('the Menu: opens and closes the sidebar, Esc and an outside click close it, Esc returns focus to the button, and widening clears it', () => {
+    assert.match(app, /toggleAttribute\('data-side-open'\)/)
+    assert.match(app, /event\.key !== 'Escape'/)
+    const esc = app.slice(app.indexOf("event.key !== 'Escape'"))
+    assert.ok(
+      esc.indexOf('escapeAction(') < esc.indexOf('closeSide()'),
+      'the decision is read before the overlay closes',
+    )
+    assert.match(esc, /if \(act\.focusMenu\) sideToggle\.focus\(\)/)
+    assert.match(app, /closest\('#side, #side-toggle'\) === null\) closeSide\(\)/)
+    assert.match(app, /\(min-width: 900px\)[\s\S]*closeSide\(\)/)
+  })
+
+  it('a redraw of a frame region puts focus back on the same key, else on a fallback', () => {
+    const redraw = body('function redraw(')
+    assert.match(redraw, /container\.contains\(focused\)/)
+    assert.match(redraw, /data-key="\$\{CSS\.escape\(key\)\}"/)
+    assert.match(redraw, /\(target \?\? fallback\(\)\)\?\.focus\(\)/)
+  })
+})
+
+describe('a tooltip for an empty title', () => {
+  it('is the label alone, with no trailing colon', () => {
+    const view = render.sidebarView(inbox({ needsYou: [item({ title: '' })], recent: [] }), '#/')
+    const link = build(view).elements.find((e) => e.name === 'a')
+    assert.equal(link?.attrs['title'], 'acme/api#412')
   })
 })

@@ -2451,7 +2451,7 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `?` | everywhere | help; `?` or Esc leaves it |
 | `r` | not on help | refresh now |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
-| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("ask for a fresh review of ...? It says if already reviewed."), then `review`, which queues the job, or answers "already reviewed at its current head" when there is nothing new |
+| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It says if already reviewed."), then `review`, which queues the job, or answers "already reviewed at its current head" when there is nothing new |
 | `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
 | `c` | inbox, detail | `copy` the link |
 | `o` | inbox, detail | shows the link and says opening a browser comes in a later change |
@@ -2527,7 +2527,7 @@ the timer, the token never read) and `tests/ports/screen.test.ts`.
 
 **Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
 reviews, the settings and the GitHub token, and the faces read from it. The window can also do four fixed things (pause,
-resume, ask for a fresh review, dismiss), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
+resume, review again, dismiss), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
 that the same server serves (below); the icon does not exist yet. It runs inside `prowlet start`, beside the loop.
 
 ```text
@@ -2770,14 +2770,63 @@ timer. Everything that can be decided without a page is a function in `render.js
 | `noticeLifetime(outcome)` | how long the notice stays: 15 seconds (`NOTICE_FADE_MS`) for a success or a pending answer, null for a failure, which stays until the next action or screen |
 | `newActionGate()` | one action at a time: `start` says whether another may begin while one is running, `release` ends it |
 
-*Focus.* The screen is rebuilt when its data changes and once a minute (the words of "5 minutes ago"). Every link and
-button in a screen has a stable `data-key` (`card-<id>`, `gh-<id>`, `recent-<id>`, `act-<id>` (the history row's id), `use-<attempt key>`, `back`), and
+*The frame.* Around the screen the page keeps a frame that is on every screen and is drawn from the same `/api/inbox`
+reply as Home (on any other screen `app.js` reads the inbox as well, in the same refresh). If only the inbox fails, the
+screen is still drawn from its own reply, there is no banner, and the sidebar lists and the status bar say "Could not read
+the lists." (`frameErrorView`, redrawn when the address changes so the tab bar stays right); that sentence is the only
+sign. A 403 from either reply signs the window out. If the screen's own reply fails it is a failed refresh (the banner
+below):
+
+```text
+  ┌ #tabbar ─────────────────────────────────────────────────── Refresh ┐  fixed   tabBarView(hash)
+  ├ #side ──────────┬ #screen (main) ───────────────────────────────────┤
+  │ PRowlet, owl    │ breadcrumb · title · buttons                      │  the
+  │ nav (static)    │ ┌ Detail | Ask ┐  sticks to the top of main        │  sidebar
+  │ #side-lists:    │ panels, each a small uppercase header over rows   │  and main
+  │  Needs you  n   │                                                   │  scroll on
+  │  Recent     n   │                                                   │  their own
+  ├─────────────────┴───────────────────────────────────────────────────┤
+  └ #statusbar: Running · 1 reviewing · 1 queued · 3 backlog · $2.52 today ┘  fixed   statusBarView(health)
+```
+
+`sidebarView(inbox, hash)` draws the two lists (a pull request is a link to its screen here, keyed `side-need-<id>` and
+`side-recent-<id>`, with its full text in `title`; the open one is `aria-current`), `statusBarView(health)` the bar and
+`tabBarView(hash)` the tab bar (Home, and the open screen). `app.js` draws each region into its own container again only
+when the inbox, the minute or the address changed, and puts focus back on the same key inside it (else on the first
+link of the sidebar). Long text in lists is cut by the stylesheet (`.cut`: one line with an ellipsis, the whole text in `title`); a repository
+name is cut and the number after it is not (`pullTag`); the pull request heading wraps (`.wrap`) instead. A title that is
+empty after cleaning shows the repository and number in its place (`acme/api#412` in list rows and the sidebar tooltip, `acme/api #412` in the heading). Below 900 pixels the sidebar is hidden and the Menu button (`#side-toggle`,
+`aria-expanded`) opens it over the screen; a navigation, a click outside it, Esc (focus returns to the Menu button when it was inside the
+sidebar) or widening the window past 900 pixels closes it. The stylesheet makes `body` a fixed-height
+column, `.side` and `main` scroll (`overflow-y: auto`) and `.ptabs` sticky, and gives `main` and `.side`
+`position: relative` so a visually hidden phrase (`.sr`, absolutely positioned) cannot widen the page's own scroll area.
+
+*The pull request screen.* `pullView(doc, now, tab)` draws the breadcrumb, the title, the buttons (**Open in GitHub**, **Copy
+link**, **Review again**, **Dismiss** while something waits) and a tab row, which are the same for both tabs, then the
+tab. The row is a real tablist (`role="tab"`, `aria-selected`, only the selected tab in the tab order, `aria-controls` the
+one panel). `tabAfterLoad(last, hash, tab)` keeps the chosen tab while the same address is refreshed and gives Detail for a
+new one, `canSelectTab(last, hash, tab, name)` refuses a choice until a pull request screen is loaded for the current
+address, and `escapeAction(open, focusInside)` decides what Esc does to the Menu; `app.js` only calls them.
+`nextTab(current, key)` decides the arrow keys (they wrap; Home and End go to the ends; other keys move
+nothing) and `parseTab` falls back to Detail. The chosen tab lives in `app.js` and is reset when the address changes, so a
+refresh keeps it; choosing a tab redraws from the data already read and asks for nothing. Detail shows "Why it needs you"
+and the records the store holds (reviews, what PRowlet did, notices, history). It shows no draft and no "what was read":
+neither the store nor `/api/pull` carries the files a review read, so there is nothing to show. Ask shows `ASK_SOON`.
+`copyTarget(data)` rebuilds the GitHub address from a Copy link button's repository and number (the same plain-name
+rule as a link); `copyLink(url, writeText)` returns `{ copied: true, say: "Copied" }` after `writeText` resolves, and
+`{ copied: false, say }` when it is missing or rejects, in which case `app.js` shows the address in the read-only
+`#copy-field`, selected, and says `COPY_FAILED` in the notice and the live region. `navigator.clipboard.writeText` works
+on `127.0.0.1` because it is a secure context.
+
+*Focus.* The screen is rebuilt when its data (or the chosen tab) changes and once a minute (the words of "5 minutes ago"). Every link and
+button in a screen has a stable `data-key` (`card-<id>`, `gh-<id>`, `recent-<id>`, `act-<id>` (the history row's id), `use-<attempt key>`, `back`, `copy-pull`, `tab-detail`, `tab-ask`), and
 every screen title has the key `title` (so focus on it survives the minute redraw); after a rebuild `app.js` puts focus
 back on the element with the key it had. The skip link ("Skip to the content") moves focus to the main region and leaves
 the address alone: its `#screen` would otherwise be read as an unknown screen and show Home.
 
-*Actions.* A button (`pause`, `resume`, `review-again`, `dismiss`; keys `action-pause`, `action-resume`, `review-<id>`,
-`dismiss-<id>`, `review-pull`, `dismiss-pull`) carries only its action and, for a pull request, the repository and number
+*Actions.* A button (`pause`, `resume`, `review-again`, `dismiss`; keys `action-pause`, `action-resume`,
+`review-<id>`, `dismiss-<id>` on each Home card, `review-pull`, `dismiss-pull`; a card's buttons carry that card's own
+repository and number and a card with no usable pull request has none) carries only its action and, for a pull request, the repository and number
 it was drawn for. A click is read by one delegated listener on the screen, checked again by `parseAction`, and opens the
 page's static `<dialog>` (`showModal`, so the rest of the page is inert and Tab stays inside). Focus starts on Cancel;
 Esc fires the dialog's cancel and closes it; Cancel and Esc put focus back on the button by its key (a refresh may have

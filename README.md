@@ -395,7 +395,7 @@ terminal on both input and output; in a pipe or a script it prints one line, poi
 
 --------------------------------------------------------------------------------
   running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
- j/k move  enter open  d dismiss  R ask for review  p pause  ? help  q quit
+ j/k move  enter open  d dismiss  R review again  p pause  ? help  q quit
 ```
 
 Enter opens a pull request: why it needs you, the findings counts, which heads PRowlet read and what each review did
@@ -411,7 +411,7 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `r` | read the records again now (it also does so by itself every 7 seconds) |
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
-| `R` | ask for a fresh review of the pull request (asks `y`/`n`); the same as `prowlet review`, so PRowlet replies "already reviewed at its current head" when there is nothing new |
+| `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`, so PRowlet replies "already reviewed at its current head" when there is nothing new |
 | `c` | copy the pull request link with `pbcopy`; when that fails it shows the link instead |
 | `o` | show the link. Opening it in a browser comes in a later change, with a setting for how links open |
 | `q`, Ctrl-C | quit |
@@ -427,14 +427,23 @@ say it has true colour gets the nearest 256-colour palette. Posting a draft from
 ## The window
 
 `prowlet open` opens the PRowlet window: a page that your own PRowlet service serves on your Mac, in Chrome or Microsoft
-Edge as an app window (no tabs, no address bar) when one is installed, else in your default browser. It looks like an
-old green-on-black terminal and shows what the terminal's `prowlet inbox`, `prowlet ui` and `prowlet usage` show:
+Edge as an app window (no tabs, no address bar) when one is installed, else in your default browser. It is a
+near-black page in phosphor greens, laid out like an editor, and shows what the terminal's `prowlet inbox`,
+`prowlet ui` and `prowlet usage` show. Tabs run along the top (Home, and the screen that is open), a sidebar on the left
+holds the screens (Home, Activity, Usage, Settings) and two lists, **Needs you** and **Recent** (each recent pull request
+with how it ended: Approved, Comment posted, Review failed), and a status bar along the bottom shows whether PRowlet is
+running, the queue and today's cost at API prices. The tabs, the sidebar and the status bar stay in place: the sidebar
+scrolls on its own when its lists are long and so does the main area. In a window narrower than about 900 pixels the
+sidebar folds behind a **Menu** button (Esc, a click outside or widening the window closes it). Long titles and repository names in lists are cut with an ellipsis, with the full text on
+hover; the pull request heading wraps instead, and a title that is empty shows the repository and number (`acme/api#412` in lists, `acme/api #412` in the heading).
 
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
-  the pull requests that **need you**, each with the plain reason, how long it has waited and whether a draft is ready;
-  and what finished in the last day.
-- **A pull request**: why it needs you, its reviews, what PRowlet did on GitHub, and its history, with a link to the
-  pull request on GitHub.
+  the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
+  **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
+- **A pull request**: its title and four buttons (**Open in GitHub**, **Copy link**, **Review again**, **Dismiss**), then
+  two tabs. **Detail** shows why it needs you, its reviews, what PRowlet did on GitHub, and its history. **Ask** says that
+  asking about a pull request comes in the next version. The window shows no draft: read it on GitHub. The tabs are a
+  real tab list: the arrow keys, Home and End move between them, and the one you chose stays chosen while the page reads again.
 - **Activity** and **Usage**: the history and what reviews used of your Claude (dollars at API prices, not a bill).
 - **Settings**, read only, with "Change settings in the terminal".
 
@@ -443,11 +452,15 @@ old green-on-black terminal and shows what the terminal's `prowlet inbox`, `prow
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
 | **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the page's own sentence ("Paused. No review starts until you resume; ...", "Already paused ...", "Not paused") |
-| **Ask for a fresh review** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ...", or "already reviewed at its current head" when there is nothing new, or "being reviewed now" |
-| **Dismiss** | each card on Home, and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
+| **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ...", or "already reviewed at its current head" when there is nothing new, or "being reviewed now" |
+| **Dismiss** | each card on Home (everything there waits on you), and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
 
-Every button first asks in a dialog that names the pull request and says what will happen ("Dismiss acme/api#412 from
-your inbox on this Mac? Nothing changes on GitHub."; "Ask for a fresh review of acme/api#412? It costs one review when it
+**Copy link** and the two tabs are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
+address on your clipboard and says "Copied"; when the browser will not allow that, it shows the address in a small
+read-only box, already selected, to copy by hand, and says so. **Open in GitHub** is a plain link.
+
+Every action button first asks in a dialog that names the pull request and says what will happen ("Dismiss acme/api#412 from
+your inbox on this Mac? Nothing changes on GitHub."; "Review acme/api#412 again? It costs one review when it
 runs; PRowlet says if it is already reviewed at its current head."). Focus moves into the dialog on Cancel, Esc cancels
 and returns focus to the button, and Enter on the confirm button confirms. While a request is running every action
 button is disabled; afterwards the answer is shown at the top and announced once, and the screen reads again. The page words the
@@ -457,17 +470,18 @@ action or screen. If PRowlet is slow to answer (or the connection drops) the pag
 screen shows the result shortly. An action never changes which GitHub account the running service uses, even if
 `config.toml` was edited since it started: the service moves its account only at the start of its next watch pass,
 clearing the stored login in the same step, and a window action must not move it earlier. The four actions make no
-GitHub call. A pull request screen that says PRowlet has no record of the pull request has no buttons, and an error
+GitHub call. A pull request screen that says PRowlet has no record of the pull request has no Review again or Dismiss button (a Home card for a notice about PRowlet itself has none either), and an error
 the page cannot read a sentence from is worded by its status ("PRowlet has no record of this pull request." for a 404). "Post the draft" is not in the window yet.
 
 The page reads again every 10 seconds while it is visible, and stops while it is hidden. It is built for keyboard and
 screen-reader use: headings and landmarks, words instead of symbols ("Approved", not a tick), times also given in
-words ("2 hours ago"), and no blinking cursor if your system asks for less motion. Keyboard focus stays where it is when
+words ("2 hours ago"), and nothing that blinks or moves. Keyboard focus stays where it is when
 the page draws itself again. A screen reader hears, in a polite announcement, what a press of Refresh found, and during
 the automatic refresh only what matters, once each: the "Needs you" count going up, PRowlet changing between running,
 paused and stopped, losing contact with the service, and contact coming back. If a refresh cannot reach PRowlet, a
 banner "Could not reach PRowlet since 15:05" stays at the top until one works; the screen under it shows the last
-figures it had. Once the window has been signed out (a used or expired link), only the message stays.
+figures it had. If only the lists in the sidebar and the status bar cannot be read, the screen still draws and they say
+"Could not read the lists." Once the window has been signed out (a used or expired link), only the message stays.
 
 ```text
  prowlet open ──► is the service serving the window?  no ─► one sentence, nothing opened

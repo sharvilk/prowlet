@@ -16,6 +16,7 @@ const CI = read('ci.yml')
 const RELEASE = read('release.yml')
 const PR_TEXT = read('pr-text.yml')
 const CODEQL = read('codeql.yml')
+const CI_RERUN = read('ci-rerun.yml')
 
 /** The text of one top-level job, from its key to the next job or the end. */
 function job(text: string, key: string): string {
@@ -110,9 +111,10 @@ describe('ci.yml', () => {
     assert.match(linux, /^ {8}node: \[22, 24\]$/m)
     const mac = job(CI, 'build-test-macos')
     assert.match(mac, /^ {4}name: build & test \(macOS\)$/m)
-    assert.match(mac, /^ {4}runs-on: macos-latest$/m)
+    assert.match(mac, /^ {4}runs-on: macos-15$/m)
     assert.match(mac, /^ {10}node-version: 24$/m)
     assert.doesNotMatch(CI, /self-hosted|CI_RUNNER|vars\./)
+    assert.doesNotMatch(code(CI), /macos-latest/, 'macos-latest is often out of capacity')
     for (const [name, text] of [
       ['linux', linux],
       ['macOS', mac],
@@ -158,8 +160,104 @@ describe('ci.yml', () => {
     )
   })
 
+  it('says in its header that macOS is pinned, advisory for a merge and enforced by the release', () => {
+    assert.match(CI, /pinned to macos-15/)
+    assert.match(CI, /not a required check for merging/)
+    assert.match(CI, /release\.yml refuses a tag/)
+    assert.match(CI, /ci-rerun\.yml re-runs/)
+  })
+
   it('has no job for the documentation checks, which are not in this repository', () => {
     assert.doesNotMatch(CI, /scripts\/checks|python3/)
+  })
+})
+
+/** The script lines of every `run:` step: the inline value or the block under `run: |`. */
+function runScripts(text: string): string[] {
+  const lines = text.split('\n')
+  const scripts: string[] = []
+  lines.forEach((line, at) => {
+    const match = /^(\s*)(?:- )?run:\s*(.*)$/.exec(line)
+    if (!match) return
+    const indent = (match[1] ?? '').length
+    if (match[2] !== '|' && match[2] !== '>') {
+      scripts.push(match[2] ?? '')
+      return
+    }
+    for (const next of lines.slice(at + 1)) {
+      if (next.trim() !== '' && next.length - next.trimStart().length <= indent) break
+      scripts.push(next)
+    }
+  })
+  return scripts
+}
+
+describe('ci-rerun.yml', () => {
+  it('runs after CI completes and nothing else', () => {
+    assert.equal(
+      triggers(CI_RERUN).trim(),
+      'workflow_run:\n    workflows: [CI]\n    types: [completed]',
+    )
+    assert.doesNotMatch(triggers(CI_RERUN), /pull_request|workflow_dispatch|schedule:|push:/)
+  })
+
+  it('has exactly actions: write at the top, and no permissions key on its one job', () => {
+    assert.deepEqual(topPermissions(CI_RERUN), ['actions: write'])
+    assert.deepEqual(jobKeys(CI_RERUN), ['rerun'])
+    hasNoPermissionsKey(job(CI_RERUN, 'rerun'), 'rerun')
+    assert.match(job(CI_RERUN, 'rerun'), /^ {4}runs-on: ubuntu-latest$/m)
+    assert.match(job(CI_RERUN, 'rerun'), /^ {4}timeout-minutes: 5$/m)
+  })
+
+  it('has no checkout and no action at all: only gh, with the run token', () => {
+    assert.doesNotMatch(code(CI_RERUN), /\buses:|actions\/checkout/)
+    assert.match(CI_RERUN, /^ {10}GH_TOKEN: \$\{\{ github\.token \}\}$/m)
+  })
+
+  it('reads every event value through env, never inside a run script', () => {
+    const env = job(CI_RERUN, 'rerun')
+    assert.match(env, /^ {10}RUN_ID: \$\{\{ github\.event\.workflow_run\.id \}\}$/m)
+    assert.match(env, /^ {10}ATTEMPT: \$\{\{ github\.event\.workflow_run\.run_attempt \}\}$/m)
+    assert.match(env, /^ {10}REPO: \$\{\{ github\.repository \}\}$/m)
+    const scripts = runScripts(code(CI_RERUN))
+    assert.ok(scripts.length > 5, 'control: the run script was found')
+    for (const line of scripts)
+      assert.doesNotMatch(line, /\$\{\{/, `no expression in a script: ${line}`)
+  })
+
+  it('acts only on a failed or cancelled run below attempt 4, so at most 3 re-runs', () => {
+    assert.match(
+      job(CI_RERUN, 'rerun'),
+      /^ {4}if: \$\{\{ \(github\.event\.workflow_run\.conclusion == 'failure' \|\| github\.event\.workflow_run\.conclusion == 'cancelled'\) && github\.event\.workflow_run\.run_attempt < 4 \}\}$/m,
+    )
+  })
+
+  it('never re-runs a pull request run that a newer run superseded; a push to main always re-runs', () => {
+    const rerun = code(job(CI_RERUN, 'rerun'))
+    assert.match(rerun, /^ {10}HEAD_BRANCH: \$\{\{ github\.event\.workflow_run\.head_branch \}\}$/m)
+    assert.match(rerun, /^ {10}EVENT: \$\{\{ github\.event\.workflow_run\.event \}\}$/m)
+    assert.match(rerun, /^ {12}latest="\$RUN_ID"$/m, 'a push run is its own latest')
+    assert.match(rerun, /if \[ "\$EVENT" = pull_request \]; then/)
+    assert.match(
+      rerun,
+      /actions\/workflows\/ci\.yml\/runs" -f branch="\$HEAD_BRANCH" -f event="\$EVENT" -f per_page=1/,
+    )
+    assert.match(rerun, /--jq '\.workflow_runs\[0\]\.id'/)
+    assert.match(
+      rerun,
+      /if \[ "\$latest" != "\$RUN_ID" \]; then\n\s+echo "[^\n]*a newer run exists, not re-running"/,
+    )
+    assert.ok(rerun.indexOf('a newer run exists') < rerun.indexOf('gh run rerun'))
+  })
+
+  it('re-runs only when every failed or cancelled job never started: no steps, or no runner', () => {
+    const rerun = code(job(CI_RERUN, 'rerun'))
+    assert.match(rerun, /actions\/runs\/\$RUN_ID\/attempts\/\$ATTEMPT\/jobs/)
+    assert.match(rerun, /\(\(\.steps \| length\) > 0 or \(\.runner_id \/\/ 0\) != 0\)\)\]/)
+    assert.match(rerun, /elif \[ "\$started" -gt 0 \]; then/)
+    const reruns = rerun.split('\n').filter((line) => /gh run rerun/.test(line))
+    assert.equal(reruns.length, 1, 'one re-run command')
+    assert.match(reruns[0] ?? '', /^\s+gh run rerun "\$RUN_ID" --failed --repo "\$REPO"$/)
   })
 })
 
@@ -174,11 +272,18 @@ describe('release.yml', () => {
     )
   })
 
-  it('has the jobs release-gate, verify, publish and github-release; publish needs the first two, the release needs publish', () => {
-    assert.deepEqual(jobKeys(RELEASE), ['release-gate', 'verify', 'publish', 'github-release'])
+  it('has the jobs ci-gate, release-gate, verify, publish and github-release; publish needs the first three, the release needs publish', () => {
+    assert.deepEqual(jobKeys(RELEASE), [
+      'ci-gate',
+      'release-gate',
+      'verify',
+      'publish',
+      'github-release',
+    ])
     assert.doesNotMatch(job(RELEASE, 'release-gate'), /^ {4}needs:/m)
     assert.doesNotMatch(job(RELEASE, 'verify'), /^ {4}needs:/m)
-    assert.match(job(RELEASE, 'publish'), /^ {4}needs: \[verify, release-gate\]$/m)
+    assert.doesNotMatch(job(RELEASE, 'ci-gate'), /^ {4}needs:/m)
+    assert.match(job(RELEASE, 'publish'), /^ {4}needs: \[verify, release-gate, ci-gate\]$/m)
     assert.match(job(RELEASE, 'github-release'), /^ {4}needs: publish$/m)
     for (const key of jobKeys(RELEASE)) {
       assert.match(job(RELEASE, key), /^ {4}runs-on: ubuntu-latest/m, key)
@@ -231,6 +336,29 @@ describe('release.yml', () => {
         `${key}: no job or step may be conditional`,
       )
     }
+  })
+
+  it('requires a passing run of each of the four CI checks on the tagged commit, in a read-only job publish needs', () => {
+    const gate = job(RELEASE, 'ci-gate')
+    assert.deepEqual(permissions(gate), ['checks: read', 'contents: read'])
+    assert.doesNotMatch(code(gate), /actions\/checkout|\buses:|secrets\.|id-token|write/)
+    assert.match(job(RELEASE, 'publish'), /^ {4}needs: \[.*\bci-gate\b.*\]$/m)
+    assert.match(gate, /^ {10}SHA: \$\{\{ github\.sha \}\}$/m)
+    assert.match(gate, /gh api "repos\/\$REPO\/commits\/\$SHA\/check-runs\?per_page=100"/)
+    for (const name of [
+      'build & test (node 22)',
+      'build & test (node 24)',
+      'build & test (macOS)',
+      'leak scan (tracked files)',
+    ]) {
+      assert.ok(gate.includes(`"${name}"`), name)
+    }
+    assert.match(
+      gate,
+      /select\(\.name == \$n and \.status == "completed"\)\] \| sort_by\(\.completed_at\) \| last/,
+    )
+    assert.match(gate, /if \[ "\$conclusion" != success \]; then/)
+    for (const line of runScripts(code(gate))) assert.doesNotMatch(line, /\$\{\{/, line)
   })
 
   it('keeps verify from restoring a package cache: it runs the repository code and then packs the release', () => {
@@ -467,12 +595,16 @@ describe('every workflow', () => {
   const files = readdirSync(WORKFLOWS).filter((name) => name.endsWith('.yml'))
 
   it('pins every action by a full commit SHA', () => {
-    assert.ok(files.length >= 4, 'control: the workflows are there')
+    assert.ok(
+      files.includes('ci-rerun.yml') && files.length >= 5,
+      'control: the workflows are there',
+    )
     for (const name of files) {
       const uses = [...code(read(name)).matchAll(/^\s*- uses: (\S+)|^\s+uses: (\S+)/gm)].map(
         (m) => m[1] ?? m[2] ?? '',
       )
-      assert.ok(uses.length > 0, name)
+      // ci-rerun.yml runs only gh, so it has no action to pin; its test pins that it has none.
+      assert.ok(uses.length > 0 || name === 'ci-rerun.yml', name)
       for (const action of uses)
         assert.match(action, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${name}: ${action}`)
     }
@@ -504,8 +636,11 @@ describe('every workflow', () => {
     for (const name of files) assert.doesNotMatch(code(read(name)), /pull_request_target/, name)
   })
 
-  it('has read-only top-level permissions in every workflow, and nothing else at the top', () => {
-    for (const name of files) assert.deepEqual(topPermissions(read(name)), ['contents: read'], name)
+  it('has read-only top-level permissions in every workflow, and nothing else at the top; ci-rerun alone gets actions: write', () => {
+    for (const name of files) {
+      const expected = name === 'ci-rerun.yml' ? ['actions: write'] : ['contents: read']
+      assert.deepEqual(topPermissions(read(name)), expected, name)
+    }
   })
 
   it('never reads the pull request title or body into a run script directly', () => {

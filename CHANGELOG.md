@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.7] - 2026-12-08
+
 ### Added
 
 - A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
@@ -24,15 +26,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - `prowlet ui`: PRowlet in a full-screen terminal. The inbox (what needs you, what finished lately, a health line), a
   screen for one pull request (why it needs you, its counts, which heads were read and what each review did, its history
   and link), the activity history and a key list. Arrows or `j`/`k` move, Enter opens, Esc goes back, `r` refreshes (it
-  also refreshes itself every 7 seconds from PRowlet's own records), `d` dismisses, `p` pauses or resumes, `R` asks
-  for a fresh review (PRowlet replies "already reviewed at its current head" when there is nothing new; each asks first where it matters), `c` copies the link and `o` shows it. The keys that act run the same
+  also refreshes itself every 7 seconds from PRowlet's own records), `d` dismisses, `p` pauses or resumes, `R` reviews
+  again (PRowlet replies "already reviewed at its current head" when there is nothing new; each asks first where it matters), `c` copies the link and `o` shows it. The keys that act run the same
   commands as `prowlet dismiss`, `pause`, `resume` and `review`. Without a terminal it prints one line pointing to
   `prowlet inbox` and exits 2. Colours follow a black and green palette; `--plain` and `NO_COLOR` turn them off.
 - `prowlet open`: opens the PRowlet window, a page your own service serves on this Mac (Home with what needs you and the
   status of PRowlet, one pull request, Activity, Usage and read-only Settings), in Chrome or Microsoft Edge as an app
-  window when installed, else in your default browser. It looks like a green-on-black terminal, reads again every 10
-  seconds while visible, and shows words rather than symbols, so a screen reader can use it. The window changes nothing:
-  settings stay in the terminal, and its pause, review-again, post and dismiss buttons come later. `prowlet open` first
+  window when installed, else in your default browser. It is a near-black page in phosphor greens, reads again every 10
+  seconds while visible, and shows words rather than symbols, so a screen reader can use it. The window changes no
+  setting; it can only pause or resume, review again and dismiss (below), and posting a draft is not in it. `prowlet open` first
   checks that the service is serving the window (else one sentence, nothing opened) and that the program on the port is
   PRowlet (it asks for a proof only the real service can give, before sending the token anywhere), then starts the
   browser on a small launcher file that only you can read (in the state folder, which must be yours and mode 0700, else
@@ -49,7 +51,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   reader hears a rise in "Needs you", a change of the service's state, and the loss and return of contact, once each.
 - `GET /api/settings` in the local API: the settings in force, read only, never a token, a path or a webhook address.
 - The window can now act, with four buttons that each run the very command the terminal runs: **Pause** or **Resume**
-  (on the status strip), **Ask for a fresh review** and **Dismiss** (on each Home card and on the pull request screen).
+  (on the status strip), **Review again** and **Dismiss** (on the pull request screen).
   Each asks first in a dialog that names the pull request and what will happen (a dismissal is on this Mac only and
   changes nothing on GitHub; a fresh review costs one review when it runs, and PRowlet says if it is already reviewed
   at its current head). The answer is shown and announced once: the command's own sentence, except that Pause and Resume are worded for the
@@ -63,6 +65,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The window has a new look, "Editor": a tab bar along the top (Home, and the screen that is open), a left sidebar with
+  the screens and two lists (Needs you, and Recent with how each ended), panels with small headers, and a status bar
+  along the bottom. It is flat: no scanlines, no glow and no blinking cursor. The tab bar, sidebar and status bar stay in
+  place while the main area scrolls on its own; a window under about 900 pixels folds the sidebar behind a Menu button.
+- The pull request screen in the window shows no draft (read it on GitHub). It has the buttons **Open in GitHub**,
+  **Copy link**, **Review again** and **Dismiss**, and two tabs, Detail and Ask; Ask says that asking about a pull
+  request comes in the next version.
+- **Copy link** copies the pull request's GitHub address; when the browser will not allow it, the address is shown in a
+  small box, already selected, to copy by hand (it takes focus in every browser, including those where a click does not focus a button).
+- "Ask for a fresh review" is now **Review again**, in the window, its confirmation, and the terminal screen's key hint
+  and question (the command `prowlet review` is unchanged). Each Home card has Open in GitHub, Review again and Dismiss
+  (the same confirmation and answers as on the pull request screen; each acts on that card's own pull request).
 - The local API no longer swaps the install's token for a session cookie: a session now comes from a one-time code that
   `prowlet open` makes (60 seconds, single use, at most 4 waiting). The token stays in its file and goes only in the
   header of the request that asks for a code. A request whose `Sec-Fetch-Site` header says `cross-site` or `same-site` is
