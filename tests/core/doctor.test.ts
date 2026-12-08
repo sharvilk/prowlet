@@ -86,6 +86,8 @@ type Machine = {
   config?: string
   /** A live service holds the lock. */
   lockHeldBy?: number
+  /** Replaces the lock reader, to count its reads or make them fail. */
+  lockInspect?: () => Promise<{ held: false } | { held: true; pid: number }>
 }
 
 const BARE_HELP = ran(0, 'Usage: claude [options]\n  --bare   Minimal mode\n  --model <m>\n')
@@ -96,6 +98,7 @@ async function machine(options: Machine = {}) {
   const r = await rig({
     platform,
     ...(options.lockHeldBy === undefined ? {} : { lockHeldBy: options.lockHeldBy }),
+    ...(options.lockInspect === undefined ? {} : { lockInspect: options.lockInspect }),
   })
   const now = r.clock.now()
   const present = new Set(
@@ -649,6 +652,31 @@ describe('doctor: the service', () => {
       (await another.checks()).parsed.checks.some((c) => c.id === 'service.window'),
       false,
       'a status left by a killed service is not shown while a run --once holds the lock',
+    )
+  })
+
+  it('the lock is read only when the service has reported a window, and a failed read hides the window instead of failing doctor', async () => {
+    let reads = 0
+    const counting = await machine({
+      passAgo: 1000,
+      lockInspect: () => {
+        reads++
+        return Promise.resolve({ held: true as const, pid: 99 })
+      },
+    })
+    assert.equal((await counting.checks()).code, 0)
+    assert.equal(reads, 0, 'no window status recorded: the lock is not read')
+    const broken = await machine({
+      passAgo: 1000,
+      state: { windowStatus: { port: 47615, error: null, pid: 99 } },
+      lockInspect: () => Promise.reject(new Error('the lock file could not be read')),
+    })
+    const out = await broken.checks()
+    assert.equal(out.code, 0)
+    assert.equal(
+      out.parsed.checks.some((c) => c.id === 'service.window'),
+      false,
+      'a lock that cannot be read leaves the window out',
     )
   })
 

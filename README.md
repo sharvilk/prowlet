@@ -430,9 +430,8 @@ background service) runs, it also answers read-only JSON on your own machine, fr
 ```
 
 - **The token** is made fresh at every start, kept in `~/.prowlet/window-token` (readable by you only, mode 0600), and
-  whatever opens the page later passes it once, in the address after `#t=`, so it never goes to the server in a
-  request line. The server answers with a session cookie that holds a random session id, not the token, and that ends
-  after 12 hours or when the service restarts. Without a live cookie, every `/api` request is refused.
+  the window page and whatever opens it are not built yet. A client swaps it once for a session cookie that holds a
+  random session id, not the token, and that ends after 12 hours or when the service restarts. Without a live cookie, every `/api` request is refused.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
 - **Read only:** nothing in it changes a setting, the approvals switch or what a repository publishes or approves.
 - **The port:** `[window] port` in `config.toml`, a whole number from 1024 to 65535, `47615` unless set (above the

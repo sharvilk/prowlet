@@ -314,8 +314,10 @@ export async function serviceChecks(
     )
   }
   const window = state?.windowStatus
-  const holder = await ports.app.lock.inspect()
-  if (window != null && holder.held && window.pid === holder.pid) {
+  // The window line is a courtesy: with no status recorded the lock is not read, and a lock that cannot be read
+  // leaves the line out instead of failing the whole check.
+  const holder = window == null ? undefined : await ports.app.lock.inspect().catch(() => undefined)
+  if (window != null && holder?.held === true && window.pid === holder.pid) {
     out.push(
       window.error === null
         ? result(
