@@ -3,10 +3,10 @@
 // takes the approval back with the same code the head-move pass uses, prints the review's state again (expected
 // DISMISSED), and reads the repository's stale-approval rule the way `prowlet doctor` does.
 //
-//   node scripts/approval-probe.mjs --repo owner/name-approval-test --pr N [--owner <login>] [--wait-minutes M] [--poll-seconds S]
+//   node scripts/approval-probe.mjs --repo owner/name-approval-test --pr N --account <login> [--owner <login>] [--wait-minutes M] [--poll-seconds S]
 //
 // It writes only to a throwaway repository: the name must end in -approval-test and its owner must be the signed-in
-// account (or named by --owner). It bypasses both approval switches by design: it calls the writer directly.
+// account (or named by --owner). The token is the one `gh` holds for the account named by --account. It bypasses both approval switches by design: it calls the writer directly.
 // Needs `pnpm build` first and a `gh` login that may review the pull request; GitHub refuses an approval by a
 // pull request's own author, so open the pull request from another account. It refuses any repository whose name
 // does not end in -approval-test, before any request is made. It never runs in tests or CI. It never prints the token.
@@ -25,7 +25,7 @@ const fail = (line, code = 1) => {
 
 const parsed = parseArgs(process.argv.slice(2))
 if ('error' in parsed) fail(parsed.error, 2)
-const { repo, number, owner, waitMinutes, pollSeconds } = parsed
+const { repo, number, account, owner, waitMinutes, pollSeconds } = parsed
 
 const dist = (path) =>
   import(pathToFileURL(new URL(`../dist/${path}`, import.meta.url).pathname).href)
@@ -47,6 +47,7 @@ try {
 }
 
 const tokens = built.token.ghTokenSource({
+  account: () => account,
   processes: built.process.nodeProcesses,
   clock: built.clock.systemClock,
   env: process.env,

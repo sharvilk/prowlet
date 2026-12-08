@@ -33,7 +33,8 @@ function ports(): Ports {
     ...base,
     app: {
       ...base.app,
-      readConfig: () => Promise.resolve({ kind: 'missing' as const }),
+      readConfig: () =>
+        Promise.resolve({ kind: 'text' as const, text: '[github]\naccount = "octo-owner"\n' }),
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
       lock: {
         ...base.app.lock,
@@ -95,7 +96,7 @@ describe('prowlet dismiss', () => {
     assert.equal(err, '')
     assert.equal(
       out,
-      'dismissed 1 item for acme/api#412: off your inbox on this Mac only; nothing changed on GitHub\n',
+      'dismissed acme/api#412 from your inbox on this Mac only; nothing changed on GitHub\n',
     )
     assert.equal(
       store.listInboxCandidates(10).some((n) => n.id === id),
@@ -110,7 +111,7 @@ describe('prowlet dismiss', () => {
     assert.equal(code, 0)
     assert.equal(
       out,
-      'dismissed 1 item for acme/api#412: off your inbox on this Mac only; nothing changed on GitHub\n',
+      'dismissed acme/api#412 from your inbox on this Mac only; nothing changed on GitHub\n',
     )
     assert.deepEqual(await needsYou(), [keep])
   })
@@ -122,7 +123,7 @@ describe('prowlet dismiss', () => {
     const { out } = await run('dismiss', 'ACME/api#412')
     assert.equal(
       out,
-      'dismissed 2 items for acme/api#412: off your inbox on this Mac only; nothing changed on GitHub\n',
+      'dismissed acme/api#412 from your inbox on this Mac only (2 waiting items, older ones included); nothing changed on GitHub\n',
     )
     assert.deepEqual(await needsYou(), [other])
   })

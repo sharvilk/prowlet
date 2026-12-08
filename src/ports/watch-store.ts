@@ -390,6 +390,10 @@ export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, p
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL
          ORDER BY outcome_at, id`
 
+/** The statement behind `listPullJobs`; exported so a test can read its query plan. */
+export const LIST_PULL_JOBS_SQL =
+  'SELECT * FROM jobs WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
+
 export const FORGET_OUTCOMES_SQL = `UPDATE jobs SET outcome_forgotten_at = ?
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL`
 
@@ -1011,6 +1015,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return rows.map(toJob)
     },
 
+    listPullJobs(repo, number, limit) {
+      return all(LIST_PULL_JOBS_SQL, repo, number, Math.max(0, Math.floor(limit))).map(toJob)
+    },
+
+    changeMark() {
+      const row = get(
+        'SELECT (SELECT data_version FROM pragma_data_version) AS version, total_changes() AS changes',
+      )
+      return `${String(row?.['version'])}:${String(row?.['changes'])}`
+    },
+
     claimNext(now) {
       const row = get(
         `UPDATE jobs SET state = 'reviewing', updated_at = ?
@@ -1581,7 +1596,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     raiseReminder(id, reminder) {
       return transaction(() => {
-        if (run('UPDATE notifications SET reminded = 1 WHERE id = ? AND reminded = 0', id) === 0) {
+        // An item touched since it was sent (handled, or dismissed while its touched check was reading) gets none.
+        const marked = run(
+          `UPDATE notifications SET reminded = 1
+           WHERE id = ? AND reminded = 0
+             AND (last_touched_at IS NULL OR last_touched_at < COALESCE(notified_at, created_at))`,
+          id,
+        )
+        if (marked === 0) {
           return false
         }
         insertNotification(reminder, id)

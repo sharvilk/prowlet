@@ -19,9 +19,8 @@
 import type { CommandContext } from './commands.js'
 import { formatAge } from './history.js'
 import { describeCounts, headline, quoteTitle } from './notifyEvent.js'
-import { INBOX_CANDIDATE_LIMIT, INBOX_ROWS, inboxDocument, inboxView, readHealth } from './views.js'
-import type { HealthInput, HealthView, InboxItem, InboxView } from './views.js'
-import type { WatchStore } from './watch-ports.js'
+import { INBOX_CANDIDATE_LIMIT, inboxDocument, readInbox } from './views.js'
+import type { HealthView, InboxItem, InboxView } from './views.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 
 const SYNOPSIS = 'inbox [--json]'
@@ -32,37 +31,12 @@ export async function inboxCommand(context: CommandContext): Promise<number> {
   if (args.length > 0 && !json) return usage(context, SYNOPSIS)
   return withState(context, async ({ config, store }) => {
     const { clock, app } = context.ports
-    const view = await readInbox(
-      store,
-      await app.lock.inspect(),
-      config.schedule.timeZone,
-      clock.now(),
-    )
+    const now = clock.now()
+    const zone = config.schedule.timeZone
+    const view = readInbox(store, await app.lock.inspect(), zone, now)
     context.io.out(json ? `${JSON.stringify(inboxDocument(view))}\n` : screen(view))
     return EXIT_OK
   })
-}
-
-/** The store reads `inboxView` needs, in one place, so `prowlet inbox` and the terminal UI show the same facts. */
-export async function readInbox(
-  store: WatchStore,
-  lock: HealthInput['lock'],
-  zone: string,
-  now: number,
-): Promise<InboxView> {
-  const health = readHealth(store, lock, zone, now)
-  const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
-  return inboxView(
-    {
-      notifications: store.listRecent(INBOX_ROWS),
-      waiting,
-      superseding: store.listSupersedingNotifications(waiting),
-      jobs: store.listJobs(['queued', 'backlog', 'reviewing']),
-      state: store.getState(),
-      now,
-    },
-    health,
-  )
 }
 
 function screen(view: InboxView): string {

@@ -156,6 +156,8 @@ export type PendingInput = {
 
 export type FailureKind =
   | 'token_unavailable'
+  | 'account_unavailable'
+  | 'account_mismatch'
   | 'auth'
   | 'forbidden'
   | 'rate_limited'
@@ -245,6 +247,13 @@ export type WatchState = {
   startedWith: { version: string; nodePath: string; cliPath: string; at: number } | null
   /** Per channel, notifications that another channel delivered but this one did not, since this one last sent. */
   notifyFailures: Record<string, { count: number; firstAt: number; lastAt: number }>
+  /**
+   * The local API of a running `start`: the port it asked for and why it is not listening (`in_use`: another
+   * program holds the port; `failed`: any other reason), or null while it listens. Null before any start and
+   * after a clean stop; `pid` is the serving process, and a status is shown only while that process holds the lock,
+   * so one left by a killed service is never shown; the next start replaces it.
+   */
+  windowStatus: { port: number; error: 'in_use' | 'failed' | null; pid: number } | null
 }
 
 /** The kept tail of a failure nobody recognised, or of a recognised usage limit (see limitSignals.ts); text from `claude`, shown only to the owner. */
@@ -370,6 +379,7 @@ export const INITIAL_WATCH_STATE: WatchState = {
   lastServerAttempt: null,
   startedWith: null,
   notifyFailures: {},
+  windowStatus: null,
 }
 
 /** The `StoreError` code of a state database written by a newer PRowlet than this one. */

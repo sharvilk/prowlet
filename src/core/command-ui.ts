@@ -21,7 +21,6 @@ import {
   usage,
   withState,
 } from './command-common.js'
-import { readInbox } from './command-inbox.js'
 import { dismissCommand } from './command-dismiss.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { reviewCommand } from './command-review.js'
@@ -34,7 +33,7 @@ import { maxScroll, render } from './tui-render.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from './tui-sequences.js'
 import type { Action, Snapshot, UiState } from './tui-state.js'
 import { initialState, pullKey, reduce, withData, withNotice } from './tui-state.js'
-import { INBOX_ROWS, activityView, pullView } from './views.js'
+import { INBOX_ROWS, activityView, pullView, readInbox } from './views.js'
 import type { PullView } from './views.js'
 
 const SYNOPSIS = 'ui [--plain]'
@@ -93,12 +92,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
   let snapshot: Snapshot | undefined
   const code = await withState({ args: [], io: printed.io, ports }, async ({ config, store }) => {
     const now = ports.clock.now()
-    const inbox = await readInbox(
-      store,
-      await ports.app.lock.inspect(),
-      config.schedule.timeZone,
-      now,
-    )
+    const inbox = readInbox(store, await ports.app.lock.inspect(), config.schedule.timeZone, now)
     const events = store.listEvents(ACTIVITY_ROWS)
     const notifications = store.listRecent(INBOX_ROWS)
     const jobs = store.listJobs()

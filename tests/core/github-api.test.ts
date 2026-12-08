@@ -230,6 +230,15 @@ describe('turning a status into a typed failure', () => {
     assert.equal(error.message, 'gh is signed out')
   })
 
+  it('names a token refused for a pinned account as account_unavailable, with its own sentence', async () => {
+    const gh = new FakeGithub().on('/user', () => {
+      throw new TokenUnavailableError('sign in as that account', { account: true })
+    })
+    const error = await kindOf(getViewerLogin(gh))
+    assert.equal(error.kind, 'account_unavailable')
+    assert.equal(error.message, 'sign in as that account')
+  })
+
   it('fails closed when a good status carries nonsense', async () => {
     const gh = new FakeGithub().on('/user', json(200, undefined))
     assert.equal((await kindOf(getViewerLogin(gh))).kind, 'bad_response')

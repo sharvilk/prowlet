@@ -36,6 +36,7 @@
 import { NO_APPROVE_LABEL, hasLabel, onSkipList } from './approvalGates.js'
 import { holdHasRecord, holdNeedsRead, nextHoldCheck, reDecideHold } from './approvalHolds.js'
 import type { ApprovalPassDeps, HoldEnv } from './approvalHolds.js'
+import { sameLogin } from './account.js'
 import { stillRequested } from './gate.js'
 import { getPullWithText } from './github-api.js'
 import type { PullWithText } from './github-api.js'
@@ -108,6 +109,8 @@ export type HeadMovePassDeps = {
   limits: Pick<Limits, 'pullsPerPass' | 'reservedNonApprovalPulls' | 'holdsPerPass'>
   /** A dry run queues nothing and raises nothing: it writes one history line saying what it would have done. */
   dry: boolean
+  /** The pinned GitHub account: a stored login that is not this one is not known yet, and the pass waits. */
+  account: string
   /**
    * What the last pass logged, kept by the caller and updated by the pass, so a line that would repeat
    * is not written again until it changes. A caller without one logs every time.
@@ -230,6 +233,8 @@ const SHARED_FAULT: ReadonlySet<string> = new Set([
   'network',
   'auth',
   'token_unavailable',
+  'account_unavailable',
+  'account_mismatch',
   'rate_limited',
 ])
 
@@ -623,7 +628,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
     if (deps.memory !== undefined) deps.memory.unread = ''
     return report
   }
-  if (login === null) {
+  if (login === null || !sameLogin(login, deps.account)) {
     log({ repo: null, number: null, headSha: null, detail: NO_LOGIN_LINE })
     return report
   }

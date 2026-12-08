@@ -1,4 +1,13 @@
-import type { FilePort, Ports, Screen, SetupPorts, Terminal } from '../src/core/ports.js'
+import type { LocalApiHandle } from '../src/core/localApi.js'
+import type {
+  FilePort,
+  Ports,
+  Screen,
+  SetupPorts,
+  Terminal,
+  WindowListen,
+  WindowPort,
+} from '../src/core/ports.js'
 import type { FileFacts } from '../src/core/runner.js'
 
 /** A clock that only moves when told to. */
@@ -110,6 +119,50 @@ export function fakeSetup(overrides: Partial<SetupPorts> = {}): SetupPorts {
   }
 }
 
+/** A window port that listens nowhere: it keeps the handler it was given, and answers `listen` as the test says. */
+export type FakeWindow = WindowPort & {
+  /** The options of each `listen` call, in order. */
+  listened: { port: number; handle: LocalApiHandle }[]
+  /** How many servers were closed. */
+  closed: number
+  /** What the next `listen` answers; the default is a server on the port asked for. */
+  result: WindowListen | undefined
+  /** Makes `token` reject. */
+  tokenFails: boolean
+  /** How many session ids were handed out. */
+  sessions: number
+}
+
+export function fakeWindow(token = 'fake-token'): FakeWindow {
+  const fake: FakeWindow = {
+    listened: [],
+    closed: 0,
+    result: undefined,
+    tokenFails: false,
+    pid: 4242,
+    newSessionId: () => `session-${++fake.sessions}`,
+    sessions: 0,
+    token: () => (fake.tokenFails ? Promise.reject(new Error('no token')) : Promise.resolve(token)),
+    safeEqual: (a, b) => a === b,
+    listen(options) {
+      fake.listened.push(options)
+      return Promise.resolve(
+        fake.result ?? {
+          ok: true,
+          server: {
+            port: options.port,
+            close: () => {
+              fake.closed++
+              return Promise.resolve()
+            },
+          },
+        },
+      )
+    },
+  }
+  return fake
+}
+
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {
   return {
     clock: fixedClock(),
@@ -124,6 +177,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     },
     screen: noScreen,
     signals: { subscribe: () => () => undefined },
+    window: fakeWindow(),
     app: {
       paths: {
         folder: '/home/test/.prowlet',
@@ -144,6 +198,8 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       tokens: () => {
         throw new Error('no GitHub login in this test')
       },
+      pinAccount: () => undefined,
+      forgetToken: () => undefined,
       github: () => {
         throw new Error('no GitHub in this test')
       },

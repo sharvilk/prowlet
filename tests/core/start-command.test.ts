@@ -15,7 +15,10 @@ import type { PanelOptions } from '../../src/core/panel.js'
 import { failedNotification } from '../../src/core/notifications.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
+import { DEFAULT_WINDOW_PORT } from '../../src/core/config.js'
 import type { NotifySettings } from '../../src/core/config.js'
+import { REFUSAL_LINES } from '../../src/core/localApi.js'
+import type { LocalApiRequest } from '../../src/core/localApi.js'
 import type { AppPorts, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { FailureTail } from '../../src/core/limitSignals.js'
@@ -25,7 +28,14 @@ import type { NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
 import type { NewJob, TokenSource, WatchStore } from '../../src/core/watch-ports.js'
 import { nodeApp } from '../../src/ports/app.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
-import { fakeSetup, fixedClock, idleDeadlines, noScreen, scriptedRng } from '../fakes.js'
+import {
+  fakeSetup,
+  fakeWindow,
+  fixedClock,
+  idleDeadlines,
+  noScreen,
+  scriptedRng,
+} from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
@@ -41,6 +51,16 @@ import {
 } from '../tripwireFixtures.js'
 import type { Step } from '../tripwireFixtures.js'
 import type { PanelRunSpec } from '../panelFixtures.js'
+import {
+  accountMismatchSentence,
+  accountSignedOutSentence,
+  accountUncheckedSentence,
+} from '../../src/core/account.js'
+import { GithubError, TokenUnavailableError } from '../../src/core/github-errors.js'
+import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
+import { DEFAULT_WATCH_CONFIG } from '../../src/core/watch-scope.js'
+import { claimReviewJob } from '../../src/core/watcher.js'
 import { FakeGithub, json } from '../fake-github.js'
 import {
   OWNER,
@@ -54,7 +74,9 @@ import {
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
-const CONFIG = '[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n'
+const configFor = (login: string): string =>
+  `[github]\naccount = "${login}"\n[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n`
+const CONFIG = configFor(OWNER)
 
 let store: WatchStore
 beforeEach(async () => {
@@ -98,7 +120,7 @@ function rig() {
     released: 0,
     held: false,
     /** Runs on each sleep, after the clock has moved; the call number counts from 1. */
-    onSleep: (_call: number) => undefined as void,
+    onSleep: (_call: number) => undefined as void | Promise<void>,
     sleeps: [] as number[],
     /** What the fake notifier does with an event; the default sends it. */
     send: (_event: NotifyEvent, _settings: NotifySettings): Promise<NotifyResult[]> =>
@@ -109,6 +131,10 @@ function rig() {
     clearCheck: (() => Promise.resolve({ kind: 'answered' })) as () => Promise<ClearCheck>,
     /** How many times the code under test asked for the review writer. */
     writerBuilt: 0,
+    /** The login each `pinAccount` call was given, in order. */
+    pins: [] as string[],
+    /** How many times the code under test asked for the cached token to be dropped. */
+    forgets: 0,
   }
   const writerDouble = fakeWriter()
   const sent: NotifyEvent[] = []
@@ -177,6 +203,8 @@ function rig() {
       },
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
+    pinAccount: (login) => void state.pins.push(login),
+    forgetToken: () => void state.forgets++,
     github: () => gh,
     approvalWriter: () => {
       state.writerBuilt++
@@ -191,17 +219,21 @@ function rig() {
       return atHead(job.headSha, await state.reviewer(job, options, signal))
     },
   }
+  const windowDouble = fakeWindow()
   const ports: Ports = {
     clock,
     sleeper: {
       sleep(ms, signal) {
         state.sleeps.push(ms)
         clock.set(clock.now() + ms)
-        state.onSleep(state.sleeps.length)
+        const pending = state.onSleep(state.sleeps.length)
         // A test that needs the background sender to make progress between turns lets the event loop run.
-        return state.yieldTurns && !signal.aborted
-          ? new Promise((resolve) => setImmediate(resolve))
-          : Promise.resolve()
+        const next = (): Promise<void> =>
+          state.yieldTurns && !signal.aborted
+            ? new Promise((resolve) => setImmediate(resolve))
+            : Promise.resolve()
+        // An async hook (a test that calls the local API) is waited for; a plain one adds no turn.
+        return pending instanceof Promise ? pending.then(next) : next()
       },
     },
     rng: scriptedRng(0.5),
@@ -222,6 +254,7 @@ function rig() {
       },
     },
     app,
+    window: windowDouble,
     setup: fakeSetup(),
     get approvalSwitchOverride() {
       return state.approvalSwitch
@@ -231,6 +264,7 @@ function rig() {
     clock,
     gh,
     app,
+    window: windowDouble,
     state,
     writerDouble,
     reviewed,
@@ -413,8 +447,7 @@ describe('prowlet start', () => {
 
   it('a daily cap that ends far past the next poll sleeps to the poll and reviews nothing', async () => {
     const r = rig()
-    r.state.config =
-      '[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\nmax_reviews_per_day = 1\n'
+    r.state.config = `[github]\naccount = "${OWNER}"\n[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\nmax_reviews_per_day = 1\n`
     store.addReviews('2026-11-25', 1)
     enqueue(1)
     stopOnSleep(r, 2)
@@ -531,7 +564,7 @@ describe('prowlet start', () => {
 
 describe('prowlet start re-reads config.toml every turn', () => {
   const LISTED = (repo: string): string =>
-    `[watch]\nallow = "list"\n[schedule]\nwait_for_interactive = false\n[repos."${repo}"]\n`
+    `[github]\naccount = "${OWNER}"\n[watch]\nallow = "list"\n[schedule]\nwait_for_interactive = false\n[repos."${repo}"]\n`
 
   it('a repository taken off the allow-list stops being reviewed within one turn', async () => {
     const r = rig()
@@ -595,16 +628,37 @@ describe('prowlet start re-reads config.toml every turn', () => {
     assert.match(rows[0]?.detail ?? '', /config\.toml is gone/)
   })
 
-  it('a file missing from the first start stays empty settings: nothing is on the allow-list', async () => {
+  it('a file missing from the first start, or with no account, is refused: nothing runs and no login is pinned', async () => {
+    const sentence =
+      'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as'
+    for (const config of [null, '[watch]\nallow = "all"\n']) {
+      const r = rig()
+      r.state.config = config
+      enqueue(1)
+      const { code, err } = await r.run('start')
+      assert.equal(code, 1)
+      assert.equal(err, `prowlet: /c.toml: ${sentence}\n`)
+      assert.deepEqual(r.reviewed, [])
+      assert.deepEqual(r.state.pins, [], 'no account was pinned, so no token can be asked for')
+      assert.deepEqual(r.gh.calls, [])
+    }
+  })
+
+  it('a file that loses its account mid-run no longer reads: the settings read last stay in force', async () => {
     const r = rig()
-    r.state.config = null
+    r.state.config = LISTED('acme/api')
     enqueue(1)
-    stopOnSleep(r, 1)
-    const { code } = await r.run('start')
-    assert.equal(code, 143)
-    assert.deepEqual(r.reviewed, [])
-    assert.equal(store.listJobs(['dropped']).length, 1)
-    assert.equal(store.listEvents(100).filter((e) => e.kind === 'config_unreadable').length, 0)
+    enqueue(2)
+    r.state.reviewer = () => {
+      r.state.config = r.state.config?.replace(`[github]\naccount = "${OWNER}"\n`, '') ?? null
+      return Promise.resolve(ok(0))
+    }
+    stopOnSleep(r, 3)
+    await r.run('start')
+    assert.deepEqual(r.reviewed, ['acme/api#1', 'acme/api#2'])
+    const rows = store.listEvents(100).filter((e) => e.kind === 'config_unreadable')
+    assert.equal(rows.length, 1)
+    assert.match(rows[0]?.detail ?? '', /config\.toml no longer reads/)
   })
 
   it('a changed schedule applies on the next turn', async () => {
@@ -1555,6 +1609,253 @@ describe('the circuit breaker', () => {
       await runFor(r, 60)
       assert.deepEqual(r.reviewed.slice(0, 3), ['acme/api#1', 'acme/api#2', 'acme/api#3'])
       assert.equal(store.listJobs().filter((j) => j.state === 'done').length, 2)
+    })
+  })
+})
+
+describe('a pinned account', () => {
+  const pinnedTo = (login: string): string => configFor(login)
+  const rows = () => store.listRecent(50)
+
+  it('pins the token source to the configured login each time the settings are read', async () => {
+    const pinned = rig()
+    pinned.state.config = pinnedTo(OWNER)
+    await pinned.run('run', '--once')
+    assert.deepEqual(pinned.state.pins, [OWNER])
+  })
+
+  it('at boot drops a stored login and teams that are not the pin, though no pass can read /user', async () => {
+    for (const command of [['run', '--once'], ['start']]) {
+      const r = rig()
+      r.gh.on('/user', json(500, { message: 'boom' }))
+      store.patchState({ login: 'old-owner', teamIds: [1], identityCheckedAt: T0 - MIN })
+      r.state.onSleep = () => r.send('SIGTERM')
+      await r.run(...command)
+      const kept = store.getState()
+      assert.deepEqual([kept.login, kept.teamIds, kept.identityCheckedAt], [null, null, null])
+    }
+  })
+
+  it('at boot keeps a stored login that is the pin in another case, and only forgets when it was read', async () => {
+    const r = rig()
+    r.gh.on('/user', json(500, { message: 'boom' }))
+    store.patchState({ login: OWNER.toUpperCase(), teamIds: [1], identityCheckedAt: T0 - MIN })
+    await r.run('run', '--once')
+    const kept = store.getState()
+    assert.deepEqual(
+      [kept.login, kept.teamIds, kept.identityCheckedAt],
+      [OWNER.toUpperCase(), [1], null],
+    )
+  })
+
+  it('lets a pass and a review run when /user answers as the pinned login', async () => {
+    const r = rig()
+    r.state.config = pinnedTo(OWNER.toUpperCase())
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    const { code } = await r.run('run', '--once')
+    assert.equal(code, 0)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    assert.deepEqual(
+      rows().filter((n) => n.kind === 'needs_you'),
+      [],
+    )
+  })
+
+  it('on a mismatch run --once stops before any GitHub work, says the fixed sentence, and raises one notice for the episode', async () => {
+    const r = rig()
+    r.state.config = pinnedTo('octo-owner')
+    enqueue(1)
+    const first = await r.run('run', '--once')
+    assert.equal(first.code, 1)
+    assert.equal(first.out, `pass failed: ${accountMismatchSentence('octo-owner')}\n`)
+    assert.deepEqual(r.reviewed, [], 'no review started')
+    assert.deepEqual(r.gh.paths(), ['/user'], 'nothing but the identity read')
+    assert.deepEqual(
+      rows().map((n) => [n.kind, n.condition, n.repo, n.title, n.summary]),
+      [
+        [
+          'needs_you',
+          null,
+          null,
+          'GitHub is answering as another account',
+          accountMismatchSentence('octo-owner'),
+        ],
+      ],
+    )
+    r.clock.set(r.clock.now() + MIN)
+    await r.run('run', '--once')
+    assert.equal(rows().length, 1, 'a failure that goes on does not raise a second notice')
+  })
+
+  it('raises a new notice when the mismatch returns after a pass that worked', async () => {
+    const r = rig()
+    r.state.config = pinnedTo('octo-owner')
+    await r.run('run', '--once')
+    r.state.config = pinnedTo(OWNER)
+    r.clock.set(r.clock.now() + MIN)
+    assert.equal((await r.run('run', '--once')).code, 0)
+    r.state.config = pinnedTo('octo-owner')
+    r.clock.set(r.clock.now() + MIN)
+    await r.run('run', '--once')
+    assert.equal(rows().length, 2)
+  })
+
+  it('a running service stops its review turns on a mismatch and raises the notice once', async () => {
+    const r = rig()
+    r.state.config = pinnedTo('octo-owner')
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    stopOnSleep(r, 3)
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(r.reviewed, [])
+    assert.ok(out.includes(`pass failed: ${accountMismatchSentence('octo-owner')}`))
+    assert.equal(rows().length, 1)
+    assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
+  })
+
+  it('a running service follows a pin changed in config.toml: the new login reaches the token source and the next pass reads /user again', async () => {
+    const r = rig()
+    r.state.config = pinnedTo(OWNER)
+    r.state.onSleep = (n) => {
+      if (n === 1) r.state.config = pinnedTo('second-owner')
+      if (n === 2) r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.state.pins.at(-1), 'second-owner')
+    assert.ok(r.state.pins.includes(OWNER))
+    assert.equal(
+      r.gh.paths().filter((p) => p === '/user').length,
+      2,
+      'the cached identity was not trusted for the new pin',
+    )
+    assert.ok(out.includes(`pass failed: ${accountMismatchSentence('second-owner')}`))
+    assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
+  })
+
+  it('drops the cached token at once on a mismatch, in a single run and in the service', async () => {
+    const once = rig()
+    once.state.config = pinnedTo('octo-owner')
+    await once.run('run', '--once')
+    assert.equal(once.state.forgets, 1)
+    const service = rig()
+    service.state.config = pinnedTo('octo-owner')
+    stopOnSleep(service, 2)
+    await service.run('start')
+    assert.ok(service.state.forgets >= 1)
+    const fine = rig()
+    await fine.run('run', '--once')
+    assert.equal(fine.state.forgets, 0, 'a matching login keeps its token')
+  })
+
+  it('a pin changed between a pass and a claim: nothing is claimed or written until a pass has checked /user for the new pin', async () => {
+    const r = rig()
+    r.state.config = pinnedTo(OWNER)
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    // the owner edits the pin right after the pass has read /user for the old one
+    r.gh.on('/user$', () => {
+      r.state.config = pinnedTo('second-owner')
+      return json(200, viewerJson())
+    })
+    const seen: { login: string | null; reads: number; reviewed: number }[] = []
+    r.state.onSleep = (n) => {
+      seen.push({
+        login: store.getState().login,
+        reads: r.gh.paths('/user').filter((p) => p === '/user').length,
+        reviewed: r.reviewed.length,
+      })
+      if (n === 2) r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(
+      seen[0],
+      { login: null, reads: 1, reviewed: 0 },
+      'the old login is gone and no claim happened before the next pass',
+    )
+    assert.ok(out.includes(accountUncheckedSentence('second-owner')), out)
+    assert.deepEqual(r.reviewed, [], 'no review started under the old identity')
+    assert.equal(store.listJobs(['queued']).length, 1, 'the job stays queued')
+    assert.equal(r.state.writerBuilt, 0, 'nothing was written')
+    assert.equal(
+      r.gh.paths('/user').filter((p) => p === '/user').length,
+      2,
+      'the next pass asked /user for the new pin',
+    )
+    assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
+  })
+
+  it('refuses a claim when the stored login is unset or not the pinned one, and leaves the job queued', async () => {
+    for (const login of [null, 'someone-else']) {
+      const r = rig()
+      enqueue(1)
+      store.patchState({ login })
+      await assert.rejects(
+        claimReviewJob(
+          {
+            http: r.gh,
+            store,
+            clock: r.clock,
+            config: DEFAULT_WATCH_CONFIG,
+            retries: DEFAULT_RETRIES,
+            limits: NO_LIMITS,
+            account: OWNER,
+            forgetToken: () => undefined,
+          },
+          false,
+        ),
+        (error: unknown) =>
+          error instanceof GithubError && error.message === accountUncheckedSentence(OWNER),
+      )
+      assert.equal(store.listJobs(['queued']).length, 1)
+      assert.deepEqual(r.gh.calls, [])
+    }
+  })
+
+  describe('an account that cannot be used', () => {
+    const signedOut = (): never => {
+      throw new TokenUnavailableError(accountSignedOutSentence(OWNER), { account: true })
+    }
+    const title = 'PRowlet cannot use its GitHub account'
+
+    it('raises one needs-you notice per episode, listed in the inbox while it stands, and clears when a pass works', async () => {
+      const r = rig()
+      let down = true
+      r.gh.on('/user$', () => (down ? signedOut() : json(200, viewerJson())))
+      const first = await r.run('run', '--once')
+      assert.equal(first.code, 1)
+      assert.equal(first.out, `pass failed: ${accountSignedOutSentence(OWNER)}\n`)
+      assert.deepEqual(
+        store
+          .listRecent(50)
+          .map((n) => [n.kind, n.condition, n.repo, n.title, n.summary, n.episode?.split(':')[0]]),
+        [['needs_you', null, null, title, accountSignedOutSentence(OWNER), 'account_unavailable']],
+      )
+      r.clock.set(r.clock.now() + MIN)
+      await r.run('run', '--once')
+      assert.equal(store.listRecent(50).length, 1, 'a failure that goes on raises no second notice')
+      const id = store.listRecent(50)[0]?.id as number
+      store.markSent(id, r.clock.now())
+      assert.ok((await r.run('inbox')).out.includes(title), 'listed while it stands')
+      down = false
+      r.clock.set(r.clock.now() + MIN)
+      assert.equal((await r.run('run', '--once')).code, 0)
+      assert.equal((await r.run('inbox')).out.includes(title), false, 'gone once a pass works')
+      down = true
+      r.clock.set(r.clock.now() + MIN)
+      await r.run('run', '--once')
+      assert.equal(store.listRecent(50).length, 2, 'a new episode raises a new notice')
+    })
+
+    it('a running service raises it once too', async () => {
+      const r = rig()
+      r.gh.on('/user$', signedOut)
+      stopOnSleep(r, 3)
+      await r.run('start')
+      assert.equal(store.listRecent(50).filter((n) => n.title === title).length, 1)
     })
   })
 })
@@ -3792,6 +4093,38 @@ describe('the request reserve', () => {
     )
   })
 
+  it('boots after the pin moved with the old login stored: the reserve refuses the teams read, and the head-move pass builds no writer and dismisses nothing', async () => {
+    const r = rig()
+    r.state.config = APPROVING
+    budget(r, () => 120)
+    store.patchState({ login: 'old-owner', teamIds: [1], identityCheckedAt: T0 - MIN })
+    approvedAt(1, OLD_HEAD)
+    r.gh.on('/repos/acme/api/pulls/1/reviews', () =>
+      json(200, [
+        {
+          id: 4242,
+          state: 'APPROVED',
+          user: { login: OWNER },
+          body: `Approved by PRowlet: no blocking findings.\n\n${markerFor(OLD_HEAD)}`,
+        },
+      ]),
+    )
+    // stops at the first sleep, which is inside the hold: the reset has not come
+    r.state.onSleep = () => r.send('SIGTERM')
+    await r.run('start')
+    assert.ok(r.clock.now() < RESET, 'the run ended inside the hold')
+    assert.ok(r.gh.paths('/user').length > 0, 'the first pass asked who is signed in')
+    assert.equal(r.gh.paths('/user/teams').length, 0, 'the reserve refused the teams read')
+    assert.equal(store.getState().login, null)
+    assert.equal(r.writerDouble.dismissed().length, 0)
+    assert.equal(r.state.writerBuilt, 0)
+    assert.ok(
+      store
+        .listEvents(100)
+        .some((e) => e.kind === 'head_move' && /signed-in login is not known yet/.test(e.detail)),
+    )
+  })
+
   it('wakes for the head-move cadence while it holds, not only at the reset', async () => {
     const r = rig()
     r.state.config = LIMITED
@@ -4039,5 +4372,173 @@ describe('the request reserve', () => {
     r.state.onSleep = () => r.send('SIGTERM')
     await r.run('start')
     assert.equal(r.writerDouble.approved().length, 1, 'the approval is not held by the reserve')
+  })
+})
+
+describe('the local API beside the loop', () => {
+  const COOKIE = 'prowlet_session=session-1'
+  const requestFor = (port: number, over: Partial<LocalApiRequest> = {}): LocalApiRequest => ({
+    method: 'GET',
+    target: '/api/health',
+    peer: '127.0.0.1',
+    port,
+    host: `127.0.0.1:${port}`,
+    origin: undefined,
+    cookie: COOKIE,
+    body: () => Promise.resolve(null),
+    ...over,
+  })
+
+  it('listens on the default port while the loop runs, answers from the same store, and is closed at stop', async () => {
+    const r = rig()
+    let seen: unknown
+    let statusWhileRunning: unknown
+    r.state.onSleep = async (n) => {
+      if (n !== 1) return
+      statusWhileRunning = store.getState().windowStatus
+      const handle = r.window.listened[0]?.handle
+      const opened = await handle?.(
+        requestFor(DEFAULT_WINDOW_PORT, {
+          method: 'POST',
+          target: '/api/session',
+          cookie: undefined,
+          origin: `http://127.0.0.1:${DEFAULT_WINDOW_PORT}`,
+          body: () => Promise.resolve('{"token":"fake-token"}'),
+        }),
+      )
+      assert.equal(opened?.status, 200)
+      const answer = await handle?.(requestFor(DEFAULT_WINDOW_PORT))
+      seen = JSON.parse(answer?.body ?? 'null')
+      r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(
+      r.window.listened.map((l) => l.port),
+      [DEFAULT_WINDOW_PORT],
+    )
+    assert.deepEqual(statusWhileRunning, {
+      port: DEFAULT_WINDOW_PORT,
+      error: null,
+      pid: r.window.pid,
+    })
+    assert.deepEqual((seen as { service: unknown }).service, { running: false, pid: null })
+    assert.equal(r.window.closed, 1)
+    assert.equal(store.getState().windowStatus, null)
+    assert.equal(out.includes('window'), false)
+  })
+
+  it('takes its port from [window] port', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[window]\nport = 5123\n`
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.deepEqual(
+      r.window.listened.map((l) => l.port),
+      [5123],
+    )
+  })
+
+  it('closes the server when the loop ends on its own signal, SIGINT too', async () => {
+    const r = rig()
+    stopOnSleep(r, 1, 'SIGINT')
+    assert.equal((await r.run('start')).code, 130)
+    assert.equal(r.window.closed, 1)
+  })
+
+  it('a port in use: one fixed line, the loop keeps reviewing, and status says so', async () => {
+    const r = rig()
+    r.window.result = { ok: false, reason: 'in_use' }
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    r.state.onSleep = (n) => {
+      if (n === 1) {
+        assert.deepEqual(store.getState().windowStatus, {
+          port: DEFAULT_WINDOW_PORT,
+          error: 'in_use',
+          pid: r.window.pid,
+        })
+        r.send('SIGTERM')
+      }
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    const lines = out.split('\n').filter((l) => l.startsWith('window:'))
+    assert.deepEqual(lines, [
+      `window: port ${DEFAULT_WINDOW_PORT} is in use; the window is unavailable until the port is free or window.port in config.toml names another`,
+    ])
+    store.patchState({ windowStatus: { port: DEFAULT_WINDOW_PORT, error: 'in_use', pid: 77 } })
+    r.state.held = true
+    const status = await r.run('status')
+    assert.match(
+      status.out,
+      new RegExp(
+        `\\n  window       window unavailable: port ${DEFAULT_WINDOW_PORT} in use; set window.port\\n`,
+      ),
+    )
+  })
+
+  it('a token file that cannot be made: the window is unavailable, the loop keeps running', async () => {
+    const r = rig()
+    r.window.tokenFails = true
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(0))
+    stopOnSleep(r, 1)
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    assert.equal(r.window.listened.length, 0)
+    assert.match(
+      out,
+      /window: the token file in the state folder could not be read or written; the window is unavailable\n/,
+    )
+    assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+  })
+
+  it('status shows the window only while a service runs', async () => {
+    const r = rig()
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 77 } })
+    assert.doesNotMatch((await r.run('status')).out, /window/)
+    r.state.held = true
+    assert.match((await r.run('status')).out, /\n {2}window {7}local API on 127\.0\.0\.1:47615\n/)
+    store.patchState({ windowStatus: { port: 47615, error: 'failed', pid: 77 } })
+    assert.match(
+      (await r.run('status')).out,
+      /\n {2}window {7}window unavailable: could not start on port 47615; the service log says why\n/,
+    )
+  })
+
+  it('status does not show a window left by a killed service while another run holds the lock', async () => {
+    const r = rig()
+    r.state.held = true
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 4242 } })
+    assert.doesNotMatch((await r.run('status')).out, /window/)
+  })
+
+  it("a status row that cannot be cleared at stop never replaces the loop's own result", async () => {
+    const r = rig()
+    const patch = store.patchState.bind(store)
+    store.patchState = (change) => {
+      if (change.windowStatus === null) throw new Error('the state cannot be written')
+      patch(change)
+    }
+    stopOnSleep(r, 1)
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.closed, 1)
+  })
+
+  it('refuses a request while the loop runs and logs it once', async () => {
+    const r = rig()
+    r.state.onSleep = async (n) => {
+      if (n !== 1) return
+      const handle = r.window.listened[0]?.handle
+      for (let i = 0; i < 3; i++)
+        await handle?.(requestFor(DEFAULT_WINDOW_PORT, { host: 'evil.example' }))
+      r.send('SIGTERM')
+    }
+    const { out } = await r.run('start')
+    assert.equal(out.split('\n').filter((l) => l === REFUSAL_LINES.host).length, 1)
   })
 })

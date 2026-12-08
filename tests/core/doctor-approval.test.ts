@@ -50,7 +50,8 @@ function checks(config: string | null, gh: FakeGithub): Promise<CheckResult[]> {
   })
 }
 
-const ONE = '[repos."acme/api"]\napprove = true\n'
+const PIN = '[github]\naccount = "octo-owner"\n'
+const ONE = `${PIN}[repos."acme/api"]\napprove = true\n`
 
 describe('doctor: the stale-approval rule of approving repositories', () => {
   const dismiss = rulesWith(
@@ -156,7 +157,7 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
   it('is unreadable, with no request, for a repository name that is not a repository', async () => {
     for (const name of ['acme/..', 'acme/.']) {
       const gh = new FakeGithub()
-      const [r] = await checks(`[repos."${name}"]\napprove = true\n`, gh)
+      const [r] = await checks(`${PIN}[repos."${name}"]\napprove = true\n`, gh)
       assert.equal(r?.id, `approval.stale.${name}`)
       assert.equal(r?.status, 'warn')
       assert.ok(r?.message.includes('could not be read'))
@@ -184,7 +185,7 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
   it('adds nothing without a readable config or an approving repository', async () => {
     const gh = new FakeGithub()
     assert.deepEqual(await checks(null, gh), [])
-    assert.deepEqual(await checks('[repos."acme/api"]\n', gh), [])
+    assert.deepEqual(await checks(`${PIN}[repos."acme/api"]\n`, gh), [])
     assert.deepEqual(await checks('this is [not toml', gh), [])
     assert.equal(gh.calls.length, 0)
   })
@@ -220,7 +221,7 @@ describe('prowlet doctor with an approving repository', () => {
   }
 
   it('lists the approval result, and its warning changes no other result or the exit code', async () => {
-    const without = await doctor('[repos."acme/api"]\n', new FakeGithub())
+    const without = await doctor(`${PIN}[repos."acme/api"]\n`, new FakeGithub())
     const gh = github('acme/api', ok(observedRules), notProtected)
     const withApproval = await doctor(ONE, gh)
     const found = withApproval.checks.find((c) => c.id === 'approval.stale.acme/api')

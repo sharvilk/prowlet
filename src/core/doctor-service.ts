@@ -12,7 +12,7 @@
 
 import { STATE_UNREADABLE, result } from './doctor-types.js'
 import type { CheckResult } from './doctor-types.js'
-import { watchFailureSentence } from './history.js'
+import { watchFailureDetail } from './history.js'
 import type { Ports } from './ports.js'
 import {
   configuredTimeouts,
@@ -300,7 +300,7 @@ export async function serviceChecks(
       result(
         'service.heartbeat',
         'fail',
-        `The service's last watch pass failed: ${watchFailureSentence(state.lastFailure.kind)}.`,
+        `The service's last watch pass failed: ${watchFailureDetail(state.lastFailure)}.`,
         'Fix that, then wait a few minutes and run `prowlet doctor` again; the service log has more.',
       ),
     )
@@ -311,6 +311,26 @@ export async function serviceChecks(
         'ok',
         'The service finished a watch pass in the last 15 minutes.',
       ),
+    )
+  }
+  const window = state?.windowStatus
+  const holder = await ports.app.lock.inspect()
+  if (window != null && holder.held && window.pid === holder.pid) {
+    out.push(
+      window.error === null
+        ? result(
+            'service.window',
+            'ok',
+            `The window's local API listens on 127.0.0.1:${window.port}.`,
+          )
+        : result(
+            'service.window',
+            'warn',
+            window.error === 'in_use'
+              ? `The window is unavailable: port ${window.port} is in use by another program.`
+              : `The window is unavailable: the service could not listen on port ${window.port}.`,
+            'Set window.port in config.toml to a free port (1024 to 65535), then run `prowlet service install` to restart the service.',
+          ),
     )
   }
   return out

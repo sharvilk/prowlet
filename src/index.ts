@@ -19,6 +19,7 @@ import { processSignals } from './ports/signals.js'
 import { systemSleeper } from './ports/sleep.js'
 import { nodeTerminal } from './ports/terminal.js'
 import { quietWriter } from './ports/terminalOutput.js'
+import { nodeWindow } from './ports/window.js'
 
 function version(): string {
   const manifest = new URL('../package.json', import.meta.url)
@@ -66,6 +67,7 @@ export function run(
       screen: nodeScreen(),
       signals: processSignals,
       app,
+      window: nodeWindow({ folder: app.paths.folder, files: nodeFiles }),
       setup: {
         platform: process.platform,
         uid: process.getuid?.() ?? -1,

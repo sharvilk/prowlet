@@ -9,7 +9,11 @@ import type { JsonObject } from './jsonShape.js'
 import type { PullFacts, RepoKey } from './watch-types.js'
 
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
-/** User logins may hold `_` inside (enterprise-managed `handle_shortcode`); repository owners may not. */
+/**
+ * The one login rule, for every user login and for the pinned account: 1 to 39 letters, digits, hyphens or
+ * underscores (enterprise-managed `handle_shortcode`), never starting with a hyphen or underscore, so a login
+ * is never read as a flag. Repository owners may not hold `_`.
+ */
 export const USER_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})$/
 const NAME = /^[A-Za-z0-9._-]{1,100}$/
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/

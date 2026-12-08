@@ -19,7 +19,8 @@ import { PALETTE_ESCAPE, escapesOf, hasControl, stripEscapes } from '../tuiFixtu
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const HOUR = 60 * 60_000
 const FAKE_TOKEN = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'
-const WATCH_ALL = '[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n'
+const PIN = '[github]\naccount = "octo-owner"\n'
+const WATCH_ALL = `${PIN}[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n`
 const ESC = '\u001b'
 
 let store: WatchStore
@@ -637,7 +638,7 @@ describe('prowlet ui keys that act, through the same commands', () => {
         ...base,
         app: {
           ...base.app,
-          readConfig: () => Promise.resolve({ kind: 'missing' as const }),
+          readConfig: () => Promise.resolve({ kind: 'text' as const, text: PIN }),
           openStore: () => Promise.resolve({ ...store, close: () => undefined }),
           lock: {
             ...base.app.lock,
@@ -675,10 +676,7 @@ describe('prowlet ui keys that act, through the same commands', () => {
     rig.screen.press('d')
     await shows(rig, '(y/n)')
     rig.screen.press('y')
-    await shows(
-      rig,
-      'dismissed 2 items for acme/api#412: off your inbox on this Mac only; nothing changed on GitHub',
-    )
+    await shows(rig, 'dismissed acme/api#412 from your inbox on this Mac only')
     assert.deepEqual(await needsYou(), [other])
     const log = store.listEvents(10).filter((e) => e.kind === 'dismissed')
     assert.equal(log.length, 2)

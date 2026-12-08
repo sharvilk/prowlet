@@ -15,6 +15,7 @@ import { stateFolder } from '../../src/ports/app.js'
 import {
   FORGET_OUTCOMES_SQL,
   LIST_OUTCOMES_SQL,
+  LIST_PULL_JOBS_SQL,
   MIGRATIONS,
   STATE_DB_NAME,
   StoreError,
@@ -1330,6 +1331,26 @@ describe('the notification outbox', () => {
     store.close()
   })
 
+  it('raises no reminder for an item touched since it was sent, though it was due', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = store.raiseNotification(note({ kind: 'draft_ready', episode: 'x' }))
+    assert.ok(id)
+    store.markSent(id, 200)
+    const row = store.listRecent(5).find((n) => n.id === id)
+    assert.ok(row)
+    store.markTouched(id, 250)
+    assert.equal(
+      store.raiseReminder(id, { ...row, kind: 'reminder', episode: 'r', createdAt: 300 }),
+      false,
+    )
+    assert.equal(
+      store.listRecent(10).filter((n) => n.kind === 'reminder').length,
+      0,
+      'no reminder row written',
+    )
+    store.close()
+  })
+
   it('lists inbox candidates newest first up to the limit, reminded rows included, dry and touched out', async () => {
     const store = await openWatchStore(':memory:')
     const raise = (over: Partial<NewNotification>): number => {
@@ -2432,6 +2453,89 @@ describe('the outcome columns', () => {
     assert.match(stored.sql, /WHERE outcome IS NOT NULL AND outcome_forgotten_at IS NULL/)
     assert.match(list, /USING (COVERING )?INDEX jobs_by_outcome \(repo=\? AND number=\?\)/)
     assert.match(forget, /USING (COVERING )?INDEX jobs_by_outcome \(repo=\? AND number=\?\)/)
+  })
+})
+
+describe('listPullJobs', () => {
+  const head = (n: number): string => String(n).repeat(40).slice(0, 40)
+
+  it("lists one pull request's jobs newest first, cut to the limit, and never another one's", async () => {
+    const store = await openWatchStore(':memory:')
+    const add = (number: number, n: number): void => {
+      store.saveCheck(check({ number }), job({ number, headSha: head(n) }))
+    }
+    add(1, 1)
+    add(2, 2)
+    add(1, 3)
+    add(3, 4)
+    add(1, 5)
+    const ids = (number: number, limit: number): number[] =>
+      store.listPullJobs('acme/api', number, limit).map((j) => j.id)
+    const all = ids(1, 100)
+    assert.equal(all.length, 3)
+    assert.deepEqual(
+      all,
+      [...all].sort((a, b) => b - a),
+      'newest first',
+    )
+    assert.deepEqual(
+      store.listPullJobs('acme/api', 1, 100).map((j) => j.headSha),
+      [head(5), head(3), head(1)],
+    )
+    assert.deepEqual(ids(1, 2), all.slice(0, 2), 'cut to the limit, keeping the newest')
+    assert.deepEqual(ids(1, 1), all.slice(0, 1))
+    assert.equal(ids(2, 100).length, 1)
+    assert.equal(ids(3, 100).length, 1)
+    for (const number of [1, 2, 3]) {
+      assert.ok(store.listPullJobs('acme/api', number, 100).every((j) => j.number === number))
+    }
+    assert.deepEqual(ids(4, 100), [])
+    assert.deepEqual(store.listPullJobs('other/api', 1, 100), [])
+    store.close()
+  })
+
+  it('answers nothing for a limit of 0 or less, and rounds a fraction down', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check(), job({ headSha: head(1) }))
+    store.saveCheck(check(), job({ headSha: head(2) }))
+    assert.deepEqual(store.listPullJobs('acme/api', 1, 0), [])
+    assert.deepEqual(store.listPullJobs('acme/api', 1, -5), [])
+    assert.equal(store.listPullJobs('acme/api', 1, 1.9).length, 1)
+    store.close()
+  })
+
+  it('seeks through an index on (repo, number) instead of scanning the table', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    store.close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const plan = JSON.stringify(
+      raw.prepare(`EXPLAIN QUERY PLAN ${LIST_PULL_JOBS_SQL}`).all('a', 1, 100),
+    )
+    raw.close()
+    assert.match(plan, /USING (COVERING )?INDEX \w+ \(repo=\? AND number=\?/)
+    assert.doesNotMatch(plan, /SCAN jobs/)
+  })
+})
+
+describe('changeMark', () => {
+  it("changes with this connection's writes and another process's, and holds still when nothing is written", async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const other = await openWatchStore(path)
+    const first = store.changeMark()
+    assert.equal(store.changeMark(), first, 'reading changes nothing')
+    store.saveCheck(check(), job())
+    const afterOwn = store.changeMark()
+    assert.notEqual(afterOwn, first, "this connection's own write")
+    assert.equal(store.changeMark(), afterOwn)
+    other.saveCheck(check({ number: 2 }), job({ number: 2 }))
+    const afterOther = store.changeMark()
+    assert.notEqual(afterOther, afterOwn, "another connection's write")
+    assert.equal(store.changeMark(), afterOther)
+    store.close()
+    other.close()
   })
 })
 

@@ -33,8 +33,12 @@ export class GithubError extends Error {
 
 /** The owner's token could not be had (`gh` missing, signed out, or it printed something unusable). */
 export class TokenUnavailableError extends Error {
-  constructor(message: string) {
+  /** True when the token was asked for a pinned account: the message is then one of the fixed account sentences. */
+  readonly account: boolean
+
+  constructor(message: string, options: { account?: boolean } = {}) {
     super(message)
     this.name = 'TokenUnavailableError'
+    this.account = options.account === true
   }
 }
