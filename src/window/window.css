@@ -75,6 +75,9 @@ h1:focus-visible {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.wrap {
+  overflow-wrap: anywhere;
+}
 .mono,
 .repo {
   font: 12px var(--mono);

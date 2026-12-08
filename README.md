@@ -420,14 +420,14 @@ say it has true colour gets the nearest 256-colour palette. Posting a draft from
 ## The window
 
 `prowlet open` opens the PRowlet window: a page that your own PRowlet service serves on your Mac, in Chrome or Microsoft
-Edge as an app window (no tabs, no address bar) when one is installed, else in your default browser. It looks like an
+Edge as an app window (no tabs, no address bar) when one is installed, else in your default browser. It is a
 near-black page in phosphor greens, laid out like an editor, and shows what the terminal's `prowlet inbox`,
 `prowlet ui` and `prowlet usage` show. Tabs run along the top (Home, and the screen that is open), a sidebar on the left
 holds the screens (Home, Activity, Usage, Settings) and two lists, **Needs you** and **Recent** (each recent pull request
 with how it ended: Approved, Comment posted, Review failed), and a status bar along the bottom shows whether PRowlet is
 running, the queue and today's cost at API prices. The tabs, the sidebar and the status bar stay in place: the sidebar
 scrolls on its own when its lists are long and so does the main area. In a window narrower than about 900 pixels the
-sidebar folds behind a **Menu** button. Long titles and repository names are cut with an ellipsis, with the full text on
+sidebar folds behind a **Menu** button (Esc or a click outside closes it). Long titles and repository names are cut with an ellipsis, with the full text on
 hover.
 
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
@@ -436,7 +436,7 @@ hover.
 - **A pull request**: its title and four buttons (**Open in GitHub**, **Copy link**, **Review again**, **Dismiss**), then
   two tabs. **Detail** shows why it needs you, its reviews, what PRowlet did on GitHub, and its history. **Ask** says that
   asking about a pull request comes in the next version. The window shows no draft: read it on GitHub. The tabs are a
-  real tab list: the arrow keys move between them, and the one you chose stays chosen while the page reads again.
+  real tab list: the arrow keys, Home and End move between them, and the one you chose stays chosen while the page reads again.
 - **Activity** and **Usage**: the history and what reviews used of your Claude (dollars at API prices, not a bill).
 - **Settings**, read only, with "Change settings in the terminal".
 

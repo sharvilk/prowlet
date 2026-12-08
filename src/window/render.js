@@ -505,8 +505,11 @@ function pullTag(repo, num, extra = '') {
  */
 function pullText(repo, num, key, text, extra) {
   const href = pullHref(repo, num)
-  const attrs = { class: `cut ${extra}`, title: text }
-  return href === null ? h('span', attrs, text) : h('a', { ...attrs, href, 'data-key': key }, text)
+  const shown = text === '' ? pullLabel(repo, num) : text
+  const attrs = { class: `cut ${extra}`, title: shown }
+  return href === null
+    ? h('span', attrs, shown)
+    : h('a', { ...attrs, href, 'data-key': key }, shown)
 }
 
 function card(item, now) {
@@ -671,6 +674,11 @@ export function statusBarView(health) {
     h('span', { class: 'sp' }),
     cost === null ? null : h('span', { class: 'sb-cost' }, `${dollars(cost)} today`),
   ])
+}
+
+/** What the sidebar lists and the status bar say when the inbox could not be read but the screen's own data could. */
+export function frameErrorView() {
+  return [h('p', { class: 'side-none' }, 'Could not read the lists.')]
 }
 
 /** The top tabs: Home, and the screen that is open when it is not Home. */
@@ -885,7 +893,7 @@ function detailPanels(doc, now, empty, waiting) {
  */
 export function pullView(doc, now, tab = 'detail') {
   const name = `${doc.repo} #${doc.number}`
-  const title = doc.title ?? name
+  const title = doc.title || name
   const empty =
     doc.jobs.length === 0 &&
     doc.outcomes.length === 0 &&
@@ -900,7 +908,7 @@ export function pullView(doc, now, tab = 'detail') {
       h('a', { href: '#/', 'data-key': 'back' }, 'Home'),
       h('span', {}, name),
     ),
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'cut', title }, title),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'wrap', title }, title),
     h(
       'div',
       { class: 'acts' },

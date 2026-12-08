@@ -19,6 +19,7 @@ import {
   confirmView,
   copyLink,
   copyTarget,
+  frameErrorView,
   hashAction,
   homeView,
   messageView,
@@ -94,7 +95,11 @@ async function load(route) {
     const inbox = await api(route.api)
     return [inbox, inbox]
   }
-  return Promise.all([api(route.api), api('/api/inbox')])
+  const [own, inbox] = await Promise.allSettled([api(route.api), api('/api/inbox')])
+  const refused = [own, inbox].find((r) => r.status === 'rejected' && r.reason instanceof NeedsOpen)
+  if (refused !== undefined) throw refused.reason
+  if (own.status === 'rejected') throw own.reason
+  return [own.value, inbox.status === 'fulfilled' ? inbox.value : null]
 }
 
 async function api(path) {
@@ -168,6 +173,14 @@ function redraw(container, nodes, fallback) {
 
 /** The tab bar, the sidebar's lists and the status bar, drawn from the inbox; again only when they would look different. */
 function drawFrame(inbox, now) {
+  if (inbox === null) {
+    if (frameShown === 'error') return
+    frameShown = 'error'
+    redraw(tabbar, tabBarView(location.hash), () => tabbar.querySelector('a'))
+    redraw(sideLists, frameErrorView(), () => document.querySelector('#side nav a'))
+    redraw(statusbar, frameErrorView(), () => document.getElementById('title'))
+    return
+  }
   const signature = signatureOf(inbox, now) + location.hash
   if (signature === frameShown) return
   frameShown = signature
@@ -222,6 +235,8 @@ async function render({ moveFocus, manual, quiet = false }) {
     const [data, inbox] = await load(route)
     if (!requests.isCurrent(id)) return
     const now = Date.now()
+    const hash = location.hash
+    if (last === null || last.hash !== hash) tab = 'detail'
     const signature = `${signatureOf(data, now)}|${tab}`
     markNav(route.name)
     document.title = `${route.title} - PRowlet`
@@ -229,7 +244,7 @@ async function render({ moveFocus, manual, quiet = false }) {
       show(VIEWS[route.name](data, now), { moveFocus })
       shown = signature
     }
-    last = { route, data }
+    last = { route, data, hash }
     drawFrame(inbox, now)
     const result = refreshSucceeded(state, route, data, now, { manual })
     state = result.state
@@ -257,7 +272,7 @@ function schedule() {
 
 async function navigate() {
   shown = null
-  tab = 'detail'
+  last = null
   closeSide()
   copyField.hidden = true
   showNotice(null)
@@ -309,7 +324,8 @@ dialog.addEventListener('close', () => {
 })
 /** Shows the other tab of the pull request screen from the data already read; nothing is requested. */
 function selectTab(name) {
-  if (name === tab || last === null || last.route.name !== 'pull') return
+  if (name === tab || last === null || last.route.name !== 'pull' || last.hash !== location.hash)
+    return
   tab = name
   showNotice(null)
   copyField.hidden = true
@@ -321,11 +337,13 @@ function selectTab(name) {
 /** Copies the pull request's GitHub address; when the clipboard refuses, shows it in a small read-only box to copy by hand. */
 async function copy(button) {
   const url = copyTarget(button.dataset)
+  const at = location.hash
   const clipboard = window.navigator.clipboard
   const result = await copyLink(
     url,
     clipboard === undefined ? undefined : (text) => clipboard.writeText(text),
   )
+  if (location.hash !== at) return
   copyField.hidden = result.copied || url === null
   if (!copyField.hidden && url !== null) {
     copyField.value = url
@@ -347,11 +365,23 @@ document.getElementById('side').addEventListener('click', (event) => {
   if (event.target instanceof HTMLElement && event.target.closest('a') !== null) closeSide()
 })
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !dialog.open) closeSide()
+  if (event.key !== 'Escape' || dialog.open || !document.body.hasAttribute('data-side-open')) return
+  const inside = document.getElementById('side').contains(document.activeElement)
+  closeSide()
+  if (inside) sideToggle.focus()
+})
+document.addEventListener('click', (event) => {
+  if (!document.body.hasAttribute('data-side-open') || !(event.target instanceof HTMLElement))
+    return
+  if (event.target.closest('#side, #side-toggle') === null) closeSide()
+})
+window.matchMedia('(min-width: 900px)').addEventListener('change', (event) => {
+  if (event.matches) closeSide()
 })
 screen.addEventListener('keydown', (event) => {
   const target = event.target
   if (!(target instanceof HTMLElement) || target.getAttribute('role') !== 'tab') return
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
   const next = nextTab(parseTab(target.dataset.tab), event.key)
   if (next === null) return
   event.preventDefault()

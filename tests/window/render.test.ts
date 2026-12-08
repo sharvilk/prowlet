@@ -84,6 +84,7 @@ type Render = {
   sidebarView(inbox: unknown, hash: string): Node[]
   statusBarView(health: unknown): Node[]
   tabBarView(hash: string): Node[]
+  frameErrorView(): Node[]
 }
 type State = { failedSince: number | null; needs: number | null; service: string | null }
 
@@ -1672,10 +1673,11 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     }
   })
 
-  it('cuts a long title with an ellipsis in the page and keeps all of it in the title attribute', () => {
+  it('wraps a long title on the pull request screen instead of cutting it, and keeps it whole in the title attribute', () => {
     const long = 'a very long title '.repeat(20)
     const [h1] = find(render.pullView(pullDoc({ title: long }), NOW), (n) => n.tag === 'h1')
-    assert.match(String(h1?.attrs['class']), /\bcut\b/)
+    assert.match(String(h1?.attrs['class']), /\bwrap\b/)
+    assert.doesNotMatch(String(h1?.attrs['class']), /\bcut\b/)
     assert.equal(h1?.attrs['title'], long)
     assert.deepEqual(h1?.children, [long])
   })
@@ -1901,5 +1903,105 @@ describe('the frame: sidebar lists, tab bar and status bar', () => {
       render.statusBarView({ ...health, service: { running: false, pid: null } }),
     ).texts.join('|')
     assert.ok(stopped.includes('Stopped'))
+  })
+})
+
+describe('empty titles and the wiring of app.js', () => {
+  const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+  const body = (start: string): string => {
+    const at = app.indexOf(start)
+    assert.ok(at >= 0, start)
+    return app.slice(at, app.indexOf('\n}\n', at))
+  }
+
+  it('falls back to the repository and number when a title is empty: Home rows, Recent rows and the pull request heading', () => {
+    const home = build(
+      render.homeView(
+        inbox({
+          needsYou: [item({ title: '' })],
+          recent: [item({ id: 2, kind: 'approved', number: 9, title: '' })],
+        }),
+        NOW,
+      ),
+    )
+    const links = home.elements.filter((e) => e.name === 'a' && e.attrs['class']?.includes('ttl'))
+    assert.deepEqual(
+      links.map((e) => [e.kids[0], e.attrs['title']]),
+      [
+        ['acme/api#412', 'acme/api#412'],
+        ['acme/api#9', 'acme/api#9'],
+      ],
+    )
+    const pull = render.pullView(
+      {
+        repo: 'acme/api',
+        number: 412,
+        url: null,
+        title: '',
+        jobs: [],
+        outcomes: [],
+        notifications: [{ ...item(), waiting: true }],
+        activity: [],
+        truncated: false,
+      },
+      NOW,
+    )
+    const h1 = build(pull).elements.find((e) => e.name === 'h1')
+    assert.equal(h1?.kids[0], 'acme/api #412')
+  })
+
+  it('draws a small error in the frame when the inbox could not be read', () => {
+    assert.match(build(render.frameErrorView()).texts.join(''), /Could not read the lists/)
+    assert.deepEqual(render.unkeyedFocusables(render.frameErrorView()), [])
+    assert.match(body('async function load('), /Promise\.allSettled/)
+    assert.match(
+      body('async function load('),
+      /inbox\.status === 'fulfilled' \? inbox\.value : null/,
+    )
+    assert.match(body('function drawFrame('), /inbox === null/)
+  })
+
+  it('draws a pull request screen only from its own address: navigation clears the data, and the tab resets after the new load', () => {
+    assert.match(body('async function navigate('), /last = null/)
+    assert.equal(/tab = 'detail'/.test(body('async function navigate(')), false)
+    assert.match(body('async function render('), /last\.hash !== hash\) tab = 'detail'/)
+    assert.match(body('function selectTab('), /last === null/)
+    assert.match(body('function selectTab('), /last\.hash !== location\.hash/)
+  })
+
+  it('Copy link: shows the box with the address, focuses and selects it, and ignores a late answer for another address', () => {
+    const copy = body('async function copy(')
+    assert.match(copy, /copyField\.hidden = result\.copied \|\| url === null/)
+    assert.match(copy, /copyField\.value = url/)
+    assert.match(copy, /copyField\.focus\(\)/)
+    assert.match(copy, /copyField\.select\(\)/)
+    assert.match(copy, /showNotice\(result\.say/)
+    assert.match(copy, /location\.hash !== at\) return/)
+  })
+
+  it('tabs: a click or an arrow key selects through selectTab and keeps focus; a key with a modifier does nothing', () => {
+    assert.match(app, /event\.ctrlKey \|\| event\.metaKey \|\| event\.altKey \|\| event\.shiftKey/)
+    assert.ok(
+      app.indexOf('event.ctrlKey') < app.indexOf('nextTab(parseTab(target.dataset.tab)'),
+      'the modifier check comes before the key is read',
+    )
+    assert.match(app, /selectTab\(next\)\s*focusKey\(`tab-\$\{next\}`\)/)
+    assert.match(app, /selectTab\(parseTab\(tabButton\.dataset\.tab\)\)/)
+    assert.match(body('function selectTab('), /VIEWS\.pull\(last\.data, now\)/)
+  })
+
+  it('the Menu: opens and closes the sidebar, Esc and an outside click close it, Esc returns focus to the button, and widening clears it', () => {
+    assert.match(app, /toggleAttribute\('data-side-open'\)/)
+    assert.match(app, /event\.key !== 'Escape'/)
+    assert.match(app, /if \(inside\) sideToggle\.focus\(\)/)
+    assert.match(app, /closest\('#side, #side-toggle'\) === null\) closeSide\(\)/)
+    assert.match(app, /\(min-width: 900px\)[\s\S]*closeSide\(\)/)
+  })
+
+  it('a redraw of a frame region puts focus back on the same key, else on a fallback', () => {
+    const redraw = body('function redraw(')
+    assert.match(redraw, /container\.contains\(focused\)/)
+    assert.match(redraw, /data-key="\$\{CSS\.escape\(key\)\}"/)
+    assert.match(redraw, /\(target \?\? fallback\(\)\)\?\.focus\(\)/)
   })
 })

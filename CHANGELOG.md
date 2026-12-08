@@ -24,15 +24,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - `prowlet ui`: PRowlet in a full-screen terminal. The inbox (what needs you, what finished lately, a health line), a
   screen for one pull request (why it needs you, its counts, which heads were read and what each review did, its history
   and link), the activity history and a key list. Arrows or `j`/`k` move, Enter opens, Esc goes back, `r` refreshes (it
-  also refreshes itself every 7 seconds from PRowlet's own records), `d` dismisses, `p` pauses or resumes, `R` asks
-  for a fresh review (PRowlet replies "already reviewed at its current head" when there is nothing new; each asks first where it matters), `c` copies the link and `o` shows it. The keys that act run the same
+  also refreshes itself every 7 seconds from PRowlet's own records), `d` dismisses, `p` pauses or resumes, `R` reviews
+  again (PRowlet replies "already reviewed at its current head" when there is nothing new; each asks first where it matters), `c` copies the link and `o` shows it. The keys that act run the same
   commands as `prowlet dismiss`, `pause`, `resume` and `review`. Without a terminal it prints one line pointing to
   `prowlet inbox` and exits 2. Colours follow a black and green palette; `--plain` and `NO_COLOR` turn them off.
 - `prowlet open`: opens the PRowlet window, a page your own service serves on this Mac (Home with what needs you and the
   status of PRowlet, one pull request, Activity, Usage and read-only Settings), in Chrome or Microsoft Edge as an app
   window when installed, else in your default browser. It is a near-black page in phosphor greens, reads again every 10
-  seconds while visible, and shows words rather than symbols, so a screen reader can use it. The window changes nothing:
-  settings stay in the terminal, and its pause, review-again, post and dismiss buttons come later. `prowlet open` first
+  seconds while visible, and shows words rather than symbols, so a screen reader can use it. The window changes no
+  setting; it can only pause or resume, review again and dismiss (below), and posting a draft is not in it. `prowlet open` first
   checks that the service is serving the window (else one sentence, nothing opened) and that the program on the port is
   PRowlet (it asks for a proof only the real service can give, before sending the token anywhere), then starts the
   browser on a small launcher file that only you can read (in the state folder, which must be yours and mode 0700, else
