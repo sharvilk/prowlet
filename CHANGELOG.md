@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.7] - 2026-12-08
+
 ### Added
 
 - `open_links_with` in `config.toml` chooses where PRowlet opens a pull request's link: your default browser (the default), a
