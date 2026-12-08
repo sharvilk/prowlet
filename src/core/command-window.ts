@@ -10,6 +10,9 @@
 // (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`) with the same ports, each with an `Io` that
 // keeps what the command printed; the answer is the command's last line, cleaned like the terminal UI's notice.
 //
+// With `[window] enabled = false` none of that happens: no token file, no port, and the status is "off". The setting
+// is read when the service starts; a change made while it runs applies at the next start.
+//
 // The state database's `windowStatus` is what `prowlet status` and `doctor` read, from their own process.
 
 import { dismissCommand } from './command-dismiss.js'
@@ -17,7 +20,7 @@ import { pauseCommand, resumeCommand } from './command-pause.js'
 import { reviewCommand } from './command-review.js'
 import type { CommandContext, Handler } from './commands.js'
 import { launcherName } from './launcher.js'
-import { createLocalApi, createRefusalLog } from './localApi.js'
+import { WINDOW_TOKEN_NAME, createLocalApi, createRefusalLog } from './localApi.js'
 import type { ActionResult, ApiStore, PageFiles, WindowActions } from './localApi.js'
 import { cleanLine } from './notifyEvent.js'
 import type { ProwletConfig } from './config.js'
@@ -77,8 +80,8 @@ export async function openWindow(args: {
   say(line: string): void
 }): Promise<RunningWindow> {
   const { context, read, record, say } = args
-  const { window, clock, app } = context.ports
-  const asked = read().config.window.port
+  const { window, clock, app, setup } = context.ports
+  const { port: asked, enabled } = read().config.window
   const pid = window.pid
   // A failure here must never replace the loop's own result or error.
   const clear = (): void => {
@@ -91,6 +94,13 @@ export async function openWindow(args: {
   const unavailable = (error: 'in_use' | 'failed', line: string): RunningWindow => {
     record({ port: asked, error, pid })
     say(line)
+    return { close: () => Promise.resolve(clear()) }
+  }
+
+  if (!enabled) {
+    // No token is made and no port is bound; a token left by an earlier start is removed, as nothing serves it now.
+    await setup.files.remove(`${app.paths.folder}/${WINDOW_TOKEN_NAME}`).catch(() => undefined)
+    record({ port: asked, error: 'off', pid })
     return { close: () => Promise.resolve(clear()) }
   }
 

@@ -164,7 +164,7 @@ refused.
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
 | (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
-| `[window]` | `port` (47615) | the port of the local API on 127.0.0.1, from 1024 to 65535; it is a setting, not a limit, and takes effect at the next start |
+| `[window]` | `enabled` (true), `port` (47615) | `enabled = false` switches the window off: `prowlet start` starts no local API and opens no port. `port` is the port of the local API on 127.0.0.1, from 1024 to 65535. Both are settings, not limits, and take effect at the next start (`prowlet service install` restarts the service) |
 | `[timeouts]` | `lens_minutes` (10), `topup_minutes` (5), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
 
@@ -581,6 +581,13 @@ This is what the window (above) reads, and what the menu-bar icon described unde
   `POST /api/review-again/<owner>/<repo>/<number>` and `POST /api/dismiss/<owner>/<repo>/<number>`: each runs the same
   command as `prowlet pause`, `resume`, `review` and `dismiss`, needs the session, the page's own origin and a JSON
   body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`.
+- **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no
+  local API and opens no port, makes no `window-token` file (and removes one an earlier start left), `prowlet open` says in one
+  sentence that the window is switched off and how to switch it on, and `prowlet status` and `prowlet doctor` show
+  `window off`, which `doctor` reports as ok, not as a problem. The service reads this setting only when it starts: change it
+  while the service runs and nothing happens until you run `prowlet service install` to restart it; until then `status` shows
+  the difference ("restart with `prowlet service install` to apply"). To switch it on again, write `enabled = true` (or remove
+  the line) and restart the service.
 - **The port:** `[window] port` in `config.toml`, a whole number from 1024 to 65535, `47615` unless set (above the
   well-known ports, below macOS's dynamic range, and not a usual development-server port). A change takes effect at the
   next start. If another program holds the port, the service keeps reviewing, writes one line to its log, and

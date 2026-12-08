@@ -249,12 +249,16 @@ export type WatchState = {
   notifyFailures: Record<string, { count: number; firstAt: number; lastAt: number }>
   /**
    * The local API of a running `start`: the port it asked for and why it is not listening (`in_use`: another
-   * program holds the port; `failed`: any other reason; `no_page`: the API listens but the window's page files
+   * program holds the port; `failed`: any other reason; `off`: `[window] enabled = false` when the service started, so nothing listens; `no_page`: the API listens but the window's page files
    * could not be read, so there is no window to open), or null while it serves the window. Null before any start and
    * after a clean stop; `pid` is the serving process, and a status is shown only while that process holds the lock,
    * so one left by a killed service is never shown; the next start replaces it.
    */
-  windowStatus: { port: number; error: 'in_use' | 'failed' | 'no_page' | null; pid: number } | null
+  windowStatus: {
+    port: number
+    error: 'in_use' | 'failed' | 'no_page' | 'off' | null
+    pid: number
+  } | null
 }
 
 /** The kept tail of a failure nobody recognised, or of a recognised usage limit (see limitSignals.ts); text from `claude`, shown only to the owner. */

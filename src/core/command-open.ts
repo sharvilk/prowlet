@@ -37,7 +37,7 @@ import {
 } from './launcher.js'
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, usage, withState } from './command-common.js'
-import { WINDOW_TOKEN_NAME, windowProof } from './localApi.js'
+import { WINDOW_RESTART, WINDOW_TOKEN_NAME, windowProof } from './localApi.js'
 import type { State } from './command-common.js'
 import type { WatchState } from './watch-types.js'
 
@@ -63,6 +63,10 @@ function fail(context: CommandContext, sentence: string): number {
   return EXIT_FAILED
 }
 
+/** What `prowlet open` says while config.toml has the window switched off. */
+const WINDOW_OFF =
+  'the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet service install`)'
+
 /** The port the service serves the window on, or the one sentence for why it is not serving. */
 function notServing(
   status: WatchState,
@@ -80,6 +84,9 @@ function notServing(
       sentence:
         'the running PRowlet is not serving the window (it may still be starting, or it was started by an older version); see `prowlet status`',
     }
+  }
+  if (window.error === 'off') {
+    return { sentence: `the window was switched off when the service started; ${WINDOW_RESTART}` }
   }
   if (window.error === 'in_use') {
     return {
@@ -102,6 +109,7 @@ function notServing(
 
 async function open({ config, store, context }: State, print: boolean): Promise<number> {
   const { app, window, windowClient, browser, setup } = context.ports
+  if (!config.window.enabled) return fail(context, WINDOW_OFF)
   const served = notServing(store.getState(), await app.lock.inspect())
   if ('sentence' in served) return fail(context, served.sentence)
   const { port } = served

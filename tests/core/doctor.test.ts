@@ -631,6 +631,26 @@ describe('doctor: the service', () => {
     )
   })
 
+  it('the window switched off is ok, not a warning; a change waits for a restart', async () => {
+    const off = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      config: `${GOOD_CONFIG}\n[window]\nenabled = false\n`,
+      state: { windowStatus: { port: 47615, error: 'off', pid: 99 } },
+    })
+    const w = (await off.checks()).by('service.window')
+    assert.equal(w.status, 'ok')
+    assert.match(w.message, /switched off .*a choice, not a problem/)
+    const later = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      state: { windowStatus: { port: 47615, error: 'off', pid: 99 } },
+    })
+    const l = (await later.checks()).by('service.window')
+    assert.equal(l.status, 'ok')
+    assert.match(l.message, /config\.toml has it on now\. Run `prowlet service install`/)
+  })
+
   it('the window: absent while the service reports nothing; ok when it listens; a warning with the fix when it cannot', async () => {
     const silent = await machine({ passAgo: 1000, lockHeldBy: 99 })
     assert.equal(

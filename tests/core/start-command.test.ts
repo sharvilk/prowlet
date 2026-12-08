@@ -4571,6 +4571,47 @@ describe('the local API beside the loop', () => {
     assert.equal(out.includes('window'), false)
   })
 
+  it('with [window] enabled = false it binds no port, makes no token, and records the window as off', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[window]\nenabled = false\n`
+    r.window.tokenFails = true
+    r.state.held = false
+    let during: unknown
+    r.state.onSleep = (n) => {
+      if (n !== 1) return
+      during = store.getState().windowStatus
+      r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.listened.length, 0)
+    assert.deepEqual(during, { port: DEFAULT_WINDOW_PORT, error: 'off', pid: r.window.pid })
+    assert.equal(out.includes('window:'), false, 'no failure line: the token was never asked for')
+    assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+  })
+
+  it('status says the window is off, and that a changed setting waits for a restart', async () => {
+    const r = rig()
+    r.state.held = true
+    store.patchState({ windowStatus: { port: 47615, error: 'off', pid: 77 } })
+    r.state.config = `${CONFIG}[window]\nenabled = false\n`
+    assert.match(
+      (await r.run('status')).out,
+      /\n {2}window {7}window off \(\[window\] enabled = false\)\n/,
+    )
+    r.state.config = CONFIG
+    assert.match(
+      (await r.run('status')).out,
+      /window off \(switched off when the service started\); restart with `prowlet service install` to apply\n/,
+    )
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 77 } })
+    r.state.config = `${CONFIG}[window]\nenabled = false\n`
+    assert.match(
+      (await r.run('status')).out,
+      /local API on 127\.0\.0\.1:47615; config\.toml now has \[window\] enabled = false: restart with `prowlet service install` to apply\n/,
+    )
+  })
+
   it('takes its port from [window] port', async () => {
     const r = rig()
     r.state.config = `${CONFIG}[window]\nport = 5123\n`

@@ -2242,6 +2242,7 @@ account = "octo-owner"         # the login PRowlet acts as (`gh auth token --use
 max_gib = 20                   # a new clone is refused once the store is this big; no limit unless set, 0 is none
 
 [window]                       # the local API of `prowlet start` (localApi.ts), 127.0.0.1 only
+# enabled = true               # false: `start` starts no local API and opens no port; takes effect at the next start
 # port = 47615                 # 1024 to 65535; takes effect at the next start
 
 [limits]                       # limits.ts: every key off until set, 0 is none (a whole number)
@@ -2281,7 +2282,7 @@ nothing is never silently accepted.
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
 setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
-a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `port`, or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
+a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `enabled` and `port`, an `enabled` that is not `true` or `false` (`'window.enabled': must be true or false`), or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file, an empty one, or one with no `[github] account` is refused with `` prowlet: <path>: config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (exit 1, nothing opened). A running `start` that finds the file missing, unreadable or without the account keeps the settings it read last and adds one `config_unreadable` history row, like any file that stops reading.
 
@@ -2545,6 +2546,16 @@ store: the actions through the commands, the no-terminal exit, restore on `q`, C
 the timer, the token never read) and `tests/ports/screen.test.ts`.
 
 ## The local API and the window (`localApi.ts`, `command-window.ts`, `command-open.ts`, `browser.ts`, `ports/window.ts`, `ports/windowClient.ts`, `ports/browser.ts`, `src/window/`)
+
+**Switching it off:** `[window] enabled = false` (true by default) makes `openWindow` return at once: it makes no token and
+does not listen, removes a `window-token` file an earlier start left, and records
+`windowStatus = { port, error: 'off', pid }` (cleared at stop like any other status). The service reads the setting only
+in `openWindow`, at start, so a change made while it runs applies at the next start. `prowlet open` reads the setting
+from config.toml itself and says it is switched off. `prowlet status` (`windowSentence`, given the setting as config.toml says now)
+shows `window off ([window] enabled = false)`; when config.toml and the running service disagree it adds
+`restart with `prowlet service install` to apply` (a service that started with the window on while config.toml now has it off
+shows `local API on 127.0.0.1:N; config.toml now has [window] enabled = false: restart ...`). `doctor`'s `service.window`
+line is `ok` for an off window, never a warning, and says the same restart sentence when the two disagree.
 
 **Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
 reviews, the settings and the GitHub token, and the faces read from it. The window can also do four fixed things (pause,
@@ -2942,9 +2953,10 @@ beyond the point of failure:
 
 | Check | What the owner sees |
 | --- | --- |
+| `[window] enabled` in config.toml is not false (checked first, whether or not a service runs) | `prowlet: the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet service install`)` |
 | The lock is held (a service is running) | `prowlet: PRowlet is not running, so there is no window to open; run `prowlet start`, or see `prowlet status`` |
 | `windowStatus` exists and was written by the process that holds the lock | `prowlet: the running PRowlet is not serving the window (it may still be starting, or it was started by an older version); see `prowlet status`` |
-| `windowStatus.error` is null | `the window is unavailable: port N is in use; set window.port in config.toml and restart the service`, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and restart the service`, or `… could not start on port N; the service log says why` |
+| `windowStatus.error` is null | `the window was switched off when the service started; restart with `prowlet service install` to apply` (error `off`: config.toml has the window on now, the running service does not), `the window is unavailable: port N is in use; set window.port in config.toml and restart the service`, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and restart the service`, or `… could not start on port N; the service log says why` |
 | the state folder (a symlink is followed: `realpath`, and everything after uses the folder it leads to) exists, is a folder, belongs to this user (where the system has user ids) and has no group or other bit | `the state folder is missing; run `prowlet init` or `prowlet start``, `the state folder belongs to another user`, or `the state folder can be read by other users; run `chmod 700` on it, then try again` |
 | `<state folder>/window-token` is a file | `the window token is missing from the state folder; restart the service to make a new one` |
 | it belongs to this user | `the window token file belongs to another user` |

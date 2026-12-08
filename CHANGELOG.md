@@ -12,6 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `[window] enabled = false` in `config.toml` switches the window off. `prowlet start` then starts no local API and opens no
+  port, and no window token file is made (one left by an earlier start is removed). `prowlet open` says in one sentence that the
+  window is switched off and how to switch it on; `prowlet status` and `prowlet doctor` show `window off`, and `doctor` does not
+  count it as a problem. The setting is read when the service starts, so a change takes effect at the next start
+  (`prowlet service install`); `status` says so while the running service and `config.toml` disagree. On by default.
 - `open_links_with` in `config.toml` chooses where PRowlet opens a pull request's link: your default browser (the default), a
   Chrome profile (`"chrome-profile:Profile 2"`), Chrome incognito (`"chrome-incognito"`), or your own command with `{url}`
   in it (`"command:open -a Firefox {url}"`, started directly, never through a shell). `o` in `prowlet ui` now opens the link
