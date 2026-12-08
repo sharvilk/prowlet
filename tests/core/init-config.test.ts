@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { resolveConfig } from '../../src/core/config.js'
+import { resolveUnpinnedConfig } from '../../src/core/config.js'
 import {
   applyEdits,
   describeChanges,
@@ -10,7 +10,7 @@ import {
 } from '../../src/core/init-config.js'
 
 const read = (text: string) => {
-  const result = resolveConfig(text, 'UTC')
+  const result = resolveUnpinnedConfig(text, 'UTC')
   assert.ok(result.ok)
   return result.config
 }
@@ -40,7 +40,12 @@ describe('the repository list', () => {
 describe('a new config', () => {
   it('reads back with the strict reader, with the repositories and the webhook', () => {
     const config = read(
-      newConfigText({ repos: ['octo/app', 'octo/*'], webhook: 'https://h.example/x', macos: true }),
+      newConfigText({
+        repos: ['octo/app', 'octo/*'],
+        webhook: 'https://h.example/x',
+        macos: true,
+        account: 'octo-owner',
+      }),
     )
     assert.deepEqual(
       config.watch.repos.map((r) => r.pattern),
@@ -50,6 +55,48 @@ describe('a new config', () => {
     assert.equal(config.notify.macos, true)
     assert.equal(config.schedule.waitForInteractive, false)
     assert.equal(config.watch.allow, 'list')
+  })
+})
+
+describe('a pinned account in a new config', () => {
+  it('always writes [github] account', () => {
+    const pinned = newConfigText({
+      repos: ['octo/app'],
+      webhook: '',
+      macos: false,
+      account: 'octo-owner',
+    })
+    assert.ok(pinned.includes('[github]\naccount = "octo-owner"\n'))
+    assert.equal(read(pinned).github.account, 'octo-owner')
+  })
+})
+
+describe('edits to the pinned account', () => {
+  const unpinned = '[watch]\nallow = "list"\n'
+
+  it('describes pinning an account that was not pinned, and a change of account, in words', () => {
+    assert.deepEqual(describeChanges(read(unpinned), { account: 'octo-owner' }), [
+      'GitHub account: not pinned -> pinned to @octo-owner',
+    ])
+    const pinned = '[github]\naccount = "octo-owner"\n'
+    assert.deepEqual(describeChanges(read(pinned), { account: 'other-one' }), [
+      'GitHub account: @octo-owner -> pinned to @other-one',
+    ])
+  })
+
+  it('sees the same account in another letter case, and no wanted account, as no change', () => {
+    const pinned = read('[github]\naccount = "octo-owner"\n')
+    assert.deepEqual(describeChanges(pinned, { account: 'Octo-Owner' }), [])
+    assert.deepEqual(describeChanges(pinned, {}), [])
+  })
+
+  it('adds the table, or replaces the key, leaving the rest of the file as it was', () => {
+    const added = applyEdits(`# mine\n${unpinned}`, { account: 'octo-owner' }, 'UTC') ?? ''
+    assert.ok(added.startsWith('# mine\n[watch]\nallow = "list"\n'))
+    assert.equal(read(added).github.account, 'octo-owner')
+    const replaced =
+      applyEdits('[github]\naccount = "old-one" # mine\n', { account: 'octo-owner' }, 'UTC') ?? ''
+    assert.equal(replaced, '[github]\naccount = "octo-owner" # mine\n')
   })
 })
 

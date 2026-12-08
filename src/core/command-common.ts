@@ -79,6 +79,7 @@ export async function withState(
     }
     return EXIT_FAILED
   }
+  context.ports.app.pinAccount(loaded.config.github.account)
   try {
     store.setRetention(loaded.config.limits)
     return await work({ config: loaded.config, store, context })

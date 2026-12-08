@@ -156,6 +156,8 @@ export type PendingInput = {
 
 export type FailureKind =
   | 'token_unavailable'
+  | 'account_unavailable'
+  | 'account_mismatch'
   | 'auth'
   | 'forbidden'
   | 'rate_limited'

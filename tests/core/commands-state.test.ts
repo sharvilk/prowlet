@@ -23,12 +23,21 @@ import { finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { FakeGithub, json } from '../fake-github.js'
-import { TEAM_CORE, pullJson, searchJson, sha, teamsJson, viewerJson } from '../fixtures/github.js'
+import {
+  OWNER,
+  TEAM_CORE,
+  pullJson,
+  searchJson,
+  sha,
+  teamsJson,
+  viewerJson,
+} from '../fixtures/github.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z') // 13:00 in Los Angeles, a Wednesday
 const MIN = 60_000
 const HEAD = sha(0xa1)
-const WATCH_ALL = '[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n'
+const PIN = `[github]\naccount = "${OWNER}"\n`
+const WATCH_ALL = `${PIN}[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n`
 
 type Harness = {
   store: WatchStore
@@ -48,6 +57,8 @@ type Harness = {
   checkBudgets: (number | null)[]
   /** The model each `clearCheck` was asked for, in order. */
   checkModels: (string | null)[]
+  /** The login each `pinAccount` call was given, in order. */
+  pins: string[]
   /** Delivers a stop signal to whoever is subscribed. */
   send(signal: StopSignal): void
   listeners(): number
@@ -100,6 +111,8 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
   const reviewed: string[] = []
   const checkBudgets: (number | null)[] = []
   const checkModels: (string | null)[] = []
+  const pins: string[] = []
+  let forgets = 0
   const subscribers = new Set<(signal: StopSignal) => void>()
   const app: AppPorts = {
     clearCheck: (budget, model) => {
@@ -140,6 +153,8 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
       },
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
+    pinAccount: (login) => void pins.push(login),
+    forgetToken: () => void forgets++,
     github: () => gh,
     approvalWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
@@ -180,6 +195,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     reviewed,
     checkBudgets,
     checkModels,
+    pins,
     setConfig: (file) => void (state.config = file),
     failLock: (error) => void (state.lockError = error),
     failRelease: (error) => void (state.releaseError = error),
@@ -258,15 +274,28 @@ describe('every stateful command', () => {
     assert.equal(h.store.getState().paused, false)
   })
 
-  it('says when the configuration cannot be read, and treats a missing file as the defaults', async () => {
+  it('says when the configuration cannot be read, and refuses a missing file or one without an account, before any state is opened', async () => {
     const h = harness({ kind: 'unreadable' })
     assert.deepEqual(await h.run('status'), {
       code: 1,
       out: '',
       err: 'prowlet: /home/me/.prowlet/config.toml could not be read\n',
     })
-    h.setConfig({ kind: 'missing' })
-    assert.equal((await h.run('status')).code, 0)
+    const sentence =
+      'config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as'
+    for (const config of [
+      { kind: 'missing' as const },
+      { kind: 'text' as const, text: '[watch]\nallow = "all"\n' },
+    ]) {
+      h.setConfig(config)
+      assert.deepEqual(await h.run('status'), {
+        code: 1,
+        out: '',
+        err: `prowlet: /home/me/.prowlet/config.toml: ${sentence}\n`,
+      })
+    }
+    assert.deepEqual(h.pins, [], 'nothing was pinned, so no token can be asked for')
+    assert.deepEqual(h.gh.calls, [])
   })
 
   it('refuses an argument it does not know with the usage line and exit 2', async () => {
@@ -316,7 +345,7 @@ describe('every stateful command', () => {
 
 describe('prowlet status', () => {
   it('shows one screen for a fresh install with nothing watched', async () => {
-    const h = harness({ kind: 'missing' })
+    const h = harness({ kind: 'text', text: PIN })
     const { code, out } = await h.run('status')
     assert.equal(code, 0)
     assert.equal(
@@ -324,6 +353,7 @@ describe('prowlet status', () => {
       [
         'prowlet status',
         '  service      not running',
+        '  account      pinned to @riley-owner; `gh auth switch` does not change it',
         '  last check   never',
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
@@ -336,9 +366,38 @@ describe('prowlet status', () => {
     )
   })
 
+  it('says which account PRowlet is pinned to, and pins the token source to it', async () => {
+    const pinned = harness({ kind: 'text', text: `${WATCH_ALL}` })
+    const shown = (await pinned.run('status')).out
+    assert.match(
+      shown,
+      /\n {2}account {6}pinned to @riley-owner; `gh auth switch` does not change it\n/,
+    )
+    assert.deepEqual(pinned.pins, ['riley-owner'])
+    assert.deepEqual(pinned.gh.calls, [], 'status asks GitHub nothing')
+  })
+
+  it('shows the stored failure instead of the pin while the last pass failed on the account', async () => {
+    for (const kind of ['account_mismatch', 'account_unavailable'] as const) {
+      const h = harness()
+      h.store.patchState({
+        lastFailure: { kind, message: `the fixed sentence of ${kind}`, at: T0 - 60_000 },
+      })
+      const shown = (await h.run('status')).out
+      assert.match(shown, new RegExp(`\\n {2}account {6}the fixed sentence of ${kind}\\n`))
+      assert.equal(shown.includes('pinned to @riley-owner'), false)
+    }
+    const other = harness()
+    other.store.patchState({ lastFailure: { kind: 'network', message: '', at: T0 } })
+    assert.match(
+      (await other.run('status')).out,
+      /\n {2}account {6}pinned to @riley-owner; `gh auth switch` does not change it\n/,
+    )
+  })
+
   it('shows each pinned repository id, none when nothing is pinned, and says so for one that is not a usable id', async () => {
     const h = harness()
-    assert.doesNotMatch((await h.run('status')).out, /pinned/)
+    assert.doesNotMatch((await h.run('status')).out, /\n {2}pinned {7}/)
     store.pinRepository('acme/api', '5001', T0)
     store.pinRepository('acme/web', '77', T0)
     const shown = (await h.run('status')).out
@@ -350,7 +409,7 @@ describe('prowlet status', () => {
     }
     const older = await h.run('status')
     assert.equal(older.code, 0)
-    assert.doesNotMatch(older.out, /pinned/)
+    assert.doesNotMatch(older.out, /\n {2}pinned {7}/)
   })
 
   it('shows how many re-reviews were queued for each pull request, with no cap, and nothing when there are none', async () => {
@@ -381,7 +440,7 @@ describe('prowlet status', () => {
   })
 
   it('shows the size of the clone store against its limit, and says when a new clone is refused', async () => {
-    const h = harness({ kind: 'text', text: '[clones]\nmax_gib = 2\n' })
+    const h = harness({ kind: 'text', text: `${PIN}[clones]\nmax_gib = 2\n` })
     h.setCloneBytes(1.5 * 1024 ** 3)
     assert.match((await h.run('status')).out, /\n {2}clones {7}1\.5 GiB of 2 GiB\n/)
     h.setCloneBytes(3 * 1024 ** 3)
@@ -481,7 +540,7 @@ describe('prowlet status', () => {
 
   it('shows the size of the clone store with no limit when max_gib is not set or is 0', async () => {
     for (const text of ['', '[clones]\nmax_gib = 0\n']) {
-      const h = harness({ kind: 'text', text })
+      const h = harness({ kind: 'text', text: `${PIN}${text}` })
       h.setCloneBytes(1.5 * 1024 ** 3)
       assert.match((await h.run('status')).out, /\n {2}clones {7}1\.5 GiB, no size limit\n/)
       h.setCloneBytes(new Error('x'))
@@ -503,6 +562,7 @@ describe('prowlet status', () => {
       [
         'prowlet status',
         '  service      running (process 4123)',
+        '  account      pinned to @riley-owner; `gh auth switch` does not change it',
         '  last check   40 s ago',
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',
@@ -1030,7 +1090,7 @@ describe('prowlet review', () => {
   })
 
   it('exits 2 for a repository that is not on the allow-list: a one-off does not bypass it', async () => {
-    const h = harness({ kind: 'text', text: '[repos."acme/web"]\n' })
+    const h = harness({ kind: 'text', text: `${PIN}[repos."acme/web"]\n` })
     const { code, err } = await h.run('review', 'acme/api#1')
     assert.equal(code, 2)
     assert.equal(
@@ -1186,7 +1246,7 @@ describe('prowlet run --once', () => {
   })
 
   it('on a fresh install watches nothing, asks GitHub nothing, and says so', async () => {
-    const h = harness({ kind: 'missing' })
+    const h = harness({ kind: 'text', text: PIN })
     const { code, out } = await h.run('run', '--once')
     assert.equal(code, 0)
     assert.equal(out, 'pass: nothing is watched; no review: nothing is waiting for a review\n')
@@ -1285,7 +1345,7 @@ describe('prowlet run --once', () => {
     store.patchState({ paused: false, pausedAt: null })
     h.setConfig({
       kind: 'text',
-      text: '[watch]\nallow = "all"\n[schedule]\nmax_reviews_per_day = 1\nwait_for_interactive = false\n',
+      text: `${PIN}[watch]\nallow = "all"\n[schedule]\nmax_reviews_per_day = 1\nwait_for_interactive = false\n`,
     })
     store.addReviews('2026-11-25', 1)
     const capped = await h.run('run', '--once')
@@ -1295,7 +1355,7 @@ describe('prowlet run --once', () => {
     h.setSessions('open')
     h.setConfig({
       kind: 'text',
-      text: '[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = true\n',
+      text: `${PIN}[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = true\n`,
     })
     assert.match(
       (await h.run('run', '--once')).out,
@@ -1505,7 +1565,7 @@ describe('prowlet run --once', () => {
       assert.deepEqual(h.locks, { ...h.locks, acquired: 1, released: 1 })
     })
     it(`a ${signal} during the watch pass while the schedule says wait exits ${exit}`, async () => {
-      const h = harness({ kind: 'text', text: '[watch]\nallow = "all"\n' })
+      const h = harness({ kind: 'text', text: `${PIN}[watch]\nallow = "all"\n` })
       h.setSessions('open')
       enqueue(1)
       duringPass(h)

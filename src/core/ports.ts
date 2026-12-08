@@ -133,6 +133,14 @@ export type AppPorts = {
    * visible only to its author, so a 404 can mean "deleted" only for the account that made it.
    */
   tokens(): TokenSource
+  /**
+   * Pins `tokens()` to a GitHub login (`gh auth token --user=<login>`). Called with `[github] account`
+   * each time the settings are read; a changed login drops the cached token. Until it is called,
+   * `tokens()` gives no token at all.
+   */
+  pinAccount(login: string): void
+  /** Drops the cached token, so the next read asks `gh` again; used when GitHub answered as another account. */
+  forgetToken(): void
   /** GitHub, read-only; signs in with `tokens()`. */
   github(): GithubHttp
   /**

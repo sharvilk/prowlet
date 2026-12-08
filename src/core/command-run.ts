@@ -28,7 +28,7 @@
 // sent by the next `prowlet start`.
 
 import type { CommandContext } from './commands.js'
-import { passCounts, passEvents, watchFailureSentence } from './history.js'
+import { passCounts, passEvents, watchFailureDetail } from './history.js'
 import { describeNextAction, reviewOptionsFor } from './scheduler.js'
 import { createScheduling } from './scheduling.js'
 import { watchOnce } from './watcher.js'
@@ -40,6 +40,7 @@ import {
   claimAndReview,
   endReserveHold,
   logEvent,
+  raiseAccountFailure,
   raiseCondition,
   forgetIdentity,
   releaseInterruptedReviews,
@@ -76,12 +77,16 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
     config: config.watch,
     retries: config.retries,
     limits: config.limits,
+    account: config.github.account,
+    forgetToken: () => app.forgetToken(),
   }
+  const failedBefore = store.getState().lastFailure?.kind
   const report = await watchOnce(deps)
+  raiseAccountFailure(state, report.failure, failedBefore, dry)
   for (const event of passEvents(report)) logEvent(state, event)
 
   if (report.failure !== undefined) {
-    const failed = `pass failed: ${watchFailureSentence(report.failure.kind)}`
+    const failed = `pass failed: ${watchFailureDetail(report.failure)}`
     if (stop.aborted) {
       say(`${failed}; stopped before a review started`)
       return STOPPED

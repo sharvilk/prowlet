@@ -11,15 +11,18 @@
 //   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
 //                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)
 //   [notify]     macos (true or false), webhook ("" or an address)
+//   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; required)
 //   [window]     port (the local API the window and the menu bar read; 127.0.0.1 only)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
 //   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:
-// all errors. Nothing here repeats a value in a message. An empty file (or none) gives the defaults:
-// nothing is watched.
+// all errors. Nothing here repeats a value in a message. `[github] account` is required: a file without
+// it (an empty one included) is refused with one fixed sentence; only `init` reads such a file, to pin it.
 
+import { NO_ACCOUNT_SENTENCE } from './account.js'
+import { USER_LOGIN } from './github-parse.js'
 import { parseToml } from './toml.js'
 import type { TomlTable, TomlValue } from './toml.js'
 import {
@@ -52,12 +55,16 @@ export type ProwletConfig = {
   watch: WatchConfig
   schedule: ScheduleConfig
   notify: NotifySettings
+  github: GithubSettings
   clones: CloneSettings
   window: WindowSettings
   limits: Limits
   timeouts: Timeouts
   retries: Retries
 }
+
+/** The GitHub account PRowlet is pinned to. */
+export type GithubSettings = { account: string }
 
 /** PRowlet's own clone store: a new clone is refused once the store is this large; null for no limit. */
 export type CloneSettings = { maxGib: number | null }
@@ -81,12 +88,18 @@ export type ConfigIssue = {
 export type ConfigResult =
   { ok: true; config: ProwletConfig } | { ok: false; issues: ConfigIssue[] }
 
+/** The settings of a file that may not name an account yet: only `init` reads one, to pin it. */
+export type UnpinnedConfig = Omit<ProwletConfig, 'github'> & { github: { account: string | null } }
+export type UnpinnedConfigResult =
+  { ok: true; config: UnpinnedConfig } | { ok: false; issues: ConfigIssue[] }
+
 const TOP_LEVEL = [
   'watch',
   'repos',
   'skip',
   'schedule',
   'notify',
+  'github',
   'clones',
   'window',
   'limits',
@@ -107,6 +120,7 @@ const KNOWN_KEYS = new Set([
   'schedule.review_model',
   'notify.macos',
   'notify.webhook',
+  'github.account',
   'clones.max_gib',
   'window.port',
   ...Object.values(LIMIT_KEYS).map((key) => `limits.${key}`),
@@ -143,7 +157,17 @@ function asPlain(value: TomlValue | undefined): unknown {
   return value
 }
 
+/** The settings, or the issues; a file with no `[github] account` is one (PRowlet never runs unpinned). */
 export function resolveConfig(text: string, systemTimeZone: string): ConfigResult {
+  const resolved = resolveUnpinnedConfig(text, systemTimeZone)
+  if (!resolved.ok) return resolved
+  const { account } = resolved.config.github
+  if (account === null) return { ok: false, issues: [{ key: null, message: NO_ACCOUNT_SENTENCE }] }
+  return { ok: true, config: { ...resolved.config, github: { account } } }
+}
+
+/** Like `resolveConfig`, but a file with no `[github] account` is read, with a null account. */
+export function resolveUnpinnedConfig(text: string, systemTimeZone: string): UnpinnedConfigResult {
   const read = parseToml(text)
   if (!read.ok) {
     const { line, key, message } = read.error
@@ -223,6 +247,23 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
     }
   }
 
+  let github: UnpinnedConfig['github'] = { account: null }
+  const githubTable = root['github']
+  if (githubTable !== undefined && !isTable(githubTable)) add('github', "'github' must be a table")
+  else {
+    const table = githubTable ?? {}
+    rejectUnknownKeys(table, ['account'], 'github', add)
+    const account = table['account']
+    if (account !== undefined) {
+      if (typeof account === 'string' && USER_LOGIN.test(account)) github = { account }
+      else
+        add(
+          'github.account',
+          'must be a GitHub login in quotes: 1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore',
+        )
+    }
+  }
+
   let clones: CloneSettings = { maxGib: null }
   const clonesTable = root['clones']
   if (clonesTable !== undefined && !isTable(clonesTable)) add('clones', "'clones' must be a table")
@@ -261,7 +302,17 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
   }
   return {
     ok: true,
-    config: { watch, schedule, notify, clones, window: windowSettings, limits, timeouts, retries },
+    config: {
+      watch,
+      schedule,
+      notify,
+      github,
+      clones,
+      window: windowSettings,
+      limits,
+      timeouts,
+      retries,
+    },
   }
 }
 

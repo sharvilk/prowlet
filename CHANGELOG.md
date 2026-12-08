@@ -25,6 +25,28 @@ release. This file is not part of the npm package; each GitHub release quotes it
   (`~/.prowlet/window-token`, readable by you only) that is swapped for a session cookie, with Host and Origin checks,
   and nothing in it can change a setting or what PRowlet posts or approves. The port is `[window] port` (47615 unless
   set); when it is taken, PRowlet keeps reviewing and `prowlet status` and `prowlet doctor` say so.
+- PRowlet is pinned to the GitHub account it was set up with, and an account is always required. `prowlet init` records the
+  account `gh` has active as `[github] account` in `config.toml` and says which one; PRowlet then asks
+  `gh auth token --user=<login>` (and git's credential helper for clones and fetches does too), so a later
+  `gh auth switch` no longer makes its reads, drafts, approvals, dismissals and clones go out as another account. If `gh` is not
+  signed in as that account, or is too old for `--user`, it stops all GitHub work and says in one sentence what to do and raises
+  one needs-you notice per episode; if GitHub ever answers as another account it stops the same way, drops its cached token
+  and raises one needs-you notice per episode. `prowlet status` shows the sentence on its `account` row while either stands.
+  While one stands, the notification sender makes no read of GitHub either (recorded notifications still go out). When you
+  change the account in `config.toml` while the service runs, it forgets the login it stored and claims, publishes and
+  moves nothing until a pass has checked the new account; a service that boots after the pin moved does the same. `init` lists a move of the pin among the changes it asks about
+  when you run it again after a `gh auth switch`, and applies it only on yes or `--yes`.
+- `prowlet doctor` now judges the sign-in scopes and expiry from the pinned account's own block of `gh auth status`, and
+  says `gh` is too old (not that the sign-in is missing) when it prints no account block.
+
+### Breaking
+
+- A `config.toml` without `[github] account` is refused by every command that reads it, with
+  ``config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as``. An existing
+  config needs `prowlet init` once to pin the account. `init` stops, and writes nothing, if `gh` names no account it can pin
+  (a sign-in held only in `GH_TOKEN` or `GITHUB_TOKEN`, or a `gh` too old to list its accounts). `GH_TOKEN` and
+  `GITHUB_TOKEN` are no longer passed to `gh`, and git is always signed in through the pinned account's token. Older betas
+  reject the `[github]` table, and only the latest beta is supported.
 
 ### Changed
 

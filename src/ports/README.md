@@ -119,7 +119,7 @@ ignored when looking for `fetch`):
   the lines listed below. Programs other than `gh`, and the arguments passed to any program, are not checked: any file
   may start any program through the process port, so `processes.run('git', [..., 'push'])`, `curl -X POST`, `ssh`,
   `node -e`, or `sh -c 'cd x && gh pr merge 1'` (`gh` not at the start of the string) pass this test. `git` runs in a
-  clone with the owner's own credential helper (or one built from `gh auth git-credential`), so a `git push` added there
+  clone with a credential helper that holds the pinned account's token for the command, so a `git push` added there
   would be a real write with his rights. No code in `src` passes `push` to git today; that was checked by hand, not by
   this test. The fix, not built yet: an allow-list of the program names passed to `processes.run` and `programs.find`.
 - `github-http.ts` may name a `method` only as `method: 'GET',` and has no `body:` key.
@@ -135,8 +135,8 @@ ignored when looking for `fetch`):
 | `ports/githubWriter.ts` | `fetch` | the review writer's three routes |
 | `ports/notifyWebhook.ts` | `fetch` | the notifier's one POST, to the owner's own address, never to GitHub |
 | `ports/process.ts` | `child_process` | the one place programs are started; ESLint forbids it everywhere else |
-| `ports/gh-token.ts` | `gh` on its one `auth token` line | asks the owner's `gh` for the sign-in token |
-| `ports/reviewRunner.ts` | `gh` on a `programs.find('gh', ...)` line and on `auth git-credential` | finds `gh` to build git's credential helper for a clone (a read of the sign-in; the file may not exist on every branch, in which case nothing is checked) |
+| `ports/gh-token.ts` | `gh` on its one `auth token` line, with its whole argument list written out (`--user=<login>`) | asks the owner's `gh` for the sign-in token |
+| `ports/reviewRunner.ts` | `gh` on a `programs.find('gh', ...)` line | finds `gh` to build git's credential helper for a clone (a read of the sign-in; the file may not exist on every branch, in which case nothing is checked) |
 
 Every write shape and every honest line in the test file is a regression sample: each write sample must fail in an
 ordinary file and each honest line must pass.
@@ -163,12 +163,44 @@ fields follow GitHub's REST documentation, the 422 message texts are guesses.
 
 ## gh-token.ts
 
-`app.ts` builds `ghTokenSource` once per app and exposes it as `app.tokens()`; `app.github()` reads with that same instance, and a test in `tests/ports/app.test.ts` proves it. `ghTokenSource` runs `gh auth token --hostname github.com` through the process port (an argument vector, no shell)
-with only `PATH`, `HOME`, `GH_TOKEN`, `GITHUB_TOKEN`, `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` passed on, and keeps the token in
+`app.ts` builds `ghTokenSource` once per app and exposes it as `app.tokens()`; `app.github()` and the review writer (`app.approvalWriter()`) read and write with that same instance, and a test in `tests/ports/app.test.ts` proves it. `ghTokenSource` runs `gh auth token --hostname github.com --user=<login>` for the pinned login through the process port (an argument vector, no shell)
+with only `PATH`, `HOME`, `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` passed on (never `GH_TOKEN` or `GITHUB_TOKEN`), and keeps the token in
 memory for ten minutes (invalidated after a 401, so a fresh `gh auth login` is picked up). It is never written to a
 file or the database, never logged, and never in an error: if `gh` echoes the token on stderr it is cut out of the
 message. `GH_HOST` is never passed on and the host is named in the arguments, so the token of an Enterprise host that
 `gh` is pointed at can never be sent to api.github.com. A token must be printable ASCII with no space, so it cannot end a header line.
+
+**The pinned account.** `config.toml`'s `[github] account` reaches the token source through `app.pinAccount(login)`, which
+every stateful command calls each time it reads the settings (and `start` again when they change). The ask is always
+`gh auth token --hostname github.com --user=<login>` (the login is one argument, so it can never be read as a flag; it passed the one login rule first: 1 to 39 letters, digits, `-` or `_`, never first `-`). There is no
+unpinned ask: until `pinAccount` has been called the source gives no token and starts no `gh`; it fails with the sentence
+"config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as" (reported as
+`account_unavailable`). The cached token remembers which account it was asked for, so a changed pin drops it at once, and a
+read still in flight for the old pin is never reused for the new one. `app.forgetToken()` drops the cached token without
+changing the pin: the watcher calls it when `/user` answers as another account, so the next pass asks `gh` again.
+
+`GH_TOKEN` and `GITHUB_TOKEN` are left out of `gh`'s environment altogether. Measured with `gh` 2.106.1: `gh auth token`
+without `--user` answers with `GH_TOKEN` when it is set, while with `--user` it ignores both variables and returns the
+stored login's token. Leaving them out guards other `gh` versions that might not. The clone helper (see "Signing git in")
+never sees them either, because git is not given them.
+
+```text
+ config.toml [github] account ─► pinAccount(login) ─► ghTokenSource ─► gh auth token ... --user=<login>
+                                                          │ token (memory only, 10 min)
+                                       app.github() ◄─────┴─────► app.approvalWriter()   (one account for both)
+```
+
+What an ask that fails becomes (a `TokenUnavailableError` with `account` set, so the watcher reports it as
+`account_unavailable`). The sentence is fixed text plus the pinned login; `gh`'s own words are never repeated and the
+token is never in it:
+
+| `gh` did | Sentence |
+| --- | --- |
+| exited non-zero (no sign-in for that account, or any other refusal) | ``` `gh` has no sign-in for @<login>, the account PRowlet is pinned to; run `gh auth login` and sign in as that account ``` |
+| exited non-zero and complained of an unknown flag (`gh` too old for `--user`) | ``` the GitHub CLI (`gh`) is too old to pick an account (`gh auth token` has no `--user`); upgrade it, then run `prowlet doctor` ``` |
+| exited 0 and printed no token | ``` `gh` gave no token for @<login>, the account PRowlet is pinned to; run `gh auth login` and sign in as that account ``` |
+
+Not found, could not start, took too long, and printed-something-that-is-not-a-token keep their existing sentences.
 
 ## watch-store.ts and sqlite.ts: the state database
 
@@ -682,16 +714,32 @@ without trimming; a listing that is cut, a timeout or a signal gives `checkout-f
 
 ### Signing git in
 
-`git clone` and `git fetch` get `-c credential.helper= -c credential.helper=!<gh> auth git-credential` on their own command
-line, where `<gh>` is the absolute path found in the cleaned `PATH` (single-quoted when it holds a character the shell would
+`git clone` and `git fetch` get `-c credential.helper= -c credential.helper=!<helper>` on their own command
+line (the helper is shown below), where `<gh>` is the absolute path found in the cleaned `PATH` (single-quoted when it holds a character the shell would
 split on). The first, empty setting drops any helper the configuration names; the second asks GitHub CLI, which reads its own
-sign-in (`gh auth login`). The token is never in an argument, a file, the remote address or git's environment: `GH_TOKEN`,
+sign-in (`gh auth login`), for the pinned account. The token is never in an argument, a file, the remote address or git's environment: `GH_TOKEN`,
 `GITHUB_TOKEN` and `GH_ENTERPRISE_TOKEN` are not passed on, so a token that exists only in one of those variables does not
 reach git (run `gh auth login` instead). `GH_CONFIG_DIR` is passed on, since it says where `gh` keeps its sign-in.
-`XDG_CONFIG_HOME` is given to `gh` alone: the helper command is `XDG_CONFIG_HOME=<value> <gh> auth git-credential` (a shell prefix, so a `gh` path containing `=` still works)
+`XDG_CONFIG_HOME` is given to `gh` alone: the helper runs `XDG_CONFIG_HOME=<value> <gh> auth token ...` (a shell prefix, so a `gh` path containing `=` still works)
 (the value quoted for `sh`), and git's own environment does not hold it, so git never reads files under the owner's
 `$XDG_CONFIG_HOME/git`. Commands that stay on this machine (`cat-file`, `diff`) get no helper. If `gh` is not installed, a command that
 needs the network fails with the `gh` sentence; a review whose commits are already in the clone does not need it.
+
+The helper is not `gh auth git-credential` (measured with `gh` 2.106.1: that answers with
+`GH_TOKEN` when set and otherwise the active account, so a `gh auth switch` would change which account clones as). It is
+
+```text
+credential.helper=!f() { test "$1" = get || exit 0; t=$(<gh> auth token --hostname github.com --user=<login>) || exit 1; printf 'username=%s\npassword=%s\n' <login> "$t"; }; f
+```
+
+(with `XDG_CONFIG_HOME=<value> ` before `<gh>` when the owner has one): it answers only git's `get`, with the pinned
+login's stored token (`gh auth token --user=` ignores `GH_TOKEN` and `GITHUB_TOKEN`, measured) and the login as the
+username, and does nothing for `store` and `erase`. The login goes into the shell text only after it passes the login rule
+(letters, digits, `-` and `_`, never first `-`), so it needs no quoting; anything else makes the command refuse with
+`the pinned GitHub account is not a valid login; run `prowlet init` again`, which is also what a command that needs the
+network says when no account has been pinned yet (the pin is `null`). The review runner is given the pin as a
+function (`account`, the app's current pin), read at each network command, so a pin changed in `config.toml` while the
+service runs reaches the next clone or fetch.
 
 ### Isolation
 
@@ -795,7 +843,7 @@ The notifier's channels (`notifier.ts`, `notifyMacos.ts`, `notifyWebhook.ts`) ar
 The notification outbox is part of the store: `raiseNotification` (null when the episode was already raised),
 `listUnsent` (not sent, not dry, not waiting for a retry), `countUnsent`, `countGivenUp(maxAttempts)` (rows recorded after that many failed sends, not dry, still stored), `markSent`, `markHandled` (nothing to send to:
 recorded as handled and never reminded about), `markSendFailed` (a retry, then `gave_up` at the limit, also never
-reminded about), `listWaiting`, `listTouchSweep(now, limit, firstLookAfterMs)` (untouched `draft_ready` and `needs_you` rows about a pull request that are already `reminded`, not dry, whose touch check is due, or, never checked, that were sent at least `firstLookAfterMs` ago; never-checked first, then the oldest check, then id; no new column or index), `markTouched`, `raiseReminder` (marks the item reminded and writes its
+reminded about), `listWaiting`, `listTouchSweep(now, limit, firstLookAfterMs)` (untouched `draft_ready` and `needs_you` rows about a pull request that are already `reminded`, not dry, whose touch check is due, or, never checked, that were sent at least `firstLookAfterMs` ago; never-checked first, then the oldest check, then id; no new column or index), `markTouched`, `raiseReminder` (marks the item reminded, only while it is still untouched since it was sent, and writes its
 `reminder` row in one transaction, so a reminder is never raised twice), `deferTouchCheck`, `listRecent`, `listInboxCandidates(limit)` (the inbox's waiting rows by SQL, the newest `limit`, whatever the touch-retry or reminder state) and `listSupersedingNotifications(candidates)` (for each candidate's pull request, the non-dry, non-reminder rows newer than its oldest candidate, by SQL over the notifications table, with no new index). The ports
 the sender needs are `Ports.notifier(settings)` (the real one is `createNotifier`; `start` calls it with the `[notify]` settings in force at each send, so a change in config.toml applies without a restart) and `Ports.deadlines` (the real one is
 `systemSleeper`, a separate sleeper so a send's time limit never moves the loop's clock in a test).

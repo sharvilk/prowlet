@@ -9,6 +9,7 @@
 //
 // A broad token is reported as a warning (`BROAD_TOKEN_RESULT` below).
 
+import { NO_ACCOUNT_SENTENCE } from './account.js'
 import { describeIssue, describeSettings } from './config.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { approvalChecks } from './doctor-approval.js'
@@ -79,13 +80,15 @@ function claudeExpiry(text: string, now: number): Expiry {
 export async function signInChecks(
   ports: DoctorPorts,
   context: CheckContext,
+  /** The login PRowlet is pinned to: its sign-in in `gh` is checked, not the active account's. */
+  pinned?: string,
 ): Promise<CheckResult[]> {
   const out: CheckResult[] = []
   if (context.git === undefined) {
     out.push(result('git', 'fail', '`git` was not found.', 'Install it.'))
   } else out.push(result('git', 'ok', '`git` is installed.'))
 
-  const gh = await checkGitHub(ports, context)
+  const gh = await checkGitHub(ports, context, pinned)
   const claude = await checkClaude(ports, context)
   for (const [id, check] of [
     ['signin.github', gh],
@@ -96,7 +99,7 @@ export async function signInChecks(
         result(
           id,
           'fail',
-          'GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; the background service cannot use it.',
+          'GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; PRowlet cannot use it.',
           'Sign in with `gh auth login`.',
         ),
       )
@@ -272,11 +275,21 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
               'config.read',
               'fail',
               '`config.toml` has problems.',
-              'Fix the lines below, or move the file aside and run `prowlet init`.',
+              resolved.issues.length === 1 && resolved.issues[0]?.message === NO_ACCOUNT_SENTENCE
+                ? 'Run `prowlet init` to pin your GitHub account (your settings are kept).'
+                : 'Fix the lines below, or move the file aside and run `prowlet init`.',
               resolved.issues.map(describeIssue),
             ),
       )
       if (resolved.ok) {
+        const account = resolved.config.github.account
+        out.push(
+          result(
+            'account.pinned',
+            'ok',
+            `PRowlet is pinned to the GitHub account @${account}: a \`gh auth switch\` does not change it.`,
+          ),
+        )
         const model = resolved.config.schedule.reviewModel
         out.push(
           result(
@@ -664,6 +677,16 @@ export function platformChecks(setup: DoctorPorts['setup']): CheckResult[] {
   return out
 }
 
+/** The login in `config.toml`'s `[github] account`; undefined when the file is missing, unreadable or invalid (a file with no account is invalid). */
+async function pinnedAccount(ports: DoctorPorts): Promise<string | undefined> {
+  try {
+    const resolved = resolveConfigFile(ports.app, await ports.app.readConfig())
+    return resolved?.ok === true ? resolved.config.github.account : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function runDoctor(
   ports: DoctorPorts,
   store: StateView | null,
@@ -672,7 +695,7 @@ export async function runDoctor(
   const context = await checkContext(ports)
   return [
     ...platformChecks(ports.setup),
-    ...(await signInChecks(ports, context)),
+    ...(await signInChecks(ports, context, await pinnedAccount(ports))),
     ...(await serviceChecks(ports, store, openFailure)),
     ...stateDatabaseChecks(openFailure),
     ...(await fileChecks(ports)),

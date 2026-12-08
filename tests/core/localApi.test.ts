@@ -53,7 +53,7 @@ beforeEach(async () => {
 afterEach(() => store.close())
 
 function config(): ProwletConfig {
-  const resolved = resolveConfig('', 'UTC')
+  const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
   assert.ok(resolved.ok)
   return resolved.config
 }

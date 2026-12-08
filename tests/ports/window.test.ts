@@ -93,7 +93,7 @@ async function serve(): Promise<{ port: number; token: string }> {
   const window = nodeWindow({ folder: dir, files })
   const token = await window.token()
   const store = await openWatchStore(':memory:')
-  const resolved = resolveConfig('', 'UTC')
+  const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
   assert.ok(resolved.ok)
   const handle = createLocalApi({
     token,
