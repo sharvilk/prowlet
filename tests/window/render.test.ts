@@ -84,6 +84,10 @@ type Render = {
   sidebarView(inbox: unknown, hash: string): Node[]
   statusBarView(health: unknown): Node[]
   tabBarView(hash: string): Node[]
+  loadedScreen(route: unknown, data: unknown, hash: string): unknown
+  tabAfterLoad(last: unknown, hash: string, tab: string): string
+  canSelectTab(last: unknown, hash: string, tab: string, name: string): boolean
+  escapeAction(open: boolean, inside: boolean): { close: boolean; focusMenu: boolean }
   frameErrorView(): Node[]
 }
 type State = { failedSince: number | null; needs: number | null; service: string | null }
@@ -1961,12 +1965,39 @@ describe('empty titles and the wiring of app.js', () => {
     assert.match(body('function drawFrame('), /inbox === null/)
   })
 
-  it('draws a pull request screen only from its own address: navigation clears the data, and the tab resets after the new load', () => {
+  it('draws a pull request screen only from its own address: navigation clears the data, and the tab is decided after the load', () => {
     assert.match(body('async function navigate('), /last = null/)
     assert.equal(/tab = 'detail'/.test(body('async function navigate(')), false)
-    assert.match(body('async function render('), /last\.hash !== hash\) tab = 'detail'/)
-    assert.match(body('function selectTab('), /last === null/)
-    assert.match(body('function selectTab('), /last\.hash !== location\.hash/)
+    const r = body('async function render(')
+    assert.match(r, /const hash = location\.hash\s+const route = parseRoute\(hash\)/)
+    assert.match(r, /tab = tabAfterLoad\(last, hash, tab\)/)
+    assert.match(r, /last = loadedScreen\(route, data, hash\)/)
+    assert.ok(
+      r.indexOf('tabAfterLoad(') < r.indexOf('last = loadedScreen('),
+      'the tab is decided from the old last',
+    )
+    assert.match(body('function selectTab('), /canSelectTab\(last, location\.hash, tab, name\)/)
+  })
+
+  it('decides the tab after a load and whether one may be chosen, as plain functions', () => {
+    const route = { name: 'pull', title: 't', api: 'a' }
+    const loaded = render.loadedScreen(route, { x: 1 }, '#/pull/a/b/1')
+    assert.deepEqual(loaded, { route, data: { x: 1 }, hash: '#/pull/a/b/1' })
+    assert.equal(render.tabAfterLoad(null, '#/pull/a/b/1', 'ask'), 'detail')
+    assert.equal(render.tabAfterLoad(loaded, '#/pull/a/b/2', 'ask'), 'detail')
+    assert.equal(render.tabAfterLoad(loaded, '#/pull/a/b/1', 'ask'), 'ask')
+    assert.equal(render.canSelectTab(loaded, '#/pull/a/b/1', 'detail', 'ask'), true)
+    assert.equal(render.canSelectTab(loaded, '#/pull/a/b/1', 'ask', 'ask'), false)
+    assert.equal(render.canSelectTab(null, '#/pull/a/b/1', 'detail', 'ask'), false)
+    assert.equal(render.canSelectTab(loaded, '#/pull/a/b/2', 'detail', 'ask'), false)
+    const home = render.loadedScreen({ name: 'home', title: 'Home', api: 'x' }, {}, '#/')
+    assert.equal(render.canSelectTab(home, '#/', 'detail', 'ask'), false)
+  })
+
+  it('decides what Esc does to the Menu: nothing when closed, close when open, focus Menu only from inside the sidebar', () => {
+    assert.deepEqual(render.escapeAction(false, true), { close: false, focusMenu: false })
+    assert.deepEqual(render.escapeAction(true, false), { close: true, focusMenu: false })
+    assert.deepEqual(render.escapeAction(true, true), { close: true, focusMenu: true })
   })
 
   it('Copy link: shows the box with the address, focuses and selects it, and ignores a late answer for another address', () => {
@@ -1976,16 +2007,16 @@ describe('empty titles and the wiring of app.js', () => {
     assert.match(copy, /copyField\.focus\(\)/)
     assert.match(copy, /copyField\.select\(\)/)
     assert.match(copy, /showNotice\(result\.say/)
-    assert.match(copy, /location\.hash !== at\) return/)
+    assert.match(copy, /location\.hash !== at \|\| !signedIn\) return/)
   })
 
-  it('tabs: a click or an arrow key selects through selectTab and keeps focus; a key with a modifier does nothing', () => {
+  it('tabs: a click or an arrow key selects through selectTab and moves focus only when it switched; a key with a modifier does nothing', () => {
     assert.match(app, /event\.ctrlKey \|\| event\.metaKey \|\| event\.altKey \|\| event\.shiftKey/)
     assert.ok(
       app.indexOf('event.ctrlKey') < app.indexOf('nextTab(parseTab(target.dataset.tab)'),
       'the modifier check comes before the key is read',
     )
-    assert.match(app, /selectTab\(next\)\s*focusKey\(`tab-\$\{next\}`\)/)
+    assert.match(app, /if \(selectTab\(next\)\) focusKey\(`tab-\$\{next\}`\)/)
     assert.match(app, /selectTab\(parseTab\(tabButton\.dataset\.tab\)\)/)
     assert.match(body('function selectTab('), /VIEWS\.pull\(last\.data, now\)/)
   })
@@ -1993,7 +2024,12 @@ describe('empty titles and the wiring of app.js', () => {
   it('the Menu: opens and closes the sidebar, Esc and an outside click close it, Esc returns focus to the button, and widening clears it', () => {
     assert.match(app, /toggleAttribute\('data-side-open'\)/)
     assert.match(app, /event\.key !== 'Escape'/)
-    assert.match(app, /if \(inside\) sideToggle\.focus\(\)/)
+    const esc = app.slice(app.indexOf("event.key !== 'Escape'"))
+    assert.ok(
+      esc.indexOf('escapeAction(') < esc.indexOf('closeSide()'),
+      'the decision is read before the overlay closes',
+    )
+    assert.match(esc, /if \(act\.focusMenu\) sideToggle\.focus\(\)/)
     assert.match(app, /closest\('#side, #side-toggle'\) === null\) closeSide\(\)/)
     assert.match(app, /\(min-width: 900px\)[\s\S]*closeSide\(\)/)
   })
@@ -2003,5 +2039,13 @@ describe('empty titles and the wiring of app.js', () => {
     assert.match(redraw, /container\.contains\(focused\)/)
     assert.match(redraw, /data-key="\$\{CSS\.escape\(key\)\}"/)
     assert.match(redraw, /\(target \?\? fallback\(\)\)\?\.focus\(\)/)
+  })
+})
+
+describe('a tooltip for an empty title', () => {
+  it('is the label alone, with no trailing colon', () => {
+    const view = render.sidebarView(inbox({ needsYou: [item({ title: '' })], recent: [] }), '#/')
+    const link = build(view).elements.find((e) => e.name === 'a')
+    assert.equal(link?.attrs['title'], 'acme/api#412')
   })
 })

@@ -19,8 +19,11 @@ import {
   confirmView,
   copyLink,
   copyTarget,
+  canSelectTab,
+  escapeAction,
   frameErrorView,
   hashAction,
+  loadedScreen,
   homeView,
   messageView,
   newActionGate,
@@ -38,6 +41,7 @@ import {
   sidebarView,
   signatureOf,
   statusBarView,
+  tabAfterLoad,
   tabBarView,
   toDom,
   usageView,
@@ -174,8 +178,9 @@ function redraw(container, nodes, fallback) {
 /** The tab bar, the sidebar's lists and the status bar, drawn from the inbox; again only when they would look different. */
 function drawFrame(inbox, now) {
   if (inbox === null) {
-    if (frameShown === 'error') return
-    frameShown = 'error'
+    const failed = `error${location.hash}`
+    if (frameShown === failed) return
+    frameShown = failed
     redraw(tabbar, tabBarView(location.hash), () => tabbar.querySelector('a'))
     redraw(sideLists, frameErrorView(), () => document.querySelector('#side nav a'))
     redraw(statusbar, frameErrorView(), () => document.getElementById('title'))
@@ -229,14 +234,14 @@ function stop(message) {
 /** Loads the screen the address names and draws it; `manual` is the Refresh button. */
 async function render({ moveFocus, manual, quiet = false }) {
   if (!signedIn) return
-  const route = parseRoute(location.hash)
+  const hash = location.hash
+  const route = parseRoute(hash)
   const id = requests.next()
   try {
     const [data, inbox] = await load(route)
     if (!requests.isCurrent(id)) return
     const now = Date.now()
-    const hash = location.hash
-    if (last === null || last.hash !== hash) tab = 'detail'
+    tab = tabAfterLoad(last, hash, tab)
     const signature = `${signatureOf(data, now)}|${tab}`
     markNav(route.name)
     document.title = `${route.title} - PRowlet`
@@ -244,7 +249,7 @@ async function render({ moveFocus, manual, quiet = false }) {
       show(VIEWS[route.name](data, now), { moveFocus })
       shown = signature
     }
-    last = { route, data, hash }
+    last = loadedScreen(route, data, hash)
     drawFrame(inbox, now)
     const result = refreshSucceeded(state, route, data, now, { manual })
     state = result.state
@@ -322,16 +327,16 @@ dialog.addEventListener('close', () => {
   if (dialog.returnValue === 'confirm') perform(action, key)
   else focusKey(key)
 })
-/** Shows the other tab of the pull request screen from the data already read; nothing is requested. */
+/** Shows the other tab of the pull request screen from the data already read; nothing is requested. Says whether it switched. */
 function selectTab(name) {
-  if (name === tab || last === null || last.route.name !== 'pull' || last.hash !== location.hash)
-    return
+  if (!canSelectTab(last, location.hash, tab, name)) return false
   tab = name
   showNotice(null)
   copyField.hidden = true
   const now = Date.now()
   show(VIEWS.pull(last.data, now), { moveFocus: false })
   shown = `${signatureOf(last.data, now)}|${tab}`
+  return true
 }
 
 /** Copies the pull request's GitHub address; when the clipboard refuses, shows it in a small read-only box to copy by hand. */
@@ -343,11 +348,12 @@ async function copy(button) {
     url,
     clipboard === undefined ? undefined : (text) => clipboard.writeText(text),
   )
-  if (location.hash !== at) return
+  if (location.hash !== at || !signedIn) return
+  const focusWas = document.activeElement
   copyField.hidden = result.copied || url === null
   if (!copyField.hidden && url !== null) {
     copyField.value = url
-    copyField.focus()
+    if (focusWas === button || focusWas === document.body) copyField.focus()
     copyField.select()
   }
   showNotice(result.say, result.copied ? COPIED_LIFETIME_MS : null)
@@ -362,16 +368,20 @@ sideToggle.addEventListener('click', () => {
   sideToggle.setAttribute('aria-expanded', String(open))
 })
 document.getElementById('side').addEventListener('click', (event) => {
-  if (event.target instanceof HTMLElement && event.target.closest('a') !== null) closeSide()
+  if (event.target instanceof window.Element && event.target.closest('a') !== null) closeSide()
 })
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || dialog.open || !document.body.hasAttribute('data-side-open')) return
-  const inside = document.getElementById('side').contains(document.activeElement)
+  if (event.key !== 'Escape') return
+  const act = escapeAction(
+    document.body.hasAttribute('data-side-open') && !dialog.open,
+    document.getElementById('side').contains(document.activeElement),
+  )
+  if (!act.close) return
   closeSide()
-  if (inside) sideToggle.focus()
+  if (act.focusMenu) sideToggle.focus()
 })
 document.addEventListener('click', (event) => {
-  if (!document.body.hasAttribute('data-side-open') || !(event.target instanceof HTMLElement))
+  if (!document.body.hasAttribute('data-side-open') || !(event.target instanceof window.Element))
     return
   if (event.target.closest('#side, #side-toggle') === null) closeSide()
 })
@@ -385,8 +395,7 @@ screen.addEventListener('keydown', (event) => {
   const next = nextTab(parseTab(target.dataset.tab), event.key)
   if (next === null) return
   event.preventDefault()
-  selectTab(next)
-  focusKey(`tab-${next}`)
+  if (selectTab(next)) focusKey(`tab-${next}`)
 })
 screen.addEventListener('click', (event) => {
   const target = event.target instanceof HTMLElement ? event.target : null

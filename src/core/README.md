@@ -2770,8 +2770,11 @@ timer. Everything that can be decided without a page is a function in `render.js
 | `newActionGate()` | one action at a time: `start` says whether another may begin while one is running, `release` ends it |
 
 *The frame.* Around the screen the page keeps a frame that is on every screen and is drawn from the same `/api/inbox`
-reply as Home (on any other screen `app.js` reads the inbox as well, in the same refresh; one reply failing is a failed
-refresh, as before):
+reply as Home (on any other screen `app.js` reads the inbox as well, in the same refresh). If only the inbox fails, the
+screen is still drawn from its own reply, there is no banner, and the sidebar lists and the status bar say "Could not read
+the lists." (`frameErrorView`, redrawn when the address changes so the tab bar stays right); that sentence is the only
+sign. A 403 from either reply signs the window out. If the screen's own reply fails it is a failed refresh (the banner
+below):
 
 ```text
   ┌ #tabbar ─────────────────────────────────────────────────── Refresh ┐  fixed   tabBarView(hash)
@@ -2789,16 +2792,21 @@ refresh, as before):
 `side-recent-<id>`, with its full text in `title`; the open one is `aria-current`), `statusBarView(health)` the bar and
 `tabBarView(hash)` the tab bar (Home, and the open screen). `app.js` draws each region into its own container again only
 when the inbox, the minute or the address changed, and puts focus back on the same key inside it (else on the first
-link of the sidebar). Long text is cut by the stylesheet (`.cut`: one line with an ellipsis); a repository name is cut
-and the number after it is not (`pullTag`). Below 900 pixels the sidebar is hidden and the Menu button (`#side-toggle`,
-`aria-expanded`) opens it over the screen; a navigation or Esc closes it. The stylesheet makes `body` a fixed-height
+link of the sidebar). Long text in lists is cut by the stylesheet (`.cut`: one line with an ellipsis, the whole text in `title`); a repository
+name is cut and the number after it is not (`pullTag`); the pull request heading wraps (`.wrap`) instead. A title that is
+empty after cleaning shows `owner/repo#N` in its place (list rows, the heading, the sidebar tooltip). Below 900 pixels the sidebar is hidden and the Menu button (`#side-toggle`,
+`aria-expanded`) opens it over the screen; a navigation, a click outside it, Esc (focus returns to the Menu button when it was inside the
+sidebar) or widening the window past 900 pixels closes it. The stylesheet makes `body` a fixed-height
 column, `.side` and `main` scroll (`overflow-y: auto`) and `.ptabs` sticky, and gives `main` and `.side`
 `position: relative` so a visually hidden phrase (`.sr`, absolutely positioned) cannot widen the page's own scroll area.
 
 *The pull request screen.* `pullView(doc, now, tab)` draws the breadcrumb, the title, the buttons (**Open in GitHub**, **Copy
 link**, **Review again**, **Dismiss** while something waits) and a tab row, which are the same for both tabs, then the
 tab. The row is a real tablist (`role="tab"`, `aria-selected`, only the selected tab in the tab order, `aria-controls` the
-one panel). `nextTab(current, key)` decides the arrow keys (they wrap; Home and End go to the ends; other keys move
+one panel). `tabAfterLoad(last, hash, tab)` keeps the chosen tab while the same address is refreshed and gives Detail for a
+new one, `canSelectTab(last, hash, tab, name)` refuses a choice until a pull request screen is loaded for the current
+address, and `escapeAction(open, focusInside)` decides what Esc does to the Menu; `app.js` only calls them.
+`nextTab(current, key)` decides the arrow keys (they wrap; Home and End go to the ends; other keys move
 nothing) and `parseTab` falls back to Detail. The chosen tab lives in `app.js` and is reset when the address changes, so a
 refresh keeps it; choosing a tab redraws from the data already read and asks for nothing. Detail shows "Why it needs you"
 and the records the store holds (reviews, what PRowlet did, notices, history). It shows no draft and no "what was read":

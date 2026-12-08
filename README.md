@@ -427,8 +427,8 @@ holds the screens (Home, Activity, Usage, Settings) and two lists, **Needs you**
 with how it ended: Approved, Comment posted, Review failed), and a status bar along the bottom shows whether PRowlet is
 running, the queue and today's cost at API prices. The tabs, the sidebar and the status bar stay in place: the sidebar
 scrolls on its own when its lists are long and so does the main area. In a window narrower than about 900 pixels the
-sidebar folds behind a **Menu** button (Esc or a click outside closes it). Long titles and repository names are cut with an ellipsis, with the full text on
-hover.
+sidebar folds behind a **Menu** button (Esc, a click outside or widening the window closes it). Long titles and repository names in lists are cut with an ellipsis, with the full text on
+hover; the pull request heading wraps instead, and a title that is empty shows `owner/repo#N`.
 
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
@@ -473,7 +473,8 @@ the page draws itself again. A screen reader hears, in a polite announcement, wh
 the automatic refresh only what matters, once each: the "Needs you" count going up, PRowlet changing between running,
 paused and stopped, losing contact with the service, and contact coming back. If a refresh cannot reach PRowlet, a
 banner "Could not reach PRowlet since 15:05" stays at the top until one works; the screen under it shows the last
-figures it had. Once the window has been signed out (a used or expired link), only the message stays.
+figures it had. If only the lists in the sidebar and the status bar cannot be read, the screen still draws and they say
+"Could not read the lists." Once the window has been signed out (a used or expired link), only the message stays.
 
 ```text
  prowlet open ──► is the service serving the window?  no ─► one sentence, nothing opened

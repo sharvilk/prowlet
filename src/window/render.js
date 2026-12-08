@@ -611,7 +611,7 @@ const SQUARE_CLASS = {
 function sideItem(item, key, hash, withOutcome) {
   const label = pullLabel(item.repo, item.number)
   const href = pullHref(item.repo, item.number)
-  const full = `${label}: ${item.title}`
+  const full = item.title === '' ? label : `${label}: ${item.title}`
   const inside = [
     h('span', { class: `sq ${SQUARE_CLASS[item.kind] ?? 'neu'}` }),
     pullTag(item.repo, item.number, 'grow'),
@@ -735,6 +735,29 @@ export function nextTab(current, key) {
   if (key === 'Home') return TABS[0]
   if (key === 'End') return TABS[TABS.length - 1]
   return null
+}
+
+/** What the screen remembers of the last load: which screen, its data and the address it was read for. */
+export function loadedScreen(route, data, hash) {
+  return { route, data, hash }
+}
+
+/** The tab to show after a load: the chosen one while the same address is refreshed, Detail for a new address or none loaded. */
+export function tabAfterLoad(last, hash, tab) {
+  return last === null || last.hash !== hash ? 'detail' : tab
+}
+
+/** Whether a tab may be chosen now: a pull request screen is loaded for this very address, and `name` is another tab. */
+export function canSelectTab(last, hash, tab, name) {
+  return name !== tab && last !== null && last.route.name === 'pull' && last.hash === hash
+}
+
+/**
+ * What Esc does to the Menu overlay: nothing unless it is open (and no dialog is); else it closes, and focus goes to the
+ * Menu button when it was inside the sidebar (which is about to be hidden).
+ */
+export function escapeAction(open, focusInside) {
+  return { close: open, focusMenu: open && focusInside }
 }
 
 /** The tab row: a real tablist, one tab selected and in the tab order, the others reached by the arrow keys. */
