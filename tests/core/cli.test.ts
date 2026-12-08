@@ -43,6 +43,7 @@ describe('help', () => {
         'status',
         'inbox',
         'dismiss',
+        'ui',
         'queue',
         'usage',
         'review',

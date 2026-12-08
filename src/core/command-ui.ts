@@ -1,0 +1,295 @@
+// `prowlet ui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads the state database only
+// (never GitHub, never the token) and refreshes itself every few seconds; the keys that change anything run the
+// very same commands as `prowlet dismiss`, `prowlet pause`, `prowlet resume` and `prowlet review`.
+//
+//   keys ──► parseKeys ──► reduce (tui-state.ts) ──► state ──► render (tui-render.ts) ──► one write per change
+//                               │ action
+//                               ▼
+//             quit · refresh · dismiss · review · pause · resume · copy      (this file runs them)
+//   timer (the sleeper port) ─► refresh: loadSnapshot reads the store, `withData` keeps the selection
+//
+// The terminal is put back on every way out: `q`, Ctrl-C (the key, since raw mode makes it a byte), SIGINT,
+// SIGTERM, SIGHUP and an exception. Without a terminal on both input and output it prints one fixed line and exits 2.
+
+import type { CommandContext, Handler, Io } from './commands.js'
+import {
+  EXIT_FAILED,
+  EXIT_SIGHUP,
+  EXIT_SIGINT,
+  EXIT_SIGTERM,
+  EXIT_USAGE,
+  usage,
+  withState,
+} from './command-common.js'
+import { readInbox } from './command-inbox.js'
+import { dismissCommand } from './command-dismiss.js'
+import { pauseCommand, resumeCommand } from './command-pause.js'
+import { reviewCommand } from './command-review.js'
+import { errorCodeOf } from './engineTypes.js'
+import { cleanLine } from './notifyEvent.js'
+import type { Ports, StopSignal } from './ports.js'
+import { parseKeys } from './tui-keys.js'
+import type { ColorMode } from './tui-render.js'
+import { render } from './tui-render.js'
+import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from './tui-sequences.js'
+import type { Action, Snapshot, UiState } from './tui-state.js'
+import { initialState, pullKey, reduce, withData, withNotice } from './tui-state.js'
+import { INBOX_ROWS, activityView, pullView } from './views.js'
+import type { PullView } from './views.js'
+
+const SYNOPSIS = 'ui [--plain]'
+
+/** What a run without a terminal prints (to standard error, exit 2). */
+export const NO_TERMINAL_LINE =
+  'prowlet: the terminal UI needs a terminal (a TTY on both input and output); `prowlet inbox` shows the same facts anywhere\n'
+
+/** How often the screen reads the store again by itself. */
+export const REFRESH_MS = 7_000
+
+/** The newest history rows the activity screen and each pull request's history are made from. */
+export const ACTIVITY_ROWS = 200
+
+const NOTICE_MAX = 400
+const PBCOPY = '/usr/bin/pbcopy'
+const COPY_TIMEOUT_MS = 5_000
+
+const SIGNAL_EXIT: Record<StopSignal, number> = {
+  SIGINT: EXIT_SIGINT,
+  SIGTERM: EXIT_SIGTERM,
+  SIGHUP: EXIT_SIGHUP,
+}
+
+/** Colour unless the person or the terminal says no: `--plain`, a non-empty `NO_COLOR`, or `TERM=dumb`. */
+export function colorMode(
+  env: Readonly<Record<string, string | undefined>>,
+  plainFlag: boolean,
+): ColorMode {
+  if (plainFlag || (env.NO_COLOR ?? '') !== '' || env.TERM === 'dumb') return 'none'
+  const depth = env.COLORTERM ?? ''
+  return depth === 'truecolor' || depth === '24bit' ? 'truecolor' : '256'
+}
+
+/** An `Io` that keeps what a command prints, so it is shown on the screen instead of tearing it. */
+function capture(): { io: Io; text(): string } {
+  const parts: string[] = []
+  return {
+    io: { out: (t) => parts.push(t), err: (t) => parts.push(t) },
+    text: () => parts.join(''),
+  }
+}
+
+/** The last line a command printed, without its `prowlet: ` lead, cleaned for the screen. */
+function lastLine(text: string): string {
+  const lines = text.split('\n').filter((l) => l.trim() !== '')
+  return cleanLine((lines[lines.length - 1] ?? '').replace(/^prowlet: /, ''), NOTICE_MAX)
+}
+
+type Loaded = { ok: true; snapshot: Snapshot } | { ok: false; code: number; message: string }
+
+/** Reads everything the screens show from the store, the same way `prowlet inbox` reads it. */
+async function loadSnapshot(ports: Ports): Promise<Loaded> {
+  const printed = capture()
+  let snapshot: Snapshot | undefined
+  const code = await withState({ args: [], io: printed.io, ports }, async ({ config, store }) => {
+    const now = ports.clock.now()
+    const inbox = await readInbox(
+      store,
+      await ports.app.lock.inspect(),
+      config.schedule.timeZone,
+      now,
+    )
+    const events = store.listEvents(ACTIVITY_ROWS)
+    const notifications = store.listRecent(INBOX_ROWS)
+    const jobs = store.listJobs()
+    const state = store.getState()
+    const pulls: Record<string, PullView> = {}
+    for (const item of [...inbox.needsYou, ...inbox.recent]) {
+      if (item.repo === null || item.number === null || item.url === null) continue
+      const key = pullKey(item.repo, item.number)
+      pulls[key] ??= pullView({
+        repo: item.repo,
+        number: item.number,
+        notifications,
+        jobs,
+        outcomes: store.listOutcomes(item.repo, item.number),
+        events,
+        state,
+        now,
+      })
+    }
+    snapshot = { inbox, activity: activityView(events, ACTIVITY_ROWS), pulls }
+    return 0
+  })
+  if (code === 0 && snapshot !== undefined) return { ok: true, snapshot }
+  return { ok: false, code: code === 0 ? EXIT_FAILED : code, message: printed.text() }
+}
+
+export const uiCommand: Handler = async (context: CommandContext): Promise<number> => {
+  const { args, io, ports } = context
+  const plain = args.length === 1 && args[0] === '--plain'
+  if (args.length > 0 && !plain) return usage(context, SYNOPSIS)
+  const { screen } = ports
+  if (!screen.interactive) {
+    io.err(NO_TERMINAL_LINE)
+    return EXIT_USAGE
+  }
+  const first = await loadSnapshot(ports)
+  if (!first.ok) {
+    io.err(first.message)
+    return first.code
+  }
+  const color = colorMode(ports.setup.env, plain)
+  let crash: unknown
+  let failed = false
+  let code = 0
+  try {
+    code = await session(ports, color, first.snapshot)
+  } catch (error) {
+    failed = true
+    crash = error
+  }
+  if (failed) {
+    io.err(`prowlet: the terminal UI stopped unexpectedly (${errorCodeOf(crash)})\n`)
+    return EXIT_FAILED
+  }
+  return code
+}
+
+async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise<number> {
+  const { screen } = ports
+  let state: UiState = initialState(first)
+  const aborted = new AbortController()
+  let finish!: (code: number) => void
+  let crash!: (error: unknown) => void
+  const ended = new Promise<number>((resolve, reject) => {
+    finish = resolve
+    crash = reject
+  })
+
+  const draw = (): void => {
+    const { columns, rows } = screen.size()
+    const lines = render(state, { columns, rows, color })
+    screen.write(`${HOME}${lines.map((l) => `${l}${ERASE_LINE_END}`).join('\r\n')}`)
+  }
+
+  const show = (notice: string): void => {
+    state = withNotice(state, notice)
+    draw()
+  }
+
+  const refresh = async (): Promise<void> => {
+    const loaded = await loadSnapshot(ports)
+    state = loaded.ok
+      ? withData(state, loaded.snapshot)
+      : withNotice(state, lastLine(loaded.message) || 'could not read the records')
+    draw()
+  }
+
+  /** Runs one of the commands the keys stand for, shows its answer, then reads the store again. */
+  const runCommand = async (handler: Handler, commandArgs: readonly string[]): Promise<void> => {
+    const printed = capture()
+    const exit = await handler({ args: commandArgs, io: printed.io, ports })
+    const answer = lastLine(printed.text())
+    state = withNotice(state, answer === '' ? `finished with exit code ${exit}` : answer)
+    await refresh()
+  }
+
+  const copy = async (url: string): Promise<void> => {
+    let copied = false
+    if (ports.setup.platform === 'darwin') {
+      try {
+        const ran = await ports.processes.run(PBCOPY, [], {
+          cwd: '/',
+          env: { PATH: '/usr/bin:/bin' },
+          timeoutMs: COPY_TIMEOUT_MS,
+          stdin: url,
+        })
+        copied = ran.exit.code === 0
+      } catch {
+        copied = false
+      }
+    }
+    show(copied ? `link copied: ${url}` : `could not copy; the link is ${url}`)
+  }
+
+  const perform = async (action: Action): Promise<void> => {
+    switch (action.kind) {
+      case 'quit':
+        finish(action.code)
+        return
+      case 'refresh':
+        await refresh()
+        return
+      case 'copy':
+        await copy(action.url)
+        return
+      case 'pause':
+        await runCommand(pauseCommand, [])
+        return
+      case 'resume':
+        await runCommand(resumeCommand, [])
+        return
+      case 'dismiss': {
+        const { item } = action
+        const target =
+          item.repo !== null && item.number !== null
+            ? pullKey(item.repo, item.number)
+            : String(item.id)
+        await runCommand(dismissCommand, [target])
+        return
+      }
+      case 'review': {
+        const { item } = action
+        if (item.repo === null || item.number === null)
+          return show('this item has no pull request to review')
+        await runCommand(reviewCommand, [pullKey(item.repo, item.number)])
+        return
+      }
+    }
+  }
+
+  // one thing at a time: a key, a refresh and a command never overlap
+  let queue: Promise<void> = Promise.resolve()
+  const enqueue = (work: () => Promise<void> | void): void => {
+    queue = queue.then(work).catch(crash)
+  }
+
+  const onKey = (key: string): Promise<void> => {
+    const step = reduce(state, key)
+    state = step.state
+    draw()
+    return step.action === undefined ? Promise.resolve() : perform(step.action)
+  }
+
+  const unsubscribe = ports.signals.subscribe((signal) => finish(SIGNAL_EXIT[signal]))
+  screen.write(ENTER_SCREEN)
+  let closeInput: () => void = () => undefined
+  try {
+    closeInput = screen.open({
+      onInput: (chunk) => {
+        const keys = parseKeys(chunk)
+        if (keys.includes('ctrl-c')) return finish(EXIT_SIGINT)
+        enqueue(async () => {
+          for (const key of keys) await onKey(key)
+        })
+      },
+      onResize: () => enqueue(draw),
+    })
+    draw()
+    const ticker = (async (): Promise<void> => {
+      while (!aborted.signal.aborted) {
+        await ports.sleeper.sleep(REFRESH_MS, aborted.signal)
+        if (!aborted.signal.aborted) enqueue(refresh)
+      }
+    })().catch(crash)
+    const code = await ended
+    aborted.abort()
+    await ticker
+    return code
+  } finally {
+    aborted.abort()
+    unsubscribe()
+    closeInput()
+    screen.write(LEAVE_SCREEN)
+  }
+}

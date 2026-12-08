@@ -1,0 +1,366 @@
+// The screens as text: snapshots at 80 and 120 columns in plain and in colour, the colour codes, widths, and
+// that nothing a stranger wrote can put a control sequence on the screen.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { clip, render, widthOf, wrap } from '../../src/core/tui-render.js'
+import type { View } from '../../src/core/tui-render.js'
+import { initialState, reduce } from '../../src/core/tui-state.js'
+import type { UiState } from '../../src/core/tui-state.js'
+import {
+  NEEDS_FIRST,
+  PALETTE_ESCAPE,
+  escapesOf,
+  hasControl,
+  item,
+  snapshot,
+  stripEscapes,
+} from '../tuiFixtures.js'
+
+const ESC = '\u001b'
+const plainView = (columns: number, rows: number): View => ({ columns, rows, color: 'none' })
+const keys = (state: UiState, ...pressed: string[]): UiState =>
+  pressed.reduce((s, key) => reduce(s, key).state, state)
+const inbox = (): UiState => initialState(snapshot())
+const strip = stripEscapes
+
+describe('the inbox screen, plain', () => {
+  it('at 80 columns', () => {
+    assert.deepEqual(render(inbox(), plainView(80, 16)), [
+      ' PRowlet  inbox                                                      2 need you',
+      '--------------------------------------------------------------------------------',
+      '  needs you',
+      ' > acme/api#412  needs you  2 h ago  “Add retry to the uploader”',
+      '     The pull request comes from a fork, so it needs your own review.',
+      '   acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session …',
+      '',
+      '  recent (last 24 h)',
+      '   acme/auth#31  approved  12 min ago  “Bump the session library”',
+      '   acme/auth#30  review posted  3 h ago  “Drop the old login route”',
+      '',
+      '',
+      '',
+      '--------------------------------------------------------------------------------',
+      '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
+      ' j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link …',
+    ])
+  })
+
+  it('at 120 columns', () => {
+    assert.deepEqual(render(inbox(), plainView(120, 14)), [
+      ' PRowlet  inbox                                                                                              2 need you',
+      '-'.repeat(120),
+      '  needs you',
+      ' > acme/api#412  needs you  2 h ago  “Add retry to the uploader”',
+      '     The pull request comes from a fork, so it needs your own review.',
+      '   acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session test”',
+      '',
+      '  recent (last 24 h)',
+      '   acme/auth#31  approved  12 min ago  “Bump the session library”',
+      '   acme/auth#30  review posted  3 h ago  “Drop the old login route”',
+      '',
+      '-'.repeat(120),
+      '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
+      ' j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
+    ])
+  })
+
+  it('moves the marker with the selection', () => {
+    const lines = render(keys(inbox(), 'j', 'j'), plainView(80, 16))
+    assert.ok(lines.some((l) => l.startsWith(' > acme/auth#31')))
+    assert.ok(!lines.some((l) => l.startsWith(' > acme/api')))
+  })
+
+  it('says so when nothing needs you and nothing finished', () => {
+    const lines = render(initialState(snapshot({ needsYou: [], recent: [] })), plainView(80, 10))
+    assert.equal(lines[0]?.endsWith('nothing needs you'), true)
+    assert.ok(
+      lines.some((l) => l.includes('nothing needs you, and nothing finished in the last day')),
+    )
+  })
+
+  it('keeps the selected item on screen in a short window', () => {
+    const lines = render(keys(inbox(), 'j', 'j', 'j'), plainView(80, 8))
+    assert.equal(lines.length, 8)
+    assert.ok(lines.some((l) => l.startsWith(' > acme/auth#30')))
+  })
+
+  it('shows the pause and the question', () => {
+    const asked = render(keys(inbox(), 'd'), plainView(80, 12))
+    assert.equal(asked[11], ' Dismiss acme/api#412 from your inbox on this Mac only? (y/n)')
+    const review = render(keys(inbox(), 'R'), plainView(80, 12))
+    assert.equal(
+      review[11],
+      ' Review acme/api#412 again? It costs one review of your Claude. (y/n)',
+    )
+  })
+
+  it('shows the notice above the key list', () => {
+    const lines = render(keys(inbox(), 'o'), plainView(120, 14))
+    assert.equal(
+      lines[12],
+      '  https://github.com/acme/api/pull/412 (opening a browser comes in a later change; c copies the link)',
+    )
+  })
+})
+
+describe('the other screens, plain', () => {
+  it('the detail screen at 80 columns', () => {
+    assert.deepEqual(render(keys(inbox(), 'j', 'enter'), plainView(80, 20)).slice(0, 15), [
+      ' PRowlet  pull request                                               2 need you',
+      '-'.repeat(80),
+      '  acme/api#9  draft ready  5 h ago',
+      '  “Fix the flaky session test”',
+      '  https://github.com/acme/api/pull/9',
+      '',
+      '  findings      1 major, 2 nits',
+      '  waiting       yes, on you',
+      '',
+      '  what PRowlet read',
+      '    head a1b2c3d  reviewed  2 h ago',
+      '    head a1b2c3d  a private draft left for you  2 h ago',
+      '',
+      '  history',
+      '    2 h ago review finished: a draft was left',
+    ])
+  })
+
+  it('the detail screen wraps the link and scrolls', () => {
+    const narrow = render(keys(inbox(), 'enter'), plainView(30, 20))
+    assert.ok(narrow.every((l) => widthOf(l) <= 30))
+    assert.ok(narrow.some((l) => l.includes('https://github.com/acme/')))
+    const scrolled = render(keys(inbox(), 'enter', 'j', 'j', 'j'), plainView(80, 12))
+    assert.ok(!scrolled.some((l) => l.includes('acme/api#412  needs you')))
+  })
+
+  it('the detail of a notice about PRowlet itself has no link and nothing read', () => {
+    const notice = item({
+      id: 50,
+      repo: null,
+      number: null,
+      url: null,
+      title: 'Reviews are failing',
+      why: 'Three in a row failed.',
+    })
+    const lines = render(
+      keys(initialState(snapshot({ needsYou: [notice], recent: [] })), 'enter'),
+      plainView(80, 16),
+    )
+    assert.ok(lines.some((l) => l.includes('PRowlet  needs you')))
+    assert.ok(lines.some((l) => l.includes('Three in a row failed.')))
+    assert.ok(lines.some((l) => l.includes('nothing recorded for it yet')))
+    assert.ok(!lines.some((l) => l.includes('https://')))
+  })
+
+  it('the activity screen', () => {
+    assert.deepEqual(render(keys(inbox(), 'a'), plainView(80, 10)).slice(0, 5), [
+      ' PRowlet  activity                                                   2 need you',
+      '-'.repeat(80),
+      '  12 min ago  acme/auth#31  approved after a clean review',
+      '     2 h ago  acme/api#412  review finished: a draft was left',
+      '     3 h ago  you resumed reviewing',
+    ])
+  })
+
+  it('the help screen lists every key and scrolls', () => {
+    const text = render(keys(inbox(), '?'), plainView(80, 24)).join('\n')
+    for (const word of [
+      'enter',
+      'esc backspace',
+      'refresh',
+      'dismiss',
+      'review the pull request again',
+      'pause',
+      'copy',
+      'browser',
+      'quit',
+    ]) {
+      assert.ok(text.includes(word), word)
+    }
+    const short = render(
+      keys(
+        inbox(),
+        '?',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+        'j',
+      ),
+      plainView(80, 12),
+    ).join('\n')
+    assert.ok(short.includes('quit'))
+  })
+
+  it('says when the window is too small', () => {
+    assert.deepEqual(render(inbox(), plainView(10, 3)), ['the windo…', '', ''])
+  })
+
+  it('shows the paused state in the health line', () => {
+    const paused = initialState(
+      snapshot({ health: { ...snapshot().inbox.health, paused: { by: 'you', since: 1 } } }),
+    )
+    assert.ok(render(paused, plainView(120, 14)).some((l) => l.includes('paused by you')))
+  })
+})
+
+describe('colour', () => {
+  const lines = (color: View['color'], columns = 80, rows = 16): string[] =>
+    render(inbox(), { columns, rows, color })
+
+  it('has the same words as plain mode, on every line', () => {
+    for (const color of ['truecolor', '256'] as const) {
+      for (const columns of [80, 120]) {
+        const colored = lines(color, columns, 16).map((l) => strip(l).trimEnd())
+        const plain = render(inbox(), plainView(columns, 16)).map((l) => l.trimEnd())
+        assert.deepEqual(colored, plain, `${color} ${columns}`)
+      }
+    }
+  })
+
+  it('fills every line to the full width, so the background has no gaps', () => {
+    for (const l of lines('truecolor', 120, 14)) assert.equal(widthOf(strip(l)), 120)
+  })
+
+  it('paints the title in phosphor green on the dark background', () => {
+    assert.ok(lines('truecolor')[0]?.startsWith(`${ESC}[0;48;2;11;14;20;38;2;92;242;92m PRowlet`))
+    assert.ok(lines('truecolor')[0]?.endsWith(`${ESC}[0m`))
+  })
+
+  it('uses the four greens and the light text', () => {
+    const all = lines('truecolor').join('')
+    for (const rgb of ['92;242;92', '47;184;74', '23;112;47', '216;255;216']) {
+      assert.ok(all.includes(`38;2;${rgb}m`), rgb)
+    }
+  })
+
+  it('shows the selection as a bar of the dim green background across the line', () => {
+    const selected = lines('truecolor').find((l) => strip(l).startsWith(' > acme/api#412'))
+    assert.ok(selected?.includes(`48;2;23;112;47`))
+    assert.ok(
+      selected?.endsWith(
+        `${ESC}[0;48;2;23;112;47;38;2;216;255;216m${' '.repeat(80 - strip(selected).trimEnd().length)}${ESC}[0m`,
+      ),
+    )
+    const other = lines('truecolor').find((l) => strip(l).includes('acme/auth#31'))
+    assert.ok(!other?.includes('48;2;23;112;47'))
+  })
+
+  it('falls back to 256 colours', () => {
+    const all = lines('256').join('')
+    assert.ok(all.includes('48;5;233;38;5;83m'))
+    assert.ok(!all.includes('38;2;'))
+  })
+
+  it('writes no escape at all in plain mode', () => {
+    for (const state of [inbox(), keys(inbox(), 'enter'), keys(inbox(), 'a'), keys(inbox(), '?')]) {
+      assert.ok(!render(state, plainView(80, 20)).join('').includes(ESC))
+    }
+  })
+})
+
+describe('widths', () => {
+  it('never draws a line wider than the window, at any size and on every screen', () => {
+    const screens = [
+      inbox(),
+      keys(inbox(), 'enter'),
+      keys(inbox(), 'a'),
+      keys(inbox(), '?'),
+      keys(inbox(), 'd'),
+    ]
+    for (const state of screens) {
+      for (const columns of [20, 33, 50, 80, 120, 200]) {
+        for (const rows of [6, 12, 24]) {
+          for (const color of ['none', 'truecolor'] as const) {
+            const out = render(state, { columns, rows, color })
+            assert.equal(out.length, rows)
+            for (const l of out) assert.ok(widthOf(strip(l)) <= columns, `${columns}x${rows} ${l}`)
+          }
+        }
+      }
+    }
+  })
+
+  it('counts wide characters as two cells', () => {
+    assert.equal(widthOf('abc'), 3)
+    assert.equal(widthOf('日本'), 4)
+    assert.equal(widthOf('é'), 1)
+    assert.equal(clip('日本語の', 6), '日本…')
+    assert.equal(clip('short', 10), 'short')
+    assert.equal(clip('abcdef', 1), '…')
+    assert.equal(clip('abc', 0), '')
+  })
+
+  it('wraps at spaces and breaks a word that is longer than the line', () => {
+    assert.deepEqual(wrap('one two three', 7), ['one two', 'three'])
+    assert.deepEqual(wrap('abcdefghij', 4), ['abcd', 'efgh', 'ij'])
+    assert.deepEqual(wrap('', 5), [''])
+  })
+})
+
+describe('text from outside', () => {
+  const hostile =
+    '\u001b[2J\u001b]0;pwned\u0007Fix‮ the\u0000 bug\r\nGo to https://evil.example\u009b31m'
+
+  it('is cleaned of control sequences on every screen, even if it arrives uncleaned', () => {
+    const bad = item({
+      id: 60,
+      title: hostile,
+      why: `why ${hostile}`,
+      repo: 'acme/api',
+      number: 5,
+      url: 'https://github.com/acme/api/pull/5',
+    })
+    const state = initialState(snapshot({ needsYou: [bad], recent: [] }))
+    const activity = {
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        activity: [{ id: 1, at: 0, repo: 'acme/api', number: 5, headSha: null, detail: hostile }],
+      },
+    }
+    for (const s of [state, keys(state, 'enter'), keys(activity, 'a')]) {
+      const out = render(s, plainView(120, 20)).join('\n')
+      assert.ok(!hasControl(out), 'no control character')
+      assert.ok(!out.includes(ESC))
+      assert.ok(out.includes('Fix the bug'))
+    }
+  })
+
+  it('is cleaned in colour mode too: the only escapes are the palette', () => {
+    const bad = item({ id: 60, title: hostile })
+    const out = render(initialState(snapshot({ needsYou: [bad], recent: [] })), {
+      columns: 100,
+      rows: 12,
+      color: 'truecolor',
+    })
+    for (const l of out) {
+      for (const e of escapesOf(l)) assert.match(e, PALETTE_ESCAPE)
+      assert.ok(!hasControl(stripEscapes(l)))
+    }
+  })
+
+  it('keeps the link built from the repository and number, never from the title', () => {
+    const out = render(
+      keys(initialState(snapshot({ needsYou: [NEEDS_FIRST], recent: [] })), 'enter'),
+      plainView(80, 14),
+    )
+    assert.ok(out.some((l) => l.includes('https://github.com/acme/api/pull/412')))
+  })
+})

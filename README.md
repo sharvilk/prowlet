@@ -17,6 +17,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Day to day](#day-to-day)
 - [The inbox and its JSON](#the-inbox-and-its-json)
 - [Dismissing an item](#dismissing-an-item)
+- [The terminal UI](#the-terminal-ui)
 - [Coming next: the menu bar and the PRowlet window](#coming-next-the-menu-bar-and-the-prowlet-window)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
@@ -178,6 +179,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet status` | running? last check, queue, reviews today, what is next |
 | `prowlet inbox` | what needs you, what finished lately, and whether PRowlet is healthy (`--json` for programs) |
 | `prowlet queue` | the pull requests by state: reviewing, queued, backlog, failed |
+| `prowlet ui` | the whole of PRowlet in a full-screen terminal: inbox, one pull request, activity, and the actions below (`--plain` for no colour) |
 | `prowlet dismiss <owner/repo#N \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
 | `prowlet log` | what it did, in order |
@@ -318,6 +320,53 @@ notice about a new head of the same pull request is a new item. Each dismissal i
 is waiting it says `nothing to dismiss for acme/api#412: no item of it is waiting on you` and exits 0; a malformed
 argument prints the usage line and exits 2. A notice about PRowlet itself (the breaker, the usage limit, GitHub
 answering as another account) cannot be dismissed: it clears when the condition clears, and the command says so.
+
+## The terminal UI
+
+`prowlet ui` is everything the other commands show, in one full-screen terminal you can move around in. It needs a real
+terminal on both input and output; in a pipe or a script it prints one line, points you to `prowlet inbox` and exits 2.
+
+```text
+ PRowlet  inbox                                                      2 need you
+--------------------------------------------------------------------------------
+  needs you
+ > acme/api#412  needs you  2 h ago  “Add retry to the uploader”
+     The pull request comes from a fork, so it needs your own review.
+   acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session …
+
+  recent (last 24 h)
+   acme/auth#31  approved  12 min ago  “Bump the session library”
+   acme/auth#30  review posted  3 h ago  “Drop the old login route”
+
+
+--------------------------------------------------------------------------------
+  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
+ j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link …
+```
+
+Enter opens a pull request: why it needs you, the findings counts, which heads PRowlet read and what each review did
+(from PRowlet's own records), its history, and its link. `a` shows the recent history of everything.
+
+| Key | What it does |
+| --- | --- |
+| arrows, `j` / `k` | move; scroll on the detail, activity and help screens |
+| Enter | open the selected pull request |
+| Esc, Backspace | go back |
+| `a` | the activity screen |
+| `?` | the key list |
+| `r` | read the records again now (it also does so by itself every 7 seconds) |
+| `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
+| `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
+| `R` | review the pull request again (asks `y`/`n`; it costs one review of your Claude); the same as `prowlet review` |
+| `c` | copy the pull request link with `pbcopy`; when that fails it shows the link instead |
+| `o` | show the link. Opening it in a browser comes in a later change, with a setting for how links open |
+| `q`, Ctrl-C | quit |
+
+The screen reads PRowlet's own records only and never asks GitHub or reads your token; the keys that change something
+run the same commands you would type. It uses the alternate screen and puts your terminal back however it ends
+(`q`, Ctrl-C, `kill`, a closed window or a crash), and it redraws when you resize the window. Colours are a black and
+green palette; `--plain` and the `NO_COLOR` variable turn them off (so does `TERM=dumb`), and a terminal that does not
+say it has true colour gets the nearest 256-colour palette. Posting a draft from here is not part of it yet.
 
 ## Coming next: the menu bar and the PRowlet window
 

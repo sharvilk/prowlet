@@ -1,4 +1,4 @@
-import type { FilePort, Ports, SetupPorts, Terminal } from '../src/core/ports.js'
+import type { FilePort, Ports, Screen, SetupPorts, Terminal } from '../src/core/ports.js'
 import type { FileFacts } from '../src/core/runner.js'
 
 /** A clock that only moves when told to. */
@@ -83,6 +83,14 @@ export function scriptedTerminal(
   }
 }
 
+/** A screen that is not a terminal: `prowlet ui` refuses it. */
+export const noScreen: Screen = {
+  interactive: false,
+  size: () => ({ columns: 80, rows: 24 }),
+  write: () => undefined,
+  open: () => () => undefined,
+}
+
 export function fakeSetup(overrides: Partial<SetupPorts> = {}): SetupPorts {
   return {
     platform: 'test',
@@ -114,6 +122,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     processes: {
       run: () => Promise.reject(new Error('no program may be started in this test')),
     },
+    screen: noScreen,
     signals: { subscribe: () => () => undefined },
     app: {
       paths: {

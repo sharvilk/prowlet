@@ -532,6 +532,19 @@ Both exit 130 for SIGINT, 143 for SIGTERM and 129 for SIGHUP. A process with no 
 the timer and the abort listener are removed either way, so a stopped `start` leaves nothing running. It is the `sleeper`
 member of `Ports`; the loop sleeps only through it, and tests hand in a fake that moves their clock. No alerts exist.
 
+## screen.ts: the full-screen terminal for `prowlet ui`
+
+`nodeScreen()` is the `screen` member of `Ports`. `interactive` is true only when standard input and output are both a
+terminal; `size()` is the output's columns and rows (80 by 24 when the output cannot say); `write` is a `quietWriter`
+on standard output, so a closed window drops the text. `open({ onInput, onResize })` turns raw mode on (only when
+standard input is a terminal), reads standard input as UTF-8 and calls `onInput` with each chunk, calls `onResize` on
+the output's `resize` event (the window changed size), and adds a process `exit` handler. The function it returns turns
+raw mode off, pauses standard input, removes all three listeners, and may be called more than once. The exit handler
+does the same and also writes the restore sequence (colours reset, cursor shown, normal screen back), so a process that
+dies of an uncaught exception or `process.exit` leaves the shell usable; `tests/ports/screen.test.ts` kills a child
+process that way and checks the sequence was the last thing written. Raw mode turns Ctrl-C into the byte `0x03`, so the
+UI reads it as a key; a SIGTERM or SIGHUP still arrives as a signal through `signals.ts`.
+
 ## terminalOutput.ts: writing when the other end is gone
 
 `quietWriter(stream)` returns the function `src/index.ts` gives the commands as `io.out` and `io.err` (one for stdout,

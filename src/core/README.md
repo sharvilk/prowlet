@@ -2134,6 +2134,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
+ command-ui.ts       `prowlet ui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
@@ -2332,6 +2333,129 @@ extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#
 configuration or an unopenable database prints the same lines as every stateful command. The history line is the event
 kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
 kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
+
+## `prowlet ui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
+
+The terminal UI shows what `prowlet inbox`, `status` and `log` show, from the same views, and lets a few keys act. It
+is three pure pieces and a thin runner:
+
+```text
+  terminal ──bytes──► parseKeys ──keys──► reduce(state, key) ──► { state, action? }
+  (ports.screen)      tui-keys.ts         tui-state.ts              │          │
+       ▲                                                            │          └─► the runner carries out the action
+       │ one write per change                                       ▼
+       └──────────── render(state, { columns, rows, color }) ◄── state          quit · refresh · dismiss · review
+                     tui-render.ts: `rows` strings, each ≤ `columns` cells       pause · resume · copy
+  timer (ports.sleeper, every 7 s) ─► refresh ─► loadSnapshot(store) ─► withData(state, snapshot)
+```
+
+| File | What it is |
+| --- | --- |
+| `tui-keys.ts` | `parseKeys(chunk)`: arrows (both encodings), page, home, end, Enter, Esc, Backspace, Ctrl-C and printable characters become key names (`up`, `enter`, `escape`, `backspace`, `ctrl-c`, `j`, `R`, ...); other sequences give no key. |
+| `tui-state.ts` | `UiState`, `reduce(state, key)` (the whole key table), `withData` (fresh data; the selection follows the item's id, a detail whose item is gone closes), `initialState`. No clock, no I/O. |
+| `tui-render.ts` | `render(state, view)`: the inbox, the pull request detail, the activity and the help as exactly `rows` strings, wrapped or cut to `columns` cells (wide characters count two). `view.color` is `none`, `256` or `truecolor`; the words are identical in all three, colour only styles them. |
+| `tui-sequences.ts` | The fixed escape sequences: enter the alternate screen and hide the cursor, leave it and show the cursor, home, erase to the end of the line. |
+| `command-ui.ts` | `uiCommand`: the no-terminal check, the first read, the session (draw, keys, timer, signals, restore) and the actions. |
+| `ports/screen.ts` | the real terminal: raw mode on a TTY, key bytes in, text out, resize, and an exit handler that restores the terminal. |
+
+### The screens
+
+```text
+ inbox        needs you (selected row shows why under it) · recent (last 24 h) · the health line (healthLine, shared with `prowlet inbox`)
+ detail       Enter on a row: repo#N, kind and age, the cleaned title, the link, why, finding counts, whether it waits on you,
+              what PRowlet read (each job's head and state, each outcome's head and what it did), the pull request's history
+ activity     `a`: the newest 200 history rows, newest first (the same rows `prowlet log` reads)
+ help         `?`: every key
+```
+
+The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too), `pullView` for each
+pull request on the inbox, and `activityView`. Nothing else is read: the store only, never GitHub and never the token (a
+test counts the token reads over a whole session, actions included). The history of one pull request is drawn from the
+newest 200 history rows, so an older row is not shown there. The top line says how many need you; the bottom has the
+health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
+question while one is open.
+
+### The keys
+
+| Key | Where | Does |
+| --- | --- | --- |
+| up, down, `j`, `k` | inbox | move the selection (it stays on the same item across refreshes, by the item's id) |
+| up, down, `j`, `k` | detail, activity, help | scroll |
+| page up, page down | inbox, others | move or scroll ten |
+| Enter | inbox | open the detail of the selected row |
+| Esc, Backspace | detail, activity | back to the inbox; from help back to where it came from |
+| `a` | inbox, detail, activity | the activity screen |
+| `?` | everywhere | help; `?` or Esc leaves it |
+| `r` | not on help | refresh now |
+| `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
+| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("it costs one review of your Claude"), then `review` |
+| `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
+| `c` | inbox, detail | `copy` the link |
+| `o` | inbox, detail | shows the link and says opening a browser comes in a later change |
+| `y`, `n`, Esc | while a question is open | answer it; every other key leaves it open |
+| `q` | everywhere but a question | quit, exit 0 |
+| Ctrl-C | everywhere, even a question | quit, exit 130 |
+
+Any other key does nothing and clears the notice. A refresh that drops the selected item closes its question and a
+detail of it, with the notice "that item is no longer on the list".
+
+### The actions call the same core as the commands
+
+The runner does not copy the commands' logic. `dismiss` runs `dismissCommand` with the argument `owner/repo#N` (or the row
+id for an item with no pull request), `pause` and `resume` run `pauseCommand` and `resumeCommand`, and `review` runs
+`reviewCommand` with `owner/repo#N`, each with the same ports and an `Io` that collects what the command printed instead
+of writing it. The last line it printed, without its `prowlet: ` lead and cleaned, becomes the notice (so the screen says
+exactly what the command line says: `dismissed 2 items for acme/api#412: ...`, `queued ...`, `... is not on the
+allow-list ...`). Then the store is read again. `review` is a re-ask: it queues the job (see `prowlet review`) and never
+starts a review itself. `copy` runs `/usr/bin/pbcopy` through `ports.processes` with the link on standard input, on
+macOS only; if it fails, throws or the platform is not macOS the notice shows the link instead.
+
+Actions, refreshes and keys run one at a time, in the order they came, so a refresh never overlaps a command.
+
+### The terminal
+
+```text
+ prowlet ui ─ no TTY on input and output? ─► stderr: "prowlet: the terminal UI needs a terminal ..."   exit 2
+            ─ unreadable configuration / unopenable store? ─► the usual stderr line, exit 1 (before the screen is taken)
+            ─ else: ENTER_SCREEN (alternate screen, cursor hidden) ─► screen.open (raw mode) ─► draw ─► keys, timer, resize
+                    ─ q                ─► exit 0
+                    ─ Ctrl-C (a key)   ─► exit 130          ─ SIGINT 130 · SIGTERM 143 · SIGHUP 129 (ports.signals)
+                    ─ an exception     ─► exit 1, stderr "prowlet: the terminal UI stopped unexpectedly (<code>)"
+                    every exit: unsubscribe signals · close raw mode · LEAVE_SCREEN (colours reset, cursor shown, normal screen)
+```
+
+A frame is `HOME`, then every line followed by an erase-to-end-of-line, joined by CR LF, in one `write`: no clear, so no
+flicker. Colour mode pads each line to the full width so the background has no gaps; plain mode does not. A resize event
+draws again at the new size; a window under 20 columns or 6 rows shows "the window is too small for PRowlet". Colour is
+off for `--plain`, a non-empty `NO_COLOR` and `TERM=dumb`; otherwise true colour when `COLORTERM` is `truecolor` or
+`24bit`, and the nearest 256 colours when it is not. The palette: #0B0E14 background, #5CF25C bright (title, marker, what
+needs you), #2FB84A secondary text, #17702F rules and hints (and the selection bar's background), #D8FFD8 text.
+
+### Outside text
+
+A pull request's title is the only text a stranger wrote. It reaches the screen cleaned by `cleanText` in `views.ts`
+(control, invisible and direction characters out, one line, cut, secrets redacted), the same as in `prowlet inbox`; and
+`tui-render.ts` cleans every dynamic string again on its way in (`cleanLine`), so even a view that skipped it cannot put an
+escape sequence on the screen. The notice a command printed is cleaned the same way. The only escape sequences written are
+the fixed ones in `tui-sequences.ts` and the palette's colour codes.
+
+### Errors and what a person sees
+
+| Cause | What is shown |
+| --- | --- |
+| no terminal | `prowlet: the terminal UI needs a terminal (a TTY on both input and output); `prowlet inbox` shows the same facts anywhere`, exit 2 |
+| an argument other than `--plain` | `prowlet: usage: prowlet ui [--plain]`, exit 2 |
+| bad configuration, store cannot be opened (at the start) | the same lines as every stateful command, exit 1, the terminal never taken |
+| a refresh fails later | the notice shows the command's usual line (`failed unexpectedly (EIO)`); the screen keeps the last data and tries again on the next refresh |
+| raw mode cannot be turned on, or anything throws | the terminal is restored, `prowlet: the terminal UI stopped unexpectedly (<code>)`, exit 1 |
+| an action's command refuses (not on the allow-list, nothing to queue, nothing to dismiss) | its own sentence as the notice |
+
+No alert watches it: it runs only when someone opens it.
+
+Tests: `tests/core/tui-keys.test.ts`, `tui-state.test.ts` (every key), `tui-render.test.ts` (snapshots at 80 and 120 columns in
+plain, true colour and 256 colours, widths, cleaning), `ui-command.test.ts` (a fake terminal over a real in-memory
+store: the actions through the commands, the no-terminal exit, restore on `q`, Ctrl-C, each signal and an exception,
+the timer, the token never read) and `tests/ports/screen.test.ts`.
 
 ## The top-up pass (`panel.ts`)
 

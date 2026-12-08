@@ -1,0 +1,286 @@
+// The key reducer: every key on every screen, and what a refresh does to the selection.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { initialState, reduce, selectedRow, withData } from '../../src/core/tui-state.js'
+import type { Step, UiState } from '../../src/core/tui-state.js'
+import {
+  NEEDS_FIRST,
+  NEEDS_SECOND,
+  RECENT_FIRST,
+  RECENT_SECOND,
+  health,
+  item,
+  snapshot,
+} from '../tuiFixtures.js'
+
+const press = (state: UiState, ...keys: string[]): Step => {
+  let step: Step = { state }
+  for (const key of keys) step = reduce(step.state, key)
+  return step
+}
+const at = (...keys: string[]): UiState => press(initialState(snapshot()), ...keys).state
+
+describe('moving', () => {
+  it('moves the selection with arrows and j/k, and stops at both ends', () => {
+    assert.equal(selectedRow(at())?.item.id, 42)
+    assert.equal(selectedRow(at('down'))?.item.id, 43)
+    assert.equal(selectedRow(at('j', 'j'))?.item.id, 40)
+    assert.equal(selectedRow(at('down', 'down', 'down', 'down', 'down', 'down'))?.item.id, 39)
+    assert.equal(selectedRow(at('up'))?.item.id, 42)
+    assert.equal(selectedRow(at('j', 'k'))?.item.id, 42)
+  })
+
+  it('pages the selection', () => {
+    assert.equal(selectedRow(at('pagedown'))?.item.id, 39)
+    assert.equal(selectedRow(at('pagedown', 'pageup'))?.item.id, 42)
+  })
+
+  it('has nothing to select on an empty inbox, and Enter does nothing there', () => {
+    const empty = initialState(snapshot({ needsYou: [], recent: [] }))
+    assert.equal(selectedRow(empty), undefined)
+    assert.equal(reduce(empty, 'enter').state.screen, 'inbox')
+    assert.equal(reduce(empty, 'down').state.cursor, 0)
+  })
+})
+
+describe('screens', () => {
+  it('Enter opens the detail of the selected item and Esc or Backspace goes back', () => {
+    const detail = at('j', 'enter')
+    assert.equal(detail.screen, 'detail')
+    assert.equal(selectedRow(detail)?.item.id, 43)
+    assert.equal(reduce(detail, 'escape').state.screen, 'inbox')
+    assert.equal(reduce(detail, 'backspace').state.screen, 'inbox')
+  })
+
+  it('scrolls the detail screen instead of moving the selection', () => {
+    const detail = at('enter')
+    const down = reduce(detail, 'j').state
+    assert.equal(down.scroll, 1)
+    assert.equal(down.cursor, 0)
+    assert.equal(reduce(down, 'k').state.scroll, 0)
+    assert.equal(reduce(detail, 'up').state.scroll, 0)
+  })
+
+  it('a opens the activity screen, which scrolls and goes back', () => {
+    const activity = at('a')
+    assert.equal(activity.screen, 'activity')
+    assert.equal(reduce(activity, 'j').state.scroll, 1)
+    assert.equal(reduce(reduce(activity, 'j').state, 'j').state.scroll, 2)
+    assert.equal(reduce(reduce(activity, 'j').state, 'down').state.scroll, 2)
+    assert.equal(reduce(activity, 'escape').state.screen, 'inbox')
+  })
+
+  it('? shows the help from any screen and Esc or ? returns to where it came from', () => {
+    for (const keys of [[], ['enter'], ['a']] as string[][]) {
+      const before = at(...keys)
+      const help = reduce(before, '?').state
+      assert.equal(help.screen, 'help')
+      assert.equal(reduce(help, 'escape').state.screen, before.screen)
+      assert.equal(reduce(help, 'backspace').state.screen, before.screen)
+      assert.equal(reduce(help, '?').state.screen, before.screen)
+    }
+  })
+
+  it('ignores the item keys on the help screen', () => {
+    const help = at('?')
+    for (const key of ['d', 'R', 'c', 'enter', 'a']) {
+      const step = reduce(help, key)
+      assert.equal(step.action, undefined, key)
+      assert.equal(step.state.screen, 'help', key)
+    }
+  })
+
+  it('scrolls the help screen', () => {
+    const help = at('?')
+    assert.equal(reduce(help, 'j').state.scroll, 1)
+    assert.equal(reduce(reduce(help, 'down').state, 'up').state.scroll, 0)
+    assert.equal(reduce(help, 'k').state.scroll, 0)
+  })
+
+  it('Esc on the inbox does nothing', () => {
+    assert.equal(reduce(at(), 'escape').state.screen, 'inbox')
+  })
+})
+
+describe('quitting and refreshing', () => {
+  it('q quits with 0 and Ctrl-C with 130, from any screen', () => {
+    for (const keys of [[], ['enter'], ['a'], ['?']] as string[][]) {
+      assert.deepEqual(reduce(at(...keys), 'q').action, { kind: 'quit', code: 0 })
+      assert.deepEqual(reduce(at(...keys), 'ctrl-c').action, { kind: 'quit', code: 130 })
+    }
+  })
+
+  it('Ctrl-C quits even while a question waits for y or n', () => {
+    const asking = at('d')
+    assert.notEqual(asking.confirm, null)
+    assert.deepEqual(reduce(asking, 'ctrl-c').action, { kind: 'quit', code: 130 })
+  })
+
+  it('r asks for a refresh', () => {
+    assert.deepEqual(reduce(at(), 'r').action, { kind: 'refresh' })
+    assert.deepEqual(reduce(at('a'), 'r').action, { kind: 'refresh' })
+  })
+})
+
+describe('dismiss (d)', () => {
+  it('asks first, and y runs it for the selected item', () => {
+    const asking = reduce(at('j'), 'd')
+    assert.equal(asking.action, undefined)
+    assert.deepEqual(asking.state.confirm, { action: 'dismiss', item: NEEDS_SECOND })
+    const done = reduce(asking.state, 'y')
+    assert.deepEqual(done.action, { kind: 'dismiss', item: NEEDS_SECOND })
+    assert.equal(done.state.confirm, null)
+  })
+
+  it('n and Esc cancel; other keys leave the question open', () => {
+    const asking = reduce(at(), 'd').state
+    for (const key of ['n', 'escape']) {
+      const step = reduce(asking, key)
+      assert.equal(step.action, undefined)
+      assert.equal(step.state.confirm, null)
+      assert.equal(step.state.notice, 'cancelled')
+    }
+    for (const key of ['j', 'q', 'd', 'enter', 'Y']) {
+      const step = reduce(asking, key)
+      assert.equal(step.action, undefined, key)
+      assert.notEqual(step.state.confirm, null, key)
+    }
+  })
+
+  it('works from the detail screen too', () => {
+    assert.notEqual(reduce(at('enter'), 'd').state.confirm, null)
+  })
+
+  it('only dismisses an item that needs you', () => {
+    const step = reduce(at('j', 'j'), 'd')
+    assert.equal(step.state.confirm, null)
+    assert.match(step.state.notice ?? '', /only an item that needs you/)
+  })
+
+  it('does not dismiss a notice about PRowlet itself', () => {
+    const notice = item({
+      id: 50,
+      kind: 'needs_you',
+      repo: null,
+      number: null,
+      url: null,
+      title: 'Reviews are failing',
+    })
+    const step = reduce(initialState(snapshot({ needsYou: [notice], recent: [] })), 'd')
+    assert.equal(step.state.confirm, null)
+    assert.match(step.state.notice ?? '', /about PRowlet itself/)
+  })
+
+  it('does nothing on the activity screen', () => {
+    assert.equal(reduce(at('a'), 'd').state.confirm, null)
+  })
+})
+
+describe('review again (R)', () => {
+  it('asks first, and y runs it', () => {
+    const asking = reduce(at(), 'R')
+    assert.deepEqual(asking.state.confirm, { action: 'review', item: NEEDS_FIRST })
+    assert.deepEqual(reduce(asking.state, 'y').action, { kind: 'review', item: NEEDS_FIRST })
+    assert.equal(reduce(asking.state, 'n').action, undefined)
+  })
+
+  it('works on a recent item', () => {
+    const asking = reduce(at('j', 'j'), 'R')
+    assert.deepEqual(asking.state.confirm, { action: 'review', item: RECENT_FIRST })
+  })
+
+  it('has nothing to review for a notice about PRowlet itself', () => {
+    const notice = item({ id: 50, repo: null, number: null, url: null })
+    const step = reduce(initialState(snapshot({ needsYou: [notice], recent: [] })), 'R')
+    assert.equal(step.state.confirm, null)
+    assert.match(step.state.notice ?? '', /no pull request/)
+  })
+})
+
+describe('pause (p)', () => {
+  it('pauses when running and resumes when paused', () => {
+    assert.deepEqual(reduce(at(), 'p').action, { kind: 'pause' })
+    const paused = initialState(snapshot({ health: health({ paused: { by: 'you', since: 1 } }) }))
+    assert.deepEqual(reduce(paused, 'p').action, { kind: 'resume' })
+    const byProwlet = initialState(
+      snapshot({ health: health({ paused: { by: 'prowlet', since: 1 } }) }),
+    )
+    assert.deepEqual(reduce(byProwlet, 'p').action, { kind: 'resume' })
+  })
+})
+
+describe('link keys (c and o)', () => {
+  it('c copies the selected link', () => {
+    assert.deepEqual(reduce(at('j'), 'c').action, {
+      kind: 'copy',
+      url: 'https://github.com/acme/api/pull/9',
+    })
+    assert.deepEqual(reduce(at('enter'), 'c').action, {
+      kind: 'copy',
+      url: 'https://github.com/acme/api/pull/412',
+    })
+  })
+
+  it('o shows the link and says a browser comes later', () => {
+    const step = reduce(at(), 'o')
+    assert.equal(step.action, undefined)
+    assert.match(
+      step.state.notice ?? '',
+      /^https:\/\/github\.com\/acme\/api\/pull\/412 .*later change/,
+    )
+  })
+
+  it('says so when the item has no link', () => {
+    const notice = item({ id: 50, repo: null, number: null, url: null })
+    const state = initialState(snapshot({ needsYou: [notice], recent: [] }))
+    for (const key of ['c', 'o']) {
+      const step = reduce(state, key)
+      assert.equal(step.action, undefined)
+      assert.match(step.state.notice ?? '', /no link/)
+    }
+  })
+})
+
+describe('unknown keys and notices', () => {
+  it('ignore an unknown key and clear the previous notice', () => {
+    const noticed = reduce(at(), 'o').state
+    const step = reduce(noticed, 'x')
+    assert.equal(step.action, undefined)
+    assert.equal(step.state.notice, null)
+    assert.equal(step.state.cursor, 0)
+  })
+})
+
+describe('new data', () => {
+  it('keeps the selection on the same item when the list reorders', () => {
+    const selected = at('j')
+    assert.equal(selectedRow(selected)?.item.id, 43)
+    const next = withData(
+      selected,
+      snapshot({ needsYou: [item({ id: 99, number: 99 }), NEEDS_FIRST, NEEDS_SECOND] }),
+    )
+    assert.equal(selectedRow(next)?.item.id, 43)
+    assert.equal(next.cursor, 2)
+  })
+
+  it('clamps the selection when the list shrinks, and closes a detail whose item is gone', () => {
+    const detail = at('j', 'enter')
+    const next = withData(detail, snapshot({ needsYou: [NEEDS_FIRST], recent: [RECENT_SECOND] }))
+    assert.equal(next.screen, 'inbox')
+    assert.equal(selectedRow(next)?.item.id, 39)
+    assert.match(next.notice ?? '', /no longer on the list/)
+  })
+
+  it('closes a question about an item that is gone', () => {
+    const asking = reduce(at('j'), 'd').state
+    const next = withData(asking, snapshot({ needsYou: [NEEDS_FIRST], recent: [] }))
+    assert.equal(next.confirm, null)
+  })
+
+  it('leaves an open detail alone while its item is still there', () => {
+    const next = withData(at('enter'), snapshot({ recent: [RECENT_SECOND] }))
+    assert.equal(next.screen, 'detail')
+  })
+})

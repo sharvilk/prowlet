@@ -14,6 +14,7 @@ import { nodeProcesses } from './ports/process.js'
 import { createNotifier } from './ports/notifier.js'
 import { nodeProgramFinder } from './ports/program.js'
 import { systemRng } from './ports/random.js'
+import { nodeScreen } from './ports/screen.js'
 import { processSignals } from './ports/signals.js'
 import { systemSleeper } from './ports/sleep.js'
 import { nodeTerminal } from './ports/terminal.js'
@@ -62,6 +63,7 @@ export function run(
       deadlines: systemSleeper,
       notifier: (settings) => createNotifier(settings, { processes: nodeProcesses }),
       processes: nodeProcesses,
+      screen: nodeScreen(),
       signals: processSignals,
       app,
       setup: {
