@@ -19,9 +19,12 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs on a pull request; always build every commit on main.
+# A pull request keeps one run: a new push cancels its older run. Every commit on main gets a run of its own (there the
+# group is the commit), because GitHub keeps only one waiting run per group: with one group for main, a merge dropped
+# the run of the merge before it while that run still waited to start, and a release's tagged commit could be left
+# without its checks.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

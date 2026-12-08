@@ -133,12 +133,12 @@ describe('ci.yml', () => {
     assert.match(job(CI, 'build-test-macos'), /^ {6}- run: pnpm check$/m)
   })
 
-  it('has read-only permissions, cancels superseded pull request runs and builds every commit on main', () => {
+  it('has read-only permissions, cancels superseded pull request runs and gives every commit on main a run of its own', () => {
     assert.deepEqual(topPermissions(CI), ['contents: read'])
     for (const key of jobKeys(CI)) hasNoPermissionsKey(job(CI, key), key)
     assert.match(
       CI,
-      /^concurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m,
+      /^concurrency:\n {2}group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.ref == 'refs\/heads\/main' && github\.sha \|\| github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' \}\}$/m,
     )
   })
 
