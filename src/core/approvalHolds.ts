@@ -4,8 +4,9 @@
 // bookkeeping. It is the only place besides the publisher that names the approval call.
 //
 //   held hold with an approval record (an earlier attempt stopped after writing it) ─► no gate is decided again:
-//        the approval is looked for at once ─► found: recorded (later passes withdraw it by the usual rules)
-//        not found ─► `unconfirmed`
+//        the approval is looked for at once ─► found: recorded (the head-move pass takes it back in the same pass when
+//        the head moved or the pull request closed)   not found ─► `unconfirmed`   the review list unreadable ─► left
+//        as it is for the next pass
 //
 //   held hold, due ─► local gates (switches, pause, config approve/publish, pin)  no GitHub read yet
 //        │              a gate does not hold ─► back off, nothing read

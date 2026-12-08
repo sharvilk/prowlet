@@ -66,7 +66,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   that had reached GitHub stayed there unrecorded and was never taken back. PRowlet now looks for it first, before
   anything else about the pull request is decided and whatever the request reserve says: found, it is recorded and
   withdrawn in the same pass when the head moved or the pull request closed; not found, it waits as an unconfirmed
-  approval and you are told; a review list that cannot be read leaves it for the next pass.
+  approval and you are told; a review list that cannot be read leaves it for the next pass. A closed pull request
+  with such an approval, or one whose approval write was not confirmed, is no longer forgotten before it is looked
+  for, so an approval found on it is still taken back.
 
 ## [0.1.0-beta.4] - 2026-12-07
 

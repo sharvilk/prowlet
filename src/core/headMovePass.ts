@@ -75,6 +75,7 @@ export type HeadMovePassDeps = {
     | 'listOutcomes'
     | 'forgetOutcomes'
     | 'listApprovalHolds'
+    | 'hasLiveApprovalHold'
     | 'settleApprovalHold'
     | 'deferApprovalHold'
     | 'leaveApprovalUnconfirmed'
@@ -431,11 +432,16 @@ function settledApproval(c: PullContext, record: HeadMoveRecord): void {
 
 /**
  * Applies one pull request's decisions in this order: every withdrawal first, then the rest. A pull request is not
- * forgotten while a proven withdrawal for it is unresolved (the dismissal failed), so the next pass tries again; once
- * every withdrawal is done, a pull request closed without merging is forgotten.
+ * forgotten while a proven withdrawal for it is unresolved (the dismissal failed), or while `keep` says it has a hold
+ * whose approval may be live (its outcome must stay so a found approval can be recorded and taken back), so the next
+ * pass tries again; once every withdrawal is done, a pull request closed without merging is forgotten.
  */
-async function applyAll(c: PullContext, decisions: HeadMoveDecision[]): Promise<void> {
-  let unresolved = false
+async function applyAll(
+  c: PullContext,
+  decisions: HeadMoveDecision[],
+  keep: boolean,
+): Promise<void> {
+  let unresolved = keep
   let closedWithdrawn = false
   for (const decision of decisions) {
     if (decision.kind !== 'withdraw') continue
@@ -700,11 +706,24 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         }
         continue
       }
-      // A held approval whose head already has its record (an earlier attempt ended between the record and the outcome) is
-      // looked for before the outcomes are decided: an approval found is recorded first, so the decisions below take it
-      // back like any other (a closed pull request included, whose outcomes would otherwise be forgotten first).
-      const recorded = readHolds.filter((h) => holdHasRecord(store, h))
-      for (const hold of recorded) if (pullEnv !== null) await reDecideHold(pullEnv, hold, got)
+      // A hold whose approval may be live (an unconfirmed write, or a held approval whose head already has its record from
+      // an attempt that ended between the record and the outcome) is looked for before the outcomes are decided: an
+      // approval found is recorded first, so the decisions below take it back like any other (a closed pull request
+      // included, whose outcomes would otherwise be forgotten first).
+      const recorded = readHolds.filter(mayBeLive)
+      let limited = false
+      for (const hold of recorded) {
+        if (pullEnv !== null && (await reDecideHold(pullEnv, hold, got)) === 'stop') {
+          limited = true
+          break
+        }
+      }
+      if (limited) {
+        // GitHub is rate limiting: the rest would fail the same way, and nothing is decided for this pull request
+        unread.push(`${repo}#${number}`)
+        for (const rest of pulls.slice(at + 1)) unread.push(`${rest.repo}#${rest.number}`)
+        break
+      }
       const current = recorded.length > 0 ? store.listOutcomes(repo, number) : outcomes
       if (current.length === 0) continue
       const records = current.map(toRecord)
@@ -728,8 +747,10 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         allJobs,
         log,
       }
-      await applyAll(c, decideHeadMoves({ records, facts: [enriched], viewerLogin: login }))
-      let limited = false
+      // A hold whose approval may be live and was not settled above (not due, past the cap, or its look found nothing it
+      // could rely on) keeps the outcomes: forgotten, a later look could not record the approval to take it back.
+      const keep = store.hasLiveApprovalHold(repo, number)
+      await applyAll(c, decideHeadMoves({ records, facts: [enriched], viewerLogin: login }), keep)
       for (const hold of readHolds) {
         if (recorded.includes(hold)) continue
         if (pullEnv !== null && (await reDecideHold(pullEnv, hold, got)) === 'stop') {
