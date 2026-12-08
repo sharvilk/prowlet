@@ -36,7 +36,17 @@ export const RUNNING_WORDS: readonly string[] = [
   'requested',
 ]
 const OK_CONCLUSIONS: readonly string[] = ['success', 'skipped', 'neutral']
-const FAIL_CONCLUSIONS: readonly string[] = ['failure', 'timed_out', 'cancelled', 'action_required']
+// Every conclusion GitHub documents for a check run or check suite that is not a pass. `startup_failure` (a
+// workflow that never started) and `stale` (a result GitHub set aside) are the author's to fix or re-run, so they
+// count as a failed check; a word outside these lists stays `unknown`.
+const FAIL_CONCLUSIONS: readonly string[] = [
+  'failure',
+  'timed_out',
+  'cancelled',
+  'action_required',
+  'startup_failure',
+  'stale',
+]
 
 function checkRunOutcome(status: unknown, conclusion: unknown): Outcome {
   if (status === 'completed') {

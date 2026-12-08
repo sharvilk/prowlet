@@ -290,8 +290,8 @@ describe('checks', () => {
       'unknown',
     ],
     [
-      'stale and startup_failure conclusions are not in the set',
-      { runs: runsOf(run('optional / x', 'completed', 'stale', 1)) },
+      'a conclusion GitHub may add later',
+      { runs: runsOf(run('optional / x', 'completed', 'startup_failure_v2', 1)) },
       'unknown',
     ],
   ]
@@ -301,10 +301,24 @@ describe('checks', () => {
     })
   }
 
-  for (const conclusion of ['failure', 'timed_out', 'cancelled', 'action_required']) {
+  for (const conclusion of [
+    'failure',
+    'timed_out',
+    'cancelled',
+    'action_required',
+    'startup_failure',
+    'stale',
+  ]) {
     it(`a run that ${conclusion} is failing`, async () => {
       const over = { runs: runsOf(run('optional / x', 'completed', conclusion, 1)) }
       assert.equal((await read(scenario(over))).checks, 'failing')
+    })
+  }
+
+  for (const conclusion of ['success', 'skipped', 'neutral']) {
+    it(`a run that is ${conclusion} passes`, async () => {
+      const over = { runs: runsOf(run('optional / x', 'completed', conclusion, 1)) }
+      assert.equal((await read(scenario(over))).checks, 'passing')
     })
   }
 

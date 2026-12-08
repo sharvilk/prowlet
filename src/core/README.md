@@ -2520,11 +2520,13 @@ the same app, so the same job name in two workflows, or in a push run and a pull
 count: any failure fails. A run with no suite id is never merged with another (a re-run of it can stay failing; that
 fails closed). An entry with a missing or malformed id is `unknown` and is never merged away. The order:
 
-1. any check run or status that failed, required or optional: `failing` (failure, timed_out, cancelled, action_required
-   for runs; failure and error for statuses). Skipped and neutral are not failures. A failure already seen wins even
-   when a read was cut short;
+1. any check run or status that failed, required or optional: `failing` (failure, timed_out, cancelled, action_required,
+   startup_failure and stale for runs; failure and error for statuses). `startup_failure` is a workflow that failed to
+   start and `stale` is a result GitHub set aside; the author fixes the workflow or re-runs, as for a failure. Skipped
+   and neutral are not failures. A failure already seen wins even when a read was cut short;
 2. a check or status read that failed or was cut short (see below): `unreadable`;
-3. a conclusion or state outside the known words (`stale`, `startup_failure`, a word never seen before), a check run status
+3. a conclusion or state outside the known words (every conclusion GitHub documents is classed above or passes; a
+   word never seen before is not), a check run status
    outside `completed` and the running words, or an entry that is not an object or has no name: `unknown`;
 4. the required list unreadable or malformed, which includes a `required_status_checks` rule entry with no context or a bad
    app id, classic `contexts` that are not strings, a classic `required_status_checks` that is not an object, and rules

@@ -58,6 +58,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- A check run that ended `startup_failure` (a workflow that failed to start) or `stale` (a result GitHub set aside)
+  was reported as "a check result was not one PRowlet recognises", a reading limit the pull request's author cannot
+  act on. Both now count as a failed check, so the reason says the checks have not passed and the author sees it;
+  a conclusion GitHub has not documented is still not recognised and still blocks an approval.
 - A branch that is behind its base, where whether the base requires an up-to-date branch could not be read, was
   reported as behind "which needs it up to date", claiming a requirement PRowlet had not read. The reason now says
   only that the branch is behind; the requirement is stated only when it was read, and an unread one is reported as
