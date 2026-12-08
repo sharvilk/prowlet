@@ -21,6 +21,7 @@ import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
   fakeSetup,
   fakeBrowser,
+  fakeLinks,
   fakeWindow,
   fakeWindowClient,
   fixedClock,
@@ -198,6 +199,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     window: windowDouble,
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
+    links: fakeLinks(),
     setup: fakeSetup(),
   }
   return {

@@ -230,13 +230,12 @@ describe('link keys (c and o)', () => {
     })
   })
 
-  it('o shows the link and says a browser comes later', () => {
+  it('o asks to open the link', () => {
     const step = reduce(at(), 'o')
-    assert.equal(step.action, undefined)
-    assert.match(
-      step.state.notice ?? '',
-      /^https:\/\/github\.com\/acme\/api\/pull\/412 .*later change/,
-    )
+    assert.deepEqual(step.action, {
+      kind: 'open',
+      url: 'https://github.com/acme/api/pull/412',
+    })
   })
 
   it('says so when the item has no link', () => {
@@ -252,7 +251,9 @@ describe('link keys (c and o)', () => {
 
 describe('unknown keys and notices', () => {
   it('ignore an unknown key and clear the previous notice', () => {
-    const noticed = reduce(at(), 'o').state
+    const bare = item({ id: 50, repo: null, number: null, url: null })
+    const noticed = reduce(initialState(snapshot({ needsYou: [bare], recent: [] })), 'o').state
+    assert.match(noticed.notice ?? '', /no link/)
     const step = reduce(noticed, 'x')
     assert.equal(step.action, undefined)
     assert.equal(step.state.notice, null)

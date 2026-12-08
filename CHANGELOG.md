@@ -12,6 +12,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `open_links_with` in `config.toml` chooses where PRowlet opens a pull request's link: your default browser (the default), a
+  Chrome profile (`"chrome-profile:Profile 2"`), Chrome incognito (`"chrome-incognito"`), or your own command with `{url}`
+  in it (`"command:open -a Firefox {url}"`, started directly, never through a shell). `o` in `prowlet ui` now opens the link
+  that way, and `prowlet open` starts its window in the same Chrome incognito window or profile so **Open in GitHub** opens
+  where you are signed in. With the default or a command the window's links open in the window's own browser. If Chrome is
+  not installed PRowlet says so in one sentence and uses your default browser. A setting only: `prowlet init` does not ask.
 - A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
   inbox, health, one pull request, usage and recent activity, on 127.0.0.1 only, behind a token made fresh at every start
   (`~/.prowlet/window-token`, readable by you only) that is swapped for a 12-hour session cookie holding a random session

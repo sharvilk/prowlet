@@ -49,6 +49,7 @@ export type Action =
   | { kind: 'pause' }
   | { kind: 'resume' }
   | { kind: 'copy'; url: string }
+  | { kind: 'open'; url: string }
 
 export type Step = { state: UiState; action?: Action }
 
@@ -161,12 +162,7 @@ function onItem(state: UiState, key: Key): Step | undefined {
       return { state, action: { kind: 'copy', url: item.url } }
     case 'o':
       if (item.url === null) return { state: withNotice(state, 'this item has no link') }
-      return {
-        state: withNotice(
-          state,
-          `${item.url}  (opening a browser comes in a later change; c copies the link)`,
-        ),
-      }
+      return { state, action: { kind: 'open', url: item.url } }
     default:
       return undefined
   }

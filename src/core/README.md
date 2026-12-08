@@ -2284,6 +2284,28 @@ a `[github] account` that is not text or not a GitHub login (1 to 39 letters, di
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file, an empty one, or one with no `[github] account` is refused with `` prowlet: <path>: config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (exit 1, nothing opened). A running `start` that finds the file missing, unreadable or without the account keeps the settings it read last and adds one `config_unreadable` history row, like any file that stops reading.
 
+### `open_links_with` (`openLinks.ts`)
+
+A top-level key (above the first `[table]`; under a table it is `unknown setting`), read into `ProwletConfig.openLinksWith`.
+
+```text
+open_links_with = "default"                         { kind: 'default' }              (when unset)
+open_links_with = "chrome-incognito"                { kind: 'chrome-incognito' }
+open_links_with = "chrome-profile:Profile 2"        { kind: 'chrome-profile', profile }
+open_links_with = "command:open -a Firefox {url}"   { kind: 'command', program, args, text }
+```
+
+`parseOpenLinksWith` is strict and never repeats the value. Errors, each as `'open_links_with': <sentence>` with its line:
+not text (`must be "default", ... , in quotes`), any other text (`must be "default", "chrome-incognito", "chrome-profile:<profile folder name>" or "command:<program> <arguments, one of them with {url}>"`), a profile name that is empty, over 64 characters, or holds a slash, backslash, control character, `.` or `..`
+(`the Chrome profile name must be 1 to 64 characters, with no slash, backslash or control character`), a command that is empty, has a quote
+that is never closed, holds a control character, starts with anything but an absolute path or a plain name, puts `{url}` in the program, or has
+no `{url}` in an argument (`the command must contain {url}, which PRowlet replaces with the link`). `describeSettings` lists it
+(`open_links_with = "chrome-incognito"`) only when it is not the default, so `prowlet status`, `prowlet doctor` and the window's Settings
+screen show it. `isPullPageUrl` is the one check of a link before it is opened: exactly `https://github.com/<owner>/<repo>/pull/<number>`.
+`prowlet init` neither asks about it nor writes it. `prowlet open` hands the setting to `chooseBrowser` (`browser.ts`), which adds
+`--incognito` or `--profile-directory=<name>` beside `--app=<launcher file>` when Chrome is installed, and otherwise chooses as before
+with one stderr sentence (`Google Chrome is not installed, so PRowlet used another browser`). Tests: `tests/core/openLinks.test.ts`.
+
 ## The view models and `prowlet inbox` (`views.ts`, `command-inbox.ts`)
 
 `views.ts` turns the rows the store already keeps into plain data. It is pure: no clock (`now` is an argument), no I/O
@@ -2453,7 +2475,7 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It says if already reviewed."), then `review`, which queues the job, or answers "already reviewed at its current head" when there is nothing new |
 | `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
 | `c` | inbox, detail | `copy` the link |
-| `o` | inbox, detail | shows the link and says opening a browser comes in a later change |
+| `o` | inbox, detail | the action `open`: the runner reads `open_links_with` from `config.toml` and gives the item's link to `ports.links.open`; the notice says where it opened ("opened in your default browser: <link>"), or the sentence and the link when it could not, plus the Chrome-not-installed sentence when it fell back |
 | `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only when their input arrived after the question was drawn (input chunks are numbered as they arrive, and the number is noted when the question is drawn): a paste such as `dy`, or a `y` typed while a copy or a refresh was still running, is ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
 | `q` | everywhere but a question | quit, exit 0 |
 | Ctrl-C | everywhere, even a question | quit, exit 130 |

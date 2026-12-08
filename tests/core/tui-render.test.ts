@@ -6,7 +6,7 @@ import { describe, it } from 'node:test'
 
 import { clip, maxScroll, render, widthOf, wrap } from '../../src/core/tui-render.js'
 import type { View } from '../../src/core/tui-render.js'
-import { initialState, reduce } from '../../src/core/tui-state.js'
+import { initialState, reduce, withNotice } from '../../src/core/tui-state.js'
 import type { UiState } from '../../src/core/tui-state.js'
 import {
   NEEDS_FIRST,
@@ -139,11 +139,8 @@ describe('the inbox screen, plain', () => {
   })
 
   it('shows the notice above the key list', () => {
-    const lines = render(keys(inbox(), 'o'), plainView(120, 14))
-    assert.equal(
-      lines[12],
-      '  https://github.com/acme/api/pull/412 (opening a browser comes in a later change; c copies the link)',
-    )
+    const lines = render(withNotice(inbox(), 'opened in your default browser'), plainView(120, 14))
+    assert.equal(lines[12], '  opened in your default browser')
   })
 })
 

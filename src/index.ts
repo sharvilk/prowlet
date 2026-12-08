@@ -20,6 +20,7 @@ import { systemSleeper } from './ports/sleep.js'
 import { nodeTerminal } from './ports/terminal.js'
 import { quietWriter } from './ports/terminalOutput.js'
 import { nodeBrowser } from './ports/browser.js'
+import { nodeLinks } from './ports/links.js'
 import { nodeWindow } from './ports/window.js'
 import { nodeWindowClient } from './ports/windowClient.js'
 
@@ -56,6 +57,7 @@ export function run(
     io.err(`prowlet: ${error.message}\n`)
     return Promise.resolve(EXIT.usage)
   }
+  const browser = nodeBrowser({ env: shell.env })
   return main(
     argv,
     io,
@@ -71,7 +73,14 @@ export function run(
       app,
       window: nodeWindow({ folder: app.paths.folder, files: nodeFiles }),
       windowClient: nodeWindowClient(),
-      browser: nodeBrowser({ env: shell.env }),
+      browser,
+      links: nodeLinks({
+        platform: process.platform,
+        home: shell.home,
+        env: shell.env,
+        browser,
+        programs: nodeProgramFinder,
+      }),
       setup: {
         platform: process.platform,
         uid: process.getuid?.() ?? -1,

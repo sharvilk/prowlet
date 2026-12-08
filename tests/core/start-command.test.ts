@@ -32,6 +32,7 @@ import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 import {
   fakeSetup,
   fakeBrowser,
+  fakeLinks,
   fakeWindow,
   fakeWindowClient,
   fixedClock,
@@ -261,6 +262,7 @@ function rig() {
     window: windowDouble,
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
+    links: fakeLinks(),
     setup,
     get approvalSwitchOverride() {
       return state.approvalSwitch

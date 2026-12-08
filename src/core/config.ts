@@ -12,6 +12,7 @@
 //                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)
 //   [notify]     macos (true or false), webhook ("" or an address)
 //   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; required)
+//   open_links_with  where a pull request's link opens: a top-level key (openLinks.ts)
 //   [window]     port (the local API the window and the menu bar read; 127.0.0.1 only)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
@@ -42,6 +43,8 @@ import {
 } from './limits.js'
 import type { Say } from './limits.js'
 import type { Limits } from './limits.js'
+import { DEFAULT_OPEN_LINKS_WITH, describeOpenLinksWith, parseOpenLinksWith } from './openLinks.js'
+import type { OpenLinksWith } from './openLinks.js'
 import { resolveScheduleConfig } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
 import { checkWebhookUrl } from './webhookPayload.js'
@@ -58,6 +61,8 @@ export type ProwletConfig = {
   github: GithubSettings
   clones: CloneSettings
   window: WindowSettings
+  /** Where a pull request's link opens (`open_links_with`). */
+  openLinksWith: OpenLinksWith
   limits: Limits
   timeouts: Timeouts
   retries: Retries
@@ -94,6 +99,7 @@ export type UnpinnedConfigResult =
   { ok: true; config: UnpinnedConfig } | { ok: false; issues: ConfigIssue[] }
 
 const TOP_LEVEL = [
+  'open_links_with',
   'watch',
   'repos',
   'skip',
@@ -292,6 +298,14 @@ export function resolveUnpinnedConfig(text: string, systemTimeZone: string): Unp
     }
   }
 
+  let openLinksWith = DEFAULT_OPEN_LINKS_WITH
+  const openLinks = root['open_links_with']
+  if (openLinks !== undefined) {
+    const parsed = parseOpenLinksWith(openLinks)
+    if (parsed.ok) openLinksWith = parsed.value
+    else add('open_links_with', parsed.message)
+  }
+
   const limits = resolveTable(root, 'limits', resolveLimits, add)
   const timeouts = resolveTable(root, 'timeouts', resolveTimeouts, add)
   const retries = resolveTable(root, 'retries', resolveRetries, add)
@@ -309,6 +323,7 @@ export function resolveUnpinnedConfig(text: string, systemTimeZone: string): Unp
       github,
       clones,
       window: windowSettings,
+      openLinksWith,
       limits,
       timeouts,
       retries,
@@ -322,7 +337,10 @@ export function resolveUnpinnedConfig(text: string, systemTimeZone: string): Unp
  */
 export function describeSettings(config: ProwletConfig): string[] {
   const clones = config.clones.maxGib === null ? [] : [`clones.max_gib = ${config.clones.maxGib}`]
+  const links =
+    config.openLinksWith.kind === 'default' ? [] : [describeOpenLinksWith(config.openLinksWith)]
   return [
+    ...links,
     ...clones,
     ...describeLimits(config.limits),
     ...describeGiveUp(config.timeouts, config.retries),

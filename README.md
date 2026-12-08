@@ -20,6 +20,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Dismissing an item](#dismissing-an-item)
 - [The terminal UI](#the-terminal-ui)
 - [The window](#the-window)
+- [How links open](#how-links-open)
 - [The local API (for the window and the menu bar)](#the-local-api-for-the-window-and-the-menu-bar)
 - [Coming next: the menu bar](#coming-next-the-menu-bar)
 - [Stop and remove](#stop-and-remove)
@@ -155,6 +156,7 @@ refused.
 | | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
+| (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
 | `[window]` | `port` (47615) | the port of the local API on 127.0.0.1, from 1024 to 65535; it is a setting, not a limit, and takes effect at the next start |
 | `[timeouts]` | `lens_minutes` (10), `topup_minutes` (5), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
@@ -406,7 +408,7 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
 | `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`, so PRowlet replies "already reviewed at its current head" when there is nothing new |
 | `c` | copy the pull request link with `pbcopy`; when that fails it shows the link instead |
-| `o` | show the link. Opening it in a browser comes in a later change, with a setting for how links open |
+| `o` | open the pull request link where `open_links_with` says (your default browser unless set); when it cannot, it shows the link instead |
 | `q`, Ctrl-C | quit |
 
 The screen reads PRowlet's own records and writes nothing except through the actions: each refresh opens the records
@@ -439,6 +441,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   real tab list: the arrow keys, Home and End move between them, and the one you chose stays chosen while the page reads again.
 - **Activity** and **Usage**: the history and what reviews used of your Claude (dollars at API prices, not a bill).
 - **Settings**, read only, with "Change settings in the terminal".
+- **Open in GitHub** is a plain link, so it opens in the browser the window runs in. With `open_links_with` set to Chrome incognito or a Chrome profile, `prowlet open` starts the window in that context (see [How links open](#how-links-open)).
 
 **What the window can do** is exactly four things, each one the very command the terminal runs, with the same checks:
 
@@ -512,6 +515,36 @@ figures it had. If only the lists in the sidebar and the status bar cannot be re
 - **Protection** is described in the source's `SECURITY.md`: the page is served only to this Mac, a request from
   another site or another port of this Mac is refused (except the page itself, and the sign-in form that needs a
   one-time code only you can get), and the long-lived token never leaves its file.
+
+## How links open
+
+`open_links_with` in `config.toml` chooses where PRowlet itself opens a pull request's link (the `o` key of `prowlet ui`)
+and which context `prowlet open` starts its window in. Why it exists: if your GitHub sign-in lives in Chrome incognito
+or in one Chrome profile, a link opened the system's default way lands signed out.
+
+```text
+ open_links_with        o in prowlet ui                          window started by prowlet open
+ "default"              the system opener, with the link         Chrome or Edge as an app window, else the default browser
+ "chrome-incognito"     Chrome in incognito, with the link       Chrome as an app window, in incognito
+ "chrome-profile:NAME"  Chrome with profile NAME, with the link  Chrome as an app window, with profile NAME
+ "command:PROG ... {url}"  PROG ... with {url} replaced          as for "default"
+```
+
+- A pull request link is checked before anything is started: only `https://github.com/<owner>/<repo>/pull/<number>`.
+- A command is split at spaces into a program and arguments (`"..."` or `'...'` keeps spaces together) and started directly,
+  never through a shell; the link goes in where `{url}` is, as part of one argument. It must contain `{url}`. The program is
+  an absolute path or a plain name found on your `PATH`.
+- A Chrome profile is the folder name Chrome uses (`Default`, `Profile 2`), at most 64 characters, with no slash, backslash
+  or control character.
+- Chrome is looked for where `prowlet open` looks for it. If it is not installed, the link opens in your default browser
+  and PRowlet says so in one sentence; `prowlet open` says so and uses Chrome, Edge or your default browser as before.
+- **In the window**, **Open in GitHub** is an ordinary link in the page, so it opens in the browser the window runs in. With
+  `"chrome-incognito"` or `"chrome-profile:..."` `prowlet open` starts the window in that same context, so the link opens
+  where you are signed in. With `"default"` or a command, the window's links open in the window's own browser: the window
+  never asks the service to start a program, so a command is not used for them (use `o` in the terminal, or **Copy link**).
+- The one-time code is still never on a command line: the window is started on the launcher file only, with the flag beside it.
+- `prowlet status`, `prowlet doctor` and the window's Settings screen show the setting when it is not the default.
+- A bad value is refused like any other setting, for example `'open_links_with': the command must contain {url}, which PRowlet replaces with the link`.
 
 ## The local API (for the window and the menu bar)
 

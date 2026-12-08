@@ -9,6 +9,8 @@ import type {
 import type {
   BrowserPort,
   FilePort,
+  LinkOutcome,
+  LinkPort,
   Ports,
   Screen,
   SetupPorts,
@@ -17,6 +19,7 @@ import type {
   WindowListen,
   WindowPort,
 } from '../src/core/ports.js'
+import type { OpenLinksWith } from '../src/core/openLinks.js'
 import type { FileFacts } from '../src/core/runner.js'
 
 /** A clock that only moves when told to. */
@@ -277,6 +280,22 @@ export function fakeBrowser(installed: readonly string[] = []): BrowserPort & {
   return browser
 }
 
+/** A link port that starts nothing: it records the addresses and settings it was given. */
+export function fakeLinks(): LinkPort & {
+  opened: { url: string; setting: OpenLinksWith }[]
+  outcome: LinkOutcome
+} {
+  const links = {
+    opened: [] as { url: string; setting: OpenLinksWith }[],
+    outcome: { ok: true, via: 'your default browser' } as LinkOutcome,
+    open(url: string, setting: OpenLinksWith) {
+      links.opened.push({ url, setting })
+      return Promise.resolve(links.outcome)
+    },
+  }
+  return links
+}
+
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {
   return {
     clock: fixedClock(),
@@ -294,6 +313,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     window: fakeWindow(),
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
+    links: fakeLinks(),
     app: {
       paths: {
         folder: '/home/test/.prowlet',

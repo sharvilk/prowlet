@@ -5,6 +5,7 @@ import type { NotifySettings, ProwletConfig } from './config.js'
 import type { NotifyEvent, NotifyResult } from './notifyEvent.js'
 import type { LocalApiHandle, PageFiles } from './localApi.js'
 import type { LockPort } from './lockfile.js'
+import type { OpenLinksWith } from './openLinks.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
 import type { ApprovalWriter, WithdrawWriter } from './review-writer-types.js'
@@ -295,6 +296,17 @@ export type BrowserPort = {
   launch(file: string, args: readonly string[]): Promise<boolean>
 }
 
+/** What opening a pull request's link did: where it went, and a sentence when that is not what the setting asked for. */
+export type LinkOutcome = { ok: true; via: string; note?: string } | { ok: false; sentence: string }
+
+/**
+ * Opens a pull request's link the way `open_links_with` says. It takes only `https://github.com/<owner>/<repo>/pull/<n>`
+ * and refuses any other address before anything is started; every start is a program and an argument vector, never a shell.
+ */
+export type LinkPort = {
+  open(url: string, setting: OpenLinksWith): Promise<LinkOutcome>
+}
+
 /** Everything a command may use from outside the process. */
 export type Ports = {
   clock: Clock
@@ -315,6 +327,8 @@ export type Ports = {
   windowClient: WindowClient
   /** Starts a browser for `open`. */
   browser: BrowserPort
+  /** Opens a pull request's link where `open_links_with` says. */
+  links: LinkPort
   setup: SetupPorts
   /** Replaces the switch in code (`codeSwitch`) for a whole run; only tests set it, and `src/index.ts` and `src/ports/` never do. */
   approvalSwitchOverride?: boolean | undefined

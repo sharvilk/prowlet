@@ -6,6 +6,7 @@
 //   linux   /usr/bin and /opt: google-chrome(-stable), microsoft-edge(-stable)        default: /usr/bin/xdg-open <url>
 //   win32   Program Files, Program Files (x86), %LOCALAPPDATA%: chrome.exe, msedge.exe default: cmd.exe /c start "" <url>
 
+import type { OpenLinksWith } from './openLinks.js'
 import type { BrowserPort } from './ports.js'
 
 export type BrowserChoice = {
@@ -13,11 +14,21 @@ export type BrowserChoice = {
   name: 'Google Chrome' | 'Microsoft Edge' | 'your default browser'
   file: string
   args: string[]
+  /** One sentence when the choice is not the one asked for (Chrome was asked for and is not installed). */
+  note?: string
+}
+
+/** What finding an installed browser needs. */
+export type BrowserDeps = {
+  platform: string
+  home: string
+  env: Readonly<Record<string, string | undefined>>
+  browser: Pick<BrowserPort, 'executable'>
 }
 
 type Candidate = { name: 'Google Chrome' | 'Microsoft Edge'; paths: string[] }
 
-function candidates(
+export function candidates(
   platform: string,
   home: string,
   env: Readonly<Record<string, string | undefined>>,
@@ -86,7 +97,7 @@ function candidates(
   }
 }
 
-function defaultOpener(
+export function defaultOpener(
   platform: string,
   env: Readonly<Record<string, string | undefined>>,
   url: string,
@@ -107,16 +118,54 @@ function defaultOpener(
   }
 }
 
-/** The program that opens `url` (the launcher file's file:// address): an installed Chrome, else an installed Edge, else the default opener; null where there is none to try. */
+/** The Chrome-only setting's flag for the window: incognito, or a profile folder; null for the other settings. */
+export function chromeFlag(setting: OpenLinksWith): string | null {
+  switch (setting.kind) {
+    case 'chrome-incognito':
+      return '--incognito'
+    case 'chrome-profile':
+      return `--profile-directory=${setting.profile}`
+    default:
+      return null
+  }
+}
+
+/** The path of an installed Google Chrome in a usual place that can be run, or null. */
+export async function findChrome(deps: BrowserDeps): Promise<string | null> {
+  const chrome = candidates(deps.platform, deps.home, deps.env).find(
+    (c) => c.name === 'Google Chrome',
+  )
+  for (const path of chrome?.paths ?? []) {
+    if (await deps.browser.executable(path)) return path
+  }
+  return null
+}
+
+export const NO_CHROME_NOTE = 'Google Chrome is not installed, so PRowlet used another browser'
+
+/**
+ * The program that opens `url` (the launcher file's file:// address): an installed Chrome, else an installed Edge, else
+ * the default opener; null where there is none to try. When `opensWith` asks for a Chrome incognito window or profile,
+ * only Chrome is started with that flag (`--app=<url>` plus the flag); without Chrome the usual choice is made and the
+ * choice carries a sentence saying so.
+ */
 export async function chooseBrowser(
-  deps: {
-    platform: string
-    home: string
-    env: Readonly<Record<string, string | undefined>>
-    browser: Pick<BrowserPort, 'executable'>
-  },
+  deps: BrowserDeps,
   url: string,
+  opensWith?: OpenLinksWith,
 ): Promise<BrowserChoice | null> {
+  const flag = opensWith === undefined ? null : chromeFlag(opensWith)
+  if (flag !== null) {
+    const chrome = await findChrome(deps)
+    if (chrome !== null) {
+      return { name: 'Google Chrome', file: chrome, args: [flag, `--app=${url}`] }
+    }
+  }
+  const choice = await chooseUsual(deps, url)
+  return choice !== null && flag !== null ? { ...choice, note: NO_CHROME_NOTE } : choice
+}
+
+async function chooseUsual(deps: BrowserDeps, url: string): Promise<BrowserChoice | null> {
   for (const candidate of candidates(deps.platform, deps.home, deps.env)) {
     for (const path of candidate.paths) {
       if (await deps.browser.executable(path)) {

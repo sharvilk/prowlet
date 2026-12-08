@@ -375,7 +375,10 @@ const HELP: readonly (readonly [string, string])[] = [
   ],
   ['p', 'pause reviewing, or resume when it is paused'],
   ['c', 'copy the pull request link (macOS pbcopy); shows it when it cannot copy'],
-  ['o', 'show the link; opening a browser comes in a later change'],
+  [
+    'o',
+    'open the pull request link where `open_links_with` in config.toml says (your default browser unless set)',
+  ],
   ['?', 'this help'],
   ['q ctrl-c', 'quit'],
 ]

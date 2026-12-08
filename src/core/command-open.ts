@@ -17,6 +17,10 @@
 //                     at most, when the command removes it. Any that is left is removed by the next `open` and by the
 //                     service's start (core/launcher.ts).
 //
+// With `open_links_with` set to Chrome incognito or a Chrome profile, the window is started in that context
+// (`--incognito` or `--profile-directory=<name>` beside `--app`), so a link in the page opens where GitHub is signed in;
+// without Chrome one sentence says so and the usual browser is used. The code is still only in the launcher file.
+//
 // A state folder that is a link is followed: the owner and mode checks, the token and the launcher all use the
 // folder the link leads to, so a link into a folder that is not yours or is open to others is refused like one.
 
@@ -96,7 +100,7 @@ function notServing(
   return { port: window.port }
 }
 
-async function open({ store, context }: State, print: boolean): Promise<number> {
+async function open({ config, store, context }: State, print: boolean): Promise<number> {
   const { app, window, windowClient, browser, setup } = context.ports
   const served = notServing(store.getState(), await app.lock.inspect())
   if ('sentence' in served) return fail(context, served.sentence)
@@ -210,6 +214,7 @@ async function open({ store, context }: State, print: boolean): Promise<number> 
     const choice = await chooseBrowser(
       { platform: setup.platform, home: setup.home, env: setup.env, browser },
       fileUrl(launcher),
+      config.openLinksWith,
     )
     if (choice === null || !(await browser.launch(choice.file, choice.args))) {
       return fail(
@@ -217,6 +222,7 @@ async function open({ store, context }: State, print: boolean): Promise<number> 
         'no browser could be started; run `prowlet open --print` and paste the address into one',
       )
     }
+    if (choice.note !== undefined) context.io.err(`prowlet: ${choice.note}\n`)
     context.io.out(`Opened PRowlet in ${choice.name}.\n`)
     // The file holds a live code: the service removes it when the browser's form spends the code. Wait for that, but
     // no longer than LAUNCHER_KEEP_MS; the `finally` then removes whatever is left.
