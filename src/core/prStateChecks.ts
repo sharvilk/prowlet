@@ -36,8 +36,9 @@ export const RUNNING_WORDS: readonly string[] = [
   'requested',
 ]
 const OK_CONCLUSIONS: readonly string[] = ['success', 'skipped', 'neutral']
-// Every conclusion GitHub documents for a check run or check suite that is not a pass. `startup_failure` (a
-// workflow that never started) and `stale` (a result GitHub set aside) are the author's to fix or re-run, so they
+// Every conclusion GitHub documents for a check run or check suite that is not a pass. `stale` is a check run
+// GitHub marked stale after it stayed unfinished for more than 14 days; `startup_failure` is documented as a
+// check-suite conclusion and is classed here for completeness. Both are the author's to fix or re-run, so they
 // count as a failed check; a word outside these lists stays `unknown`.
 const FAIL_CONCLUSIONS: readonly string[] = [
   'failure',

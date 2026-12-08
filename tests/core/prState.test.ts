@@ -191,7 +191,7 @@ describe('checks', () => {
     [
       'a required context that is missing',
       { status: statusesOf(...requiredStatuses().slice(1)) },
-      'pending',
+      'not_reported',
     ],
     [
       'a required status that is pending',
@@ -543,6 +543,11 @@ describe('the summary lines', () => {
     ['failing', { checks: 'failing' }, ['Not approvable until the checks pass.']],
     ['pending', { checks: 'pending' }, ['Checks are still running; approval waits for them.']],
     [
+      'a required check that has not reported',
+      { checks: 'not_reported' },
+      ['Not approvable: a required check has not reported.'],
+    ],
+    [
       'unreadable checks',
       { checks: 'unreadable' },
       ['Not approvable: the checks could not be read.'],
@@ -624,6 +629,7 @@ describe('the notes that stop an approval', () => {
   const rows: [string, Partial<PrState>, boolean][] = [
     ['a clear state', {}, false],
     ['a failing check', { checks: 'failing' }, true],
+    ['a required check that has not reported', { checks: 'not_reported' }, true],
     ['a merge conflict', { conflicts: 'conflicting' }, true],
     ['a closed pull request', { state: 'closed' }, true],
     ['a draft', { draft: true }, true],

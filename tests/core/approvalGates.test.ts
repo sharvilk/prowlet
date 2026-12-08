@@ -289,6 +289,7 @@ describe('the reasons a short Comment gives', () => {
       [{ conflicts: 'conflicting' }, 'the pull request has a merge conflict'],
       [{ checks: 'failing' }, 'the checks have not passed'],
       [{ checks: 'pending' }, 'the checks are still running'],
+      [{ checks: 'not_reported' }, 'a required check has not reported'],
       [{ behind: true, requiresUpToDate: 'yes' }, 'the branch is behind its base'],
       [
         { mergeGates: true, checks: 'unknown' },

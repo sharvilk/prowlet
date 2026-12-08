@@ -2498,7 +2498,7 @@ reported as `computing` and the caller reads it again later.
 | `conflicts` | `clean`, `conflicting`, `computing`, `unknown` | `mergeable_state` outside GitHub's known words (`clean`, `dirty`, `blocked`, `behind`, `unstable`, `has_hooks`, `draft`, `unknown`), or a `mergeable` that is not true, false or null: `unknown`. Then `dirty` or `mergeable` false: `conflicting`; `mergeable` null, or `mergeable_state` `unknown` (GitHub's word while it is still working it out): `computing`; else `clean`. `blocked`, `unstable` and `draft` never make a conflict-free pull request conflicting or unknown: `blocked` usually means only that a required review is missing |
 | `behind` | true, false, `unknown` | true when `mergeable_state` is `behind`, or when the compare read (`behind_by`) is above 0; false when it is 0; `unknown` when that read failed or is not a whole number. `mergeable_state` alone is not used to say false: `blocked` hides it. A note when `requiresUpToDate` is `no` |
 | `requiresUpToDate` | `yes`, `no`, `unknown` | `yes` when a rule's `strict_required_status_checks_policy` or classic protection's `strict` is true. `no` only when the rules and classic protection were both read and each flag is a boolean and false. Otherwise `unknown`: classic protection unreadable (and not shown to be not enabled), the rules unreadable, or a strict flag that is missing or not a boolean |
-| `checks` | `passing`, `failing`, `pending`, `none_required`, `unreadable`, `unknown` | below |
+| `checks` | `passing`, `failing`, `pending`, `not_reported`, `none_required`, `unreadable`, `unknown` | below |
 | `mergeGates` | true, false | the rules hold a type that gates a merge without naming a check: `workflows`, `code_scanning` or `required_deployments`. A merge queue is not one: it runs its checks on the merge group after approval, so nothing on the head is hidden |
 | `staleApprovalRule` | `on`, `off`, `unreadable` | below |
 | `draft` | true, false | the pull's `draft` (a missing or non-boolean value is a malformed pull, a `bad_response`) |
@@ -2521,8 +2521,10 @@ count: any failure fails. A run with no suite id is never merged with another (a
 fails closed). An entry with a missing or malformed id is `unknown` and is never merged away. The order:
 
 1. any check run or status that failed, required or optional: `failing` (failure, timed_out, cancelled, action_required,
-   startup_failure and stale for runs; failure and error for statuses). `startup_failure` is a workflow that failed to
-   start and `stale` is a result GitHub set aside; the author fixes the workflow or re-runs, as for a failure. Skipped
+   startup_failure and stale for runs; failure and error for statuses). `stale` is a check run GitHub marked
+   stale after it stayed unfinished for more than 14 days; `startup_failure` is documented by GitHub as a check-suite
+   conclusion and is classed here for completeness, since PRowlet reads check runs. The author fixes the workflow or
+   re-runs, as for a failure. Skipped
    and neutral are not failures. A failure already seen wins even when a read was cut short;
 2. a check or status read that failed or was cut short (see below): `unreadable`;
 3. a conclusion or state outside the known words (every conclusion GitHub documents is classed above or passes; a
@@ -2532,10 +2534,14 @@ fails closed). An entry with a missing or malformed id is `unknown` and is never
    app id, classic `contexts` that are not strings, a classic `required_status_checks` that is not an object, and rules
    that could not be read: `unreadable`;
 5. a rule type in `mergeGates` is present: `unknown`;
-6. a required check that stands `unknown` (above): `unknown`; one that is missing, or whose run or status is still running
+6. a required check that stands `unknown` (above): `unknown`; one whose run or status is still running
    (`queued`, `in_progress`, `pending`, `waiting` or `requested` for runs, `pending` for statuses): `pending`. An optional
    run or status still running also gives `pending`, because a later failure could land after an approval; the one
-   exception is an optional run whose status is `waiting` (a deployment waiting for a person), which does not block;
+   exception is an optional run whose status is `waiting` (a deployment waiting for a person), which does not block.
+   Otherwise a required check with no run and no status of its name at all (none read as running, so none is called
+   running) is `not_reported`: the posted reason is "a required check has not reported" and the note reads "Not
+   approvable: a required check has not reported.", which the author can act on by fixing the workflow or the
+   required name. When one required check is missing and another is running, the answer is `pending`;
 7. classic protection and the branch endpoint both unreadable, so classic's required checks are not known:
    `unreadable`, in place of `passing` or `none_required`;
 8. no required check: `none_required`; else `passing`.

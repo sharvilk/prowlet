@@ -767,8 +767,8 @@ describe('property: approve only when every precondition holds', () => {
       },
       currentHead: pick([HEAD, HEAD, HEAD, 'y']),
       facts: {
-        authorLogin: pick(['alice', 'alice', 'owner', null]),
-        viewerLogin: pick(['owner', 'owner', 'owner', null]),
+        authorLogin: pick(['alice', 'alice', 'owner', 'Owner', 'ALICE', null]),
+        viewerLogin: pick(['owner', 'owner', 'owner', 'OWNER', null]),
         authorAssociation: pick(['MEMBER', 'OWNER', 'COLLABORATOR', 'COLLABORATOR', 'NONE', null]),
         fork: pick([false, false, false, true]),
         requestedOnlyViaTeam: pick([false, false, false, true]),
@@ -801,6 +801,21 @@ describe('property: approve only when every precondition holds', () => {
             clearState(HEAD, { staleApprovalRule: 'off' }),
             clearState('c'.repeat(40)),
             null,
+            // the rest of what the state can say: some approve (none required, behind a base that does not
+            // ask for an up-to-date branch, a requirement met), the others each block alone
+            clearState(HEAD, { checks: 'none_required' }),
+            clearState(HEAD, { checks: 'pending' }),
+            clearState(HEAD, { checks: 'unreadable' }),
+            clearState(HEAD, { checks: 'unknown', checkUnclassified: true }),
+            clearState(HEAD, { conflicts: 'computing' }),
+            clearState(HEAD, { draft: true }),
+            clearState(HEAD, { state: 'closed' }),
+            clearState(HEAD, { baseRef: 'develop' }),
+            clearState(HEAD, { mergeGates: true }),
+            clearState(HEAD, { behind: true, requiresUpToDate: 'no' }),
+            clearState(HEAD, { behind: true, requiresUpToDate: 'yes' }),
+            clearState(HEAD, { behind: 'unknown', requiresUpToDate: 'unknown' }),
+            clearState(HEAD, { behind: false, requiresUpToDate: 'yes' }),
           ]),
         ),
         acceptStaleApproval: pick([false, true]),
@@ -883,7 +898,13 @@ describe('property: approve only when every precondition holds', () => {
     ['head unchanged', (i) => i.verdict.reviewedHead === i.currentHead],
     ['author known', (i) => i.facts.authorLogin !== null],
     ['viewer known', (i) => i.facts.viewerLogin !== null],
-    ['author is not the viewer', (i) => i.facts.authorLogin !== i.facts.viewerLogin],
+    [
+      'author is not the viewer',
+      (i) =>
+        i.facts.authorLogin === null ||
+        i.facts.viewerLogin === null ||
+        i.facts.authorLogin.toLowerCase() !== i.facts.viewerLogin.toLowerCase(),
+    ],
     [
       'author trusted',
       (i) => ['MEMBER', 'OWNER', 'COLLABORATOR'].includes(i.facts.authorAssociation ?? ''),
@@ -894,12 +915,32 @@ describe('property: approve only when every precondition holds', () => {
     ['publish is post', (i) => i.publish === 'post'],
     ['owner switch on', (i) => i.approval.ownerSwitch],
     ['state read', (i) => i.approval.state !== null],
-    // the next five read the state, and are judged only when there is one: its absence is the line above
+    // the next ten read the state, and are judged only when there is one: its absence is the line above
     [
       'state is for the reviewed head',
       (i) => i.approval.state === null || i.approval.state.headSha === i.verdict.reviewedHead,
     ],
-    ['checks passing', (i) => i.approval.state === null || i.approval.state.checks === 'passing'],
+    [
+      'checks passing',
+      (i) =>
+        i.approval.state === null ||
+        i.approval.state.checks === 'passing' ||
+        i.approval.state.checks === 'none_required',
+    ],
+    ['pull request open', (i) => i.approval.state === null || i.approval.state.state === 'open'],
+    ['not a draft', (i) => i.approval.state === null || !i.approval.state.draft],
+    [
+      'base branch as reviewed',
+      (i) => i.approval.state === null || i.approval.state.baseRef === 'main',
+    ],
+    [
+      'up to date, or not required to be',
+      (i) =>
+        i.approval.state === null ||
+        i.approval.state.behind === false ||
+        i.approval.state.requiresUpToDate === 'no',
+    ],
+    ['no merge gates', (i) => i.approval.state === null || !i.approval.state.mergeGates],
     ['no conflict', (i) => i.approval.state === null || i.approval.state.conflicts === 'clean'],
     [
       'stale-approval rule on or accepted',
@@ -934,6 +975,9 @@ describe('property: approve only when every precondition holds', () => {
   const failed = (i: PolicyInput): string[] =>
     PRECONDITIONS.filter(([, holdsHere]) => !holdsHere(i)).map(([name]) => name)
   const holds = (i: PolicyInput): boolean => failed(i).length === 0
+
+  // half the inputs are fully random, half start from an approving input and differ in a field or two
+  const mix = (n: number): PolicyInput => (n % 2 === 0 ? random() : nearlyGood())
 
   const mangle = (i: PolicyInput): PolicyInput => {
     const o = i as unknown as {
@@ -977,8 +1021,7 @@ describe('property: approve only when every precondition holds', () => {
     let approvals = 0
     const alone = new Map<string, number>(PRECONDITIONS.map(([name]) => [name, 0]))
     for (let n = 0; n < 20000; n++) {
-      // half the inputs are fully random, half start from an approving input and differ in a field or two
-      const drawn = n % 2 === 0 ? random() : nearlyGood()
+      const drawn = mix(n)
       const i = n % 4 === 0 || n % 16 === 1 ? mangle(drawn) : drawn
       const d = on(i)
       assert.equal(d.kind === 'approve', holds(i), JSON.stringify(i))
@@ -988,39 +1031,59 @@ describe('property: approve only when every precondition holds', () => {
     }
     assert.ok(approvals > 100, `only ${approvals} approvals were generated`)
     // every precondition must be the one and only failure in some inputs, so each gate is tested by itself
-    // (the least any of them got was 41 with this seed; the floor leaves room for a change to the draws)
+    // (the least any of them got was 29 with this seed; the floor leaves room for a change to the draws)
     const thin = [...alone].filter(([, count]) => count < 25)
     assert.deepEqual(thin, [], 'preconditions that were the only failure in fewer than 25 inputs')
   })
 
   it('a mangled input never approves and never throws', () => {
+    let mangleOnly = 0
     for (let n = 0; n < 5000; n++) {
-      const i = mangle(random())
+      const drawn = mix(n)
+      const wouldHold = holds(drawn)
+      const i = mangle(drawn)
       assert.notEqual(on(i).kind, 'approve')
+      if (wouldHold) mangleOnly++
     }
+    assert.ok(mangleOnly >= 100, `only ${mangleOnly} inputs had the mangle as their only failure`)
   })
 
   it('with the real switch, approve happens exactly when every precondition holds', () => {
+    let holding = 0
     for (let n = 0; n < 5000; n++) {
-      const i = n % 4 === 0 ? mangle(random()) : random()
-      assert.equal(decidePublication(i).kind === 'approve', holds(i), JSON.stringify(i))
+      const drawn = mix(n)
+      const i = n % 4 === 0 ? mangle(drawn) : drawn
+      const approved = decidePublication(i).kind === 'approve'
+      assert.equal(approved, holds(i), JSON.stringify(i))
+      if (approved) holding++
     }
+    assert.ok(holding >= 100, `only ${holding} approving inputs were generated`)
   })
 
   it('with the switch passed off, nothing ever approves', () => {
+    let wouldApprove = 0
     for (let n = 0; n < 5000; n++) {
-      const i = n % 4 === 0 ? mangle(random()) : random()
+      const drawn = mix(n)
+      const i = n % 4 === 0 ? mangle(drawn) : drawn
+      if (holds(i)) wouldApprove++
       assert.notEqual(decideWithSwitch(i, false).kind, 'approve')
     }
+    assert.ok(wouldApprove >= 100, `only ${wouldApprove} inputs would approve with the switch on`)
   })
 
   it('an own pull request is never anything but silent, whatever else holds', () => {
+    let otherwiseApprovable = 0
     for (let n = 0; n < 5000; n++) {
-      const i = random()
+      const i = mix(n)
       i.facts.authorLogin = 'Owner'
       i.facts.viewerLogin = 'owner'
+      if (failed(i).length === 1) otherwiseApprovable++
       assert.deepEqual(on(i), { kind: 'silent', reason: 'own_pull_request', noFindingsDue: false })
     }
+    assert.ok(
+      otherwiseApprovable >= 100,
+      `only ${otherwiseApprovable} inputs had nothing else failing`,
+    )
   })
 })
 

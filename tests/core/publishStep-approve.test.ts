@@ -187,6 +187,11 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       'the checks are still running',
     ],
     [
+      'a required check that has not reported',
+      { prState: clearState(HEAD, { checks: 'not_reported' }) },
+      'a required check has not reported',
+    ],
+    [
       'unreadable checks',
       { prState: clearState(HEAD, { checks: 'unreadable' }) },
       'approving is left to the reviewer',
@@ -382,6 +387,19 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     const t = build({ ...APPROVE, prState: clearState(HEAD, { checks: 'failing' }) })
     const step = await t.step()
     assert.equal(step.notification?.summary, 'Not approved because: the checks have not passed.')
+  })
+
+  it('a required check that has not reported is told as that, to the author and to the owner, never as running', async () => {
+    const t = build({ ...APPROVE, prState: clearState(HEAD, { checks: 'not_reported' }) })
+    const step = await t.step()
+    assert.equal(
+      step.notification?.summary,
+      'Not approved because: a required check has not reported.',
+    )
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes('a required check has not reported'), body)
+    assert.ok(body.includes('- Not approvable: a required check has not reported.'), body)
+    assert.ok(!body.includes('still running'), body)
   })
 
   it('a finding the verifier dropped is not approved over, and the owner is told the exact reason', async () => {

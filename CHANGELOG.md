@@ -58,10 +58,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- A check run that ended `startup_failure` (a workflow that failed to start) or `stale` (a result GitHub set aside)
-  was reported as "a check result was not one PRowlet recognises", a reading limit the pull request's author cannot
-  act on. Both now count as a failed check, so the reason says the checks have not passed and the author sees it;
-  a conclusion GitHub has not documented is still not recognised and still blocks an approval.
+- A check run that ended `stale` (GitHub marks a run stale when it stays unfinished for more than 14 days) or
+  `startup_failure` (GitHub documents it for check suites; it is classed here for completeness, since PRowlet reads
+  check runs) was reported as "a check result was not one PRowlet recognises", a reading limit the pull request's
+  author cannot act on. Both now count as a failed check, so the reason says the checks have not passed and the
+  author sees it; a conclusion GitHub has not documented is still not recognised and still blocks an approval.
+- A required check that has not reported at all (no check run and no status of that name on the head) was called
+  "the checks are still running", though nothing had been read as running. It now has its own reason, "a required
+  check has not reported", which the author can act on (a misnamed or path-filtered required check stays in this
+  state until the workflow or the name is fixed). A required check that is running still reads as running, and an
+  approval is still held in both cases.
 - A branch that is behind its base, where whether the base requires an up-to-date branch could not be read, was
   reported as behind "which needs it up to date", claiming a requirement PRowlet had not read. The reason now says
   only that the branch is behind; the requirement is stated only when it was read, and an unread one is reported as

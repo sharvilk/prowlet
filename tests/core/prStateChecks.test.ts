@@ -51,13 +51,13 @@ describe('classic required checks seen by a non-admin', () => {
 
   it('reads them from the branch endpoint when classic protection is unreadable', async () => {
     const branch = ok(branchBody('non_admins', ['ci / x']))
-    assert.equal(await checksOf({ ...none, branch }), 'pending')
+    assert.equal(await checksOf({ ...none, branch }), 'not_reported')
     assert.equal(
       await checksOf({ ...none, branch, status: statusesOf(status('ci / x', 'success', 1)) }),
       'passing',
     )
     const forbidden = json(403, { message: 'Forbidden' })
-    assert.equal(await checksOf({ ...none, classic: forbidden, branch }), 'pending')
+    assert.equal(await checksOf({ ...none, classic: forbidden, branch }), 'not_reported')
   })
 
   it('an enforcement level of off, or no protection, means none from classic', async () => {
@@ -77,7 +77,7 @@ describe('classic required checks seen by a non-admin', () => {
     assert.equal(await checksOf(withRun), 'passing')
     assert.equal(
       await checksOf({ ...withRun, runs: runsOf(run('ci / x', 'completed', 'success', 1, 99)) }),
-      'pending',
+      'not_reported',
     )
   })
 
@@ -86,7 +86,10 @@ describe('classic required checks seen by a non-admin', () => {
     assert.equal(await checksOf({ ...none, branch: broken }), 'unreadable')
     assert.equal(await checksOf({ branch: broken }), 'unreadable')
     assert.equal(await checksOf({ branch: ok({ protected: true }) }), 'unreadable')
-    assert.equal(await checksOf({ ...none, rules: needs('ci / y'), branch: broken }), 'pending')
+    assert.equal(
+      await checksOf({ ...none, rules: needs('ci / y'), branch: broken }),
+      'not_reported',
+    )
     assert.equal(
       await checksOf({
         ...none,
@@ -141,14 +144,14 @@ describe('required checks that name an app', () => {
     [
       'another app run of that name',
       { runs: runsOf(run('ci / x', 'completed', 'success', 1, 99)) },
-      'pending',
+      'not_reported',
     ],
     [
       'a run that names no app',
       { runs: runsOf(run('ci / x', 'completed', 'success', 1)) },
       'unknown',
     ],
-    ['nothing of that name', { runs: runsOf() }, 'pending'],
+    ['nothing of that name', { runs: runsOf() }, 'not_reported'],
   ]
   for (const [name, over, expected] of cases) {
     it(`${name} is ${expected}`, async () => {
@@ -180,7 +183,7 @@ describe('required checks that name an app', () => {
       })
     const over = { rules: ok([]), status: statusesOf(), runs: run15 }
     assert.equal(await checksOf({ ...over, classic: some(15) }), 'passing')
-    assert.equal(await checksOf({ ...over, classic: some(16) }), 'pending')
+    assert.equal(await checksOf({ ...over, classic: some(16) }), 'not_reported')
     assert.equal(await checksOf({ ...over, classic: some(-1) }), 'passing')
     assert.equal(await checksOf({ ...over, classic: some(null) }), 'passing')
     const statusOnly = {
@@ -365,7 +368,7 @@ describe('required lists that cannot be read', () => {
       }),
       'passing',
     )
-    assert.equal(await checksOf({ ...base, runs: runsOf(), status: statusesOf() }), 'pending')
+    assert.equal(await checksOf({ ...base, runs: runsOf(), status: statusesOf() }), 'not_reported')
   })
 })
 

@@ -105,6 +105,7 @@ const STATES: (PrState | 'throws' | undefined)[] = [
   clearState(HEAD, { checks: 'none_required' }),
   clearState(HEAD, { checks: 'failing' }),
   clearState(HEAD, { checks: 'pending' }),
+  clearState(HEAD, { checks: 'not_reported' }),
   clearState(HEAD, { checks: 'unreadable' }),
   clearState(HEAD, { conflicts: 'conflicting' }),
   clearState(HEAD, { conflicts: 'computing' }),
