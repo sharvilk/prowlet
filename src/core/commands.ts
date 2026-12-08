@@ -4,6 +4,7 @@
 
 import { approvalsCommand } from './command-approvals.js'
 import { doctorCommand } from './command-doctor.js'
+import { inboxCommand } from './command-inbox.js'
 import { initCommand } from './command-init.js'
 import { logCommand } from './command-log.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
@@ -89,6 +90,16 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'status',
     summary: 'running? last check, queue, reviews today, what is next',
     handler: statusCommand,
+  },
+  {
+    name: 'inbox',
+    synopsis: 'inbox',
+    summary: 'what needs you, what finished lately, and whether PRowlet is healthy',
+    options: {
+      synopsis: '--json',
+      summary: 'print as JSON',
+    },
+    handler: inboxCommand,
   },
   {
     name: 'queue',

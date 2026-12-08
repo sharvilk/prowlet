@@ -3635,6 +3635,52 @@ describe('the request reserve', () => {
   }
   const reserveRows = () => store.listEvents(100).filter((e) => e.kind === 'request_reserve')
 
+  it('holds the notification sender too: a waiting item is not read while the reserve holds, and is read after', async () => {
+    const r = rig()
+    r.state.config = LIMITED
+    budget(r, () => 120)
+    const id = store.raiseNotification({
+      kind: 'draft_ready',
+      jobId: 1,
+      repo: 'acme/api',
+      number: 7,
+      headSha: 'a'.repeat(40),
+      title: 'Pull request 7',
+      summary: null,
+      counts: null,
+      reviewId: null,
+      condition: null,
+      episode: null,
+      dry: false,
+      createdAt: T0 - 2 * 60 * MIN,
+    })
+    assert.ok(id)
+    store.markHandled(id, T0 - 2 * 60 * MIN)
+    // first due during the hold, after the first response has shown the budget is low
+    store.deferTouchCheck(id, T0 + 4 * MIN)
+    const reads = () => r.gh.paths('/repos/acme/api/pulls/7').length
+    let beforeReset = -1
+    let retryAtReset: number | null | undefined
+    r.state.onSleep = () => {
+      // called on waking: the reading at the reset counts what the turns inside the hold sent
+      if (r.clock.now() <= RESET) beforeReset = reads()
+      if (r.clock.now() === RESET) {
+        retryAtReset = store.listInboxCandidates(5).find((n) => n.id === id)?.touchRetryAt
+      }
+      if (r.clock.now() >= T0 + 45 * MIN) r.send('SIGTERM')
+    }
+    await r.run('start')
+    assert.equal(
+      beforeReset,
+      0,
+      'the read that fell due during the hold was refused, so nothing was sent',
+    )
+    // refused at the head-move wake inside the hold (T0+5) and put off 30 minutes; if that cadence changes,
+    // move the due time so it still falls inside the hold
+    assert.equal(retryAtReset, T0 + 5 * MIN + 30 * MIN)
+    assert.ok(reads() > 0, 'it is read after the reserve is over, once its 30-minute retry is due')
+  })
+
   it('stops the pass at the first response under the reserve, waits for the reset, then runs again', async () => {
     const r = rig()
     r.state.config = LIMITED

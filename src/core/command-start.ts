@@ -216,7 +216,10 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
         store,
         // Built from the settings in force at each send, so a `[notify]` change applies at once.
         notifier: { send: (event) => context.ports.notifier(state.config.notify).send(event) },
-        github: app.github(),
+        // The reminder and touch-sweep reads are background checks: they wait while the request reserve holds (a
+        // refused read is an unknown answer, looked at again 30 minutes later, or 6 hours for an item over a day old)
+        // and count toward it.
+        github: reserve.guard(observed),
         clock,
         deadlines: context.ports.deadlines,
         stop,

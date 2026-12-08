@@ -26,18 +26,16 @@ import { NOT_PINNED_SENTENCE } from './account.js'
 import { describeSettings } from './config.js'
 import type { CommandContext } from './commands.js'
 import { formatAge, formatSize } from './history.js'
-import { breakerHold, readBreaker } from './breaker.js'
-import { readStoredReserve } from './reserve.js'
 import { readUnrecognised } from './limitSignals.js'
 import { MAX_SEND_ATTEMPTS } from './notifySender.js'
 import { channelName } from './notifyEvent.js'
 import { serviceFacts } from './service.js'
-import { formatCount, formatUsd, isMarked, orDash } from './usage.js'
-import { attemptsOf, totalsOf } from './usageReport.js'
+import { formatCount, formatUsd, orDash } from './usage.js'
+import { readHealth } from './views.js'
 import { createScheduling } from './scheduling.js'
 import { describeNextAction } from './scheduler.js'
 import { watchesNothing } from './watch-scope.js'
-import { formatLocal, localDay } from './zonedTime.js'
+import { formatLocal } from './zonedTime.js'
 import { EXIT_OK, usage, withState } from './command-common.js'
 import type { State } from './command-common.js'
 
@@ -54,11 +52,16 @@ async function report({ config, store, context }: State): Promise<number> {
   const zone = config.schedule.timeZone
   const held = await app.lock.inspect()
   const state = store.getState()
-  const jobs = store.listJobs(['queued', 'backlog', 'reviewing', 'failed'])
-  const count = (s: string): number => jobs.filter((j) => j.state === s).length
+  const health = readHealth(store, held, zone, now)
+  const { queue, today: usedToday } = health
 
   const lines: string[] = []
-  lines.push(row('service', held.held ? `running (process ${held.pid})` : 'not running'))
+  lines.push(
+    row(
+      'service',
+      health.service.running ? `running (process ${health.service.pid})` : 'not running',
+    ),
+  )
   const facts = await serviceFacts(context.ports)
   if (facts.kind !== 'unsupported') {
     lines.push(
@@ -87,32 +90,30 @@ async function report({ config, store, context }: State): Promise<number> {
   lines.push(
     row(
       'last check',
-      state.lastPassAt === null ? 'never' : `${formatAge(now - state.lastPassAt)} ago`,
+      health.lastCheckAt === null ? 'never' : `${formatAge(now - health.lastCheckAt)} ago`,
     ),
   )
   lines.push(
     row(
       'queue',
-      `${count('reviewing')} reviewing · ${count('queued')} queued · ${count('backlog')} backlog · ${count('failed')} failed`,
+      `${queue.reviewing} reviewing · ${queue.queued} queued · ${queue.backlog} backlog · ${queue.failed} failed`,
     ),
   )
-  const today = store.reviewsOn(localDay(now, zone))
   const cap = config.schedule.dailyCap
   lines.push(
-    row('today', cap === null ? `${today} reviews, no daily cap` : `${today} of ${cap} reviews`),
+    row(
+      'today',
+      cap === null
+        ? `${usedToday.reviews} reviews, no daily cap`
+        : `${usedToday.reviews} of ${cap} reviews`,
+    ),
   )
 
   // Counts attempts (a failed or stopped run is one too), so it can exceed the `today` row's finished reviews.
-  const day = localDay(now, zone)
-  const usedToday = totalsOf(
-    attemptsOf(store.listUsage(now - 2 * 24 * 60 * 60 * 1000)).filter(
-      (a) => localDay(a.at, zone) === day,
-    ),
-  )
   lines.push(
     row(
       'usage',
-      `today ${usedToday.attempts} ${usedToday.attempts === 1 ? 'attempt' : 'attempts'} · ${orDash(usedToday.outputTokens, formatCount)} output tokens · ${orDash(usedToday.costUsd, formatUsd)}${isMarked(usedToday) ? '*' : ''} API-equivalent${isMarked(usedToday) ? ' (* some figures were not reported or are partial)' : ''}; \`prowlet usage\` shows more`,
+      `today ${usedToday.attempts} ${usedToday.attempts === 1 ? 'attempt' : 'attempts'} · ${orDash(usedToday.outputTokens, formatCount)} output tokens · ${orDash(usedToday.costUsd, formatUsd)}${usedToday.partial ? '*' : ''} API-equivalent${usedToday.partial ? ' (* some figures were not reported or are partial)' : ''}; \`prowlet usage\` shows more`,
     ),
   )
 
@@ -218,23 +219,23 @@ async function report({ config, store, context }: State): Promise<number> {
   if (watchesNothing(config.watch)) {
     lines.push(row('watching', 'nothing: list repositories under [repos] in config.toml'))
   }
-  if (state.paused) {
-    const since = state.pausedAt === null ? '' : ` ${formatAge(now - state.pausedAt)} ago`
+  if (health.paused !== null) {
+    const since = health.paused.since === null ? '' : ` ${formatAge(now - health.paused.since)} ago`
     lines.push(
       row(
         'paused',
-        state.pausedFor === 'usage-limit'
+        health.paused.by === 'prowlet'
           ? `by PRowlet${since}: the Claude usage limit kept coming back; the queue is kept, and \`prowlet resume\` starts reviewing again`
           : `by you${since}; \`prowlet resume\` starts reviewing again`,
       ),
     )
   }
-  if (!held.held && count('reviewing') > 0) {
+  if (health.interrupted) {
     lines.push(
       row('interrupted', 'a review was cut off; it goes back in the queue at the next start'),
     )
   }
-  if (state.adminPause !== null) {
+  if (health.adminSwitchedOff) {
     lines.push(
       row(
         'condition',
@@ -243,7 +244,7 @@ async function report({ config, store, context }: State): Promise<number> {
     )
   }
   // A saved hold means a running service is holding; one left by a service that stopped says nothing.
-  const reserveHold = held.held ? readStoredReserve(state.requestReserve, now) : null
+  const reserveHold = health.reserve
   if (reserveHold !== null) {
     const whole =
       reserveHold.budget !== null && reserveHold.limit >= reserveHold.budget
@@ -256,9 +257,8 @@ async function report({ config, store, context }: State): Promise<number> {
       ),
     )
   }
-  const breaker = readBreaker(state.breaker)
-  if (breaker.raised) {
-    const hold = breakerHold(breaker, now)
+  if (health.breaker !== null) {
+    const hold = health.breaker.until
     lines.push(
       row(
         'condition',

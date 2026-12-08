@@ -25,9 +25,25 @@ const event: NotifyEvent = {
 }
 
 describe('cleanLine', () => {
+  it('drops every default-ignorable character and keeps ordinary text', () => {
+    assert.equal(cleanLine('a\u00adb\u3164c\uffa0d\ufe0fe\u{e0100}f', 100), 'abcdef')
+    assert.equal(cleanLine('caf\u00e9 na\u00efve 日本語 😀 👍🏽', 100), 'café naïve 日本語 😀 👍🏽')
+    assert.equal(cleanLine('👩\u200d💻', 100), '👩💻')
+  })
+
   it('turns line breaks and tabs into one space and drops control and invisible characters', () => {
     const bidi = String.fromCodePoint(0x202e)
     assert.equal(cleanLine(`a\nb\r\n\tc${bidi}d\u0000e\u001b[31m`, 100), 'a b cde[31m')
+  })
+
+  it('drops the Arabic letter mark, the grapheme joiner, the Mongolian vowel separator and tag characters', () => {
+    const tag = String.fromCodePoint(0xe0041, 0xe007f, 0xe0000, 0xe0fff)
+    assert.equal(cleanLine(`a\u061cb\u034fc\u180ed${tag}e`, 100), 'abcde')
+    assert.equal(cleanLine('a\u00e9\u0301b', 100), 'a\u00e9\u0301b')
+    assert.equal(
+      cleanLine(`a${String.fromCodePoint(0xe1000)}b`, 100),
+      `a${String.fromCodePoint(0xe1000)}b`,
+    )
   })
 
   it('cuts to the limit with an ellipsis, counting characters not bytes', () => {

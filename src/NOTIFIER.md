@@ -62,6 +62,13 @@ the sender and the touched check around it are described under "How it is wired"
             after 5 min, three tries, then           (item marked reminded, same
             recorded as given up (one history        transaction); a pass that raised
             line)                                    one drains again at once
+                                                                 │
+                                                  ▼ the touch sweep, last (same 5 reads per pass)
+                                                  reminded items still untouched (and items with
+                                                  nothing to send to, an hour after they were recorded):
+                                                  ─► touched: marked; untouched: again after 1 h in its
+                                                     first day, then 6 h; unreadable: 30 min, then 6 h
+                                                  GitHub reads go through the request reserve's guard
 ```
 
 Where each part is: `src/core/notifications.ts` (the rows and how each is built), `src/core/notifySender.ts` (the
@@ -103,7 +110,8 @@ characters); for a decision that needs the owner,
 ### Touched
 
 An item waiting on the owner counts as touched when GitHub shows any of these (read through the read-only port, only
-for items that are four hours old and not yet reminded, five pull requests per pass at most):
+by the reminder step for items that are four hours old and not yet reminded, and by the touch sweep below for items already
+past their reminder; five pull requests per pass at most between the two):
 
 | What GitHub shows | Read |
 | --- | --- |
@@ -125,8 +133,41 @@ the read and the writer alike, once the 10-minute token cache expires.
 A condition (`breaker`, `usage_limit`) has no pull request: it is touched when the condition has cleared in the state
 database, with no request (for the two `usage_limit` notices: when PRowlet's own pause ended with `prowlet resume`, or when
 the administrator episode ended with a review that worked). A read that fails (a network error, 5xx, 403, a body of an unexpected shape) leaves the item
-untouched and is tried again 30 minutes later; a touched item is marked with the time PRowlet saw it (`lastTouchedAt`;
+untouched and is tried again 30 minutes later (an item over a day old: 6 hours later, at the reminder step or in the sweep); a touched item is marked with the time PRowlet saw it (`lastTouchedAt`;
 GitHub gives no better time) and is never read again.
+
+#### The touch sweep
+
+The reminder step looks at an item once, when its reminder is due, and the one-reminder rule stays as it was. An item that is
+still untouched afterwards, or whose reminder never applied (nothing to send to, or a send given up: those rows are marked
+reminded without one), would otherwise stay untouched for good, so after the reminders each pass sweeps them:
+
+```text
+ sender pass:  drain ─► reminders (due items, 5 reads at most) ─► sweep (the rest of the same 5)
+ sweep rows:   draft_ready / needs_you about a pull request, not dry, reminded = 1, untouched,
+               touch_retry_at empty or due; never-looked-at rows first, then the oldest look, then id
+   touched   ─► markTouched
+   untouched ─► looked at again after SWEEP_EARLY_MS (1 h) if sent under SWEEP_EARLY_WINDOW_MS (24 h) ago, else SWEEP_LATE_MS (6 h)
+   unknown   ─► looked at again after TOUCH_RETRY_MS (30 min)
+```
+
+Condition rows are left out (the state database decides them), and dry rows are never read. The reads per hour are
+bounded by the number of due rows, not by how often the pass runs: each row is read at most once an hour in its first
+day (twice if its answers cannot be read) and once every 6 hours after, 5 rows a pass at most (each is one request for the pull request and, while it is open
+and has a draft, a second for the review). The loop kicks the sender at the top of every turn (a turn is a watch pass, a
+review, or an idle wait of a few seconds up to the 60-second poll), so a backlog of N untouched rows costs about N reads
+an hour on the first day. The sender reads through the request reserve's guard, like the other background checks: its
+reads count toward `reserve_requests`, and while the reserve holds a read is refused, which `readTouch` turns into an
+unknown answer, looked at again `TOUCH_RETRY_MS` (30 minutes) later; reminders wait the same way, so a reminder can
+wait for the hold plus up to 30 minutes. An unknown answer in the sweep backs off like an untouched one: after
+`TOUCH_RETRY_MS` in the item's first day and `SWEEP_LATE_MS` (6 hours) after, so an item that can never be read
+costs at most two reads an hour on its first day and one in six hours after. `readTouch` is not widened here: an item with no review id (`readTouch` then reads only the
+pull request) that the owner answered with a review of their own is not seen while the pull request stays open on the same head.
+An item with nothing to send to, or a send given up, is first looked at an hour after it was recorded
+(`listTouchSweep`'s `firstLookAfterMs`), not seconds after PRowlet created its draft. `readTouch` reads a 404 for the
+pending review as "deleted", and GitHub shows a pending review only to its author: if the owner switches `gh` to
+another account, a sweep look in that window marks the draft touched for good while it is still pending. The sweep
+reads more often than the one reminder read did, so that window matters more; the README tells the owner.
 
 ### Limits and failures
 

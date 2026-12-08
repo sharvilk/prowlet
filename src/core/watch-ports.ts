@@ -118,6 +118,20 @@ export type NotificationStore = {
   listUnsent(now: number, limit: number): StoredNotification[]
   /** The newest `limit` rows of every kind, dry ones included, oldest first. */
   listRecent(limit: number): StoredNotification[]
+  /**
+   * The rows the inbox may list as waiting on its owner, newest first: `draft_ready` and `needs_you` (a
+   * notice about PRowlet itself included), not a dry run, and not touched since sent (or since created,
+   * while unsent). Unlike `listWaiting` it ignores reminders and retry times, and it is not cut to the
+   * newest rows of the table. At most `limit`; the newest win. A condition notice that no longer stands
+   * still counts toward the limit, because the state that says so is not in the table.
+   */
+  listInboxCandidates(limit: number): StoredNotification[]
+  /**
+   * What can supersede the given candidates: for each pull request they are about, the rows newer than the
+   * oldest candidate of that pull request that are not dry runs and not reminders, of any kind. Candidates
+   * without a pull request are ignored. Order is not specified.
+   */
+  listSupersedingNotifications(candidates: readonly StoredNotification[]): StoredNotification[]
   /** Rows not yet sent and not a dry run, whatever their retry time. */
   countUnsent(): number
   /** Rows given up on after `maxAttempts` failed sends and still stored (the table keeps only the newest `notifications_kept`, when that is set). */
@@ -132,6 +146,14 @@ export type NotificationStore = {
   markSendFailed(id: number, now: number, retryAt: number, maxAttempts: number): 'retry' | 'gave_up'
   /** Sent `draft_ready` and `needs_you` rows nobody was reminded about and nobody touched, whose touched check is not waiting for a retry. */
   listWaiting(now: number): WaitingNotification[]
+  /**
+   * Sent `draft_ready` and `needs_you` rows about a pull request that the reminders no longer cover
+   * (`reminded = 1`: the reminder went out, there was nothing to send to, or a send was given up), not a
+   * dry run, not a condition notice, not touched since sent, and due: its next check time has come, or, never
+   * checked, it was sent at least `firstLookAfterMs` ago. Never-checked rows first, then the oldest check time,
+   * then the id; at most `limit`.
+   */
+  listTouchSweep(now: number, limit: number, firstLookAfterMs: number): WaitingNotification[]
   markTouched(id: number, now: number): void
   /** Marks the item reminded and writes its `reminder` row, in one transaction; false when it was already reminded. */
   raiseReminder(id: number, reminder: NewNotification): boolean

@@ -248,8 +248,8 @@ notifications id, job_id, kind,       the notification outbox, one row per item 
            dry, created_at,           a condition is raised once per episode), dry (recorded, never sent), created_at,
            notified_at, attempts,     notified_at (sent, or given up on, or nothing to send to; null while it waits; the last two are also marked reminded, so no reminder is read for them),
            retry_at,                  attempts and retry_at (failed sends), last_touched_at, reminded, reminder_of (the
-           last_touched_at,           item a `reminder` row is about), touch_retry_at (a failed read of GitHub is
-           reminded, reminder_of,     tried again after it); written in the transaction of the outcome that caused it
+           last_touched_at,           item a `reminder` row is about), touch_retry_at (when the touched check looks next: the retry after a failed read of GitHub, or the sweep's next look);
+           reminded, reminder_of,     written in the transaction of the outcome that caused it
            touch_retry_at             (`finish`, `releaseClaim`, `abandonClaim` take the row); the newest `notifications_kept` rows are
                                       kept when that is set (none is removed otherwise), removing only handled ones
 review_days day (primary key, local      how many reviews were started on that local day, for the daily cap; a review
@@ -789,8 +789,8 @@ The notifier's channels (`notifier.ts`, `notifyMacos.ts`, `notifyWebhook.ts`) ar
 The notification outbox is part of the store: `raiseNotification` (null when the episode was already raised),
 `listUnsent` (not sent, not dry, not waiting for a retry), `countUnsent`, `countGivenUp(maxAttempts)` (rows recorded after that many failed sends, not dry, still stored), `markSent`, `markHandled` (nothing to send to:
 recorded as handled and never reminded about), `markSendFailed` (a retry, then `gave_up` at the limit, also never
-reminded about), `listWaiting`, `markTouched`, `raiseReminder` (marks the item reminded and writes its
-`reminder` row in one transaction, so a reminder is never raised twice), `deferTouchCheck` and `listRecent`. The ports
+reminded about), `listWaiting`, `listTouchSweep(now, limit, firstLookAfterMs)` (untouched `draft_ready` and `needs_you` rows about a pull request that are already `reminded`, not dry, whose touch check is due, or, never checked, that were sent at least `firstLookAfterMs` ago; never-checked first, then the oldest check, then id; no new column or index), `markTouched`, `raiseReminder` (marks the item reminded and writes its
+`reminder` row in one transaction, so a reminder is never raised twice), `deferTouchCheck`, `listRecent`, `listInboxCandidates(limit)` (the inbox's waiting rows by SQL, the newest `limit`, whatever the touch-retry or reminder state) and `listSupersedingNotifications(candidates)` (for each candidate's pull request, the non-dry, non-reminder rows newer than its oldest candidate, by SQL over the notifications table, with no new index). The ports
 the sender needs are `Ports.notifier(settings)` (the real one is `createNotifier`; `start` calls it with the `[notify]` settings in force at each send, so a change in config.toml applies without a restart) and `Ports.deadlines` (the real one is
 `systemSleeper`, a separate sleeper so a send's time limit never moves the loop's clock in a test).
 

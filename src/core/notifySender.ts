@@ -10,6 +10,10 @@
 //                              ▼  (after every send is out, so a slow GitHub never delays one)
 //                      reminders: items waiting 4 h that nobody touched ─► one `reminder` row each
 //                                     (GitHub read only for due items, a few per pass, stoppable)
+//                              │
+//                              ▼  (what is left of the same read budget)
+//                      sweep: items already past their reminder (or never sent anywhere) that nobody
+//                             touched ─► read again when due; touched ─► marked, untouched ─► later
 //
 // A sent row records `notifiedAt`. A row whose send failed or timed out is tried again after
 // RETRY_AFTER_MS, up to MAX_SEND_ATTEMPTS, then it is recorded as handled (with a history line) so
@@ -36,9 +40,16 @@ import type { NotifyResult } from './notifyEvent.js'
 export const SEND_LIMIT_MS = 30_000
 export const MAX_SEND_ATTEMPTS = 3
 export const RETRY_AFTER_MS = 5 * 60_000
-/** Pull requests read per pass to see whether they were touched. */
+/** Pull requests read per pass to see whether they were touched, reminders and the sweep together. */
 export const MAX_TOUCH_READS = 5
+/** When a read of GitHub could not tell, the item is looked at again after this long. */
 export const TOUCH_RETRY_MS = 30 * 60_000
+/** Sweep: an untouched item is looked at again this often during the first day after it was sent. */
+export const SWEEP_EARLY_MS = 60 * 60_000
+/** Sweep: how long after it was sent an item counts as new. */
+export const SWEEP_EARLY_WINDOW_MS = 24 * 60 * 60_000
+/** Sweep: after the first day an untouched item is looked at again this often. */
+export const SWEEP_LATE_MS = 6 * 60 * 60_000
 /** Rows sent per pass; the rest wait for the next turn. */
 const SEND_BATCH = 20
 
@@ -66,6 +77,17 @@ function classify(results: readonly NotifyResult[]): 'sent' | 'nothing_to_send' 
   if (results.some((r) => r.status === 'sent')) return 'sent'
   if (results.every((r) => r.status === 'unavailable')) return 'nothing_to_send'
   return 'failed'
+}
+
+/** How long an untouched item that was sent at `notifiedAt` waits before it is looked at again. */
+function sweepEvery(item: { notifiedAt: number | null }, now: number): number {
+  const age = item.notifiedAt === null ? 0 : now - item.notifiedAt
+  return age < SWEEP_EARLY_WINDOW_MS ? SWEEP_EARLY_MS : SWEEP_LATE_MS
+}
+
+/** When the reminder step or the sweep looks again at an item whose answer could not be read: after TOUCH_RETRY_MS in its first day, then with the late wait. */
+function sweepRetry(item: { notifiedAt: number | null }, now: number): number {
+  return sweepEvery(item, now) === SWEEP_EARLY_MS ? TOUCH_RETRY_MS : SWEEP_LATE_MS
 }
 
 export function createSender(deps: SenderDeps): Sender {
@@ -191,11 +213,13 @@ export function createSender(deps: SenderDeps): Sender {
     })
   }
 
+  /** Pull requests read so far in this pass, reminders and sweep together. */
+  let reads = 0
+
   /** Raises the reminders that are due; true when it raised any. */
   async function reminders(): Promise<boolean> {
     let raised = false
     const due = remindersDue(store.listWaiting(clock.now()), clock)
-    let reads = 0
     for (const item of due) {
       if (stop.aborted || reads >= MAX_TOUCH_READS) return raised
       reads++
@@ -206,13 +230,44 @@ export function createSender(deps: SenderDeps): Sender {
       const now = clock.now()
       if (touch === 'touched') store.markTouched(item.id, now)
       else if (touch === 'untouched') {
-        raised = store.raiseReminder(item.id, reminderNotification(item, now)) || raised
-      } else store.deferTouchCheck(item.id, now + TOUCH_RETRY_MS)
+        if (store.raiseReminder(item.id, reminderNotification(item, now))) {
+          raised = true
+          // Just read: the sweep's first look comes after the usual wait, not in this same pass.
+          store.deferTouchCheck(item.id, now + sweepEvery(item, now))
+        }
+      } else store.deferTouchCheck(item.id, now + sweepRetry(item, now))
     }
     return raised
   }
 
+  /**
+   * Looks again at untouched items the reminders no longer cover (their reminder went out, there was
+   * nothing to send to, or a send was given up), with what is left of the pass's read budget, so an item
+   * the owner handled later still leaves the inbox. An untouched item is looked at again after an hour
+   * during its first day and after six hours later; an unreadable one after TOUCH_RETRY_MS in its first day and
+   * after six hours later, so an item that can never be read costs no more than two reads an hour, then one in six.
+   */
+  async function sweep(): Promise<void> {
+    const room = MAX_TOUCH_READS - reads
+    if (room <= 0 || stop.aborted) return
+    // An item that never had a reminder read (nothing to send to, or a send given up) is first looked at an hour
+    // after it was recorded, like the sweep's own wait, not seconds after PRowlet made its draft.
+    for (const item of store.listTouchSweep(clock.now(), room, SWEEP_EARLY_MS)) {
+      if (stop.aborted) return
+      reads++
+      const touch = await untilStopped(
+        readTouch(deps.github, item, store.getState(), clock.now(), stop),
+      )
+      if (touch === undefined) return
+      const now = clock.now()
+      if (touch === 'touched') store.markTouched(item.id, now)
+      else if (touch === 'untouched') store.deferTouchCheck(item.id, now + sweepEvery(item, now))
+      else store.deferTouchCheck(item.id, now + sweepRetry(item, now))
+    }
+  }
+
   async function pass(): Promise<void> {
+    reads = 0
     // A failure in either step must never reach the loop; the next turn tries again.
     try {
       await drain()
@@ -225,6 +280,12 @@ export function createSender(deps: SenderDeps): Sender {
       if (await reminders()) await drain()
     } catch {
       // the items are still waiting
+    }
+    if (stop.aborted) return
+    try {
+      await sweep()
+    } catch {
+      // the items are still there; the next pass looks again
     }
   }
 

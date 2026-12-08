@@ -12,6 +12,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each
+  about hourly for a day, then every 6 hours), what finished in the last day, and whether
+  PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
+  one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
 - PRowlet is pinned to the GitHub account it was set up with. `prowlet init` records the account `gh` has active as
   `[github] account` in `config.toml` and says which one; PRowlet then asks `gh auth token --user <login>`, so a later
   `gh auth switch` no longer makes its reads, drafts, approvals and dismissals go out as another account. If `gh` is not
@@ -20,6 +24,19 @@ release. This file is not part of the npm package; each GitHub release quotes it
   setting keeps using the active `gh` account, and `prowlet status` and `prowlet doctor` say it is not pinned and how to
   pin it; nothing is written to your config on its own. `init` lists the pin among the changes it asks about when you
   run it again.
+
+### Changed
+
+- A draft that is ready or an item that needs you is now checked again for whether you handled it (the pull request
+  merged, closed or got a new head, or its draft was sent or deleted): about hourly for a day after its notification,
+  then every 6 hours, including items that had no notification channel. Before, it was checked once, at its 4-hour
+  reminder. `prowlet inbox` drops an item once a check finds it handled. The reminder still goes out at most once. These
+  reads, and the reminder's, now count toward `reserve_requests` and wait while it holds. Right after the update, every
+  item waiting from before is looked at once, 5 per pass: with the service idle (a pass a minute) that is about 300
+  reads an hour, so a backlog of 1000 items takes about 3 hours (up to 2 requests per read). An item with nothing to
+  send to is first looked at an hour after it was recorded. An answer that cannot be read, at the reminder or later, is
+  tried again after 30 minutes in the item's first day and every 6 hours after (the reminder's check used to retry
+  every 30 minutes for good).
 
 ### Fixed
 
@@ -32,6 +49,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   with such an approval, or one whose approval write was not confirmed, is no longer forgotten before it is looked
   for, so an approval found on it is still taken back; and an unconfirmed approval is no longer given up on because
   its review list could not be read.
+- Notifications and `prowlet inbox` now drop every character Unicode marks as default-ignorable (the soft hyphen, the
+  Hangul fillers, the variation selectors including the supplement, the Arabic letter mark, the combining grapheme
+  joiner, the Mongolian vowel separator and the tag characters) from text taken from a pull request.
 
 ## [0.1.0-beta.5] - 2026-12-07
 
