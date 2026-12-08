@@ -516,6 +516,27 @@ describe('doctor: the service', () => {
     )
   })
 
+  it('a startup file without ExitTimeOut warns and names the fix; the current file does not warn', async () => {
+    const old = launchdPlist(FILE_INPUT).replace(
+      / {2}<key>ExitTimeOut<\/key>\n {2}<integer>\d+<\/integer>\n/,
+      '',
+    )
+    assert.ok(!old.includes('ExitTimeOut'))
+    const m = await machine({ files: { [PLIST]: old } })
+    const warn = (await m.checks()).by('service.stop_wait')
+    assert.equal(warn.status, 'warn')
+    assert.equal(warn.fix, 'Run `prowlet service install`.')
+    const short = launchdPlist(FILE_INPUT).replace(
+      /<key>ExitTimeOut<\/key>\s*<integer>\d+<\/integer>/,
+      '<key>ExitTimeOut</key><integer>60</integer>',
+    )
+    assert.ok(short.includes('<integer>60</integer>'))
+    const low = await machine({ files: { [PLIST]: short } })
+    assert.equal((await low.checks()).by('service.stop_wait').status, 'warn')
+    const current = await machine({})
+    assert.ok(!(await current.checks()).parsed.checks.some((r) => r.id === 'service.stop_wait'))
+  })
+
   it("a Homebrew node's versioned path matches the stable link the service file holds", async () => {
     const cellar = '/opt/homebrew/Cellar/node/26.5.0/bin/node'
     const link = '/opt/homebrew/opt/node/bin/node'

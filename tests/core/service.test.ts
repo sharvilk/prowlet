@@ -10,6 +10,7 @@ import { checkoutLimitMs } from '../../src/core/runner.js'
 import {
   PLIST_MARKER,
   reviewLimitMs,
+  EXIT_TIMEOUT_SECONDS,
   launchdPlist,
   systemdUnit,
   waitForHeartbeat,
@@ -64,6 +65,8 @@ const GOLDEN_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
   </dict>
   <key>ThrottleInterval</key>
   <integer>30</integer>
+  <key>ExitTimeOut</key>
+  <integer>180</integer>
   <key>StandardOutPath</key>
   <string>/home/test/.prowlet/prowlet.log</string>
   <key>StandardErrorPath</key>
@@ -101,6 +104,11 @@ WantedBy=default.target
 describe('the startup files', () => {
   it('the LaunchAgent is exactly this text', () => {
     assert.equal(launchdPlist(INPUT), GOLDEN_PLIST)
+  })
+
+  it('the LaunchAgent gives launchd 180 seconds between SIGTERM and SIGKILL', () => {
+    assert.match(launchdPlist(INPUT), /<key>ExitTimeOut<\/key>\s*<integer>180<\/integer>/)
+    assert.equal(EXIT_TIMEOUT_SECONDS, 180)
   })
 
   it('the systemd unit is exactly this text', () => {
@@ -153,6 +161,58 @@ describe('service install', () => {
     const bootout = r.calls.findIndex((c) => c.startsWith('launchctl bootout'))
     const bootstrap = r.calls.findIndex((c) => c.startsWith('launchctl bootstrap'))
     assert.ok(bootout >= 0 && bootstrap > bootout)
+  })
+
+  it('an installed file from before ExitTimeOut counts as changed: it is rewritten and the service reloaded', async () => {
+    const withoutIt = GOLDEN_PLIST.replace(
+      '  <key>ExitTimeOut</key>\n  <integer>180</integer>\n',
+      '',
+    )
+    assert.notEqual(withoutIt, GOLDEN_PLIST)
+    const r = await rig({ passOnSleep: 1, files: { [PLIST]: withoutIt }, loaded: true })
+    const { code } = await r.prowlet('service', 'install')
+    assert.equal(code, 0)
+    assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)
+    const bootout = r.calls.findIndex((c) => c.startsWith('launchctl bootout'))
+    const bootstrap = r.calls.findIndex((c) => c.startsWith('launchctl bootstrap'))
+    assert.ok(bootout >= 0 && bootstrap > bootout)
+  })
+
+  it("a slow bootout gets the old job's whole ExitTimeOut, and bootstrap waits until it has finished", async () => {
+    const r = await rig({ passOnSleep: 1, files: { [PLIST]: OLD_PLIST }, loaded: true })
+    const run = r.ports.processes.run
+    const timeouts: number[] = []
+    r.ports.processes.run = (file, args, o) => {
+      if (args[0] === 'bootout') timeouts.push(o?.timeoutMs ?? 0)
+      return run(file, args, o)
+    }
+    const { code } = await r.prowlet('service', 'install')
+    assert.equal(code, 0)
+    assert.equal(timeouts.length, 1)
+    assert.ok((timeouts[0] ?? 0) >= (EXIT_TIMEOUT_SECONDS + 10) * 1000, String(timeouts[0]))
+  })
+
+  it('a bootout that times out with the old service still loaded stops the reload before bootstrap and says so', async () => {
+    const r = await rig({ files: { [PLIST]: OLD_PLIST }, loaded: true })
+    const run = r.ports.processes.run
+    r.ports.processes.run = (file, args, o) =>
+      args[0] === 'bootout' ? Promise.resolve({ ...ran(1), timedOut: true }) : run(file, args, o)
+    const { code, err } = await r.prowlet('service', 'install')
+    assert.equal(code, 1)
+    assert.ok(err.includes('the running service did not stop (it took too long)'), err)
+    assert.ok(!err.includes('Login Items'), err)
+    assert.ok(!r.calls.some((c) => c.startsWith('launchctl bootstrap')))
+  })
+
+  it('remove says a slow stop was too slow, not that it failed, and keeps the file', async () => {
+    const r = await rig({ files: { [PLIST]: GOLDEN_PLIST }, loaded: true })
+    const run = r.ports.processes.run
+    r.ports.processes.run = (file, args, o) =>
+      args[0] === 'bootout' ? Promise.resolve({ ...ran(1), timedOut: true }) : run(file, args, o)
+    const { code, err } = await r.prowlet('service', 'remove')
+    assert.equal(code, 1)
+    assert.ok(err.includes('the service did not stop in time'), err)
+    assert.ok(r.files.files.has(PLIST))
   })
 
   it('the same file that is not loaded is loaded without a rewrite', async () => {

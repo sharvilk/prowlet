@@ -56,6 +56,7 @@ import { findViewerReviews, listReviews } from './publishFacts.js'
 import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
 import type { PostSettings } from './watch-scope.js'
+import type { WithdrawWriter } from './review-writer-types.js'
 import { withdrawApproval } from './withdraw.js'
 import type { WithdrawReason } from './withdraw.js'
 import type { GithubHttp, StoredApprovalHold, StoredOutcome, WatchStore } from './watch-ports.js'
@@ -502,7 +503,14 @@ async function applyWithdraw(
     c.report.wouldWithdraw++
     return true
   }
-  const done = await withdrawApproval(approval.writer(), {
+  let writer: WithdrawWriter
+  try {
+    writer = approval.writer()
+  } catch {
+    // No writer is handed out once a stop is asked for: the withdrawal waits for the next pass.
+    return false
+  }
+  const done = await withdrawApproval(writer, {
     repo,
     number,
     reviewId: decision.reviewId,

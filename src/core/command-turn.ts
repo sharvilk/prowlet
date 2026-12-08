@@ -68,6 +68,7 @@ import {
   withState,
 } from './command-common.js'
 import type { State } from './command-common.js'
+import { attemptGate } from './stopGate.js'
 
 /** `start` exits with this when another PRowlet holds the lock: a service manager reads it as a failure and tries again. */
 export const EXIT_BUSY = 75
@@ -553,6 +554,16 @@ export async function claimAndReview(
       say(`${prefix}; review: ${label} was stopped and is back in the queue`)
       return { code: STOPPED, ran: true }
     }
+    // One gate for the whole publish attempt: the stop is looked at once, at the approval record or the first write,
+    // whichever comes first. A stop before it sends nothing and the job is queued again; after it, the attempt finishes.
+    const gate = attemptGate(stop)
+    const approval = approvalStepInput(
+      store,
+      deps.config,
+      target,
+      () => clock.now(),
+      context.ports.approvalSwitchOverride,
+    )
     const step = await publishStep({
       job,
       panel: record.panel,
@@ -562,22 +573,34 @@ export async function claimAndReview(
       dry,
       state: watcherState(store, deps.account),
       publish: resolveRepo(deps.config, target.repo).settings.publish,
-      approval: approvalStepInput(
-        store,
-        deps.config,
-        target,
-        () => clock.now(),
-        context.ports.approvalSwitchOverride,
-      ),
+      approval: {
+        ...approval,
+        logApproval: () => {
+          // A throw here sends the publisher down its Comment path, whose write the gate then refuses.
+          if (!gate.admit()) throw new Error('a stop was requested')
+          return approval.logApproval()
+        },
+      },
       readState: (repo, number) => readPrState(publishHttp, repo, number),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
       notified,
       now: clock.now(),
       http: publishHttp,
-      writer: () => app.approvalWriter(),
+      writer: () => app.approvalWriter(gate),
       sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
     })
+    if (step.stopped === true) {
+      // A stop that arrived during the publish step's reads, before its first write: nothing was sent, so the job is queued again.
+      settle(() => store.abandonClaim(job.jobId, clock.now(), ticket.day))
+      log({
+        kind: 'review_requeued',
+        ...target,
+        detail: 'the review was stopped: back in the queue',
+      })
+      say(`${prefix}; review: ${label} was stopped and is back in the queue`)
+      return { code: STOPPED, ran: true }
+    }
     const doneAt = clock.now()
     finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt, notified)
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`

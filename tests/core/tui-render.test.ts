@@ -108,7 +108,7 @@ describe('the inbox screen, plain', () => {
   })
 
   it('ends every question with (y/n) and keeps the number of a long name', () => {
-    const long = item({ id: 9, repo: 'praycom/360-dunham-insights', number: 1234 })
+    const long = item({ id: 9, repo: 'octo/insights-dashboard-web', number: 1234 })
     const base = initialState(snapshot({ needsYou: [long], recent: [] }))
     for (const key of ['d', 'R']) {
       for (const width of [80, 60, 30]) {
@@ -119,16 +119,16 @@ describe('the inbox screen, plain', () => {
     }
     assert.equal(
       render(keys(base, 'R'), plainView(80, 12)).at(-1),
-      ' Review again praycom/360-dunham-insights#1234? (y/n)',
+      ' Review again octo/insights-dashboard-web#1234? (y/n)',
     )
     assert.equal(
       render(keys(base, 'R'), plainView(52, 12)).at(-1),
-      ' Review again …ycom/360-dunham-insights#1234? (y/n)',
+      ' Review again …o/insights-dashboard-web#1234? (y/n)',
     )
   })
 
   it('leaves the last column empty on the key line and the question', () => {
-    const long = item({ id: 9, repo: 'praycom/360-dunham-insights', number: 1234 })
+    const long = item({ id: 9, repo: 'octo/insights-dashboard-web', number: 1234 })
     const base = initialState(snapshot({ needsYou: [long], recent: [] }))
     for (const width of [80, 100]) {
       for (const state of [base, keys(base, 'd'), keys(base, 'R'), keys(base, '?')]) {

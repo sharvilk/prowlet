@@ -8,6 +8,7 @@ import type { LockPort } from './lockfile.js'
 import type { OpenLinksWith } from './openLinks.js'
 import type { ReviewRunner } from './reviewRecord.js'
 import type { ClearCheck } from './runner.js'
+import type { AttemptGate } from './stopGate.js'
 import type { ApprovalWriter, WithdrawWriter } from './review-writer-types.js'
 import type { SessionDetector } from './scheduling.js'
 import type { GithubHttp, TokenSource, WatchStore } from './watch-ports.js'
@@ -154,8 +155,10 @@ export type AppPorts = {
   /**
    * The approval path's writer: the drafts and Comments, the fixed-event approval, and the dismissal of
    * PRowlet's own approval; built on first use, then the same instance. Held only by the publish step's approval branch and the head-move pass; same token source.
+   * Each call hands out a writer behind the attempt's gate (`attemptGate`): once the gate has said no, every call answers
+   * `refused_after_stop` and sends nothing; once it has said yes, a stop changes nothing.
    */
-  approvalWriter(): ApprovalWriter & WithdrawWriter
+  approvalWriter(gate: AttemptGate): ApprovalWriter & WithdrawWriter
   /** Looks for the owner's open Claude Code sessions. */
   sessions(): SessionDetector
   /** Disk space PRowlet's own clones use, in bytes (0 when there are none). */

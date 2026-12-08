@@ -62,6 +62,19 @@ const SYSTEM_FOLDERS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
 const LAUNCHCTL = '/bin/launchctl'
 const TOOL_TIMEOUT_MS = 30_000
 const THROTTLE_SECONDS = 30
+/**
+ * The most launchd waits after SIGTERM before it sends SIGKILL (its default is 20 s); a service that is not writing
+ * exits at once. A publish attempt that has sent its first write finishes whatever a stop does. Worst case of that
+ * attempt, at the limits: an approval whose inline comments GitHub refuses makes three writes (the post, its retry
+ * without inline comments, and the draft that stands in for a failed approval), each a token read of 15 s and a
+ * request of 30 s, 45 s each, 135 s; then 15 s to end a review in flight (10 s grace for its `claude` group) and
+ * release the lock: 150 s, rounded up to 180. The reads that confirm an ambiguous failure (30 s each, one retry each)
+ * can add more; an attempt killed there is recovered by the next start, which looks at the pull request's reviews before
+ * it writes. systemd already waits 90 s, so the unit needs nothing.
+ */
+export const EXIT_TIMEOUT_SECONDS = 180
+/** `launchctl bootout` waits for the loaded job to exit, up to that job's `ExitTimeOut`; this is how long it is given. */
+const BOOTOUT_TIMEOUT_MS = (EXIT_TIMEOUT_SECONDS + 30) * 1000
 /** A Homebrew node's versioned path; the formula's `opt/<formula>/bin/node` link survives upgrades. */
 const HOMEBREW_NODE = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/
 
@@ -149,6 +162,8 @@ export function launchdPlist(input: FileInput): string {
     '  </dict>',
     '  <key>ThrottleInterval</key>',
     `  <integer>${THROTTLE_SECONDS}</integer>`,
+    '  <key>ExitTimeOut</key>',
+    `  <integer>${EXIT_TIMEOUT_SECONDS}</integer>`,
     '  <key>StandardOutPath</key>',
     `  <string>${xml(input.logPath)}</string>`,
     '  <key>StandardErrorPath</key>',
@@ -227,6 +242,7 @@ async function runTool(
   ports: ServicePorts,
   file: string,
   args: readonly string[],
+  timeoutMs = TOOL_TIMEOUT_MS,
 ): Promise<{ ok: boolean; why: string; short: string; stdout: string }> {
   const { setup } = ports
   const env = setup.env
@@ -239,7 +255,7 @@ async function runTool(
         XDG_RUNTIME_DIR: env['XDG_RUNTIME_DIR'],
         DBUS_SESSION_BUS_ADDRESS: env['DBUS_SESSION_BUS_ADDRESS'],
       },
-      timeoutMs: TOOL_TIMEOUT_MS,
+      timeoutMs,
     })
     if (ran.timedOut)
       return { ok: false, why: 'it took too long', short: 'it took too long', stdout: '' }
@@ -573,7 +589,21 @@ export async function installService(
     }
   }
   if (plan.kind === 'launchd') {
-    if (loaded) await runTool(ports, LAUNCHCTL, ['bootout', `${domain(setup)}/${SERVICE_LABEL}`])
+    if (loaded) {
+      const out = await runTool(
+        ports,
+        LAUNCHCTL,
+        ['bootout', `${domain(setup)}/${SERVICE_LABEL}`],
+        BOOTOUT_TIMEOUT_MS,
+      )
+      // The new file is loaded only once the old service is gone; bootstrapping beside a job still stopping is refused.
+      if (!out.ok && (await isLoaded(ports, 'launchd'))) {
+        return {
+          ok: false,
+          reason: `the running service did not stop (${out.why}); it may still be finishing a GitHub write. The new file is in place: run \`prowlet service install\` again in a minute`,
+        }
+      }
+    }
     const ran = await runTool(ports, LAUNCHCTL, ['bootstrap', domain(setup), plan.file])
     if (!ran.ok) {
       return { ok: false, reason: bootstrapRefused(setup, plan.file, ran.short) }
@@ -639,10 +669,21 @@ export async function removeService(ports: ServicePorts): Promise<Outcome> {
   if (loaded) {
     const ran =
       manager.kind === 'launchd'
-        ? await runTool(ports, LAUNCHCTL, ['bootout', `${domain(setup)}/${SERVICE_LABEL}`])
+        ? await runTool(
+            ports,
+            LAUNCHCTL,
+            ['bootout', `${domain(setup)}/${SERVICE_LABEL}`],
+            BOOTOUT_TIMEOUT_MS,
+          )
         : await runTool(ports, 'systemctl', ['--user', 'disable', '--now', SYSTEMD_UNIT])
     if (!ran.ok) {
-      return { ok: false, reason: `the service could not be stopped (${ran.why})` }
+      return {
+        ok: false,
+        reason:
+          ran.why === 'it took too long'
+            ? `the service did not stop in time (it may still be finishing a GitHub write); the file is left in place, run \`prowlet service remove\` again in a minute`
+            : `the service could not be stopped (${ran.why})`,
+      }
     }
   }
   if (existing !== undefined) {
