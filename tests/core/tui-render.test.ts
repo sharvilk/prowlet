@@ -45,7 +45,7 @@ describe('the inbox screen, plain', () => {
       '',
       '--------------------------------------------------------------------------------',
       '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
-      ' j/k move  enter open  d dismiss  R ask for review  p pause  ? help  q quit',
+      ' j/k move  enter open  d dismiss  R review again  p pause  ? help  q quit',
     ])
   })
 
@@ -64,7 +64,7 @@ describe('the inbox screen, plain', () => {
       '',
       '-'.repeat(120),
       '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
-      ' j/k move  enter open  d dismiss  R ask for review  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
+      ' j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
     ])
   })
 
@@ -104,10 +104,7 @@ describe('the inbox screen, plain', () => {
     const asked = render(keys(inbox(), 'd'), plainView(80, 12))
     assert.equal(asked[11], ' Dismiss acme/api#412 from your inbox on this Mac only? (y/n)')
     const review = render(keys(inbox(), 'R'), plainView(80, 12))
-    assert.equal(
-      review[11],
-      ' Ask for a fresh review of acme/api#412? It says if already reviewed. (y/n)',
-    )
+    assert.equal(review[11], ' Review again acme/api#412? It says if already reviewed. (y/n)')
   })
 
   it('ends every question with (y/n) and keeps the number of a long name', () => {
@@ -122,11 +119,11 @@ describe('the inbox screen, plain', () => {
     }
     assert.equal(
       render(keys(base, 'R'), plainView(80, 12)).at(-1),
-      ' Ask for a fresh review of praycom/360-dunham-insights#1234? (y/n)',
+      ' Review again praycom/360-dunham-insights#1234? (y/n)',
     )
     assert.equal(
       render(keys(base, 'R'), plainView(52, 12)).at(-1),
-      ' Ask for a fresh review of …am-insights#1234? (y/n)',
+      ' Review again …ycom/360-dunham-insights#1234? (y/n)',
     )
   })
 
@@ -215,7 +212,7 @@ describe('the other screens, plain', () => {
       'esc backspace',
       'refresh',
       'dismiss',
-      'ask for a fresh review of the pull request',
+      'review the pull request again',
       'pause',
       'copy',
       'browser',
