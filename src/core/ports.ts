@@ -176,8 +176,12 @@ export type FilePort = {
   /** Removes one file; a file that is not there is not an error. */
   remove(path: string): Promise<void>
   exists(path: string): Promise<boolean>
-  /** What a path is and its permission bits, without following a link; `undefined` when there is nothing there. */
-  stat(path: string): Promise<{ kind: 'file' | 'dir' | 'other'; mode: number } | undefined>
+  /** What a path is, its permission bits and the user id that owns it, without following a link; `undefined` when there is nothing there. */
+  stat(
+    path: string,
+  ): Promise<{ kind: 'file' | 'dir' | 'other'; mode: number; uid: number } | undefined>
+  /** The names in a folder, each with its last change time in milliseconds; empty when there is no such folder. */
+  list(path: string): Promise<{ name: string; mtimeMs: number }[]>
   /** The path with every link resolved; `undefined` when it does not exist or cannot be resolved. */
   realpath(path: string): Promise<string | undefined>
 }
@@ -254,7 +258,7 @@ export type WindowListen =
 export type WindowPort = {
   /** The id of the process serving the API; `status` and `doctor` show the window only while that process holds the lock. */
   pid: number
-  /** A new token (32 random bytes as base64url), written to the state folder, readable by the owner only, replacing the old one. Rejects when the file cannot be written. */
+  /** A new token (32 random bytes as base64url), written to the state folder, readable by the owner only, replacing the old one; also removes the launcher files an earlier run left. Rejects when the token file cannot be written. */
   token(): Promise<string>
   /** A new random session id (32 random bytes as base64url). */
   newSessionId(): string
@@ -285,8 +289,8 @@ export type WindowClient = {
 
 /** Starts the browser for `prowlet open`: only through an argument vector, with a minimal environment. */
 export type BrowserPort = {
-  /** Whether a file exists at the absolute path. */
-  exists(path: string): Promise<boolean>
+  /** Whether the file at the absolute path exists and can be run. */
+  executable(path: string): Promise<boolean>
   /** Starts the program detached and does not wait for it; false when it could not be started. */
   launch(file: string, args: readonly string[]): Promise<boolean>
 }

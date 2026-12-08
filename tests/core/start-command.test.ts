@@ -4416,13 +4416,18 @@ describe('the local API beside the loop', () => {
       const opened = await handle?.(
         requestFor(DEFAULT_WINDOW_PORT, {
           method: 'POST',
-          target: '/api/session',
+          target: '/open',
           cookie: undefined,
-          origin: `http://127.0.0.1:${DEFAULT_WINDOW_PORT}`,
-          body: () => Promise.resolve(JSON.stringify({ code })),
+          origin: 'null',
+          secFetchSite: 'cross-site',
+          secFetchMode: 'navigate',
+          secFetchDest: 'document',
+          fetchMetadata: true,
+          contentType: 'application/x-www-form-urlencoded',
+          body: () => Promise.resolve(`code=${code}`),
         }),
       )
-      assert.equal(opened?.status, 200)
+      assert.equal(opened?.status, 303)
       const answer = await handle?.(requestFor(DEFAULT_WINDOW_PORT))
       seen = JSON.parse(answer?.body ?? 'null')
       r.send('SIGTERM')
@@ -4493,6 +4498,33 @@ describe('the local API beside the loop', () => {
         `\\n  window       window unavailable: port ${DEFAULT_WINDOW_PORT} in use; set window.port\\n`,
       ),
     )
+  })
+
+  it('page files that cannot be read: the API still listens, the status says the page files are missing, and status says so', async () => {
+    const r = rig()
+    r.window.pagesFail = true
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(0))
+    let during: unknown = null
+    r.state.onSleep = (n) => {
+      if (n === 1) {
+        during = store.getState().windowStatus
+        r.send('SIGTERM')
+      }
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.listened.length, 1, 'the API still listens')
+    assert.deepEqual(during, { port: DEFAULT_WINDOW_PORT, error: 'no_page', pid: r.window.pid })
+    assert.match(
+      out,
+      /window: the page files could not be read; the local API runs without the window page\n/,
+    )
+    assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+    store.patchState({ windowStatus: { port: DEFAULT_WINDOW_PORT, error: 'no_page', pid: 77 } })
+    r.state.held = true
+    const status = await r.run('status')
+    assert.match(status.out, /\n {2}window {7}window unavailable: page files missing\n/)
   })
 
   it('a token file that cannot be made: the window is unavailable, the loop keeps running', async () => {

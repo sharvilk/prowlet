@@ -1,9 +1,10 @@
 // `prowlet open`: what it checks before it opens anything, the proof it asks of the server before it sends the token,
 // the one-time code, `--print`, and which browser it starts. A scripted client stands in for the server in most tests;
-// the last group runs the real server and client over the loopback on an ephemeral port. No browser is ever started.
+// the last group runs the real server and client over the loopback on an ephemeral port. No browser is ever started;
+// the launcher file is read while the command waits for one, and the code in it is redeemed over the loopback.
 
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -12,6 +13,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { main } from '../../src/core/cli.js'
 import { resolveConfig } from '../../src/core/config.js'
+import { LAUNCHER_KEEP_MS, LAUNCHER_MODE } from '../../src/core/launcher.js'
 import { createLocalApi, windowProof } from '../../src/core/localApi.js'
 import type { ConfigFile, Ports, WindowClient, WindowReply } from '../../src/core/ports.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
@@ -37,9 +39,13 @@ beforeEach(async () => {
 afterEach(() => store.close())
 
 type Posted = { port: number; path: string; headers: Record<string, string>; body: string }
+type Launcher = { path: string; text: string; mode: number }
 type Rig = {
   ports: Ports
+  files: ReturnType<typeof memoryFiles>
   posted: Posted[]
+  /** The launcher files that existed while the command waited for the browser, and how long it waited. */
+  waited: { ms: number; launchers: Launcher[] }[]
   browser: ReturnType<typeof fakeBrowser>
   setReply(path: string, reply: (body: string, posted: Posted) => WindowReply): void
 }
@@ -52,10 +58,19 @@ function rig(
     token?: string | null
     platform?: string
     installed?: string[]
+    folderMode?: number | null
+    folderOwner?: number
+    tokenOwner?: number
+    uid?: number
+    now?: number
   } = {},
 ): Rig {
-  const base = fakePorts({ clock: fixedClock(1000) })
+  const base = fakePorts({ clock: fixedClock(over.now ?? 1000) })
   const files = memoryFiles()
+  if (over.folderMode !== null) files.dirs.set(FOLDER, over.folderMode ?? 0o700)
+  if (over.folderOwner !== undefined) files.owners.set(FOLDER, over.folderOwner)
+  if (over.tokenOwner !== undefined) files.owners.set(TOKEN_PATH, over.tokenOwner)
+  const waited: { ms: number; launchers: Launcher[] }[] = []
   if (over.token !== null) {
     files.files.set(TOKEN_PATH, { text: `${over.token ?? TOKEN}\n`, mode: over.mode ?? 0o600 })
   }
@@ -86,6 +101,15 @@ function rig(
   }
   const ports: Ports = {
     ...base,
+    sleeper: {
+      sleep: (ms) => {
+        const launchers = [...files.files]
+          .filter(([path]) => path.includes('/window-open-'))
+          .map(([path, file]) => ({ path, text: file.text, mode: file.mode }))
+        waited.push({ ms, launchers })
+        return Promise.resolve()
+      },
+    },
     windowClient: client,
     browser,
     window,
@@ -98,12 +122,19 @@ function rig(
         inspect: () => Promise.resolve(over.held ?? { held: true as const, pid: PID }),
       },
     },
-    setup: fakeSetup({ platform: over.platform ?? 'darwin', home: '/Users/me', files }),
+    setup: fakeSetup({
+      platform: over.platform ?? 'darwin',
+      home: '/Users/me',
+      files,
+      ...(over.uid === undefined ? {} : { uid: over.uid }),
+    }),
   }
   store.patchState({ windowStatus: { port: PORT, error: null, pid: PID } })
   return {
     ports,
+    files,
     posted,
+    waited,
     browser,
     setReply: (path, reply) => void replies.set(path, reply),
   }
@@ -183,6 +214,46 @@ describe('prowlet open: before it opens anything', () => {
       assert.match(err, pattern)
       untouched(r)
     }
+  })
+
+  it('says in one sentence that the page files are missing, and opens nothing', async () => {
+    const r = rig()
+    store.patchState({ windowStatus: { port: PORT, error: 'no_page', pid: PID } })
+    const { code, err } = await open(r)
+    assert.equal(code, 1)
+    assert.match(
+      err,
+      /^prowlet: the window is unavailable: its page files are missing from this install; reinstall PRowlet/,
+    )
+    assert.equal(err.trim().split('\n').length, 1)
+    untouched(r)
+    assert.deepEqual(r.files.writes, [])
+  })
+
+  it('refuses a state folder that is missing, open to other users, or owned by someone else', async () => {
+    for (const [over, pattern] of [
+      [{ folderMode: null }, /state folder is missing/],
+      [{ folderMode: 0o755 }, /state folder can be read by other users; run `chmod 700`/],
+      [{ folderMode: 0o750 }, /state folder can be read by other users/],
+      [{ folderMode: 0o705 }, /state folder can be read by other users/],
+      [{ folderOwner: 0 }, /state folder belongs to another user/],
+      [{ tokenOwner: 0 }, /window token file belongs to another user/],
+    ] as const) {
+      const r = rig(over)
+      const { code, err } = await open(r)
+      assert.equal(code, 1, JSON.stringify(over))
+      assert.match(err, pattern)
+      assert.equal(err.trim().split('\n').length, 1)
+      untouched(r)
+      assert.deepEqual(r.files.writes, [], 'no launcher was written')
+    }
+  })
+
+  it('checks owners only where the system has user ids, and accepts a folder that is exactly 0700', async () => {
+    const r = rig({ uid: -1, folderOwner: 0, tokenOwner: 0 })
+    assert.equal((await open(r, '--print')).code, 0)
+    const mine = rig({ folderMode: 0o700 })
+    assert.equal((await open(mine, '--print')).code, 0)
   })
 
   it('refuses an argument it does not know with the usage line', async () => {
@@ -314,14 +385,20 @@ describe('prowlet open: the one-time code', () => {
     const { code, out, err } = await open(r, '--print')
     assert.equal(code, 0)
     assert.equal(out, `http://127.0.0.1:${PORT}/#c=${CODE}\n`)
-    assert.equal(err, 'prowlet: this address works once and expires in 60 seconds\n')
+    assert.equal(
+      err,
+      'prowlet: this address works once and expires in 60 seconds; paste it into your own browser at once, because anyone who sees it first can use it\n',
+    )
     assert.deepEqual(r.browser.launched, [])
+    assert.deepEqual(r.files.writes, [], '--print writes no launcher file')
+    assert.deepEqual(r.waited, [], '--print does not wait')
     assert.equal(out.includes(TOKEN), false)
   })
 })
 
 describe('prowlet open: the browser', () => {
-  const URL_ = `http://127.0.0.1:${PORT}/#c=${CODE}`
+  const LAUNCHER = `${FOLDER}/window-open-id-2-0123456789abcdef.html`
+  const URL_ = `file://${LAUNCHER}`
   const cases: [string, string[], string, string[], string][] = [
     [
       'darwin',
@@ -376,7 +453,7 @@ describe('prowlet open: the browser', () => {
     ],
   ]
   for (const [platform, installed, file, args, name] of cases) {
-    it(`${platform} with ${installed.length === 0 ? 'no Chrome or Edge' : name}: starts ${file}`, async () => {
+    it(`${platform} with ${installed.length === 0 ? 'no Chrome or Edge' : name}: starts ${file} at the launcher file`, async () => {
       const r = rig({ platform, installed })
       const { code, out } = await open(r)
       assert.equal(code, 0)
@@ -385,25 +462,102 @@ describe('prowlet open: the browser', () => {
     })
   }
 
-  it('says no browser could be started, and how to get the address, when starting fails or none is known', async () => {
+  it('says no browser could be started, and how to get the address, when starting fails or none is known; no launcher is left', async () => {
     const failing = rig()
     failing.browser.launchWorks = false
     const first = await open(failing)
     assert.equal(first.code, 1)
     assert.match(first.err, /no browser could be started; run `prowlet open --print`/)
+    assert.deepEqual(
+      [...failing.files.files.keys()].filter((p) => p.includes('window-open-')),
+      [],
+    )
     const unknown = rig({ platform: 'plan9' })
     const second = await open(unknown)
     assert.equal(second.code, 1)
     assert.match(second.err, /no browser could be started/)
     assert.deepEqual(unknown.browser.launched, [])
+    assert.deepEqual(
+      [...unknown.files.files.keys()].filter((p) => p.includes('window-open-')),
+      [],
+    )
   })
 
-  it('hands a program an argument vector: the address is one argument, never joined into a shell line', async () => {
+  it('puts no code and no address with a code on the browser command line: the argument is the launcher file only', async () => {
     const r = rig({ installed: ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] })
     await open(r)
     const launched = r.browser.launched[0]
     assert.equal(launched?.args.length, 1)
-    assert.equal(launched?.args[0], `--app=http://127.0.0.1:${PORT}/#c=${CODE}`)
+    assert.equal(launched?.args[0], `--app=${URL_}`)
+    assert.equal(JSON.stringify(launched).includes(CODE), false)
+    assert.equal(/https?:|#c=/.test(JSON.stringify(launched)), false)
+  })
+
+  it('writes the launcher file at mode 0600 in the state folder, holding a form that posts the code to /open, and nothing that loads from elsewhere', async () => {
+    const r = rig()
+    await open(r)
+    assert.equal(r.waited.length, 1)
+    const [seen] = r.waited[0]?.launchers ?? []
+    assert.equal(seen?.path, LAUNCHER)
+    assert.equal(seen?.mode, LAUNCHER_MODE)
+    assert.equal(LAUNCHER_MODE, 0o600)
+    assert.equal(r.files.writes.find((w) => w.path === LAUNCHER)?.mode, 0o600)
+    const text = seen?.text ?? ''
+    assert.match(
+      text,
+      new RegExp(`<form id="f" method="post" action="http://127\\.0\\.0\\.1:${PORT}/open">`),
+    )
+    assert.match(text, new RegExp(`<input type="hidden" name="code" value="${CODE}">`))
+    assert.match(
+      text,
+      /<noscript>[\s\S]*<button type="submit">Open PRowlet<\/button>[\s\S]*<\/noscript>/,
+    )
+    assert.match(text, /<script>document\.getElementById\('f'\)\.submit\(\)<\/script>/)
+    assert.equal((text.match(/<script/g) ?? []).length, 1)
+    assert.equal(/\ssrc=|<link|<img|<iframe|@import|url\(|fetch\(|XMLHttpRequest/.test(text), false)
+    assert.deepEqual(text.match(/https?:\/\/[^"']*/g), [`http://127.0.0.1:${PORT}/open`])
+  })
+
+  it('waits about 10 seconds for the browser to load the file, then removes it', async () => {
+    const r = rig()
+    await open(r)
+    assert.equal(LAUNCHER_KEEP_MS, 10_000)
+    assert.deepEqual(
+      r.waited.map((w) => w.ms),
+      [LAUNCHER_KEEP_MS],
+    )
+    assert.equal(r.waited[0]?.launchers.length, 1, 'it existed while waiting')
+    assert.deepEqual(
+      [...r.files.files.keys()].filter((p) => p.includes('window-open-')),
+      [],
+    )
+  })
+
+  it('removes stale launcher files (60 seconds old or more) and leaves fresh ones and other files', async () => {
+    const r = rig({ now: 100_000 })
+    const stale = `${FOLDER}/window-open-STALESTALESTALE0000.html`
+    const fresh = `${FOLDER}/window-open-FRESHFRESHFRESH0000.html`
+    const other = `${FOLDER}/config.toml`
+    const lookalike = `${FOLDER}/window-open-x.html`
+    for (const path of [stale, fresh, other, lookalike]) {
+      r.files.files.set(path, { text: 'x', mode: 0o600 })
+    }
+    r.files.ages.set(stale, 100_000 - 60_000)
+    r.files.ages.set(fresh, 100_000 - 59_999)
+    await open(r)
+    assert.equal(r.files.files.has(stale), false)
+    assert.equal(r.files.files.has(fresh), true)
+    assert.equal(r.files.files.has(other), true)
+    assert.equal(r.files.files.has(lookalike), true)
+  })
+
+  it('says so when the launcher file cannot be written, and starts nothing', async () => {
+    const r = rig()
+    r.files.writeAtomic = () => Promise.reject(new Error('disk full'))
+    const { code, err } = await open(r)
+    assert.equal(code, 1)
+    assert.match(err, /launcher file could not be written/)
+    assert.deepEqual(r.browser.launched, [])
   })
 })
 
@@ -460,7 +614,7 @@ describe('prowlet open against the real server and client', () => {
           inspect: () => Promise.resolve({ held: true as const, pid: PID }),
         },
       },
-      setup: fakeSetup({ platform: 'darwin', files: nodeFiles }),
+      setup: fakeSetup({ platform: 'darwin', files: nodeFiles, uid: process.getuid?.() ?? -1 }),
     }
     return {
       ports,
@@ -476,7 +630,14 @@ describe('prowlet open against the real server and client', () => {
     return reply
   }
 
-  it('prints an address whose code opens a session once, with the page origin, and not twice', async () => {
+  const FORM_HEADERS = {
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Dest': 'document',
+    'Content-Type': 'application/x-www-form-urlencoded',
+  }
+
+  it('prints an address whose code opens a session once, by the page posting it as a form, and not twice', async () => {
     const { ports, port, origin } = await serving()
     const out: string[] = []
     const code = await main(
@@ -489,27 +650,50 @@ describe('prowlet open against the real server and client', () => {
     const url = out.join('').trim()
     const found = new RegExp(`^http://127\\.0\\.0\\.1:${port}/#c=([A-Za-z0-9_-]{43})$`).exec(url)
     assert.ok(found, url)
-    const body = JSON.stringify({ code: found[1] })
-    const exchanged = await post(port, '/api/session', { Origin: origin }, body)
-    assert.equal(exchanged.status, 200)
-    const again = await post(port, '/api/session', { Origin: origin }, body)
+    const body = `code=${found[1]}`
+    const exchanged = await post(port, '/open', { ...FORM_HEADERS, Origin: origin }, body)
+    assert.equal(exchanged.status, 303)
+    const again = await post(port, '/open', { ...FORM_HEADERS, Origin: origin }, body)
     assert.equal(again.status, 403)
   })
 
-  it('starts the browser with the same address', async () => {
-    const { ports } = await serving()
+  it('starts the browser at a launcher file whose form signs in once, and removes the file afterwards', async () => {
+    const { ports, port } = await serving()
     const browser = fakeBrowser(['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'])
+    let text = ''
+    let mode = 0
+    const sleeper = {
+      async sleep(): Promise<void> {
+        const names = (await readdir(dir)).filter((n) => n.startsWith('window-open-'))
+        assert.equal(names.length, 1)
+        const file = join(dir, names[0] as string)
+        text = await readFile(file, 'utf8')
+        mode = (await stat(file)).mode & 0o777
+      },
+    }
     const code = await main(
       ['open'],
       { out: () => undefined, err: () => undefined },
-      { ...ports, browser },
+      { ...ports, browser, sleeper },
       { version: '0' },
     )
     assert.equal(code, 0)
+    assert.equal(mode, 0o600)
     assert.match(
       browser.launched[0]?.args[0] ?? '',
-      /^--app=http:\/\/127\.0\.0\.1:\d+\/#c=[A-Za-z0-9_-]{43}$/,
+      /^--app=file:\/\/\/.*\/window-open-[A-Za-z0-9_-]{22}\.html$/,
     )
+    assert.equal(/#c=|https?:/.test(browser.launched[0]?.args[0] ?? ''), false)
+    assert.deepEqual(
+      (await readdir(dir)).filter((n) => n.startsWith('window-open-')),
+      [],
+    )
+    const submitted = /name="code" value="([A-Za-z0-9_-]{43})"/.exec(text)
+    assert.ok(submitted, 'the launcher holds the code')
+    const body = `code=${submitted[1]}`
+    const headers = { ...FORM_HEADERS, 'Sec-Fetch-Site': 'cross-site', Origin: 'null' }
+    assert.equal((await post(port, '/open', headers, body)).status, 303)
+    assert.equal((await post(port, '/open', headers, body)).status, 403)
   })
 
   it('refuses a stand-in that is not PRowlet and never sends it the token', async () => {

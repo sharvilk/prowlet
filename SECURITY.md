@@ -66,11 +66,30 @@ that comes next. Its threat model:
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
   `~/.prowlet/window-token` (mode 0600), replaced by a new one at every `start`. It never goes to a browser. `prowlet open`
   reads it and gets a **one-time code** from the service (32 random bytes, valid 60 seconds, usable once, at most 4 waiting,
-  kept in memory). It opens `http://127.0.0.1:<port>/#c=<code>`; the page removes the code from the address bar and trades it
-  once, with its own Origin, for a random session id (32 random bytes, kept in memory, valid 12 hours, at most 16 alive, the
-  oldest dropped first) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie. Every `/api` request needs a live session id,
-  compared in constant time. A restart ends every session and every code. The old swap of the token itself for a session
-  was removed: nothing needs it any more.
+  kept in memory). It writes a **launcher file** (`window-open-<random>.html`, mode 0600) into the state folder, which it
+  first checks is owned by the user and mode 0700 (it also checks the token file is the user's and private, and refuses with
+  a sentence otherwise), and starts the browser at that file. The file holds a form that posts the code to `POST /open`;
+  the service spends the code and answers `303` to `/` with a random session id (32 random bytes, kept in memory, valid 12
+  hours, at most 16 alive, the oldest dropped first) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie. Every `/api`
+  request needs a live session id, compared in constant time. A restart ends every session and every code. The old swap
+  of the token itself for a session was removed: nothing needs it any more.
+- **`POST /open` is a top-level form navigation only.** It accepts a request only when `Sec-Fetch-Mode` is `navigate`,
+  `Sec-Fetch-Dest` is `document`, `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own
+  form for a pasted address), `Origin` is `null` or the page's own origin, the content type is a form and the body is one
+  `code` field. A script's `fetch` always carries `Sec-Fetch-Mode: cors` or `no-cors`, so no script can redeem a code, and a
+  page on another origin carries its own origin. These values were measured in headless Chrome for a form submitted from
+  a `file://` page. The one place a cross-site request is let through is `GET /` as a top-level navigation, which is how
+  the browser follows the redirect; the page holds no data and cannot be framed.
+- **What another account on the same Mac can and cannot see.** macOS lets any user read other users' process arguments
+  (measured here: arguments were visible for 62 of 217 processes owned by other users). With `prowlet open` the browser's
+  command line holds only the path of the launcher file, not the code. The other account can read that path, cannot read the
+  file (the file is 0600 in a 0700 folder) and cannot read the token file. It can still see that a browser was started,
+  and it can connect to the port, but it holds no code and no session, so every `/api` request and every redeem is refused.
+  The file is removed about 10 seconds after the browser starts; the next `prowlet open` and the service's start remove
+  any that a Ctrl-C or a crash left. `prowlet open --print` prints an address with the code to the terminal; that is safe only
+  where nobody else can see the terminal (or in your own terminal and browser, pasted at once), because anyone who sees the
+  address first can use it for 60 seconds. When you paste it, the page removes the code from the address and posts it
+  itself; the address stays in the browser's history until then.
 - **The code endpoints are for the command line only:** `POST /api/code` needs the token in an `Authorization: Bearer`
   header, and it, like `POST /api/proof`, refuses any request that carries an `Origin` or any `Sec-Fetch-*` header, which a
   browser always adds to a request a page makes (a page cannot remove or forge them). So no page, this one included, can
@@ -81,23 +100,24 @@ that comes next. Its threat model:
   put in a request to an unproven server. A new nonce every run means a recorded proof cannot be replayed.
 - **The page:** `/`, `/window.css`, `/app.js`, `/render.js` and `/favicon.svg` are a fixed list of five files read into
   memory when the service starts; no part of a request reaches the file system. They are served without a session (they hold
-  no data) with `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
-  (no inline script or style, nothing from another origin, no framing, no form posts), `Referrer-Policy: no-referrer`,
+  no data) with `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`
+  (no inline script or style, nothing from another origin, no framing, forms only to this origin), `Referrer-Policy: no-referrer`,
   `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. The page builds everything from data with text nodes,
   never `innerHTML`, so a pull request title or a repository name is only ever text, and its links are only screens of the page
   or a GitHub pull request address made from a stored repository name and number.
 - **`Sec-Fetch-Site`:** a request whose `Sec-Fetch-Site` is anything but absent, `same-origin` or `none` is refused, the page
-  and the API alike. This is what stops a page on another port of this machine: browsers send a `127.0.0.1` cookie to every
+  and the API alike (except the two cases above: the redeem at `/open`, and `GET /` as a top-level navigation). This is what stops a page on another port of this machine: browsers send a `127.0.0.1` cookie to every
   `127.0.0.1` port, and such a page is *same-site*, so `SameSite=Strict` does not hold it back; the header says what it is.
   Browsers send the header; a program that does not is allowed, and one that forges it is a same-user program (below).
 - **What an attacker on another loopback port can and cannot do:** it cannot read a reply (no CORS header is ever set), cannot
   make the browser send a session-bearing request that is accepted (`Sec-Fetch-Site: same-site` is refused, and any write also
-  needs the page's own Origin), cannot ask for a code (no Origin and no `Sec-Fetch-*` is possible from a browser), and cannot read the
+  needs the page's own Origin, or `null` from a file page at `/open` together with a live code it does not have), cannot ask for a code (no Origin and no `Sec-Fetch-*` is possible from a browser), and cannot read the
   token. It can overwrite the `prowlet_session` cookie of `127.0.0.1` with junk, because cookies ignore ports, which only makes
   the window say it needs a new link (`prowlet open` again), and it can race to listen on the port first, which `prowlet open`
   detects by the proof. A program that does not run in a browser and can read `~/.prowlet/window-token` is the owner's own.
-- **The address with the code** is in the browser's history and in the argument list of the browser process while it runs, and
-  `prowlet open --print` prints it to the terminal; it is worth nothing after one use or 60 seconds.
+- **The address with the code** exists only with `prowlet open --print`: it is printed to the terminal and, once pasted, is
+  in the browser's history; it is worth nothing after one use or 60 seconds. The launcher file's address
+  (`file://…/window-open-<random>.html`) is not a secret and is in the browser's history; the file is gone.
 - **Host header:** exactly `127.0.0.1:<port>`, and only one Host header; a request with two is refused. `localhost` is not
   accepted: another program can listen on `[::1]` at the same port while PRowlet holds `127.0.0.1`, and a client that
   resolves `localhost` may reach it.

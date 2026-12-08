@@ -42,6 +42,10 @@ export type MemoryFiles = FilePort & {
   writes: { path: string; mode: number }[]
   /** Links by path, with the path each one resolves to (`realpath` follows them; `stat` does not). */
   links: Map<string, string>
+  /** The user id that owns a path; 501 (the fake setup's user) when not set. */
+  owners: Map<string, number>
+  /** The last change time of a file as `list` reports it; 0 when not set. */
+  ages: Map<string, number>
 }
 
 /** Files in memory; a write is whole at once, as the real port's is. */
@@ -50,6 +54,8 @@ export function memoryFiles(initial: Record<string, string> = {}): MemoryFiles {
   const writes: { path: string; mode: number }[] = []
   const dirs = new Map<string, number>()
   const links = new Map<string, string>()
+  const owners = new Map<string, number>()
+  const ages = new Map<string, number>()
   return {
     files,
     links,
@@ -68,12 +74,29 @@ export function memoryFiles(initial: Record<string, string> = {}): MemoryFiles {
     realpath: (path) => Promise.resolve(links.get(path) ?? path),
     exists: (path) => Promise.resolve(files.has(path)),
     stat: (path) => {
-      if (links.has(path)) return Promise.resolve({ kind: 'other' as const, mode: 0o755 })
+      const uid = owners.get(path) ?? 501
+      if (links.has(path)) return Promise.resolve({ kind: 'other' as const, mode: 0o755, uid })
       const file = files.get(path)
-      if (file !== undefined) return Promise.resolve({ kind: 'file' as const, mode: file.mode })
+      if (file !== undefined)
+        return Promise.resolve({ kind: 'file' as const, mode: file.mode, uid })
       const dir = dirs.get(path)
-      return Promise.resolve(dir === undefined ? undefined : { kind: 'dir' as const, mode: dir })
+      return Promise.resolve(
+        dir === undefined ? undefined : { kind: 'dir' as const, mode: dir, uid },
+      )
     },
+    list: (path) =>
+      Promise.resolve(
+        [...files.keys()]
+          .filter(
+            (name) => name.startsWith(`${path}/`) && !name.slice(path.length + 1).includes('/'),
+          )
+          .map((name) => ({
+            name: name.slice(path.length + 1),
+            mtimeMs: ages.get(name) ?? 0,
+          })),
+      ),
+    owners,
+    ages,
   }
 }
 
@@ -204,7 +227,7 @@ export function fakeBrowser(installed: readonly string[] = []): BrowserPort & {
   const browser = {
     launched: [] as { file: string; args: readonly string[] }[],
     launchWorks: true,
-    exists: (path: string) => Promise.resolve(installed.includes(path)),
+    executable: (path: string) => Promise.resolve(installed.includes(path)),
     launch(file: string, args: readonly string[]) {
       browser.launched.push({ file, args })
       return Promise.resolve(browser.launchWorks)

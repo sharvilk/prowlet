@@ -1,12 +1,12 @@
 // Which program opens the window on each system: an installed Chrome, else an installed Edge, else the default
-// opener, from fixed absolute paths only. A fake says which files exist; nothing is started.
+// opener, from fixed absolute paths only. A fake says which files can be run; nothing is started.
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { chooseBrowser } from '../../src/core/browser.js'
 
-const URL_ = 'http://127.0.0.1:47615/#c=abcdefghijklmnopqrstuvwx'
+const URL_ = 'file:///Users/me/.prowlet/window-open-0123456789abcdef.html'
 const choose = (
   platform: string,
   installed: string[],
@@ -14,7 +14,7 @@ const choose = (
   home = '/Users/me',
 ) =>
   chooseBrowser(
-    { platform, home, env, browser: { exists: (p) => Promise.resolve(installed.includes(p)) } },
+    { platform, home, env, browser: { executable: (p) => Promise.resolve(installed.includes(p)) } },
     URL_,
   )
 
@@ -112,7 +112,7 @@ describe('the browser for the window', () => {
         home: '/home/me',
         env: { PATH: '/tmp/evil', BROWSER: '/tmp/evil/browser' },
         browser: {
-          exists: (p) => {
+          executable: (p) => {
             asked.push(p)
             return Promise.resolve(false)
           },

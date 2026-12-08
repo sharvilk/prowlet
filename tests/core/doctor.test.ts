@@ -634,6 +634,18 @@ describe('doctor: the service', () => {
     assert.equal(w.status, 'warn')
     assert.equal(w.message, 'The window is unavailable: port 47615 is in use by another program.')
     assert.match(w.fix ?? '', /^Set window\.port in config\.toml to a free port/)
+    const noPage = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      state: { windowStatus: { port: 47615, error: 'no_page', pid: 99 } },
+    })
+    const missing = (await noPage.checks()).by('service.window')
+    assert.equal(missing.status, 'warn')
+    assert.equal(
+      missing.message,
+      'The window is unavailable: its page files are missing from this install.',
+    )
+    assert.match(missing.fix ?? '', /^Reinstall PRowlet/)
     const stale = await machine({
       passAgo: 1000,
       state: { windowStatus: { port: 47615, error: 'in_use', pid: 99 } },

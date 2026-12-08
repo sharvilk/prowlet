@@ -436,7 +436,7 @@ raised; empty after a review worked), `lastReview` (when the last review finishe
 `lastServerAttempt` (the time of the last claim-time 5xx that counted as an attempt, for the whole queue, and whether a whole claim, every one of its GitHub reads, has worked since),
 `startedWith` (the version, node and command file of the PRowlet that last started the loop, and when; init and service install compare it with their own to decide whether a live service must be restarted),
 `notifyFailures` (per notification channel, how many notifications it did not take while another channel delivered them, since when and the last time; a channel that sends clears its entry, and the next send, even one with nothing to send, drops an entry for a channel the config no longer turns on),
-`windowStatus` (the local API of a running service: the port it asked for and why it is not listening, in_use or failed, or null while it listens, and the id of the serving process; null before any start and after a clean stop; status and doctor show it only while that process holds the lock)
+`windowStatus` (the local API of a running service: the port it asked for and why it is not listening, in_use, failed or no_page (listening, but the window's page files could not be read), or null while it serves the window, and the id of the serving process; null before any start and after a clean stop; status and doctor show it only while that process holds the lock)
 <!-- kv-keys:end -->
 
 `recordPending(items, now, statePatch)` is the one write that finds work: it adds the pending rows and applies the
@@ -536,6 +536,7 @@ its guards and every endpoint are in [../core/README.md](../core/README.md#the-l
               (peer = socket.remoteAddress, port = socket.localPort: facts of the connection, never of a header)
 ```
 
+- **Launcher files:** `token()` also removes every `window-open-<random>.html` that an earlier `prowlet open` left in the state folder (`sweepLaunchers`, `core/launcher.ts`, age 0): a new start has no live codes, so any such file is spent. Only names of exactly that shape are touched; a failure to list or remove is ignored.
 - **Token:** every start (`issueToken`) writes a new token (`crypto.randomBytes(32)`) through `files.writeAtomic` (a
   temporary file renamed into place) with mode 0600, making the folder 0700 if it is new, whatever the file held before
   (an old token, a link, other content). The old token, and every session made with it, stops working at the restart.
@@ -559,7 +560,8 @@ its guards and every endpoint are in [../core/README.md](../core/README.md#the-l
   `Referrer-Policy`. No CORS header is ever set. The handler's headers are written first, so none of them can replace one of
   these.
 - **What the handler is told of a request:** besides the method, target, peer, port, `Host`, `Origin` and `Cookie`, the
-  value of `Sec-Fetch-Site`, whether any `Sec-Fetch-*` header is present, and `Authorization`.
+  value of `Sec-Fetch-Site`, `Sec-Fetch-Mode` and `Sec-Fetch-Dest`, whether any `Sec-Fetch-*` header is present, the
+  `Content-Type`, and `Authorization`.
 - **`listen` never rejects:** `EADDRINUSE` is `{ ok: false, reason: 'in_use' }`, any other error `'failed'`. `close()`
   stops listening and drops every open connection (keep-alive ones included), so a stop is not held up by a browser tab.
 - **Stored:** only the token file. Nothing else is written, and nothing is logged here.
@@ -585,7 +587,7 @@ it never throws. Tests: `tests/ports/windowClient.test.ts`, and `tests/core/open
 
 ## browser.ts: starting a browser for `prowlet open`
 
-`nodeBrowser({ env })` is the `BrowserPort`: `exists(path)` (can the file be reached) and `launch(file, args)`, which starts
+`nodeBrowser({ env })` is the `BrowserPort`: `executable(path)` (the file exists and can be run: `access` with `X_OK`, so a file that is present but not executable is not chosen) and `launch(file, args)`, which starts
 the program through `launchDetached` in `process.ts`: `spawn` with an argument array, `shell: false`, `detached`, no standard
 streams, `unref`, resolving true once it has started and false when it could not (a missing file, no permission). It is
 the only code that starts a browser, and `process.ts` stays the only file that imports `child_process`. The program and its

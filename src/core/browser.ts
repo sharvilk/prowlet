@@ -1,5 +1,5 @@
 // Which program opens the window. Chrome or Microsoft Edge in app mode (`--app=<url>`: a window with no tabs or
-// address bar) when one is installed in a usual place; otherwise the system's way of opening an address in the default
+// address bar) when one is installed in a usual place and can be run; otherwise the system's way of opening an address in the default
 // browser. Only fixed, absolute paths are tried, so nothing from the environment or the request picks a program.
 //
 //   darwin  /Applications and ~/Applications: Google Chrome.app, Microsoft Edge.app   default: /usr/bin/open <url>
@@ -107,19 +107,19 @@ function defaultOpener(
   }
 }
 
-/** The program that opens `url`: an installed Chrome, else an installed Edge, else the default opener; null where there is none to try. */
+/** The program that opens `url` (the launcher file's file:// address): an installed Chrome, else an installed Edge, else the default opener; null where there is none to try. */
 export async function chooseBrowser(
   deps: {
     platform: string
     home: string
     env: Readonly<Record<string, string | undefined>>
-    browser: Pick<BrowserPort, 'exists'>
+    browser: Pick<BrowserPort, 'executable'>
   },
   url: string,
 ): Promise<BrowserChoice | null> {
   for (const candidate of candidates(deps.platform, deps.home, deps.env)) {
     for (const path of candidate.paths) {
-      if (await deps.browser.exists(path)) {
+      if (await deps.browser.executable(path)) {
         return { name: candidate.name, file: path, args: [`--app=${url}`] }
       }
     }

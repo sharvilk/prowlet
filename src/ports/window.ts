@@ -10,6 +10,7 @@
 // Every answer carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and never a CORS header: a
 // page on another origin cannot read a reply. Its content type is JSON unless the handler names another (the page's
 // files). The page's files are read once, by name, from the package's own folder; no request ever reaches the file system.
+// At start the service also removes any launcher file `prowlet open` left in the state folder (core/launcher.ts).
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -32,6 +33,7 @@ import type {
   PageFile,
   PageFiles,
 } from '../core/localApi.js'
+import { sweepLaunchers } from '../core/launcher.js'
 import type { FilePort, WindowPort } from '../core/ports.js'
 
 export { WINDOW_TOKEN_NAME }
@@ -122,6 +124,8 @@ function hostHeaders(request: IncomingMessage): number {
 function describe(request: IncomingMessage): LocalApiRequest {
   const { headers, socket } = request
   const site = headers['sec-fetch-site']
+  const one = (value: string | string[] | undefined): string | undefined =>
+    Array.isArray(value) ? value.join(', ') : value
   return {
     method: request.method ?? '',
     target: request.url ?? '',
@@ -130,7 +134,10 @@ function describe(request: IncomingMessage): LocalApiRequest {
     host: hostHeaders(request) > 1 ? undefined : headers.host,
     origin: headers.origin,
     cookie: headers.cookie,
-    secFetchSite: Array.isArray(site) ? site.join(', ') : site,
+    secFetchSite: one(site),
+    secFetchMode: one(headers['sec-fetch-mode']),
+    secFetchDest: one(headers['sec-fetch-dest']),
+    contentType: headers['content-type'],
     fetchMetadata: Object.keys(headers).some((name) => name.startsWith('sec-fetch-')),
     authorization: headers.authorization,
     body: () => readBody(request),
@@ -167,7 +174,12 @@ export function nodeWindow(deps: {
   const limit = deps.limitMs ?? REQUEST_TIMEOUT_MS
   return {
     pid: deps.pid ?? process.pid,
-    token: () => issueToken(deps.folder, deps.files),
+    token: async () => {
+      const token = await issueToken(deps.folder, deps.files)
+      // A new start has no live codes, so any launcher file left by an earlier run is spent.
+      await sweepLaunchers(deps.folder, deps.files, 0, Date.now()).catch(() => undefined)
+      return token
+    },
     newSessionId,
     randomId: newSessionId,
     hmac: hmacHex,

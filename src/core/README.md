@@ -2538,12 +2538,14 @@ that the same server serves (below); the icon does not exist yet. It runs inside
                               ≤ 32 connections                 │ 1 peer    loopback address                  403 (peer)
                               5 s idle, 5 s per request        │ 2 Host    127.0.0.1:<port>                  403 (host)
                               ≤ 1 KiB POST body                │ 3 Sec-Fetch-Site  absent, same-origin, none 403 (site)
+                                                               │   (GET / as a top-level navigation may be cross-site)
                                                                │ 4 Origin  a POST's own origin               403 (origin)
-                                                               │   (/api/proof and /api/code: no Origin, no Sec-Fetch-* at all)
+                                                               │   (/api/proof and /api/code: no Origin, no Sec-Fetch-* at all;
+                                                               │    POST /open: a form navigation, Origin `null` or its own)
                                                                ├─ GET / and the four asset paths ─► the page, no session
                                                                ├─ POST /api/proof { nonce } ─► HMAC(token, nonce)
                                                                ├─ POST /api/code, Bearer token ─► a one-time code   403 (token), 429
-                                                               ├─ POST /api/session { code } ─► Set-Cookie (a session id)   403 (code)
+                                                               ├─ POST /open code=<code> ─► 303 to / and Set-Cookie (a session id)   403 page (code)
                                                                └─ every other /api path: a live session id   403 (cookie)
                                                                ▼
                                           GET only ─► ApiStore reads ─► views.ts ─► JSON, Cache-Control: no-store
@@ -2554,7 +2556,7 @@ The handler holds an `ApiStore`: a `Pick` of the store's read methods (`getState
 `changeMark`), so
 no endpoint can write a setting, the approvals switch or a repository's `publish` or `approve` (the type has no method
 for it), and it holds no token source, so the GitHub token cannot reach a body. The writes it makes are the session ids
-`POST /api/session` mints and the one-time codes `POST /api/code` makes, both kept in the handler's memory (the session id also goes back as a cookie). The store is the service's own connection: every read is a synchronous call that runs
+`POST /open` mints and the one-time codes `POST /api/code` makes, both kept in the handler's memory (the session id also goes back as a cookie). The store is the service's own connection: every read is a synchronous call that runs
 between two awaits of the loop, so a handler never sees a half-written transaction and needs no second connection.
 
 ### The guards, in the order they run
@@ -2563,9 +2565,9 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | --- | --- | --- | --- |
 | 1 | The peer address is `127.0.0.1` (or `::ffff:127.0.0.1`); the server also binds `127.0.0.1` only | 403, kind `peer` | nothing but this Mac may talk to it, even if the bind were widened by mistake |
 | 2 | `Host` is exactly `127.0.0.1:<port>`, with the port the connection arrived on, and the request has one `Host` header only | 403, kind `host` | DNS rebinding: a page on `evil.example` that is made to resolve to 127.0.0.1 still sends `Host: evil.example`, and a second header cannot hide the first |
-| 3 | `Sec-Fetch-Site` is absent (a program), `same-origin` or `none` (a window the owner opened); any other value, `cross-site` and `same-site` included, is refused | 403, kind `site` | a browser says where a request came from. A page on another port of this machine is `same-site`, so the browser would send it the session cookie; this refusal is what stops it. The check runs on the page's files too |
-| 4 | A `POST`'s `Origin` is exactly `http://<the Host>`; a missing or `null` one is refused. On `/api/proof` and `/api/code` the rule is the opposite: any `Origin`, and any `Sec-Fetch-*` header, is refused | 403, kind `origin` | a page on another site cannot make the browser write here, and a page (even this one) can never call the two paths meant for the command line |
-| 5 | `POST /api/session` carries `{"code": "<a live one-time code>"}`; the code is spent by the try, whether it was good or expired | 403, kind `code` | a code is proof that something that could read the token file asked for it a moment ago |
+| 3 | `Sec-Fetch-Site` is absent (a program), `same-origin` or `none` (a window the owner opened); any other value, `cross-site` and `same-site` included, is refused. One exception: the page itself, `GET /`, may be `cross-site` when it is a top-level navigation (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`), because that is what the browser sends when it follows the redirect after a code was redeemed from the launcher file | 403, kind `site` | a browser says where a request came from. A page on another port of this machine is `same-site`, so the browser would send it the session cookie; this refusal is what stops it. The check runs on the page's files too. The page holds no data and cannot be framed, so letting it be navigated to exposes nothing; every other path, a frame (`Sec-Fetch-Dest: iframe`) and a script's request stay refused |
+| 4 | A `POST`'s `Origin` is exactly `http://<the Host>`; a missing or `null` one is refused. On `/api/proof` and `/api/code` the rule is the opposite: any `Origin`, and any `Sec-Fetch-*` header, is refused. `POST /open` has its own rule (guard 5) | 403, kind `origin` | a page on another site cannot make the browser write here, and a page (even this one) can never call the two paths meant for the command line |
+| 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago. A `fetch` always carries `Sec-Fetch-Mode: cors` or `no-cors`, so no script can redeem a code, and a page of another origin carries its own origin, not `null` |
 | 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
 | 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to hold a live session id, compared in constant time | 403, kind `cookie` | the page swaps a code for a session id once; the token is not sent again, and the session id is worthless after 12 hours or a restart |
 
@@ -2583,7 +2585,7 @@ session id and never the token. An unknown or expired id is refused as a missing
 texts (`safeEqual`, `ports/window.ts`), so neither the length nor the first difference shows; a cookie is compared with
 every live session id, with no early exit.
 
-**A refusal** is `403` with the body `{"error":"forbidden"}`, the same for every kind. The service logs one fixed line
+**A refusal** is `403` with the body `{"error":"forbidden"}`, the same for every kind (a wrong code at `/open` is the signed-out page instead, below). The service logs one fixed line
 per kind, at most once a minute each, never the token, the Host, the Origin or any request text:
 
 | Kind | Log line (the service's output, `prowlet.log`) |
@@ -2610,7 +2612,7 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 
 | Request | Answer |
 | --- | --- |
-| `POST /api/session` | `200 {"ok":true}` and `Set-Cookie` (a new session id); `400 {"error":"bad request"}` when the body is not JSON with a text `code`; `413 {"error":"request too large"}` over 1 KiB; guards 1 to 5 otherwise |
+| `POST /open` | `303` to `/` with `Set-Cookie` (a new session id) and an empty body; `400 {"error":"bad request"}` when the content type is not a form or the body is not exactly one `code` field; `413 {"error":"request too large"}` over 1 KiB; `403` with a small HTML page ("Open PRowlet again", the same sentence the window shows, with the page's security headers) for a wrong, used or expired code; guards 1 to 5 otherwise. `GET /open` is `405` |
 | `POST /api/proof` | `200 {"proof":"<hex>"}`: the HMAC-SHA256, keyed by the token, of `"prowlet-window-proof:"` and the `nonce` in the body (16 to 128 URL-safe characters, else `400`). It asks nothing of the caller and gives away nothing: HMAC does not reveal its key |
 | `POST /api/code` | `200 {"code":"<43 characters>","expiresInSeconds":60}`; `429 {"error":"too many codes waiting"}` when 4 live codes already wait; guards 1 to 4 and 6 otherwise |
 | `GET /api/settings` | `settingsDocument(config)`: `{ account, watch, schedule, notify, clonesMaxGib, windowPort, other }`, the settings in force for the window to show. A webhook is only `"webhook": true or false`; no token and no path is in it |
@@ -2631,10 +2633,11 @@ Example (the token, the code and the session id are different texts, shortened):
 $ curl -s http://127.0.0.1:47615/api/code -X POST -H 'Authorization: Bearer Qk3…' -d '{}'     # what `prowlet open` does
 {"code":"Hd7…","expiresInSeconds":60}
 
-$ curl -si -X POST http://127.0.0.1:47615/api/session -H 'Origin: http://127.0.0.1:47615' -d '{"code":"Hd7…"}'
-HTTP/1.1 200 OK
+$ curl -si -X POST http://127.0.0.1:47615/open -H 'Origin: null' -H 'Sec-Fetch-Site: cross-site' \
+    -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document' -d 'code=Hd7…'     # what the launcher file's form sends
+HTTP/1.1 303 See Other
+Location: /
 Set-Cookie: prowlet_session=Zr9…; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
-{"ok":true}
 
 $ curl -s http://127.0.0.1:47615/api/health -H 'Cookie: prowlet_session=Zr9…'
 {"service":{"running":true,"pid":4123},"lastCheckAt":"2025-11-25T20:59:10.000Z","paused":null,…,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":3,…}}
@@ -2651,7 +2654,7 @@ $ curl -s http://127.0.0.1:47615/api/health        # no cookie
 | Idle connection | 5 s (`REQUEST_TIMEOUT_MS`) without a byte, whether it sent nothing or stopped inside a header | `socket.setTimeout` on each connection | the socket is destroyed at 5 s |
 | Header and request time | 5 s (`REQUEST_TIMEOUT_MS`) from the first byte of a request to its complete header (`headersTimeout`) and to its end (`requestTimeout`); Node checks them once a second (`connectionsCheckingInterval: 1000`) | the HTTP server | a header sent a byte at a time, so the idle limit never fires, is closed within about 6 s (5 s plus the check); a silent socket is closed at 5 s by the idle limit |
 | Time per request | 5 s (`REQUEST_TIMEOUT_MS`) from a complete request to its answer | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
-| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 4 pass | `readBody` | `413`, with `Connection: close` |
+| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass | `readBody` | `413`, with `Connection: close` |
 | Response | 1,000,000 characters of JSON | `json()` | `500 response too large` |
 | One-time codes | 4 waiting at most (`MAX_CODES`), 60 s each (`CODE_TTL_MS`), single use | `localApi.ts` | `429` until one is used or has expired |
 | Rows read | inbox: the inbox's own bounds (1000 candidates, 500 recent rows); usage: 30 days, 100 attempts shown; activity 200; one pull: 100 jobs, 500 and 500 rows | `localApi.ts` constants | older rows are not shown |
@@ -2674,35 +2677,95 @@ content type. No part of a request ever reaches the file system, so `/../x`, `/%
 (`tests/ports/window.test.ts` removes the folder after the start and checks the files are still served from memory).
 
 Every page file carries `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action
-'none'`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. The page holds no
+'self'` (the one form the page builds, for a pasted address, posts to `/open` on this origin), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. The page holds no
 inline script or style (a test reads the files for `<script>` without `src`, `style=` and `<style>`), so the policy needs
 no exception, and it loads nothing from another origin (a test reads every file for an address that is not
 `github.com`). `render.js` turns data into a small tree of nodes and `toDom` builds elements from it with text nodes only;
 no file uses `innerHTML` or the like (a test reads the source for each), so a pull request title can only ever be text. A
 link is a screen of this page (`#/…`) or `https://github.com/<owner>/<repo>/pull/<n>` built from the repository and number
 of the record, never from the `url` of a response, and `toDom` drops any other `href`, any attribute off its list, and
-sets `rel="noopener noreferrer"` on a link that opens a new window.
+sets `rel="noopener noreferrer"` on a link that opens a new window, and `safeHref` refuses a path with a `.` or `..` part
+in either kind of link.
+
+**What the page does, and where it lives.** `app.js` is a thin shell: it fetches, draws, sets focus and runs the 10-second
+timer. Everything that can be decided without a page is a function in `render.js`, which the node tests import:
+
+| Function | What it decides |
+| --- | --- |
+| `parseRoute(hash)` | which screen an address names and the one API path it reads; `#/pull/<owner>/<name>/<number>` only when neither owner nor name is `.` or `..`, else Home |
+| `codeFromHash(hash)` | the one-time code of an address that is exactly `#c=<code>` |
+| `signatureOf(data, now)` | whether a screen must be drawn again: the data without `generatedAt` and `ageMs`, and the minute |
+| `newRequestCounter()` | each load takes a number; only the newest load's reply may be drawn, so a slow Home reply can never overwrite the Activity screen the owner has since opened |
+| `refreshSucceeded` and `refreshFailed` | the banner and what the live region says (below) |
+| `unkeyedFocusables(nodes)` | which links or buttons of a screen have no `data-key` (a test requires none) |
+
+*Focus.* The screen is rebuilt when its data changes and once a minute (the words of "5 minutes ago"). Every link and
+button in a screen has a stable `data-key` (`card-<id>`, `gh-<id>`, `recent-<id>`, `act-<row>`, `use-<row>`, `back`), and
+after a rebuild `app.js` puts focus back on the element with the key it had.
+
+*Announcements.* The page has one polite live region. Pressing Refresh announces what the screen holds ("2 pull requests
+need you. Updated at 15:05."). An automatic refresh announces only these, once each: the "Needs you" count went up ("3 pull
+requests need you now (was 1)."), the service changed between Running, Paused and Stopped ("PRowlet is now paused."),
+contact was lost ("Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.", not again on each
+retry) and contact is back ("PRowlet is reachable again."). The first load, an unchanged refresh and a fall in the count say
+nothing.
+
+*The banner.* While a refresh cannot reach the service (a network error or a status other than 403), the page shows
+`Could not reach PRowlet since HH:MM` (24-hour local time of the first failure) in a persistent paragraph above the
+screen, and keeps the last screen under it. The next success clears it. A 403 is different: the session is gone, the
+screen is replaced by "Open PRowlet again" and the navigation and Refresh are hidden.
 
 ```text
- prowlet open                         service (localApi.ts)                       page (app.js)
-  │ status says serving, token file
-  │ owner-only, 43 characters
+ prowlet open                         service (localApi.ts)                       browser
+  │ status says serving; the state folder is yours and 0700; the token file is yours and 0600
   ├─ POST /api/proof {nonce} ───────────► HMAC(token, nonce) ─┐
   │◄──────────────────────────────────────────────────────────┘ equal? else "another program holds the port"
   ├─ POST /api/code  Bearer <token> ────► code (60 s, once, ≤ 4 waiting)
   │◄──────── {code}
-  └─ opens  http://127.0.0.1:<port>/#c=<code>  ──────────────────► GET /  (no session; Sec-Fetch-Site: none)
-                                                                   reads #c=…, history.replaceState (the address is clean)
-                                          POST /api/session {code} ◄┘ with its own Origin
-                                          code spent ─► Set-Cookie: prowlet_session (12 h)
-                                                                   GET /api/inbox … every 10 s while visible
+  ├─ writes <state folder>/window-open-<random>.html (0600): <form method=post action=http://127.0.0.1:<port>/open>
+  └─ starts the browser at file:///…/window-open-<random>.html     (its command line holds only this path)
+                                                                   the file loads; its one script submits the form
+                                  POST /open  code=<code>  ◄───────  Origin: null, Sec-Fetch-Site: cross-site,
+                                  code spent                          Sec-Fetch-Mode: navigate, Sec-Fetch-Dest: document
+                                  303 Location: /  + Set-Cookie ────► stores the cookie, follows the redirect
+                                  GET /  (cross-site navigation, allowed for the page only) ◄─ the page loads
+                                  GET /api/inbox … every 10 s  ◄───── Sec-Fetch-Site: same-origin, with the cookie
+  … about 10 s after the browser started: the file is removed
 ```
 
+**What Chrome sent (measured).** Against a scratch server, in headless Chrome 158 on macOS, for a form submitted by a
+`file://` page to `http://127.0.0.1:<port>/…`: the POST carried `Origin: null`, `Sec-Fetch-Site: cross-site`,
+`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, `Content-Type: application/x-www-form-urlencoded` and no `Referer`.
+The 303's `Set-Cookie` (`HttpOnly; SameSite=Strict; Path=/`) was stored. The redirected `GET /` was also
+`Sec-Fetch-Site: cross-site` (the chain began on a file), `navigate`, `document`, and carried no cookie (Strict). The page's
+own `fetch` afterwards was `Sec-Fetch-Site: same-origin`, `cors`, `empty`, and carried the cookie. `tests/ports/window.test.ts`
+pins these headers. The page's own form for a pasted address is the same request with `same-origin` and the page's origin.
+Not measured: Chrome's visible app-window mode and other browsers (only headless Chrome was run); the service accepts any
+browser that sends these headers.
+
+**Why a file and not an address.** On macOS any user can read the arguments of other users' processes (measured on the
+owner's Mac: arguments were visible for 62 of 217 processes owned by other users). An address with the code on the
+browser's command line could be read, and redeemed, by another account before the owner's own window. The launcher's path
+is not a secret: its file is readable by the owner only, in a folder only the owner can enter, and `prowlet open` refuses
+to run unless the folder is 0700 and owned by the user. Another account can see the path in `ps` and cannot read the file.
+
+**The launcher file (`launcher.ts`).** `launcherHtml(port, code)` checks both values (a port number; 16 to 128 URL-safe
+characters), so nothing but those goes into markup. The page is a form with a hidden `code` field, one inline script that
+submits it, and a `<noscript>` button so it still works with script off; it loads nothing and requests nothing but the
+post. `fileUrl` percent-encodes each part of the path. The file's name is `window-open-<22 random URL-safe characters>.html`.
+It is removed by `prowlet open` about 10 seconds (`LAUNCHER_KEEP_MS`) after the browser starts, which is the wait the
+command shows before it returns; a Ctrl-C or a crash leaves it, and then the next `prowlet open` removes every launcher
+file 60 seconds old or more (`LAUNCHER_STALE_MS`, the code's lifetime) and the service's start removes every one. So a
+file with a live code lives for seconds, and a stale one never survives the next open or start. The simplest correct
+choice over polling the service for the code's state: it needs no extra endpoint, and a file is gone before any code in it
+could matter even when the command is killed, because the code is worth nothing after 60 seconds either way. If the browser
+is slower than 10 seconds to read the file it shows a missing-file page and the command has to be run again.
+
 The token itself never leaves its file except in the `Authorization` header of one request to a server that has just
-shown it knows the token. The address with the code is in the browser's history and, while it lasts, in the argument
-list of the browser process; it works once and 60 seconds, and a page that is already open has removed it from its own
-address bar. The long-lived token no longer buys a session directly: the old `POST /api/session` with the token was removed,
-since nothing needs it now that the page signs in with a code.
+shown it knows the token. The code is never on a command line with `prowlet open`; with `--print` it is in the printed
+address, which is safe only where nobody else can see the terminal and when pasted promptly. The long-lived token does not
+buy a session directly: the old `POST /api/session` was removed, and there is no JSON exchange of a code any more, since
+both the launcher and the page post a form.
 
 **`prowlet open` (`command-open.ts`)** checks, in order, and each failure is one stderr line, exit 1, and nothing opened or sent
 beyond the point of failure:
@@ -2711,21 +2774,25 @@ beyond the point of failure:
 | --- | --- |
 | The lock is held (a service is running) | `prowlet: PRowlet is not running, so there is no window to open; run `prowlet start`, or see `prowlet status`` |
 | `windowStatus` exists and was written by the process that holds the lock | `prowlet: the running PRowlet is not serving the window (it may still be starting, or it was started by an older version); see `prowlet status`` |
-| `windowStatus.error` is null | `the window is unavailable: port N is in use; set window.port in config.toml and restart the service`, or `… could not start on port N; the service log says why` |
+| `windowStatus.error` is null | `the window is unavailable: port N is in use; set window.port in config.toml and restart the service`, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and restart the service`, or `… could not start on port N; the service log says why` |
+| the state folder exists, is a folder, belongs to this user (where the system has user ids) and has no group or other bit | `the state folder is missing; run `prowlet init` or `prowlet start``, `the state folder belongs to another user`, or `the state folder can be read by other users; run `chmod 700` on it, then try again` |
 | `<state folder>/window-token` is a file | `the window token is missing from the state folder; restart the service to make a new one` |
+| it belongs to this user | `the window token file belongs to another user` |
 | its mode has no group or other bit | `the window token file can be read by other users; restart the service to replace it with a private one` |
 | it holds a token (20 to 128 URL-safe characters) | `the window token file is not a token; restart the service to make a new one` |
 | `/api/proof` answers | `nothing answered on port N; the window is not reachable (see `prowlet status`)` |
 | the proof equals `windowProof(token, nonce)` (compared in constant time) | `another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and restart the service` |
 | `/api/code` gives a code | `429`: `four one-time codes are already waiting; use one, or try again in a minute`; no answer: `the service on port N stopped answering`; anything else: `the service did not give a code; the token file may be from an older start, so restart the service` |
-| a browser starts (not with `--print`) | `no browser could be started; run `prowlet open --print` and paste the address into one` |
+| the launcher file is written (not with `--print`) | `the launcher file could not be written to the state folder; run `prowlet open --print` and paste the address into a browser` |
+| a browser starts (not with `--print`) | `no browser could be started; run `prowlet open --print` and paste the address into one` (the launcher file is removed first) |
 
-On success it prints `Opened PRowlet in Google Chrome.` (or Microsoft Edge, or your default browser), or with `--print` the
-address on standard output and, on standard error, `this address works once and expires in 60 seconds`. An argument it does not
+On success it prints `Opened PRowlet in Google Chrome.` (or Microsoft Edge, or your default browser), waits about 10 seconds,
+removes the launcher file and exits; with `--print` it prints the address on standard output and, on standard error,
+`this address works once and expires in 60 seconds; paste it into your own browser at once, because anyone who sees it first can use it`. An argument it does not
 know prints the usage line and exits 2. The nonce is a new random value every run, so an old proof cannot be replayed.
 
 **Which browser (`browser.ts`).** A fixed list of absolute paths, no search path and no environment variable picks the
-program: Chrome, then Edge, in app mode (`--app=<address>`), else the system's opener. `ports/browser.ts` starts the program
+program: Chrome, then Edge, in app mode (`--app=<address of the launcher file>`), else the system's opener. A candidate counts only if the file can be run (`access` with `X_OK`), not merely present. `ports/browser.ts` starts the program
 detached through `launchDetached` in `ports/process.ts` (an argument vector, never a shell, no standard streams), with only
 a short list of environment variables (the display and home folder variables, and what Windows needs to start a program).
 
@@ -2750,7 +2817,7 @@ the service). `listen` is `{ host: '127.0.0.1', port, exclusive: true }`.
 | Port in use (`EADDRINUSE`) | `{ port, error: "in_use", pid }` | the service logs `window: port 47615 is in use; the window is unavailable until the port is free or window.port in config.toml names another` once, keeps reviewing; `status`: `window       window unavailable: port 47615 in use; set window.port`; `doctor`: `service.window` warns, with the fix |
 | Any other listen error | `{ port, error: "failed", pid }` | log `window: could not listen on port 47615; the window is unavailable`; `status`: `window unavailable: could not start on port 47615; the service log says why` |
 | The token file cannot be written | `{ port, error: "failed", pid }` | log `window: the token file in the state folder could not be read or written; the window is unavailable` |
-| The page's files cannot be read | `{ port, error: null, pid }`: the API still listens | log `window: the page files could not be read; the local API runs without the window page`; `GET /` is 404 and `prowlet open` opens a browser on it, which shows the 404 |
+| The page's files cannot be read | `{ port, error: "no_page", pid }`: the API still listens | log `window: the page files could not be read; the local API runs without the window page`; `status`: `window       window unavailable: page files missing`; `doctor`: `service.window` warns, with the fix (reinstall); `prowlet open` says the page files are missing and opens nothing |
 | Stop (Ctrl-C, `kill`, a closed terminal) | `windowStatus` back to null; a failure to write that is ignored and never replaces the loop's own result or error | the server is closed and every open connection dropped before the lock is released |
 
 `windowStatus` is a key of the existing key-value table, so there is no schema migration. A service that is killed leaves
@@ -2761,13 +2828,14 @@ left by a killed `start` is not shown while a later `run --once` holds the lock;
 
 | File | Holds |
 | --- | --- |
+| `<state folder>/window-open-<random>.html` | the launcher file, only while `prowlet open` waits for the browser (about 10 seconds), mode `0600`: a form holding one live code. Removed by `prowlet open`, by the next `prowlet open` when 60 seconds old, and by the service's start |
 | `<state folder>/window-token` | this start's token: 32 random bytes (`crypto.randomBytes`) as 43 base64url characters, no newline. A new one at every `start`, written whole through a temporary file renamed into place with mode `0600` (the folder is made `0700` if it did not exist), replacing whatever was there; the old token stops working. Never printed, never logged, and no command prints it |
 
 Tests: `tests/core/localApi.test.ts` (every guard with look-alikes, the Sec-Fetch-Site guard, the page's routes and headers, the code's expiry, single use and cap, the proof, each endpoint against the views, the fake GitHub token
 scanned out of every body), `tests/ports/window.test.ts` (the same on a real server on an ephemeral port: headers, no
 CORS, the peer taken from the socket, a second Host header, the token file, its mode and its rotation at every start, the
 port in use, stop, the size, time and connection limits, a silent and a half-sent connection closed), `tests/ports/watch-store.test.ts`
-(`listPullJobs` and `changeMark`), `tests/core/open-command.test.ts` (each refusal of `prowlet open`, the proof, `--print`, the browser per system, and the real server and client together), `tests/core/browser.test.ts`, `tests/window/render.test.ts` (the page's functions run from node: outside text is text, links, words), `tests/ports/windowClient.test.ts`, and the `prowlet start`, `status`, `doctor` and config tests.
+(`listPullJobs` and `changeMark`), `tests/core/open-command.test.ts` (each refusal of `prowlet open` including the state folder's mode and owner, the proof, `--print`, the launcher file's mode and content and its removal, the browser per system, and the real server and client together), `tests/core/browser.test.ts`, `tests/window/render.test.ts` (the page's functions run from node: outside text is text, links, words, the route, the banner, the announcements, the stale-reply counter and the focus keys), `tests/ports/windowClient.test.ts`, and the `prowlet start`, `status`, `doctor` and config tests.
 
 ## The top-up pass (`panel.ts`)
 

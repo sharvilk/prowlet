@@ -18,10 +18,16 @@ release. This file is not part of the npm package; each GitHub release quotes it
   seconds while visible, and shows words rather than symbols, so a screen reader can use it. The window changes nothing:
   settings stay in the terminal, and its pause, review-again, post and dismiss buttons come later. `prowlet open` first
   checks that the service is serving the window (else one sentence, nothing opened) and that the program on the port is
-  PRowlet (it asks for a proof only the real service can give, before sending the token anywhere), then opens an address
-  with a one-time code that works once for 60 seconds; `prowlet open --print` prints the address instead. The page
+  PRowlet (it asks for a proof only the real service can give, before sending the token anywhere), then starts the
+  browser on a small launcher file that only you can read (in the state folder, which must be yours and mode 0700, else
+  it refuses), so the one-time code (once, 60 seconds) is never on a command line that another account on the Mac could
+  read; the command returns after about 10 seconds, when it has removed the file. `prowlet open --print` prints an address
+  with the code instead, which is safe only on a Mac where nobody else is signed in or when pasted at once. The page
   is served with a strict content policy, makes no request to any other site, shows pull request text only as text, and
-  a request from another site or another port of this Mac is refused.
+  a request from another site or another port of this Mac is refused. If the page files are missing from the install,
+  `prowlet status` and `prowlet open` say so in one sentence. When a refresh cannot reach PRowlet the window shows
+  "Could not reach PRowlet since HH:MM" until one works; keyboard focus stays put when the screen is redrawn; a screen
+  reader hears a rise in "Needs you", a change of the service's state, and the loss and return of contact, once each.
 - `GET /api/settings` in the local API: the settings in force, read only, never a token, a path or a webhook address.
 
 - `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each

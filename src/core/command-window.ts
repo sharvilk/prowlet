@@ -3,6 +3,8 @@
 //   token file, page files ─► createLocalApi ─► window.listen(port) ─► ok:     status "listening", closed at stop
 //                                                       └ not ok:  status "in_use" or "failed", one log line,
 //                                                                  and the service keeps reviewing
+//   page files missing: the API still listens (the menu-bar icon reads it), but the status is "no_page", so `status`
+//   and `prowlet open` say the window cannot open.
 //
 // The state database's `windowStatus` is what `prowlet status` and `doctor` read, from their own process.
 
@@ -55,6 +57,11 @@ export async function openWindow(args: {
   } catch {
     say('window: the page files could not be read; the local API runs without the window page')
   }
+  const status = (port: number): NonNullable<WatchState['windowStatus']> => ({
+    port,
+    error: pages === null ? 'no_page' : null,
+    pid,
+  })
   const handle = createLocalApi({
     token,
     safeEqual: window.safeEqual,
@@ -76,7 +83,7 @@ export async function openWindow(args: {
         : `window: could not listen on port ${asked}; the window is unavailable`,
     )
   }
-  record({ port: listened.server.port, error: null, pid })
+  record(status(listened.server.port))
   return {
     async close() {
       try {

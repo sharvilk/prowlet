@@ -34,7 +34,29 @@ type Render = {
   usageView(doc: unknown, now: number): Node[]
   settingsView(doc: unknown): Node[]
   liveSummary(inbox: unknown): string
+  safeHref(text: string): boolean
+  codeFromHash(hash: string): string | null
+  parseRoute(hash: string): { name: string; title: string; api: string }
+  signatureOf(data: unknown, now: number): string
+  clockWords(ms: number, zone?: string): string
+  newRefreshState(): State
+  bannerText(state: State, zone?: string): string | null
+  refreshSucceeded(
+    state: State,
+    route: { name: string; title: string },
+    data: unknown,
+    now: number,
+    options?: { manual?: boolean; zone?: string },
+  ): { state: State; say: string[] }
+  refreshFailed(
+    state: State,
+    now: number,
+    options?: { manual?: boolean },
+  ): { state: State; say: string[] }
+  newRequestCounter(): { next(): number; isCurrent(id: number): boolean }
+  unkeyedFocusables(nodes: Node[]): Node[]
 }
+type State = { failedSince: number | null; needs: number | null; service: string | null }
 
 let render: Render
 before(async () => {
@@ -240,6 +262,29 @@ describe('outside text is text', () => {
     for (const href of ['#/', '#/pull/acme/api/7', 'https://github.com/acme/api/pull/7']) {
       const kept = render.toDom(doc, render.h('a', { href })) as Fake
       assert.equal(kept.attrs['href'], href)
+    }
+  })
+
+  it('drops a link with a . or .. part in its path, in a screen of this page and on GitHub alike', () => {
+    for (const href of [
+      '#/pull/../x/1',
+      '#/pull/./x/1',
+      '#/../',
+      '#/a/..',
+      'https://github.com/../x/pull/1',
+      'https://github.com/x/../pull/1',
+      'https://github.com/./x/pull/1',
+    ]) {
+      assert.equal(render.safeHref(href), false, href)
+      const dropped = render.toDom(doc, render.h('a', { href })) as Fake
+      assert.equal(dropped.attrs['href'], undefined, href)
+    }
+    for (const href of [
+      '#/pull/a.b/c.d/1',
+      '#/pull/..a/b../1',
+      'https://github.com/a.b/c..d/pull/1',
+    ]) {
+      assert.equal(render.safeHref(href), true, href)
     }
   })
 
@@ -628,10 +673,396 @@ describe('the page file', () => {
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
   })
 
-  it('reads the code from the address, removes it first, and trades it once', () => {
+  it('takes the code from the address, removes it first, and posts it to /open as a form: no fetch of the code', () => {
     const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
-    assert.ok(app.indexOf('history.replaceState') < app.indexOf("fetch('/api/session'"))
+    assert.ok(app.indexOf('history.replaceState') < app.indexOf('form.submit()'))
+    assert.match(app, /form\.action = '\/open'/)
+    assert.equal(/api\/session/.test(app), false)
     assert.match(app, /visibilityState/)
     assert.match(app, /REFRESH_MS = 10000/)
+  })
+
+  it('has a banner element that starts hidden, outside the screen that is redrawn', () => {
+    assert.match(html, /<p id="banner" class="banner" hidden><\/p>/)
+    assert.ok(html.indexOf('id="banner"') < html.indexOf('<main id="screen"'))
+  })
+
+  it('hides the navigation and Refresh once signed out, and gives the blinking cursor no spoken text', () => {
+    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    assert.match(
+      css,
+      /\[data-signed-out\] nav,\s*\[data-signed-out\] #refresh\s*\{\s*display: none;/,
+    )
+    assert.match(css, /content: '_' \/ '';/)
+    const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(app, /document\.body\.dataset\.signedOut = 'true'/)
+  })
+})
+
+describe('which screen an address names', () => {
+  it('knows the five screens and falls back to Home for anything else', () => {
+    assert.deepEqual(render.parseRoute('#/pull/acme/api/7'), {
+      name: 'pull',
+      title: 'acme/api #7',
+      api: '/api/pull/acme/api/7',
+    })
+    assert.equal(render.parseRoute('#/activity').api, '/api/activity')
+    assert.equal(render.parseRoute('#/usage').api, '/api/usage')
+    assert.equal(render.parseRoute('#/settings').api, '/api/settings')
+    for (const hash of [
+      '',
+      '#',
+      '#/',
+      '#/nothing',
+      '#/pull/acme/api/0',
+      '#/pull/a/b/c',
+      '#/activity/x',
+    ]) {
+      assert.deepEqual(
+        render.parseRoute(hash),
+        { name: 'home', title: 'Home', api: '/api/inbox' },
+        hash,
+      )
+    }
+  })
+
+  it('never lets an owner or name of . or .. make the page read another path', () => {
+    for (const hash of [
+      '#/pull/../x/1',
+      '#/pull/./x/1',
+      '#/pull/x/../1',
+      '#/pull/x/./1',
+      '#/pull/../../1',
+      '#/pull/%2e%2e/x/1',
+    ]) {
+      const route = render.parseRoute(hash)
+      assert.equal(route.name, 'home', hash)
+      assert.equal(route.api, '/api/inbox')
+    }
+    assert.equal(render.parseRoute('#/pull/a.b/c..d/1').name, 'pull')
+  })
+
+  it('reads a code only from an address that is exactly #c=<code>', () => {
+    const code = 'A'.repeat(43)
+    assert.equal(render.codeFromHash(`#c=${code}`), code)
+    for (const hash of [
+      '',
+      '#c=',
+      '#c=short',
+      `#c=${code}x y`,
+      `#/c=${code}`,
+      ` #c=${code}`,
+      `#c=${'A'.repeat(129)}`,
+    ]) {
+      assert.equal(render.codeFromHash(hash), null, hash)
+    }
+  })
+})
+
+describe('the refresh: the banner, what is announced, and the counter that drops old replies', () => {
+  const route = { name: 'home', title: 'Home' }
+  const T = Date.parse('2026-12-07T15:05:00.000Z')
+  const home = (needs: number, running = true, paused = false) =>
+    inbox({
+      needsYou: Array.from({ length: needs }, (_, n) => item({ id: n + 1 })),
+      health: {
+        ...health,
+        service: { running, pid: running ? 4 : null },
+        paused: paused ? { by: 'you', since: null } : null,
+      },
+    })
+
+  it('shows "Could not reach PRowlet since HH:MM" from the first failure until a refresh works', () => {
+    let state = render.newRefreshState()
+    assert.equal(render.bannerText(state), null)
+    const failed = render.refreshFailed(state, T)
+    state = failed.state
+    assert.equal(render.bannerText(state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    const again = render.refreshFailed(state, T + 60_000)
+    assert.equal(
+      again.state.failedSince,
+      T,
+      'the time is when contact was lost, not the latest try',
+    )
+    assert.equal(render.bannerText(again.state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    const back = render.refreshSucceeded(again.state, route, home(1), T + 120_000)
+    assert.equal(render.bannerText(back.state), null)
+  })
+
+  it('announces the loss once, not on every retry, and the Refresh button each time it is pressed', () => {
+    const first = render.refreshFailed(render.newRefreshState(), T)
+    assert.equal(first.say.length, 1)
+    assert.match(first.say[0] ?? '', /Could not reach PRowlet/)
+    const retry = render.refreshFailed(first.state, T + 10_000)
+    assert.deepEqual(retry.say, [])
+    const retry2 = render.refreshFailed(retry.state, T + 20_000)
+    assert.deepEqual(retry2.say, [])
+    const pressed = render.refreshFailed(retry2.state, T + 30_000, { manual: true })
+    assert.equal(pressed.say.length, 1)
+  })
+
+  it('says once that contact is back', () => {
+    const lost = render.refreshFailed(render.newRefreshState(), T).state
+    const back = render.refreshSucceeded(lost, route, home(0), T + 10_000)
+    assert.deepEqual(back.say, ['PRowlet is reachable again.'])
+    const next = render.refreshSucceeded(back.state, route, home(0), T + 20_000)
+    assert.deepEqual(next.say, [])
+  })
+
+  it('says nothing on an automatic refresh when nothing meaningful changed, and on the first one', () => {
+    let state = render.newRefreshState()
+    const first = render.refreshSucceeded(state, route, home(2), T)
+    assert.deepEqual(first.say, [])
+    state = first.state
+    for (let n = 1; n <= 5; n++) {
+      const next = render.refreshSucceeded(state, route, home(2), T + n * 10_000)
+      assert.deepEqual(next.say, [], `refresh ${n}`)
+      state = next.state
+    }
+  })
+
+  it('announces a rise in "Needs you" once, and not a fall or the same count after it', () => {
+    let state = render.refreshSucceeded(render.newRefreshState(), route, home(1), T).state
+    const up = render.refreshSucceeded(state, route, home(3), T + 10_000)
+    assert.deepEqual(up.say, ['3 pull requests need you now (was 1).'])
+    state = up.state
+    assert.deepEqual(render.refreshSucceeded(state, route, home(3), T + 20_000).say, [])
+    const down = render.refreshSucceeded(state, route, home(2), T + 30_000)
+    assert.deepEqual(down.say, [])
+    const one = render.refreshSucceeded(down.state, route, home(0), T + 40_000)
+    assert.deepEqual(one.say, [])
+    assert.deepEqual(render.refreshSucceeded(one.state, route, home(1), T + 50_000).say, [
+      '1 pull request needs you now (was 0).',
+    ])
+  })
+
+  it('announces a change of the service state once: Running, Paused, Stopped', () => {
+    let state = render.refreshSucceeded(render.newRefreshState(), route, home(0), T).state
+    const paused = render.refreshSucceeded(state, route, home(0, true, true), T + 10_000)
+    assert.deepEqual(paused.say, ['PRowlet is now paused.'])
+    assert.deepEqual(
+      render.refreshSucceeded(paused.state, route, home(0, true, true), T + 20_000).say,
+      [],
+    )
+    const stopped = render.refreshSucceeded(paused.state, route, home(0, false), T + 30_000)
+    assert.deepEqual(stopped.say, ['PRowlet is now stopped.'])
+    state = stopped.state
+    assert.deepEqual(render.refreshSucceeded(state, route, home(0), T + 40_000).say, [
+      'PRowlet is now running.',
+    ])
+  })
+
+  it('tells what the screen holds when Refresh is pressed, Home or another screen', () => {
+    const state = render.newRefreshState()
+    const homeSay = render.refreshSucceeded(state, route, home(2), T, {
+      manual: true,
+      zone: 'UTC',
+    }).say
+    assert.deepEqual(homeSay, ['2 pull requests need you. Updated at 15:05.'])
+    const other = render.refreshSucceeded(state, { name: 'usage', title: 'Usage' }, {}, T, {
+      manual: true,
+    })
+    assert.deepEqual(other.say, ['Usage updated.'])
+    assert.deepEqual(
+      render.refreshSucceeded(state, { name: 'usage', title: 'Usage' }, {}, T).say,
+      [],
+    )
+  })
+
+  it('keeps the Home figures when another screen refreshes, so a later rise is still measured against them', () => {
+    const atHome = render.refreshSucceeded(render.newRefreshState(), route, home(1), T).state
+    const away = render.refreshSucceeded(
+      atHome,
+      { name: 'usage', title: 'Usage' },
+      {},
+      T + 10_000,
+    ).state
+    assert.equal(away.needs, 1)
+    assert.deepEqual(render.refreshSucceeded(away, route, home(2), T + 20_000).say, [
+      '2 pull requests need you now (was 1).',
+    ])
+  })
+
+  it('drops a reply that arrives after a newer request was made', () => {
+    const counter = render.newRequestCounter()
+    const home1 = counter.next()
+    assert.equal(counter.isCurrent(home1), true)
+    const activity = counter.next()
+    assert.equal(
+      counter.isCurrent(home1),
+      false,
+      'the Home reply is stale once Activity was asked for',
+    )
+    assert.equal(counter.isCurrent(activity), true)
+    const third = counter.next()
+    assert.equal(counter.isCurrent(activity), false)
+    assert.equal(counter.isCurrent(third), true)
+  })
+
+  it('redraws when the data changes or the minute turns, and not for its own clock fields', () => {
+    const a = render.signatureOf({ generatedAt: 'x', rows: [{ ageMs: 1, id: 1 }] }, 60_000)
+    assert.equal(
+      render.signatureOf({ generatedAt: 'y', rows: [{ ageMs: 9, id: 1 }] }, 60_000 + 59_999),
+      a,
+    )
+    assert.notEqual(
+      render.signatureOf({ generatedAt: 'y', rows: [{ ageMs: 9, id: 2 }] }, 60_000),
+      a,
+    )
+    assert.notEqual(
+      render.signatureOf({ generatedAt: 'y', rows: [{ ageMs: 1, id: 1 }] }, 120_000),
+      a,
+    )
+  })
+
+  it('writes the time of day as 24-hour hours and minutes', () => {
+    assert.equal(render.clockWords(Date.parse('2026-12-07T09:03:00.000Z'), 'UTC'), '09:03')
+    assert.equal(render.clockWords(Date.parse('2026-12-07T23:59:59.000Z'), 'UTC'), '23:59')
+  })
+})
+
+describe('keyboard focus survives a redraw: every focusable thing in a screen has a stable data-key', () => {
+  const pullDoc = {
+    repo: 'acme/api',
+    number: 1,
+    url: null,
+    title: 'T',
+    jobs: [],
+    outcomes: [],
+    notifications: [{ ...item(), waiting: true }],
+    activity: [],
+    truncated: false,
+  }
+  const keysOf = (nodes: Node[]): string[] => {
+    const keys: string[] = []
+    const walkNode = (node: Node | string): void => {
+      if (typeof node === 'string') return
+      const key = node.attrs['data-key']
+      if (typeof key === 'string') keys.push(key)
+      for (const child of node.children) walkNode(child)
+    }
+    nodes.forEach(walkNode)
+    return keys
+  }
+  const screens = (): [string, Node[]][] => [
+    [
+      'home',
+      render.homeView(
+        inbox({
+          needsYou: [item({ id: 1 }), item({ id: 2, number: 9 })],
+          recent: [item({ id: 3, kind: 'approved' }), item({ id: 4, kind: 'posted' })],
+        }),
+        NOW,
+      ),
+    ],
+    ['pull', render.pullView(pullDoc, NOW)],
+    [
+      'activity',
+      render.activityView(
+        {
+          activity: [
+            { id: 1, at: ago(1), repo: 'acme/api', number: 1, headSha: null, detail: 'x' },
+          ],
+        },
+        NOW,
+      ),
+    ],
+    [
+      'usage',
+      render.usageView(
+        {
+          windowDays: 30,
+          totals: { today: t(), last7Days: t(), last30Days: t() },
+          attempts: [
+            { at: ago(1), repo: 'acme/api', number: 2, attempt: 1, outcome: 'done', totals: t() },
+          ],
+        },
+        NOW,
+      ),
+    ],
+  ]
+  for (const name of ['home', 'pull', 'activity', 'usage']) {
+    it(`${name}: no link or button without a key, and no key twice`, () => {
+      const nodes = screens().find(([n]) => n === name)?.[1] ?? []
+      assert.deepEqual(render.unkeyedFocusables(nodes), [])
+      const keys = keysOf(nodes)
+      assert.ok(keys.length > 0)
+      assert.equal(new Set(keys).size, keys.length, keys.join(','))
+    })
+  }
+
+  it('the finder does see a link without a key', () => {
+    const missing = render.unkeyedFocusables([
+      render.h('p', {}, render.h('a', { href: '#/' }, 'x'), render.h('button', {}, 'y')),
+      render.h('a', { href: '#/', 'data-key': 'k' }, 'z'),
+      render.h('span', { tabindex: '0' }, 'w'),
+    ])
+    assert.equal(missing.length, 3)
+  })
+
+  it('keeps the same keys when the same data is drawn again a minute later', () => {
+    const inboxData = inbox({
+      needsYou: [item({ id: 1 })],
+      recent: [item({ id: 3, kind: 'approved' })],
+    })
+    assert.deepEqual(
+      keysOf(render.homeView(inboxData, NOW)),
+      keysOf(render.homeView(inboxData, NOW + 60_000)),
+    )
+  })
+})
+
+describe('the waiting time and where it sits', () => {
+  it('says "Waiting 5 minutes", not "Waiting 5 minutes ago", on Home and the pull screen', () => {
+    const home = build(render.homeView(inbox({ needsYou: [item({ at: ago(5 * 60_000) })] }), NOW))
+    const wait = home.elements.find((e) => e.attrs['class'] === 'wait')
+    assert.deepEqual(wait?.kids[0], 'Waiting ')
+    assert.equal((wait?.kids[1] as Fake).kids[0], '5 minutes')
+    assert.equal(home.texts.join('|').includes('minutes ago|'), false)
+    const pull = build(
+      render.pullView(
+        {
+          repo: 'acme/api',
+          number: 1,
+          url: null,
+          title: 'T',
+          jobs: [],
+          outcomes: [],
+          notifications: [{ ...item({ at: ago(5 * 60_000) }), waiting: true }],
+          activity: [],
+          truncated: false,
+        },
+        NOW,
+      ),
+    )
+    const pullWait = pull.elements.find((e) => e.attrs['class'] === 'wait')
+    assert.deepEqual(pullWait?.kids[0], 'Waiting ')
+    assert.equal((pullWait?.kids[1] as Fake).kids[0], '5 minutes')
+    const fresh = build(render.homeView(inbox({ needsYou: [item({ at: ago(5_000) })] }), NOW))
+    assert.ok(fresh.texts.includes('less than a minute'))
+  })
+
+  it('puts the waiting time and "Open on GitHub" in one footer of every card, after the text', () => {
+    const view = render.homeView(
+      inbox({
+        needsYou: [
+          item({ id: 1, title: 'x' }),
+          item({ id: 2, title: 'a very long title '.repeat(12), number: 7 }),
+        ],
+      }),
+      NOW,
+    )
+    const { elements } = build(view)
+    const cards = elements.filter((e) => e.attrs['class'] === 'card')
+    assert.equal(cards.length, 2)
+    for (const card of cards) {
+      const parts = card.kids.map((k) => (k as Fake).attrs['class'])
+      assert.deepEqual(parts, ['c-main', 'c-foot'])
+      const foot = card.kids[1] as Fake
+      assert.deepEqual(
+        foot.kids.map((k) => (k as Fake).attrs['class']),
+        ['wait', 'btn small'],
+      )
+    }
   })
 })

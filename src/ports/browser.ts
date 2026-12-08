@@ -1,9 +1,9 @@
 // Starts a browser for `prowlet open`. The program and its arguments are chosen by core/browser.ts; this file only
-// checks that a file exists and starts a program, through the process port's detached start (an argument vector, no
+// checks that a file can be run and starts a program, through the process port's detached start (an argument vector, no
 // shell). The browser gets a short list of the variables a window needs and nothing else, so no setting or token of
 // PRowlet's own reaches it.
 
-import { access } from 'node:fs/promises'
+import { access, constants } from 'node:fs/promises'
 
 import type { BrowserPort } from '../core/ports.js'
 import { launchDetached } from './process.js'
@@ -52,8 +52,8 @@ export function nodeBrowser(deps: {
 }): BrowserPort {
   const env = browserEnv(deps.env)
   return {
-    exists: (path) =>
-      access(path).then(
+    executable: (path) =>
+      access(path, constants.X_OK).then(
         () => true,
         () => false,
       ),

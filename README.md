@@ -433,22 +433,37 @@ old green-on-black terminal and shows what the terminal's `prowlet inbox`, `prow
 
 The page reads again every 10 seconds while it is visible, and stops while it is hidden. It is built for keyboard and
 screen-reader use: headings and landmarks, words instead of symbols ("Approved", not a tick), times also given in
-words ("2 hours ago"), a polite announcement when it refreshes, and no blinking cursor if your system asks for less
-motion.
+words ("2 hours ago"), and no blinking cursor if your system asks for less motion. Keyboard focus stays where it is when
+the page draws itself again. A screen reader hears, in a polite announcement, what a press of Refresh found, and during
+the automatic refresh only what matters, once each: the "Needs you" count going up, PRowlet changing between running,
+paused and stopped, losing contact with the service, and contact coming back. If a refresh cannot reach PRowlet, a
+banner "Could not reach PRowlet since 15:05" stays at the top until one works; the screen under it shows the last
+figures it had. Once the window has been signed out (a used or expired link), only the message stays.
 
 ```text
  prowlet open ──► is the service serving the window?  no ─► one sentence, nothing opened
       │ yes
       ├─► asks the server for proof it is PRowlet's (the token is not sent yet)
       ├─► asks it for a one-time code (the token goes only in a header, on this Mac)
-      └─► opens http://127.0.0.1:<port>/#c=<code>   in Chrome or Edge (app mode), else your default browser
-                                   the page removes the code from the address and trades it once for a session
+      ├─► writes ~/.prowlet/window-open-<random>.html (readable by you only), a form that posts the code to the service
+      └─► starts Chrome or Edge (app mode), else your default browser, at that file; the command line holds only its path
+               the service spends the code, sets the session cookie and redirects to the page; about 10 seconds
+               after the browser started, `prowlet open` removes the file (the next `prowlet open` and the service's
+               start remove any that a Ctrl-C or a crash left)
 ```
 
-- `prowlet open --print` prints that address instead of opening it, for pasting into a browser of your choice. **The
-  printed code works once and expires after 60 seconds**; run the command again for a new one.
-- If the service is not running, or the window could not start (the port is in use), `prowlet open` says so in one
-  sentence and opens nothing. If another program is answering on the port, it says that and sends it nothing.
+- The code is kept off the browser's command line on purpose: on a Mac another user account can read the arguments of
+  your processes, so an address with the code in it could be used by them first. `prowlet open` checks, before it writes
+  anything, that the state folder is yours and closed to other users (mode 0700) and that the token file is yours and
+  private, and refuses with one sentence if not. The command returns after about 10 seconds, when it has removed the
+  launcher file; if the browser takes longer than that to start, run it again.
+- `prowlet open --print` prints an address with the code in it instead of opening it, for pasting into a browser of your
+  choice. **The printed code works once and expires after 60 seconds**; run the command again for a new one. It is safe
+  only on a Mac where nobody else is signed in, or when you paste it into your own browser at once: anyone who sees the
+  address first can use it. When you paste it, the page removes the code from the address and sends it to the service
+  itself.
+- If the service is not running, or the window could not start (the port is in use, or its page files are missing from
+  the install), `prowlet open` says so in one sentence and opens nothing; `prowlet status` shows the same. If another program is answering on the port, it says that and sends it nothing.
 - **What the window never does:** it changes nothing. It has no button that pauses, reviews, posts, approves, dismisses
   or edits a setting (those stay in the terminal for now), it makes no request to any other site, loads no font, script
   or image from outside, and never shows your GitHub token. Titles and other text that come from pull requests are
@@ -464,7 +479,7 @@ This is what the window (above) reads, and what the menu-bar icon described unde
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
         │  1. a one-time code (made by `prowlet open`; 60 seconds, single use)
-        │  2. POST /api/session  { "code": "<the code>" }              ─► a session cookie (12 hours)
+        │  2. POST /open  code=<the code>  (a form posted by a page, never a script)  ─► a session cookie (12 hours)
         │  3. GET  /api/inbox | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity | /api/settings
         ▼
  PRowlet service ──reads──► its state database      (never GitHub, never your GitHub token)

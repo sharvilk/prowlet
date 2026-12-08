@@ -1,9 +1,9 @@
-// The browser port: the minimal environment a browser is started with, that a file's existence is answered without
+// The browser port: the minimal environment a browser is started with, that a file's presence and runnable bit are answered without
 // starting anything, and that a program is started detached, by argument vector, with no shell. The program started is
 // `node` itself running a tiny script, so no browser or other application is opened.
 
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -38,13 +38,16 @@ describe('the browser environment', () => {
 })
 
 describe('the browser port', () => {
-  it('answers whether a file is there, without starting anything', async () => {
+  it('answers whether a file is there and can be run, without starting anything', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'prowlet-browser-'))
     try {
-      await writeFile(join(dir, 'here'), 'x')
+      await writeFile(join(dir, 'plain'), 'x', { mode: 0o644 })
+      await writeFile(join(dir, 'runnable'), 'x', { mode: 0o755 })
+      await chmod(join(dir, 'plain'), 0o644)
       const browser = nodeBrowser({ env: {} })
-      assert.equal(await browser.exists(join(dir, 'here')), true)
-      assert.equal(await browser.exists(join(dir, 'gone')), false)
+      assert.equal(await browser.executable(join(dir, 'runnable')), true)
+      assert.equal(await browser.executable(join(dir, 'plain')), false, 'present but not runnable')
+      assert.equal(await browser.executable(join(dir, 'gone')), false)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

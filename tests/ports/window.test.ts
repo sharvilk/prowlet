@@ -149,21 +149,46 @@ async function codeFor(port: number, token: string): Promise<string> {
   assert.equal(minted.status, 200)
   return (JSON.parse(minted.body) as { code: string }).code
 }
-const sessionBody = async (port: number, token: string): Promise<string> =>
-  JSON.stringify({ code: await codeFor(port, token) })
+
+/**
+ * What Chrome sent, measured against a scratch server for a form submitted by a file:// page (a launcher file) to
+ * http://127.0.0.1:<port>/redeem, in headless Chrome 140-series on macOS:
+ *   POST  Origin: null   Sec-Fetch-Site: cross-site   Sec-Fetch-Mode: navigate   Sec-Fetch-Dest: document
+ *         Content-Type: application/x-www-form-urlencoded   no Referer
+ *   the 303's Set-Cookie (HttpOnly; SameSite=Strict; Path=/) was stored, and the redirected GET / (also
+ *   Sec-Fetch-Site: cross-site, mode navigate, dest document, no cookie) was followed by the page's own fetch with
+ *   Sec-Fetch-Site: same-origin, mode cors, dest empty, which carried the cookie.
+ */
+const LAUNCHER_HEADERS = {
+  Origin: 'null',
+  'Sec-Fetch-Site': 'cross-site',
+  'Sec-Fetch-Mode': 'navigate',
+  'Sec-Fetch-Dest': 'document',
+  'Content-Type': 'application/x-www-form-urlencoded',
+}
+
+/** Redeems a fresh code the way the launcher file's form does. */
+async function redeem(
+  port: number,
+  token: string,
+  headers: Record<string, string> = {},
+): Promise<Answer> {
+  return call(port, {
+    method: 'POST',
+    path: '/open',
+    headers: { ...LAUNCHER_HEADERS, ...headers },
+    body: `code=${await codeFor(port, token)}`,
+  })
+}
 
 describe('the server on the wire', () => {
   it('swaps a one-time code for a cookie, then serves every endpoint with fixed headers and no CORS', async () => {
     const { port, token } = await serve()
-    const origin = `http://127.0.0.1:${port}`
-    const posted = await call(port, {
-      method: 'POST',
-      path: '/api/session',
-      headers: { Origin: origin },
-      body: await sessionBody(port, token),
-    })
-    assert.equal(posted.status, 200)
-    assert.equal(posted.body, '{"ok":true}')
+    const posted = await redeem(port, token)
+    assert.equal(posted.status, 303)
+    assert.equal(posted.headers['location'], '/')
+    assert.equal(posted.body, '')
+    assert.equal(posted.headers['cache-control'], 'no-store')
     const setCookie = posted.headers['set-cookie']?.[0] ?? ''
     assert.match(
       setCookie,
@@ -174,7 +199,7 @@ describe('the server on the wire', () => {
     assert.equal(setCookie.includes(token), false, 'the cookie is a session id, not the token')
     const cookie = setCookie.split(';')[0] as string
 
-    const answers: Answer[] = [posted]
+    const answers: Answer[] = []
     for (const path of [
       '/api/health',
       '/api/inbox',
@@ -187,7 +212,7 @@ describe('the server on the wire', () => {
     }
     assert.deepEqual(
       answers.map((a) => a.status),
-      [200, 200, 200, 200, 200, 200, 404],
+      [200, 200, 200, 200, 200, 404],
     )
     answers.push(await call(port, { path: '/api/health' }))
     answers.push(await call(port, { path: '/api/health', host: 'evil.example' }))
@@ -219,7 +244,6 @@ describe('the server on the wire', () => {
 
   it('refuses a missing cookie, a wrong token, a bad Host and a bad Origin with the fixed 403', async () => {
     const { port, token } = await serve()
-    const origin = `http://127.0.0.1:${port}`
     const refused = [
       await call(port, { path: '/api/inbox' }),
       await call(port, {
@@ -228,9 +252,9 @@ describe('the server on the wire', () => {
       }),
       await call(port, {
         method: 'POST',
-        path: '/api/session',
-        headers: { Origin: origin },
-        body: JSON.stringify({ code: 'wrong' }),
+        path: '/open',
+        headers: LAUNCHER_HEADERS,
+        body: 'code=wrong',
       }),
       await call(port, {
         path: '/api/inbox',
@@ -242,19 +266,18 @@ describe('the server on the wire', () => {
         headers: { Cookie: `${SESSION_COOKIE}=${token}` },
         host: `127.0.0.1.evil:${port}`,
       }),
-      await call(port, {
-        method: 'POST',
-        path: '/api/session',
-        body: await sessionBody(port, token),
-      }),
-      await call(port, {
-        method: 'POST',
-        path: '/api/session',
-        headers: { Origin: 'http://evil.example' },
-        body: await sessionBody(port, token),
-      }),
+      await redeem(port, token, { Origin: 'http://evil.example' }),
+      await redeem(port, token, { 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' }),
     ]
-    for (const answer of refused) {
+    for (const answer of refused.slice(0, 5)) {
+      assert.equal(answer.status, 403)
+      assert.equal(
+        answer.body === '{"error":"forbidden"}' || /Open PRowlet again/.test(answer.body),
+        true,
+      )
+      assert.equal(answer.headers['set-cookie'], undefined)
+    }
+    for (const answer of refused.slice(5)) {
       assert.equal(answer.status, 403)
       assert.equal(answer.body, '{"error":"forbidden"}')
       assert.equal(answer.headers['set-cookie'], undefined)
@@ -263,12 +286,7 @@ describe('the server on the wire', () => {
 
   it('accepts only 127.0.0.1:<port> as the Host: the localhost name gets the fixed 403', async () => {
     const { port, token } = await serve()
-    const posted = await call(port, {
-      method: 'POST',
-      path: '/api/session',
-      headers: { Origin: `http://127.0.0.1:${port}` },
-      body: await sessionBody(port, token),
-    })
+    const posted = await redeem(port, token)
     const cookie = (posted.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
     const withHost = (host: string): Promise<string> =>
       new Promise((resolve) => {
@@ -290,12 +308,7 @@ describe('the server on the wire', () => {
 
   it('refuses a request with two Host headers, whatever order, with the fixed 403', async () => {
     const { port, token } = await serve()
-    const posted = await call(port, {
-      method: 'POST',
-      path: '/api/session',
-      headers: { Origin: `http://127.0.0.1:${port}` },
-      body: await sessionBody(port, token),
-    })
+    const posted = await redeem(port, token)
     const cookie = (posted.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
     const raw = (hosts: string[]): Promise<string> =>
       new Promise((resolve) => {
@@ -351,6 +364,71 @@ describe('the server on the wire', () => {
   })
 })
 
+describe('the launcher redeem on the wire', () => {
+  it('redeems a code from a file page, follows the redirect to the page, and then reads the API with the cookie', async () => {
+    const { port, token } = await serve()
+    const redeemed = await redeem(port, token)
+    assert.equal(redeemed.status, 303)
+    const cookie = (redeemed.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
+    // The browser follows the 303 with a GET that is still cross-site and carries no cookie.
+    const page = await call(port, {
+      path: '/',
+      headers: {
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'document',
+      },
+    })
+    assert.equal(page.status, 200)
+    assert.match(page.headers['content-type'] ?? '', /^text\/html/)
+    const data = await call(port, {
+      path: '/api/health',
+      headers: {
+        Cookie: cookie,
+        'Sec-Fetch-Site': 'same-origin',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Dest': 'empty',
+      },
+    })
+    assert.equal(data.status, 200)
+  })
+
+  it('spends the code on the first redeem: the second is the signed-out page, 403, with no cookie', async () => {
+    const { port, token } = await serve()
+    const code = await codeFor(port, token)
+    const body = `code=${code}`
+    const first = await call(port, {
+      method: 'POST',
+      path: '/open',
+      headers: LAUNCHER_HEADERS,
+      body,
+    })
+    const second = await call(port, {
+      method: 'POST',
+      path: '/open',
+      headers: LAUNCHER_HEADERS,
+      body,
+    })
+    assert.equal(first.status, 303)
+    assert.equal(second.status, 403)
+    assert.match(second.body, /Open PRowlet again/)
+    assert.match(second.headers['content-type'] ?? '', /^text\/html/)
+    assert.equal(second.headers['set-cookie'], undefined)
+    assert.equal(second.body.includes(code), false)
+  })
+
+  it('refuses a script request to /open: a cross-origin fetch carries an Origin that is not null', async () => {
+    const { port, token } = await serve()
+    const answer = await redeem(port, token, {
+      Origin: 'http://evil.example',
+      'Sec-Fetch-Mode': 'cors',
+      'Sec-Fetch-Dest': 'empty',
+    })
+    assert.equal(answer.status, 403)
+    assert.equal(answer.headers['set-cookie'], undefined)
+  })
+})
+
 describe('the page on the wire', () => {
   const PAGE_FILES_LIST: [string, string][] = [
     ['/', 'text/html; charset=utf-8'],
@@ -368,7 +446,7 @@ describe('the page on the wire', () => {
       assert.equal(answer.headers['content-type'], type, path)
       assert.equal(
         answer.headers['content-security-policy'],
-        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         path,
       )
       assert.equal(answer.headers['referrer-policy'], 'no-referrer', path)
@@ -562,6 +640,17 @@ describe('the token file', () => {
     assert.notEqual(third, second)
   })
 
+  it('removes the launcher files an earlier run left when the service starts, and nothing else', async () => {
+    const left = join(dir, 'window-open-AAAAAAAAAAAAAAAAAAAAAA.html')
+    const other = join(dir, 'window-open-notes.txt')
+    const config = join(dir, 'config.toml')
+    for (const file of [left, other, config]) await writeFile(file, 'x', { mode: 0o600 })
+    await nodeWindow({ folder: dir, files: nodeFiles }).token()
+    await assert.rejects(stat(left))
+    await stat(other)
+    await stat(config)
+  })
+
   it('is different on every install', async () => {
     const a = await issueToken(join(dir, 'a'), nodeFiles)
     const b = await issueToken(join(dir, 'b'), nodeFiles)
@@ -672,25 +761,19 @@ describe('stop', () => {
 })
 
 describe('the limits', () => {
-  it('reads at most 1 KiB of a session body: a larger one is 413 and never reaches the code check', async () => {
+  it('reads at most 1 KiB of a redeem body: a larger one is 413 and never reaches the code check', async () => {
     const { port, token } = await serve()
-    const headers = { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' }
     const big = await call(port, {
       method: 'POST',
-      path: '/api/session',
-      headers,
-      body: JSON.stringify({ code: token, pad: 'x'.repeat(MAX_SESSION_BODY_BYTES) }),
+      path: '/open',
+      headers: LAUNCHER_HEADERS,
+      body: `code=${token}&pad=${'x'.repeat(MAX_SESSION_BODY_BYTES)}`,
     })
     assert.equal(big.status, 413)
     assert.equal(big.body, '{"error":"request too large"}')
     assert.equal(big.headers['set-cookie'], undefined)
-    const fits = await call(port, {
-      method: 'POST',
-      path: '/api/session',
-      headers,
-      body: await sessionBody(port, token),
-    })
-    assert.equal(fits.status, 200)
+    const fits = await redeem(port, token)
+    assert.equal(fits.status, 303)
   })
 
   it('answers 503 and drops the connection when a request outlives its time', async () => {

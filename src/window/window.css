@@ -219,7 +219,7 @@ h2 {
   font-size: 13px;
 }
 .state-word::after {
-  content: '_';
+  content: '_' / '';
 }
 @media (prefers-reduced-motion: no-preference) {
   .state-word::after {
@@ -239,11 +239,6 @@ h2 {
   padding: 0;
 }
 .card {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   padding: 13px 16px;
   margin-bottom: 10px;
   background: var(--panel);
@@ -271,11 +266,31 @@ h2 {
   flex-wrap: wrap;
   margin-top: 3px;
 }
-.c-side {
+.c-foot {
   display: flex;
   align-items: center;
-  gap: 16px;
-  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 10px;
+}
+.banner {
+  position: relative;
+  z-index: 1;
+  width: min(932px, calc(100% - 48px));
+  box-sizing: border-box;
+  margin: 16px auto 0;
+  padding: 8px 12px;
+  border: 1px solid var(--warn);
+  border-radius: var(--r);
+  color: var(--warn);
+  font-weight: 700;
+}
+.banner[hidden] {
+  display: none;
+}
+[data-signed-out] nav,
+[data-signed-out] #refresh {
+  display: none;
 }
 .wait,
 .when {
@@ -365,9 +380,6 @@ tbody th {
   .recent li {
     grid-template-columns: 1fr;
     gap: 2px;
-  }
-  .c-side {
-    flex-wrap: wrap;
   }
 }
 @media (prefers-reduced-motion: reduce) {

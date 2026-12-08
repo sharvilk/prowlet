@@ -7,6 +7,11 @@ const REPO = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/
 const SAFE_HREF =
   /^(#\/[A-Za-z0-9._/-]*|https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/[1-9][0-9]{0,8})$/
+
+/** Whether a link is one this page may carry: the two allowed shapes, with no `.` or `..` part in the path. */
+export function safeHref(text) {
+  return SAFE_HREF.test(text) && !text.split('/').some((part) => part === '.' || part === '..')
+}
 const ATTRIBUTES = new Set([
   'class',
   'href',
@@ -40,7 +45,7 @@ export function toDom(doc, node) {
   for (const [name, value] of Object.entries(node.attrs)) {
     if (!ATTRIBUTES.has(name) || value === null || value === undefined || value === false) continue
     const text = String(value)
-    if (name === 'href' && !SAFE_HREF.test(text)) continue
+    if (name === 'href' && !safeHref(text)) continue
     if (name === 'target' && text !== '_blank') continue
     element.setAttribute(name, text)
   }
@@ -170,13 +175,27 @@ const ATTEMPT_WORDS = { done: 'Finished', failed: 'Failed', stopped: 'Stopped' }
 
 const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 7) : '')
 
-/** A pull request's name as a link to its screen here; plain text when it cannot be a link. */
-function pullName(repo, num) {
+/**
+ * A pull request's name as a link to its screen here; plain text when it cannot be a link. `key` is the link's
+ * stable place in its screen, so keyboard focus survives the screen being drawn again.
+ */
+function pullName(repo, num, key) {
   const label = repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
   const href = pullHref(repo, num)
   return href === null
     ? h('span', { class: 'repo' }, label)
-    : h('a', { class: 'repo', href }, label)
+    : h('a', { class: 'repo', href, 'data-key': key }, label)
+}
+
+/** "Waiting 5 minutes": how long something has waited, as a time element; null when the time is not one. */
+function waitNode(iso, now) {
+  if (typeof iso !== 'string' || !ISO.test(iso)) return null
+  return h(
+    'span',
+    { class: 'wait' },
+    'Waiting ',
+    h('time', { datetime: iso }, durationWords(now - Date.parse(iso))),
+  )
 }
 
 function githubLink(repo, num, key) {
@@ -266,14 +285,14 @@ function card(item, now) {
     h(
       'div',
       { class: 'c-main' },
-      pullName(item.repo, item.number),
+      pullName(item.repo, item.number, `card-${item.id}`),
       h('span', { class: 'title' }, item.title),
       h('span', { class: 'reason' }, reason),
     ),
     h(
       'div',
-      { class: 'c-side' },
-      h('span', { class: 'wait' }, 'Waiting ', timeNode(item.at, now)),
+      { class: 'c-foot' },
+      waitNode(item.at, now),
       githubLink(item.repo, item.number, `gh-${item.id}`),
     ),
   )
@@ -287,7 +306,7 @@ function recentRow(item, now) {
     h(
       'span',
       { class: 'rr' },
-      pullName(item.repo, item.number),
+      pullName(item.repo, item.number, `recent-${item.id}`),
       ' ',
       h('span', { class: 'title' }, item.title),
     ),
@@ -356,7 +375,7 @@ export function pullView(doc, now) {
     doc.activity.length === 0
   const waiting = doc.notifications.filter((n) => n.waiting)
   return compact([
-    h('p', { class: 'crumb' }, h('a', { href: '#/' }, 'Back to Home')),
+    h('p', { class: 'crumb' }, h('a', { href: '#/', 'data-key': 'back' }, 'Back to Home')),
     h('h1', { id: 'title', tabindex: '-1' }, name),
     doc.title === null ? null : h('p', { class: 'big' }, doc.title),
     githubLink(doc.repo, doc.number, 'gh-pull'),
@@ -377,7 +396,7 @@ export function pullView(doc, now) {
                   ' ',
                   n.why === null ? null : h('span', {}, n.why),
                   ' ',
-                  h('span', { class: 'wait' }, 'Waiting ', timeNode(n.at, now)),
+                  waitNode(n.at, now),
                 ),
               ),
         ),
@@ -470,7 +489,7 @@ export function activityView(doc, now) {
       : h(
           'ul',
           { class: 'recent' },
-          doc.activity.map((a) =>
+          doc.activity.map((a, row) =>
             h(
               'li',
               {},
@@ -478,7 +497,7 @@ export function activityView(doc, now) {
               h(
                 'span',
                 { class: 'rr' },
-                a.repo === null ? null : [pullName(a.repo, a.number), ' '],
+                a.repo === null ? null : [pullName(a.repo, a.number, `act-${row}`), ' '],
                 a.detail,
               ),
             ),
@@ -571,12 +590,12 @@ export function usageView(doc, now) {
               h(
                 'tbody',
                 {},
-                doc.attempts.map((a) =>
+                doc.attempts.map((a, row) =>
                   h(
                     'tr',
                     {},
                     h('td', {}, timeNode(a.at, now, undefined, true)),
-                    h('td', {}, pullName(a.repo, a.number)),
+                    h('td', {}, pullName(a.repo, a.number, `use-${row}`)),
                     h('td', {}, String(a.attempt)),
                     h('td', {}, ATTEMPT_WORDS[a.outcome] ?? 'Unknown'),
                     h(
@@ -677,4 +696,138 @@ export function settingsView(doc) {
 /** A one-paragraph screen: a title and a sentence. */
 export function messageView(title, text) {
   return [h('h1', { id: 'title', tabindex: '-1' }, title), h('p', { class: 'big' }, text)]
+}
+
+// ---------------------------------------------------------------------------------------------
+// the page's behaviour, as functions: which screen an address names, what the live region says, the banner, and the
+// counter that drops a reply that arrives after a newer request. app.js only connects them to the page.
+
+const PULL_HASH = /^#\/pull\/([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100})\/([1-9][0-9]{0,8})$/
+const CODE_HASH = /^#c=([A-Za-z0-9_-]{16,128})$/
+const dotted = (part) => part === '.' || part === '..'
+
+/** The one-time code an address carries as `#c=<code>`; null when it carries none. */
+export function codeFromHash(hash) {
+  return CODE_HASH.exec(hash)?.[1] ?? null
+}
+
+/**
+ * The screen an address names: `name` (which view draws it), `title`, and `api`, the one path it reads. Anything that
+ * is not exactly one of the screens is Home; a pull request whose owner or name is `.` or `..` is not a screen, so
+ * it can never make the page read another path.
+ */
+export function parseRoute(hash) {
+  const pull = PULL_HASH.exec(hash)
+  if (pull !== null && !dotted(pull[1]) && !dotted(pull[2])) {
+    const [, owner, name, num] = pull
+    return {
+      name: 'pull',
+      title: `${owner}/${name} #${num}`,
+      api: `/api/pull/${owner}/${name}/${num}`,
+    }
+  }
+  if (hash === '#/activity') return { name: 'activity', title: 'Activity', api: '/api/activity' }
+  if (hash === '#/usage') return { name: 'usage', title: 'Usage', api: '/api/usage' }
+  if (hash === '#/settings') return { name: 'settings', title: 'Settings', api: '/api/settings' }
+  return { name: 'home', title: 'Home', api: '/api/inbox' }
+}
+
+/** What decides whether a screen must be drawn again: the data without its clock fields, and the minute (the words of "5 minutes ago"). */
+export function signatureOf(data, now) {
+  return (
+    JSON.stringify(data, (name, value) =>
+      name === 'generatedAt' || name === 'ageMs' ? undefined : value,
+    ) + Math.floor(now / 60000)
+  )
+}
+
+/** A time of day for the banner and the live region: "15:05" in the zone given (the browser's own when absent). */
+export function clockWords(ms, zone) {
+  return new Date(ms).toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(zone === undefined ? {} : { timeZone: zone }),
+  })
+}
+
+/** What the page remembers between refreshes: when contact was lost, and the last Home figures it announced against. */
+export function newRefreshState() {
+  return { failedSince: null, needs: null, service: null }
+}
+
+/** The text of the persistent banner while PRowlet cannot be reached; null when it can. */
+export function bannerText(state, zone) {
+  return state.failedSince === null
+    ? null
+    : `Could not reach PRowlet since ${clockWords(state.failedSince, zone)}`
+}
+
+/** What a reply of Home says about the service itself: Running, Paused or Stopped. */
+const serviceWord = (inbox) => stateLine(inbox.health).word
+
+/**
+ * A refresh that worked. `manual` is the Refresh button: it always says what the screen holds. An automatic refresh
+ * says something only when it matters, once: the "Needs you" count went up, the service changed state, or contact
+ * came back. Returns the new state and the sentences for the live region.
+ */
+export function refreshSucceeded(state, route, data, now, { manual, zone } = {}) {
+  const say = []
+  const next = { ...state, failedSince: null }
+  if (state.failedSince !== null) say.push('PRowlet is reachable again.')
+  if (route.name === 'home') {
+    const needs = data.needsYou.length
+    const word = serviceWord(data)
+    if (manual) {
+      say.push(`${liveSummary(data)} Updated at ${clockWords(now, zone)}.`)
+    } else {
+      if (state.needs !== null && needs > state.needs) {
+        say.push(
+          `${plural(needs, 'pull request needs', 'pull requests need')} you now (was ${state.needs}).`,
+        )
+      }
+      if (state.service !== null && word !== state.service) {
+        say.push(`PRowlet is now ${word.toLowerCase()}.`)
+      }
+    }
+    next.needs = needs
+    next.service = word
+  } else if (manual) {
+    say.push(`${route.title} updated.`)
+  }
+  return { state: next, say }
+}
+
+/** A refresh that failed: the banner stays until one works, and the live region hears of it once (or when the button asks). */
+export function refreshFailed(state, now, { manual } = {}) {
+  const first = state.failedSince === null
+  const say =
+    first || manual
+      ? ['Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.']
+      : []
+  return { state: { ...state, failedSince: state.failedSince ?? now }, say }
+}
+
+/** A counter for requests: only the newest one's reply may be drawn. */
+export function newRequestCounter() {
+  let latest = 0
+  return {
+    next: () => ++latest,
+    isCurrent: (id) => id === latest,
+  }
+}
+
+/** The focusable nodes of a screen that have no `data-key`, which focus could not be put back on after a redraw. */
+export function unkeyedFocusables(nodes) {
+  const found = []
+  const walk = (node) => {
+    if (typeof node !== 'object' || node === null) return
+    const focusable =
+      (node.tag === 'a' && node.attrs.href !== undefined) ||
+      node.tag === 'button' ||
+      (node.attrs.tabindex !== undefined && node.attrs.id !== 'title')
+    if (focusable && node.attrs['data-key'] === undefined) found.push(node)
+    for (const child of node.children) walk(child)
+  }
+  for (const node of nodes) walk(node)
+  return found
 }

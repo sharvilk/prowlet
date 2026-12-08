@@ -5,13 +5,17 @@
 //        │ 1 peer is the loopback address                        else 403 (peer)
 //        │ 2 Host is 127.0.0.1:<port>                            else 403 (host)       DNS rebinding
 //        │ 3 Sec-Fetch-Site is absent, same-origin or none       else 403 (site)       other sites and other ports
+//        │   (except the page itself, `GET /`, as a top-level navigation: that is how the browser arrives after the
+//        │    redirect that follows a redeem from the launcher file, and it is cross-site)
 //        │ 4 a POST's Origin is this page's own origin           else 403 (origin)     other pages
-//        │   (the two command-line paths instead refuse any Origin or Sec-Fetch-* header at all)
+//        │   (the two command-line paths instead refuse any Origin or Sec-Fetch-* header at all; `/open` has its own rule)
 //        ▼
 //   GET  / and the page files        the fixed list in PAGE_ROUTES, no session needed (they hold no data)
 //   POST /api/proof  { nonce }       HMAC of the nonce keyed by the token: only this service can answer      (CLI only)
 //   POST /api/code   Bearer <token>  a one-time code, 60 s, at most 4 waiting                                (CLI only)
-//   POST /api/session { code }       the code, once ─► a new session id in Set-Cookie       else 403 (code)
+//   POST /open       code=<code>     the code, once ─► 303 to / with a new session id in Set-Cookie  else 403 page
+//                                    only as a top-level form navigation (Sec-Fetch-Mode navigate, Sec-Fetch-Dest
+//                                    document, Origin `null` from the launcher file or this page's own origin)
 //   GET  /api/*        the cookie must carry a live session id ─► the view as JSON          else 403 (cookie)
 //   anything else      404 or 405
 //
@@ -52,6 +56,8 @@ export const CODE_TTL_MS = 60_000
 export const MAX_CODES = 4
 /** What the server proof is computed over, in front of the caller's nonce. */
 export const PROOF_LABEL = 'prowlet-window-proof:'
+/** The path the launcher file and the page post a one-time code to. */
+export const OPEN_PATH = '/open'
 /** The shape of a nonce the proof endpoint accepts. */
 const NONCE = /^[A-Za-z0-9_-]{16,128}$/
 /** The longest a request may take, from its arrival to its answer. */
@@ -105,7 +111,7 @@ export const PAGE_ROUTES: ReadonlyMap<string, { file: PageFile; type: string }> 
 /** The headers a page file carries beyond the ones every answer has: no inline script or style, no framing, no other origin. */
 export const PAGE_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy':
-    "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'Referrer-Policy': 'no-referrer',
 }
 
@@ -122,6 +128,12 @@ export type LocalApiRequest = {
   cookie: string | undefined
   /** The `Sec-Fetch-Site` header; browsers send it, other clients do not. */
   secFetchSite: string | undefined
+  /** The `Sec-Fetch-Mode` header: `navigate` for a page load or a form submit, `cors` or `no-cors` for a script's request. */
+  secFetchMode?: string | undefined
+  /** The `Sec-Fetch-Dest` header: `document` for a top-level navigation, `iframe` for a frame, `empty` for fetch. */
+  secFetchDest?: string | undefined
+  /** The `Content-Type` header. */
+  contentType?: string | undefined
   /** Whether the request carries any `Sec-Fetch-*` header. */
   fetchMetadata: boolean
   authorization: string | undefined
@@ -222,7 +234,13 @@ const RESPONSE_TOO_LARGE = '{"error":"response too large"}'
 
 const LOOPBACK_PEERS = ['127.0.0.1', '::ffff:127.0.0.1']
 const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
+const FORM = 'application/x-www-form-urlencoded'
 const PULL_NUMBER = /^[1-9][0-9]{0,8}$/
+
+const SIGNED_OUT_PAGE = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>PRowlet</title><link rel="stylesheet" href="/window.css"></head>
+<body><main><h1>Open PRowlet again</h1><p class="big">This window needs a new link. Run "prowlet open" in a terminal to open it again.</p></main></body></html>
+`
 
 const answer = (status: number, body: string): LocalApiResponse => ({ status, body })
 const json = (value: unknown): LocalApiResponse => {
@@ -253,13 +271,47 @@ export function windowProof(
 const CLI_PATHS = ['/api/proof', '/api/code']
 const pathOf = (target: string): string => target.split('?')[0] ?? ''
 
+/**
+ * The page itself, fetched as a top-level navigation: after the launcher file's form is redeemed the browser follows
+ * the 303 to `/`, and Chrome marks that request cross-site because the chain began on a file. The page holds no data,
+ * and it cannot be framed (`frame-ancestors 'none'`).
+ */
+function isPageNavigation(request: LocalApiRequest): boolean {
+  return (
+    request.method === 'GET' &&
+    request.secFetchSite === 'cross-site' &&
+    pathOf(request.target) === '/' &&
+    request.secFetchMode === 'navigate' &&
+    request.secFetchDest === 'document'
+  )
+}
+
+/**
+ * The one request that may carry a code from a page: a top-level form navigation, never a script's request. Measured
+ * in Chrome for a form submitted by the launcher file: Origin `null`, Sec-Fetch-Site cross-site, Sec-Fetch-Mode
+ * navigate, Sec-Fetch-Dest document. The page's own form (the pasted address) is same-origin with this origin.
+ */
+function openRefusal(request: LocalApiRequest): RefusalKind | null {
+  const site = request.secFetchSite
+  if (site !== 'cross-site' && site !== 'same-origin') return 'site'
+  if (request.secFetchMode !== 'navigate' || request.secFetchDest !== 'document') return 'origin'
+  if (request.origin !== 'null' && request.origin !== `http://${request.host}`) return 'origin'
+  return null
+}
+
 /** Which of the guards before any route the request fails (peer, Host, Sec-Fetch-Site, a write's Origin); null when it passes them. */
 export function guardRefusal(request: LocalApiRequest): RefusalKind | null {
   const { peer, host, port, secFetchSite } = request
   if (peer === undefined || !LOOPBACK_PEERS.includes(peer)) return 'peer'
   if (host !== `127.0.0.1:${port}`) return 'host'
+  if (request.method === 'POST' && pathOf(request.target) === OPEN_PATH) return openRefusal(request)
   // A page on another port of this machine is same-site, so its requests carry the cookie; the header says so.
-  if (secFetchSite !== undefined && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+  if (
+    secFetchSite !== undefined &&
+    secFetchSite !== 'same-origin' &&
+    secFetchSite !== 'none' &&
+    !isPageNavigation(request)
+  ) {
     return 'site'
   }
   if (CLI_PATHS.includes(pathOf(request.target))) {
@@ -337,17 +389,37 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   const isAnswer = (value: Record<string, unknown> | LocalApiResponse): value is LocalApiResponse =>
     typeof value['status'] === 'number' && typeof value['body'] === 'string'
 
-  const session = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
-    const body = await readJson(request)
-    if (isAnswer(body)) return body
-    const code = body['code']
-    if (typeof code !== 'string') return answer(400, BAD_REQUEST)
+  /** The code from the form of a navigation, or null when the body is not a form holding exactly one `code`. */
+  const formCode = async (request: LocalApiRequest): Promise<string | LocalApiResponse> => {
+    if (!(request.contentType ?? '').toLowerCase().startsWith(FORM)) return answer(400, BAD_REQUEST)
+    const text = await request.body()
+    if (text === null) return answer(413, TOO_LARGE)
+    const form = new URLSearchParams(text)
+    const code = form.get('code')
+    if (code === null || [...form.keys()].length !== 1) return answer(400, BAD_REQUEST)
+    return code
+  }
+
+  /** Spends the code and sends the browser on to the page with its session cookie; a bad code gets a page that says so. */
+  const open = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
+    const code = await formCode(request)
+    if (typeof code !== 'string') return code
     const now = deps.clock.now()
-    if (!spendCode(code, now)) return refuse('code')
+    if (!spendCode(code, now)) {
+      deps.refused('code')
+      return {
+        status: 403,
+        body: SIGNED_OUT_PAGE,
+        contentType: HTML,
+        headers: PAGE_HEADERS,
+      }
+    }
     const id = mintSession(now)
     return {
-      status: 200,
-      body: '{"ok":true}',
+      status: 303,
+      body: '',
+      contentType: 'text/plain; charset=utf-8',
+      headers: { Location: '/' },
       setCookie: `${SESSION_COOKIE}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`,
     }
   }
@@ -456,9 +528,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       const kind = guardRefusal(request)
       if (kind !== null) return refuse(kind)
       const path = pathOf(request.target)
-      if (path === '/api/session' || path === '/api/proof' || path === '/api/code') {
+      if (path === OPEN_PATH || path === '/api/proof' || path === '/api/code') {
         if (request.method !== 'POST') return answer(405, NOT_ALLOWED)
-        if (path === '/api/session') return await session(request)
+        if (path === OPEN_PATH) return await open(request)
         return path === '/api/proof' ? await proof(request) : mintCode(request)
       }
       if (!path.startsWith('/api/')) {
@@ -488,6 +560,7 @@ export function windowSentence(
     return null
   }
   if (status.error === null) return `local API on 127.0.0.1:${status.port}`
+  if (status.error === 'no_page') return 'window unavailable: page files missing'
   return status.error === 'in_use'
     ? `window unavailable: port ${status.port} in use; set window.port`
     : `window unavailable: could not start on port ${status.port}; the service log says why`
