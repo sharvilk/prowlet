@@ -634,6 +634,18 @@ describe('doctor: the service', () => {
     assert.equal(w.status, 'warn')
     assert.equal(w.message, 'The window is unavailable: port 47615 is in use by another program.')
     assert.match(w.fix ?? '', /^Set window\.port in config\.toml to a free port/)
+    const noPage = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      state: { windowStatus: { port: 47615, error: 'no_page', pid: 99 } },
+    })
+    const missing = (await noPage.checks()).by('service.window')
+    assert.equal(missing.status, 'warn')
+    assert.equal(
+      missing.message,
+      'The window is unavailable: its page files are missing from this install.',
+    )
+    assert.match(missing.fix ?? '', /^Reinstall PRowlet/)
     const stale = await machine({
       passAgo: 1000,
       state: { windowStatus: { port: 47615, error: 'in_use', pid: 99 } },
@@ -1636,6 +1648,7 @@ describe('doctor: shims by managers', () => {
   it('looks through a link: a claude linked into a manager folder warns', async () => {
     const m = await machine({
       links: { [`${HOME}/.local/bin/claude`]: `${HOME}/.nvm/versions/node/v22.0.0/bin/claude` },
+      files: { [`${HOME}/.nvm/versions/node/v22.0.0/bin/claude`]: '' },
     })
     const s = (await m.checks()).by('shims')
     assert.equal(s.status, 'warn')
@@ -1645,6 +1658,7 @@ describe('doctor: shims by managers', () => {
   it('a node linked into fnm warns, and n is found under N_PREFIX', async () => {
     const fnm = await machine({
       links: { [NODE]: '/home/test/.fnm/node-versions/v22/installation/bin/node' },
+      files: { '/home/test/.fnm/node-versions/v22/installation/bin/node': '' },
     })
     assert.ok(
       (await fnm.checks()).by('shims').message.includes("`node` resolves into fnm's folder"),
@@ -1653,6 +1667,7 @@ describe('doctor: shims by managers', () => {
       env: { N_PREFIX: '/opt/n-home' },
       nodePath: '/opt/n-home/bin/node',
       links: { '/opt/n-home/bin/node': '/opt/n-home/n/versions/node/22.0.0/bin/node' },
+      files: { '/opt/n-home/n/versions/node/22.0.0/bin/node': '' },
     })
     const plainBin = await machine({
       env: { N_PREFIX: '/opt/n-home' },

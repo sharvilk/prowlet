@@ -22,7 +22,7 @@ import type { ProwletConfig } from '../../src/core/config.js'
 import { TokenUnavailableError } from '../../src/core/github-errors.js'
 import type { ProcessPort } from '../../src/core/ports.js'
 import type { gitReviewRunner } from '../../src/ports/reviewRunner.js'
-import { fakeSetup, fakeWindow } from '../fakes.js'
+import { fakeBrowser, fakeSetup, fakeWindow, fakeWindowClient, noScreen } from '../fakes.js'
 import { main } from '../../src/core/cli.js'
 import { run as runCli } from '../../src/index.js'
 import { systemClock } from '../../src/ports/clock.js'
@@ -208,11 +208,14 @@ describe('the commands over the real files', () => {
         sleeper: systemSleeper,
         rng: systemRng,
         deadlines: systemSleeper,
+        screen: noScreen,
         notifier: () => ({ send: () => Promise.resolve([]) }),
         processes: nodeProcesses,
         signals: { subscribe: () => () => undefined },
         app: app(env),
         window: fakeWindow(),
+        windowClient: fakeWindowClient(),
+        browser: fakeBrowser(),
         setup: fakeSetup(),
       },
       { version: '0' },

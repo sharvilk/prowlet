@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const bin = fileURLToPath(new URL('../bin/prowlet.mjs', import.meta.url))
 // Every child gets its own absolute state folder, so an inherited PROWLET_HOME (a relative one is
@@ -22,7 +22,17 @@ const fail = (message) => {
 
 const help = run('--help')
 if (help.status !== 0) fail(`--help exited ${help.status}`)
-for (const name of ['init', 'start', 'service', 'run', 'status', 'queue', 'review', 'doctor']) {
+for (const name of [
+  'init',
+  'start',
+  'service',
+  'run',
+  'status',
+  'open',
+  'queue',
+  'review',
+  'doctor',
+]) {
   if (!help.stdout.includes(`prowlet ${name}`)) fail(`--help does not list '${name}'`)
 }
 
@@ -38,6 +48,20 @@ writeFileSync(join(state, 'config.toml'), '[github]\naccount = "octo-owner"\n')
 const built = run('status')
 if (built.status !== 0) fail(`status exited ${built.status}`)
 if (!built.stdout.includes('prowlet status')) fail('status did not print its screen')
+
+// The built package carries the window's page: the service reads exactly these files from dist/window.
+const dist = fileURLToPath(new URL('../dist/', import.meta.url))
+const windowModule = await import(pathToFileURL(`${dist}ports/window.js`).href)
+const pages = await windowModule
+  .readPageFiles(`${dist}window`)
+  .catch((error) => fail(`the window page is missing from dist: ${error.message}`))
+if (!pages['index.html'].includes('<script type="module" src="/app.js"></script>'))
+  fail('dist/window/index.html is not the page')
+if (windowModule.DEFAULT_PAGE_FOLDER !== `${dist}window/`)
+  fail('the service looks for its page somewhere other than dist/window')
+const open = run('open', '--bogus')
+if (open.status !== 2 || !open.stderr.includes('usage: prowlet open [--print]'))
+  fail('open --bogus did not print its usage')
 
 // A usage error ends the setup commands and doctor before any program is started or any file is written.
 const home = mkdtempSync(join(tmpdir(), 'prowlet-smoke-home-'))
