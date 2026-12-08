@@ -12,6 +12,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- The window can now act, with four buttons that each run the very command the terminal runs: **Pause** or **Resume**
+  (on the status strip), **Ask for a fresh review** and **Dismiss** (on each Home card and on the pull request screen).
+  Each asks first in a dialog that names the pull request and what will happen (a dismissal is on this Mac only and
+  changes nothing on GitHub; a fresh review costs one review when it runs, and PRowlet says if it is already reviewed
+  at its current head). The answer is the command's own sentence, shown and announced once. The window still never
+  changes a setting, the approvals switch or a repository's publish or approve, and posting the draft is not in it yet.
+  In the local API: `POST /api/pause`, `/api/resume`, `/api/review-again/<owner>/<repo>/<number>` and
+  `/api/dismiss/<owner>/<repo>/<number>`, each needing the session cookie, the page's own origin, `Sec-Fetch-Site:
+  same-origin` (a missing header is refused), a JSON content type and the body `{}`.
 - `prowlet open`: opens the PRowlet window, a page your own service serves on this Mac (Home with what needs you and the
   status of PRowlet, one pull request, Activity, Usage and read-only Settings), in Chrome or Microsoft Edge as an app
   window when installed, else in your default browser. It looks like a green-on-black terminal, reads again every 10

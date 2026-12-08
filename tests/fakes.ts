@@ -1,6 +1,11 @@
 import { createHmac } from 'node:crypto'
 
-import type { LocalApiHandle, PageFiles } from '../src/core/localApi.js'
+import type {
+  ActionResult,
+  LocalApiHandle,
+  PageFiles,
+  WindowActions,
+} from '../src/core/localApi.js'
 import type {
   BrowserPort,
   FilePort,
@@ -171,6 +176,35 @@ export const FAKE_PAGES: PageFiles = {
   'app.js': '',
   'render.js': '',
   'favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+}
+
+/** Actions that must never run: a test that is not about them hands the handler these. */
+export const NO_ACTIONS: WindowActions = {
+  pause: () => Promise.reject(new Error('no action expected')),
+  resume: () => Promise.reject(new Error('no action expected')),
+  reviewAgain: () => Promise.reject(new Error('no action expected')),
+  dismiss: () => Promise.reject(new Error('no action expected')),
+}
+
+/** Actions that record each call as text ("pause", "dismiss acme/api#412") and answer with `result`. */
+export function recordingActions(result: ActionResult = { exit: 0, message: 'done' }): {
+  actions: WindowActions
+  calls: string[]
+} {
+  const calls: string[] = []
+  const note = (call: string): Promise<ActionResult> => {
+    calls.push(call)
+    return Promise.resolve(result)
+  }
+  return {
+    calls,
+    actions: {
+      pause: () => note('pause'),
+      resume: () => note('resume'),
+      reviewAgain: (repo, number) => note(`review ${repo}#${number}`),
+      dismiss: (repo, number) => note(`dismiss ${repo}#${number}`),
+    },
+  }
 }
 
 export function fakeWindow(token = 'fake-token'): FakeWindow {

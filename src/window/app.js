@@ -1,7 +1,8 @@
 // The PRowlet window's shell: connects the page to the read-only local API and to the pure functions in render.js
 // (which screen an address names, what to announce, the banner, the stale-reply counter). It shows one screen at a
-// time and reads again every 10 seconds while the window is visible. It only reads: there is no button here that
-// changes anything.
+// time and reads again every 10 seconds while the window is visible. It changes nothing by itself: the only writes
+// are the four buttons (pause or resume, ask for a fresh review, dismiss), each behind a confirmation dialog that names
+// what will happen, each one request to the service's own endpoint, built from the button's checked data.
 //
 // Signing in: `prowlet open` starts the browser on a launcher file that posts the one-time code to /open, and the
 // service answers with the session cookie and a redirect to this page, so a window opened that way never sees the
@@ -9,13 +10,19 @@
 // posts it to /open itself, as a form, which the service accepts only as a top-level navigation. The same happens when
 // such an address is pasted into a tab that is already open (only the fragment changes).
 import {
+  ACTION_UNREACHABLE,
+  actionOutcome,
+  actionRequest,
   activityView,
   bannerText,
+  confirmView,
   hashAction,
   homeView,
   messageView,
+  newActionGate,
   newRefreshState,
   newRequestCounter,
+  parseAction,
   parseRoute,
   pullView,
   refreshFailed,
@@ -40,6 +47,9 @@ const VIEWS = {
 const screen = document.getElementById('screen')
 const live = document.getElementById('live')
 const banner = document.getElementById('banner')
+const notice = document.getElementById('notice')
+const dialog = document.getElementById('confirm')
+const gate = newActionGate()
 const requests = newRequestCounter()
 let timer = null
 let signedIn = true
@@ -47,6 +57,18 @@ let shown = null
 let state = newRefreshState()
 
 class NeedsOpen extends Error {}
+
+/** One action's request: a fixed JSON body, the session cookie, nothing else from the page. */
+async function post(path, body) {
+  const reply = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body,
+  })
+  const parsed = await reply.json().catch(() => null)
+  return { status: reply.status, body: parsed }
+}
 
 async function api(path) {
   const reply = await fetch(path, {
@@ -80,10 +102,24 @@ function markNav(name) {
   }
 }
 
+/** Buttons that change something are off while a request is in flight. */
+function markBusy() {
+  const busy = gate.busy()
+  screen.toggleAttribute('aria-busy', busy)
+  for (const button of screen.querySelectorAll('button[data-action]')) button.disabled = busy
+}
+
+/** Puts focus back on the element with this key, or on the screen's title when a redraw removed it. */
+function focusKey(key) {
+  const target = key === undefined ? null : screen.querySelector(`[data-key="${CSS.escape(key)}"]`)
+  ;(target ?? document.getElementById('title'))?.focus()
+}
+
 function show(nodes, { moveFocus }) {
   const focused = document.activeElement
   const key = focused instanceof HTMLElement ? focused.dataset.key : undefined
   screen.replaceChildren(...nodes.map((node) => toDom(document, node)))
+  markBusy()
   if (moveFocus) {
     document.getElementById('title')?.focus()
   } else if (key !== undefined) {
@@ -93,6 +129,17 @@ function show(nodes, { moveFocus }) {
 
 function say(sentences) {
   if (sentences.length > 0) live.textContent = sentences.join(' ')
+}
+
+/** Shows an action's answer where everyone can read it and says it once; clearing first makes a repeated sentence be heard again. */
+function showNotice(text) {
+  notice.hidden = text === null
+  notice.textContent = text ?? ''
+  if (text === null) return
+  live.textContent = ''
+  setTimeout(() => {
+    live.textContent = text
+  }, 50)
 }
 
 function showBanner() {
@@ -112,7 +159,7 @@ function stop(message) {
 }
 
 /** Loads the screen the address names and draws it; `manual` is the Refresh button. */
-async function render({ moveFocus, manual }) {
+async function render({ moveFocus, manual, quiet = false }) {
   if (!signedIn) return
   const route = parseRoute(location.hash)
   const id = requests.next()
@@ -129,7 +176,7 @@ async function render({ moveFocus, manual }) {
     }
     const result = refreshSucceeded(state, route, data, now, { manual })
     state = result.state
-    say(result.say)
+    if (!quiet) say(result.say)
     showBanner()
   } catch (error) {
     if (!requests.isCurrent(id)) return
@@ -153,9 +200,60 @@ function schedule() {
 
 async function navigate() {
   shown = null
+  showNotice(null)
   await render({ moveFocus: true, manual: false })
   schedule()
 }
+
+/** Asks the service to do a confirmed action, shows what it answered, and reads the screen again. */
+async function perform(action, key) {
+  if (!gate.start()) return
+  markBusy()
+  let outcome
+  try {
+    const request = actionRequest(action)
+    const reply = await post(request.path, request.body)
+    outcome = actionOutcome(reply.status, reply.body)
+  } catch {
+    outcome = { signedOut: false, ok: false, say: ACTION_UNREACHABLE }
+  }
+  gate.release()
+  if (outcome.signedOut) return stop(NEEDS_OPEN)
+  showNotice(outcome.say)
+  await render({ moveFocus: false, manual: false, quiet: true })
+  markBusy()
+  focusKey(key)
+  schedule()
+}
+
+/** Opens the confirmation for the button that was pressed; the action runs only if its confirm button is pressed. */
+let asked = null
+function ask(action, key) {
+  const view = confirmView(action)
+  asked = { action, key }
+  document.getElementById('confirm-text').textContent = view.text
+  document.getElementById('confirm-yes').textContent = view.confirm
+  dialog.returnValue = ''
+  dialog.showModal()
+}
+document.getElementById('confirm-yes').addEventListener('click', () => dialog.close('confirm'))
+document.getElementById('confirm-no').addEventListener('click', () => dialog.close('cancel'))
+// Esc fires `cancel` and closes the dialog; focus goes back to the button that opened it, by its key, because a
+// refresh may have drawn the screen again meanwhile.
+dialog.addEventListener('close', () => {
+  const { action, key } = asked ?? {}
+  asked = null
+  if (action === undefined) return
+  if (dialog.returnValue === 'confirm') perform(action, key)
+  else focusKey(key)
+})
+screen.addEventListener('click', (event) => {
+  const button =
+    event.target instanceof HTMLElement ? event.target.closest('button[data-action]') : null
+  if (!(button instanceof HTMLElement) || gate.busy()) return
+  const action = parseAction(button.dataset)
+  if (action !== null) ask(action, button.dataset.key)
+})
 
 document.getElementById('refresh').addEventListener('click', async () => {
   await render({ moveFocus: false, manual: true })

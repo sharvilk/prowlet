@@ -13,6 +13,10 @@ export function safeHref(text) {
   return SAFE_HREF.test(text) && !text.split('/').some((part) => part === '.' || part === '..')
 }
 const ATTRIBUTES = new Set([
+  'type',
+  'data-action',
+  'data-repo',
+  'data-number',
   'class',
   'href',
   'target',
@@ -47,6 +51,8 @@ export function toDom(doc, node) {
     const text = String(value)
     if (name === 'href' && !safeHref(text)) continue
     if (name === 'target' && text !== '_blank') continue
+    if (name === 'type' && text !== 'button') continue
+    if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
     element.setAttribute(name, text)
   }
   if (node.attrs.target === '_blank') element.setAttribute('rel', 'noopener noreferrer')
@@ -210,6 +216,137 @@ function githubLink(repo, num, key) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// actions: the four things the window may ask the service to do. A button carries only which action it is and, for
+// the two that name a pull request, the repository and number it was drawn for; `parseAction` checks them again before
+// anything is asked, and `actionRequest` builds the one path from them. Nothing else about a request comes from the page.
+
+/** The actions, in the words of the buttons. */
+export const ACTION_KINDS = ['pause', 'resume', 'review-again', 'dismiss']
+const PULL_ACTIONS = ['review-again', 'dismiss']
+const NUMBER_TEXT = /^[1-9][0-9]{0,8}$/
+const BUTTON_WORDS = {
+  pause: 'Pause',
+  resume: 'Resume',
+  'review-again': 'Ask for a fresh review',
+  dismiss: 'Dismiss',
+}
+
+/** A button for an action; for a pull request action, its repository and number ride along and a hidden phrase names them. */
+function actionButton(kind, key, pull) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn small',
+      'data-key': key,
+      'data-action': kind,
+      'data-repo': pull === undefined ? null : pull.repo,
+      'data-number': pull === undefined ? null : String(pull.number),
+    },
+    BUTTON_WORDS[kind],
+    pull === undefined ? null : h('span', { class: 'sr' }, ` (${pull.repo} number ${pull.number})`),
+  )
+}
+
+/** The two buttons of a pull request: ask for a fresh review, and (when something waits on you) dismiss. */
+function pullActions(repo, num, keys, { dismiss }) {
+  if (githubUrl(repo, num) === null) return []
+  const pull = { repo, number: num }
+  return [
+    actionButton('review-again', keys.review, pull),
+    dismiss ? actionButton('dismiss', keys.dismiss, pull) : null,
+  ]
+}
+
+/**
+ * The action a button stands for, from its data attributes: `{ kind }` for pause and resume, `{ kind, repo, number }`
+ * for the others; null for anything else, so a button changed in the page's own tools asks for nothing.
+ */
+export function parseAction(data) {
+  if (data === null || typeof data !== 'object') return null
+  const kind = data['action']
+  if (!ACTION_KINDS.includes(kind)) return null
+  if (!PULL_ACTIONS.includes(kind)) return { kind }
+  const repo = data['repo']
+  const text = data['number']
+  if (typeof repo !== 'string' || githubUrl(repo, Number(text)) === null) return null
+  if (typeof text !== 'string' || !NUMBER_TEXT.test(text)) return null
+  return { kind, repo, number: Number(text) }
+}
+
+/** What the confirmation dialog says for an action: the question, in words, and the label of its confirm button. */
+export function confirmView(action) {
+  const name = `${action.repo}#${action.number}`
+  switch (action.kind) {
+    case 'dismiss':
+      return {
+        text: `Dismiss ${name} from your inbox on this Mac? Nothing changes on GitHub.`,
+        confirm: 'Dismiss',
+      }
+    case 'review-again':
+      return {
+        text: `Ask for a fresh review of ${name}? It costs one review when it runs; PRowlet says if it is already reviewed at its current head.`,
+        confirm: 'Ask for a fresh review',
+      }
+    case 'pause':
+      return {
+        text: 'Pause PRowlet? No review starts until you resume; requests are still found and queued.',
+        confirm: 'Pause',
+      }
+    default:
+      return {
+        text: 'Resume PRowlet? Reviews start again when the schedule allows.',
+        confirm: 'Resume',
+      }
+  }
+}
+
+/** The one request an action makes: its path (built from the checked parts) and the fixed body. */
+export function actionRequest(action) {
+  const path = PULL_ACTIONS.includes(action.kind)
+    ? `/api/${action.kind}/${action.repo}/${action.number}`
+    : `/api/${action.kind}`
+  return { path, body: '{}' }
+}
+
+const ACTION_UNREADABLE = 'PRowlet could not do that: its answer could not be read.'
+/** What the page says when the service cannot be reached during an action. */
+export const ACTION_UNREACHABLE =
+  'Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.'
+const ANSWER_MAX = 400
+
+/**
+ * What an action's reply means: `signedOut` for a refusal of the session, else `ok` and the sentence to show and say.
+ * A failure is shown with a lead in words, so it never relies on colour.
+ */
+export function actionOutcome(status, body) {
+  if (status === 403) return { signedOut: true }
+  const text = typeof body === 'object' && body !== null ? body['message'] : null
+  const ok = typeof body === 'object' && body !== null ? body['ok'] : null
+  if (typeof text !== 'string' || text === '' || typeof ok !== 'boolean') {
+    return { signedOut: false, ok: false, say: ACTION_UNREADABLE }
+  }
+  const sentence = text.length > ANSWER_MAX ? `${text.slice(0, ANSWER_MAX)}...` : text
+  return { signedOut: false, ok, say: ok ? sentence : `Could not do that: ${sentence}` }
+}
+
+/** One action at a time: `start` says whether this one may begin; `release` frees the place. */
+export function newActionGate() {
+  let busy = false
+  return {
+    busy: () => busy,
+    start() {
+      if (busy) return false
+      busy = true
+      return true
+    },
+    release() {
+      busy = false
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
 // home
 
 function stateLine(health) {
@@ -271,6 +408,9 @@ export function statusStrip(health, now) {
     ),
     h('p', { class: 'meta' }, `Today: ${plural(today.reviews, 'review', 'reviews')}${cost}`),
     holds.map((text) => h('p', { class: 'meta hold' }, text)),
+    health.paused === null
+      ? actionButton('pause', 'action-pause')
+      : actionButton('resume', 'action-resume'),
   )
 }
 
@@ -294,6 +434,12 @@ function card(item, now) {
       { class: 'c-foot' },
       waitNode(item.at, now),
       githubLink(item.repo, item.number, `gh-${item.id}`),
+      pullActions(
+        item.repo,
+        item.number,
+        { review: `review-${item.id}`, dismiss: `dismiss-${item.id}` },
+        { dismiss: true },
+      ),
     ),
   )
 }
@@ -378,7 +524,17 @@ export function pullView(doc, now) {
     h('p', { class: 'crumb' }, h('a', { href: '#/', 'data-key': 'back' }, 'Back to Home')),
     h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title' }, name),
     doc.title === null ? null : h('p', { class: 'big' }, doc.title),
-    githubLink(doc.repo, doc.number, 'gh-pull'),
+    h(
+      'div',
+      { class: 'c-foot' },
+      githubLink(doc.repo, doc.number, 'gh-pull'),
+      pullActions(
+        doc.repo,
+        doc.number,
+        { review: 'review-pull', dismiss: 'dismiss-pull' },
+        { dismiss: waiting.length > 0 },
+      ),
+    ),
     empty ? h('p', { class: 'quiet' }, 'PRowlet has no record of this pull request.') : null,
     empty
       ? null

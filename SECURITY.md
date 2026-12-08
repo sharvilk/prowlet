@@ -137,8 +137,23 @@ that comes next. Its threat model:
   it can neither write nor read a reply. The exceptions are the two top-level navigations above (`GET /` and `POST /open`):
   the first holds no data, and the second needs a live code that only the token holder has.
 - **Blast radius of the token or a session:** read access to the inbox, health, usage, history, one pull request's records (titles,
-  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address). It cannot change a setting, the approvals switch or what a repository
-  publishes or approves (the handler has read methods only), and it never serves the GitHub token or any credential.
+  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and four writes:
+  pause, resume, ask for a fresh review of a pull request PRowlet has a record of, and dismiss one from "needs you" on this
+  Mac. A session can therefore stop reviewing until someone resumes, queue a review that spends one review of the owner's
+  Claude allowance, or hide an item from the owner's inbox on this Mac (a dismissal is one line in `prowlet log`, and the
+  item is not deleted). It cannot change a setting, the approvals switch or what a repository publishes or approves, post
+  or approve anything on GitHub, or name a command, a path or a repository the store does not know (the handler's reads
+  are read methods only, and the four actions are fixed functions that run the terminal's own commands), and it never
+  serves the GitHub token or any credential.
+- **Why another page still cannot press those buttons:** an action is accepted only when every one of these holds, so a
+  cross-site form, a script on another site or a page on another port of this machine fails at least four of them:
+  the `prowlet_session` cookie (`SameSite=Strict`, so a browser does not send it with a request another site starts);
+  `Sec-Fetch-Site: same-origin` exactly (a missing header is refused here, unlike the reads; `same-site`, which another
+  port of this machine is, and `cross-site` are refused); an `Origin` equal to this page's own origin; and a content type
+  of `application/json` with a body of exactly `{}` (a plain HTML form can only send a form, multipart or text type, and a
+  cross-site script that sends JSON needs a CORS preflight that the service never answers). The path names the pull
+  request and the store must know it. A program that is not a browser can set all of those headers, but it needs a live
+  session id, which only the owner's own browser has.
 - **Same-user programs** on the Mac can read the token file as the owner can; that is outside the model, as is a
   compromised account.
 - **Availability:** at most 32 connections, each destroyed after 5 seconds without a byte (a connection that sends nothing is closed at 5 seconds; a

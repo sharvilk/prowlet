@@ -431,6 +431,21 @@ old green-on-black terminal and shows what the terminal's `prowlet inbox`, `prow
 - **Activity** and **Usage**: the history and what reviews used of your Claude (dollars at API prices, not a bill).
 - **Settings**, read only, with "Change settings in the terminal".
 
+**What the window can do** is exactly four things, each one the very command the terminal runs, with the same checks:
+
+| Button | Where | Does the same as | What it says |
+| --- | --- | --- | --- |
+| **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the command's own sentence ("paused: no review starts until ...", "already paused ...", "not paused") |
+| **Ask for a fresh review** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ...", or "already reviewed at its current head" when there is nothing new, or "being reviewed now" |
+| **Dismiss** | each card on Home, and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
+
+Every button first asks in a dialog that names the pull request and says what will happen ("Dismiss acme/api#412 from
+your inbox on this Mac? Nothing changes on GitHub."; "Ask for a fresh review of acme/api#412? It costs one review when it
+runs; PRowlet says if it is already reviewed at its current head."). Focus moves into the dialog on Cancel, Esc cancels
+and returns focus to the button, and Enter on the confirm button confirms. While a request is running every action
+button is disabled; afterwards the answer is shown at the top and announced once, and the screen reads again. If the
+request fails, the page says why in a sentence. "Post the draft" is not in the window yet.
+
 The page reads again every 10 seconds while it is visible, and stops while it is hidden. It is built for keyboard and
 screen-reader use: headings and landmarks, words instead of symbols ("Approved", not a tick), times also given in
 words ("2 hours ago"), and no blinking cursor if your system asks for less motion. Keyboard focus stays where it is when
@@ -467,9 +482,11 @@ figures it had. Once the window has been signed out (a used or expired link), on
   itself, also when you paste it into a tab that already shows "Open PRowlet again".
 - If the service is not running, or the window could not start (the port is in use, or its page files are missing from
   the install), `prowlet open` says so in one sentence and opens nothing; `prowlet status` shows the same. If another program is answering on the port, it says that and sends it nothing.
-- **What the window never does:** it changes nothing. It has no button that pauses, reviews, posts, approves, dismisses
-  or edits a setting (those stay in the terminal for now), it makes no request to any other site, loads no font, script
-  or image from outside, and never shows your GitHub token. Titles and other text that come from pull requests are
+- **What the window never does:** it never changes a setting, the approvals switch or a repository's publish or approve,
+  never posts a review or a comment or approves anything on GitHub, and never takes a command, a path or an address from
+  the page: the four buttons name a pull request only by the repository and number PRowlet drew them for, and the
+  service looks that pull request up in its own records (an unknown one is refused). It makes no request to any other
+  site, loads no font, script or image from outside, and never shows your GitHub token. Titles and other text that come from pull requests are
   shown as text, never as page markup.
 - **Protection** is described in the source's `SECURITY.md`: the page is served only to this Mac, a request from
   another site or another port of this Mac is refused (except the page itself, and the sign-in form that needs a
@@ -495,7 +512,11 @@ This is what the window (above) reads, and what the menu-bar icon described unde
   cookie, every `/api` request is refused. `/api/settings` shows the settings read only, never a token, a path or the
   address of a webhook.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
-- **Read only:** nothing in it changes a setting, the approvals switch or what a repository publishes or approves.
+- **Read only, apart from four actions:** nothing in it changes a setting, the approvals switch or what a repository
+  publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,
+  `POST /api/review-again/<owner>/<repo>/<number>` and `POST /api/dismiss/<owner>/<repo>/<number>`: each runs the same
+  command as `prowlet pause`, `resume`, `review` and `dismiss`, needs the session, the page's own origin and a JSON
+  body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`.
 - **The port:** `[window] port` in `config.toml`, a whole number from 1024 to 65535, `47615` unless set (above the
   well-known ports, below macOS's dynamic range, and not a usual development-server port). A change takes effect at the
   next start. If another program holds the port, the service keeps reviewing, writes one line to its log, and
@@ -542,8 +563,8 @@ The planned menu, with invented example repositories:
   pull request in your browser, and "Open PRowlet" opens the window. `prowlet init` sets it up with tools your system
   already has: nothing to download, nothing to sign, no new dependency. On GNOME without a tray extension, setup says so,
   and the window and the terminal still work.
-- **Later, in the window:** a few fixed actions (pause and resume, review again, post, dismiss) and the private draft's
-  findings. Settings stay in the terminal.
+- **Later, in the window:** posting the draft, and the private draft's findings (pause and resume, review again and
+  dismiss are already there). Settings stay in the terminal.
 - **Where links open:** setup asks where you are signed in to GitHub (your default browser, a Chrome profile, Chrome
   incognito, or a command of your own), and every link PRowlet opens goes there.
 - **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the icon's count is the

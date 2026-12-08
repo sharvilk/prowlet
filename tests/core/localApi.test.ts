@@ -52,7 +52,7 @@ import {
   usageView,
 } from '../../src/core/views.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
-import { FAKE_PAGES, fixedClock } from '../fakes.js'
+import { FAKE_PAGES, fixedClock, recordingActions } from '../fakes.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
@@ -93,6 +93,10 @@ type Rig = {
   mintAnswer(over?: Partial<LocalApiRequest>): Promise<LocalApiResponse>
   /** A fresh one-time code. */
   mint(): Promise<string>
+  /** Each action the handler ran, as the fake recorded it ("pause", "dismiss acme/api#412"). */
+  actionCalls: string[]
+  /** From the next action on, the commands answer with this. */
+  setActionResult(result: { exit: number; message: string }): void
 }
 
 /** A handler over the test store; unless `login` is false, the first session (`SID`) is already open. */
@@ -105,6 +109,16 @@ function rig(options: { login?: boolean; pages?: PageFiles | null } = {}): Rig {
   let settings = config()
   const clock = fixedClock(T0)
   let minted = 0
+  let actionResult = { exit: 0, message: 'done' }
+  const recorded = recordingActions()
+  const actions = {
+    pause: () => recorded.actions.pause().then(() => actionResult),
+    resume: () => recorded.actions.resume().then(() => actionResult),
+    reviewAgain: (repo: string, number: number) =>
+      recorded.actions.reviewAgain(repo, number).then(() => actionResult),
+    dismiss: (repo: string, number: number) =>
+      recorded.actions.dismiss(repo, number).then(() => actionResult),
+  }
   const count = (inner: WatchStore): WatchStore =>
     new Proxy(inner, {
       get(target, name, receiver) {
@@ -129,6 +143,7 @@ function rig(options: { login?: boolean; pages?: PageFiles | null } = {}): Rig {
       inspect: () => Promise.resolve(LOCK),
       acquire: () => Promise.reject(new Error('the API never takes the lock')),
     },
+    actions,
     clock,
     refused: (kind) => refusals.push(kind),
     codeSpent: (code) => spentCodes.push(code),
@@ -166,6 +181,10 @@ function rig(options: { login?: boolean; pages?: PageFiles | null } = {}): Rig {
     },
     setStore: (other) => {
       counted = count(other)
+    },
+    actionCalls: recorded.calls,
+    setActionResult: (result) => {
+      actionResult = result
     },
   }
 }
@@ -544,7 +563,7 @@ describe('the guards', () => {
     }
   })
 
-  it('has no write: every method but GET (and POST at /open, /api/proof and /api/code) is 405 or 404', async () => {
+  it('has no write but the four actions: every method but GET (and POST at /open, /api/proof, /api/code and the actions) is 405 or 404', async () => {
     const r = rig()
     const origin = `http://127.0.0.1:${PORT}`
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {
@@ -1243,7 +1262,7 @@ describe('the refusal log', () => {
   })
 
   it('has a line for every kind and none that repeats a request', () => {
-    for (const kind of ['peer', 'host', 'origin', 'cookie', 'token'] as const) {
+    for (const kind of ['peer', 'host', 'origin', 'cookie', 'token', 'type'] as const) {
       assert.match(REFUSAL_LINES[kind], /^window: refused [a-z ]+$/)
     }
   })
@@ -1305,5 +1324,341 @@ describe('/api/settings', () => {
     assert.equal(document.schedule.quietHours, '22:00 to 07:00')
     assert.equal(JSON.stringify(document).includes('SECRET-PATH-123'), false)
     assert.equal(JSON.stringify(document).includes('hooks.example.com'), false)
+  })
+})
+
+describe('the actions', () => {
+  const origin = `http://127.0.0.1:${PORT}`
+  const ENDPOINTS = [
+    { target: '/api/pause', call: 'pause' },
+    { target: '/api/resume', call: 'resume' },
+    { target: '/api/review-again/acme/api/412', call: 'review acme/api#412' },
+    { target: '/api/dismiss/acme/api/412', call: 'dismiss acme/api#412' },
+  ]
+  /** The request the page's own fetch sends. */
+  const act = (target: string, over: Partial<LocalApiRequest> = {}): LocalApiRequest =>
+    request({
+      method: 'POST',
+      target,
+      origin,
+      secFetchSite: 'same-origin',
+      secFetchMode: 'cors',
+      secFetchDest: 'empty',
+      fetchMetadata: true,
+      contentType: 'application/json',
+      body: () => Promise.resolve('{}'),
+      ...over,
+    })
+
+  beforeEach(() => enqueue(412))
+
+  it('runs the command for each endpoint, once, and answers with its own sentence', async () => {
+    for (const { target, call } of ENDPOINTS) {
+      const r = rig()
+      r.setActionResult({ exit: 0, message: `the sentence of ${call}` })
+      const answer = await r.handle(act(target))
+      assert.equal(answer.status, 200, target)
+      assert.deepEqual(parse(answer), {
+        ok: true,
+        result: 'done',
+        message: `the sentence of ${call}`,
+      })
+      assert.deepEqual(r.actionCalls, [call])
+      assert.deepEqual(r.refusals, [])
+    }
+  })
+
+  it('answers a command that refuses with 422, ok false and its sentence', async () => {
+    const r = rig()
+    r.setActionResult({ exit: 1, message: 'acme/api#412 has not been seen asking for your review' })
+    const answer = await r.handle(act('/api/review-again/acme/api/412'))
+    assert.equal(answer.status, 422)
+    assert.deepEqual(parse(answer), {
+      ok: false,
+      result: 'failed',
+      message: 'acme/api#412 has not been seen asking for your review',
+    })
+  })
+
+  it('passes the sentence of "already paused" and "not paused" through untouched', async () => {
+    const r = rig()
+    r.setActionResult({ exit: 0, message: 'already paused (since earlier)' })
+    assert.equal(
+      (parse(await r.handle(act('/api/pause'))) as { message: string }).message,
+      'already paused (since earlier)',
+    )
+    r.setActionResult({ exit: 0, message: 'not paused' })
+    assert.equal(
+      (parse(await r.handle(act('/api/resume'))) as { message: string }).message,
+      'not paused',
+    )
+  })
+
+  it('refuses a request without a session, and runs nothing', async () => {
+    for (const { target } of ENDPOINTS) {
+      const r = rig()
+      for (const cookie of [undefined, `${SESSION_COOKIE}=nope`, 'other=1']) {
+        const answer = await r.handle(act(target, { cookie }))
+        assert.equal(answer.status, 403, target)
+        assert.equal(answer.body, FORBIDDEN)
+      }
+      assert.deepEqual(r.actionCalls, [])
+      assert.ok(r.refusals.every((k) => k === 'cookie'))
+    }
+  })
+
+  it('refuses another site, the same site on another port, and a request with no Sec-Fetch-Site', async () => {
+    for (const { target } of ENDPOINTS) {
+      const r = rig()
+      for (const site of ['cross-site', 'same-site', 'none', 'nonsense', undefined]) {
+        const answer = await r.handle(act(target, { secFetchSite: site }))
+        assert.equal(answer.status, 403, `${target} ${String(site)}`)
+        assert.equal(answer.body, FORBIDDEN)
+      }
+      assert.deepEqual(r.actionCalls, [])
+    }
+  })
+
+  it('refuses a foreign, null or missing Origin', async () => {
+    for (const { target } of ENDPOINTS) {
+      const r = rig()
+      for (const o of [
+        'http://evil.example',
+        'null',
+        undefined,
+        `http://localhost:${PORT}`,
+        `http://127.0.0.1:${PORT + 1}`,
+        `https://127.0.0.1:${PORT}`,
+      ]) {
+        const answer = await r.handle(act(target, { origin: o }))
+        assert.equal(answer.status, 403, `${target} ${String(o)}`)
+      }
+      assert.deepEqual(r.actionCalls, [])
+      assert.ok(r.refusals.every((k) => k === 'origin'))
+    }
+  })
+
+  it('refuses a form or text content type, or none, and logs its own line', async () => {
+    for (const { target } of ENDPOINTS) {
+      const r = rig()
+      for (const type of [
+        'application/x-www-form-urlencoded',
+        'multipart/form-data; boundary=x',
+        'text/plain',
+        'application/jsonx',
+        'text/json',
+        '',
+        undefined,
+      ]) {
+        const answer = await r.handle(act(target, { contentType: type }))
+        assert.equal(answer.status, 403, `${target} ${String(type)}`)
+        assert.equal(answer.body, FORBIDDEN)
+      }
+      assert.deepEqual(r.actionCalls, [])
+      assert.ok(r.refusals.every((k) => k === 'type'))
+    }
+    assert.match(REFUSAL_LINES.type, /^window: refused /)
+  })
+
+  it('accepts a JSON content type with a charset, in any case', async () => {
+    const r = rig()
+    for (const type of ['application/json; charset=utf-8', 'Application/JSON']) {
+      assert.equal((await r.handle(act('/api/pause', { contentType: type }))).status, 200, type)
+    }
+  })
+
+  it('answers 404 for a path with . or .. or anything not plain, and runs nothing', async () => {
+    const r = rig()
+    for (const verb of ['review-again', 'dismiss']) {
+      for (const tail of [
+        '../api/412',
+        './api/412',
+        'acme/../412',
+        'acme/./412',
+        '../../412',
+        'acme/api/0',
+        'acme/api/-1',
+        'acme/api/1e3',
+        'acme/api/0412',
+        'acme/api/1234567890',
+        'acme/a%2Fb/412',
+        'acme/%2e%2e/412',
+        'acme/api/',
+        'acme/api',
+        'acme/api/412/extra',
+        'ac me/api/412',
+      ]) {
+        const answer = await r.handle(act(`/api/${verb}/${tail}`))
+        assert.ok([404, 405].includes(answer.status), `${verb} ${tail} -> ${answer.status}`)
+      }
+    }
+    assert.deepEqual(r.actionCalls, [])
+  })
+
+  it('refuses a path that is not plain even when the store claims to know every pull request', async () => {
+    const r = rig()
+    const knowsAll = new Proxy(store, {
+      get(target, name, receiver) {
+        if (name === 'listPullJobs') return () => [{ id: 1 }]
+        const value = Reflect.get(target, name, receiver) as unknown
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+    r.setStore(knowsAll)
+    for (const tail of [
+      '../api/412',
+      'acme/../412',
+      'acme/./412',
+      './api/412',
+      'ac%2Fme/api/412',
+      'ac me/api/412',
+    ]) {
+      for (const verb of ['review-again', 'dismiss']) {
+        const answer = await r.handle(act(`/api/${verb}/${tail}`))
+        assert.ok([404, 405].includes(answer.status), `${verb} ${tail} -> ${answer.status}`)
+      }
+    }
+    assert.deepEqual(r.actionCalls, [])
+    assert.equal((await r.handle(act('/api/dismiss/acme/api/412'))).status, 200)
+  })
+
+  it('answers 404 for a pull request the store has never seen, and runs nothing', async () => {
+    const r = rig()
+    for (const verb of ['review-again', 'dismiss']) {
+      for (const tail of ['acme/api/413', 'acme/other/412', 'nobody/api/412']) {
+        const answer = await r.handle(act(`/api/${verb}/${tail}`))
+        assert.equal(answer.status, 404, `${verb} ${tail}`)
+        assert.equal(answer.body, '{"error":"not found"}')
+      }
+    }
+    assert.deepEqual(r.actionCalls, [])
+  })
+
+  it('finds the pull request by its lower-case key, and runs the command on that key', async () => {
+    const r = rig()
+    const answer = await r.handle(act('/api/dismiss/ACME/Api/412'))
+    assert.equal(answer.status, 200)
+    assert.deepEqual(r.actionCalls, ['dismiss acme/api#412'])
+  })
+
+  it('takes nothing from the body: it must be exactly an empty object', async () => {
+    const r = rig()
+    for (const body of [
+      '{"repo":"evil/x","number":1}',
+      '{"a":1}',
+      '[]',
+      '"x"',
+      'null',
+      '7',
+      'not json',
+      '',
+    ]) {
+      const answer = await r.handle(
+        act('/api/dismiss/acme/api/412', { body: () => Promise.resolve(body) }),
+      )
+      assert.equal(answer.status, 400, body)
+    }
+    assert.equal(
+      (await r.handle(act('/api/pause', { body: () => Promise.resolve(null) }))).status,
+      413,
+    )
+    assert.deepEqual(r.actionCalls, [])
+  })
+
+  it('ignores a query string, and takes no repository or number from it', async () => {
+    const r = rig()
+    const answer = await r.handle(act('/api/dismiss/acme/api/412?repo=evil/x&number=9'))
+    assert.equal(answer.status, 200)
+    assert.deepEqual(r.actionCalls, ['dismiss acme/api#412'])
+  })
+
+  it('is POST only: a GET, PUT or DELETE on an action path is 405 and runs nothing', async () => {
+    const r = rig()
+    for (const { target } of ENDPOINTS) {
+      for (const method of ['GET', 'PUT', 'PATCH', 'DELETE', 'HEAD']) {
+        const answer = await r.handle(act(target, { method }))
+        assert.equal(answer.status, 405, `${method} ${target}`)
+      }
+    }
+    assert.deepEqual(r.actionCalls, [])
+  })
+
+  it('runs one action at a time, in the order asked', async () => {
+    const order: string[] = []
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const r = rig()
+    // a rig whose first action waits: build a second handler over the same store
+    const raw = createLocalApi({
+      token: TOKEN,
+      safeEqual: (a, b) => a === b,
+      newSessionId: () => SID,
+      randomId: () => 'code-abcdefghijklmnop',
+      hmac: hmacOf,
+      pages: FAKE_PAGES,
+      read: () => ({ config: config(), store }),
+      lock: {
+        inspect: () => Promise.resolve(LOCK),
+        acquire: () => Promise.reject(new Error('no')),
+      },
+      actions: {
+        pause: async () => {
+          order.push('pause start')
+          await gate
+          order.push('pause end')
+          return { exit: 0, message: 'p' }
+        },
+        resume: () => {
+          order.push('resume')
+          return Promise.resolve({ exit: 0, message: 'r' })
+        },
+        reviewAgain: () => Promise.reject(new Error('no')),
+        dismiss: () => Promise.reject(new Error('no')),
+      },
+      clock: fixedClock(T0),
+      refused: () => undefined,
+    })
+    const code = JSON.parse(
+      (
+        await raw(
+          request({
+            method: 'POST',
+            target: '/api/code',
+            cookie: undefined,
+            authorization: `Bearer ${TOKEN}`,
+          }),
+        )
+      ).body,
+    ) as { code: string }
+    await raw(session(code.code))
+    const first = raw(act('/api/pause'))
+    const second = raw(act('/api/resume'))
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(order, ['pause start'])
+    release()
+    await Promise.all([first, second])
+    assert.deepEqual(order, ['pause start', 'pause end', 'resume'])
+    void r
+  })
+
+  it('answers 500 with a fixed body when a command throws, never the failure', async () => {
+    const r = rig()
+    r.setActionResult(undefined as unknown as { exit: number; message: string })
+    const answer = await r.handle(act('/api/pause'))
+    assert.equal(answer.status, 500)
+    assert.equal(answer.body, '{"error":"the service could not answer"}')
+  })
+
+  it('forgets the cached inbox after an action', async () => {
+    const r = rig()
+    await r.handle(request({ target: '/api/inbox' }))
+    const before = r.reads.filter((n) => n === 'listInboxCandidates').length
+    await r.handle(request({ target: '/api/inbox' }))
+    assert.equal(r.reads.filter((n) => n === 'listInboxCandidates').length, before)
+    await r.handle(act('/api/pause'))
+    await r.handle(request({ target: '/api/inbox' }))
+    assert.ok(r.reads.filter((n) => n === 'listInboxCandidates').length > before)
   })
 })
