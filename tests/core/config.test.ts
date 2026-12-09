@@ -474,3 +474,29 @@ describe('the [timeouts] and [retries] tables', () => {
     assert.deepEqual(problems('timeouts = 5\n'), ["line 1: 'timeouts': 'timeouts' must be a table"])
   })
 })
+
+describe('the [rereview] table', () => {
+  it('keeps closed pull requests’ records for 7 days unless told otherwise', () => {
+    assert.deepEqual(load('').rereview, { keepReviewDays: 7 })
+    assert.deepEqual(load('[rereview]\n').rereview, { keepReviewDays: 7 })
+  })
+
+  it('reads keep_review_days as whole days, and 0 as for ever', () => {
+    assert.equal(load('[rereview]\nkeep_review_days = 30\n').rereview.keepReviewDays, 30)
+    assert.equal(load('[rereview]\nkeep_review_days = 1\n').rereview.keepReviewDays, 1)
+    assert.equal(load('[rereview]\nkeep_review_days = 0\n').rereview.keepReviewDays, 0)
+    assert.equal(load('[rereview]\nkeep_review_days = 36500\n').rereview.keepReviewDays, 36500)
+  })
+
+  it('refuses a value that is not a whole number of days, a key it does not know and a table of the wrong shape', () => {
+    for (const bad of ['-1', '1.5', '"7"', 'true', '36501']) {
+      assert.deepEqual(problems(`[rereview]\nkeep_review_days = ${bad}\n`), [
+        "line 2: 'rereview.keep_review_days': must be a whole number of days from 0 to 36500, or 0 to keep them for ever",
+      ])
+    }
+    assert.deepEqual(problems('[rereview]\nkeep_days = 7\n'), [
+      "line 2: 'rereview.keep_days': unknown setting",
+    ])
+    assert.deepEqual(problems('rereview = 7\n'), ["line 1: 'rereview': 'rereview' must be a table"])
+  })
+})

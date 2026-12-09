@@ -217,8 +217,8 @@ the work done and does not fail with `duplicate column name`. A
 database from an earlier version is upgraded in place when it is opened; its rows keep their meaning (a version 1
 pending row was listed by the first-start search). Version 2 added the pending-check columns, the claim counters and
 the `dropped` job state (SQLite cannot change a CHECK, so the migration rebuilds the `jobs` table and copies its rows,
-ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). Version 13 added the `approval_log` and `approval_holds` tables and `jobs.approval_settled_at` (the approval path). A database at version 13 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
-The tables after version 13:
+ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). Version 13 added the `approval_log` and `approval_holds` tables and `jobs.approval_settled_at` (the approval path). Version 14 added the `review_records`, `chat_turns` and `pull_retention` tables (the record kept of a finished review; below). A database at version 14 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
+The tables after version 14:
 
 ```text
 kv         key, value (JSON)            the watcher's small values, one key per field of the watcher's state, listed
@@ -281,7 +281,68 @@ approval_holds job_id (primary key), kind a posted Comment whose approval the pu
               base_ref, repository_id,
               held_at, next_check_at,
               settled_at
+review_records job_id (primary key),     what PRowlet kept of one finished review (below)
+              repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage,
+              lenses, posted_kind, review_id, model, cost_usd, cost_partial, the four token counts, created_at
+chat_turns    id, repo, number, head_sha, state, cancel_requested, stage, question, answer, ...
+                                        one row per question asked about a pull request; created empty, nothing writes it yet (below)
+pull_retention repo, number (primary key), closed_at, checked_at
+                                        one row per pull request that has a record or a question (below)
 ```
+
+### The review record, the questions and retention (version 14)
+
+When a review finishes, PRowlet keeps a record of it so that questions about the review can be answered later from what
+PRowlet found, not from a fresh guess. Only text PRowlet has cleaned is stored: every text goes through `stripHidden`,
+then `redactSecrets`, then `redactHomePaths` (`cleanForRecord` in `core/keptReview.ts`) before it reaches the store,
+whatever cleaning it had earlier. The store takes the record as it is given and checks only its numbers, commits and gate.
+
+```text
+ review finishes ok ─► publishStep ─► finish (job state, outcome, notification: one transaction)
+                                         │ closed
+                                         ▼
+                       saveReviewRecord (one transaction)
+                         INSERT review_records            a second record for the same job throws, writing nothing
+                         INSERT OR IGNORE pull_retention  closed_at and checked_at stay empty
+```
+
+`review_records` has one row per reviewed job, keyed by `job_id` (so one head, one review, one record) and indexed by
+`(repo, number, created_at, job_id)`:
+
+| Column | Holds |
+| --- | --- |
+| `repo`, `number` | the pull request, `owner/name` in lower case |
+| `head_sha`, `base_sha` | the commit the panel read, and the base commit its diff was taken against (40 hex digits each) |
+| `gate`, `reasons` | the panel's `PASS`, `REVISE` or `STOP`, and the closed list of reasons for it (JSON list of text) |
+| `findings_text` | the findings as readable cleaned text, one block each: `[severity] file:line`, then title and explanation; a finding the verifier refuted is marked |
+| `findings` | the same findings as JSON: `id`, `severity`, `category`, `file`, `line`, `endLine`, `text`, `kept` (false for a refuted one), `lens`, `verdict` |
+| `draft_text` | the review body PRowlet sent to GitHub (a draft, a Comment or an approval), cleaned again; null when it wrote none |
+| `coverage` | JSON: `readInFull` (files a Read opened with every changed hunk inside it), `diffOnly` (read in part or not opened), `deleted`, `binary` |
+| `lenses` | JSON: each lens, whether it ran, how many findings it reported, or why it did not run |
+| `posted_kind`, `review_id` | what PRowlet did with it: `comment`, `approval`, `draft` or `nothing`, and the GitHub review's id when one was written (a needs-you outcome counts as a draft only when a private draft was left) |
+| `model`, `cost_usd`, `cost_partial`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` | what `claude` reported for the review's passes (models joined with a comma); each figure is null when no pass reported it, and the cost is never filled in from the panel's own budget share. `cost_partial` is 1 when some pass reported no cost or only part of its figures, so the sum is partial (`prowlet usage` marks the same sum with `*`) |
+| `created_at` | when the review finished, milliseconds |
+
+`getLatestReviewRecord(repo, number)` returns the newest record (by `created_at`, then job id) or null;
+`listReviewRecords(repo, number)` returns them all, newest first. A JSON column that does not parse as the expected shape
+is read as empty, so one damaged row never stops a read. A dry run keeps no record, and neither does a review that failed
+or was stopped.
+
+`chat_turns` holds one row per question asked about a pull request: `id`, `repo`, `number`, `head_sha` (the head the
+answer is about), `state` (`asked`, `running`, `answered`, `failed` or `cancelled`), `cancel_requested` (1 when a cancel
+arrived while running), `stage` (`gathering`, `reading` or `writing`), `question`, `answer`, `sources` (JSON),
+`cannot_tell`, `failure`, `model`, `cost_usd`, the four token counts, `duration_ms`, `redactions`, `asked_at`,
+`answered_at` and `asked_from` (`window`, `terminal` or `command`). It is indexed by `(repo, number, id)` and by
+`(state, id)`, the second for a worker that looks for the oldest `asked` row. Nothing writes it yet.
+
+`pull_retention(repo, number, closed_at, checked_at)` has a row for every pull request with a record (and later every one
+with a question); `saveReviewRecord` makes it with both times empty and never changes an existing one. `closed_at` is
+the time the pull request was found closed or merged and `checked_at` the last time its state was read; both are
+set by a later sweep. `listPullRetention()` returns every row. Retention (`core/retention.ts`) is a pure decision: given
+now, `[rereview] keep_review_days` (7 unless set; 0 keeps for ever) and the rows, `pullsPastRetention` lists the pull
+requests whose `closed_at` is set and at least that many whole days old. Records and questions of those pull requests are
+to be removed, and the pull request's `pull_retention` row with them; the removal is the owner's own local data, not an
+application database shared with others. Nothing removes them yet.
 
 ### Usage (version 11)
 

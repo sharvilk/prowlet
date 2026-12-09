@@ -4765,3 +4765,153 @@ describe('the local API beside the loop', () => {
     assert.equal(out.split('\n').filter((l) => l === REFUSAL_LINES.host).length, 1)
   })
 })
+
+describe('the record kept of a finished review', () => {
+  const TOKEN = `ghp_${'aB3dE6gH9'.repeat(4)}`
+  const HOME = '/Users/alice/work/app/secret.ts'
+  const recordsOf = () => store.listReviewRecords('acme/api', 1)
+
+  it('a live review writes exactly one record, with what the review did, and the pull request’s retention row', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    await r.run('run', '--once')
+    const records = recordsOf()
+    assert.equal(records.length, 1)
+    const [rec] = records
+    assert.deepEqual(
+      [rec?.jobId, rec?.repo, rec?.number, rec?.headSha, rec?.gate, rec?.postedKind, rec?.reviewId],
+      [store.listJobs()[0]?.id, 'acme/api', 1, sha(0xa1), 'REVISE', 'draft', 4242],
+    )
+    assert.deepEqual(
+      rec?.findings.map((f) => [f.id, f.kept]),
+      [
+        ['f0', true],
+        ['f1', true],
+      ],
+    )
+    // the body that went to GitHub is the one kept
+    assert.equal(rec?.draftText, r.writerDouble.created()[0]?.body)
+    assert.deepEqual(store.listPullRetention(), [
+      { repo: 'acme/api', number: 1, closedAt: null, checkedAt: null },
+    ])
+    assert.deepEqual(store.getLatestReviewRecord('acme/api', 1), rec)
+  })
+
+  it('a dry run keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    await r.run('run', '--once', '--dry')
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a failed review keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(fail('exit-code'))
+    await r.run('run', '--once')
+    assert.deepEqual(recordsOf(), [])
+  })
+
+  it('a record that cannot be written changes nothing else: same outcome, notification and exit code, one history line', async () => {
+    const withRecord = rig()
+    enqueue(1)
+    withRecord.state.reviewer = () => Promise.resolve(ok(2))
+    const first = await withRecord.run('run', '--once')
+    const outcomes = store
+      .listOutcomes('acme/api', 1)
+      .map((o) => [o.kind, o.reviewId, o.postedHead])
+    const notices = store.listRecent(5).map((n) => [n.kind, n.reviewId, n.dry])
+    const state = store.listJobs().map((j) => [j.state, j.findings, j.dry])
+
+    store.close()
+    store = await openWatchStore(':memory:')
+    store.saveReviewRecord = () => {
+      throw new Error('disk full')
+    }
+    const broken = rig()
+    enqueue(1)
+    broken.state.reviewer = () => Promise.resolve(ok(2))
+    const second = await broken.run('run', '--once')
+
+    assert.deepEqual([second.code, second.out], [first.code, first.out])
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId, o.postedHead]),
+      outcomes,
+    )
+    assert.deepEqual(
+      store.listRecent(5).map((n) => [n.kind, n.reviewId, n.dry]),
+      notices,
+    )
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.findings, j.dry]),
+      state,
+    )
+    const lines = store
+      .listEvents(20)
+      .filter((e) => e.detail === 'the record of this review was not kept')
+    assert.equal(lines.length, 1)
+    assert.ok(store.listEvents(20).some((e) => e.detail.startsWith('review done: 2 findings')))
+  })
+
+  it('stores no raw token or home path from a finding, even when the review is not posted because of it', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () =>
+      Promise.resolve(
+        panelReview({
+          kept: [finding('f0', { title: `leaks ${TOKEN}`, body: `in ${HOME}` })],
+        }),
+      )
+    await r.run('run', '--once')
+    const [rec] = recordsOf()
+    assert.ok(rec !== undefined)
+    const everything = JSON.stringify(rec)
+    assert.ok(!everything.includes(TOKEN))
+    assert.ok(!everything.includes('/Users/alice'))
+    assert.match(rec.findingsText, /REDACTED/)
+  })
+
+  it('a review stopped while it runs keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => {
+      r.send('SIGTERM')
+      return Promise.resolve(ok(2))
+    }
+    assert.equal((await r.run('run', '--once')).code, 143)
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a review stopped while the publish step reads keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.gh.on('/repos/acme/api/pulls/1/commits', () => {
+      r.send('SIGTERM')
+      return json(200, [{ commit: { message: 'a change' } }])
+    })
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    assert.equal((await r.run('run', '--once')).code, 143)
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a write GitHub refuses leaves no draft text in the record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.writerDouble.createWith(() => ({
+      ok: false,
+      kind: 'forbidden',
+      message: 'fixed',
+    }))
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    await r.run('run', '--once')
+    const [rec] = recordsOf()
+    assert.ok(rec !== undefined)
+    assert.equal(rec.draftText, null)
+    assert.equal(rec.postedKind, 'nothing')
+  })
+})
