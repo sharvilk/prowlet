@@ -604,14 +604,14 @@ describe('the [rereview] table', () => {
 })
 
 describe('the [publishing] table', () => {
-  const DEFAULTS = { foldDuplicates: true, nitDetail: 'title', diagrams: true }
+  const DEFAULTS = { foldDuplicates: true, nitDetail: 'short', diagrams: true }
 
-  it('folds duplicates, shows nits by title and keeps diagrams unless told otherwise, and shows only a changed setting', () => {
+  it('folds duplicates, shows nits short and keeps diagrams unless told otherwise, and shows only a changed setting', () => {
     assert.deepEqual(load('').publishing, DEFAULTS)
     assert.deepEqual(load('[publishing]\n').publishing, DEFAULTS)
     assert.deepEqual(
       describeSettings(
-        load('[publishing]\nfold_duplicates = true\nnit_detail = "title"\ndiagrams = true\n'),
+        load('[publishing]\nfold_duplicates = true\nnit_detail = "short"\ndiagrams = true\n'),
       ),
       [],
     )
@@ -624,12 +624,16 @@ describe('the [publishing] table', () => {
       'publishing.nit_detail = "full"',
       'publishing.diagrams = false',
     ])
+    assert.deepEqual(load('[publishing]\nnit_detail = "title"\n').publishing, {
+      ...DEFAULTS,
+      nitDetail: 'title',
+    })
   })
 
-  it('refuses a nit_detail that is not "title" or "full", and a diagrams value that is not true or false', () => {
+  it('refuses a nit_detail that is not "short", "title" or "full", and a diagrams value that is not true or false', () => {
     for (const bad of ['"brief"', 'true', '1', '"TITLE"']) {
       assert.deepEqual(problems(`[publishing]\nnit_detail = ${bad}\n`), [
-        `line 2: 'publishing.nit_detail': must be "title" or "full"`,
+        `line 2: 'publishing.nit_detail': must be "short", "title" or "full"`,
       ])
     }
     for (const bad of ['"yes"', '1']) {

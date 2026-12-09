@@ -169,6 +169,8 @@ export const LIMITS = {
   /** A diagram: at most this many lines, each at most this many characters. */
   diagramLines: 12,
   diagramWidth: 100,
+  /** A diagram as the model wrote it, before any cleaning: longer than this is dropped unread. */
+  diagramRaw: 4000,
 } as const
 
 const MAX_LINE = 10_000_000
@@ -181,7 +183,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 type Scrubbed = { text: string; signals: TextSignals }
 
 /** Whether a text is shown as prose, as a single line of prose (a title), or as code. */
-export type TextKind = 'prose' | 'line' | 'code'
+export type TextKind = 'prose' | 'line' | 'code' | 'diagram'
 
 /** What the text still holds that one cleaning round would remove: a secret, a home path, an address. */
 function remaining(text: string): number {
@@ -256,7 +258,7 @@ function cleanOnce(input: string): Round {
 // secret is replaced where it stands. Replacing inside the raw text can cut a character reference in
 // half and leave the rest of a token without its prefix, so when the decoded view shows a secret and
 // the field holds any reference or escape at all, the field is dropped whole instead.
-function cleanCode(input: string): Scrubbed {
+function cleanCode(input: string, keepIndent = false): Scrubbed {
   const stripped = stripHidden(input)
   const hidden = { ...stripped, text: removeSuggestionFences(stripped.text) }
   const signals = { ...NO_SIGNALS, hiddenChars: hidden.count }
@@ -271,7 +273,18 @@ function cleanCode(input: string): Scrubbed {
     }
   }
   const plain = redactSecrets(hidden.text)
-  return { text: plain.text.trim(), signals: { ...signals, secrets: plain.count } }
+  const text = keepIndent ? trimDiagram(plain.text) : plain.text.trim()
+  return { text, signals: { ...signals, secrets: plain.count } }
+}
+
+/** A diagram's lines with trailing space removed and blank lines at its start and end dropped; indentation stays. */
+function trimDiagram(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .join('\n')
+    .replace(/^(?:[ \t]*\n)+/, '')
+    .replace(/(?:\n[ \t]*)+$/, '')
 }
 
 /** Why a text was not kept: it would change if cleaned again, or it still held something that must not be posted. */
@@ -295,7 +308,9 @@ export function scrubTextWhy(
   kind: TextKind,
 ): { ok: true; value: Scrubbed } | { ok: false; why: ScrubFailure } {
   const clean = (text: string): Scrubbed | null =>
-    kind === 'code' ? cleanCode(text) : cleanProse(text, kind === 'line')
+    kind === 'code' || kind === 'diagram'
+      ? cleanCode(text, kind === 'diagram')
+      : cleanProse(text, kind === 'line')
   const once = clean(input)
   if (once === null) return { ok: false, why: 'unsafe' }
   const again = clean(once.text)
@@ -340,8 +355,9 @@ function readText(
 /** Printable ASCII only: a diagram is a picture made of plain characters. */
 const DIAGRAM_LINE = /^[\x20-\x7e]*$/
 
-/** Whether a diagram is within the line and width caps and plain ASCII. */
+/** Whether a diagram is within the line and width caps, plain ASCII, and holds no HTML comment opening or closing. */
 export function diagramFits(text: string): boolean {
+  if (text.includes('<!--') || text.includes('-->')) return false
   const lines = text.split('\n')
   return (
     lines.length <= LIMITS.diagramLines &&
@@ -351,7 +367,7 @@ export function diagramFits(text: string): boolean {
 
 /**
  * The diagram of a finding as it may be kept: cleaned like code, within the line and width caps, plain ASCII. A
- * diagram that breaks a rule is left out and the finding stays; `dropped` counts it. A secret or a home path in one
+ * diagram that breaks a rule (a comment marker among them, which could pass for PRowlet's own) is left out and the finding stays; `dropped` counts it. A secret or a home path in one
  * counts too, so the answer is not trusted any more than if it had been in another field.
  */
 function readDiagram(value: unknown): { text: string | null; signals: TextSignals } {
@@ -361,8 +377,9 @@ function readDiagram(value: unknown): { text: string | null; signals: TextSignal
     text: null,
     signals: { ...signals, diagramsDropped: 1 },
   })
-  if (typeof value !== 'string') return dropped()
-  const done = scrubTextWhy(value, 'code')
+  if (typeof value !== 'string' || value.length > LIMITS.diagramRaw) return dropped()
+  const flat = value.replace(/\r\n?/g, '\n').replace(/\t/g, '  ')
+  const done = scrubTextWhy(flat, 'diagram')
   if (!done.ok) return dropped()
   const { text, signals } = done.value
   if (signals.secrets > 0 || signals.homePaths > 0) return dropped(signals)

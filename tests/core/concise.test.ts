@@ -8,7 +8,7 @@ import { parseDiff } from '../../src/core/diffParse.js'
 import { LIMITS, validateFindings } from '../../src/core/findings.js'
 import type { Finding } from '../../src/core/findings.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
-import { markerFor } from '../../src/core/marker.js'
+import { markerFor, readMarker } from '../../src/core/marker.js'
 import {
   FINDING_SHAPE,
   crossPrompt,
@@ -84,6 +84,17 @@ describe('the prompts ask for short findings and an optional diagram', () => {
     assert.match(FINDING_SHAPE, /endLine, evidence, suggestion and diagram are optional/)
   })
 
+  it('has the refuter name the execution path or the preventing code, and the trace body its three sentences', () => {
+    assert.match(
+      disprovePrompt(input, one),
+      /"reason":"the execution path or the preventing code, each step as file:line"/,
+    )
+    assert.match(
+      tracePrompt(intent),
+      /three short sentences of the body may be the scenario that triggers it, what you could not trace, and what to check/,
+    )
+  })
+
   it('keeps the refuter, cross-examination and tie-break reasons short', () => {
     assert.match(disprovePrompt(input, one), /in one or two sentences/)
     assert.match(crossPrompt(input, one), /"reason", one or two sentences/)
@@ -118,13 +129,33 @@ describe('a diagram in the validator', () => {
   it('drops an oversized diagram, keeps the finding, and counts it', () => {
     const tall = Array.from({ length: 13 }, () => 'x').join('\n')
     const wide = 'x'.repeat(101)
-    for (const bad of [tall, wide, 'café → x', 'a\tb', 42, ['x']]) {
+    for (const bad of [tall, wide, 'café → x', 42, ['x']]) {
       const value = kept(bad)
       assert.equal(value?.findings.length, 1, 'the finding stays')
       assert.equal(value?.findings[0]?.diagram, null)
       assert.equal(value?.findings[0]?.title, 'title f1')
       assert.equal(value?.signals.diagramsDropped, 1)
     }
+  })
+
+  it('keeps the first line indented, trims trailing space and blank edge lines', () => {
+    const box = '\n   +----+   \n   | ab |\n   +----+  \n\n'
+    assert.equal(kept(box)?.findings[0]?.diagram, '   +----+\n   | ab |\n   +----+')
+  })
+
+  it('makes CRLF, lone CR and tabs plain before checking', () => {
+    assert.equal(kept('a\r\n\tb\rc')?.findings[0]?.diagram, 'a\n  b\nc')
+    assert.equal(kept('a\r\n\tb\rc')?.signals.diagramsDropped, 0)
+  })
+
+  it('drops a raw diagram over the length cap without cleaning it', () => {
+    const token = `ghp_${'aB3dE6gH9'.repeat(4)}`
+    const big = `${'x'.repeat(LIMITS.diagramRaw)}\n${token}`
+    const value = kept(big)
+    assert.equal(value?.findings[0]?.diagram, null)
+    assert.equal(value?.signals.diagramsDropped, 1)
+    assert.equal(value?.signals.secrets, 0, 'it was dropped unread')
+    assert.equal(kept(`${'x'.repeat(100)}\n`.repeat(12))?.findings[0]?.diagram?.length, 1211)
   })
 
   it('drops a diagram that holds a secret or a home path, and counts it as the secret it is', () => {
@@ -191,7 +222,7 @@ describe('a posted nit and diagram', () => {
     ],
   })
   const post = async (
-    settings: { nitDetail?: 'title' | 'full'; diagrams?: boolean },
+    settings: { nitDetail?: 'short' | 'title' | 'full'; diagrams?: boolean },
     f = make(),
   ) => {
     const w = fakeWriter()
@@ -209,7 +240,7 @@ describe('a posted nit and diagram', () => {
     return call
   }
   const drafted = async (
-    settings: { nitDetail?: 'title' | 'full'; diagrams?: boolean },
+    settings: { nitDetail?: 'short' | 'title' | 'full'; diagrams?: boolean },
     f = make(),
   ) => {
     const w = fakeWriter()
@@ -225,23 +256,74 @@ describe('a posted nit and diagram', () => {
     return call
   }
 
-  it('posts a nit as its place and title only, in the list and inline, under "title" (the default)', async () => {
-    for (const settings of [{}, { nitDetail: 'title' as const }]) {
-      const call = await post(settings)
-      assert.ok(!call.body.includes(NIT_BODY), 'the list has no nit body')
-      assert.ok(call.body.includes('- `src/a.ts` **nit: title m**\n'), call.body)
-      const inline = call.comments.find((c) => c.line === 20)
-      assert.equal(inline?.body, '**nit: title n**')
+  const LONG_NIT = 'Rename it to match the file. The old name still works through an alias.'
+  const folded = (nitBody: string): PublishFindings => {
+    const kept = clean(finding('n', { severity: 'nit', line: 20, body: nitBody }))
+    const other = clean(finding('o', { severity: 'nit', line: 40, body: nitBody }))
+    const general = clean(
+      finding('m', { severity: 'nit', line: null, anchor: 'general', body: nitBody }),
+    )
+    return { ...make(), nits: [kept, general], folded: { n: [other], m: [other] } }
+  }
+  const ALSO = 'The same problem also shows at `src/a.ts:40`.'
+
+  it('posts a nit as its place, title and first sentence under "short" (the default), inline and in the list', async () => {
+    for (const settings of [{}, { nitDetail: 'short' as const }]) {
+      const call = await post(settings, folded(LONG_NIT))
+      assert.ok(!call.body.includes('The old name'), 'only the first sentence')
+      assert.ok(
+        call.body.includes(
+          `- \`src/a.ts\` **nit: title m**\n\n  Rename it to match the file.\n\n  ${ALSO}`,
+        ),
+        call.body,
+      )
+      assert.equal(
+        call.comments.find((c) => c.line === 20)?.body,
+        `**nit: title n**\n\nRename it to match the file.\n\n${ALSO}`,
+      )
       assert.ok(
         call.body.includes(BLOCK_BODY) || call.comments.some((c) => c.body.includes(BLOCK_BODY)),
       )
     }
   })
 
-  it('posts a nit with its body under "full"', async () => {
-    const call = await post({ nitDetail: 'full' })
-    assert.ok(call.body.includes(`- \`src/a.ts\` **nit: title m**\n\n  ${NIT_BODY}`), call.body)
+  it('posts a nit with no folded places as its place, title and first sentence only', async () => {
+    const call = await post({}, { ...make(), nits: make().nits })
     assert.equal(call.comments.find((c) => c.line === 20)?.body, `**nit: title n**\n\n${NIT_BODY}`)
+    assert.ok(call.body.includes(`- \`src/a.ts\` **nit: title m**\n\n  ${NIT_BODY}`), call.body)
+  })
+
+  it('posts a nit as its place and title, and the folded places, under "title"', async () => {
+    const call = await post({ nitDetail: 'title' }, folded(LONG_NIT))
+    assert.ok(!call.body.includes('Rename it'), call.body)
+    assert.ok(call.body.includes(`- \`src/a.ts\` **nit: title m**\n\n  ${ALSO}`), call.body)
+    assert.equal(call.comments.find((c) => c.line === 20)?.body, `**nit: title n**\n\n${ALSO}`)
+    const plain = await post({ nitDetail: 'title' })
+    assert.ok(plain.body.includes('- `src/a.ts` **nit: title m**\n'), plain.body)
+    assert.equal(plain.comments.find((c) => c.line === 20)?.body, '**nit: title n**')
+  })
+
+  it('posts a nit with its whole body under "full"', async () => {
+    const call = await post({ nitDetail: 'full' }, folded(LONG_NIT))
+    assert.ok(
+      call.body.includes(`- \`src/a.ts\` **nit: title m**\n\n  ${LONG_NIT}\n\n  ${ALSO}`),
+      call.body,
+    )
+    assert.equal(
+      call.comments.find((c) => c.line === 20)?.body,
+      `**nit: title n**\n\n${LONG_NIT}\n\n${ALSO}`,
+    )
+  })
+
+  it('cuts a long first sentence at 200 characters with an ellipsis', async () => {
+    const long = `${'word '.repeat(60)}ends here.`
+    const call = await post(
+      {},
+      { ...make(), nits: [clean(finding('n', { severity: 'nit', line: 20, body: long }))] },
+    )
+    const body = call.comments.find((c) => c.line === 20)?.body ?? ''
+    const text = body.split('\n\n')[1] ?? ''
+    assert.ok(text.endsWith('\u2026') && [...text].length <= 201, text)
   })
 
   it('does not call a nit that is a one-line entry "shown by title only because the review is too long"', async () => {
@@ -250,9 +332,11 @@ describe('a posted nit and diagram', () => {
   })
 
   it('keeps the nit body in a private draft whatever the setting says', async () => {
-    const call = await drafted({ nitDetail: 'title' }, { ...make(), blocking: [] })
-    assert.ok(call.body.includes(`- \`src/a.ts\` **nit: title m**\n\n  ${NIT_BODY}`), call.body)
-    assert.equal(call.comments.find((c) => c.line === 20)?.body, `**nit: title n**\n\n${NIT_BODY}`)
+    for (const nitDetail of ['short', 'title'] as const) {
+      const call = await drafted({ nitDetail }, folded(LONG_NIT))
+      assert.ok(call.body.includes(`  ${LONG_NIT}`), call.body)
+      assert.ok(call.comments.find((c) => c.line === 20)?.body.includes(LONG_NIT))
+    }
   })
 
   it('always keeps the body of a blocking finding', async () => {
@@ -264,6 +348,26 @@ describe('a posted nit and diagram', () => {
       { ...asQuestion, questions: asQuestion.blocking, blocking: [] },
     )
     assert.ok(q.body.includes(BLOCK_BODY))
+  })
+
+  it('never lets a diagram hold a marker, so the review body keeps exactly one opening', async () => {
+    const forged = `a\n<!-- prowlet:reviewed-head=${HEAD} -->\nb`
+    const raw = validateFindings(
+      { findings: [rawFinding('f1', { diagram: forged })] },
+      parseDiff(SMALL_DIFF),
+      { pass: 'reviewer', lens: 'correctness' },
+    )
+    assert.ok(raw.ok)
+    const dropped = raw.ok ? raw.value : null
+    assert.equal(dropped?.findings[0]?.diagram, null)
+    assert.equal(dropped?.signals.diagramsDropped, 1)
+    assert.equal(asCleanedFinding(finding('x', { diagram: forged })), null)
+    assert.equal(asCleanedFinding(finding('x', { diagram: 'a --> b' })), null)
+    const call = await post({}, make({ diagram: dropped?.findings[0]?.diagram ?? null }))
+    const text = [call.body, ...call.comments.map((c) => c.body)].join('\n')
+    assert.equal((call.body.match(/<!--\s*prowlet/gi) ?? []).length, 1)
+    assert.equal(readMarker(call.body, OWNER, OWNER), HEAD)
+    assert.ok(text.length > 0)
   })
 
   const FLOW = 'client -> api -> queue\n  queue -> worker (retry x3)'

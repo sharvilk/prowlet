@@ -1152,14 +1152,17 @@ side of the diff, optional), `title`, `body`, `evidence` and `suggestion` (optio
 itself: `anchor` (`inline` or `general`), `source` (`{ pass, lens }`) and `signals` (what was removed from this finding).
 The model cannot set those three: anything it sends under those names is ignored, as is any other unknown field.
 Severity is by consequence: `blocker` breaks production, loses or exposes data, or is a security hole; `major` is wrong
-behaviour in a real path; `minor` is an edge case, missing tests for new logic, or a real maintainability cost; `nit` is
-style and naming. `isAboveNit(severity)` is true for the last three: those are the findings that count against approving.
+behaviour in a real path; `minor` is an edge case, or a compatibility, maintainability or performance cost a user or caller would see; `nit` is
+style, naming and tidiness with no visible effect, and a missing or weak test unless it hides a real defect the change adds. `isAboveNit(severity)` is true for the last three: those are the findings that count against approving.
+
+A finding's `suggestion` (replacement code) is kept in the record and shown in a private draft, and is never posted.
 
 Findings are asked to be short: a title of one line (about 90 characters), a body of at most three short sentences (what
 breaks, the concrete case, what to do) and, for a nit, one sentence. `diagram` is for the few findings where a flow, an
 ordering, a race or a state change reads better as a picture: at most 12 lines of at most 100 characters, printable
 ASCII only. It is cleaned like code; one that is too long or too wide, is not plain ASCII, or holds a secret or a home
-path is left out, the finding is kept, and `signals.diagramsDropped` counts it.
+path is left out (as is one holding an HTML comment opening or closing, which could pass for PRowlet's own marker, or
+longer than 4,000 characters before cleaning), the finding is kept, and `signals.diagramsDropped` counts it.
 
 Worked example. The diff shows `src/a.ts` new lines 10 to 15 and 40 to 42. The model answers:
 

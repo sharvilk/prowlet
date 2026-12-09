@@ -1687,21 +1687,31 @@ table from naming the review calls.
 **What a posted review shows of a finding** (`[publishing] nit_detail` and `diagrams`; a private draft is not affected):
 
 ```
- Comment, nit_detail = "title" (default)         Comment, nit_detail = "full"
-   - `src/a.ts:20` **nit: title n**                 - `src/a.ts:20` **nit: title n**
-                                                      
-                                                      Rename it to match the file.
- inline: **nit: title n**                         inline: **nit: title n** + blank line + body
+ Comment, nit_detail = "short" (default)         "title"                              "full"
+   - `src/a.ts:20` **nit: title n**                 - `src/a.ts:20` **nit: title n**     - `src/a.ts:20` **nit: title n**
+
+                                                      The same problem also shows at       Rename it to match the file.
+                                                      `src/a.ts:40`.                       The same problem also shows at
+                                                                                           `src/a.ts:40`.
+     Rename it to match the file.
+     The same problem also shows at
+     `src/a.ts:40`.
+ inline: heading, first sentence, folded sentence   heading, folded sentence                heading, whole body
  blocking finding or question: heading, body, and diagram (if any and diagrams = true), always
 ```
 
-A nit is one line (its place and title) by default, in the Comment's list and as an inline comment; a blocking finding
-and a question always keep their body. A nit shown by title is not counted in the "shown by title only because the
-review is too long" notice, and the folded-places sentence of a folded nit is not shown with it. A private draft (and a
-Comment left as a draft because the last look said no) always has every nit's body and every diagram, and the kept
-record holds the title, body and diagram of every finding.
+A nit is short by default, in the Comment's list and as an inline comment: its place and title, then the first sentence of
+its body (cut at the first sentence end outside a code span, or at 200 characters with an ellipsis, never leaving a code
+span or escape half open), then the "also shows at" sentence when the nit absorbed others. `"title"` leaves the first
+sentence out and keeps the folded-places sentence; `"full"` posts the whole body. A nit never carries a diagram in the
+Comment unless it is `"full"`. A blocking finding and a question always keep their body. A short nit is not counted in the
+"shown by title only because the review is too long" notice. A private draft (and a Comment left as a draft because the
+last look said no) always has every nit's body and every diagram, and the kept record holds the title, body and diagram
+of every finding. A finding's `suggestion` (replacement code) is never posted.
 
-A finding's `diagram` (at most 12 lines of at most 100 characters, plain ASCII, checked by the validator and again by
+A finding's `diagram` (at most 12 lines of at most 100 characters and 4,000 raw characters, plain ASCII, no HTML comment
+opening or closing, since one could forge PRowlet's marker; its first line keeps its indentation, line ends are made LF and
+tabs two spaces, and trailing space and blank lines at the ends are trimmed; checked by the validator and again by
 `asCleanedFinding`) follows the body (and the folded-places sentence) in a fenced block labelled `text`. The fence is
 `fenceFor(diagram)`: longer than any run of backticks in the diagram, so the diagram cannot close it, and everything in
 it is inert text. For example:
@@ -2453,7 +2463,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
-| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"full"`; anything else is `publishing.nit_detail: must be "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other two to `publish`. |
+| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `nit_detail` (`"short"` by default, or `"title"` or `"full"`; anything else is `publishing.nit_detail: must be "short", "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other two to `publish`. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
@@ -2549,7 +2559,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 
 [publishing]                   # publishingSettings.ts
 # fold_duplicates = true       # findings the cross-examiner called the same problem are one entry; false posts every finding
-# nit_detail = "title"         # a posted nit shows its place and title; "full" adds its body (a draft always has it)
+# nit_detail = "short"         # a posted nit shows place, title and first sentence; "title" drops the sentence; "full" posts its body (a draft always has it)
 # diagrams = true              # a posted finding carries its diagram, when it has one; false leaves it out (a draft keeps it)
 
 [rereview]                     # retention.ts: days a closed pull request's review record is kept

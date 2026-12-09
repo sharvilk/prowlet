@@ -14,7 +14,8 @@
 // Both rows were re-derived from decideAfterWho in src/core/publication-policy.ts: every row before them
 // (repository mismatch, moved head, pre-trust hit, too big, redactions, forbidden tool, gate reasons,
 // inconsistent PASS, STOP, sensitive files (the measure passes `sensitiveFiles: 'hold'`, so they never count), REVISE, dropped findings, findings the verifier lowered to a
-// nit) returns first, and
+// nit) returns first; files that are neither source nor docs are no longer a row that returns first (they are posted),
+// and the measure's stand-in file list is ordinary anyway, and
 // after the approval-gates test only the nits row and the clean-PASS row are left.
 // Nothing here imports or calls `decideWithSwitch`, and there is no switch override anywhere.
 //

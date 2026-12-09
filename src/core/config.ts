@@ -20,7 +20,7 @@
 //   [review]     trace, trace_model, tiebreak_model: the trace pass and the tie-break pass (reviewSettings.ts)
 //   [needs_you]  lenses_disagree: a tie-break pass or a stop when the lenses split on the nit line (reviewSettings.ts)
 //   [publishing] fold_duplicates (post findings the examiner called the same problem as one entry; true) (publishingSettings.ts)
-//   [publishing] nit_detail ("title": a posted nit shows its place and title; "full" adds its body; "title") (publishingSettings.ts)
+//   [publishing] nit_detail ("short": place, title and first sentence; "title": place and title; "full": the body; default "short") (publishingSettings.ts)
 //   [publishing] diagrams (a posted finding carries its diagram, when it has one; true) (publishingSettings.ts)
 //   [rereview]   keep_review_days (days a closed pull request's review record is kept; 7, or 0 for ever) (retention.ts)
 //

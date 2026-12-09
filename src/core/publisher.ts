@@ -60,7 +60,7 @@ const vouched = new WeakSet<object>()
  */
 export function asCleanedFinding(finding: Finding): CleanedFinding | null {
   const f: Record<string, unknown> = { ...finding }
-  const stable = (text: string, kind: 'line' | 'prose' | 'code'): boolean => {
+  const stable = (text: string, kind: 'line' | 'prose' | 'code' | 'diagram'): boolean => {
     const done = scrubText(text, kind)
     return done !== null && done.text === text
   }
@@ -74,7 +74,7 @@ export function asCleanedFinding(finding: Finding): CleanedFinding | null {
     if (extra !== null && (typeof extra !== 'string' || !stable(extra, 'code'))) return null
   }
   if (f.diagram !== undefined && f.diagram !== null) {
-    if (typeof f.diagram !== 'string' || !stable(f.diagram, 'code') || !diagramFits(f.diagram)) {
+    if (typeof f.diagram !== 'string' || !stable(f.diagram, 'diagram') || !diagramFits(f.diagram)) {
       return null
     }
   }
@@ -137,8 +137,9 @@ type Shared = {
   /** How many files the footer names before it counts the rest (`footer_files`); null or absent names them all. */
   footerFiles?: number | null
   /**
-   * `[publishing] nit_detail`: a posted Comment lists a nit by its place and title (`title`, the default) or with its
-   * body too (`full`). A draft always has the body.
+   * `[publishing] nit_detail`: a posted Comment lists a nit by its place and title, then its first sentence (`short`,
+   * the default); by its place and title alone (`title`); or with its whole body (`full`). Either way a folded nit
+   * names where the same problem also shows. A draft always has the body.
    */
   nitDetail?: NitDetail
   /** `[publishing] diagrams`: a posted Comment carries a finding's diagram (true, the default) or leaves it out. A draft always has it. */
@@ -451,9 +452,53 @@ const detailOf = (input: ReadInput): Detail => ({
   diagrams: input.diagrams,
 })
 
-/** Whether a finding is shown by its place and title alone: a nit, when nits are set to show no more. */
+/** Whether a finding is a nit shown short: by its place and title, and not its whole body. */
 const compactNit = (input: ReadInput, finding: CleanedFinding): boolean =>
-  input.nitDetail === 'title' && !isAboveNit(finding.severity)
+  input.nitDetail !== 'full' && !isAboveNit(finding.severity)
+
+/** The longest a nit's first sentence runs before it is cut. */
+const MAX_FIRST_SENTENCE = 200
+
+/**
+ * The body up to its first sentence end (a full stop, `!` or `?` followed by a space or the end, outside a code
+ * span), or its first 200 characters followed by an ellipsis when that comes first. A cut never leaves a code span
+ * or an escape half open.
+ */
+function firstSentence(body: string): string {
+  const flat = body.replace(/\s+/g, ' ').trim()
+  const chars = [...flat]
+  let inCode = false
+  let end = chars.length
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] === '`') inCode = !inCode
+    else if (
+      !inCode &&
+      '.!?'.includes(chars[i] as string) &&
+      (i + 1 === chars.length || chars[i + 1] === ' ')
+    ) {
+      end = i + 1
+      break
+    }
+  }
+  if (end <= MAX_FIRST_SENTENCE) return chars.slice(0, end).join('')
+  let kept = chars.slice(0, MAX_FIRST_SENTENCE)
+  if (kept.filter((c) => c === '`').length % 2 === 1) kept = kept.slice(0, kept.lastIndexOf('`'))
+  while (kept.at(-1) === '\\' && kept.filter((c) => c === '\\').length % 2 === 1) kept.pop()
+  return `${kept.join('').trimEnd()}\u2026`
+}
+
+/** What a compact nit shows after its heading: its first sentence (`short` only), then the sentence naming folded places. */
+function nitText(input: ReadInput, finding: CleanedFinding): string[] {
+  const also = alsoShows(finding, input.findings.folded)
+  return [
+    ...(input.nitDetail === 'title' ? [] : [inert(firstSentence(finding.body))]),
+    ...(also === null ? [] : [also]),
+  ].filter((text) => text !== '')
+}
+
+/** A compact nit: its heading, then what `nitText` shows, as paragraphs. */
+const compactNitText = (input: ReadInput, finding: CleanedFinding, head: string): string =>
+  [head, ...nitText(input, finding)].join('\n\n')
 
 function anchored(finding: CleanedFinding): boolean {
   return finding.anchor === 'inline' && finding.line !== null
@@ -467,7 +512,7 @@ function asComment(input: ReadInput, finding: CleanedFinding): ReviewComment {
     line: end !== null && end > line ? end : line,
     side: 'RIGHT',
     body: compactNit(input, finding)
-      ? heading(finding)
+      ? compactNitText(input, finding, heading(finding))
       : `${heading(finding)}\n\n${textOf(finding, '', detailOf(input))}`,
   }
   return end !== null && end > line ? { ...base, startLine: line, startSide: 'RIGHT' } : base
@@ -475,9 +520,11 @@ function asComment(input: ReadInput, finding: CleanedFinding): ReviewComment {
 
 function listItem(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
   const head = `- ${place(finding)} ${heading(finding, kind)}`
-  return full && !compactNit(input, finding)
-    ? `${head}\n\n${indent(bodyOf(finding, kind, detailOf(input)))}`
-    : head
+  if (compactNit(input, finding)) {
+    const [first, ...rest] = compactNitText(input, finding, head).split('\n\n')
+    return [first, ...(rest.length === 0 ? [] : [indent(rest.join('\n\n'))])].join('\n\n')
+  }
+  return full ? `${head}\n\n${indent(bodyOf(finding, kind, detailOf(input)))}` : head
 }
 
 function indent(text: string): string {
@@ -867,7 +914,13 @@ function readInput(given: PublishInput): ReadInput | null {
     ) {
       return null
     }
-    if (nitDetail !== undefined && nitDetail !== 'title' && nitDetail !== 'full') return null
+    if (
+      nitDetail !== undefined &&
+      nitDetail !== 'short' &&
+      nitDetail !== 'title' &&
+      nitDetail !== 'full'
+    )
+      return null
     if (diagrams !== undefined && typeof diagrams !== 'boolean') return null
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)
@@ -931,7 +984,7 @@ function readInput(given: PublishInput): ReadInput | null {
       deleted: gone,
       binary: media,
       footerFiles: footerFiles ?? null,
-      nitDetail: nitDetail ?? 'title',
+      nitDetail: nitDetail ?? 'short',
       diagrams: diagrams ?? true,
       stateNotes: notes,
       ...(teamNote === undefined ? {} : { team: teamNote }),

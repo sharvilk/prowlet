@@ -119,6 +119,18 @@ const STATES: (PrState | 'throws' | undefined)[] = [
   'throws',
 ]
 
+/** One changed file of every sensitive kind: none may ever be approved. */
+const SENSITIVE_DIFFS = [
+  '.github/workflows/ci.yml',
+  'package.json',
+  'pnpm-lock.yaml',
+  'db/migrations/001_add_table.sql',
+  '.github/CODEOWNERS',
+  'REVIEW.md',
+  'config/.env',
+  'terraform/main.tf',
+].map((path) => WORKFLOW_DIFF.replaceAll('.github/workflows/ci.yml', path))
+
 describe('property: an approval is written exactly when every gate holds, at both looks, with both switches on', () => {
   it('holds over 4000 seeded random inputs', async () => {
     const rand = prng(20261207)
@@ -162,7 +174,7 @@ describe('property: an approval is written exactly when every gate holds, at bot
         diffKind === 'ordinary'
           ? undefined
           : diffKind === 'workflow'
-            ? WORKFLOW_DIFF
+            ? pick(SENSITIVE_DIFFS)
             : NOT_ORDINARY_DIFF
       const spec = {
         ...(lensRan ? {} : { lenses: ['correctness', 'scrutiny'] as const }),

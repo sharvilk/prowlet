@@ -223,7 +223,7 @@ export function build(over: Setup = {}) {
   const input: PublishStepInput = {
     footerFiles: over.footerFiles ?? null,
     foldDuplicates: over.foldDuplicates ?? true,
-    nitDetail: over.nitDetail ?? 'title',
+    nitDetail: over.nitDetail ?? 'short',
     diagrams: over.diagrams ?? true,
     job: {
       ...JOB,

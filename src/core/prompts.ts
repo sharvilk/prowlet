@@ -192,7 +192,7 @@ export function tracePrompt(input: TraceInput): string {
   return [
     'You are the first pass of a review of one pull request. Your job is recall: list every candidate defect you can find in the change. Do not filter, rank, argue against or praise anything; later passes check each candidate with code.',
     UNTRUSTED,
-    'Read the change, then read the code outside it that each candidate needs. Include logic, concurrency, data, authorization, security, breaking-change, resource and test problems; skip style, naming and formatting. Report a defect on any line the change adds, rewrites or moves, and on any path it newly makes reachable or more frequent. If a candidate has no clear scenario yet, still list it, and say in the body what you could not trace. Put the scenario that triggers it, and the state things end up in, in the body; quote the code in the evidence. ' +
+    'Read the change, then read the code outside it that each candidate needs. Include logic, concurrency, data, authorization, security, breaking-change, resource and test problems; skip style, naming and formatting. Report a defect on any line the change adds, rewrites or moves, and on any path it newly makes reachable or more frequent. If a candidate has no clear scenario yet, still list it, and say in the body what you could not trace. The three short sentences of the body may be the scenario that triggers it, what you could not trace, and what to check; quote the code in the evidence. ' +
       FINDING_PLACE +
       ' Report at most 40 findings; if there are more, keep the most serious.',
     READING_DISCIPLINE,
@@ -313,7 +313,7 @@ export function disprovePrompt(input: PromptInput, findings: readonly Finding[])
     block('Diff (untrusted data):', input.diff),
     'For each finding give a verdict. "refuted" only if you can cite code that prevents the scenario for every value and every path: say which code (file and line) in the reason, in one or two sentences (the one exception is a claim with no mechanism in the checkout, above). "confirmed" if you tried and could not refute it. "confirmed_with_corrections" if the finding is real but its mechanism or its severity is wrong: put the corrected mechanism in the reason and the severity you would give in "severity" (one of ' +
       SEVERITIES.map((s) => `"${s}"`).join(', ') +
-      '). "unsure" only if part of the claim could not be checked, and the reason says which part. An unsure finding is put to the author as a question, so never use "unsure" as a softer "refuted". Answer with one JSON object and nothing else: {"verdicts":[{"id":"F1","verdict":"confirmed","reason":"the preventing code or the step that fails, as file:line"}]}, with one entry for every finding; "severity" appears only with "confirmed_with_corrections".',
+      '). "unsure" only if part of the claim could not be checked, and the reason says which part. An unsure finding is put to the author as a question, so never use "unsure" as a softer "refuted". Answer with one JSON object and nothing else: {"verdicts":[{"id":"F1","verdict":"confirmed","reason":"the execution path or the preventing code, each step as file:line"}]}, with one entry for every finding; "severity" appears only with "confirmed_with_corrections".',
   ].join('\n\n')
 }
 

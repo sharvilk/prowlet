@@ -1,8 +1,10 @@
 // The `[publishing]` table: what a posted review lists, as opposed to what decides it.
 //
-//   [publishing]   fold_duplicates   true or false      findings the examiner called the same problem are one entry   true
-//                  nit_detail        "title" or "full"  a posted nit shows its place and title, or its body too       "title"
-//                  diagrams          true or false      a posted finding carries its diagram, when it has one         true
+//   [publishing]   fold_duplicates   true or false   findings the examiner called the same problem are one entry   true
+//                  nit_detail        "short"           a posted nit: place, title, first sentence of its body    default
+//                                    "title"           a posted nit: place and title only
+//                                    "full"            a posted nit: its whole body
+//                  diagrams          true or false     a posted finding carries its diagram, when it has one     true
 //
 // None of them changes the verdict, and so no hold and not the gate: it is computed from every finding either way
 // (foldDuplicates.ts). `nit_detail` and `diagrams` change only the posted Comment; a private draft and the kept record
@@ -13,14 +15,14 @@ import type { Say } from './limits.js'
 import type { TomlTable } from './toml.js'
 
 /** How much of a nit a posted Comment shows. */
-export type NitDetail = 'title' | 'full'
+export type NitDetail = 'short' | 'title' | 'full'
 
-export const NIT_DETAILS: readonly NitDetail[] = ['title', 'full']
+export const NIT_DETAILS: readonly NitDetail[] = ['short', 'title', 'full']
 
 export type PublishingSettings = {
   /** Post findings of one group that the cross-examiner called the same problem as one entry. */
   foldDuplicates: boolean
-  /** A posted nit shows its place and title (`title`), or its body too (`full`). */
+  /** A posted nit shows its place, title and first sentence (`short`), its place and title (`title`), or its whole body (`full`). */
   nitDetail: NitDetail
   /** A posted finding carries its diagram, when it has one. */
   diagrams: boolean
@@ -28,7 +30,7 @@ export type PublishingSettings = {
 
 export const DEFAULT_PUBLISHING: PublishingSettings = {
   foldDuplicates: true,
-  nitDetail: 'title',
+  nitDetail: 'short',
   diagrams: true,
 }
 
@@ -55,7 +57,7 @@ export function resolvePublishing(table: TomlTable | undefined, say: Say): Publi
     if (typeof detail === 'string' && (NIT_DETAILS as readonly string[]).includes(detail)) {
       nitDetail = detail as NitDetail
     } else {
-      say(`publishing.${PUBLISHING_KEYS.nitDetail}`, 'must be "title" or "full"')
+      say(`publishing.${PUBLISHING_KEYS.nitDetail}`, 'must be "short", "title" or "full"')
     }
   }
   return { foldDuplicates: flag('foldDuplicates'), nitDetail, diagrams: flag('diagrams') }
