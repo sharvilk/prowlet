@@ -169,69 +169,98 @@ const AUTO_RUN_NAMES = new Set([
   'taskfile.yaml',
 ])
 
-/** Folders whose JSON, YAML and HCL files are access policies: who may do what. */
-const POLICY_FOLDERS = new Set([
-  'policy',
-  'policies',
-  'iam',
-  'rbac',
-  'permissions',
-  'permission-sets',
-  'roles',
-  'boundaries',
-])
+/** Folder names that mark their JSON, YAML and HCL files as access policies: who may do what. */
+const POLICY_FOLDER =
+  /^(iam|rbac|permissions?|permission[-_]sets?|polic(y|ies)|boundar(y|ies)|scps?|authz|acl)$|[-_]polic(y|ies)$/
 
-/** Folders that only hold test material; a policy-shaped file in one is not a live policy. */
-const TEST_FOLDERS = new Set(['test', 'tests', '__tests__'])
+/** `roles` is a policy folder for IAM role documents (JSON) only: Ansible keeps its task and defaults YAML there. */
+const ROLES_FOLDER = /^roles$/
 
-const POLICY_NAME =
-  /policy[^/]*\.(json|ya?ml)$|-boundary\.json$|permission-set[^/]*\.(json|ya?ml)$|\.iam\.json$/
+/** Folders that hold test material only; a policy-shaped file in one is not a live policy. */
+const TEST_FOLDERS = new Set(['__tests__', '__fixtures__', '__mocks__', 'fixtures', 'testdata'])
+
+const TEST_NAME = /\.test\.|\.spec\.|_test\.rego$/
+
+const POLICY_EXT = '(json|ya?ml|hcl)'
+const POLICY_WORD = 'polic(y|ies)'
+const ACCESS_WORD =
+  '(iam|trust|bucket|access|permissions?|resource|key|role|boundary|identity|session|authz|auth|scp|sso|assume[-_]?role)'
+
+/**
+ * A basename that says it is a policy: exactly `policy`, `policies` or `permissions`, or an access word right before it
+ * (`iam-policy`, `trust_policy`, `bucket.policies`), then anything after, so `iam-policy-v2.json` counts. `privacy-policy`, `retry-policy` and `policyholder` do not.
+ */
+const POLICY_NAME = new RegExp(
+  `^(${POLICY_WORD}|permissions?)\\.${POLICY_EXT}$|(^|[-_.])${ACCESS_WORD}[-_.]?${POLICY_WORD}([-_.][^/]*)?\\.${POLICY_EXT}$` +
+    `|-boundary\\.json$|permission[-_]set[^/]*\\.(json|ya?ml)$|\\.iam\\.json$|^rbac\\.[^/]+$`,
+)
 const POLICY_LANGUAGE = /\.(rego|cedar|sentinel)$/
 const K8S_RBAC =
-  /(^|[._-])(cluster)?role\.ya?ml$|(^|[._-])rolebinding[^/]*\.ya?ml$|(^|[._-])clusterrole[^/]*\.ya?ml$/
+  /(^|[._-])(cluster-?)?role\.(ya?ml|json)$|(^|[._-])(cluster-?)?role-?binding[^/]*\.(ya?ml|json)$|(^|[._-])cluster-?role[^/]*\.(ya?ml|json)$/
 const CASBIN_FOLDERS = new Set(['casbin', 'authz', 'acl'])
+
+const isTestPath = (folders: readonly string[], name: string): boolean =>
+  TEST_NAME.test(name) || folders.some((f) => TEST_FOLDERS.has(f))
 
 /**
  * Files that say who may do what: IAM, RBAC, OPA, Cedar, Sentinel and Casbin policies, found by folder, by
  * name or by language at any depth. Docs, test matrices and test files beside them are not policies.
  */
 function isAccessPolicyPath(p: string, name: string): boolean {
-  if (/\.test\.|\.spec\.|_test\.rego$/.test(name)) return false
+  if (TEST_NAME.test(name)) return false
   if (POLICY_LANGUAGE.test(name)) return true
   const folders = p.split('/').slice(0, -1)
   if (folders.some((f) => TEST_FOLDERS.has(f))) return false
-  if (/\.(json|ya?ml|hcl)$/.test(name) && folders.some((f) => POLICY_FOLDERS.has(f))) return true
+  const inPolicyFolder = folders.some((f) => POLICY_FOLDER.test(f))
+  if (/\.(json|ya?ml|hcl)$/.test(name) && inPolicyFolder) return true
+  if (name.endsWith('.json') && folders.some((f) => ROLES_FOLDER.test(f))) return true
   if (name.endsWith('policy.csv')) return true
   if (
     name.endsWith('model.conf') &&
-    folders.some((f) => POLICY_FOLDERS.has(f) || CASBIN_FOLDERS.has(f))
+    (inPolicyFolder || folders.some((f) => CASBIN_FOLDERS.has(f)))
   ) {
     return true
   }
   return POLICY_NAME.test(name) || K8S_RBAC.test(name)
 }
 
-const IAM_EFFECT = /^\+\s*["']?Effect["']?\s*:\s*["']?(Allow|Deny)["']?/
-const IAM_ACTION = /^\+\s*["']?(Not)?Action["']?\s*:/
+const KEY_START = '(?<![\\w-])'
+const q = `["']?`
+/** AWS IAM: an `Effect` of Allow or Deny, and an `Action` or `NotAction`. */
+const IAM_EFFECT = new RegExp(`${KEY_START}${q}Effect${q}\\s*:\\s*${q}(Allow|Deny)(?![\\w])`)
+const IAM_ACTION = new RegExp(`${KEY_START}${q}(Not)?Action${q}\\s*:`)
+/** Kubernetes RBAC: a Role, ClusterRole, RoleBinding or ClusterRoleBinding object. */
+const K8S_KIND = new RegExp(
+  `${KEY_START}${q}kind${q}\\s*:\\s*${q}(Cluster)?Role(Binding)?(?![\\w-])`,
+)
+/** GCP IAM: a `roles/...` role granted to `members`. */
+const GCP_ROLE = new RegExp(`${KEY_START}${q}role${q}\\s*:\\s*${q}roles/`)
+const GCP_MEMBERS = new RegExp(`${KEY_START}${q}members${q}\\s*:`)
+/** Azure role definitions: plural action lists with the scopes or the name of the role. */
+const AZURE_ACTIONS = new RegExp(`${KEY_START}${q}(Not|Data)?Actions${q}\\s*:`)
+const AZURE_ROLE = new RegExp(`${KEY_START}${q}(AssignableScopes|roleName|RoleName)${q}\\s*:`)
+
+const CONTENT_EXT = /\.(jsonc?|json5|ya?ml|template|tpl|tftpl)$/
 
 /**
- * True when the added lines of a JSON or YAML file hold an IAM policy statement: an `Effect` of Allow or
- * Deny and an `Action` or `NotAction`. It sees only added lines, so a statement edited in place by changing
- * one of the two is not caught here (its file usually sits under a policy folder or has a policy name).
+ * True when the changed lines of a policy-shaped file, added or removed, hold an access policy document: an AWS
+ * IAM statement, a Kubernetes RBAC object, a GCP IAM binding or an Azure role definition. The keys are read
+ * anywhere in a line (YAML list items, one-line and minified JSON, any quoting), and a removal counts like an
+ * addition. Known limit: it sees the changed lines, not the whole file, so a change that only edits a
+ * `Resource`, `Principal` or `Condition` line inside a policy at a path none of the path rules match is not
+ * caught.
  */
 function addsPolicyDocument(path: string, changedLines: readonly string[] | null): boolean {
   if (changedLines === null) return false
   const p = norm(path)
-  if (!/\.(json|ya?ml)$/.test(p)) return false
-  if (
-    p
-      .split('/')
-      .slice(0, -1)
-      .some((f) => TEST_FOLDERS.has(f))
-  )
-    return false
+  if (!CONTENT_EXT.test(p)) return false
+  if (isTestPath(p.split('/').slice(0, -1), baseName(p))) return false
+  const text = changedLines.map((l) => l.slice(1)).join('\n')
   return (
-    changedLines.some((l) => IAM_EFFECT.test(l)) && changedLines.some((l) => IAM_ACTION.test(l))
+    (IAM_EFFECT.test(text) && IAM_ACTION.test(text)) ||
+    K8S_KIND.test(text) ||
+    (GCP_ROLE.test(text) && GCP_MEMBERS.test(text)) ||
+    (AZURE_ACTIONS.test(text) && AZURE_ROLE.test(text))
   )
 }
 
@@ -390,7 +419,13 @@ export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): Sen
     return 'lockfile'
   }
   const found = now ?? before
-  if (found === null && addsPolicyDocument(file.path, file.changedLines)) return 'access-policy'
+  // An infrastructure file (a CloudFormation `template.yaml`) that adds a policy is named for the policy.
+  if (
+    (found === null || found === 'infrastructure') &&
+    addsPolicyDocument(file.path, file.changedLines)
+  ) {
+    return 'access-policy'
+  }
   return found
 }
 

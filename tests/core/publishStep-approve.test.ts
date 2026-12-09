@@ -481,6 +481,30 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       assert.ok(!(t.w.commented()[0]?.body ?? '').includes('access policy'))
     })
 
+    it('an added IAM statement in a file no path rule matches is posted and never approved, naming an access policy', async () => {
+      const diff = [
+        'diff --git a/config/app.json b/config/app.json',
+        'index 111..222 100644',
+        '--- a/config/app.json',
+        '+++ b/config/app.json',
+        '@@ -1,2 +1,5 @@',
+        ' {',
+        '+  "Effect": "Allow",',
+        '+  "Action": "s3:*",',
+        '+  "Resource": "*",',
+        ' }',
+        '',
+      ].join('\n')
+      const t = build(sensitive({ outcome: outcomeOf({ kept: [nit()], diff }) }))
+      const step = await t.step()
+      assert.deepEqual(t.w.approved(), [])
+      assert.equal(t.w.commented().length, 1)
+      assert.match(
+        step.notification?.summary ?? '',
+        /\(this change touches an access policy \(who may do what\)\)\.$/,
+      )
+    })
+
     it('with findings posts the Comment with its findings', async () => {
       const t = build(sensitive({ outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }) }))
       const step = await t.step()

@@ -804,24 +804,99 @@ describe('the fixed list of files, one test per kind, both ways', () => {
     }
   })
 
-  it('a JSON or YAML file that adds an IAM statement is an access policy wherever it sits', () => {
-    const statement = ['+{', '+  "Effect": "Allow",', '+  "Action": ["s3:GetObject"],', '+}']
-    assert.equal(kind('config/app.json', { changedLines: statement }), 'access-policy')
-    assert.equal(
-      kind('stack.yaml', { changedLines: ['+  Effect: Deny', '+  NotAction: iam:*'] }),
-      'access-policy',
-    )
-    for (const [path, lines] of [
-      ['config/app.json', ['+  "Effect": "Allow",']],
-      ['config/app.json', ['+  "Action": "run"']],
-      ['config/app.json', ['-  "Effect": "Allow",', '-  "Action": "s3:Get"']],
-      ['config/app.json', ['+  "Effect": "Maybe",', '+  "Action": "x"']],
-      ['config/app.json', null],
-      ['src/app.ts', statement],
-      ['tests/fixtures/app.json', statement],
-    ] as const) {
-      assert.equal(kind(path, { changedLines: lines === null ? null : [...lines] }), null, path)
+  it('sensitive: access policies by folder, name and content in the shapes people write them', () => {
+    const yamlList = ['+      - Effect: Allow', '+        Action:', '+          - s3:GetObject']
+    const minified = [
+      '+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}',
+    ]
+    const removed = ['-    "Effect": "Deny",', '-    "Action": "s3:*"']
+    const clusterRole = ['+kind: ClusterRole', '+metadata:', '+  name: reader']
+    const gcp = ['+- role: roles/owner', '+  members:', '+    - user:a@example.com']
+    const azure = ['+  "Actions": ["*/read"],', '+  "AssignableScopes": ["/subscriptions/x"]']
+    const cases: Array<[string, string[] | undefined]> = [
+      ['template.yaml', yamlList],
+      ['stack/template.tpl', yamlList],
+      ['config/one-line.json', minified],
+      ['config/removed.json', removed],
+      ['aws/permissions.json', undefined],
+      ['accounts/prod/sso/permission_sets/admin.json', undefined],
+      ['scp/deny-regions.json', undefined],
+      ['service-control-policies/x.json', undefined],
+      ['environments/test/iam/policy.json', undefined],
+      ['manifests/app.yaml', clusterRole],
+      ['deploy/role-binding.yaml', undefined],
+      ['rbac.yaml', undefined],
+      ['gcp/bindings.yaml', gcp],
+      ['azure/roleDefinition.json', azure],
+      ['iam/roles/admin.json', undefined],
+      ['roles/admin.json', undefined],
+      ['bucket_policies/logs.hcl', undefined],
+      ['aws/iam-policy-v2.json', undefined],
+    ]
+    for (const [path, changedLines] of cases) {
+      assert.equal(
+        kind(path, changedLines === undefined ? {} : { changedLines }),
+        'access-policy',
+        path,
+      )
     }
+  })
+
+  it('ordinary: files that only look like policies', () => {
+    const i18n = ['+  "effect": "Allow",', '+  "action": "Save"']
+    const redux = ['+  "type": "LOAD",', '+  "action": "load"']
+    const cases: Array<[string, string[] | undefined]> = [
+      ['roles/web/tasks/main.yml', undefined],
+      ['roles/web/defaults/main.yml', undefined],
+      ['privacy-policy.json', undefined],
+      ['retry-policy.yaml', undefined],
+      ['cache-policy.yaml', undefined],
+      ['backup-policy.yml', undefined],
+      ['policyholder.json', undefined],
+      ['src/policies/check.ts', undefined],
+      ['docs/policies/x.md', undefined],
+      ['policies/README.md', undefined],
+      ['tests/matrix/prod/x.tsv', undefined],
+      ['__fixtures__/policies/x.json', undefined],
+      ['src/__mocks__/iam/p.json', undefined],
+      ['iam/testdata/p.json', undefined],
+      ['locales/en.json', i18n],
+      ['src/state/fixture.json', redux],
+    ]
+    for (const [path, changedLines] of cases) {
+      assert.equal(kind(path, changedLines === undefined ? {} : { changedLines }), null, path)
+    }
+  })
+
+  it('content shapes each need their pair, and a quoting or an unknown Effect value does not count', () => {
+    const none = (path: string, lines: string[]) =>
+      assert.equal(kind(path, { changedLines: lines }), null, `${path}: ${lines.join(' ')}`)
+    const some = (path: string, lines: string[]) =>
+      assert.equal(
+        kind(path, { changedLines: lines }),
+        'access-policy',
+        `${path}: ${lines.join(' ')}`,
+      )
+    none('config/app.json', ['+  "Effect": "Allow",'])
+    none('config/app.json', ['+  "Action": "run"'])
+    none('config/app.json', ['+  "Effect": "Maybe",', '+  "Action": "x"'])
+    none('config/app.json', [])
+    none('src/app.ts', ['+  "Effect": "Allow",', '+  "Action": "s3:Get"'])
+    none('tests/__fixtures__/app.json', ['+  "Effect": "Allow",', '+  "Action": "s3:Get"'])
+    none('config/app.json', ['+kind: Rolex'])
+    none('config/app.yaml', ['+kind: Deployment'])
+    none('config/app.yaml', ['+  role: roles/owner'])
+    none('config/app.yaml', ['+  members: 3'])
+    none('config/app.json', ['+  "Actions": ["a"]'])
+    none('config/app.json', ['+  "AssignableScopes": ["/"]'])
+    some('config/app.yaml', ["+  'Effect': 'Allow'", "+  'NotAction': 'iam:*'"])
+    some('config/app.yaml', ['+  Effect: Deny', '+  Action: s3:*'])
+    some('stack.yaml', ['+  Effect: Deny', '+  NotAction: iam:*'])
+    some('config/app.json', ['+{"kind":"Role","rules":[]}'])
+    some('config/app.yaml', ['+- kind: "RoleBinding"'])
+    some('config/app.json', ['+{"role": "roles/viewer", "members": ["x"]}'])
+    some('config/app.json', ['-  "NotActions": [],', '-  "roleName": "Reader"'])
+    some('config/app.json5', ['+  "Effect": "Allow",', '+  "Action": "s3:Get"'])
   })
 
   it('a rename out of a sensitive path counts; case and ./ are ignored', () => {

@@ -13,11 +13,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Changed
 
 - Access-policy files are sensitive: a change to IAM, RBAC, OPA, Cedar, Sentinel or Casbin policy files (a JSON, YAML
-  or HCL file under a `policies`, `iam`, `rbac`, `permissions`, `roles` or `boundaries` folder, a file named like a
-  policy, boundary or permission set, `*.rego`, `*.cedar`, `*.sentinel`, Kubernetes role and role binding files) is
-  reviewed and posted like any other but never approved, and `sensitive_files = "hold"` hands it to you. A JSON or YAML
-  file elsewhere that adds an IAM statement counts too. Docs, test matrices and test files beside the policies stay
-  ordinary. The notification names the kind: an access policy (who may do what); the public text stays neutral.
+  or HCL file under an `iam`, `rbac`, `permissions`, `permission_sets`, `policies`, `*_policies`, `boundaries`, `scp`,
+  `authz` or `acl` folder, or a JSON file under `roles`; a file named `policy`, or with an access word before it such
+  as `iam-policy` or `trust-policy`; `*-boundary.json`; `*.rego`, `*.cedar`, `*.sentinel`; Kubernetes role and role
+  binding files) is reviewed and posted like any other but never approved, and `sensitive_files = "hold"` hands it to
+  you. A JSON, YAML or template file elsewhere whose added or removed lines hold an AWS IAM statement, a Kubernetes
+  Role or ClusterRole (or binding), a GCP IAM binding or an Azure role definition counts too, in list-form YAML,
+  one-line JSON and removals. Markdown, TSV and text files beside the policies stay ordinary, and so do look-alikes
+  such as `privacy-policy.json` and Ansible `roles/*/tasks`. Only fixture folders (`__tests__`, `__fixtures__`,
+  `__mocks__`, `fixtures`, `testdata`) and `*.test.*` and `*.spec.*` names are exempt; a folder named `test` is not. The
+  notification names the kind: an access policy (who may do what); the public text stays neutral. Known limit: the
+  content signal sees changed lines only, so a change that only edits a `Resource`, `Principal` or `Condition` line
+  inside a policy at a path none of the rules match is not caught.
 
 ## [0.1.0-beta.9] - 2026-12-09
 
