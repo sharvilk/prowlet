@@ -1253,6 +1253,10 @@ describe('asking for a review, the history and the pause switch', () => {
       ],
     )
     assert.deepEqual(store.listAskedAgain(), [{ repo: 'acme/api', number: 1, count: 1 }])
+    // the watcher clears the old job's ask once it is carried: it shows in neither status row again
+    store.clearAsk(store.listJobs()[0]!.id)
+    assert.deepEqual(store.listRereviews(), [])
+    assert.deepEqual(store.listAskedAgain(), [{ repo: 'acme/api', number: 1, count: 1 }])
     store.close()
   })
 

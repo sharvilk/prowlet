@@ -2443,7 +2443,9 @@ draft on GitHub, then asks again; the sentence says "at an earlier commit" for a
 pending there (submitted, deleted, dismissed, or the owner's own pending review without PRowlet's marker) lets the ask
 through as `again`; a read that fails (401, 429, a thrown error), a stored login that is missing, or a newest job whose
 head differs from the one asked about is `draft-unknown` ("GitHub could not be asked just now; try again in a minute; if
-this keeps happening, run prowlet doctor") and never lets an ask through. The store itself makes no
+this keeps happening, run prowlet doctor") and never lets an ask through. Right after the account changes, the stored
+login is missing until the next pass records it, so every ask on a finished pull request answers `draft-unknown` for that
+short while. The store itself makes no
 network call and PRowlet never deletes or replaces the draft. An approval record or an unsettled unconfirmed hold is
 checked before the draft and answers `approval-may-be-live`. The window and the terminal UI show the same sentences,
 since they run the same command.
@@ -2454,7 +2456,7 @@ the old job's count, asked-for, and the old job's own `asked` goes back to 0 (a 
 Comment for the old job). When the head moves while the asked-again review is running, the publisher answers
 `re_review_needed`; for a job with `asked > 0` the job goes back to the queue (no attempt counted, behind the other
 queued jobs) instead of finishing quietly, so its next claim sees the moved head and carries the ask the same way. Nothing is
-posted at the old head, and the screens show it queued again, never done with nothing posted. so it passes the `not_requested` gate and posts "Reviewed again at your request." at the new head. A new
+posted at the old head, and the screens show it queued again, never done with nothing posted. A new
 head whose job already ran is left alone. The history says "the head moved before the review you asked for again ran:
 queued for the new head". `prowlet status` shows asked-again pull requests in an `asked again` row, apart from the
 `re-reviews` row, which counts only head-move re-reviews.

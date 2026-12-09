@@ -1269,7 +1269,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     },
 
     clearAsk(id) {
-      run(`UPDATE jobs SET asked = 0 WHERE id = ?`, id)
+      // The ask and its re-review mark both moved to the new head's job; neither status row counts this job again.
+      run(`UPDATE jobs SET asked = 0, rereview = 0 WHERE id = ?`, id)
     },
 
     finish(id, state, now, findings, dry, notification, outcome) {
