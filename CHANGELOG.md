@@ -12,6 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `[window] enabled = false` in `config.toml` switches the window off. `prowlet start` then starts no local API and opens no
+  port, and no window token file is made (one left by an earlier start is removed). `prowlet open` says in one sentence that the
+  window is switched off and how to switch it on; `prowlet status` and `prowlet doctor` show `window off`, and `doctor` does not
+  count it as a problem. The setting is read when the service starts, so a change takes effect at the next start
+  (`prowlet restart`); `status` says so while the running service and `config.toml` disagree. On by default.
 - `prowlet restart` restarts the background service, whatever version it is. After `npm i -g prowlet@beta` it is the one
   command to run (it also rewrites the startup file when this release writes a different one, as `prowlet service install` does). It never sets a service up from nothing. It waits for the new
   process to finish a check or claim a review, and says so. With no service installed it says so and names `prowlet service
@@ -29,11 +34,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- PRowlet now keeps a record of each finished review (its findings, coverage and the review it wrote, with secrets, hidden characters and home-folder paths removed), the base for asking about a review. For now the records are kept and not removed; removing them 7 days after the pull request closes comes with a background sweep in a later change. `keep_review_days` under `[rereview]` in `config.toml` (7 by default, `0` for ever) is read and checked now and has no effect until then. Reviews and what they post are unchanged.
 - The terminal UI is now `prowlet tui` (`prowlet ui` sounded like the window). `prowlet ui` is now another name for
   `prowlet open`: it opens the PRowlet window, with the same `--print` flag, and no longer takes `--plain`.
 
 ### Fixed
 
+- The window said PRowlet was stopped while it was running (and showed the reason it was paused only in the terminal). It now says Running, or Paused with the reason. The status strip also no longer says "The service stopped while a review was running" during every live review, and shows the request-reserve hold it never showed. The window no longer draws a focus outline around the page heading when it first opens.
 - Stopping the service no longer cuts a GitHub write short. macOS now waits up to 180 seconds (`ExitTimeOut`, up from
   launchd's default 20; a service that is not writing exits at once) between asking PRowlet to stop and ending it, enough for a publish attempt that has begun (its write, and
   the retry or draft that follows a failed one) to finish. And once a stop is asked for (logout, a restart, a reload,

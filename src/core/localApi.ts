@@ -645,18 +645,34 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
   }
 }
 
-/** What `status` and `doctor` say of the window; null when there is nothing to report or the status is not the lock holder's. */
+/** What to run to make a changed `[window] enabled` take effect: the service reads that setting only when it starts. */
+export const WINDOW_RESTART = 'restart with `prowlet restart` to apply'
+
+/**
+ * What `status` and `doctor` say of the window; null when there is nothing to report or the status is not the lock
+ * holder's. `enabled` is `[window] enabled` as config.toml says now, which may differ from what the running service
+ * started with.
+ */
 export function windowSentence(
   status: WatchState['windowStatus'],
   holderPid: number | null,
+  enabled = true,
 ): string | null {
   // Only the process that holds the lock now can be serving; a status left by a killed service is not shown.
   if (status === null || status === undefined || holderPid === null || status.pid !== holderPid) {
     return null
   }
-  if (status.error === null) return `local API on 127.0.0.1:${status.port}`
-  if (status.error === 'no_page') return 'window unavailable: page files missing'
+  if (status.error === 'off') {
+    return enabled
+      ? `window off (switched off when the service started); ${WINDOW_RESTART}`
+      : 'window off ([window] enabled = false)'
+  }
+  // The service reads the setting only at start: a window that is up, or failed, while config.toml now says off
+  // is told how to apply it.
+  const restart = enabled ? '' : `; config.toml now has [window] enabled = false: ${WINDOW_RESTART}`
+  if (status.error === null) return `local API on 127.0.0.1:${status.port}${restart}`
+  if (status.error === 'no_page') return `window unavailable: page files missing${restart}`
   return status.error === 'in_use'
-    ? `window unavailable: port ${status.port} in use; set window.port`
-    : `window unavailable: could not start on port ${status.port}; the service log says why`
+    ? `window unavailable: port ${status.port} in use; set window.port${restart}`
+    : `window unavailable: could not start on port ${status.port}; the service log says why${restart}`
 }

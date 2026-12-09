@@ -141,6 +141,8 @@ export type PublishStepResult = {
   reviewId: number | null
   /** Set when a stop was asked for before the write was sent: nothing was posted, and the caller puts the job back. */
   stopped?: true
+  /** The body of the review this step had written (a draft, a Comment or an approval), as the publisher sent it; absent when none was written or the publisher reported none. For the review record only. */
+  draftText?: string
 }
 
 /** A review the policy cannot place goes to the owner in these words. */
@@ -731,7 +733,7 @@ function heldPending(
 async function liveEffect(
   input: PublishStepInput,
   p: Plan,
-  trace: { reviewId: number | null },
+  trace: { reviewId: number | null; body?: string },
 ): Promise<PublishStepResult> {
   const { decision, findings } = p
   const { job, http, notified, now } = input
@@ -839,6 +841,7 @@ async function liveEffect(
   } else {
     result = await publish({ ...shared, decision, writer: input.writer() })
   }
+  if ('body' in result && result.body !== undefined) trace.body = result.body
   switch (result.kind) {
     case 'approved':
       trace.reviewId = result.reviewId
@@ -966,10 +969,12 @@ async function liveEffect(
  * fault inside it ends as a needs-you notice (naming the pending review, if one was already made).
  */
 export async function publishStep(input: PublishStepInput): Promise<PublishStepResult> {
-  const trace: { reviewId: number | null } = { reviewId: null }
+  const trace: { reviewId: number | null; body?: string } = { reviewId: null }
   try {
     const p = await plan(input)
-    return input.dry ? dryEffect(input, p) : await liveEffect(input, p, trace)
+    if (input.dry) return dryEffect(input, p)
+    const step = await liveEffect(input, p, trace)
+    return trace.body === undefined ? step : { ...step, draftText: trace.body }
   } catch {
     return unexpected(input, trace.reviewId)
   }

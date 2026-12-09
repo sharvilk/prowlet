@@ -4571,6 +4571,59 @@ describe('the local API beside the loop', () => {
     assert.equal(out.includes('window'), false)
   })
 
+  it('with [window] enabled = false it binds no port, makes no token, and records the window as off', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[window]\nenabled = false\n`
+    r.window.tokenFails = true
+    const folder = r.app.paths.folder
+    await r.setup.files.writeAtomic(`${folder}/window-token`, 'left-from-an-earlier-start', 0o600)
+    await r.setup.files.writeAtomic(`${folder}/window-open-abcdefgh.html`, 'old launcher', 0o600)
+    let during: unknown
+    r.state.onSleep = (n) => {
+      if (n !== 1) return
+      during = store.getState().windowStatus
+      r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.listened.length, 0)
+    assert.deepEqual(during, { port: DEFAULT_WINDOW_PORT, error: 'off', pid: r.window.pid })
+    assert.equal(out.includes('window:'), false, 'no failure line: the token was never asked for')
+    assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+    assert.equal(
+      await r.setup.files.exists(`${folder}/window-token`),
+      false,
+      'the old token is removed',
+    )
+    assert.equal(
+      await r.setup.files.exists(`${folder}/window-open-abcdefgh.html`),
+      false,
+      'old launcher swept',
+    )
+  })
+
+  it('status says the window is off, and that a changed setting waits for a restart', async () => {
+    const r = rig()
+    r.state.held = true
+    store.patchState({ windowStatus: { port: 47615, error: 'off', pid: 77 } })
+    r.state.config = `${CONFIG}[window]\nenabled = false\n`
+    assert.match(
+      (await r.run('status')).out,
+      /\n {2}window {7}window off \(\[window\] enabled = false\)\n/,
+    )
+    r.state.config = CONFIG
+    assert.match(
+      (await r.run('status')).out,
+      /window off \(switched off when the service started\); restart with `prowlet restart` to apply\n/,
+    )
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 77 } })
+    r.state.config = `${CONFIG}[window]\nenabled = false\n`
+    assert.match(
+      (await r.run('status')).out,
+      /local API on 127\.0\.0\.1:47615; config\.toml now has \[window\] enabled = false: restart with `prowlet restart` to apply\n/,
+    )
+  })
+
   it('takes its port from [window] port', async () => {
     const r = rig()
     r.state.config = `${CONFIG}[window]\nport = 5123\n`
@@ -4710,5 +4763,155 @@ describe('the local API beside the loop', () => {
     }
     const { out } = await r.run('start')
     assert.equal(out.split('\n').filter((l) => l === REFUSAL_LINES.host).length, 1)
+  })
+})
+
+describe('the record kept of a finished review', () => {
+  const TOKEN = `ghp_${'aB3dE6gH9'.repeat(4)}`
+  const HOME = '/Users/alice/work/app/secret.ts'
+  const recordsOf = () => store.listReviewRecords('acme/api', 1)
+
+  it('a live review writes exactly one record, with what the review did, and the pull request’s retention row', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    await r.run('run', '--once')
+    const records = recordsOf()
+    assert.equal(records.length, 1)
+    const [rec] = records
+    assert.deepEqual(
+      [rec?.jobId, rec?.repo, rec?.number, rec?.headSha, rec?.gate, rec?.postedKind, rec?.reviewId],
+      [store.listJobs()[0]?.id, 'acme/api', 1, sha(0xa1), 'REVISE', 'draft', 4242],
+    )
+    assert.deepEqual(
+      rec?.findings.map((f) => [f.id, f.kept]),
+      [
+        ['f0', true],
+        ['f1', true],
+      ],
+    )
+    // the body that went to GitHub is the one kept
+    assert.equal(rec?.draftText, r.writerDouble.created()[0]?.body)
+    assert.deepEqual(store.listPullRetention(), [
+      { repo: 'acme/api', number: 1, closedAt: null, checkedAt: null },
+    ])
+    assert.deepEqual(store.getLatestReviewRecord('acme/api', 1), rec)
+  })
+
+  it('a dry run keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    await r.run('run', '--once', '--dry')
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a failed review keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(fail('exit-code'))
+    await r.run('run', '--once')
+    assert.deepEqual(recordsOf(), [])
+  })
+
+  it('a record that cannot be written changes nothing else: same outcome, notification and exit code, one history line', async () => {
+    const withRecord = rig()
+    enqueue(1)
+    withRecord.state.reviewer = () => Promise.resolve(ok(2))
+    const first = await withRecord.run('run', '--once')
+    const outcomes = store
+      .listOutcomes('acme/api', 1)
+      .map((o) => [o.kind, o.reviewId, o.postedHead])
+    const notices = store.listRecent(5).map((n) => [n.kind, n.reviewId, n.dry])
+    const state = store.listJobs().map((j) => [j.state, j.findings, j.dry])
+
+    store.close()
+    store = await openWatchStore(':memory:')
+    store.saveReviewRecord = () => {
+      throw new Error('disk full')
+    }
+    const broken = rig()
+    enqueue(1)
+    broken.state.reviewer = () => Promise.resolve(ok(2))
+    const second = await broken.run('run', '--once')
+
+    assert.deepEqual([second.code, second.out], [first.code, first.out])
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId, o.postedHead]),
+      outcomes,
+    )
+    assert.deepEqual(
+      store.listRecent(5).map((n) => [n.kind, n.reviewId, n.dry]),
+      notices,
+    )
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.findings, j.dry]),
+      state,
+    )
+    const lines = store
+      .listEvents(20)
+      .filter((e) => e.detail === 'the record of this review was not kept')
+    assert.equal(lines.length, 1)
+    assert.ok(store.listEvents(20).some((e) => e.detail.startsWith('review done: 2 findings')))
+  })
+
+  it('stores no raw token or home path from a finding, even when the review is not posted because of it', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () =>
+      Promise.resolve(
+        panelReview({
+          kept: [finding('f0', { title: `leaks ${TOKEN}`, body: `in ${HOME}` })],
+        }),
+      )
+    await r.run('run', '--once')
+    const [rec] = recordsOf()
+    assert.ok(rec !== undefined)
+    const everything = JSON.stringify(rec)
+    assert.ok(!everything.includes(TOKEN))
+    assert.ok(!everything.includes('/Users/alice'))
+    assert.match(rec.findingsText, /REDACTED/)
+  })
+
+  it('a review stopped while it runs keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => {
+      r.send('SIGTERM')
+      return Promise.resolve(ok(2))
+    }
+    assert.equal((await r.run('run', '--once')).code, 143)
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a review stopped while the publish step reads keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.gh.on('/repos/acme/api/pulls/1/commits', () => {
+      r.send('SIGTERM')
+      return json(200, [{ commit: { message: 'a change' } }])
+    })
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    assert.equal((await r.run('run', '--once')).code, 143)
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a write GitHub refuses leaves no draft text in the record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.writerDouble.createWith(() => ({
+      ok: false,
+      kind: 'forbidden',
+      message: 'fixed',
+    }))
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    await r.run('run', '--once')
+    const [rec] = recordsOf()
+    assert.ok(rec !== undefined)
+    assert.equal(rec.draftText, null)
+    assert.equal(rec.postedKind, 'nothing')
   })
 })

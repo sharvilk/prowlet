@@ -51,7 +51,7 @@ describe('the single-instance lock', () => {
     assert.ok(got.ok)
     assert.equal(await readFile(path, 'utf8'), formatLock({ pid: SELF, started: STARTED }))
     assert.equal((await stat(path)).mode & 0o777, 0o600)
-    assert.deepEqual(await lock.inspect(), { held: false }) // our own id is not "another process"
+    assert.deepEqual(await lock.inspect(), { held: true, pid: SELF }) // the holder asking about its own lock
     await got.release()
     await assert.rejects(stat(path), { code: 'ENOENT' })
     assert.deepEqual(await readdir(join(dir, 'state')), [])
@@ -91,6 +91,27 @@ describe('the single-instance lock', () => {
     const got = await lock.acquire()
     assert.ok(got.ok)
     assert.match(await readFile(path, 'utf8'), /^500\n/)
+  })
+
+  it('finds its own id in a lock it did not write stale (an earlier run with a reused id), and takes over', async () => {
+    await leave(formatLock({ pid: SELF, started: 'Mon Nov 24 08:00:00 2026' }))
+    const lock = lockAt(table({ [SELF]: `${STARTED} node` }))
+    assert.deepEqual(await lock.inspect(), { held: false })
+    const got = await lock.acquire()
+    assert.ok(got.ok)
+    assert.equal(await readFile(path, 'utf8'), formatLock({ pid: SELF, started: STARTED }))
+    assert.deepEqual(await lock.inspect(), { held: true, pid: SELF })
+    await got.release()
+    assert.deepEqual(await lock.inspect(), { held: false })
+  })
+
+  it('stops counting itself as the holder once it has released the lock', async () => {
+    const lock = lockAt(table({ [SELF]: `${STARTED} node` }))
+    const got = await lock.acquire()
+    assert.ok(got.ok)
+    await got.release()
+    await leave(formatLock({ pid: SELF, started: STARTED }))
+    assert.deepEqual(await lock.inspect(), { held: false })
   })
 
   it('takes over a lock whose process id now belongs to another program', async () => {

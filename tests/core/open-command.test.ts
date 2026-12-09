@@ -227,6 +227,41 @@ describe('prowlet open: before it opens anything', () => {
     }
   })
 
+  it('says the window is switched off, in one sentence, and opens nothing', async () => {
+    const r = rig({ config: '[window]\nenabled = false\n' })
+    store.patchState({ windowStatus: { port: PORT, error: 'off', pid: PID } })
+    const { code, err } = await open(r)
+    assert.equal(code, 1)
+    assert.equal(
+      err,
+      'prowlet: the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet restart`)\n',
+    )
+    untouched(r)
+  })
+
+  it('config.toml off while the service still serves: says it serves until restart, opens nothing', async () => {
+    const r = rig({ config: '[window]\nenabled = false\n' })
+    const { code, err } = await open(r)
+    assert.equal(code, 1)
+    assert.equal(
+      err,
+      'prowlet: the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet restart` to apply, or set `[window] enabled = true` to keep it\n',
+    )
+    untouched(r)
+  })
+
+  it('a service started with the window off says so even when config.toml has it on now', async () => {
+    const r = rig()
+    store.patchState({ windowStatus: { port: PORT, error: 'off', pid: PID } })
+    const { code, err } = await open(r)
+    assert.equal(code, 1)
+    assert.match(
+      err,
+      /^prowlet: the window was switched off when the service started; restart with `prowlet restart` to apply\n$/,
+    )
+    untouched(r)
+  })
+
   it('says in one sentence that the page files are missing, and opens nothing', async () => {
     const r = rig()
     store.patchState({ windowStatus: { port: PORT, error: 'no_page', pid: PID } })

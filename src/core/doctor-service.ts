@@ -121,6 +121,8 @@ export async function serviceChecks(
   ports: Pick<Ports, 'processes' | 'setup' | 'app' | 'clock' | 'sleeper'>,
   store: StateView | null,
   openFailure: string | null = null,
+  /** `[window] enabled` as config.toml says now; null when the file cannot be read. */
+  windowEnabled: boolean | null = true,
 ): Promise<CheckResult[]> {
   const { setup } = ports
   const manager = await detectManager(setup)
@@ -336,27 +338,39 @@ export async function serviceChecks(
   const holder = window == null ? undefined : await ports.app.lock.inspect().catch(() => undefined)
   if (window != null && holder?.held === true && window.pid === holder.pid) {
     out.push(
-      window.error === null
+      window.error === 'off'
         ? result(
             'service.window',
             'ok',
-            `The window's local API listens on 127.0.0.1:${window.port}.`,
+            windowEnabled === null
+              ? 'The window was switched off when the service started; `config.toml` cannot be read, so whether it is on now is not known.'
+              : windowEnabled
+                ? `The window is off: it was switched off when the service started, and config.toml has it on now. Run \`prowlet restart\` to apply it.`
+                : 'The window is switched off (`[window] enabled = false`); that is a choice, not a problem.',
           )
-        : window.error === 'no_page'
+        : window.error === null
           ? result(
               'service.window',
-              'warn',
-              'The window is unavailable: its page files are missing from this install.',
-              'Reinstall PRowlet, then run `prowlet restart`.',
+              'ok',
+              windowEnabled === false
+                ? `The window's local API listens on 127.0.0.1:${window.port}, but config.toml now has the window switched off. Run \`prowlet restart\` to apply it.`
+                : `The window's local API listens on 127.0.0.1:${window.port}.`,
             )
-          : result(
-              'service.window',
-              'warn',
-              window.error === 'in_use'
-                ? `The window is unavailable: port ${window.port} is in use by another program.`
-                : `The window is unavailable: the service could not listen on port ${window.port}.`,
-              'Set window.port in config.toml to a free port (1024 to 65535), then run `prowlet restart`.',
-            ),
+          : window.error === 'no_page'
+            ? result(
+                'service.window',
+                'warn',
+                'The window is unavailable: its page files are missing from this install.',
+                'Reinstall PRowlet, then run `prowlet restart`.',
+              )
+            : result(
+                'service.window',
+                'warn',
+                window.error === 'in_use'
+                  ? `The window is unavailable: port ${window.port} is in use by another program.`
+                  : `The window is unavailable: the service could not listen on port ${window.port}.`,
+                'Set window.port in config.toml to a free port (1024 to 65535), then run `prowlet restart`.',
+              ),
     )
   }
   return out
