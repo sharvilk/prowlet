@@ -24,7 +24,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `__mocks__`, `fixtures`, `testdata`) and `*.test.*` and `*.spec.*` names are exempt; a folder named `test` is not. The
   notification names the kind: an access policy (who may do what); the public text stays neutral. Known limit: the
   content signal sees changed lines only, so a change that only edits a `Resource`, `Principal` or `Condition` line
-  inside a policy at a path none of the rules match is not caught.
+  inside a policy at a path none of the rules match is not caught, nor is a policy written in program code (a CDK or SDK
+  statement in `.ts`, `.py`, `.go`) or kept as an escaped JSON string inside another file.
 
 ## [0.1.0-beta.9] - 2026-12-09
 

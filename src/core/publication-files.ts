@@ -169,9 +169,19 @@ const AUTO_RUN_NAMES = new Set([
   'taskfile.yaml',
 ])
 
-/** Folder names that mark their JSON, YAML and HCL files as access policies: who may do what. */
-const POLICY_FOLDER =
-  /^(iam|rbac|permissions?|permission[-_]sets?|polic(y|ies)|boundar(y|ies)|scps?|authz|acl)$|[-_]polic(y|ies)$/
+/** Words that, right before `policy` or `policies`, make a name or a folder an access policy. */
+const ACCESS_WORD =
+  '(iam|trust|bucket|access|permissions?|resource|key|role|boundary|identity|session|authz|auth|scp|sso|assume[-_]?role)'
+
+/**
+ * Folder names that mark their JSON, YAML and HCL files as access policies: who may do what. A folder ending in
+ * `-policies` counts only with an access word before it (`iam_policies`, `service-control-policies`), so
+ * `privacy-policy/` and `retry-policy/` stay ordinary.
+ */
+const POLICY_FOLDER = new RegExp(
+  `^(iam|rbac|permissions?|permission[-_]sets?|polic(y|ies)|boundar(y|ies)|scps?|authz|acl)$` +
+    `|(^|[-_])(${ACCESS_WORD}|service[-_]control)[-_]polic(y|ies)$`,
+)
 
 /** `roles` is a policy folder for IAM role documents (JSON) only: Ansible keeps its task and defaults YAML there. */
 const ROLES_FOLDER = /^roles$/
@@ -183,8 +193,6 @@ const TEST_NAME = /\.test\.|\.spec\.|_test\.rego$/
 
 const POLICY_EXT = '(json|ya?ml|hcl)'
 const POLICY_WORD = 'polic(y|ies)'
-const ACCESS_WORD =
-  '(iam|trust|bucket|access|permissions?|resource|key|role|boundary|identity|session|authz|auth|scp|sso|assume[-_]?role)'
 
 /**
  * A basename that says it is a policy: exactly `policy`, `policies` or `permissions`, or an access word right before it
@@ -195,8 +203,10 @@ const POLICY_NAME = new RegExp(
     `|-boundary\\.json$|permission[-_]set[^/]*\\.(json|ya?ml)$|\\.iam\\.json$|^rbac\\.[^/]+$`,
 )
 const POLICY_LANGUAGE = /\.(rego|cedar|sentinel)$/
+// A bare `role.json` is too common in application data (`locales/en/role.json`) to count by name; a JSON Role is still
+// caught by its content (`"kind": "Role"`).
 const K8S_RBAC =
-  /(^|[._-])(cluster-?)?role\.(ya?ml|json)$|(^|[._-])(cluster-?)?role-?binding[^/]*\.(ya?ml|json)$|(^|[._-])cluster-?role[^/]*\.(ya?ml|json)$/
+  /(^|[._-])(cluster-?)?role\.ya?ml$|(^|[._-])(cluster-?)?role-?binding[^/]*\.(ya?ml|json)$|(^|[._-])cluster-?role[^/]*\.(ya?ml|json)$/
 const CASBIN_FOLDERS = new Set(['casbin', 'authz', 'acl'])
 
 const isTestPath = (folders: readonly string[], name: string): boolean =>
@@ -248,7 +258,8 @@ const CONTENT_EXT = /\.(jsonc?|json5|ya?ml|template|tpl|tftpl)$/
  * anywhere in a line (YAML list items, one-line and minified JSON, any quoting), and a removal counts like an
  * addition. Known limit: it sees the changed lines, not the whole file, so a change that only edits a
  * `Resource`, `Principal` or `Condition` line inside a policy at a path none of the path rules match is not
- * caught.
+ * caught; nor is a policy written in program code (a CDK or SDK statement in `.ts`, `.py`, `.go`) or kept as an
+ * escaped JSON string inside another file.
  */
 function addsPolicyDocument(path: string, changedLines: readonly string[] | null): boolean {
   if (changedLines === null) return false
