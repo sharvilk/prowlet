@@ -169,8 +169,11 @@ const NONE_FOUND_SUMMARY =
 export const MAYBE_APPROVED_SUMMARY =
   'The approval may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.'
 /** Said when an earlier attempt recorded an approval for this head and no review was found. */
-const APPROVAL_UNCONFIRMED_SUMMARY =
-  'PRowlet recorded an approval for this commit earlier and could not find the review, so it does not approve a second time: check the pull request.'
+export const APPROVAL_UNCONFIRMED_SUMMARY =
+  'PRowlet recorded an approval for this commit earlier but could not find the review, so it will not approve again. Check the pull request.'
+/** Said at the restart that finds an approval record with no outcome: nothing has been looked for yet. */
+export const APPROVAL_RESTART_SUMMARY =
+  'PRowlet stopped while approving this commit and will not approve it again; it is looking for the approval on GitHub. Check the pull request.'
 const APPROVAL_FAILED_SUMMARY =
   'The approval could not be posted, so the review stays a private draft for you to send.'
 const NOT_OURS_SUMMARY =

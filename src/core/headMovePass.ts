@@ -84,6 +84,7 @@ export type HeadMovePassDeps = {
     | 'leaveApprovalUnconfirmed'
     | 'markApprovalSettled'
     | 'recordApproval'
+    | 'touchJobNotifications'
     | 'logApproval'
     | 'approvalLogged'
     | 'getPin'

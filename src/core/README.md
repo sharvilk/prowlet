@@ -1825,7 +1825,7 @@ What each decision does (live run). The notification and the outcome row are wri
 | approve, posted | `createApprovalReview` once, after the approval record | `approved` ("Approved") with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
 | approve, the last look said no | a `createCommentReview` (or a draft when the Comment's own look says no) as the `comment` rows above, with the short Comment's reason naming the gate | as for a Comment, with the summary `Not approved because: <exact sentence>.` (the exact reason, not the public clause) | as for a Comment; `holdsApproval` is set when the look said `state` or `others_changes_requested` and a Comment was posted |
 | approve, an approval for this head found already posted (a crash lost the record) | none | `approved` | `approved`, the review found, but only when an approval record exists for the head: the review PRowlet made is recorded as an approval, so a later push can take it back. An `APPROVED` review with the marker and no record (the owner sent PRowlet's draft by hand) is recorded as `posted`, never as PRowlet's approval |
-| approve, an earlier attempt wrote the record and no review was found | none | `needs_you`: `PRowlet recorded an approval for this commit earlier and could not find the review, so it does not approve a second time: check the pull request.` | `needs_you`, no review id |
+| approve, an earlier attempt wrote the record and no review was found | none | `needs_you`: `PRowlet recorded an approval for this commit earlier but could not find the review, so it will not approve again. Check the pull request.` | `needs_you`, no review id |
 | approve, GitHub's answer was lost twice and no review was found | the review is kept as a private draft (one more request, the record exists so there is no second approval) | `needs_you` with the draft's review id: `The approval may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.` | `needs_you` with the draft's id and `unconfirmedApproval`: the head-move pass looks for the approval later and, found, records and withdraws it as any other. If even the draft cannot be written, the same notice and flag with no review id |
 | approve, GitHub refused the approval or failed for a reason that surely made no review | the review is kept as a private draft (`approval_failed`) | `needs_you` with the draft's review id: `The approval could not be posted, so the review stays a private draft for you to send.` | `needs_you` with the draft's id |
 | comment (`no_blocking`) held back by the pull request's state alone or by another reviewer's request for changes (`others_changes_requested`) | as a posted Comment | `posted`, summary `Not approved because: <the blocking note's clause>.` | `posted` with the hold (below) |
@@ -3484,6 +3484,80 @@ on new commits could not be read.`
 | a paged list is longer than 10 pages, or its items do not match its `total_count` | `checks: unreadable` (rules: the rules count as unreadable), unless a failure was already seen |
 
 The `prowlet doctor` check built on this reader is described in [../README.md](../README.md#doctor---json).
+
+## Crash and sleep
+
+`tests/core/crash-recovery.test.ts` and `tests/core/sleep-wake.test.ts` (rig: `tests/crashRig.ts`) run `prowlet start` over
+a real SQLite file in a scratch folder and a GitHub fake that remembers every review written. They model a hard kill (a
+crash), not a power loss. A kill is a promise that never settles: the first process is abandoned at the kill point with
+no cleanup, and from then on every sleep, request, write and store call of that process hangs or throws, so nothing of
+it runs after the kill point; a second process opens the same file. The clock tests move the fake clock by hours while
+the loop sleeps or a review is in flight.
+
+The store runs SQLite in WAL mode with `synchronous = NORMAL`, under which SQLite says a committed transaction may roll
+back after a power loss or an operating-system crash; only a crash of the process itself keeps every commit. These tests
+do not show what survives a power loss.
+
+```text
+ hard kill at ...                                       what the second process does                         proven
+ after the claim, before the review starts             job back to queued, reviewed once, one draft           yes
+ during the review                                     same; the day's count is given back, then counted once yes
+ after the review, before the publish step             nothing was written; the review is paid again          yes
+ after a draft was written, before it was recorded     draft found by its marker, recorded, one on GitHub     yes
+ after the approval record, before the approval        needs-you, unconfirmed hold, nothing approved, no second review; settled after a day  yes
+ after a Comment was posted, before it was recorded    never posted twice; NOT recorded (gap 1)               partly
+ after an approval was written, before it was recorded finished as needs-you with an unconfirmed hold; the head-move yes
+                                                       pass finds it, records it, withdraws it when the head moves
+ during the head-move pass, after a dismissal          dismissed once, one re-review at most                  yes
+ during a notification send, after the send            sent again after the restart, never a third time (gap 2) yes
+ half a transaction (process killed with SIGKILL)      rolled back on reopen; earlier commits kept            yes
+ a lock left by a killed process                       taken over, not refused                                yes
+
+ clock jumps ...                                       result                                                 proven
+ forward, review in flight (across midnight)           finishes once; counted on the day it began             yes
+ forward, review rate limited across midnight          count taken back from the day it began                 yes
+ back a day, review in flight                          finishes once                                          yes
+ forward past a usage-limit wait                       one small check, then one review                       yes
+ forward past a rate-limit hold                        one review, not one per missed minute                  yes
+ forward past a held approval's check                  approved once, not again                               yes
+ forward past a reminder's four hours                  one reminder, one read of the pull request             yes
+ back a day with a reminder pending                    nothing fires early; one reminder once the time is back yes
+ loop: forward 8 hours, rate-limited pass, back a day  one watch pass per turn, no sleep under 1 s or over   yes
+                                                       an hour (plus jitter), no two passes without a sleep
+```
+
+There are no leases with an expiry: a claimed job is `reviewing` until its own process ends it, and only a restart or
+`run --once` (`releaseInterrupted`) puts a job found `reviewing` back, so a clock jump cannot expire a claim and a sleeping Mac
+keeps its review. A recovery call run a second time finds nothing and gives no day count back twice.
+
+An approval is the one case where the restart does more than put the job back. The approval record is committed before
+the approval is posted, so a job found `reviewing` whose head has a record and no outcome may have its approval on
+GitHub, and a job put back in the queue would be dropped at the claim (GitHub removed the owner from the requested
+reviewers when his review was submitted) with nothing looking for the approval. `releaseInterruptedReviews` (used by
+`start` and `run --once`) therefore finishes such a job as `done` with the unconfirmed-approval notice and an
+`unconfirmedApproval` outcome, the same state the publish step produces when `logApproval` answers `already`; `finish`
+writes the `unconfirmed` hold, and the owner gets a needs-you notice saying PRowlet stopped while approving and is
+looking for the approval (`APPROVAL_RESTART_SUMMARY`, at most 140 characters, the desktop notice limit). The head-move
+pass on the first turn looks for the approval by its marker: found, it is recorded as `approved` (a second notice, the
+history line "PRowlet found the approval it wrote before it stopped and recorded it", and the earlier needs-you row is
+marked touched so no reminder follows) and withdrawn in the same pass if the head moved or the pull request closed; not
+found, the hold settles at once when the pull request moved or closed, and after a day when it is still open at the
+same head. `run --once` finishes the job the same way but runs no head-move pass: the next `start` settles it. Nothing is read from GitHub at boot, and the review ran, so it stays counted on the
+day. A job whose head has no record, or already has an outcome, is put back in the queue as before. The record's commit
+is made with `synchronous = FULL` (and `fullfsync` on macOS), then the setting returns to `NORMAL`: one extra sync per
+approval, so that a power loss cannot roll the record back and leave an approval nothing looks for.
+
+Known gaps:
+
+1. After a crash that follows a Comment being written, the recovered job is dropped at the claim as `not_requested`:
+   GitHub takes the owner off the requested reviewers when his review is submitted, so the claim-time read refuses the
+   job before the publish step can find the review by its marker. No record is written before a Comment, so nothing
+   marks the job. Nothing is posted twice, but the Comment gets no `posted` outcome or notice. The test that pins the
+   intended behaviour is marked `todo` in `crash-recovery.test.ts`. The draft case is not affected (a pending review
+   does not clear the request), and an approval is handled (see below).
+2. A hard kill between a notification going out and its row being marked sent makes the owner hear it a second time
+   after the restart. This is the documented at-least-once rule of the sender (see the top of `notifySender.ts`); the
+   test pins that it is twice at most and never none.
 
 ## Fixtures and tests
 

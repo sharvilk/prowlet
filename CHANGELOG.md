@@ -92,6 +92,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- An approval written to GitHub by a process that was killed before it recorded the result was never taken back or
+  announced: the restart only put the review back in the queue, and the claim then dropped it because GitHub removes
+  the owner from the requested reviewers once his review is submitted. A review whose approval record exists and has no
+  outcome is now finished at the restart as an unconfirmed approval, with a needs-you notice saying PRowlet stopped
+  while approving and is looking for the approval. The first head-move pass looks for it and records it (a second
+  notice says it was approved, and the earlier needs-you item gets no reminder); the hold settles at once when the
+  pull request moved or closed (the approval is withdrawn if it was found), and after a day when nothing is found.
+  `run --once` finishes the job the same way but runs no head-move pass, so the next `start` settles it. The approval
+  record is also committed with a full sync, so a power loss cannot lose it.
 - The window said PRowlet was stopped while it was running (and showed the reason it was paused only in the terminal). It now says Running, or Paused with the reason. The status strip also no longer says "The service stopped while a review was running" during every live review, and shows the request-reserve hold it never showed. The window no longer draws a focus outline around the page heading when it first opens.
 - Stopping the service no longer cuts a GitHub write short. macOS now waits up to 180 seconds (`ExitTimeOut`, up from
   launchd's default 20; a service that is not writing exits at once) between asking PRowlet to stop and ending it, enough for a publish attempt that has begun (its write, and
