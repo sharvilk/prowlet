@@ -18,7 +18,7 @@ reproduced since, and the script has not been run live since it was moved to the
 ```
 
 Run it after `pnpm build`: `node scripts/probes/engine-live/run-live.mjs /private/tmp/prowlet-engine-live`. It spends at
-most $2 in all (shared out between the panel's passes: the trace, the lenses, and the top-up, cross-examination and verifier when they run, up to 8) and 5 minutes per pass on the signed-in seat; nothing in the output is a secret. The generator's
+most $2 in all (shared out between the panel's passes: the trace, the lenses, and the top-up, cross-examination, verifier and tie-break when they run, up to 9) and 5 minutes per pass on the signed-in seat; nothing in the output is a secret. The generator's
 payloads only touch files under `SCRATCH/markers`. Exit 2 means the scratch path (resolved first) is not under `/tmp`; a run that
 fails inside the runner prints the failure as the result and still exits 0, so read `result.ok`; exit 1 means the
 hostile repository or a git call failed before the runner started, and the error is printed.

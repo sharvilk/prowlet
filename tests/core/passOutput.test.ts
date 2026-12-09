@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { parseVerdicts, readJson } from '../../src/core/passOutput.js'
+import { parseTiebreak, parseVerdicts, readJson } from '../../src/core/passOutput.js'
 
 const value = (text: string): unknown => {
   const r = readJson(text)
@@ -287,5 +287,51 @@ describe('readJson', () => {
     const started = Date.now()
     assert.equal(readJson('{ '.repeat(200_000)).ok, false)
     assert.ok(Date.now() - started < 5000)
+  })
+})
+
+describe('parseTiebreak', () => {
+  const ids = ['G1', 'F4']
+  const bad = (text: string): string => {
+    const r = parseTiebreak(text, ids)
+    assert.ok(!r.ok, text)
+    return r.ok ? '' : `${r.failure.kind}: ${r.failure.detail}`
+  }
+
+  it('reads one severity and reason per unit, and lets a unit be left out', () => {
+    const r = parseTiebreak('{"units":[{"id":"G1","severity":"minor","reason":"src/a.ts:3"}]}', ids)
+    assert.ok(r.ok)
+    if (!r.ok) return
+    assert.deepEqual([...r.value.byId], [['G1', { severity: 'minor', reason: 'src/a.ts:3' }]])
+    const none = parseTiebreak('{"units":[]}', ids)
+    assert.ok(none.ok && none.value.byId.size === 0)
+  })
+
+  it('fails on an id it was not given, a word that is not a severity, a repeated unit and no list', () => {
+    assert.match(
+      bad('{"units":[{"id":"G2","severity":"nit","reason":"x"}]}'),
+      /bad-verdicts.*not a unit it was given/,
+    )
+    assert.match(
+      bad('{"units":[{"id":"G1","severity":"trivial","reason":"x"}]}'),
+      /"severity" is not one of/,
+    )
+    assert.match(bad('{"units":[{"id":"G1","reason":"x"}]}'), /"severity" is not one of/)
+    assert.match(
+      bad(
+        '{"units":[{"id":"G1","severity":"nit","reason":"x"},{"id":"G1","severity":"minor","reason":"y"}]}',
+      ),
+      /two answers/,
+    )
+    assert.match(bad('{"units":[{"severity":"nit"}]}'), /no id/)
+    assert.match(bad('no idea'), /not JSON/)
+    assert.match(bad('{"verdicts":[]}'), /no "units" list/)
+  })
+
+  it('fails on a reason over the limit, and says nothing of what the model wrote', () => {
+    const long = 'x'.repeat(2001)
+    const text = bad(`{"units":[{"id":"G1","severity":"nit","reason":"${long}"}]}`)
+    assert.match(text, /over 2000 characters/)
+    assert.ok(!text.includes('xxx'))
   })
 })

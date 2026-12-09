@@ -133,7 +133,7 @@ Everything claude is asked goes through a wrapper around the process port: claud
 timed, and `git` calls pass through untouched. The wrapper:
 
 - adds `--no-session-persistence` to claude's arguments only when `--no-session-persistence` is given, and never to any other program;
-- refuses a claude call once the cap is reached: `--max-calls N`, default eight per allowed review (`--max-reviews`);
+- refuses a claude call once the cap is reached: `--max-calls N`, default nine per allowed review (`--max-reviews`);
 - refuses a claude call, and the run ends, when a file named `STOP` exists in WORK (`touch WORK/STOP`);
 - the run also ends after `--max-reviews` reviews (default 1); after a review that failed with `usage-limit`, `admin-pause` or
   `throttle` (the seat itself is the problem); and after a review that failed with the same failure kind as the review before

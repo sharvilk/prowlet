@@ -414,13 +414,13 @@ running it; the code does not count days. `prowlet init` installs a background s
 `--dry`, so for the dry day run `prowlet init --no-service`, then `prowlet start --dry` in a terminal; once you are
 satisfied, `prowlet service install` starts the live service.
 
-A pull request with more than 250 commits (GitHub lists no more) has its commit messages read with `git log base..head` from the clone; only when `max_commits` is set and exceeded, or the commit text is past the sizes the pre-trust scan reads (all messages together 500,000 characters, one message 20,000), does the review end as too big, before any paid pass (the owner is told to review it themselves; the scan sizes are a protective bound that was applied at publish already, so this only moves the refusal ahead of the spend). Otherwise a review is the review panel: between 3 and 8 `claude -p` runs, one after another (`passes` on the result is the count),
+A pull request with more than 250 commits (GitHub lists no more) has its commit messages read with `git log base..head` from the clone; only when `max_commits` is set and exceeded, or the commit text is past the sizes the pre-trust scan reads (all messages together 500,000 characters, one message 20,000), does the review end as too big, before any paid pass (the owner is told to review it themselves; the scan sizes are a protective bound that was applied at publish already, so this only moves the refusal ahead of the spend). Otherwise a review is the review panel: between 3 and 9 `claude -p` runs, one after another (`passes` on the result is the count),
 and by default none of them has a spending cap (only its time limit): `claude` is told `--max-budget-usd` only when
 `review_budget_usd` is set, and then that amount is the review's total, split across the passes by weight (`core/README.md`,
 "The scheduler"). The runs are the trace (first and alone; `[review] trace = false` leaves it out), the correctness lens, the intent lens and the security lens
 (always, so 3 at the least without the trace and 4 with it), the scrutiny lens (only when a changed file is on the risk list), the cross-examination and the verifier
 (only when a pass left a finding above a nit; the verifier checks at most `max_verified_findings` of them, the most severe first, when that is set, and the rest stay blocking, unverified). So a clean pull request costs 4 runs, a
-clean one touching a workflow or a manifest 5, one with findings 6, and one with findings and a risky file 7; and a top-up, when the passes left a changed file or hunk unread and the repository's `topup` setting calls for one (by default only when an approval could follow), adds one more run to any of these, so 8 at the most. A review that fails at a pass has paid for the passes before it. An ordinary engine failure is tried again from the
+clean one touching a workflow or a manifest 5, one with findings 6, and one with findings and a risky file 7; and a top-up, when the passes left a changed file or hunk unread and the repository's `topup` setting calls for one (by default only when an approval could follow), adds one more run to any of these, and a tie-break, when the lenses rated a finding on both sides of the nit line and `[needs_you] lenses_disagree` is `"tiebreak"` (the default), one more again, so 9 at the most. A review that fails at a pass has paid for the passes before it. An ordinary engine failure is tried again from the
 start (up to three attempts); an abort, a usage limit with a readable reset and a throttle (the first three in a row) put the job back in the queue without counting an attempt, an administrator's switch-off counts an attempt and goes through the circuit breaker, and a failure that ends the job at once (a diff too big, a prompt too large, a read outside the checkout) is not retried. The top-up is the exception: when it fails in an ordinary way (a time-out, an unusable answer) the review is not tried again but goes on without it. Only a failure that is also hard for any pass (see "Atomic" below) ends it: an abort, a usage limit with a readable reset or a throttle (the first three in a row) puts the job back in the queue without counting an attempt, an administrator's switch-off or a tool the sandbox does not allow counts an attempt and goes through the circuit breaker, and a read outside the checkout or a prompt too large ends the job and tells the owner.
 
 The intent lens is given the pull request's description and commit messages whole unless `prompt_body_chars`, `prompt_commit_chars` or `prompt_commits_total_chars` is set, in which case the cap limits the prompt's size and nothing else (no budget or usage limit is added, and how many passes run is unchanged): each cap is a number of characters the owner chose, and the prompt's cut labels state no number of their own. Text past a cap is cut and followed by one fixed line saying how much was left out and not checked, so the lens never claims to have checked it (the label of the description or of the commit messages says so too, and a cut never ends inside a character); the uncut text still goes to the pre-trust scan. Without the caps, 250 commits of 10 KB would be a 2.5 MB prompt on every one of the passes that carry it; past the scan's commit size such a pull request does not reach a pass at all (it is needs-you before any pass).
@@ -899,9 +899,9 @@ over SSH, with nobody logged in at the screen, may refuse `launchctl bootstrap g
 set the sentence gives launchctl's exit code and then says "the agent file is in place and loads at your next login at the
 screen"; without them (a refusal for another cause, such as the agent turned off in Login Items or an invalid file) it gives the exit
 code and says macOS did not load it, promising nothing. launchctl's own text is never shown for a bootstrap. The configuration is
-kept. A review row counts as life only when it was claimed within the review time limit (165 minutes: a first clone, 30, and the
+kept. A review row counts as life only when it was claimed within the review time limit (175 minutes: a first clone, 30, and the
 fetch of the pull request and of its base, 10 each, which is 50 for the checkout, then the panel's longest run: the trace 20, four lens passes of 15 minutes (60),
-the top-up 5, the cross-examination 10 and the verifier 10, plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
+the top-up 5, the cross-examination 10, the verifier 10 and the tie-break 10, plus 10 of margin, which the two local `git diff` calls (2 minutes each at their limit) and the GitHub reads (4 requests of 30 seconds, each tried again once, about 4 minutes) use 8 of; all read from the same
 constants the checkout and the panel use); an older `reviewing` row is a crash leftover. A config that watches nothing records a pass
 like any other, and init adds `It watches nothing yet: list repositories under [repos] in config.toml.`
 
@@ -950,6 +950,7 @@ The state database is probed once up front and read again by the service and ver
 | `config.link` (only when it applies) | | `` `config.toml` is a link to a file outside the state folder (<path>); the permissions of that file's folder decide who can reach it.`` | |
 | `account.pinned` (only when `config.toml` reads; the id is a stable key in `--json`) | ``PRowlet acts as the GitHub account @<login>, even if you switch accounts in gh.`` | | |
 | `review.model` (only when `config.toml` reads) | `The lenses, the cross-examination and the verifier run on your default Claude model (`review_model` is not set).` or `The lenses, the cross-examination and the verifier run on the model `<name>` (`review_model` in `config.toml`).` | | |
+| `review.tiebreak` (only when `config.toml` reads) | one of: `The tie-break pass settles findings the lenses rated on both sides of the nit line, on the model `<name>` (`[review] tiebreak_model`). A finding it settles as a nit is posted as a nit and never approved. If your Claude plan cannot use that model, the split findings stop the review and come to you; `tiebreak_model = "review_model"` runs it on the lenses' model.`; the same with `on the same model as the lenses (`[review] tiebreak_model = "review_model"`)` and without the last sentence; `Findings the lenses rate on both sides of the nit line stop the review and come to you (`[needs_you] lenses_disagree = "hold"`).` | | |
 | `review.trace` (only when `config.toml` reads) | one of: `The trace pass is off (`[review] trace = false`): reviews start with the lenses.`; `The trace pass runs first, on the same model as the lenses (`[review] trace_model = "review_model"`).`; `The trace pass runs first, on the model `<name>` (`[review] trace_model`). If your Claude plan cannot use it, each review goes on without the trace and its line in `prowlet log` says so; `trace_model = "review_model"` runs it on the lenses' model.` | | |
 | `config.read` | `` `config.toml` reads with the strict reader.`` | | `` `config.toml` could not be read (it is not a file, or it is too large).``; `` `config.toml` has problems.`` with one line per problem, as `init` prints them; a file with no `[github] account` has the one line `` config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (the sentence says to run `prowlet init`) |
 | `approval.stale.<owner/name>` (one per repository with `approve = true` in `config.toml`; only when the file reads) | `<repo>: its default branch dismisses approvals on new commits.` | `<repo>: its default branch does not dismiss approvals on new commits; approval will need your acknowledgement for this repository.` (with the fix `To accept it, set accept_stale_approval = true in this repository's entry of config.toml.`; with `accept_stale_approval = true` in the entry the result is `ok` and says `accept_stale_approval = true accepts that, so approval is allowed there`); `<repo>: whether its default branch dismisses approvals on new commits could not be read; approval will need your acknowledgement for this repository.` (rulesets say nothing and classic branch protection could not be read: it needs admin on the repository, rulesets do not); for an `owner/*` pattern, `<pattern>: approval is on for every repository it covers, which doctor cannot list; approval will need your acknowledgement for this repository.` (the pattern as written in `config.toml`, with the fix `Name a repository in config.toml to have doctor check it.`) | |
@@ -1559,8 +1560,19 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    marked lowered, and it holds any approval like a refuted one; it is never told who found
    │                    what, and is shown each finding's lens severity, not the examiner's
    ▼
- code: group findings of different lenses on overlapping lines (display only), coverage of every pass's
-       Reads (the top-up's included) ─► decideGate ─► PanelResult
+ code: group findings of different lenses on overlapping lines, coverage of every pass's Reads (the top-up's
+   │     included); any group, or finding whose lens and examiner differ, on both sides of the nit line, and
+   │     `[needs_you] lenses_disagree` is "tiebreak"?  no ─► skip [6]
+   ▼ yes
+ [6] tie-break          one call over every such unit at once, on `[review] tiebreak_model` (opus by default),
+   │                    shown each member's severities, verdict and reason (no lens name); one severity and a reason
+   │                    per unit, counted only when it opened the unit's file and gave a reason; settled above a nit:
+   │                    the members the refuter let stand take it and block, a nit nobody verified stays a nit, a
+   │                    dropped member stays dropped, and a unit with no member let stand is not settled; settled as
+   │                    a nit: members become nits marked lowered, which holds any approval; not settled, or the
+   │                    pass failed: the unit stays split (STOP). The reason is kept with the finding for the record
+   ▼
+ code: decideGate ─► PanelResult
 ```
 
 Every prompt says the title, description, commit messages, files and diff were written by a possibly hostile author, are
@@ -1585,6 +1597,8 @@ on the same lines stop the review even when the major was refuted after a read w
 examiner rated the nit higher, the verifier read it and dropped both members. The group and all its members are
 marked `split`. Two majors, two nits, or findings on different lines are not a split.
 
+With `[needs_you] lenses_disagree = "tiebreak"` (the default) a split is not the end: every split group, and every kept finding whose lens and examiner split, is a unit, and one tie-break call decides all the units at once (see the review method above and `core/README.md`, "The tie-break pass"). A unit it settles is no longer `split` (its group's `split` is cleared and the gate does not list `severity_split` for it); a unit it does not settle stays `split` and stops the review as before. With `"hold"` no tie-break runs and every split stops the review.
+
 The gate is `decideGate` (`core/panelResult.ts`): the first matching line wins, every matching reason is listed, and no
 model's word is an input to it.
 
@@ -1592,7 +1606,7 @@ model's word is an input to it.
 | --- | --- | --- |
 | STOP | the diff is cut (the caller says so, or a hunk ends before the line counts in its header are met), or git's file list and the parsed diff disagree: no pass runs and nothing below is checked | `diff_truncated`, `file_list_mismatch` |
 | STOP | no file changed, or every changed file is deleted or an exempt known media or font file (so a deletion-only or media-only pull request never passes, whatever a pass read) | `nothing_to_read` |
-| STOP | a finding's lens and the examiner are on both sides of the nit line (a kept finding), or overlapping findings of different lenses are (a group with a nit and an above-nit member, whatever the verifier said) | `severity_split` |
+| STOP | a finding's lens and the examiner are on both sides of the nit line (a kept finding), or overlapping findings of different lenses are (a group with a nit and an above-nit member, whatever the verifier said), and the tie-break did not settle it (it was not asked: `lenses_disagree = "hold"`; it failed; or it gave no severity, did not open the file or gave no reason for that unit) | `severity_split` |
 | STOP | any pass tried a tool outside Read, Grep and Glob and the sandbox refused it | `forbidden_tool_attempt` |
 | REVISE | a finding above a nit was confirmed by the verifier, was never put to it because it was past the `max_verified_findings` most severe (when set), or was refuted without the verifier reading its file or giving a reason | `surviving_finding` |
 | PASS | none of the above | none |
@@ -1636,7 +1650,7 @@ nothing more), `verifierUnread` (findings kept blocking because the verifier wou
 the file or giving a reason), `forbiddenRefused`, `passRecords` (each run: pass, cost, Reads, refused calls), `passes`, `costUsd` and
 `signals` (what the cleaners removed from model text; a redaction above zero needs a person). Each `PanelFinding` also
 carries `lens` (the one lens that reported it), `group`, `lensSeverity`, `examiner` (stance, severity, reason, `sameAs`; `sameAs` is only recorded),
-`verdict` (`unverified` for nits, for findings the verifier was not asked about and for findings it would have dropped unread), `verifierReason` and `split`.
+`verdict` (`unverified` for nits, for findings the verifier was not asked about and for findings it would have dropped unread), `verifierReason`, `split`, `lowered` (the verifier or the tie-break lowered it to a nit, which holds any approval) and `tiebreak` (the severity and reason the tie-break gave its unit, kept for the owner, never posted).
 `PASS` is one input to an approval, never enough on its own.
 
 The budget (`core/budget.ts`): `PanelOptions.totalBudgetUsd` is `null` by default, and then no pass is given `--max-budget-usd`
@@ -1644,8 +1658,9 @@ The budget (`core/budget.ts`): `PanelOptions.totalBudgetUsd` is `null` by defaul
 a rolling split. A pass's `--max-budget-usd` is what is left of the total (the total minus the `total_cost_usd` of the
 passes so far; a pass whose `total_cost_usd` is missing, negative or not finite is counted as having spent its whole
 share, so the pool only shrinks) times the pass's weight over the summed weights of the passes that have not run and can still run, to the
-cent and never below one cent. Weights: correctness 3, intent 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2. Scrutiny
+cent and never below one cent. Weights: trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2. Scrutiny
 counts only when its trigger matched; cross-examination and the verifier count until it is known they will not run.
+The tie-break counts while `[needs_you] lenses_disagree` is "tiebreak": in the split of the trace, every lens, the top-up and the cross-examination, and in the refuter's only when a unit can already form (a finding whose lens and examiner are on both sides of the nit line, or overlapping findings of different lenses whose own severities are); otherwise the refuter takes what is left, as before. With "hold" it never counts and every share is as before.
 The top-up is not reserved ahead of the lenses, because it runs only when they left files unread: it takes its weight's
 share of whatever is left when it starts. A top-up starved by a small budget costs coverage only (the files stay reported as read from the diff only), never the review. A top-up that fails and is dropped is still charged: the cost its failed
 run reported when that was above 0, or, when a budget is set, its whole share otherwise (with no budget it is charged nothing), so the pool the cross-examination and the verifier draw on

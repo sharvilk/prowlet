@@ -19,13 +19,19 @@
 //     severity, never the examiner's; it tries to disprove each with code ─► confirmed (with a corrected severity,
 //     or not) / refuted / unsure
 //        ▼
-//   code: group findings of different lenses on overlapping lines (display only), coverage of every
-//   pass's Reads (the top-up's included), then decideGate ─► PanelResult
+//   code: group findings of different lenses on overlapping lines, coverage of every
+//   pass's Reads (the top-up's included)
+//        │   any group or finding rated on both sides of the nit line, and `lenses_disagree` is "tiebreak"?
+//        ▼
+//   tie-break: one call over every such unit at once (the judge model); a severity it gives a unit counts only when it
+//     opened the unit's file and said why; unsettled units stay split
+//        ▼
+//   decideGate ─► PanelResult
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
-// failure and the name of the pass; there is never a result from fewer passes. The exceptions are the trace and the
-// top-up: when either fails in an ordinary way the review goes on without it (the top-up's files stay unread, and the
-// lens record says the trace did not finish). A model never decides
+// failure and the name of the pass; there is never a result from fewer passes. The exceptions are the trace, the
+// top-up and the tie-break: when one fails in an ordinary way the review goes on without it (the top-up's files stay unread, the
+// split findings stay split, and the lens record says the pass did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
 import { passBudgetUsd } from './budget.js'
@@ -41,7 +47,7 @@ import { riskFiles } from './fileKinds.js'
 import { NO_SIGNALS, SEVERITIES, addSignals, isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 import { answerTail } from './limitSignals.js'
-import { parseFindings, parseVerdicts } from './passOutput.js'
+import { parseFindings, parseTiebreak, parseVerdicts } from './passOutput.js'
 import { makePanelResult } from './panelResult.js'
 import type {
   Examiner,
@@ -54,6 +60,7 @@ import type {
 } from './panelResult.js'
 import type { Rng } from './ports.js'
 import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
+import type { LensesDisagree } from './reviewSettings.js'
 import type { TopupMode } from './watch-scope.js'
 import {
   crossPrompt,
@@ -62,10 +69,11 @@ import {
   reviewerPrompt,
   scrutinyPrompt,
   securityPrompt,
+  tiebreakPrompt,
   topUpPrompt,
   tracePrompt,
 } from './prompts.js'
-import type { TopUpTarget } from './prompts.js'
+import type { TiebreakUnit, TopUpTarget } from './prompts.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
 import type { ReviewDeps } from './runner.js'
 import { DEFAULT_TIMEOUTS } from './giveUp.js'
@@ -86,6 +94,12 @@ export type PanelOptions = {
   traceModel?: string | null
   /** How long the trace pass may run; absent means the built-in time. */
   traceTimeoutMs?: number
+  /** The model the tie-break pass runs on; absent means the built-in `opus`, null means `model`. */
+  tiebreakModel?: string | null
+  /** How long the tie-break pass may run; absent means the built-in time. */
+  tiebreakTimeoutMs?: number
+  /** What happens to findings the lenses rated on both sides of the nit line; absent means a tie-break pass. */
+  lensesDisagree?: LensesDisagree
   /**
    * What one review may spend in all, in US dollars, shared out between the passes (see budget.ts);
    * null for no budget: no pass is given `--max-budget-usd` and each keeps only its time limit.
@@ -227,6 +241,25 @@ function shuffled<T>(items: readonly T[], rng: Rng): T[] {
   return out
 }
 
+/**
+ * Whether a tie-break unit can already form, so the refuter's budget share leaves room for it: a finding is split
+ * (its lens and the examiner are on both sides of the nit line), or two findings of different lenses overlap on a path
+ * with one rated a nit by its lens and the other above a nit.
+ */
+function splitCanForm(findings: readonly PanelFinding[]): boolean {
+  if (findings.some((finding) => finding.split)) return true
+  return findings.some((a) =>
+    findings.some(
+      (b) =>
+        a.lens !== b.lens &&
+        a.path === b.path &&
+        overlap(a, b) &&
+        !isAboveNit(a.lensSeverity) &&
+        isAboveNit(b.lensSeverity),
+    ),
+  )
+}
+
 function overlap(a: Finding, b: Finding): boolean {
   if (a.line === null || b.line === null) return false
   return a.line <= (b.endLine ?? b.line) && b.line <= (a.endLine ?? a.line)
@@ -246,6 +279,7 @@ function itemsOf(found: readonly { lens: LensName; findings: Finding[] }[]): Wor
         verifierReason: '',
         split: false,
         lowered: false,
+        tiebreak: null,
       },
     })),
   )
@@ -272,12 +306,14 @@ function settle(work: Work): void {
  * group. A group blocks when any member blocks and counts as dropped only when every member was
  * dropped. Sets `group` on each member. A group whose members' own lens severities fall on both
  * sides of the nit line is split, whatever the verifier did to the members (a nit the examiner rated
- * higher is verified and can be dropped too); it and its members are marked, and the gate stops on it.
+ * higher is verified and can be dropped too); it and its members are marked, and the gate stops on it, unless
+ * the tie-break settled it (`settled` holds the ids of the findings in units it settled).
  */
 function groupFindings(
   all: readonly PanelFinding[],
   blocking: ReadonlySet<PanelFinding>,
   dropped: ReadonlySet<PanelFinding>,
+  settled: ReadonlySet<string> = new Set(),
 ): FindingGroup[] {
   const parent = all.map((_, i) => i)
   const root = (i: number): number => {
@@ -298,6 +334,7 @@ function groupFindings(
     if (members.length < 2) continue
     const ordered = [...members].sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)))
     const split =
+      !ordered.some((member) => settled.has(member.id)) &&
       ordered.some((member) => !isAboveNit(member.lensSeverity)) &&
       ordered.some((member) => isAboveNit(member.lensSeverity))
     if (split) for (const member of ordered) member.split = true
@@ -321,6 +358,63 @@ function groupFindings(
     for (const member of all) if (group.members.includes(member.id)) member.group = group.id
   })
   return groups
+}
+
+/** Findings the tie-break is asked about together: a split group, or a blocking finding whose lens and examiner split. */
+type SplitUnit = { id: string; path: string; members: PanelFinding[] }
+
+function splitUnits(
+  all: readonly PanelFinding[],
+  groups: readonly FindingGroup[],
+  blocking: ReadonlySet<PanelFinding>,
+): SplitUnit[] {
+  const units: SplitUnit[] = []
+  for (const group of groups) {
+    if (!group.split) continue
+    units.push({
+      id: group.id,
+      path: group.path,
+      members: all.filter((finding) => group.members.includes(finding.id)),
+    })
+  }
+  for (const finding of all) {
+    const inSplitGroup = groups.some((group) => group.split && group.id === finding.group)
+    if (finding.split && blocking.has(finding) && !inSplitGroup) {
+      units.push({ id: finding.id, path: finding.path, members: [finding] })
+    }
+  }
+  return units
+}
+
+/** A member the refuter let stand: it confirmed it, or left it above a nit unverified (over the cap, or its word was unfounded). */
+const letStand = (member: PanelFinding): boolean =>
+  member.verdict === 'confirmed' || (isAboveNit(member.severity) && member.verdict === 'unverified')
+
+/**
+ * Applies the severity the tie-break settled on a unit, and says whether the unit is settled. A member the refuter
+ * dropped stays dropped. Settled as a nit, every other member becomes a nit marked `lowered`, which holds any approval.
+ * Settled above a nit, only the members the refuter let stand take that severity (and block); a nit nobody verified
+ * stays a nit. A unit with no member let stand has nothing verified to stand on, so it is not settled and stays split.
+ */
+function applySettlement(unit: SplitUnit, severity: Severity, reason: string): boolean {
+  const aboveNit = isAboveNit(severity)
+  if (aboveNit && !unit.members.some(letStand)) return false
+  for (const member of unit.members) {
+    member.split = false
+    member.tiebreak = { severity, reason }
+    const dropped =
+      isAboveNit(member.severity) && (member.verdict === 'refuted' || member.verdict === 'unsure')
+    if (dropped) continue
+    if (aboveNit) {
+      if (!letStand(member)) continue
+      member.severity = severity
+      member.lowered = false
+    } else {
+      member.severity = severity
+      member.lowered = true
+    }
+  }
+  return true
 }
 
 /** The lenses' own cost, Reads and findings, for the record. */
@@ -461,6 +555,9 @@ async function runPasses(
     if (facts.executable) executable.add(key)
   }
 
+  const lensesDisagree = options.lensesDisagree ?? DEFAULT_REVIEW_SETTINGS.lensesDisagree
+  // With the tie-break on, its share is held back from every pass that runs before it.
+  const tb: PassName[] = lensesDisagree === 'tiebreak' ? ['tiebreak'] : []
   let spentUsd = 0
   let forbiddenRefused = 0
   let verifierUnread = 0
@@ -619,7 +716,7 @@ async function runPasses(
       'trace',
       tracePrompt(authorText),
       options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
-      ['trace', ...lensesToRun, 'cross', 'verifier'],
+      ['trace', ...lensesToRun, 'cross', 'verifier', ...tb],
       options.traceModel === undefined
         ? DEFAULT_REVIEW_SETTINGS.traceModel
         : (options.traceModel ?? options.model ?? null),
@@ -660,7 +757,7 @@ async function runPasses(
           : lens === 'security'
             ? securityPrompt({ ...input, paths })
             : scrutinyPrompt(input, risk)
-    const ahead: PassName[] = [...lensesToRun.slice(index), 'cross', 'verifier']
+    const ahead: PassName[] = [...lensesToRun.slice(index), 'cross', 'verifier', ...tb]
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
     const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens })
@@ -700,6 +797,7 @@ async function runPasses(
       'top-up',
       'cross',
       'verifier',
+      ...tb,
     ])
     if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
       return { ok: false, stage: 'top-up', failure: ran.failure }
@@ -742,6 +840,7 @@ async function runPasses(
     const ran = await run('cross', crossPrompt(input, prompted()), options.crossTimeoutMs, [
       'cross',
       'verifier',
+      ...tb,
     ])
     if (!ran.ok) return { ok: false, stage: 'cross', failure: ran.failure }
     const answer = parseCrossExam(
@@ -779,6 +878,7 @@ async function runPasses(
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
     const ran = await run('verifier', disprovePrompt(input, shown), options.verifyTimeoutMs, [
       'verifier',
+      ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
     ])
     if (!ran.ok) return { ok: false, stage: 'verifier', failure: ran.failure }
     const answer = parseVerdicts(ran.value.text, findings)
@@ -837,15 +937,97 @@ async function runPasses(
   }
 
   const all = work.map((item) => item.finding)
-  const aboveNit = all.filter((finding) => isAboveNit(finding.severity))
   // A confirmed verdict keeps a finding; "unsure" and a missing verdict leave `blocking`, but only
   // when the verifier's word was founded (see above). A finding the verifier was never asked about (more
   // than `max_verified_findings`, when that is set: the least severe ones) stays, since it was not refuted.
-  const blocking = aboveNit.filter(
-    (finding) => finding.verdict === 'confirmed' || finding.verdict === 'unverified',
-  )
-  const dropped = aboveNit.filter((finding) => !blocking.includes(finding))
-  const groups = groupFindings(all, new Set(blocking), new Set(dropped))
+  const classify = (): { blocking: PanelFinding[]; dropped: PanelFinding[] } => {
+    const aboveNit = all.filter((finding) => isAboveNit(finding.severity))
+    const kept = aboveNit.filter(
+      (finding) => finding.verdict === 'confirmed' || finding.verdict === 'unverified',
+    )
+    return { blocking: kept, dropped: aboveNit.filter((finding) => !kept.includes(finding)) }
+  }
+  let { blocking, dropped } = classify()
+  let groups = groupFindings(all, new Set(blocking), new Set(dropped))
+
+  // The tie-break: one pass over every split unit at once. A unit it settles is no longer split; one it leaves
+  // open (not answered, its file not opened, no reason) stays split and stops the review. It adds no Reads to the
+  // coverage, like the refuter.
+  const units = lensesDisagree === 'hold' ? [] : splitUnits(all, groups, new Set(blocking))
+  if (units.length > 0) {
+    const shown: TiebreakUnit[] = units.map((unit) => ({
+      id: unit.id,
+      path: unit.path,
+      members: unit.members.map((member) => ({
+        id: member.id,
+        lensSeverity: member.lensSeverity,
+        examinerSeverity: member.examiner?.severity ?? null,
+        verdict: member.verdict,
+        verdictReason: member.verifierReason,
+        path: member.path,
+        line: member.line,
+        endLine: member.endLine,
+        title: member.title,
+        body: member.body,
+      })),
+    }))
+    const ran = await run(
+      'tiebreak',
+      tiebreakPrompt(authorText, shown),
+      options.tiebreakTimeoutMs ?? DEFAULT_TIMEOUTS.tiebreakMs,
+      ['tiebreak'],
+      options.tiebreakModel === undefined
+        ? DEFAULT_REVIEW_SETTINGS.tiebreakModel
+        : (options.tiebreakModel ?? options.model ?? null),
+    )
+    if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
+      return { ok: false, stage: 'tiebreak', failure: ran.failure }
+    }
+    const answer = ran.ok
+      ? parseTiebreak(
+          ran.value.text,
+          units.map((unit) => unit.id),
+        )
+      : null
+    if (ran.ok && answer?.ok) {
+      signals = addSignals(signals, answer.value.signals)
+      const opened = filesRead(ran.value.toolCalls, spellings)
+      const settled = new Set<string>()
+      for (const unit of units) {
+        const decision = answer.value.byId.get(unit.id)
+        if (
+          decision === undefined ||
+          !opened.has(comparablePath(unit.path)) ||
+          decision.reason.trim() === ''
+        )
+          continue
+        if (!applySettlement(unit, decision.severity, decision.reason)) continue
+        for (const member of unit.members) settled.add(member.id)
+      }
+      lensRecords.push({
+        lens: 'tiebreak',
+        ran: true,
+        findings: units.length,
+        costUsd: ran.chargedUsd,
+        readCalls: readCount(ran.value.toolCalls),
+      })
+      if (settled.size > 0) {
+        const again = classify()
+        blocking = again.blocking
+        dropped = again.dropped
+        groups = groupFindings(all, new Set(blocking), new Set(dropped), settled)
+      }
+    } else {
+      // Every split stays split and the review stops, as with `lenses_disagree = "hold"`. What the pass cost is
+      // still charged, and a forbidden call it made and was refused still counts.
+      if (!ran.ok) {
+        spentUsd += ran.chargedUsd
+        forbiddenRefused += ran.forbiddenRefused
+        passRecords.push(ran.record)
+      }
+      lensRecords.push({ lens: 'tiebreak', ran: false, why: 'did not finish' })
+    }
+  }
   const coverage = coverageOf(coverageCalls)
   return {
     ok: true,

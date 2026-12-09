@@ -41,6 +41,14 @@ function keptFinding(finding: PanelFinding, kept: boolean): KeptFinding {
     kept,
     lens: finding.lens,
     verdict: finding.verdict,
+    ...(finding.tiebreak === null
+      ? {}
+      : {
+          tiebreak: {
+            severity: finding.tiebreak.severity,
+            reason: cleanForRecord(finding.tiebreak.reason),
+          },
+        }),
   }
 }
 
@@ -57,7 +65,11 @@ function textOf(findings: readonly KeptFinding[]): string {
     .map((f) => {
       const where = f.line === null ? f.file : `${f.file}:${f.line}`
       const note = f.kept ? '' : ' (refuted by the verifier)'
-      return `[${f.severity}] ${where}${note}\n${f.text}`
+      const settled =
+        f.tiebreak === undefined
+          ? ''
+          : ` (the tie-break settled this issue as ${f.tiebreak.severity}: ${f.tiebreak.reason})`
+      return `[${f.severity}] ${where}${note}${settled}\n${f.text}`
     })
     .join('\n\n')
 }

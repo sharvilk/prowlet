@@ -3,11 +3,19 @@
 //   [review]   trace         true or false      run the trace pass first on every review          true
 //              trace_model   a model alias/name, or "review_model"
 //                                               the model the trace pass runs on                  "opus"
+//              tiebreak_model  a model alias/name, or "review_model"
+//                                               the model the tie-break pass runs on              "opus"
+//   [needs_you] lenses_disagree  "tiebreak" or "hold"
+//                                               what happens to findings the lenses rated on both sides of the
+//                                               nit line: a tie-break pass settles them, or the review stops
+//                                               and comes to the owner                            "tiebreak"
 //
 // The trace is a pass that follows each changed flow and reads the callers before any lens runs. It is the most
 // expensive pass of a review, so it runs on a stronger model than the lenses by default; `trace_model` follows the
 // same rules as `[schedule] review_model`. The reserved value "review_model" runs the trace on whatever the lenses
-// run on: `[schedule] review_model`, or Claude's default model when that is not set.
+// run on: `[schedule] review_model`, or Claude's default model when that is not set. `tiebreak_model` works the same
+// way for the tie-break pass. `lenses_disagree` lives in its own `[needs_you]` table, since it decides what comes to
+// the owner, and is carried here with the other settings of how a review decides.
 
 import type { TomlTable } from './toml.js'
 import { rejectUnknownKeys } from './limits.js'
@@ -19,14 +27,26 @@ export type ReviewSettings = {
   trace: boolean
   /** The model the trace pass runs on (`--model`); null follows the lenses' model. */
   traceModel: string | null
+  /** The model the tie-break pass runs on (`--model`); null follows the lenses' model. */
+  tiebreakModel: string | null
+  /** What happens to findings the lenses rated on both sides of the nit line: a tie-break pass, or the review stops. */
+  lensesDisagree: LensesDisagree
 }
 
-export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = { trace: true, traceModel: 'opus' }
+export type LensesDisagree = 'tiebreak' | 'hold'
 
-/** The `trace_model` value that makes the trace run on the lenses' model. */
+export const DEFAULT_REVIEW_SETTINGS: ReviewSettings = {
+  trace: true,
+  traceModel: 'opus',
+  tiebreakModel: 'opus',
+  lensesDisagree: 'tiebreak',
+}
+
+/** The `trace_model` and `tiebreak_model` value that makes the pass run on the lenses' model. */
 const FOLLOW_REVIEW_MODEL = 'review_model'
 
-export const REVIEW_KEYS = ['trace', 'trace_model'] as const
+export const REVIEW_KEYS = ['trace', 'trace_model', 'tiebreak_model'] as const
+export const NEEDS_YOU_KEYS = ['lenses_disagree'] as const
 
 /** The `[review]` table, each key checked; a wrong one is an issue and leaves the default. */
 export function resolveReview(table: TomlTable | undefined, say: Say): ReviewSettings {
@@ -48,7 +68,32 @@ export function resolveReview(table: TomlTable | undefined, say: Say): ReviewSet
         'must be "review_model" (the lenses\' model) or a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "opus" or "opus[1m]"',
       )
   }
+  const tiebreak = table['tiebreak_model']
+  if (tiebreak !== undefined) {
+    if (tiebreak === FOLLOW_REVIEW_MODEL) review.tiebreakModel = null
+    else if (typeof tiebreak === 'string' && REVIEW_MODEL.test(tiebreak))
+      review.tiebreakModel = tiebreak
+    else
+      say(
+        'review.tiebreak_model',
+        'must be "review_model" (the lenses\' model) or a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "opus" or "opus[1m]"',
+      )
+  }
   return review
+}
+
+/** The `[needs_you]` table: what to do with findings the lenses rated on both sides of the nit line. */
+export function resolveNeedsYou(table: TomlTable | undefined, say: Say): LensesDisagree {
+  if (table === undefined) return DEFAULT_REVIEW_SETTINGS.lensesDisagree
+  rejectUnknownKeys(table, NEEDS_YOU_KEYS, 'needs_you', say)
+  const value = table['lenses_disagree']
+  if (value === undefined) return DEFAULT_REVIEW_SETTINGS.lensesDisagree
+  if (value === 'tiebreak' || value === 'hold') return value
+  say(
+    'needs_you.lenses_disagree',
+    'must be "tiebreak" (a judge pass settles them) or "hold" (the review stops and comes to you)',
+  )
+  return DEFAULT_REVIEW_SETTINGS.lensesDisagree
 }
 
 /** The settings that differ from the built-in ones, as `key = value` text. */
@@ -57,6 +102,12 @@ export function describeReview(review: ReviewSettings): string[] {
   if (review.trace !== DEFAULT_REVIEW_SETTINGS.trace) set.push(`review.trace = ${review.trace}`)
   if (review.traceModel !== DEFAULT_REVIEW_SETTINGS.traceModel) {
     set.push(`review.trace_model = "${review.traceModel ?? FOLLOW_REVIEW_MODEL}"`)
+  }
+  if (review.tiebreakModel !== DEFAULT_REVIEW_SETTINGS.tiebreakModel) {
+    set.push(`review.tiebreak_model = "${review.tiebreakModel ?? FOLLOW_REVIEW_MODEL}"`)
+  }
+  if (review.lensesDisagree !== DEFAULT_REVIEW_SETTINGS.lensesDisagree) {
+    set.push(`needs_you.lenses_disagree = "${review.lensesDisagree}"`)
   }
   return set
 }

@@ -12,6 +12,11 @@ describe('passBudgetUsd', () => {
     assert.equal(passBudgetUsd({ totalUsd: 10.5, spentUsd: 0, ahead: ['verifier'] }), 10.5)
   })
 
+  it('weighs the tie-break pass at 2, as the refuter, and gives it all that is left when it runs last', () => {
+    assert.equal(passBudgetUsd({ totalUsd: 4, spentUsd: 1, ahead: ['tiebreak'] }), 3)
+    assert.equal(passBudgetUsd({ totalUsd: 6, spentUsd: 0, ahead: ['tiebreak', 'verifier'] }), 3)
+  })
+
   it('rolls what a pass did not spend into the passes after it', () => {
     const total = 8.5
     const first = passBudgetUsd({

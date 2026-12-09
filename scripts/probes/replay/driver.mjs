@@ -21,8 +21,8 @@ import { basename, join } from 'node:path'
 
 import { ORDINARY_STUB, labelOf, wouldApproveOf } from './would-approve.mjs'
 
-/** A panel run makes at most this many claude calls: the trace, three or four lenses, a top-up, one cross-examination, one verifier. */
-export const PASSES_PER_REVIEW = 8
+/** A panel run makes at most this many claude calls: the trace, three or four lenses, a top-up, one cross-examination, one verifier, one tie-break. */
+export const PASSES_PER_REVIEW = 9
 
 /** A failure that says something about the seat itself ends the run at once. */
 const SEAT_STOPS = {

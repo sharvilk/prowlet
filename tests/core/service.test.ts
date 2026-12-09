@@ -958,6 +958,7 @@ describe('a long review is still life', () => {
         topupMs: 60_000,
         crossMs: 60_000,
         verifyMs: 60_000,
+        tiebreakMs: 60_000,
         gitNetworkMs: 60_000,
         cloneMs: 60_000,
       },
@@ -969,11 +970,12 @@ describe('a long review is still life', () => {
         4 * timeouts.lensMs +
         timeouts.topupMs +
         timeouts.crossMs +
-        timeouts.verifyMs
+        timeouts.verifyMs +
+        timeouts.tiebreakMs
       assert.ok(reviewLimitMs(timeouts) > needed)
       assert.equal(reviewLimitMs(timeouts), needed + 10 * 60_000)
     }
-    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 165 * 60_000)
+    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 175 * 60_000)
   })
 
   const claimedMinutesAgo = async (minutes: number, config: string | null) => {
