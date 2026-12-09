@@ -1576,7 +1576,7 @@ writes (the outcome columns of store version 8). Nothing is posted for a dry job
 `publish` starts with one check that tests every field of its input against its declared type, so a field of
 the wrong type is `bad_input` by construction and nothing else runs first: no reader call, no write, no throw.
 The check reads each field of its input exactly once (the decision's `kind`, `reason`, `summary`, `draftAllowed`
-and `noFindingsDue`, the job's `repo`, `number` and `head`, each of the findings' three lists, and every other top-level
+and `noFindingsDue`, the job's `repo`, `number` and `head`, each of the findings' four lists and its `folded` map, and every other top-level
 field), inside one `try` (a read that throws is `bad_input`), into a private copy with a copy of each list, and uses
 only that copy afterwards, so an input whose getters answer differently on a later read cannot change what is checked or
 posted. What it requires: the decision an object whose `kind` is `silent`, `needs-you`, `draft` or `approve`, with
@@ -1780,7 +1780,9 @@ entry per linked set.
 **What links two findings.** The cross-examiner is shown every finding and may give a finding a `sameAs`: the id of
 another finding that reports the same problem. Two posted findings fold when both are members of the same `panel.groups`
 entry and one's `sameAs` is the other's id (either direction). Links join transitively inside a group, so a chain A-B-C
-with only A-B linked folds A and B and leaves C posted on its own. A `sameAs` that points outside the finding's group,
+with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
+refuted join sets: a refuted finding linked to two confirmed ones never merges them (both are posted); it folds silently
+into the set of its first link by F-number. A `sameAs` that points outside the finding's group,
 across paths or at an id that is not listed is ignored. When no cross-examination ran (a panel of nits only), no finding
 has an examiner and nothing folds. Whether the examiner links reliably is not measured yet, so folding can only err
 towards posting more.
@@ -1828,8 +1830,8 @@ What does not fold: a finding the examiner did not link; a finding in no group; 
 every hold and every approval check read the unfolded counts, so the decision is the same with folding on or off, which
 a test proves over many generated panels); the kept review record (`keptReview.ts`), which keeps every finding with its
 `group` and its `sameAs`, so it shows why a finding was not posted. Because a count and a list length can then differ,
-nothing compares a verdict count with a posted list's length: the publisher counts only the lists it is given, and a
-folded list is never empty when the unfolded one was not. The footer counts no findings.
+nothing compares a verdict count with a posted list's length: the publisher counts only the lists it is given, and the
+folded lists are all empty only when the unfolded ones are. The footer counts no findings.
 
 A draft folds the same way as a Comment.
 

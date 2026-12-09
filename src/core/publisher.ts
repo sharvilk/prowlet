@@ -740,14 +740,13 @@ function cleanedList(value: unknown): CleanedFinding[] | null {
  * A copy of the `folded` map, or undefined when there is none, or null when it is malformed: not a record, a key
  * that is not the id of a listed entry, or a value that is empty or not made of vouched findings.
  */
-function readFolded(value: unknown, lists: readonly unknown[]): Folded | undefined | null {
+function readFolded(
+  value: unknown,
+  lists: readonly (readonly CleanedFinding[])[],
+): Folded | undefined | null {
   if (value === undefined) return undefined
   if (!isRecord(value)) return null
-  const listed = new Set<unknown>()
-  for (const list of lists) {
-    if (!Array.isArray(list)) return null
-    for (const entry of list as unknown[]) if (isRecord(entry)) listed.add(entry.id)
-  }
+  const listed = new Set<string>(lists.flatMap((list) => list.map((entry) => entry.id)))
   const copy: Record<string, readonly CleanedFinding[]> = {}
   for (const [id, members] of Object.entries(value)) {
     const clean = cleanedList(members)
@@ -840,8 +839,6 @@ function readInput(given: PublishInput): ReadInput | null {
       if (!isRecord(team) || (team.slug !== null && typeof team.slug !== 'string')) return null
       teamNote = { slug: team.slug }
     }
-    const foldedIn = readFolded(findings.folded, [blocking, questions, dropped, nits])
-    if (foldedIn === null) return null
     const groups = {
       blocking: cleanedList(blocking),
       questions: cleanedList(questions),
@@ -856,6 +853,13 @@ function readInput(given: PublishInput): ReadInput | null {
     ) {
       return null
     }
+    const foldedIn = readFolded(findings.folded, [
+      groups.blocking,
+      groups.questions,
+      groups.dropped,
+      groups.nits,
+    ])
+    if (foldedIn === null) return null
     if (
       !groups.blocking.every((f) => isAboveNit(f.severity)) ||
       !groups.questions.every((f) => isAboveNit(f.severity)) ||

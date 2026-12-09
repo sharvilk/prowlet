@@ -14,8 +14,9 @@
 // The kept entry is the member with the best section (blocking, questions, nits, refuted), then the highest
 // severity, then an inline anchor with a line over a general one, then the lowest F-number, so a member only ever
 // folds into an equal or higher section. A refuted member is folded silently and never named; a set that is all
-// refuted is one refuted entry. The verdict's counts are made from every finding before this runs and are never
-// changed by it.
+// refuted is one refuted entry. A refuted finding never joins two confirmed ones: it folds silently into the set
+// of its first link and the two sets stay separate entries. The verdict's counts are made from every finding
+// before this runs and are never changed by it.
 
 import type { FindingGroup } from './panelResult.js'
 import { SEVERITIES } from './findings.js'
@@ -50,23 +51,74 @@ function rank(a: Member, b: Member): number {
   )
 }
 
-/** The members split into sets of findings linked by a pair, in either direction, through any chain. */
+/**
+ * The members split into sets of findings linked by a pair, in either direction, through any chain. Only links
+ * between members that are not refuted join sets: a refuted finding is a loose claim, and letting it bridge two
+ * confirmed findings would hide one of them. A refuted member linked to a set is attached to it (when linked to
+ * several, to the set of its first link by F-number, and the sets stay apart); refuted members linked only to each
+ * other form a set of their own.
+ */
 function linkedSets(present: readonly Member[], pairs: readonly SamePair[]): Member[][] {
-  const parent = new Map<string, string>(present.map((m) => [m.finding.id, m.finding.id]))
-  const root = (id: string): string => {
-    let at = id
-    while (parent.get(at) !== at) at = parent.get(at) as string
-    return at
+  const byId = new Map(present.map((m) => [m.finding.id, m]))
+  const live = (id: string): boolean => {
+    const member = byId.get(id)
+    return member !== undefined && member.section !== REFUTED
   }
-  for (const [from, to] of pairs) {
-    if (parent.has(from) && parent.has(to)) parent.set(root(from), root(to))
+  const unionFind = (ids: readonly string[], joins: readonly SamePair[]) => {
+    const parent = new Map<string, string>(ids.map((id) => [id, id]))
+    const root = (id: string): string => {
+      let at = id
+      while (parent.get(at) !== at) at = parent.get(at) as string
+      return at
+    }
+    for (const [from, to] of joins) {
+      if (parent.has(from) && parent.has(to)) parent.set(root(from), root(to))
+    }
+    return root
   }
+  const confirmed = present.filter((m) => m.section !== REFUTED)
+  const refuted = present.filter((m) => m.section === REFUTED)
+  const rootOf = unionFind(
+    confirmed.map((m) => m.finding.id),
+    pairs.filter(([from, to]) => live(from) && live(to)),
+  )
   const sets = new Map<string, Member[]>()
-  for (const member of present) {
-    const key = root(member.finding.id)
+  for (const member of confirmed) {
+    const key = rootOf(member.finding.id)
     sets.set(key, [...(sets.get(key) ?? []), member])
   }
-  return [...sets.values()]
+  // A refuted member joins the set of its first link (lowest F-number); one linked only to a refuted member that
+  // already joined follows that one, so repeat until nothing more attaches.
+  const home = new Map<string, Member[]>()
+  for (const member of confirmed)
+    home.set(member.finding.id, sets.get(rootOf(member.finding.id)) as Member[])
+  let loose = [...refuted].sort((a, b) => idNumber(a.finding) - idNumber(b.finding))
+  for (let moved = true; moved;) {
+    moved = false
+    for (const member of loose) {
+      const id = member.finding.id
+      const target = pairs
+        .flatMap(([from, to]) => (from === id ? [to] : to === id ? [from] : []))
+        .filter((other) => home.has(other))
+        .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))[0]
+      if (target === undefined) continue
+      const set = home.get(target) as Member[]
+      set.push(member)
+      home.set(id, set)
+      moved = true
+    }
+    loose = loose.filter((member) => !home.has(member.finding.id))
+  }
+  const refutedRoot = unionFind(
+    loose.map((m) => m.finding.id),
+    pairs,
+  )
+  const refutedSets = new Map<string, Member[]>()
+  for (const member of loose) {
+    const key = refutedRoot(member.finding.id)
+    refutedSets.set(key, [...(refutedSets.get(key) ?? []), member])
+  }
+  return [...sets.values(), ...refutedSets.values()]
 }
 
 export function foldDuplicates(

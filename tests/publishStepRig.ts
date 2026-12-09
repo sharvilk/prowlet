@@ -97,7 +97,7 @@ export type Setup = {
   acceptStale?: boolean
   /** `footer_files`; null (the default) names every file. */
   footerFiles?: number | null
-  /** `fold_duplicates`; true (the default) posts a group as one entry. */
+  /** `fold_duplicates`; true (the default) posts findings the examiner linked as one entry. */
   foldDuplicates?: boolean
   acceptStaleLater?: boolean
   /** The repository's `hold_for_others` (default on), at the start of the turn and as read again right before writing. */

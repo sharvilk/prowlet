@@ -224,6 +224,47 @@ describe('foldDuplicates', () => {
     assert.deepEqual(allRefuted.folded, {})
   })
 
+  it('does not let a refuted finding join two confirmed ones: both are posted, the refuted one is not', () => {
+    const lists = {
+      ...none,
+      blocking: cleaned([
+        finding('F1', { severity: 'major', line: 11, endLine: 15 }),
+        finding('F3', { severity: 'minor', line: 40 }),
+      ]),
+      dropped: cleaned([finding('F2', { severity: 'major', line: 10, endLine: 60 })]),
+    }
+    const out = foldDuplicates(
+      lists,
+      [group(['F1', 'F2', 'F3'])],
+      pairs(['F1', 'F2'], ['F3', 'F2']),
+    )
+    assert.deepEqual(
+      out.lists.blocking.map((f) => f.id),
+      ['F1', 'F3'],
+    )
+    assert.deepEqual(out.lists.dropped, [])
+    assert.deepEqual(out.folded, {})
+  })
+
+  it('attaches a refuted member linked to two sets to the set of its first link, never merging them', () => {
+    const lists = {
+      ...none,
+      blocking: cleaned([finding('F3', { line: 11 }), finding('F5', { line: 40 })]),
+      dropped: cleaned([finding('F1', { line: 20 }), finding('F2', { line: 21 })]),
+    }
+    const out = foldDuplicates(
+      lists,
+      [group(['F1', 'F2', 'F3', 'F5'])],
+      pairs(['F1', 'F5'], ['F1', 'F3'], ['F2', 'F1']),
+    )
+    assert.deepEqual(
+      out.lists.blocking.map((f) => f.id),
+      ['F3', 'F5'],
+    )
+    assert.deepEqual(out.lists.dropped, [])
+    assert.deepEqual(out.folded, {})
+  })
+
   it('posts two groups and a lone finding as three entries when each pair is linked', () => {
     const lists = {
       ...none,
@@ -353,7 +394,7 @@ describe('folding through the panel verdict', () => {
     assert.doesNotMatch(text, /title F2/)
   })
 
-  it('takes a question linked to a blocking finding as the blocking entry, with no question lead', () => {
+  it('takes a question linked to a blocking finding as the blocking entry, with no question lead', async () => {
     const panel = link(
       grouped(
         outcomeOf({
@@ -369,6 +410,10 @@ describe('folding through the panel verdict', () => {
     assert.ok(v.ok)
     assert.deepEqual([v.findings.blocking.length, v.findings.questions.length], [1, 0])
     assert.deepEqual([v.verdict.blocking, v.verdict.questions], [1, 1])
+    const text = await posted(panel)
+    assert.match(text, /title F1/)
+    assert.doesNotMatch(text, /title F2/)
+    assert.doesNotMatch(text, /Could you confirm whether it is a problem/)
   })
 
   it('leaves the question when it is not linked', () => {
@@ -466,7 +511,7 @@ describe('folding through the panel verdict', () => {
     )
   })
 
-  it('has its sentence and counts in a review long enough for title-only', async () => {
+  it('lists the kept entries by title and counts them in a review long enough for title-only', async () => {
     const long = 'word '.repeat(1100).trim()
     const many = Array.from({ length: 24 }, (_, i) =>
       trace(`F${i + 1}`, {
@@ -488,6 +533,7 @@ describe('folding through the panel verdict', () => {
     assert.ok(notice, text.slice(0, 400))
     assert.ok(Number(notice[1]) <= 12)
     assert.equal((text.match(/^- `src\/a\.ts` \*\*major: /gm) ?? []).length, 12)
+    assert.match(text, /The same problem also shows at `src\/a\.ts`\./)
   })
 })
 
@@ -626,6 +672,7 @@ describe('the same decisions with folding on and off, over many panels', () => {
     let folded = 0
     let checked = 0
     let renderedChecks = 0
+    let approvals = 0
     for (let round = 0; round < 240; round++) {
       const eligible = round % 3 === 0
       const spec: Parameters<typeof outcomeOf>[0] = {
@@ -671,8 +718,7 @@ describe('the same decisions with folding on and off, over many panels', () => {
         let panel = grouped(outcomeOf(spec).panel, groupsOf)
         const all = [...panel.blocking, ...panel.nits, ...panel.dropped]
         for (const f of all) {
-          if ((Number(f.id.slice(1)) + round) % 4 === 0)
-            f.tiebreak = { severity: 'minor', reason: 'settled' }
+          if (f.lowered) f.tiebreak = { severity: 'nit', reason: 'settled' }
         }
         for (const [from, to] of edges) if (from !== to) panel = link(panel, from, to)
         return panel
@@ -766,9 +812,10 @@ describe('the same decisions with folding on and off, over many panels', () => {
               }
             }
           }
+          if (!dry && step.outcome?.kind === 'approved') approvals++
           return {
             outcome: step.outcome?.kind,
-            notification: step.notification?.kind,
+            notification: step.notification && { ...step.notification, counts: null },
             reason: step.note,
             written: t.w.calls.map((c) => c.method),
           }
@@ -787,6 +834,7 @@ describe('the same decisions with folding on and off, over many panels', () => {
     }
     assert.ok(folded > 20, `the panels folded something in ${folded} rounds`)
     assert.ok(renderedChecks > 30, `${renderedChecks} sentences were compared`)
+    assert.ok(approvals > 0, 'no approval-eligible round reached an approval')
     assert.ok(checked > 30, `${checked} folded findings were accounted for`)
   })
 })
