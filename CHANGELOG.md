@@ -62,10 +62,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- A review whose only concerns were findings from the trace pass no longer skips the top-up. Those candidates can still
-  be refuted by the verifier, and a refuted one holds no approval, so they no longer count when PRowlet decides whether
-  an approval could follow. The top-up now reads every changed file and the review can approve. A lens finding above a
-  nit still skips it, and `refuted_holds_approval = "all"` keeps the old rule.
+- The top-up pass (which reads the changed files the review left unread, so an approval can follow) is no longer
+  skipped because of a finding the verifier can still take back. It decides before the verifier runs, so it now counts
+  only a lens's major or blocker: a minor may be lowered to a nit, which holds no approval, and a trace candidate may be
+  refuted. A review whose concerns all end as nits or refuted trace candidates now reads every changed file and can
+  approve. `lowered_holds_approval = true` makes any lens finding above a nit skip it again, and
+  `refuted_holds_approval = "all"` does the same for trace candidates.
 - Quoted fake values no longer count as secrets: a quoted value next to a secret-like name that holds `fake`, `dummy`,
   `example`, `placeholder`, `changeme` or `your-key`, is only a template reference (`${X}`, `{{x}}`, `<x>`, `$X`, `%X%`,
   environment names in upper case only), or is an ISO date or a plain number is left alone. A value that holds an inner

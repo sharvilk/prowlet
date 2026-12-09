@@ -9,8 +9,9 @@
 //        │                      each answer ─► findings (validated), each pass's Reads recorded
 //        ▼   every lens decides for itself what to read; coverage is then worked out from the Reads
 //   files or hunks still unread? yes ─► top-up: one extra pass that only opens them (at most one per
-//        │                              review; a trace candidate does not stop it under the default
-//        │                              `refuted_holds_approval`); its findings join the panel like a lens's
+//        │                              review; under the defaults only a lens's major or blocker stops it:
+//        │                              the verifier may still lower a minor or refute a trace candidate);
+//        │                              its findings join the panel like a lens's
 //        ▼
 //   code: shuffle every finding, relabel F1.., strip lens names (nothing is merged: each finding is its own)
 //        │   any finding above a nit?  no ─► skip 4 and 5
@@ -128,6 +129,11 @@ export type PanelOptions = {
    * trace candidate holds nothing.
    */
   refutedHoldsApproval?: RefutedHolds
+  /**
+   * The repository's `lowered_holds_approval`; absent means false. While false, a lens's minor does not stop the top-up:
+   * the verifier may lower it to a nit, and a lowered nit holds no approval. Only a major or a blocker stops it.
+   */
+  loweredHoldsApproval?: boolean
 }
 
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
@@ -787,21 +793,26 @@ async function runPasses(
   // One pass, once, that only opens what the lenses left unread. What it reads counts like a lens's
   // Reads; what it finds goes through the cross-examination and the verifier with the lenses' findings.
   // Reading only decides whether an approval is allowed, so by default the pass runs only when the review
-  // could approve: no lens finding above a nit, nothing that can never be opened, no refused forbidden tool, and
-  // the settings allow an approval. The trace's candidates are left out of that count unless the repository's
-  // `refuted_holds_approval` is "all": the verifier can still refute them, and a refuted one holds no approval.
-  // A confirmed one blocks later, at the cost of this one extra read-only pass.
+  // could approve: no finding that will surely hold, nothing that can never be opened, no refused forbidden tool, and
+  // the settings allow an approval. The decision comes before the verifier, so it counts only what the verifier cannot
+  // take off the table: a lens's major or blocker (a minor may be lowered to a nit, which holds nothing unless the
+  // repository's `lowered_holds_approval` is true; then any lens finding above a nit counts), and a trace candidate
+  // only under `refuted_holds_approval = "all"` (otherwise the verifier can refute it, and a refuted one holds
+  // nothing). A finding that does hold blocks later, at the cost of this one extra read-only pass.
   const afterLenses = coverageOf(coverageCalls)
   const targets = topUpTargets(afterLenses)
   const mode = options.topup ?? 'for_approval'
   const traceHolds = options.refutedHoldsApproval === 'all'
+  const loweredHolds = options.loweredHoldsApproval === true
+  const surelyHolds = (lens: LensName, severity: Severity): boolean => {
+    if (lens === 'trace') return traceHolds && isAboveNit(severity)
+    return loweredHolds ? isAboveNit(severity) : severity === 'major' || severity === 'blocker'
+  }
   const couldApprove =
     options.approvalPossible !== false &&
     forbiddenRefused === 0 &&
-    !found.some(
-      ({ lens, findings }) =>
-        (traceHolds || lens !== 'trace') &&
-        findings.some((finding) => isAboveNit(finding.severity)),
+    !found.some(({ lens, findings }) =>
+      findings.some((finding) => surelyHolds(lens, finding.severity)),
     ) &&
     !afterLenses.required.some((file) => file.unreadable !== undefined)
   const cannotHelp =

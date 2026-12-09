@@ -236,7 +236,8 @@ short top-up pass opens just those (never more than one per review). What the re
 you: the footer says which files were reviewed from the diff only, and only an approval needs every required file read in
 full (`approve_requires_full_read`, default `true`; otherwise the review posts as a Comment with one line saying why it
 was not approved). The top-up pass runs only where an approval could follow (`topup = "for_approval"`, the default;
-`"always"` and `"never"` are the other values). A top-up that failed in an ordinary way (a time-out, an unusable answer)
+`"always"` and `"never"` are the other values); since it decides before the verifier, only a lens's major or blocker
+stops it under the default settings, because a minor may still be lowered to a nit. A top-up that failed in an ordinary way (a time-out, an unusable answer)
 costs only that coverage; a top-up that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
 throttle (the first three in a row) put the job back in the queue without counting an attempt; an administrator's switch-off and a tool the sandbox
 does not allow count an attempt and go through the circuit breaker; a read outside the checkout and a prompt too large

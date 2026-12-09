@@ -3407,6 +3407,7 @@ describe('the review panel in the run loop', () => {
     const repo = {
       topup: 'for_approval',
       refutedHoldsApproval: 'lens',
+      loweredHoldsApproval: false,
       approvalPossible: false,
       trace: true,
       traceModel: 'opus',
@@ -3435,6 +3436,19 @@ describe('the review panel in the run loop', () => {
     }
     await r.run('run', '--once')
     assert.equal(seen[0]?.refutedHoldsApproval, 'all')
+  })
+
+  it("hands the panel the repository's lowered_holds_approval", async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[repos."acme/api"]\nlowered_holds_approval = true\n`
+    enqueue(1)
+    const seen: PanelOptions[] = []
+    r.state.reviewer = (_job, options) => {
+      seen.push(options)
+      return Promise.resolve(panelReview())
+    }
+    await r.run('run', '--once')
+    assert.equal(seen[0]?.loweredHoldsApproval, true)
   })
 
   it('a PASS with every file read is the no-findings notice: no draft, no approval', async () => {
