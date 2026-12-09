@@ -3,7 +3,7 @@
 // once-a-minute refusal log.
 
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -55,6 +55,7 @@ import {
   settingsDocument,
   usageView,
 } from '../../src/core/views.js'
+import { formatLock } from '../../src/core/lockfile.js'
 import type { LockPort } from '../../src/core/lockfile.js'
 import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import { fileLock } from '../../src/ports/lockfile.js'
@@ -1736,6 +1737,7 @@ describe('the API served by the lock holder', () => {
   })
 
   it('a lock that was never taken by this process is not running', async () => {
+    await writeFile(join(dir, 'prowlet.lock'), formatLock({ pid: SELF, started: STARTED }))
     const lock = fileLock({ path: join(dir, 'prowlet.lock'), processes, selfPid: SELF })
     const health = parse(await rig({ lock }).handle(request({ target: '/api/health' }))) as {
       service: { running: boolean; pid: number | null }

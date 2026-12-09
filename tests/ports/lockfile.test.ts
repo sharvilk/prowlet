@@ -105,6 +105,15 @@ describe('the single-instance lock', () => {
     assert.deepEqual(await lock.inspect(), { held: false })
   })
 
+  it('stops counting itself as the holder once it has released the lock', async () => {
+    const lock = lockAt(table({ [SELF]: `${STARTED} node` }))
+    const got = await lock.acquire()
+    assert.ok(got.ok)
+    await got.release()
+    await leave(formatLock({ pid: SELF, started: STARTED }))
+    assert.deepEqual(await lock.inspect(), { held: false })
+  })
+
   it('takes over a lock whose process id now belongs to another program', async () => {
     await leave(formatLock({ pid: 4123, started: STARTED }))
     const processes = table({ [SELF]: `${STARTED} node`, 4123: `${STARTED} /usr/bin/vim` })

@@ -519,6 +519,14 @@ describe('the screens', () => {
     ).texts.join('|')
     assert.match(paused, /Paused/)
     assert.match(paused, /You paused reviewing\./)
+    const limited = build(
+      render.homeView(
+        inbox({ health: { ...health, paused: { by: 'prowlet', since: null } } }),
+        NOW,
+      ),
+    ).texts.join('|')
+    assert.match(limited, /Paused/)
+    assert.match(limited, /the usage limit kept coming back/)
     assert.match(paused, /administrator switched Claude off/)
   })
 
