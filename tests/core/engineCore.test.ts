@@ -555,15 +555,30 @@ describe('prompts', () => {
       )
       assert.match(
         SEVERITY_DEFINITIONS,
-        /compatibility, maintainability or performance concern with no visible effect in this change is a nit/,
+        /compatibility, maintainability or performance concern with no visible effect because of this change is a nit/,
       )
+      assert.match(SEVERITY_DEFINITIONS, /Never a nit, whatever is visible today/)
+      assert.match(
+        SEVERITY_DEFINITIONS,
+        /A claim in the title, description or commit messages that the change does not do is "major"; one it does only in part is "minor"/,
+      )
+      const minorLine =
+        SEVERITY_DEFINITIONS.split('\n').find((l) => l.startsWith('- "minor"')) ?? ''
+      assert.doesNotMatch(minorLine, /renamed export/)
+    })
+
+    it('leaves the intent pass to the shared definitions for how a claim is rated', () => {
+      const text = intentPrompt(intent)
+      assert.doesNotMatch(text, /is a "major" finding/)
+      assert.match(text, /rate it by the severity definitions below/)
     })
 
     it('tells every pass that finds problems about code outside the checkout', () => {
       for (const [name, text] of rating.slice(0, 6)) {
         assert.ok(text.includes(OUTSIDE_CHECKOUT_FINDER), name)
       }
-      assert.match(OUTSIDE_CHECKOUT_FINDER, /Report it only when the diff itself shows the risk/)
+      assert.match(OUTSIDE_CHECKOUT_FINDER, /is no reason to drop such a concern/)
+      assert.doesNotMatch(OUTSIDE_CHECKOUT_FINDER, /library whose source/)
     })
 
     it('tells the refuter to refute, not doubt, a claim that rests only on outside code, and never one with a mechanism in the checkout', () => {
@@ -574,6 +589,11 @@ describe('prompts', () => {
         /"depends only on code outside the repository", never "unsure"/,
       )
       assert.match(OUTSIDE_CHECKOUT_REFUTER, /any mechanism in code you can read/)
+      assert.match(OUTSIDE_CHECKOUT_REFUTER, /lacks is an in-repository claim/)
+      assert.match(OUTSIDE_CHECKOUT_REFUTER, /never makes such a claim "outside only"/)
+      assert.ok(
+        text.includes('the one exception is a claim with no mechanism in the checkout, above'),
+      )
       assert.match(OUTSIDE_CHECKOUT_REFUTER, /never refuted because part of the story is elsewhere/)
     })
   })

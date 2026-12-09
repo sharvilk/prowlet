@@ -329,10 +329,13 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
   // Under `refuted_holds_approval = "lens"` (the default) a refuted trace candidate holds nothing; "all" holds on every one.
-  const holdingDropped =
-    approvalOf(input)?.refutedHoldsApproval === 'all'
-      ? verdict.dropped
-      : verdict.dropped - verdict.refutedTrace
+  // Any other value than absent or "lens" is not recognised and takes the stricter rule.
+  const approval = approvalOf(input)
+  const refuted: unknown = approval?.refutedHoldsApproval
+  const lensOnly = refuted === undefined || refuted === 'lens'
+  const holdingDropped = lensOnly ? verdict.dropped - verdict.refutedTrace : verdict.dropped
+  const lowered: unknown = approval?.loweredHoldsApproval
+  const loweredHolds = !(lowered === undefined || lowered === false)
   if (holdingDropped > 0 || verdict.questions > 0) {
     // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
     return posting
@@ -345,7 +348,7 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   // Only refuted trace candidates are left: no approval is held for them, and a repository that does not post still
   // gets the draft that lists them as refuted.
   if (verdict.dropped > 0 && !posting) return { kind: 'draft', reason: 'dropped_findings' }
-  if (verdict.lowered > 0 && approvalOf(input)?.loweredHoldsApproval === true) {
+  if (verdict.lowered > 0 && loweredHolds) {
     // With the repository's `lowered_holds_approval = true`, a finding the verifier corrected down to a nit, or the
     // tie-break settled as one, holds the approval exactly like a dropped one. Otherwise it is one more nit.
     return posting

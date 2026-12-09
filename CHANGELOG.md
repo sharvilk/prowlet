@@ -17,7 +17,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   defect the change introduces (then the defect is the finding, at its own severity); style, naming and structure with
   no behavioural effect are nits; and a compatibility, maintainability or performance concern with no visible effect in
   the change is a nit. A concern that depends only on code outside the checkout (another service, an API's server side)
-  is not a finding unless the diff shows the risk, and the verifier refutes such a claim instead of leaving it as a
+  is not a finding (a statement that another system handles it does not make a claim outside-only), and the verifier refutes such a claim instead of leaving it as a
   question for the author; a claim with any mechanism in the repository is checked as before.
 - A finding lowered to a nit no longer holds an approval by default. When the verifier corrected a finding down to a nit,
   or the tie-break settled it as one (each after reading the file and giving a reason), the nit is listed and the review
@@ -27,7 +27,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   a lens reported (correctness, intent, security, scrutiny, top-up) still holds it, and a finding the verifier was unsure
   of is still a question that holds, whichever pass found it. A draft still lists every refuted finding as refuted, and a
   posted Comment still lists none. Set `refuted_holds_approval = "all"` in a repository's entry to keep the old rule for
-  every refuted finding. Both values are allowed on an `owner/*` entry. `prowlet approvals status` and `prowlet doctor`
+  every refuted finding. A value of either setting that is not recognised holds like the stricter one. Both values are allowed on an `owner/*` entry. `prowlet approvals status` and `prowlet doctor`
   show it when it is `all`.
 
 ## [0.1.0-beta.8] - 2026-12-09

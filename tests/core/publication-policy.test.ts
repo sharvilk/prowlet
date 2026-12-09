@@ -299,6 +299,21 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
       assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 }, 'all')), HELD)
     })
 
+    it('a value the policy does not recognise takes the stricter rule: the refuted trace candidate holds', () => {
+      for (const junk of ['ALL', 'true', null, 1, '']) {
+        const input = refuted({ dropped: 1, refutedTrace: 1 })
+        const odd = {
+          ...input,
+          approval: { ...input.approval, refutedHoldsApproval: junk as unknown as 'all' },
+        }
+        assert.deepEqual(on(odd), HELD, String(junk))
+      }
+    })
+
+    it('control: absent is the default, and the refuted trace candidate holds nothing', () => {
+      assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 }, undefined)), APPROVED)
+    })
+
     it('control: a refuted lens finding holds under "lens" and under "all"', () => {
       for (const setting of [undefined, 'lens', 'all'] as const) {
         assert.deepEqual(
@@ -359,6 +374,21 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
         kind: 'approve',
         reason: 'clean_pass_opted_in',
       })
+    })
+
+    it('a value the policy does not recognise takes the stricter rule: the lowered nit holds', () => {
+      for (const junk of ['false', 0, null, 'true', '']) {
+        const input = lowered()
+        const odd = {
+          ...input,
+          approval: { ...input.approval, loweredHoldsApproval: junk as unknown as boolean },
+        }
+        assert.deepEqual(
+          on(odd),
+          { kind: 'comment', reason: 'no_blocking', notApproved: 'lowered' },
+          String(junk),
+        )
+      }
     })
 
     it('with lowered_holds_approval on, holds the approval: a Comment that says so', () => {
@@ -920,6 +950,9 @@ describe('property: approve only when every precondition holds', () => {
   const next = mulberry32(12345)
   const rnd = (n: number): number => Math.floor(next() * n)
   const pick = <T>(xs: T[]): T => xs[rnd(xs.length)]!
+  // An absent setting is a missing key, not a key holding undefined.
+  const present = (key: string, value: unknown): Record<string, unknown> =>
+    value === undefined ? {} : { [key]: value }
   // the review-hold choices draw from their own stream
   const nextReview = mulberry32(777)
   const pickReview = <T>(xs: T[]): T => xs[Math.floor(nextReview() * xs.length)]!
@@ -1009,8 +1042,15 @@ describe('property: approve only when every precondition holds', () => {
         ),
         acceptStaleApproval: pick([false, true]),
         holdForOthers: pickReview([true, false, false]),
-        loweredHoldsApproval: pick([false, false, true]),
-        refutedHoldsApproval: pick(['lens', 'lens', 'all']),
+        // absent, the exact default, the other exact value, and values the policy does not recognise
+        ...present(
+          'loweredHoldsApproval',
+          pick<unknown>([undefined, false, false, true, 'false', 0, null]),
+        ),
+        ...present(
+          'refutedHoldsApproval',
+          pick<unknown>([undefined, 'lens', 'lens', 'all', 'ALL', 'true', null, 1]),
+        ),
         ownerSwitch: pick([true, true, true, false]),
         reviewedBaseRef: 'main',
       },
@@ -1069,15 +1109,13 @@ describe('property: approve only when every precondition holds', () => {
         state: m(g.approval.state, r.approval.state, 6),
         acceptStaleApproval: m(g.approval.acceptStaleApproval, r.approval.acceptStaleApproval),
         holdForOthers: m(g.approval.holdForOthers, r.approval.holdForOthers),
-        refutedHoldsApproval: m(
-          g.approval.refutedHoldsApproval ?? 'lens',
-          r.approval.refutedHoldsApproval ?? 'lens',
-          4,
+        ...present(
+          'refutedHoldsApproval',
+          m(g.approval.refutedHoldsApproval, r.approval.refutedHoldsApproval, 4),
         ),
-        loweredHoldsApproval: m(
-          g.approval.loweredHoldsApproval ?? false,
-          r.approval.loweredHoldsApproval ?? false,
-          4,
+        ...present(
+          'loweredHoldsApproval',
+          m(g.approval.loweredHoldsApproval, r.approval.loweredHoldsApproval, 4),
         ),
         ownerSwitch: m(g.approval.ownerSwitch, r.approval.ownerSwitch),
       },
@@ -1101,7 +1139,10 @@ describe('property: approve only when every precondition holds', () => {
       'no dropped finding that the repository holds an approval for',
       (i) =>
         i.verdict.dropped -
-          (i.approval.refutedHoldsApproval === 'all' ? 0 : i.verdict.refutedTrace) ===
+          (i.approval.refutedHoldsApproval === undefined ||
+          i.approval.refutedHoldsApproval === 'lens'
+            ? i.verdict.refutedTrace
+            : 0) ===
         0,
     ],
     [
@@ -1109,7 +1150,9 @@ describe('property: approve only when every precondition holds', () => {
       (i) =>
         Number.isInteger(i.verdict.lowered) &&
         i.verdict.lowered >= 0 &&
-        (i.verdict.lowered === 0 || i.approval.loweredHoldsApproval !== true),
+        (i.verdict.lowered === 0 ||
+          i.approval.loweredHoldsApproval === undefined ||
+          i.approval.loweredHoldsApproval === false),
     ],
     ['no open question', (i) => i.verdict.questions === 0],
     [
