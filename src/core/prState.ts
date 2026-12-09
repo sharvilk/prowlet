@@ -14,6 +14,8 @@ import { latestByName } from './prStateChecks.js'
 import type { CheckEntry, Listing, Outcome } from './prStateChecks.js'
 import type { ApprovalFlags, ClassicFacts, RequiredCheck, RulesFacts } from './prStateBranch.js'
 import type { PullHead, PullMergeFacts } from './prStatePull.js'
+import { standingChangeRequests } from './prStateReviews.js'
+import type { ReviewOpinion } from './prStateReviews.js'
 
 export type Conflicts = 'clean' | 'conflicting' | 'computing' | 'unknown'
 export type ChecksState =
@@ -39,6 +41,11 @@ export type PrState = PullHead & {
   /** A check run, status or required check could not be classified (an unrecognised word, an unnamed app). */
   checkUnclassified: boolean
   staleApprovalRule: StaleApprovalRule
+  /**
+   * The reviewers (lower-case logins) whose latest review is a request for changes that has not been
+   * dismissed, the author's and the owner's included; null when the reviews could not be read.
+   */
+  changeRequestedBy: string[] | null
 }
 
 /** Classic branch protection as read: its facts, `none` when the branch has none, `unreadable` when not an admin or the read failed. */
@@ -56,6 +63,8 @@ export type PrStateInputs = {
   /** The check runs and statuses on the head; `complete` is false when a read failed or was cut short. */
   checkRuns: Listing
   statuses: Listing
+  /** The pull request's reviews; null when they could not be read. */
+  reviews: readonly ReviewOpinion[] | null
 }
 
 function classifyConflicts(pull: PullMergeFacts): Conflicts {
@@ -208,6 +217,7 @@ export function classifyPrState(inputs: PrStateInputs): PrState {
     mergeGates: rules?.mergeGates ?? false,
     checkUnclassified: checks.unclassified,
     staleApprovalRule: classifyStaleApprovalRule(rules, classic),
+    changeRequestedBy: inputs.reviews === null ? null : standingChangeRequests(inputs.reviews),
   }
 }
 

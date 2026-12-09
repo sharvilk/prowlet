@@ -1,6 +1,6 @@
-// The approvals the head-move pass settles over time: a Comment whose approval the pull request's state alone held
-// back (`held`), and an approval whose write was not confirmed (`unconfirmed`). The pass reads each pull request once
-// and hands it here with its due holds; this module decides, writes the record and the approval, and keeps the
+// The approvals the head-move pass settles over time: a Comment whose approval the pull request's state alone, or
+// another reviewer's standing request for changes, held back (`held`), and an approval whose write was not
+// confirmed (`unconfirmed`). The pass reads each pull request once and hands it here with its due holds; this module decides, writes the record and the approval, and keeps the
 // bookkeeping. It is the only place besides the publisher that names the approval call.
 //
 //   held hold with an approval record (an earlier attempt stopped after writing it) ─► no gate is decided again:
@@ -59,8 +59,11 @@ export const HOLD_LATER_EVERY_MS = 30 * 60_000
 /** An unconfirmed approval nobody finds is given up on after this long. */
 export const UNCONFIRMED_GIVE_UP_MS = 24 * 60 * 60_000
 
-const APPROVED_LINE = 'the pull request state now allows it: PRowlet approved the reviewed commit'
-const FOUND_LINE = 'PRowlet found the approval it wrote before it stopped and recorded it'
+/** The history line when a held approval is approved after what held it back cleared. */
+export const APPROVED_LINE =
+  'what held the approval back has cleared: PRowlet approved the reviewed commit'
+/** The history line when an approval written before a stop is found and recorded. */
+export const FOUND_LINE = 'PRowlet found the approval it wrote before it stopped and recorded it'
 const SETTLED_LINES = {
   gone: 'the held approval ended: the pull request closed, moved or no longer asks for you',
   base: 'the held approval ended: the pull request now targets another base branch',
@@ -134,7 +137,7 @@ export type HeldApprovalResult =
   { ok: true; reviewId: number } | { ok: false; kind: WriteFailureKind | 'bad_input' }
 
 /**
- * The approval of a review whose approval the head-move pass is giving after the state allowed it: one
+ * The approval of a review whose approval the head-move pass is giving after what held it back lifted: one
  * `createApprovalReview` pinned to the reviewed head with no inline comments, a fixed body and the head's marker, so a
  * later push can prove it is PRowlet's own.
  */
@@ -144,7 +147,7 @@ export async function postHeldApproval(input: HeldApproval): Promise<HeldApprova
   const body = [
     APPROVED_HEADLINE,
     '',
-    'What held the approval back (the checks, a merge conflict or a branch that was behind) no longer does.',
+    'Whatever held the approval back no longer does.',
     '',
     footerFirstLine(input.ownerLogin, input.head, true),
     '',
@@ -451,6 +454,7 @@ export async function reDecideHold(
       closed: false,
     },
     requested: true,
+    viewerLogin: watcher.login,
     // the held review had its intent lens: only such a review is held
     intentRan: true,
     // the setting is read again, so a guard switched on since the review still holds a review with unread files back

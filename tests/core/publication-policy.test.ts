@@ -821,6 +821,14 @@ describe('property: approve only when every precondition holds', () => {
 
   const random = (): PolicyInput => {
     const b = base()
+    // whose request for changes stands: nobody (the approving value), another reviewer, or the list was unreadable
+    const standing = (state: ReturnType<typeof clearState> | null) =>
+      state === null
+        ? null
+        : {
+            ...state,
+            changeRequestedBy: pick([[], ['other'], null]),
+          }
     return {
       verdict: {
         ...b.verdict,
@@ -862,17 +870,20 @@ describe('property: approve only when every precondition holds', () => {
       preTrust: pick([CLEAN_SCAN, CLEAN_SCAN, CLEAN_SCAN, { hit: true, signals: [] }]),
       publish: pick(['post', 'post', 'draft']),
       approval: {
-        state: pick([
-          clearState(HEAD),
-          clearState(HEAD),
-          clearState(HEAD),
-          clearState(HEAD, { checks: 'failing' }),
-          clearState(HEAD, { conflicts: 'conflicting' }),
-          clearState(HEAD, { staleApprovalRule: 'off' }),
-          clearState('c'.repeat(40)),
-          null,
-        ]),
+        state: standing(
+          pick([
+            clearState(HEAD),
+            clearState(HEAD),
+            clearState(HEAD),
+            clearState(HEAD, { checks: 'failing' }),
+            clearState(HEAD, { conflicts: 'conflicting' }),
+            clearState(HEAD, { staleApprovalRule: 'off' }),
+            clearState('c'.repeat(40)),
+            null,
+          ]),
+        ),
         acceptStaleApproval: pick([false, true]),
+        holdForOthers: pick([true, false]),
         ownerSwitch: pick([true, true, true, false]),
         reviewedBaseRef: 'main',
       },
@@ -906,6 +917,7 @@ describe('property: approve only when every precondition holds', () => {
     i.approval.state.checks === 'passing' &&
     i.approval.state.conflicts === 'clean' &&
     (i.approval.state.staleApprovalRule === 'on' || i.approval.acceptStaleApproval) &&
+    (!i.approval.holdForOthers || i.approval.state.changeRequestedBy?.length === 0) &&
     i.optIn?.approve === true &&
     i.optIn.repositoryId === i.facts.repositoryId &&
     typeof i.facts.repositoryId === 'string' &&

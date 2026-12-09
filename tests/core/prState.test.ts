@@ -54,6 +54,7 @@ describe('the pull request', () => {
       mergeGates: false,
       checkUnclassified: false,
       staleApprovalRule: 'unreadable',
+      changeRequestedBy: [],
     })
   })
 
@@ -138,6 +139,7 @@ describe('the pull request', () => {
       `/repos/${REPO}/compare/main...${HEAD}?per_page=1`,
       `/repos/${REPO}/commits/${HEAD}/check-runs?per_page=100&page=1`,
       `/repos/${REPO}/commits/${HEAD}/status?per_page=100&page=1`,
+      `/repos/${REPO}/pulls/${NUMBER}/reviews?per_page=100&page=1`,
     ])
   })
 
@@ -504,6 +506,7 @@ describe('the summary lines', () => {
     mergeGates: false,
     checkUnclassified: false,
     staleApprovalRule: 'on',
+    changeRequestedBy: [],
   }
   const goldens: [string, Partial<PrState>, string[]][] = [
     ['nothing to say', {}, []],
@@ -602,6 +605,7 @@ describe('the notes that stop an approval', () => {
     mergeGates: false,
     checkUnclassified: false,
     staleApprovalRule: 'on',
+    changeRequestedBy: [],
   }
   const rows: [string, Partial<PrState>, boolean][] = [
     ['a clear state', {}, false],

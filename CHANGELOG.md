@@ -12,6 +12,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `hold_for_others`: another reviewer's unresolved request for changes now holds PRowlet's approval. It is a new
+  per-repository key in `config.toml`, on unless you set `hold_for_others = false` in a repository's entry (refused on
+  an `owner/*` entry, like `accept_stale_approval`). A request holds while that reviewer's latest approving,
+  changes-requesting or dismissed review is `CHANGES_REQUESTED`; the pull request's author, you and PRowlet never
+  count, and a bot does. The review goes out as it would without an approval, your notification says why, the posted
+  Comment only says approving is left to the reviewer, and a later pass approves once the reviewer approves or the
+  request is dismissed. If the reviews cannot be read in full (a failed read, or a list cut at 500 reviews), nothing is approved while `hold_for_others` is on. Unresolved review threads are not read
+  (GitHub shows them only through its GraphQL API), so they do not hold an approval. `prowlet approvals status` and
+  `prowlet doctor` show the setting for each approving repository.
 - Two settings per repository in `config.toml`. `approve_requires_full_read` (default `true`) keeps the one guard on an
   approval: PRowlet approves only when every required changed file was read in full, and otherwise posts the review the
   way it posts a non-approval, with one line (`Not approved because: N changed files were reviewed from the diff only`).
@@ -41,6 +50,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The review list of a pull request is now read while GitHub's `Link` header names a next page or the page is full
+  (up to 500 reviews), instead of stopping at the first page of fewer than 100 reviews. A list is complete only when
+  the last page has no next link and is short or empty; a next link or a full page at the fifth page, or a next link
+  that cannot be followed, leaves it incomplete. The hold for another reviewer's request, your
+  pending review and the history readers all read it this way.
+- The approval PRowlet gives later for a held review now says "Whatever held the approval back no longer does." (it
+  also covers a hold from another reviewer's request), and its history line reads "what held the approval back has
+  cleared".
 - Reviews look deeper. A trace pass now runs first on every review, on Opus by default: it follows each changed flow from its
   entry point to storage and back and reads the callers, and its candidates go to the cross-examination and the refuter but
   never to the lenses. Every lens is driven to read what matters (callers, called code, models, sibling code) and is no

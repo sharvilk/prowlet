@@ -58,6 +58,7 @@ describe('the allow-list', () => {
       teams: true,
       approve: true,
       acceptStaleApproval: false,
+      holdForOthers: true,
       publish: 'draft',
       approveRequiresFullRead: true,
       topup: 'for_approval',
@@ -66,12 +67,14 @@ describe('the allow-list', () => {
       teams: false,
       approve: false,
       acceptStaleApproval: false,
+      holdForOthers: true,
       publish: 'draft',
       approveRequiresFullRead: true,
       topup: 'for_approval',
     })
     assert.equal(DEFAULT_REPO_SETTINGS.approve, false)
     assert.equal(DEFAULT_REPO_SETTINGS.acceptStaleApproval, false)
+    assert.equal(DEFAULT_REPO_SETTINGS.holdForOthers, true)
   })
 
   it('accept_stale_approval is the repository’s own key: false until it says true, and an exact entry repeats it', () => {
@@ -98,6 +101,31 @@ describe('the allow-list', () => {
     assert.equal(
       resolveRepo(ok({ watch: { allow: 'all' } }), 'x/y').settings.acceptStaleApproval,
       false,
+    )
+  })
+
+  it('hold_for_others is on unless a named repository turns it off; true is allowed on a wildcard, false is not', () => {
+    const config = ok({
+      repos: {
+        'acme/api': { approve: true, hold_for_others: false },
+        'acme/web': { approve: true },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/api').settings.holdForOthers, false)
+    assert.equal(resolveRepo(config, 'acme/web').settings.holdForOthers, true)
+    assert.equal(resolveRepo(ok({ watch: { allow: 'all' } }), 'x/y').settings.holdForOthers, true)
+    assert.equal(
+      resolveRepo(ok({ repos: { 'acme/*': { hold_for_others: true } } }), 'acme/z').settings
+        .holdForOthers,
+      true,
+    )
+    assert.match(
+      error({ repos: { 'acme/*': { hold_for_others: false } } }),
+      /hold_for_others' is not allowed on an owner\/\* entry/,
+    )
+    assert.match(
+      error({ repos: { 'acme/api': { hold_for_others: 'no' } } }),
+      /repos\.acme\/api\.hold_for_others' must be true or false/,
     )
   })
 

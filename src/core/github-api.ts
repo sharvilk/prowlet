@@ -152,6 +152,12 @@ export async function softRead<T>(fallback: T, read: () => Promise<T>): Promise<
 /** Why a paged read stopped: at the last page, at the page limit, or at a `next` link that could not be followed. */
 export type PagedEnd = 'last' | 'limit' | 'bad_link'
 
+/** What a page's `Link` header says comes after it: nothing, a next page to follow, or a `next` link that cannot be followed. */
+export function linkAfter(link: string | undefined): 'last' | 'next' | 'bad_link' {
+  if (nextPage(link) !== null) return 'next'
+  return link !== undefined && /rel="next"/.test(link) ? 'bad_link' : 'last'
+}
+
 /**
  * Reads a paged list one page at a time, handing each body to `onPage` as it arrives, so what was
  * read before a failure stays with the caller. The `Link` header names are lower case (the port's
@@ -166,9 +172,8 @@ export async function eachPage(
   for (let page = 1; page <= maxPages; page++) {
     const res = await readGithub(http, pathOf(page))
     onPage(res.body)
-    const link = res.headers['link']
-    if (nextPage(link) !== null) continue
-    return link !== undefined && /rel="next"/.test(link) ? 'bad_link' : 'last'
+    const after = linkAfter(res.headers['link'])
+    if (after !== 'next') return after
   }
   return 'limit'
 }

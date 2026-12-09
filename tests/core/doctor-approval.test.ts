@@ -62,7 +62,10 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
   it('on: ok, reading the default branch', async () => {
     const gh = github('acme/api', ok(dismiss), notProtected, 'trunk')
     const [r, ...rest] = await checks(ONE, gh)
-    assert.equal(rest.length, 0)
+    assert.deepEqual(
+      rest.map((c) => c.id),
+      ['approval.hold.acme/api'],
+    )
     assert.deepEqual(r, {
       id: 'approval.stale.acme/api',
       status: 'ok',
@@ -149,9 +152,29 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     const out = await checks(config, gh)
     assert.deepEqual(
       out.map((r) => r.id),
-      ['approval.stale.acme/api'],
+      ['approval.stale.acme/api', 'approval.hold.acme/api'],
     )
     assert.ok(!gh.paths().some((p) => p.includes('acme/web') || p.includes('acme/docs')))
+  })
+
+  it('says whether hold_for_others is on (the default) or off, per repository', async () => {
+    const config = `${ONE}[repos."acme/web"]\napprove = true\nhold_for_others = false\n`
+    const gh = github('acme/api', ok(dismiss), notProtected).on(
+      '/repos/acme/web$',
+      ok({ default_branch: 'main' }),
+    )
+    const out = await checks(config, gh)
+    const hold = (repo: string): CheckResult | undefined =>
+      out.find((c) => c.id === `approval.hold.${repo}`)
+    assert.equal(hold('acme/api')?.status, 'ok')
+    assert.ok(
+      hold('acme/api')?.message.includes('hold_for_others is on'),
+      hold('acme/api')?.message,
+    )
+    assert.ok(
+      hold('acme/web')?.message.includes('hold_for_others is off'),
+      hold('acme/web')?.message,
+    )
   })
 
   it('is unreadable, with no request, for a repository name that is not a repository', async () => {
@@ -225,12 +248,13 @@ describe('prowlet doctor with an approving repository', () => {
     const gh = github('acme/api', ok(observedRules), notProtected)
     const withApproval = await doctor(ONE, gh)
     const found = withApproval.checks.find((c) => c.id === 'approval.stale.acme/api')
+    assert.equal(withApproval.checks.find((c) => c.id === 'approval.hold.acme/api')?.status, 'ok')
     assert.equal(found?.status, 'warn')
     assert.equal(
       without.checks.some((c) => c.id.startsWith('approval.')),
       false,
     )
-    const others = withApproval.checks.filter((c) => c.id !== 'approval.stale.acme/api')
+    const others = withApproval.checks.filter((c) => !c.id.startsWith('approval.'))
     assert.deepEqual(others, without.checks)
     assert.equal(withApproval.code, without.code)
   })

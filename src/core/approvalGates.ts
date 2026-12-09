@@ -8,14 +8,17 @@
 //   label, intent lens ─────┼─► approvalBlock ──► null (every gate holds) | the first gate that does not
 //   head ───────────────────┤
 //   pull request state ─────┤      state blockers: a conflict, checks not passing, a base that needs an
-//   stale-approval rule ────┘      up-to-date branch, merge gates, a draft or closed pull request
+//   stale-approval rule ────┤      up-to-date branch, merge gates, a draft or closed pull request
+//   others' change requests ┘
 //
 // Gates run in a fixed order and the first that fails is the answer, so the reason a short Comment gives
 // is always the first thing standing in the way. `state` is last: a review that comes back `state` was
-// blocked by the pull request's state alone, which is the only block that can lift by itself.
+// blocked by the pull request's state alone. That and `others_changes_requested` (just before it) are the two blocks
+// that can lift by themselves.
 
 import { asciiLower } from './marker.js'
 import { stateBlocks } from './prState.js'
+import { othersRequestChanges } from './prStateReviews.js'
 import type { PrState, StateNote } from './prState.js'
 import type { PostSettings } from './watch-scope.js'
 
@@ -42,6 +45,7 @@ export const NOT_APPROVED_WHY = [
   'head_moved',
   'unreadable',
   'stale_rule',
+  'others_changes_requested',
   'state',
   'dropped',
   'lowered',
@@ -71,6 +75,8 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   unreadable: "the pull request's state could not be read",
   stale_rule:
     'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
+  others_changes_requested:
+    "another reviewer's request for changes still stands (`hold_for_others = false` in this repository's entry of config.toml lets PRowlet approve over it)",
   state: "the pull request's state is not ready for an approval",
   dropped: 'the verifier dropped a finding it could not confirm, which PRowlet leaves to you',
   lowered: 'the verifier lowered a finding to a nit, which PRowlet leaves to you',
@@ -102,6 +108,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   skipped: 'settings',
   not_requested: 'settings',
   stale_rule: 'settings',
+  others_changes_requested: 'left_to_reviewer',
   dropped: 'left_to_reviewer',
   lowered: 'left_to_reviewer',
   unspecified: 'left_to_reviewer',
@@ -149,6 +156,13 @@ export type ApprovalGateFacts = {
   state: PrState | null
   /** The repository's `accept_stale_approval`. */
   staleAcknowledged: boolean
+  /** The repository's `hold_for_others`. */
+  holdForOthers: boolean
+  /**
+   * Another reviewer's request for changes stands: true when one does, false when none does (the author's, the
+   * owner's and so PRowlet's own are not another's); null when the reviews could not be read.
+   */
+  othersRequestChanges: boolean | null
 }
 
 /** The gates that need nothing from GitHub: the switches, the opt-in, publishing and the pause. They run first, so a caller can stop before it reads anything. */
@@ -178,6 +192,10 @@ export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   if (f.state === null) return 'unreadable'
   if (f.state.headSha !== f.reviewedHead) return 'head_moved'
   if (f.state.staleApprovalRule !== 'on' && !f.staleAcknowledged) return 'stale_rule'
+  if (f.holdForOthers) {
+    if (f.othersRequestChanges === null) return 'unreadable'
+    if (f.othersRequestChanges) return 'others_changes_requested'
+  }
   if (stateBlocks(f.state).length > 0) return 'state'
   return null
 }
@@ -200,7 +218,7 @@ export type ApprovalFactsInput = {
   ownerSwitch: boolean
   settings: Pick<
     PostSettings,
-    'approve' | 'publish' | 'acceptStaleApproval' | 'skipLabels' | 'skipAuthors'
+    'approve' | 'publish' | 'acceptStaleApproval' | 'holdForOthers' | 'skipLabels' | 'skipAuthors'
   >
   /** The repository id pinned when the repository was first read; null when none. */
   pin: string | null
@@ -212,6 +230,8 @@ export type ApprovalFactsInput = {
     repositoryId: string | null
     closed: boolean
   }
+  /** The signed-in account (the owner, and so PRowlet); its own request for changes never holds an approval. */
+  viewerLogin: string | null
   /** Whether the owner is still a requested reviewer; a decision-time look leaves it true (the claim checked it). */
   requested?: boolean
   reviewedHead: string
@@ -241,6 +261,14 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     currentHead: i.pull.headSha,
     state: i.state,
     staleAcknowledged: i.settings.acceptStaleApproval,
+    holdForOthers: i.settings.holdForOthers,
+    othersRequestChanges:
+      i.state === null || i.state.changeRequestedBy === null
+        ? null
+        : othersRequestChanges(i.state.changeRequestedBy, {
+            author: i.pull.authorLogin,
+            viewer: i.viewerLogin,
+          }),
   }
 }
 

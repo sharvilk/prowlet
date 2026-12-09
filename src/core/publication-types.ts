@@ -84,6 +84,8 @@ export type ApprovalInput = {
   state: PrState | null
   /** The repository's `accept_stale_approval`: the owner accepts an approval that outlives a new push. */
   acceptStaleApproval: boolean
+  /** The repository's `hold_for_others`: another reviewer's standing request for changes keeps the approval back. */
+  holdForOthers: boolean
   /** The owner's `prowlet approvals` switch. */
   ownerSwitch: boolean
   /** The branch the pull request targeted when the review read it; the state must still say so. */

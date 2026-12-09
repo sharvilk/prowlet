@@ -58,6 +58,22 @@ function staleApprovalResult(
   )
 }
 
+/** The repository's `hold_for_others`: on holds an approval while another reviewer's request for changes stands. */
+function holdForOthersResult(repo: string, on: boolean): CheckResult {
+  const id = `approval.hold.${repo}`
+  return on
+    ? result(
+        id,
+        'ok',
+        `${repo}: hold_for_others is on; another reviewer's standing request for changes keeps PRowlet from approving.`,
+      )
+    : result(
+        id,
+        'ok',
+        `${repo}: hold_for_others is off; PRowlet may approve over another reviewer's standing request for changes.`,
+      )
+}
+
 export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]> {
   const { app } = ports
   let file: ConfigFile
@@ -86,6 +102,7 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
             readStaleApprovalRule(http, repo, await getDefaultBranch(http, repo)),
           )
     out.push(staleApprovalResult(pattern, rule, acknowledged))
+    out.push(holdForOthersResult(pattern, settings.holdForOthers !== false))
   }
   return out
 }

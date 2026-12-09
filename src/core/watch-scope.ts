@@ -21,6 +21,8 @@ export type RepoSettings = {
    * rule could not be read). Without it, such a repository never gets an approval.
    */
   acceptStaleApproval: boolean
+  /** Another reviewer's standing request for changes keeps PRowlet from approving. On unless turned off. */
+  holdForOthers: boolean
   /** `post` submits a Comment review under the owner's name; `draft` (the default) leaves a private draft. */
   publish: PublishMode
   /**
@@ -42,6 +44,8 @@ export type PostSettings = {
   approve: boolean
   /** The repository's `accept_stale_approval = true`. */
   acceptStaleApproval: boolean
+  /** The repository's `hold_for_others` (true unless turned off). */
+  holdForOthers: boolean
   /** The repository's `approve_requires_full_read` (default true). */
   approveRequiresFullRead: boolean
   skipLabels: readonly string[]
@@ -52,6 +56,7 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   teams: true,
   approve: false,
   acceptStaleApproval: false,
+  holdForOthers: true,
   publish: 'draft',
   approveRequiresFullRead: true,
   topup: 'for_approval',
@@ -85,6 +90,7 @@ const KNOWN = {
     'teams',
     'approve',
     'accept_stale_approval',
+    'hold_for_others',
     'approve_requires_full_read',
     'publish',
     'topup',
@@ -170,6 +176,7 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         ['teams', 'teams'],
         ['approve', 'approve'],
         ['accept_stale_approval', 'acceptStaleApproval'],
+        ['hold_for_others', 'holdForOthers'],
         ['approve_requires_full_read', 'approveRequiresFullRead'],
       ] as const
       for (const [key, field] of switches) {
@@ -180,6 +187,7 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
           pattern.endsWith('/*') &&
           (key === 'accept_stale_approval' ||
             (key === 'approve' && v === true) ||
+            (key === 'hold_for_others' && v === false) ||
             (key === 'approve_requires_full_read' && v === false))
         ) {
           return fail(

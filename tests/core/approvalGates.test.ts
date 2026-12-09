@@ -36,6 +36,8 @@ const open = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts => ({
   currentHead: HEAD,
   state: clearState(HEAD),
   staleAcknowledged: false,
+  holdForOthers: true,
+  othersRequestChanges: false,
   ...over,
 })
 
@@ -116,12 +118,34 @@ describe('the approval gates', () => {
       { state: clearState(HEAD, { staleApprovalRule: 'unreadable' }) },
       'stale_rule',
     ],
+    [
+      "another reviewer's standing request for changes",
+      { othersRequestChanges: true },
+      'others_changes_requested',
+    ],
+    ['reviews that could not be read', { othersRequestChanges: null }, 'unreadable'],
   ]
   for (const [name, change, why] of rows) {
     it(`${name}: ${why}`, () => {
       assert.equal(approvalBlock(open(change)), why)
     })
   }
+
+  it('with hold_for_others off, another reviewer’s request and unreadable reviews hold nothing', () => {
+    for (const othersRequestChanges of [true, null]) {
+      assert.equal(approvalBlock(open({ holdForOthers: false, othersRequestChanges })), null)
+    }
+  })
+
+  it('a request for changes is judged after the stale-approval rule and before the state', () => {
+    const both = { state: clearState(HEAD, { checks: 'failing' }), othersRequestChanges: true }
+    assert.equal(approvalBlock(open(both)), 'others_changes_requested')
+    const stale = {
+      state: clearState(HEAD, { staleApprovalRule: 'off' }),
+      othersRequestChanges: true,
+    }
+    assert.equal(approvalBlock(open(stale)), 'stale_rule')
+  })
 
   it('behind is only a note on a base that does not need an up-to-date branch', () => {
     for (const behind of [true, false, 'unknown'] as const) {
