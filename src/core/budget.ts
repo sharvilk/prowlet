@@ -3,9 +3,12 @@
 // run. What a pass did not spend stays in the pool, so a clean pull request (fewer passes) gives each
 // lens more room.
 //
-//   total 1.50, nothing spent, passes ahead: correctness 3, intent 2, cross 1.5, verifier 2 (8.5)
-//     correctness  1.50 x 3/8.5   = 0.53
-//     (it spent 0.10)  intent  1.40 x 2/5.5 = 0.51      ◄─ rolls forward: the pool is what is left
+//   total 1.50, nothing spent, passes ahead: correctness 3, intent 2, cross 1.5, verifier 2, tiebreak 2 (10.5)
+//     correctness  1.50 x 3/10.5  = 0.43
+//     (it spent 0.10)  intent  1.40 x 2/7.5 = 0.37      ◄─ rolls forward: the pool is what is left
+//
+// The tie-break's weight is counted while `lenses_disagree` is "tiebreak" (in the refuter's share only when a split
+// unit can already form); with "hold" it is left out and the shares are as they were without it.
 //
 // `--max-budget-usd` is checked by claude between turns, so a pass can overshoot by one turn: the
 // total is a target, not a hard ceiling.

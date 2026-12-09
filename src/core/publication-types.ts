@@ -29,7 +29,7 @@ export type ReviewVerdict = {
    */
   questions: number
   nits: number
-  /** Nits the verifier corrected down from a finding above a nit: they are in `nits`, and like a dropped finding they keep a review from being approved. */
+  /** Nits the verifier corrected down from a finding above a nit, or the tie-break settled as one: they are in `nits`, and like a dropped finding they keep a review from being approved. */
   lowered: number
   /** Files the review did not open (binary files, hashes-only lockfiles). */
   notOpened: string[]

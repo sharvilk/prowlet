@@ -156,7 +156,7 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
       trace.argv,
       argvOf(
         trace,
-        share(0, ['trace', 'correctness', 'intent', 'security', 'cross', 'verifier']),
+        share(0, ['trace', 'correctness', 'intent', 'security', 'cross', 'verifier', 'tiebreak']),
         'opus',
       ),
       'the trace runs on the judge model',
@@ -165,17 +165,17 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
       correctness.argv,
       argvOf(
         correctness,
-        share(1, ['correctness', 'intent', 'security', 'cross', 'verifier']),
+        share(1, ['correctness', 'intent', 'security', 'cross', 'verifier', 'tiebreak']),
         null,
       ),
     )
     assert.deepEqual(
       intent.argv,
-      argvOf(intent, share(2, ['intent', 'security', 'cross', 'verifier']), null),
+      argvOf(intent, share(2, ['intent', 'security', 'cross', 'verifier', 'tiebreak']), null),
     )
     assert.deepEqual(
       security.argv,
-      argvOf(security, share(3, ['security', 'cross', 'verifier']), null),
+      argvOf(security, share(3, ['security', 'cross', 'verifier', 'tiebreak']), null),
     )
 
     for (const run of [trace, correctness, intent, security]) {

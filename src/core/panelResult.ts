@@ -71,6 +71,11 @@ export type PanelFinding = Finding & {
   split: boolean
   /** The verifier corrected it from above a nit to a nit, or the tie-break settled it as one: it is listed with the nits and, like a refuted finding, holds any approval. */
   lowered: boolean
+  /**
+   * What the tie-break settled this finding's unit as, and why; null when it did not settle one. The owner's record
+   * keeps it; it is never posted.
+   */
+  tiebreak: { severity: Severity; reason: string } | null
 }
 
 /**

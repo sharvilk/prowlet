@@ -1564,10 +1564,12 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │     `[needs_you] lenses_disagree` is "tiebreak"?  no ─► skip [6]
    ▼ yes
  [6] tie-break          one call over every such unit at once, on `[review] tiebreak_model` (opus by default),
-   │                    shown each member's lens, severities, verdict and reason; one severity and a reason per
-   │                    unit, counted only when it opened the unit's file and gave a reason; settled above a nit:
-   │                    every member takes it and blocks; settled as a nit: members become nits marked lowered,
-   │                    which holds any approval; not settled, or the pass failed: the unit stays split (STOP)
+   │                    shown each member's severities, verdict and reason (no lens name); one severity and a reason
+   │                    per unit, counted only when it opened the unit's file and gave a reason; settled above a nit:
+   │                    the members the refuter let stand take it and block, a nit nobody verified stays a nit, a
+   │                    dropped member stays dropped, and a unit with no member let stand is not settled; settled as
+   │                    a nit: members become nits marked lowered, which holds any approval; not settled, or the
+   │                    pass failed: the unit stays split (STOP). The reason is kept with the finding for the record
    ▼
  code: decideGate ─► PanelResult
 ```
@@ -1657,6 +1659,7 @@ passes so far; a pass whose `total_cost_usd` is missing, negative or not finite 
 share, so the pool only shrinks) times the pass's weight over the summed weights of the passes that have not run and can still run, to the
 cent and never below one cent. Weights: correctness 3, intent 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2. Scrutiny
 counts only when its trigger matched; cross-examination and the verifier count until it is known they will not run.
+The tie-break counts while `[needs_you] lenses_disagree` is "tiebreak": in the split of the trace, every lens, the top-up and the cross-examination, and in the refuter's only when a unit can already form (a finding whose lens and examiner are on both sides of the nit line, or overlapping findings of different lenses whose own severities are); otherwise the refuter takes what is left, as before. With "hold" it never counts and every share is as before.
 The top-up is not reserved ahead of the lenses, because it runs only when they left files unread: it takes its weight's
 share of whatever is left when it starts. A top-up starved by a small budget costs coverage only (the files stay reported as read from the diff only), never the review. A top-up that fails and is dropped is still charged: the cost its failed
 run reported when that was above 0, or, when a budget is set, its whole share otherwise (with no budget it is charged nothing), so the pool the cross-examination and the verifier draw on

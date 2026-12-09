@@ -68,6 +68,7 @@ const asPanelFinding = (
   verifierReason: '',
   split: false,
   lowered: false,
+  tiebreak: null,
 })
 
 export function panelRun(spec: PanelRunSpec = {}): PanelRun {

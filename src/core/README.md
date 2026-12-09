@@ -3103,7 +3103,8 @@ A review is a trace, then lenses, then a cross-examination, then a refuter, then
         ▼ yes
  tie-break           one call over every such unit, `tiebreak_model` (`opus`); one severity and a reason per unit
         │            counted only when it opened the unit's file and gave a reason
-        ▼  settled above a nit ─► every member takes that severity and blocks (REVISE)
+        ▼  settled above a nit ─► the members the refuter let stand take that severity and block (REVISE); a nit
+        │                          nobody verified stays a nit; no member let stand ─► not settled, stays split
         │  settled as a nit ─► members become nits, marked lowered: a Comment, never an approval
         │  not settled / the pass failed ─► the unit stays split ─► STOP `severity_split`
         ▼
@@ -3202,21 +3203,33 @@ findings this became the normal case, so a judge pass now decides them.
         │  no unit, or `lenses_disagree = "hold"` ─► nothing runs, the gate is as it always was
         ▼
  ONE tie-break call over all units (`tiebreak_model`, Read/Grep/Glob only, same sandbox, tripwire and allow-list)
-   given: each unit's id (G1.. for a group, F3.. for a lone finding) and path; each member's id, lens, lens severity,
+   given: each unit's id (G1.. for a group, F3.. for a lone finding) and path; each member's id (no lens name), lens severity,
    the examiner's severity, the refuter's verdict and reason, place, title and body; the diff, the changed files and
    the pull request text, all as untrusted data
         │
         ▼  answer: { "units": [ { "id", "severity", "reason" } ] }
  per unit, counted only when the pass Read the unit's file (a worked Read whose path is the unit's) and gave a reason
         │
-        ├─ settled above a nit ─► every member takes that severity, the unit is no longer split; blocking (REVISE)
+        ├─ settled above a nit ─► the members the refuter let stand take that severity, the unit is no longer split;
+        │                         blocking (REVISE). No member let stand ─► not settled (below)
         ├─ settled as a nit ────► members become nits, marked `lowered`; the review posts a Comment and never
         │                         approves (a draft when the repository does not post)
         └─ left out / file not opened / empty reason ─► the unit stays split ─► STOP `severity_split`
 ```
 
-- A member the refuter dropped stays dropped: the tie-break never revives it, and a nit raised above a nit by it
-  blocks unverified, as any finding the refuter was not asked about does.
+- A member the refuter dropped stays dropped: the tie-break never revives it. A member the refuter let stand is one it
+  confirmed (at any severity, including one it corrected down to a nit) or one above a nit that it did not drop
+  (over `max_verified_findings`, or its word was unfounded). Settled above a nit, only those take the severity (and are
+  no longer `lowered`); a nit nobody verified stays a nit, and is not marked lowered. A unit with no member let stand has
+  nothing verified to stand on: it is not settled, stays split and stops the review. Settled as a nit, every member
+  that is not dropped becomes a nit marked `lowered`.
+- Its reason stays on the finding (`tiebreak`: severity and reason) and in the review's kept record, with a note in the
+  record's findings text (`(the tie-break settled it as <severity>: <reason>)`). It is model text built from untrusted
+  input, so it is never posted: not in the review body, the private draft or the footer.
+- Its budget share is held back from the passes before it: the trace, every lens, the top-up and the
+  cross-examination count it always; the refuter counts it only when a unit can already form (a finding that is split,
+  or two findings of different lenses on overlapping lines of one path, one rated a nit by its lens and the other above
+  one). With `lenses_disagree = "hold"` it never counts.
 - It reuses the `lowered` flag and count rather than adding a flag: the hold on an approval is the same rule, and
   the not-approved reason `lowered` says "the verifier or the tie-break lowered a finding to a nit, which PRowlet
   leaves to you". An approval never comes easier than before: a split used to stop the review, so nothing was approved.

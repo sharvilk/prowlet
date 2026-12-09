@@ -16,9 +16,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   a minor from another on the same lines, or a finding its lens called a nit and the cross-examiner did not, stopped the
   review and sent it to you; with the trace pass that became the usual case. Now one judge pass (Opus by default) reads
   the code and decides one severity for each such finding, and counts only when it opened the file and said why. Settled
-  above a nit, the finding goes on as any other; settled as a nit, the review posts the nit and is never approved (the
+  above a nit, the findings the refuter kept take that severity and block, a nit beside them stays a nit and a finding
+  the refuter dropped stays dropped (a split whose serious findings were all dropped still stops the review and comes to
+  you); settled as a nit, the review posts the nit and is never approved (the
   same hold as a finding the refuter lowered to a nit); not settled, or the pass failing, stops the review and sends it to
-  you as before. A review with no split pays nothing extra. Settings: `[needs_you] lenses_disagree` (`"tiebreak"`, or
+  you as before. The tie-break's reason is kept in the review's record and never posted. A review with no split pays
+  nothing extra. Settings: `[needs_you] lenses_disagree` (`"tiebreak"`, or
   `"hold"` to stop on every split as before), `[review] tiebreak_model` (`"opus"`, or `"review_model"`) and `[timeouts]
   tiebreak_minutes` (10). `prowlet doctor` says which applies. A review runs up to 9 passes.
 - Two settings per repository in `config.toml`. `approve_requires_full_read` (default `true`) keeps the one guard on an

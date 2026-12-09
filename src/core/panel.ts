@@ -241,6 +241,25 @@ function shuffled<T>(items: readonly T[], rng: Rng): T[] {
   return out
 }
 
+/**
+ * Whether a tie-break unit can already form, so the refuter's budget share leaves room for it: a finding is split
+ * (its lens and the examiner are on both sides of the nit line), or two findings of different lenses overlap on a path
+ * with one rated a nit by its lens and the other above a nit.
+ */
+function splitCanForm(findings: readonly PanelFinding[]): boolean {
+  if (findings.some((finding) => finding.split)) return true
+  return findings.some((a) =>
+    findings.some(
+      (b) =>
+        a.lens !== b.lens &&
+        a.path === b.path &&
+        overlap(a, b) &&
+        !isAboveNit(a.lensSeverity) &&
+        isAboveNit(b.lensSeverity),
+    ),
+  )
+}
+
 function overlap(a: Finding, b: Finding): boolean {
   if (a.line === null || b.line === null) return false
   return a.line <= (b.endLine ?? b.line) && b.line <= (a.endLine ?? a.line)
@@ -260,6 +279,7 @@ function itemsOf(found: readonly { lens: LensName; findings: Finding[] }[]): Wor
         verifierReason: '',
         split: false,
         lowered: false,
+        tiebreak: null,
       },
     })),
   )
@@ -366,20 +386,35 @@ function splitUnits(
   return units
 }
 
+/** A member the refuter let stand: it confirmed it, or left it above a nit unverified (over the cap, or its word was unfounded). */
+const letStand = (member: PanelFinding): boolean =>
+  member.verdict === 'confirmed' || (isAboveNit(member.severity) && member.verdict === 'unverified')
+
 /**
- * A severity the tie-break settled on a unit. A member the refuter dropped stays dropped. Settled as a nit, the other
- * members become nits marked `lowered`, which holds any approval; settled above a nit, they all take that severity
- * and, being above a nit, block.
+ * Applies the severity the tie-break settled on a unit, and says whether the unit is settled. A member the refuter
+ * dropped stays dropped. Settled as a nit, every other member becomes a nit marked `lowered`, which holds any approval.
+ * Settled above a nit, only the members the refuter let stand take that severity (and block); a nit nobody verified
+ * stays a nit. A unit with no member let stand has nothing verified to stand on, so it is not settled and stays split.
  */
-function applySettlement(unit: SplitUnit, severity: Severity): void {
+function applySettlement(unit: SplitUnit, severity: Severity, reason: string): boolean {
+  const aboveNit = isAboveNit(severity)
+  if (aboveNit && !unit.members.some(letStand)) return false
   for (const member of unit.members) {
     member.split = false
+    member.tiebreak = { severity, reason }
     const dropped =
       isAboveNit(member.severity) && (member.verdict === 'refuted' || member.verdict === 'unsure')
     if (dropped) continue
-    member.severity = severity
-    if (severity === 'nit') member.lowered = true
+    if (aboveNit) {
+      if (!letStand(member)) continue
+      member.severity = severity
+      member.lowered = false
+    } else {
+      member.severity = severity
+      member.lowered = true
+    }
   }
+  return true
 }
 
 /** The lenses' own cost, Reads and findings, for the record. */
@@ -520,6 +555,9 @@ async function runPasses(
     if (facts.executable) executable.add(key)
   }
 
+  const lensesDisagree = options.lensesDisagree ?? DEFAULT_REVIEW_SETTINGS.lensesDisagree
+  // With the tie-break on, its share is held back from every pass that runs before it.
+  const tb: PassName[] = lensesDisagree === 'tiebreak' ? ['tiebreak'] : []
   let spentUsd = 0
   let forbiddenRefused = 0
   let verifierUnread = 0
@@ -678,7 +716,7 @@ async function runPasses(
       'trace',
       tracePrompt(authorText),
       options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
-      ['trace', ...lensesToRun, 'cross', 'verifier'],
+      ['trace', ...lensesToRun, 'cross', 'verifier', ...tb],
       options.traceModel === undefined
         ? DEFAULT_REVIEW_SETTINGS.traceModel
         : (options.traceModel ?? options.model ?? null),
@@ -719,7 +757,7 @@ async function runPasses(
           : lens === 'security'
             ? securityPrompt({ ...input, paths })
             : scrutinyPrompt(input, risk)
-    const ahead: PassName[] = [...lensesToRun.slice(index), 'cross', 'verifier']
+    const ahead: PassName[] = [...lensesToRun.slice(index), 'cross', 'verifier', ...tb]
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
     const answer = parseFindings(ran.value.text, diff, { pass: 'reviewer', lens })
@@ -759,6 +797,7 @@ async function runPasses(
       'top-up',
       'cross',
       'verifier',
+      ...tb,
     ])
     if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
       return { ok: false, stage: 'top-up', failure: ran.failure }
@@ -801,6 +840,7 @@ async function runPasses(
     const ran = await run('cross', crossPrompt(input, prompted()), options.crossTimeoutMs, [
       'cross',
       'verifier',
+      ...tb,
     ])
     if (!ran.ok) return { ok: false, stage: 'cross', failure: ran.failure }
     const answer = parseCrossExam(
@@ -838,6 +878,7 @@ async function runPasses(
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
     const ran = await run('verifier', disprovePrompt(input, shown), options.verifyTimeoutMs, [
       'verifier',
+      ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
     ])
     if (!ran.ok) return { ok: false, stage: 'verifier', failure: ran.failure }
     const answer = parseVerdicts(ran.value.text, findings)
@@ -912,17 +953,13 @@ async function runPasses(
   // The tie-break: one pass over every split unit at once. A unit it settles is no longer split; one it leaves
   // open (not answered, its file not opened, no reason) stays split and stops the review. It adds no Reads to the
   // coverage, like the refuter.
-  const units =
-    (options.lensesDisagree ?? DEFAULT_REVIEW_SETTINGS.lensesDisagree) === 'hold'
-      ? []
-      : splitUnits(all, groups, new Set(blocking))
+  const units = lensesDisagree === 'hold' ? [] : splitUnits(all, groups, new Set(blocking))
   if (units.length > 0) {
     const shown: TiebreakUnit[] = units.map((unit) => ({
       id: unit.id,
       path: unit.path,
       members: unit.members.map((member) => ({
         id: member.id,
-        lens: member.lens,
         lensSeverity: member.lensSeverity,
         examinerSeverity: member.examiner?.severity ?? null,
         verdict: member.verdict,
@@ -964,7 +1001,7 @@ async function runPasses(
           decision.reason.trim() === ''
         )
           continue
-        applySettlement(unit, decision.severity)
+        if (!applySettlement(unit, decision.severity, decision.reason)) continue
         for (const member of unit.members) settled.add(member.id)
       }
       lensRecords.push({

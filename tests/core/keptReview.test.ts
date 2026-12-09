@@ -87,6 +87,29 @@ describe('the record of a finished review', () => {
     assert.equal(rec.costPartial, false)
   })
 
+  it('keeps the tie-break’s severity and cleaned reason with the finding it settled, and notes it in the text', () => {
+    const { panel } = panelRun({ lowered: [finding('f1')] })
+    const settled = panel.nits[0]
+    assert.ok(settled)
+    settled.tiebreak = { severity: 'nit', reason: `opened src/a.ts:11 ${HOME} ${TOKEN}` }
+    const rec = buildReviewRecord({ job, panel, passUsage: [], step: {}, now: 1 })
+    const kept = rec.findings[0]?.tiebreak
+    assert.equal(kept?.severity, 'nit')
+    assert.ok(
+      kept !== undefined && !kept.reason.includes(TOKEN) && !kept.reason.includes('/Users/alice'),
+    )
+    assert.ok(rec.findingsText.includes('(the tie-break settled it as nit: opened src/a.ts:11'))
+    const plain = buildReviewRecord({
+      job,
+      panel: panelRun({ lowered: [finding('f1')] }).panel,
+      passUsage: [],
+      step: {},
+      now: 1,
+    })
+    assert.equal(plain.findings[0]?.tiebreak, undefined)
+    assert.ok(!plain.findingsText.includes('tie-break'))
+  })
+
   it('says nothing was posted when no outcome and no body exist, and maps each outcome kind', () => {
     const { panel } = panelRun()
     const build = (step: Parameters<typeof buildReviewRecord>[0]['step']) =>

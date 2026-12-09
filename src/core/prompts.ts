@@ -2,7 +2,7 @@
 // the lenses (correctness, intent, security, scrutiny), the top-up that opens the files the others left unread,
 // the cross-examination, the refuter (`disprovePrompt`) and the tie-break (`tiebreakPrompt`). Every one treats the repository, the diff, the title, the description and the
 // commit messages as untrusted data and never asks the model to follow the repository's conventions.
-// The cross-examiner and the verifier are given findings with no lens name and no source, only what
+// The cross-examiner, the verifier and the tie-break are given findings with no lens name and no source, only what
 // each finding says. Only the correctness lens is also given the repository's `REVIEW.md` (from the
 // base commit).
 
@@ -296,7 +296,6 @@ export function crossPrompt(input: PromptInput, findings: readonly Finding[]): s
 /** One finding of a split unit as the tie-break sees it: what each earlier pass said about it. */
 export type TiebreakMember = {
   id: string
-  lens: string
   lensSeverity: string
   /** The cross-examiner's own severity; null when that pass did not run. */
   examinerSeverity: string | null

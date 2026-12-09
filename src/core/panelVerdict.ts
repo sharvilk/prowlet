@@ -53,6 +53,7 @@ const PANEL_ONLY = [
   'verifierReason',
   'split',
   'lowered',
+  'tiebreak',
 ] as const
 
 function plain(finding: PanelFinding): Finding {

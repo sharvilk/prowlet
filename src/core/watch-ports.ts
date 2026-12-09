@@ -96,6 +96,8 @@ export type KeptFinding = {
   kept: boolean
   lens: string
   verdict: string
+  /** Set when the tie-break settled this finding's unit: the severity it chose and its reason, cleaned. */
+  tiebreak?: { severity: string; reason: string }
 }
 
 /** Which changed files the review opened. */

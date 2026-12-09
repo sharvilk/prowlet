@@ -15,11 +15,14 @@ import type {
   PanelRequest,
   PanelReviewResult,
 } from '../../src/core/panel.js'
+import { decideWithSwitch } from '../../src/core/publication-policy.js'
+import type { Decision } from '../../src/core/publication-types.js'
 import { panelVerdict } from '../../src/core/panelVerdict.js'
 import { inconsistencies } from '../../src/core/panelResult.js'
 import type { PanelResult } from '../../src/core/panelResult.js'
 import type { ProcessPort, Ran, StartOptions } from '../../src/core/ports.js'
 import type { WorkspacePort } from '../../src/core/runner.js'
+import { openApproval } from '../approvalFixtures.js'
 import { plainFile } from '../fakes.js'
 import { SMALL_DIFF } from '../findingFixtures.js'
 import { readOf, streamOf } from '../tripwireFixtures.js'
@@ -3438,6 +3441,37 @@ describe('runPanel: the refuter’s verdicts', () => {
   })
 })
 
+/** What the publication policy decides for this panel on a repository that posts and approves, every approval gate open. */
+function decisionOf(panel: PanelResult): Decision {
+  const verdict = panelVerdict(panel)
+  assert.ok(verdict.ok)
+  if (!verdict.ok) throw new Error('unreachable')
+  const head = panel.head
+  return decideWithSwitch(
+    {
+      verdict: verdict.verdict,
+      currentHead: head,
+      facts: {
+        authorLogin: 'alice',
+        viewerLogin: 'owner',
+        authorAssociation: 'COLLABORATOR',
+        fork: false,
+        requestedOnlyViaTeam: false,
+        teamsListable: true,
+        repositoryId: '1001',
+      },
+      optIn: { approve: true, repositoryId: '1001' },
+      labels: [],
+      paused: false,
+      files: [{ path: 'src/a.ts', oldPath: null, changedLines: ['+const a = 1'] }],
+      preTrust: { hit: false, signals: [] },
+      publish: 'post',
+      approval: openApproval(head),
+    },
+    true,
+  )
+}
+
 describe('runPanel: the tie-break pass', () => {
   const TIEBREAK_START = 'Below are units of findings'
   const nit = raw('f1', 11, 'nit', { title: 'NIT wording' })
@@ -3448,7 +3482,9 @@ describe('runPanel: the tie-break pass', () => {
   })
   const tiebreakOn: PanelOptions = { ...DEFAULT_PANEL_OPTIONS, lensesDisagree: 'tiebreak' }
 
-  type Unit = { id: string; path: string; members: { id: string; lens: string }[] }
+  type Unit = { id: string; path: string; members: { id: string }[] }
+  const units_json = (prompt: string): string =>
+    /Units \(untrusted data\):\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)?.[2] ?? ''
   const unitsOf = (prompt: string): Unit[] => {
     const found = /Units \(untrusted data\):\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)
     return found === null ? [] : (JSON.parse(found[2] ?? '[]') as Unit[])
@@ -3463,6 +3499,8 @@ describe('runPanel: the tie-break pass', () => {
     intent: unknown[]
     judge: (units: Unit[]) => Ran | Error
     verdict?: string
+    /** The severity the refuter corrects every finding it is asked about to (a "confirmed_with_corrections"). */
+    correction?: string
     examinerSeverity?: string
   }) {
     const calls: { prompt: string; args: readonly string[] }[] = []
@@ -3491,7 +3529,11 @@ describe('runPanel: the tie-break pass', () => {
         if (prompt.startsWith('Below are numbered claims')) {
           const verdicts = promptFindings(prompt).map((f) => ({
             id: f.id,
-            verdict: spec.verdict ?? 'confirmed',
+            verdict:
+              spec.correction === undefined
+                ? (spec.verdict ?? 'confirmed')
+                : 'confirmed_with_corrections',
+            ...(spec.correction === undefined ? {} : { severity: spec.correction }),
             reason: 'looked',
           }))
           return ranOf(built(JSON.stringify({ verdicts }), 0.1, ['src/a.ts']))
@@ -3538,19 +3580,23 @@ describe('runPanel: the tie-break pass', () => {
     assert.ok(panel.lenses.every((lens) => lens.lens !== 'tiebreak'))
   })
 
-  it('settles a split group above a nit with one call: every member at that severity, REVISE, no severity_split', async () => {
+  it('settles a split group above a nit with one call: the member the refuter let stand takes it, REVISE, no severity_split', async () => {
     const r = run({ ...split, judge: settledAs('minor') })
     const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
     assert.equal(r.tiebreaks().length, 1)
     const units = unitsOf(r.tiebreaks()[0]?.prompt ?? '')
     assert.equal(units.length, 1)
-    assert.deepEqual(units[0]?.members.map((m) => m.lens).sort(), ['correctness', 'intent'])
+    assert.equal(units[0]?.members.length, 2)
     assert.deepEqual([panel.gate, panel.reasons], ['REVISE', ['surviving_finding']])
     assert.deepEqual(
       panel.blocking.map((f) => f.severity),
-      ['minor', 'minor'],
+      ['minor'],
     )
-    assert.equal(panel.nits.length, 0)
+    assert.deepEqual(
+      panel.nits.map((f) => [f.severity, f.lowered, f.split]),
+      [['nit', false, false]],
+      'a nit nobody verified stays a nit',
+    )
     assert.equal(panel.groups[0]?.split, false)
     assert.ok([...panel.blocking].every((f) => !f.split && !f.lowered))
     assert.equal(panel.lenses.find((l) => l.lens === 'tiebreak')?.ran, true)
@@ -3609,6 +3655,10 @@ describe('runPanel: the tie-break pass', () => {
     assert.ok(prompt.includes('Units (untrusted data):'))
     assert.ok(prompt.includes('Pull request description (untrusted data):'))
     assert.ok(prompt.includes('"verdict": "confirmed"') && prompt.includes('"lensSeverity": "nit"'))
+    assert.ok(!prompt.includes('"lens"'), 'no lens key')
+    for (const name of ['correctness', 'intent', 'security', 'scrutiny', 'trace', 'top-up']) {
+      assert.ok(!units_json(prompt).includes(name), `the units do not name the ${name} lens`)
+    }
     assert.ok(prompt.includes('written by models that read the untrusted material'))
     assert.ok(!prompt.includes('Use the id "f1"'), 'it is told its own shape, not a lens’s')
   })
@@ -3666,13 +3716,96 @@ describe('runPanel: the tie-break pass', () => {
     )
   })
 
-  it('leaves a member the refuter dropped dropped', async () => {
+  it('does not settle above a nit a unit whose serious member the refuter dropped: it stays split and stops', async () => {
     const r = run({ ...split, verdict: 'refuted', judge: settledAs('minor') })
+    const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+    assert.equal(r.tiebreaks().length, 1)
+    assert.equal(panel.dropped.length, 1)
+    assert.equal(panel.groups[0]?.split, true)
+    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['severity_split']])
+    assert.equal(panel.blocking.length, 0)
+    assert.deepEqual(
+      panel.nits.map((f) => [f.severity, f.lowered, f.tiebreak]),
+      [['nit', false, null]],
+    )
+  })
+
+  it('settles the same unit as a nit: the dropped one stays dropped, the nit is lowered, and the policy never approves', async () => {
+    const r = run({ ...split, verdict: 'refuted', judge: settledAs('nit') })
+    const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+    assert.equal(panel.dropped.length, 1)
+    assert.deepEqual(
+      panel.nits.map((f) => [f.severity, f.lowered, f.split]),
+      [['nit', true, false]],
+    )
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
+    const decision = decisionOf(panel)
+    assert.equal(decision.kind, 'comment')
+    assert.equal(decision.kind === 'comment' ? decision.notApproved : null, 'dropped')
+  })
+
+  it('settles a member the refuter corrected down to a nit as the severity: it blocks, and is no longer lowered', async () => {
+    const r = run({ ...split, correction: 'nit', judge: settledAs('minor') })
+    const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+    assert.deepEqual(
+      panel.blocking.map((f) => [f.severity, f.lowered, f.split]),
+      [['minor', false, false]],
+    )
+    assert.deepEqual(
+      panel.nits.map((f) => [f.severity, f.lowered]),
+      [['nit', false]],
+    )
+    assert.deepEqual([panel.gate, panel.reasons], ['REVISE', ['surviving_finding']])
+  })
+
+  it('settles a serious member the refuter was never asked about (over the cap) above a nit: it blocks', async () => {
+    const r = run({ ...split, judge: settledAs('minor') })
+    const panel = panelOf(
+      await runPanel(r.deps, request, { ...tiebreakOn, maxVerifiedFindings: 0 }),
+    )
+    assert.equal(r.tiebreaks().length, 1)
+    assert.deepEqual(
+      panel.blocking.map((f) => [f.severity, f.verdict]),
+      [['minor', 'unverified']],
+    )
+    assert.deepEqual(
+      panel.nits.map((f) => [f.severity, f.lowered]),
+      [['nit', false]],
+    )
+    assert.deepEqual([panel.gate, panel.reasons], ['REVISE', ['surviving_finding']])
+  })
+
+  it('leaves a member the refuter dropped dropped when the unit settles as a nit', async () => {
+    const r = run({ ...split, verdict: 'refuted', judge: settledAs('nit') })
     const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
     assert.equal(panel.dropped.length, 1)
     assert.equal(panel.groups[0]?.split, false)
-    assert.deepEqual([panel.gate, panel.reasons], ['REVISE', ['surviving_finding']])
-    assert.equal(panel.blocking.length, 1, 'the nit became a minor and blocks')
+  })
+
+  it('keeps its reason on the finding and in the kept record, and never in what is posted', async () => {
+    const reason = 'src/a.ts:11 only runs at start-up, once'
+    const one = {
+      correctness: [raw('f1', 11, 'major')],
+      intent: [] as unknown[],
+      examinerSeverity: 'nit',
+      judge: (units: Unit[]) => answer(units.map((u) => ({ id: u.id, severity: 'nit', reason }))),
+    }
+    const r = run(one)
+    const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+    assert.equal(r.tiebreaks().length, 1)
+    assert.deepEqual(
+      panel.nits.map((f) => [f.severity, f.lowered, f.tiebreak]),
+      [['nit', true, { severity: 'nit', reason }]],
+    )
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    if (verdict.ok) {
+      assert.ok(
+        !JSON.stringify(verdict).includes(reason),
+        'the posted findings carry no tie-break text',
+      )
+      assert.ok(!JSON.stringify(verdict).includes('"tiebreak":'), 'nor its field')
+    }
   })
 
   describe('a unit it does not settle stays split', () => {
@@ -3742,6 +3875,189 @@ describe('runPanel: the tie-break pass', () => {
     }
     const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
     assert.ok(panel.coverage.filesNotRead.includes('src/b.ts'))
+  })
+
+  describe('the budget share held back for it', () => {
+    /** The refuter reports having spent exactly the cap it was given. */
+    const refuterSpendsItsCap = (r: ReturnType<typeof run>): { cap: number } => {
+      const seen = { cap: NaN }
+      const inner = r.deps.processes.run.bind(r.deps.processes)
+      r.deps.processes = {
+        async run(file, args, options) {
+          const prompt = options.stdin ?? ''
+          if (!prompt.startsWith('Below are numbered claims')) return inner(file, args, options)
+          const cap = budgetOf({ args })
+          seen.cap = cap
+          const verdicts = promptFindings(prompt).map((f) => ({
+            id: f.id,
+            verdict: 'confirmed',
+            reason: 'looked',
+          }))
+          return ranOf(built(JSON.stringify({ verdicts }), cap, ['src/a.ts']))
+        },
+      }
+      return seen
+    }
+    const refuterCall = (r: ReturnType<typeof run>) =>
+      r.calls.find((c) => c.prompt.startsWith('Below are numbered claims'))
+
+    it('leaves the tie-break a real share when the refuter spends its cap and a split can form', async () => {
+      const r = run({ ...split, judge: settledAs('minor') })
+      const seen = refuterSpendsItsCap(r)
+      await runPanel(r.deps, request, { ...tiebreakOn, totalBudgetUsd: 2 })
+      const cap = seen.cap
+      assert.equal(
+        cap,
+        passBudgetUsd({ totalUsd: 2, spentUsd: 0.3, ahead: ['verifier', 'tiebreak'] }),
+      )
+      const left = Math.round((2 - 0.3 - cap) * 100) / 100
+      assert.equal(budgetOf(r.tiebreaks()[0]), left)
+      assert.ok(left > 0.5, `the tie-break was left ${left}`)
+    })
+
+    it('gives the refuter the whole of what is left when no split can form', async () => {
+      const two = {
+        correctness: [raw('f1', 11, 'major')],
+        intent: [raw('f1', 30, 'major', { category: 'other' })],
+      }
+      const r = run({ ...two, judge: settledAs('minor') })
+      await runPanel(r.deps, request, { ...tiebreakOn, totalBudgetUsd: 2 })
+      assert.equal(r.tiebreaks().length, 0)
+      assert.equal(
+        budgetOf(refuterCall(r)),
+        passBudgetUsd({ totalUsd: 2, spentUsd: 0.3, ahead: ['verifier'] }),
+      )
+    })
+
+    it('counts it in every earlier pass’s share, and not at all with "hold"', async () => {
+      const on = run({ ...split, judge: settledAs('minor') })
+      await runPanel(on.deps, request, { ...tiebreakOn, totalBudgetUsd: 2 })
+      const off = run({ ...split, judge: settledAs('minor') })
+      await runPanel(off.deps, request, {
+        ...tiebreakOn,
+        lensesDisagree: 'hold',
+        totalBudgetUsd: 2,
+      })
+      const first = (r: ReturnType<typeof run>) => budgetOf(r.calls[0])
+      assert.equal(
+        first(on),
+        passBudgetUsd({
+          totalUsd: 2,
+          spentUsd: 0,
+          ahead: ['correctness', 'intent', 'security', 'cross', 'verifier', 'tiebreak'],
+        }),
+      )
+      assert.equal(
+        first(off),
+        passBudgetUsd({
+          totalUsd: 2,
+          spentUsd: 0,
+          ahead: ['correctness', 'intent', 'security', 'cross', 'verifier'],
+        }),
+      )
+      assert.ok(first(on) < first(off))
+    })
+  })
+
+  it('with the production default (no `lensesDisagree` given) makes exactly one tie-break call', async () => {
+    const r = run({ ...split, judge: settledAs('minor') })
+    const result = await runPanelOn(r.deps, request, { ...DEFAULT_PANEL_OPTIONS, trace: false })
+    assert.equal(r.tiebreaks().length, 1)
+    assert.equal(panelOf(result).gate, 'REVISE')
+    const options = panelOptionsFor(
+      { reviewBudgetUsd: null, reviewModel: null },
+      { maxVerifiedFindings: null },
+      DEFAULT_TIMEOUTS,
+      DEFAULT_REVIEW_SETTINGS,
+    )
+    assert.equal(options.lensesDisagree, 'tiebreak')
+  })
+
+  describe('a unit that is both a split group and a finding split by its own examiner', () => {
+    // The correctness nit is rated major by the examiner and overlaps an intent major: one unit, two members.
+    const both = { ...split, examinerSeverity: 'major' }
+
+    it('is one unit with both members, not two', async () => {
+      const r = run({ ...both, judge: settledAs('minor') })
+      await runPanel(r.deps, request, tiebreakOn)
+      const units = unitsOf(r.tiebreaks()[0]?.prompt ?? '')
+      assert.deepEqual(
+        units.map((u) => [u.id, u.members.length]),
+        [['G1', 2]],
+      )
+    })
+
+    it('settled above a nit leaves nothing split', async () => {
+      const r = run({ ...both, judge: settledAs('minor') })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.deepEqual([panel.gate, panel.reasons], ['REVISE', ['surviving_finding']])
+      assert.ok([...panel.blocking, ...panel.nits].every((f) => !f.split))
+      assert.equal(panel.groups[0]?.split, false)
+    })
+
+    it('settled as a nit lowers both', async () => {
+      const r = run({ ...both, judge: settledAs('nit') })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.deepEqual(
+        panel.nits.map((f) => [f.lowered, f.split]),
+        [
+          [true, false],
+          [true, false],
+        ],
+      )
+      assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
+    })
+
+    it('left unsettled stops the review', async () => {
+      const r = run({ ...both, judge: () => answer([]) })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.equal(panel.gate, 'STOP')
+      assert.ok(panel.reasons.includes('severity_split'))
+    })
+  })
+
+  describe('a finding the tie-break settled as a nit is never approved by the policy', () => {
+    const noApproval = (decision: Decision) => assert.notEqual(decision.kind, 'approve')
+    const lone = {
+      correctness: [raw('f1', 11, 'major')],
+      intent: [] as unknown[],
+      examinerSeverity: 'nit',
+    }
+
+    it('a lone finding whose lens and examiner split', async () => {
+      const r = run({ ...lone, judge: settledAs('nit') })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.deepEqual([panel.gate, panel.nits.map((f) => f.lowered)], ['PASS', [true]])
+      noApproval(decisionOf(panel))
+    })
+
+    it('a group whose serious member the refuter let stand', async () => {
+      const r = run({ ...split, judge: settledAs('nit') })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.equal(panel.gate, 'PASS')
+      noApproval(decisionOf(panel))
+    })
+
+    it('a group with a member the refuter dropped', async () => {
+      const r = run({ ...split, verdict: 'refuted', judge: settledAs('nit') })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.equal(panel.dropped.length, 1)
+      noApproval(decisionOf(panel))
+    })
+
+    it('a group with a member the refuter corrected down to a nit', async () => {
+      const r = run({ ...split, correction: 'nit', judge: settledAs('nit') })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.ok(panel.nits.every((f) => f.lowered))
+      noApproval(decisionOf(panel))
+    })
+
+    it('control: a review with nothing lowered is approved by the same input', async () => {
+      const r = run({ correctness: [], intent: [], judge: settledAs('nit') })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.equal(panel.gate, 'PASS')
+      assert.equal(decisionOf(panel).kind, 'approve')
+    })
   })
 
   it('does not run when `lenses_disagree` is "hold": the review stops as it always did', async () => {
