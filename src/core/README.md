@@ -3272,7 +3272,16 @@ A review is a trace, then lenses, then a cross-examination, then a refuter, then
         │  settled as a nit ─► members become nits, marked lowered: a Comment, never an approval
         │  not settled / the pass failed ─► the unit stays split ─► STOP `severity_split`
         ▼
- code: gate (never a model's word)
+ code: gate (never a model's word): STOP (a stop reason) · REVISE (a finding above a nit stands) · PASS
+        ▼
+ code: the verdict (`panelVerdict.ts`): every count (blocking, questions, refuted, nits, lowered) from every finding
+        ▼
+ code: fold (`foldDuplicates.ts`, `[publishing] fold_duplicates`): findings of one group that the cross-examination
+        │   linked as the same problem become one posted entry; only what is posted folds, never a count
+        ▼
+ code: the publication policy (`publication-policy.ts`): Comment · private draft · approval · needs you
+        ▼
+ code: the publisher and the approval writer: every GitHub write, with the owner's login
 ```
 
 Why the trace exists: two lenses that were told to open the changed files mostly read the diff, never followed a flow and
