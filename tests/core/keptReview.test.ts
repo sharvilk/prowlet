@@ -98,7 +98,9 @@ describe('the record of a finished review', () => {
     assert.ok(
       kept !== undefined && !kept.reason.includes(TOKEN) && !kept.reason.includes('/Users/alice'),
     )
-    assert.ok(rec.findingsText.includes('(the tie-break settled it as nit: opened src/a.ts:11'))
+    assert.ok(
+      rec.findingsText.includes('(the tie-break settled this issue as nit: opened src/a.ts:11'),
+    )
     const plain = buildReviewRecord({
       job,
       panel: panelRun({ lowered: [finding('f1')] }).panel,

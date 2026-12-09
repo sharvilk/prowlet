@@ -24,6 +24,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
   nothing extra. Settings: `[needs_you] lenses_disagree` (`"tiebreak"`, or
   `"hold"` to stop on every split as before), `[review] tiebreak_model` (`"opus"`, or `"review_model"`) and `[timeouts]
   tiebreak_minutes` (10). `prowlet doctor` says which applies. A review runs up to 9 passes.
+- `hold_for_others`: another reviewer's unresolved request for changes now holds PRowlet's approval. It is a new
+  per-repository key in `config.toml`, on unless you set `hold_for_others = false` in a repository's entry (refused on
+  an `owner/*` entry, like `accept_stale_approval`). A request holds while that reviewer's latest approving,
+  changes-requesting or dismissed review is `CHANGES_REQUESTED`; the pull request's author, you and PRowlet never
+  count, and a bot does. The review goes out as it would without an approval, your notification says why, the posted
+  Comment only says approving is left to the reviewer, and a later pass approves once the reviewer approves or the
+  request is dismissed. If the reviews cannot be read in full (a failed read, or a list cut at 500 reviews), nothing is approved while `hold_for_others` is on. Unresolved review threads are not read
+  (GitHub shows them only through its GraphQL API), so they do not hold an approval. `prowlet approvals status` and
+  `prowlet doctor` show the setting for each approving repository.
 - Two settings per repository in `config.toml`. `approve_requires_full_read` (default `true`) keeps the one guard on an
   approval: PRowlet approves only when every required changed file was read in full, and otherwise posts the review the
   way it posts a non-approval, with one line (`Not approved because: N changed files were reviewed from the diff only`).
@@ -53,6 +62,23 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A posted "No blocking findings" Comment no longer spells out PRowlet's own reading limits, which the pull
+  request's author cannot act on: checks that could not be read, a check result PRowlet does not recognise, merge
+  rules on the base branch it cannot check, whether the base requires an up-to-date branch, whether there is a merge
+  conflict or whether the branch is behind that could not be read, and a pull request state that could not be read.
+  The Comment says "approving is left to the reviewer" once instead, after any clauses about the pull request itself
+  (failing checks, a conflict, a branch that is behind, a draft), which stay as they were. Your notification and a
+  private draft keep the exact clauses, and the notification now names a reading limit even when a clause about the
+  pull request comes first. A posted findings Comment drops the same limit text from its bullets and gains
+  "Approving is left to the reviewer." when a limit blocks an approval.
+- The review list of a pull request is now read while GitHub's `Link` header names a next page or the page is full
+  (up to 500 reviews), instead of stopping at the first page of fewer than 100 reviews. A list is complete only when
+  the last page has no next link and is short or empty; a next link or a full page at the fifth page, or a next link
+  that cannot be followed, leaves it incomplete. The hold for another reviewer's request, your
+  pending review and the history readers all read it this way.
+- The approval PRowlet gives later for a held review now says "Whatever held the approval back no longer does." (it
+  also covers a hold from another reviewer's request), and its history line reads "what held the approval back has
+  cleared".
 - Reviews look deeper. A trace pass now runs first on every review, on Opus by default: it follows each changed flow from its
   entry point to storage and back and reads the callers, and its candidates go to the cross-examination and the refuter but
   never to the lenses. Every lens is driven to read what matters (callers, called code, models, sibling code) and is no
@@ -94,6 +120,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
   Ctrl-C), PRowlet starts no new publish attempt: a review not yet sent is reviewed again at the next start and posted
   once, and a held approval or a withdrawal not yet sent waits for the next pass. Run `prowlet restart` (or `prowlet service install`, or `prowlet
   init`) once to put the new setting into an installed service; `prowlet doctor` warns while it is missing.
+- A check run that ended `stale` (GitHub marks a run stale when it stays unfinished for more than 14 days) or
+  `startup_failure` (GitHub documents it for check suites; it is classed here for completeness, since PRowlet reads
+  check runs) was reported as "a check result was not one PRowlet recognises", a reading limit the pull request's
+  author cannot act on. Both now count as a failed check, so the reason says the checks have not passed and the
+  author sees it; a conclusion GitHub has not documented is still not recognised and still blocks an approval.
+- A required check that has not reported at all (no check run and no status of that name on the head, or, for a check pinned to one app, only a run of that name from another app) was called
+  "the checks are still running", though nothing had been read as running. It now has its own reason, "a required
+  check has not reported", which the author or the repository's maintainers can act on (a misnamed requirement, or a
+  path-filtered or disabled workflow, stays in this state until the maintainers fix it). A required check that is running still reads as running, and an
+  approval is still held in both cases.
+- A branch that is behind its base, where whether the base requires an up-to-date branch could not be read, was
+  reported as behind "which needs it up to date", claiming a requirement PRowlet had not read. The reason now says
+  only that the branch is behind; the requirement is stated only when it was read, and an unread one is reported as
+  a reading limit of its own.
 
 ## [0.1.0-beta.7] - 2026-12-08
 

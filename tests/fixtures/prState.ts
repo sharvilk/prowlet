@@ -203,6 +203,7 @@ export type Scenario = {
   runs?: Reply
   status?: Reply
   compare?: Reply
+  reviews?: Reply
   repo?: string
 }
 
@@ -219,6 +220,7 @@ export function scenario(s: Scenario = {}): FakeGithub {
   gh.on(`/repos/${repo}/branches/main$`, s.branch ?? ok(branchBody('off', [])))
   gh.on(`/repos/${repo}/commits/${HEAD}/check-runs`, s.runs ?? ok(observedRuns))
   gh.on(`/repos/${repo}/commits/${HEAD}/status`, s.status ?? ok(observedStatus))
+  gh.on(`/repos/${repo}/pulls/${NUMBER}/reviews`, s.reviews ?? ok([]))
   gh.on(`/repos/${repo}/compare/`, s.compare ?? ok({ behind_by: 0, ahead_by: 2, status: 'ahead' }))
   return gh
 }

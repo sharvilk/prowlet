@@ -1,6 +1,6 @@
 // The head-move pass where it writes: it dismisses PRowlet's own approval when the head moved, when the owner
 // told it to stop and when the pull request closed unmerged, and it approves a review that was held back by
-// the pull request's state alone once every gate holds over facts read fresh. A real in-memory state
+// the pull request's state alone, or by another reviewer's request, once every gate holds over facts read fresh. A real in-memory state
 // database, a scripted GitHub and a recording writer; the switch in code is the real constant, on; a test overrides it off.
 
 import assert from 'node:assert/strict'
@@ -14,6 +14,7 @@ import { markerFor } from '../../src/core/marker.js'
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import type { PrState } from '../../src/core/prState.js'
+import { readPrState } from '../../src/core/prStateReader.js'
 import type { PostSettings } from '../../src/core/watch-scope.js'
 import { WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
 import type { NewJob, OutcomeKind, WatchStore } from '../../src/core/watch-ports.js'
@@ -23,6 +24,7 @@ import { clearState } from '../approvalFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { OWNER, pullJson, sha } from '../fixtures/github.js'
+import { NUMBER, scenario } from '../fixtures/prState.js'
 
 const T0 = Date.parse('2026-12-06T20:00:00Z')
 const OLD = sha(0xa1)
@@ -45,6 +47,7 @@ const SETTINGS: PostSettings = {
   publish: 'post',
   approve: true,
   acceptStaleApproval: false,
+  holdForOthers: true,
   approveRequiresFullRead: true,
   skipLabels: ['no-ai-review'],
   skipAuthors: [],
@@ -579,6 +582,67 @@ describe('re-deciding a review held back by the state alone', () => {
       )
     })
   }
+
+  it("another reviewer's standing request for changes holds the approval; once it is gone the hold approves", async () => {
+    const r = rig()
+    hold()
+    r.mutable.state = clearState(OLD, { changeRequestedBy: ['quinn-reviewer'] })
+    for (let i = 0; i < 2; i++) {
+      const wait = await headMovePass(r.deps)
+      assert.equal(wait.approved, 0)
+    }
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1, 'the hold waits')
+    // the reviewer approved later, or the change request was dismissed
+    r.mutable.state = clearState(OLD, { changeRequestedBy: [] })
+    const done = await headMovePass(r.deps)
+    assert.equal(done.approved, 1)
+    assert.equal(r.w.approved().length, 1)
+    // the public body is true for a hold that came from another reviewer: it names neither the reviewer nor a state cause
+    const body = r.w.approved()[0]?.body ?? ''
+    assert.ok(body.includes('Whatever held the approval back no longer does.'), body)
+    assert.ok(!/quinn|checks|merge conflict|behind/i.test(body), body)
+  })
+
+  it('a request from the author or the owner does not hold, and the setting off approves over another reviewer', async () => {
+    const own = rig()
+    hold(31)
+    own.mutable.state = clearState(OLD, { changeRequestedBy: ['sam-author', OWNER] })
+    await headMovePass(own.deps)
+    assert.equal(own.w.approved().length, 1)
+
+    const off = rig()
+    hold(32)
+    off.mutable.state = clearState(OLD, { changeRequestedBy: ['quinn-reviewer'] })
+    off.mutable.settings = { ...SETTINGS, holdForOthers: false }
+    await headMovePass(off.deps)
+    assert.equal(off.w.approved().length, 1)
+  })
+
+  it('reviews that cannot be read keep the hold waiting', async () => {
+    const r = rig()
+    hold(33)
+    r.mutable.state = clearState(OLD, { changeRequestedBy: null })
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+  })
+
+  it('a review list that fails when the state is read keeps the hold waiting', async () => {
+    const r = rig()
+    hold(NUMBER)
+    const read = await readPrState(
+      scenario({ reviews: json(500, { message: 'boom' }) }),
+      REPO,
+      NUMBER,
+      () => Promise.resolve(),
+    )
+    assert.equal(read.changeRequestedBy, null)
+    r.mutable.state = { ...clearState(OLD), changeRequestedBy: read.changeRequestedBy }
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+  })
 
   it('an accepted stale-approval rule lets the approval through', async () => {
     const r = rig()

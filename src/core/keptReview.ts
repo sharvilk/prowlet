@@ -68,7 +68,7 @@ function textOf(findings: readonly KeptFinding[]): string {
       const settled =
         f.tiebreak === undefined
           ? ''
-          : ` (the tie-break settled it as ${f.tiebreak.severity}: ${f.tiebreak.reason})`
+          : ` (the tie-break settled this issue as ${f.tiebreak.severity}: ${f.tiebreak.reason})`
       return `[${f.severity}] ${where}${note}${settled}\n${f.text}`
     })
     .join('\n\n')

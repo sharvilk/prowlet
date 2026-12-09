@@ -23,7 +23,7 @@
 //                      needs-you notification and is tried again at the next pass; a closed pull request is then forgotten
 //        (no forget at all while the pull request has an open hold whose approval may be live, due or not)
 //
-//   each open approval hold (a Comment held back from approval by the pull request's state alone), same head:
+//   each open approval hold (a Comment held back from approval by the pull request's state alone, or by another reviewer's request for changes), same head:
 //        gone, moved, owner not asked ─► the hold ends
 //        every gate over facts read now holds ─► the approval record, one approval, the outcome becomes `approved`
 //        a gate does not hold ─► the hold waits for the next pass (no model pass, no new review)

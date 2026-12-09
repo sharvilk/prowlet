@@ -130,6 +130,32 @@ describe('what the publisher raises (a fake caller of the hook)', () => {
     assert.equal(store.countUnsent(), 0, 'a refused id writes no row')
   })
 
+  it('cuts a list of clauses at a clause boundary and says there is more', () => {
+    const clauses = [
+      'whether the pull request has a merge conflict could not be read',
+      'a check result was not one PRowlet recognises',
+      'the base branch has merge rules PRowlet cannot check',
+      'whether the branch is behind its base could not be read',
+      'whether the base requires an up-to-date branch could not be read',
+    ]
+    const whole = `Not approved because: ${clauses.join('; ')}.`
+    assert.ok(whole.length > MAX_SUMMARY_CHARS, 'the five-limit case is over the limit')
+    const row = publisherNotification(draft(1, { summary: whole }), T0)
+    const kept = clauses.slice(0, 4)
+    assert.equal(row.summary, `Not approved because: ${kept.join('; ')}; and more.`)
+    assert.ok((row.summary ?? '').length <= MAX_SUMMARY_CHARS)
+    const fits = `Not approved because: ${clauses.slice(0, 3).join('; ')}.`
+    assert.equal(publisherNotification(draft(1, { summary: fits }), T0).summary, fits)
+  })
+
+  it('a list of one very long clause is still cut at the limit', () => {
+    const row = publisherNotification(
+      draft(1, { summary: `Not approved because: ${'y'.repeat(400)}.` }),
+      T0,
+    )
+    assert.equal(row.summary?.length, MAX_SUMMARY_CHARS)
+  })
+
   it('caps the stored summary', () => {
     const row = publisherNotification(draft(1, { summary: 'x'.repeat(5000) }), T0)
     assert.equal(row.summary?.length, MAX_SUMMARY_CHARS)

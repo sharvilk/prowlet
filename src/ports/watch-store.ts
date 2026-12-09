@@ -311,7 +311,7 @@ export const MIGRATIONS: readonly string[] = [
   `,
   // Version 13: the approval path. `approval_log` is the record written before an approval is posted (one row per
   // head, never removed, so a head is never approved twice). `approval_holds` holds a posted Comment whose approval
-  // the pull request's state alone held back (`held`), or an approval whose write was not confirmed (`unconfirmed`),
+  // the pull request's state alone, or another reviewer's request for changes, held back (`held`), or an approval whose write was not confirmed (`unconfirmed`),
   // with the time its next check is due. `jobs.approval_settled_at` says an approved outcome was withdrawn or found
   // already dismissed, so the head-move pass stops reading its reviews.
   `

@@ -9,7 +9,7 @@
 
 import { readApprovalFacts } from './approvalFacts.js'
 import type { ApprovalFacts } from './approvalFacts.js'
-import { rateLimitWait } from './github-api.js'
+import { linkAfter, rateLimitWait } from './github-api.js'
 import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
 import type { HeadMoveReview } from './headMoves.js'
@@ -31,7 +31,9 @@ export const RETRY_AFTER_MS = 2000
 export type Sleep = (ms: number) => Promise<void>
 
 /** `access`: GitHub refused the login or its permission (401, a 403 that is not a rate limit); `gone`: 404 or 410; `failed`: anything else that is not a 2xx. */
-type Got = { ok: true; body: unknown } | { ok: false; why: 'access' | 'gone' | 'failed' }
+type Got =
+  | { ok: true; body: unknown; link: string | undefined }
+  | { ok: false; why: 'access' | 'gone' | 'failed' }
 
 /**
  * The body of a 2xx answer, or why there is none. A network error, a 5xx, a 429 or a rate-limit 403 is tried
@@ -42,7 +44,8 @@ async function getBody(http: GithubHttp, path: string, sleep?: Sleep): Promise<G
     let transient: boolean
     try {
       const res = await http.get(path)
-      if (res.status >= 200 && res.status < 300) return { ok: true, body: res.body }
+      if (res.status >= 200 && res.status < 300)
+        return { ok: true, body: res.body, link: res.headers['link'] }
       if (res.status === 401) return { ok: false, why: 'access' }
       if (res.status === 404 || res.status === 410) return { ok: false, why: 'gone' }
       // A 403 is a refusal of the login or its permission unless GitHub says it is a rate limit.
@@ -221,20 +224,36 @@ export type ReviewEntry = {
   submittedAt: number | null
 }
 
+/** The reviews one read got, and whether they are all of them. */
+export type ReviewList = {
+  entries: ReviewEntry[]
+  /**
+   * False unless the last page read had no `rel="next"` link and fewer than 100 reviews: past the page cap, with a
+   * next link that cannot be followed, or with a full fifth page, the newest reviews (GitHub lists oldest first) may
+   * be missing.
+   */
+  complete: boolean
+}
+
 /**
- * Every review on the pull request, up to five pages of 100, from the one reader all the review questions below
- * share. Null when a page could not be read. An entry that is not an object is skipped.
+ * Up to five pages of 100 reviews, from the one reader all the review questions below share. Null when a page
+ * could not be read. An entry that is not an object is skipped. A page is followed while it has a `rel="next"` link or
+ * is full (100 reviews), so a missing or unquoted `Link` header cannot hide the next page. `complete` is true only
+ * when the last page read has no next link and is short or empty; a next link or a full page at the page cap, or a
+ * next link that cannot be followed, leaves it false.
  */
-export async function readReviews(
+export async function readReviewList(
   http: GithubHttp,
   repo: RepoKey,
   number: number,
-): Promise<ReviewEntry[] | null> {
+  sleep?: Sleep,
+): Promise<ReviewList | null> {
   const entries: ReviewEntry[] = []
   for (let page = 1; page <= REVIEW_PAGES; page++) {
     const got = await getBody(
       http,
       `${pullPath(repo, number)}/reviews?per_page=${PAGE_SIZE}&page=${page}`,
+      sleep,
     )
     if (!got.ok || !Array.isArray(got.body)) return null
     const body = got.body as unknown[]
@@ -251,9 +270,21 @@ export async function readReviews(
         submittedAt: Number.isNaN(at) ? null : at,
       })
     }
-    if (body.length < PAGE_SIZE) break
+    const after = linkAfter(got.link)
+    if (after === 'bad_link') return { entries, complete: false }
+    // no next link and a short page is the end; a full page with no link may still have a page behind it
+    if (after === 'last' && body.length < PAGE_SIZE) return { entries, complete: true }
   }
-  return entries
+  return { entries, complete: false }
+}
+
+/** The reviews `readReviewList` got, cut or not; null when a page could not be read. */
+export async function readReviews(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+): Promise<ReviewEntry[] | null> {
+  return (await readReviewList(http, repo, number))?.entries ?? null
 }
 
 const isViewer = (entry: ReviewEntry, viewer: string): entry is ReviewEntry & { login: string } =>

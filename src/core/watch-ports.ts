@@ -75,7 +75,7 @@ export type NewOutcome = {
   reviewId: number | null
   postedHead: string
   repositoryId: string
-  /** A `posted` outcome whose approval was held back by the pull request's state alone: the head-move pass re-decides it. */
+  /** A `posted` outcome whose approval was held back by the pull request's state alone or another reviewer's request for changes: the head-move pass re-decides it. */
   holdsApproval?: true
   /** With `holdsApproval`: the review left required files unread, so the held approval is re-checked against `approve_requires_full_read`. */
   heldUnread?: true

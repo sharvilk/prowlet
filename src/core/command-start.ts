@@ -279,7 +279,8 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
               if (!gate.admit()) throw new Error('a stop was requested')
               return app.approvalWriter(gate)
             },
-            readState: (repo, number) => readPrState(deps.http, repo, number),
+            readState: (repo, number) =>
+              readPrState(deps.http, repo, number, (ms) => sleeper.sleep(ms, stop)),
             readSettings: (repo) => postSettingsNow(state, repo),
             sleep: (ms) => sleeper.sleep(ms, stop),
           },

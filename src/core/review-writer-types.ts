@@ -107,5 +107,5 @@ export type ApprovalWriter = Pick<
 /** The one call that takes an approval back: PRowlet's own approval, dismissed with a fixed message. */
 export type WithdrawWriter = Pick<ReviewWriter, 'dismissReview'>
 
-/** What the head-move pass holds: it dismisses PRowlet's own approval and posts a held approval once the state allows it. */
+/** What the head-move pass holds: it dismisses PRowlet's own approval and posts a held approval once what held it back lifts. */
 export type PassWriter = WithdrawWriter & Pick<ReviewWriter, 'createApprovalReview'>

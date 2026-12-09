@@ -12,9 +12,11 @@ import {
   approvalBlock,
   notApprovedSentence,
   publicNotApprovedSentence,
+  publicStateLines,
 } from '../../src/core/approvalGates.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from '../../src/core/approvalGates.js'
 import { stateNotes } from '../../src/core/prState.js'
+import type { StateNote } from '../../src/core/prState.js'
 import { clearState } from '../approvalFixtures.js'
 
 const HEAD = 'a'.repeat(40)
@@ -36,6 +38,8 @@ const open = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts => ({
   currentHead: HEAD,
   state: clearState(HEAD),
   staleAcknowledged: false,
+  holdForOthers: true,
+  othersRequestChanges: false,
   ...over,
 })
 
@@ -116,12 +120,34 @@ describe('the approval gates', () => {
       { state: clearState(HEAD, { staleApprovalRule: 'unreadable' }) },
       'stale_rule',
     ],
+    [
+      "another reviewer's standing request for changes",
+      { othersRequestChanges: true },
+      'others_changes_requested',
+    ],
+    ['reviews that could not be read', { othersRequestChanges: null }, 'unreadable'],
   ]
   for (const [name, change, why] of rows) {
     it(`${name}: ${why}`, () => {
       assert.equal(approvalBlock(open(change)), why)
     })
   }
+
+  it('with hold_for_others off, another reviewer’s request and unreadable reviews hold nothing', () => {
+    for (const othersRequestChanges of [true, null]) {
+      assert.equal(approvalBlock(open({ holdForOthers: false, othersRequestChanges })), null)
+    }
+  })
+
+  it('a request for changes is judged after the stale-approval rule and before the state', () => {
+    const both = { state: clearState(HEAD, { checks: 'failing' }), othersRequestChanges: true }
+    assert.equal(approvalBlock(open(both)), 'others_changes_requested')
+    const stale = {
+      state: clearState(HEAD, { staleApprovalRule: 'off' }),
+      othersRequestChanges: true,
+    }
+    assert.equal(approvalBlock(open(stale)), 'stale_rule')
+  })
 
   it('behind is only a note on a base that does not need an up-to-date branch', () => {
     for (const behind of [true, false, 'unknown'] as const) {
@@ -260,7 +286,9 @@ describe('what a posted Comment says in public', () => {
 
 describe('the state clause of a posted Comment', () => {
   it('skips a blocking owner-side note and falls back to the generic state sentence', () => {
-    const ownerOnly = [{ text: 'x', blocks: true, ownerSide: true, because: 'owner words' }]
+    const ownerOnly = [
+      { text: 'x', blocks: true, ownerSide: true, ownLimit: false, because: 'owner words' },
+    ]
     assert.equal(notApprovedSentence('state', ownerOnly), NOT_APPROVED_SENTENCES.state)
   })
 })
@@ -277,10 +305,8 @@ describe('the reasons a short Comment gives', () => {
       [{ conflicts: 'conflicting' }, 'the pull request has a merge conflict'],
       [{ checks: 'failing' }, 'the checks have not passed'],
       [{ checks: 'pending' }, 'the checks are still running'],
-      [
-        { behind: true, requiresUpToDate: 'yes' },
-        'the branch is behind its base, which needs it up to date',
-      ],
+      [{ checks: 'not_reported' }, 'a required check has not reported'],
+      [{ behind: true, requiresUpToDate: 'yes' }, 'the branch is behind its base'],
       [
         { mergeGates: true, checks: 'unknown' },
         'the base branch has merge rules PRowlet cannot check',
@@ -309,5 +335,73 @@ describe('the reasons a short Comment gives', () => {
       stateNotes(state, false).some((n) => n.blocks),
       true,
     )
+  })
+})
+
+describe('the public wording of state notes, from hand-built notes', () => {
+  const NEUTRAL = 'approving is left to the reviewer'
+  const BULLET = 'Approving is left to the reviewer.'
+  const hand = (text: string, because: string, over: Partial<StateNote> = {}): StateNote => ({
+    text,
+    because,
+    blocks: true,
+    ownerSide: false,
+    ownLimit: false,
+    ...over,
+  })
+  const about = hand('About the pull request.', 'the pull request has a problem')
+  const limitA = hand('Limit A text.', 'limit a clause', { ownLimit: true })
+  const limitB = hand('Limit B text.', 'limit b clause', { ownLimit: true })
+
+  it('only limits: the neutral sentence, and a single bullet that is skipped when the sentence says it', () => {
+    const notes = [limitA, limitB]
+    const sentence = publicNotApprovedSentence('state', notes)
+    assert.equal(sentence, NEUTRAL)
+    assert.deepEqual(publicStateLines(notes, sentence), [])
+  })
+
+  it('a note about the pull request first, then a limit: the first clause, its text, the neutral bullet once', () => {
+    const notes = [limitA, about, limitB]
+    const sentence = publicNotApprovedSentence('state', notes)
+    assert.equal(sentence, 'the pull request has a problem')
+    assert.deepEqual(publicStateLines(notes, sentence), ['About the pull request.', BULLET])
+  })
+
+  it('the same note without ownLimit is shown exactly, so the flag alone decides', () => {
+    const notes = [{ ...limitA, ownLimit: false }]
+    const sentence = publicNotApprovedSentence('state', notes)
+    assert.equal(sentence, 'limit a clause')
+    assert.deepEqual(publicStateLines(notes, sentence), ['Limit A text.'])
+  })
+
+  it('a note that does not block or is on the owner side is never shown', () => {
+    const notes = [
+      { ...limitA, blocks: false },
+      { ...about, ownerSide: true },
+    ]
+    assert.deepEqual(publicStateLines(notes, 'x'), [])
+  })
+
+  it('the owner sees the first clause and every limit after it, once each', () => {
+    assert.equal(
+      notApprovedSentence('state', [limitA, about, limitB]),
+      'limit a clause; the pull request has a problem; limit b clause',
+    )
+    assert.equal(
+      notApprovedSentence('state', [about, limitA, limitB]),
+      'the pull request has a problem; limit a clause; limit b clause',
+    )
+  })
+
+  it('a neutral headline for another reason adds no second neutral bullet', () => {
+    for (const why of ['switch_off', 'paused', 'others_changes_requested', 'dropped'] as const) {
+      const sentence = publicNotApprovedSentence(why, [limitA])
+      assert.ok(!sentence.includes('limit a'), sentence)
+      assert.deepEqual(publicStateLines([limitA], sentence), [], why)
+    }
+  })
+
+  it('a headline that is about the pull request still gets the bullet', () => {
+    assert.deepEqual(publicStateLines([limitA], NOT_APPROVED_SENTENCES.label), [BULLET])
   })
 })

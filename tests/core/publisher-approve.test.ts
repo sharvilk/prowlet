@@ -150,6 +150,7 @@ describe('an approval', () => {
         text: 'Not approvable until the checks pass.',
         blocks: true,
         ownerSide: false,
+        ownLimit: false,
         because: 'the checks have not passed',
       },
     ]
@@ -317,6 +318,7 @@ describe('a held approval, once the state allows it', () => {
     )
     assert.ok(sent?.body.startsWith('Approved by PRowlet: no blocking findings.'))
     assert.ok(sent?.body.trimEnd().endsWith(MARKER))
+    assert.ok(sent?.body.includes('Whatever held the approval back no longer does.'), sent?.body)
     assert.ok(!(sent?.body ?? '').includes('<!--') || (sent?.body ?? '').split('<!--').length === 2)
   })
 

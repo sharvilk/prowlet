@@ -373,6 +373,7 @@ export async function postSettingsNow(
       publish: settings.publish,
       approve: settings.approve,
       acceptStaleApproval: settings.acceptStaleApproval,
+      holdForOthers: settings.holdForOthers,
       approveRequiresFullRead: settings.approveRequiresFullRead,
       skipLabels: watch.skipLabels,
       skipAuthors: watch.skipAuthors,
@@ -411,6 +412,7 @@ function approvalStepInput(
     approve: settings.approve,
     repositoryPin: pin,
     acceptStaleApproval: settings.acceptStaleApproval,
+    holdForOthers: settings.holdForOthers,
     requireFullRead: settings.approveRequiresFullRead,
     ownerSwitch: approvalsOnAtStart(store),
     pinNow: () => store.getPin(repo),
@@ -673,7 +675,8 @@ export async function claimAndReview(
           return approval.logApproval()
         },
       },
-      readState: (repo, number) => readPrState(publishHttp, repo, number),
+      readState: (repo, number) =>
+        readPrState(publishHttp, repo, number, (ms) => context.ports.sleeper.sleep(ms, stop)),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
       notified,

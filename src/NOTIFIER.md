@@ -90,7 +90,7 @@ table in `src/ports/watch-store.ts`.
 | `needs_you`, condition `usage_limit` | the usage limit coming back five times in a row (the sixth limit), so PRowlet paused itself ("The Claude usage limit keeps coming back; reviews are paused until you run prowlet resume") | right after the state is saved, in its own transaction for the same reason, with the same swallowed error; once per pause (the row's `episode` is unique) |
 | `needs_you`, condition `usage_limit`, episode `usage_limit:admin:...` | the first run of an episode whose output says an administrator switched Claude off for the account ("Claude reviews are switched off for this account") | written the same way; the state key `adminPause` marks the episode and a review that works clears it, so the next one raises again |
 | `needs_you`, episode `account_mismatch:<time>` or `account_unavailable:<time>` (no pull request) | a watch pass that ends, for the first time in a row, as `account_mismatch` (`GET /user` answered as another login than the one PRowlet acts as: title "GitHub is answering as another account", summary the fixed mismatch sentence) or `account_unavailable` (no token for that account: title "PRowlet cannot use its GitHub account", summary the failure's own fixed sentence) | `raiseAccountFailure` in `command-turn.ts`, called by `start` and `run --once`; once per episode, and again after a pass that worked. It stays in the inbox, and may get its one reminder, while `lastFailure` has that kind |
-| `approved` | the head-move pass, when a review held back by the pull request's state alone is approved (`recordApproval` writes the row with the outcome change, in one transaction) | one row with the review id |
+| `approved` | the head-move pass, when a review held back by the pull request's state alone or by another reviewer's request is approved (`recordApproval` writes the row with the outcome change, in one transaction) | one row with the review id |
 | `needs_you`, episode `withdraw_failed:<job id>` or `approval:<job id>` | the head-move pass: PRowlet could not dismiss its own approval; or could not post, or could not confirm, a held approval | one row per job, once, with a fixed sentence |
 | `draft_ready`, `needs_you`, `posted`, `approved` | the publisher step (`src/core/publishStep.ts`), which builds the row with `publisherNotification` and hands it to `finish`, so it shares the outcome's transaction (`raisePublisherEvent` writes the same row on its own) | one row, with the review id |
 | `reminder` | the sender, four hours after a `draft_ready` or `needs_you` nobody touched | one row linked to the item, written with the item marked reminded |
@@ -105,7 +105,7 @@ What the publisher raises: after it creates the pending review, the publish step
 kind: 'draft_ready', job: { jobId, repo, number, headSha, title }, reviewId, counts, summary, dry }` with the
 review id GitHub returned (1 to 15 digits; anything else makes `publisherNotification` throw a fixed-sentence error and write no row, and the publish step checks the id first and sends a needs-you notice instead, because a row
 without the id could never be seen as handled and would be reminded about for good; the summary is cut to 300
-characters); for a decision that needs the owner,
+characters, and a "Not approved because:" list of clauses loses whole trailing clauses and ends "; and more." rather than stopping mid-clause); for a decision that needs the owner,
 `kind: 'needs_you'` with a one-line `summary`; after it approves, `kind: 'approved'`. Pass `dry` from the review's own flag.
 
 ### Touched

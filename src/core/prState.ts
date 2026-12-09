@@ -14,10 +14,12 @@ import { latestByName } from './prStateChecks.js'
 import type { CheckEntry, Listing, Outcome } from './prStateChecks.js'
 import type { ApprovalFlags, ClassicFacts, RequiredCheck, RulesFacts } from './prStateBranch.js'
 import type { PullHead, PullMergeFacts } from './prStatePull.js'
+import { standingChangeRequests } from './prStateReviews.js'
+import type { ReviewOpinion } from './prStateReviews.js'
 
 export type Conflicts = 'clean' | 'conflicting' | 'computing' | 'unknown'
 export type ChecksState =
-  'passing' | 'failing' | 'pending' | 'none_required' | 'unreadable' | 'unknown'
+  'passing' | 'failing' | 'pending' | 'not_reported' | 'none_required' | 'unreadable' | 'unknown'
 export type StaleApprovalRule = 'on' | 'off' | 'unreadable'
 export type RequiresUpToDate = 'yes' | 'no' | 'unknown'
 
@@ -39,6 +41,11 @@ export type PrState = PullHead & {
   /** A check run, status or required check could not be classified (an unrecognised word, an unnamed app). */
   checkUnclassified: boolean
   staleApprovalRule: StaleApprovalRule
+  /**
+   * The reviewers (lower-case logins) whose latest review is a request for changes that has not been
+   * dismissed, the author's and the owner's included; null when the reviews could not be read.
+   */
+  changeRequestedBy: string[] | null
 }
 
 /** Classic branch protection as read: its facts, `none` when the branch has none, `unreadable` when not an admin or the read failed. */
@@ -56,6 +63,8 @@ export type PrStateInputs = {
   /** The check runs and statuses on the head; `complete` is false when a read failed or was cut short. */
   checkRuns: Listing
   statuses: Listing
+  /** The pull request's reviews; null when they could not be read. */
+  reviews: readonly ReviewOpinion[] | null
 }
 
 function classifyConflicts(pull: PullMergeFacts): Conflicts {
@@ -130,9 +139,11 @@ function evaluateChecks(inputs: PrStateInputs): {
     return done('unreadable')
   if (rules.mergeGates) return done('unknown')
   if (stands.includes('unknown')) return done('unknown')
-  if (stands.includes('missing') || stands.includes('running')) return done('pending')
   // an optional check still running could fail after an approval; a deployment waiting for a person is left out
-  if (seen.some((e) => e.outcome === 'running' && !e.waiting)) return done('pending')
+  if (stands.includes('running') || seen.some((e) => e.outcome === 'running' && !e.waiting))
+    return done('pending')
+  // a required check with no run and no status at all: nothing was read as running, so it is not called running
+  if (stands.includes('missing')) return done('not_reported')
   // classic protection and the branch endpoint both unreadable: classic's required checks are not known
   if (classicRequired === null) return done('unreadable')
   return done(required.length === 0 ? 'none_required' : 'passing')
@@ -208,6 +219,7 @@ export function classifyPrState(inputs: PrStateInputs): PrState {
     mergeGates: rules?.mergeGates ?? false,
     checkUnclassified: checks.unclassified,
     staleApprovalRule: classifyStaleApprovalRule(rules, classic),
+    changeRequestedBy: inputs.reviews === null ? null : standingChangeRequests(inputs.reviews),
   }
 }
 
@@ -224,17 +236,30 @@ export type StateNote = {
   ownerSide: boolean
   /** A short clause for "Not approved because: ..."; set on the notes that can block. */
   because?: string
+  /**
+   * The note is about what PRowlet could not read or does not recognise, which the pull request's author
+   * cannot act on: a posted Comment words it neutrally and only the owner's notification carries the exact
+   * clause. False for a note about the pull request itself.
+   */
+  ownLimit: boolean
 }
 
 const note = (text: string, because?: string, blocks = true, ownerSide = false): StateNote => ({
   text,
   blocks,
   ownerSide,
+  ownLimit: false,
   ...(because === undefined ? {} : { because }),
 })
 
+/** A note about PRowlet's own reading limit (see `StateNote.ownLimit`). */
+const limitNote = (text: string, because: string, blocks = true, ownerSide = false): StateNote => ({
+  ...note(text, because, blocks, ownerSide),
+  ownLimit: true,
+})
+
 /** What a review says when the state could not be read at all. */
-export const STATE_UNREAD_NOTE: StateNote = note(
+export const STATE_UNREAD_NOTE: StateNote = limitNote(
   "The pull request's state could not be read.",
   "the pull request's state could not be read",
 )
@@ -248,7 +273,7 @@ const CONFLICT_NOTES: Readonly<Record<Exclude<Conflicts, 'clean'>, StateNote>> =
     'GitHub is still working out whether there is a merge conflict; approval waits for it.',
     'GitHub is still working out whether there is a merge conflict',
   ),
-  unknown: note(
+  unknown: limitNote(
     'Not approvable: whether there is a merge conflict could not be read.',
     'whether the pull request has a merge conflict could not be read',
   ),
@@ -261,17 +286,21 @@ const CHECK_NOTES: Readonly<Record<Exclude<ChecksState, 'passing' | 'none_requir
       'Checks are still running; approval waits for them.',
       'the checks are still running',
     ),
-    unreadable: note(
+    not_reported: note(
+      'Not approvable: a required check has not reported.',
+      'a required check has not reported',
+    ),
+    unreadable: limitNote(
       'Not approvable: the checks could not be read.',
       'the checks could not be read',
     ),
-    unknown: note(
+    unknown: limitNote(
       'Not approvable: a check result was not one PRowlet recognises.',
       'a check result was not one PRowlet recognises',
     ),
   }
 
-const MERGE_GATE_NOTE = note(
+const MERGE_GATE_NOTE = limitNote(
   'Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.',
   'the base branch has merge rules PRowlet cannot check',
 )
@@ -298,11 +327,12 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
     notes.push(CHECK_NOTES[state.checks])
   }
   if (state.behind === true) {
-    // behind a base that does not require an up-to-date branch is only a note
+    // behind a base that does not require an up-to-date branch is only a note; the clause says only
+    // that the branch is behind, because the requirement has its own note (stated, or unread)
     notes.push(
       note(
         'The branch is behind its base.',
-        'the branch is behind its base, which needs it up to date',
+        'the branch is behind its base',
         state.requiresUpToDate !== 'no',
       ),
     )
@@ -317,7 +347,7 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
   }
   if (state.behind === 'unknown' && state.requiresUpToDate !== 'no') {
     notes.push(
-      note(
+      limitNote(
         'Whether the branch is behind its base could not be read.',
         'whether the branch is behind its base could not be read',
       ),
@@ -326,7 +356,7 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
   if (state.requiresUpToDate === 'unknown') {
     // unknown only matters while the branch may be behind
     notes.push(
-      note(
+      limitNote(
         'Whether the base requires an up-to-date branch could not be read.',
         'whether the base requires an up-to-date branch could not be read',
         state.behind !== false,
@@ -346,7 +376,7 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
     )
   } else if (state.staleApprovalRule === 'unreadable') {
     notes.push(
-      note(
+      limitNote(
         'Whether the base branch dismisses approvals on new commits could not be read.',
         'whether the base branch dismisses approvals on new commits could not be read and this repository has not accepted that',
         staleBlocks,

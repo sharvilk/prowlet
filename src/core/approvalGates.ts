@@ -8,14 +8,17 @@
 //   label, intent lens ─────┼─► approvalBlock ──► null (every gate holds) | the first gate that does not
 //   head ───────────────────┤
 //   pull request state ─────┤      state blockers: a conflict, checks not passing, a base that needs an
-//   stale-approval rule ────┘      up-to-date branch, merge gates, a draft or closed pull request
+//   stale-approval rule ────┤      up-to-date branch, merge gates, a draft or closed pull request
+//   others' change requests ┘
 //
 // Gates run in a fixed order and the first that fails is the answer, so the reason a short Comment gives
 // is always the first thing standing in the way. `state` is last: a review that comes back `state` was
-// blocked by the pull request's state alone, which is the only block that can lift by itself.
+// blocked by the pull request's state alone. That and `others_changes_requested` (just before it) are the two blocks
+// that can lift by themselves.
 
 import { asciiLower } from './marker.js'
 import { stateBlocks } from './prState.js'
+import { othersRequestChanges } from './prStateReviews.js'
 import type { PrState, StateNote } from './prState.js'
 import type { PostSettings } from './watch-scope.js'
 
@@ -42,6 +45,7 @@ export const NOT_APPROVED_WHY = [
   'head_moved',
   'unreadable',
   'stale_rule',
+  'others_changes_requested',
   'state',
   'dropped',
   'lowered',
@@ -71,6 +75,8 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   unreadable: "the pull request's state could not be read",
   stale_rule:
     'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
+  others_changes_requested:
+    "another reviewer's request for changes still stands (`hold_for_others = false` in this repository's entry of config.toml lets PRowlet approve over it)",
   state: "the pull request's state is not ready for an approval",
   dropped: 'the verifier dropped a finding it could not confirm, which PRowlet leaves to you',
   lowered: 'the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you',
@@ -84,6 +90,8 @@ const PUBLIC_CLAUSES = {
   settings: "approval is held by the reviewer's settings",
   left_to_reviewer: 'approving is left to the reviewer',
 } as const
+
+const NEUTRAL_SENTENCES: ReadonlySet<string> = new Set(Object.values(PUBLIC_CLAUSES))
 
 /**
  * Who each reason speaks to. `author` reasons are about the pull request and stay as they are in a posted
@@ -102,6 +110,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   skipped: 'settings',
   not_requested: 'settings',
   stale_rule: 'settings',
+  others_changes_requested: 'left_to_reviewer',
   dropped: 'left_to_reviewer',
   lowered: 'left_to_reviewer',
   unspecified: 'left_to_reviewer',
@@ -149,6 +158,13 @@ export type ApprovalGateFacts = {
   state: PrState | null
   /** The repository's `accept_stale_approval`. */
   staleAcknowledged: boolean
+  /** The repository's `hold_for_others`. */
+  holdForOthers: boolean
+  /**
+   * Another reviewer's request for changes stands: true when one does, false when none does (the author's, the
+   * owner's and so PRowlet's own are not another's); null when the reviews could not be read.
+   */
+  othersRequestChanges: boolean | null
 }
 
 /** The gates that need nothing from GitHub: the switches, the opt-in, publishing and the pause. They run first, so a caller can stop before it reads anything. */
@@ -178,6 +194,10 @@ export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   if (f.state === null) return 'unreadable'
   if (f.state.headSha !== f.reviewedHead) return 'head_moved'
   if (f.state.staleApprovalRule !== 'on' && !f.staleAcknowledged) return 'stale_rule'
+  if (f.holdForOthers) {
+    if (f.othersRequestChanges === null) return 'unreadable'
+    if (f.othersRequestChanges) return 'others_changes_requested'
+  }
   if (stateBlocks(f.state).length > 0) return 'state'
   return null
 }
@@ -200,7 +220,7 @@ export type ApprovalFactsInput = {
   ownerSwitch: boolean
   settings: Pick<
     PostSettings,
-    'approve' | 'publish' | 'acceptStaleApproval' | 'skipLabels' | 'skipAuthors'
+    'approve' | 'publish' | 'acceptStaleApproval' | 'holdForOthers' | 'skipLabels' | 'skipAuthors'
   >
   /** The repository id pinned when the repository was first read; null when none. */
   pin: string | null
@@ -212,6 +232,8 @@ export type ApprovalFactsInput = {
     repositoryId: string | null
     closed: boolean
   }
+  /** The signed-in account (the owner, and so PRowlet); its own request for changes never holds an approval. */
+  viewerLogin: string | null
   /** Whether the owner is still a requested reviewer; a decision-time look leaves it true (the claim checked it). */
   requested?: boolean
   reviewedHead: string
@@ -241,24 +263,66 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     currentHead: i.pull.headSha,
     state: i.state,
     staleAcknowledged: i.settings.acceptStaleApproval,
+    holdForOthers: i.settings.holdForOthers,
+    othersRequestChanges:
+      i.state === null || i.state.changeRequestedBy === null
+        ? null
+        : othersRequestChanges(i.state.changeRequestedBy, {
+            author: i.pull.authorLogin,
+            viewer: i.viewerLogin,
+          }),
   }
 }
 
-/** The sentence for a short Comment's reason; for `state` the first blocking note's own clause. */
+/** The state notes that stop an approval and are not the owner's own configuration, in a review's order. */
+const blockingNotes = (notes: readonly StateNote[]): StateNote[] =>
+  notes.filter((note) => note.blocks && !note.ownerSide && note.because !== undefined)
+
+/**
+ * The sentence for a short Comment's reason that goes to the owner; for `state` the first blocking note's
+ * own clause, then the clause of every other note about PRowlet's own reading, which the Comment words
+ * neutrally and so would otherwise never be named, and the Comment's headline clause when a limit came first.
+ */
 export function notApprovedSentence(why: NotApprovedWhy, notes: readonly StateNote[]): string {
   if (why !== 'state') return NOT_APPROVED_SENTENCES[why]
-  const first = notes.find((note) => note.blocks && !note.ownerSide && note.because !== undefined)
-  return first?.because ?? NOT_APPROVED_SENTENCES.state
+  const blocking = blockingNotes(notes)
+  const [first, ...rest] = blocking
+  if (first === undefined) return NOT_APPROVED_SENTENCES.state
+  // The first note about the pull request is what the Comment's headline says, so it stays in even after a limit.
+  const aboutPull = blocking.find((note) => !note.ownLimit)
+  const shown = rest.filter((note) => note.ownLimit || note === aboutPull)
+  return [first, ...shown].map((note) => note.because).join('; ')
 }
 
 /**
  * The sentence a posted Comment shows for a reason: the exact one when it is about the pull request,
- * otherwise a neutral clause that names no setting.
+ * otherwise a neutral clause that names no setting. For `state` it is the first clause about the pull
+ * request itself, or the neutral clause when every blocking note is a limit of PRowlet's own reading.
  */
 export function publicNotApprovedSentence(
   why: NotApprovedWhy,
   notes: readonly StateNote[],
 ): string {
   const voice = NOT_APPROVED_VOICE[why]
-  return voice === 'author' ? notApprovedSentence(why, notes) : PUBLIC_CLAUSES[voice]
+  if (voice !== 'author') return PUBLIC_CLAUSES[voice]
+  if (why !== 'state') return NOT_APPROVED_SENTENCES[why]
+  const blocking = blockingNotes(notes)
+  if (blocking.length === 0) return NOT_APPROVED_SENTENCES.state
+  const first = blocking.find((note) => !note.ownLimit)
+  return first?.because ?? PUBLIC_CLAUSES.left_to_reviewer
+}
+
+/**
+ * The bullet lines a posted Comment lists for the state notes: the blocking notes about the pull request
+ * itself, then the neutral sentence once when a reading limit also blocks and `sentence` (the line after
+ * "Not approved because:") is not already neutral.
+ */
+export function publicStateLines(notes: readonly StateNote[], sentence: string): string[] {
+  const shown = notes.filter((note) => note.blocks && !note.ownerSide)
+  const lines = shown.filter((note) => !note.ownLimit).map((note) => note.text)
+  const limited = shown.some((note) => note.ownLimit)
+  if (limited && !NEUTRAL_SENTENCES.has(sentence)) {
+    lines.push('Approving is left to the reviewer.')
+  }
+  return lines
 }

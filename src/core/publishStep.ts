@@ -20,8 +20,8 @@
 //                            lists, still requested) ─► one createCommentReview, or a draft when the look says no
 //                   approve: the same checks, then the approval's own last look (every approval gate over facts read
 //                            now) ─► the approval record ─► one createApprovalReview; when the look says no, the Comment
-//                            above goes out instead, and a Comment held back by the pull request's state alone leaves
-//                            a hold the head-move pass re-decides
+//                            above goes out instead, and a Comment held back by the pull request's state alone, or
+//                            by another reviewer's request for changes, leaves a hold the head-move pass re-decides
 //                   everything else: no write, a notice (or nothing)
 //
 // The result is what `finish` records in one transaction: the notification row, the outcome row
@@ -38,6 +38,7 @@ import {
   dryDraftNotification,
   dryPostedNotification,
   publisherNotification,
+  REASON_PREFIX,
 } from './notifications.js'
 import type { NewNotification, NotifiedJob, PublisherEvent } from './notifications.js'
 import { panelVerdict } from './panelVerdict.js'
@@ -82,6 +83,8 @@ export type ApprovalStepInput = {
   /** The repository id pinned when the repository was first read; null when none is. */
   repositoryPin: string | null
   acceptStaleApproval: boolean
+  /** The repository's `hold_for_others`, as of the start of the turn. */
+  holdForOthers: boolean
   /** The repository's `approve_requires_full_read`; absent counts as true. */
   requireFullRead?: boolean
   /** The owner's `prowlet approvals` switch: false when turned off, or when it could not be read. */
@@ -332,6 +335,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     approval: {
       state: prState ?? null,
       acceptStaleApproval: input.approval.acceptStaleApproval,
+      holdForOthers: input.approval.holdForOthers,
       ownerSwitch: input.approval.ownerSwitch,
       reviewedBaseRef: job.baseRef,
       ...(input.approval.requireFullRead === undefined
@@ -519,6 +523,10 @@ function recorded(
 
 const reasonOf = (decision: Decision): string => decision.reason
 
+/** Whether the reason can stop holding without the pull request's head moving. */
+const liftsByItself = (why: NotApprovedWhy | undefined): boolean =>
+  why === 'state' || why === 'others_changes_requested'
+
 /**
  * The pull request's state as notes for the body; a failed read, or a head other than the reviewed one, is one fixed note.
  * Where the repository approves, the stale-approval notes block unless the repository accepted that rule.
@@ -611,6 +619,7 @@ async function approvalLook(
         closed: live.state !== 'open' || live.merged,
       },
       requested: look.requested,
+      viewerLogin: input.state.login,
       // the review's own lenses were part of the decision this look follows
       intentRan: true,
       // the setting is read again, so a guard switched on after the decision still holds the approval back
@@ -635,18 +644,18 @@ function posted(
   notApprovedWhy?: NotApprovedWhy,
   notApprovedText?: string,
 ): PublishStepResult {
-  // A Comment held back from approval by the pull request's state alone leaves a hold the head-move pass re-decides.
+  // A Comment held back from approval by the pull request's state alone, or by another reviewer's standing
+  // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
   const decision = p.decision
   const holds =
-    notApprovedWhy === 'state' || (decision.kind === 'comment' && decision.notApproved === 'state')
+    liftsByItself(notApprovedWhy) ||
+    (decision.kind === 'comment' && liftsByItself(decision.notApproved))
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
       counts: countsOf(p.findings, true),
       // The Comment words this reason neutrally for the author; the owner is told the exact one.
-      ...(notApprovedText === undefined
-        ? {}
-        : { summary: `Not approved because: ${notApprovedText}.` }),
+      ...(notApprovedText === undefined ? {} : { summary: `${REASON_PREFIX}${notApprovedText}.` }),
     }),
     ...outcomeFor(
       input,

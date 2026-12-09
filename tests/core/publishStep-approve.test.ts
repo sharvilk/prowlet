@@ -187,24 +187,29 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       'the checks are still running',
     ],
     [
+      'a required check that has not reported',
+      { prState: clearState(HEAD, { checks: 'not_reported' }) },
+      'a required check has not reported',
+    ],
+    [
       'unreadable checks',
       { prState: clearState(HEAD, { checks: 'unreadable' }) },
-      'the checks could not be read',
+      'approving is left to the reviewer',
     ],
     [
       'behind a base that needs an up-to-date branch',
       { prState: clearState(HEAD, { behind: true, requiresUpToDate: 'yes' }) },
-      'the branch is behind its base, which needs it up to date',
+      'the branch is behind its base',
     ],
     [
       'behind with the requirement unknown',
       { prState: clearState(HEAD, { behind: 'unknown', requiresUpToDate: 'unknown' }) },
-      'whether the branch is behind its base could not be read',
+      'approving is left to the reviewer',
     ],
     [
       'a merge gate',
       { prState: clearState(HEAD, { checks: 'unknown', mergeGates: true }) },
-      'the base branch has merge rules PRowlet cannot check',
+      'approving is left to the reviewer',
     ],
     ['an unreadable state', { prState: 'throws' }, 'approving is left to the reviewer'],
     [
@@ -357,10 +362,44 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     assert.ok((drafted.w.created()[0]?.body ?? '').includes('does not dismiss approvals'))
   })
 
+  it('a state that could not be read is a limit: neutral in public, exact for the owner', async () => {
+    const t = build({ ...APPROVE, prState: 'throws' })
+    const step = await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes('Not approved because: approving is left to the reviewer.'), body)
+    assert.ok(!body.includes('could not be read'), body)
+    assert.equal(
+      step.notification?.summary,
+      "Not approved because: the pull request's state could not be read.",
+    )
+  })
+
+  it('a state read at another head is the unread note: the headline is about the pull request, the limit is one neutral bullet', async () => {
+    const t = build({ ...APPROVE, prState: clearState('d'.repeat(40)) })
+    await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes(`Not approved because: ${NOT_APPROVED_SENTENCES.head_moved}.`), body)
+    assert.equal(body.split('- Approving is left to the reviewer.').length, 2, body)
+    assert.ok(!body.includes('could not be read'), body)
+  })
+
   it('a state hold tells the owner the specific clause in the notification', async () => {
     const t = build({ ...APPROVE, prState: clearState(HEAD, { checks: 'failing' }) })
     const step = await t.step()
     assert.equal(step.notification?.summary, 'Not approved because: the checks have not passed.')
+  })
+
+  it('a required check that has not reported is told as that, to the author and to the owner, never as running', async () => {
+    const t = build({ ...APPROVE, prState: clearState(HEAD, { checks: 'not_reported' }) })
+    const step = await t.step()
+    assert.equal(
+      step.notification?.summary,
+      'Not approved because: a required check has not reported.',
+    )
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.ok(body.includes('a required check has not reported'), body)
+    assert.ok(body.includes('- Not approvable: a required check has not reported.'), body)
+    assert.ok(!body.includes('still running'), body)
   })
 
   it('a finding the verifier dropped is not approved over, and the owner is told the exact reason', async () => {
