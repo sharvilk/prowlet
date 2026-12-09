@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.9] - 2026-12-09
+
 ### Changed
 
 - A review whose text had a secret or a home path replaced by a `REDACTED` marker is no longer handed over with nothing
