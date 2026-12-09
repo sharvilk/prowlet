@@ -3226,7 +3226,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
     const again = new DatabaseSync(path)
     assert.equal(
       (again.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      14,
+      MIGRATIONS.length,
     )
     again.close()
   })
