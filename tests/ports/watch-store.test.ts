@@ -3186,7 +3186,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
     }
   })
 
-  it('upgrades a version 13 database to 14, keeping its rows, with the three tables empty and indexed', async () => {
+  it('upgrades a version 13 database to the current version, keeping its rows, with the three tables empty and indexed', async () => {
     const path = join(dir, 'v13.db')
     const { DatabaseSync } = await loadSqlite()
     const old = new DatabaseSync(path)
@@ -3206,7 +3206,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      14,
+      MIGRATIONS.length,
     )
     assert.ok(
       ['chat_turns', 'pull_retention', 'review_records'].every((t) => tableNames(raw).includes(t)),
