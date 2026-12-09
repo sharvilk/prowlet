@@ -54,6 +54,8 @@ export type Options = {
   /** Which call to sleep (counting from 1) records a fresh watch pass; never when absent. */
   passOnSleep?: number
   loaded?: boolean
+  /** After a bootout, how many `launchctl print` calls still find the job (it is still being torn down). */
+  stopsAfterPrints?: number
   /** The process id the service manager reports for the loaded service. */
   servicePid?: number
   /** systemd's ActiveState for the loaded unit (default `active`); `activating` is an auto-restart. */
@@ -96,7 +98,7 @@ export async function rig(options: Options = {}) {
   const terminal = scriptedTerminal(options.answers ?? [], options.interactive ?? false)
   const calls: string[] = []
   const envs: { line: string; env: Readonly<Record<string, string | undefined>> }[] = []
-  const state = { loaded: options.loaded ?? false, sleeps: 0 }
+  const state = { loaded: options.loaded ?? false, sleeps: 0, stopping: 0 }
   const tools = options.tools ?? {
     git: '/usr/bin/git',
     gh: '/opt/homebrew/bin/gh',
@@ -154,6 +156,10 @@ export async function rig(options: Options = {}) {
         const line = [file.split('/').pop(), ...args].join(' ')
         calls.push(line)
         envs.push({ line, env: runOptions?.env ?? {} })
+        if (line.startsWith('launchctl print') && state.stopping > 0) {
+          state.stopping--
+          return Promise.resolve(ran(0, 'dev.prowlet.service = {\n}\n'))
+        }
         if (
           line.startsWith('launchctl print') &&
           state.loaded &&
@@ -206,6 +212,7 @@ export async function rig(options: Options = {}) {
         }
         if (line.startsWith('launchctl bootout') || line.startsWith('systemctl --user disable')) {
           state.loaded = false
+          if (line.startsWith('launchctl bootout')) state.stopping = options.stopsAfterPrints ?? 0
         }
         return Promise.resolve(ran(0))
       },

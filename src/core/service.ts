@@ -80,6 +80,16 @@ const THROTTLE_SECONDS = 30
 export const EXIT_TIMEOUT_SECONDS = 180
 /** `launchctl bootout` waits for the loaded job to exit, up to that job's `ExitTimeOut`; this is how long it is given. */
 const BOOTOUT_TIMEOUT_MS = (EXIT_TIMEOUT_SECONDS + 30) * 1000
+/**
+ * How long to wait, after `launchctl bootout` returns or a bootstrap is refused, for launchd to finish tearing the old
+ * job down. It can still be stopping for a moment after bootout returns, and a bootstrap beside it is refused with
+ * exit 5; the job normally disappears within a second or two, so 30 s is generous without hanging a restart.
+ */
+const UNLOAD_WAIT_MS = 30_000
+/** How often the wait looks at whether the job is gone. */
+const UNLOAD_POLL_MS = 500
+/** What a refused bootstrap beside a still-stopping job reports (EIO). */
+const BOOTSTRAP_BUSY = 'exit 5'
 /** A Homebrew node's versioned path; the formula's `opt/<formula>/bin/node` link survives upgrades. */
 const HOMEBREW_NODE = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/
 
@@ -435,6 +445,33 @@ async function unitState(
 const isLoaded = async (ports: ServicePorts, kind: ServiceKind): Promise<boolean> =>
   (await unitState(ports, kind)).loaded
 
+/** Waits (by the injected clock and sleeper) until launchd no longer knows the job; false if it still does at the bound. */
+async function waitUntilUnloaded(ports: ServicePorts): Promise<boolean> {
+  const { clock, sleeper } = ports
+  const never = new AbortController().signal
+  const deadline = clock.now() + UNLOAD_WAIT_MS
+  for (;;) {
+    if (!(await isLoaded(ports, 'launchd'))) return true
+    if (clock.now() >= deadline) return false
+    await sleeper.sleep(UNLOAD_POLL_MS, never)
+  }
+}
+
+/**
+ * `launchctl bootstrap`, tried once more after exit 5 (launchd's refusal while the previous job is still going away):
+ * the retry happens only once the job is gone, and a job that stays loaded keeps the first refusal.
+ */
+async function bootstrapAgent(
+  ports: ServicePorts,
+  file: string,
+): Promise<{ ok: boolean; why: string; short: string; stdout: string }> {
+  const args = ['bootstrap', domain(ports.setup), file]
+  const first = await runTool(ports, LAUNCHCTL, args)
+  if (first.ok || first.short !== BOOTSTRAP_BUSY) return first
+  if (!(await waitUntilUnloaded(ports))) return first
+  return runTool(ports, LAUNCHCTL, args)
+}
+
 /** The process id the manager says the service is running as, if it says one. */
 export async function servicePid(ports: ServicePorts, kind: ServiceKind): Promise<number | null> {
   const { setup } = ports
@@ -637,9 +674,14 @@ async function rewriteLaunchd(
       reason: `the running service did not stop (${out.why}); it may still be finishing a GitHub write. Run \`prowlet restart\` again in a minute`,
     }
   }
+  if (!(await waitUntilUnloaded(ports))) {
+    return {
+      ok: false,
+      reason: `the running service did not stop (macOS still lists it ${UNLOAD_WAIT_MS / 1000} s after the stop); it may still be finishing a GitHub write. Run \`prowlet restart\` again in a minute`,
+    }
+  }
   const written = await write(contents)
-  const loaded =
-    written === null ? await runTool(ports, LAUNCHCTL, ['bootstrap', domain(setup), file]) : null
+  const loaded = written === null ? await bootstrapAgent(ports, file) : null
   if (loaded !== null && loaded.ok) {
     return {
       ok: true,
@@ -655,7 +697,7 @@ async function rewriteLaunchd(
       reason: `${refusal}. The service is not loaded and the previous startup file could not be put back: run \`prowlet service install\``,
     }
   }
-  const back = await runTool(ports, LAUNCHCTL, ['bootstrap', domain(setup), file])
+  const back = await bootstrapAgent(ports, file)
   return {
     ok: false,
     reason: back.ok
@@ -769,8 +811,14 @@ export async function installService(
           reason: `the running service did not stop (${out.why}); it may still be finishing a GitHub write. The new file is in place: run \`prowlet service install\` again in a minute`,
         }
       }
+      if (!(await waitUntilUnloaded(ports))) {
+        return {
+          ok: false,
+          reason: `the running service did not stop (macOS still lists it ${UNLOAD_WAIT_MS / 1000} s after the stop); it may still be finishing a GitHub write. The new file is in place: run \`prowlet service install\` again in a minute`,
+        }
+      }
     }
-    const ran = await runTool(ports, LAUNCHCTL, ['bootstrap', domain(setup), plan.file])
+    const ran = await bootstrapAgent(ports, plan.file)
     if (!ran.ok) {
       return { ok: false, reason: bootstrapRefused(setup, plan.file, ran.short) }
     }
