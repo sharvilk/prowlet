@@ -26,6 +26,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The window and the terminal UI show a pull request's review while it waits or runs: a card, a list row and the pull
   request screen say "Queued for review" (with its place in line) and then "Reviewing now". They appear on the
   next refresh, which is the screens' existing one.
+- Going back to an older PRowlet version after this update needs the state database copy from before the update: the
+  database moves to schema 16, which older versions refuse.
+- `prowlet restart` (and `prowlet service install`) waits until macOS has finished stopping the old service before
+  loading the new one, and tries once more after an exit 5, instead of leaving the service unloaded with the previous
+  startup file.
 
 ## [0.1.0-beta.8] - 2026-12-09
 

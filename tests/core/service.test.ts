@@ -192,6 +192,37 @@ describe('service install', () => {
     assert.ok((timeouts[0] ?? 0) >= (EXIT_TIMEOUT_SECONDS + 10) * 1000, String(timeouts[0]))
   })
 
+  it('install waits for a job that is still stopping after bootout, then loads the new file', async () => {
+    const r = await rig({
+      passOnSleep: 1,
+      files: { [PLIST]: OLD_PLIST },
+      loaded: true,
+      stopsAfterPrints: 3,
+    })
+    const { code, err } = await r.prowlet('service', 'install')
+    assert.equal(code, 0, err)
+    assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 1)
+  })
+
+  it('install retries once after a bootstrap refused with exit 5', async () => {
+    const r = await rig({ passOnSleep: 1, bootstrapResults: [ran(5)] })
+    const { code, err } = await r.prowlet('service', 'install')
+    assert.equal(code, 0, err)
+    assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 2)
+  })
+
+  it('install does not bootstrap beside a job that never finishes stopping', async () => {
+    const r = await rig({
+      files: { [PLIST]: OLD_PLIST },
+      loaded: true,
+      stopsAfterPrints: Number.POSITIVE_INFINITY,
+    })
+    const { code, err } = await r.prowlet('service', 'install')
+    assert.equal(code, 1)
+    assert.ok(err.includes('the running service did not stop'), err)
+    assert.ok(!r.calls.some((c) => c.startsWith('launchctl bootstrap')))
+  })
+
   it('a bootout that times out with the old service still loaded stops the reload before bootstrap and says so', async () => {
     const r = await rig({ files: { [PLIST]: OLD_PLIST }, loaded: true })
     const run = r.ports.processes.run
@@ -1149,7 +1180,7 @@ describe('prowlet restart', () => {
     })
 
     it('a restore write that fails says the service is not loaded', async () => {
-      const r = await rig({ ...stale, bootstrapResults: [ran(5)] })
+      const r = await rig({ ...stale, bootstrapResults: [ran(5), ran(5)] })
       const real = r.files.writeAtomic.bind(r.files)
       let writes = 0
       r.files.writeAtomic = (path, text, mode, privateFolder) => {
@@ -1164,7 +1195,7 @@ describe('prowlet restart', () => {
     })
 
     it('a refused bootstrap puts the previous file back and loads it', async () => {
-      const r = await rig({ ...stale, bootstrapResults: [ran(5)], passOnSleep: 1 })
+      const r = await rig({ ...stale, bootstrapResults: [ran(5), ran(5)], passOnSleep: 1 })
       const { code, err } = await r.prowlet('restart')
       assert.equal(code, 1)
       assert.ok(
@@ -1172,7 +1203,123 @@ describe('prowlet restart', () => {
         err,
       )
       assert.equal(r.files.files.get(PLIST)?.text, old)
+      assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 3)
+    })
+
+    it('a job still listed for a few polls after bootout is waited for, then loaded without a refusal', async () => {
+      const r = await rig({ ...stale, stopsAfterPrints: 3, passOnSleep: 1 })
+      const slept = r.clock.now()
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 0, err)
+      assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)
+      assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 1)
+      const bootout = r.calls.findIndex((c) => c.startsWith('launchctl bootout'))
+      const bootstrap = r.calls.findIndex((c) => c.startsWith('launchctl bootstrap'))
+      const prints = r.calls
+        .slice(bootout, bootstrap)
+        .filter((c) => c.startsWith('launchctl print'))
+      assert.equal(prints.length, 4, 'three polls that still find it, one that does not')
+      assert.ok(r.clock.now() - slept >= 1_500, 'it waited by the injected sleeper')
+    })
+
+    it('a bootstrap refused with exit 5 once is tried again once the job is gone', async () => {
+      const r = await rig({ ...stale, bootstrapResults: [ran(5)], passOnSleep: 1 })
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 0, err)
+      assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)
       assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 2)
+    })
+
+    it('a refusal that is not exit 5 is not retried', async () => {
+      const r = await rig({ ...stale, load: ran(1), passOnSleep: 1 })
+      const { code } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 2)
+    })
+
+    it('a job that never goes away within the wait is not bootstrapped beside, and the file is untouched', async () => {
+      const r = await rig({ ...stale, stopsAfterPrints: Number.POSITIVE_INFINITY })
+      const began = r.clock.now()
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.ok(r.clock.now() - began >= 30_000, 'it waited out the bound')
+      assert.ok(err.includes('the running service did not stop'), err)
+      assert.ok(err.includes('again in a minute'), err)
+      assert.ok(!r.calls.some((c) => c.startsWith('launchctl bootstrap')))
+      assert.equal(r.files.writes.length, 0)
+      assert.equal(r.files.files.get(PLIST)?.text, old)
+    })
+
+    it('a refusal while the job is still listed gets no retry and keeps the first refusal', async () => {
+      const r = await rig({
+        ...stale,
+        bootstrapResults: [ran(5)],
+        listedAfterRefusal: Number.POSITIVE_INFINITY,
+        passOnSleep: 1,
+      })
+      const began = r.clock.now()
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.ok(err.includes('`launchctl bootstrap` failed (exit 5);'), err)
+      assert.ok(r.clock.now() - began >= 30_000, 'it waited out the bound')
+      assert.equal(
+        r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length,
+        2,
+        'the refused new file, then the previous one: no retry of the new file',
+      )
+    })
+
+    it('a print that errors during the wait is not "gone": it keeps polling until the job is really gone', async () => {
+      const r = await rig({ ...stale, printErrors: 4, passOnSleep: 1 })
+      const began = r.clock.now()
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 0, err)
+      assert.ok(r.clock.now() - began >= 2_000, 'four failed prints are four polls')
+      const bootout = r.calls.findIndex((c) => c.startsWith('launchctl bootout'))
+      const bootstrap = r.calls.findIndex((c) => c.startsWith('launchctl bootstrap'))
+      const prints = r.calls
+        .slice(bootout, bootstrap)
+        .filter((c) => c.startsWith('launchctl print'))
+      assert.equal(prints.length, 5, 'four errors, then the answer that the job is gone')
+      assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 1)
+    })
+
+    it('a print that keeps erroring is treated as still loaded at the bound: no bootstrap', async () => {
+      const r = await rig({ ...stale, printErrors: Number.POSITIVE_INFINITY })
+      const began = r.clock.now()
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.ok(err.includes('the running service did not stop'), err)
+      assert.ok(r.clock.now() - began >= 30_000, 'it waited out the bound')
+      assert.ok(!r.calls.some((c) => c.startsWith('launchctl bootstrap')))
+      assert.equal(r.files.writes.length, 0)
+    })
+
+    it('the retry after exit 5 comes only after a pause of at least one poll, even when the job is already gone', async () => {
+      const r = await rig({ ...stale, bootstrapResults: [ran(5)], passOnSleep: 1 })
+      const run = r.ports.processes.run
+      const at: number[] = []
+      r.ports.processes.run = (file, args, o) => {
+        if (args[0] === 'bootstrap') at.push(r.clock.now())
+        return run(file, args, o)
+      }
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 0, err)
+      assert.equal(at.length, 2)
+      assert.ok((at[1] ?? 0) - (at[0] ?? 0) >= 500, `paused ${(at[1] ?? 0) - (at[0] ?? 0)} ms`)
+    })
+
+    it('the rollback waits and retries the same way when its bootstrap meets the race', async () => {
+      const r = await rig({
+        ...stale,
+        bootstrapResults: [ran(5), ran(5), ran(5)],
+        passOnSleep: 1,
+      })
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.ok(err.includes('the service is running as before'), err)
+      assert.equal(r.files.files.get(PLIST)?.text, old)
+      assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 4)
     })
 
     it('both bootstraps refused says plainly that the service is not loaded', async () => {
