@@ -104,7 +104,7 @@ describe('the inbox screen, plain', () => {
     const asked = render(keys(inbox(), 'd'), plainView(80, 12))
     assert.equal(asked[11], ' Dismiss acme/api#412 from your inbox on this Mac only? (y/n)')
     const review = render(keys(inbox(), 'R'), plainView(80, 12))
-    assert.equal(review[11], ' Review again acme/api#412? It says if already reviewed. (y/n)')
+    assert.equal(review[11], ' Review again acme/api#412? It costs one review when it runs. (y/n)')
   })
 
   it('ends every question with (y/n) and keeps the number of a long name', () => {
@@ -163,6 +163,27 @@ describe('the other screens, plain', () => {
       '  history',
       '    2 h ago review finished: a draft was left',
     ])
+  })
+
+  it('shows a queued and a running review on the list and in the detail', () => {
+    const queued = initialState(
+      snapshot({ needsYou: [item({ id: 42, review: { state: 'queued', place: 3 } })], recent: [] }),
+    )
+    const list = render(queued, plainView(100, 12)).join('\n')
+    assert.ok(list.includes('Queued for review · place 3'))
+    const detail = render(keys(queued, 'enter'), plainView(100, 20)).join('\n')
+    assert.ok(detail.includes('  review        Queued for review · place 3'))
+    const running = initialState(
+      snapshot({ needsYou: [item({ id: 42, review: { state: 'reviewing' } })], recent: [] }),
+    )
+    assert.ok(
+      render(keys(running, 'enter'), plainView(100, 20))
+        .join('\n')
+        .includes('  review        Reviewing now'),
+    )
+    const none = render(keys(inbox(), 'enter'), plainView(100, 20)).join('\n')
+    assert.equal(none.includes('Queued for review'), false)
+    assert.equal(none.includes('Reviewing now'), false)
   })
 
   it('the detail screen wraps the link and scrolls', () => {

@@ -185,6 +185,24 @@ const JOB_WORDS = {
   superseded: 'Replaced by a newer commit',
   dropped: 'Dropped',
 }
+/** What a pull request's review is doing now: queued (with its place in line) or being reviewed; null when neither. */
+export function reviewWords(review) {
+  if (review === null || typeof review !== 'object') return null
+  if (review.state === 'reviewing') return 'Reviewing now'
+  if (review.state === 'queued') {
+    return Number.isInteger(review.place) && review.place > 0
+      ? `Queued for review · place ${review.place}`
+      : 'Queued for review'
+  }
+  return null
+}
+
+/** The tag for a review in progress or waiting; null when there is none. */
+function reviewTag(review) {
+  const words = reviewWords(review)
+  return words === null ? null : h('span', { class: 'tag t-neu review-now' }, words)
+}
+
 const ATTEMPT_WORDS = { done: 'Finished', failed: 'Failed', stopped: 'Stopped' }
 
 const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 7) : '')
@@ -293,7 +311,7 @@ export function confirmView(action) {
       }
     case 'review-again':
       return {
-        text: `Review ${name} again? It costs one review when it runs; PRowlet says if it is already reviewed at its current head.`,
+        text: `Review ${name} again? It costs one review when it runs, at the commit PRowlet last read; a head it already approved stays as it is.`,
         confirm: 'Review again',
       }
     case 'pause':
@@ -525,6 +543,7 @@ function card(item, now) {
         { class: 'meta' },
         pullTag(item.repo, item.number),
         kindTag(item.kind, item.counts),
+        reviewTag(item.review),
         item.why === null ? null : h('span', { class: 'why-text' }, item.why),
         waitNode(item.at, now),
       ),
@@ -552,6 +571,7 @@ function recentRow(item, now) {
     pullTag(item.repo, item.number),
     pullText(item.repo, item.number, `recent-${item.id}`, item.title, 'ttl'),
     kindTag(item.kind, item.counts),
+    reviewTag(item.review),
     h('span', { class: 'when' }, when),
   )
 }
@@ -957,6 +977,7 @@ export function pullView(doc, now, tab = 'detail') {
       h('span', {}, name),
     ),
     h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'wrap', title }, title),
+    reviewTag(doc.review) === null ? null : h('p', { class: 'meta' }, reviewTag(doc.review)),
     h(
       'div',
       { class: 'acts' },

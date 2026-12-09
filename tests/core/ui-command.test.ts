@@ -748,7 +748,7 @@ describe('prowlet tui keys that act, through the same commands', () => {
     const rig = await start()
     await opened(rig)
     rig.screen.press('R')
-    await shows(rig, 'Review again acme/api#412? It says if already reviewed. (y/n)')
+    await shows(rig, 'Review again acme/api#412? It costs one review when it runs. (y/n)')
     rig.screen.press('n')
     await shows(rig, 'cancelled')
     assert.equal(store.listJobs()[0]?.state, 'backlog')
@@ -781,6 +781,42 @@ describe('prowlet tui keys that act, through the same commands', () => {
       rig,
       'acme/api#412 has not been seen asking for your review, so there is nothing to queue',
     )
+    await rig.stop()
+  })
+})
+
+describe('prowlet tui: review again at the same head', () => {
+  it('R queues a reviewed head again; the screen then shows it queued, and reviewing once it is claimed', async () => {
+    seed()
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 412,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: true,
+        checkedAt: T0 - HOUR,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job(412), state: 'queued' },
+    )
+    store.finish(store.claimNext(T0)!.id, 'done', T0, 1)
+    const rig = await start()
+    await opened(rig)
+    rig.screen.press('R')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await shows(
+      rig,
+      'queued acme/api#412 (head aaaaaaa) to be reviewed again: it is reviewed when the next review may start',
+    )
+    rig.screen.press('r')
+    await shows(rig, 'Queued for review · place 1')
+    store.claimNext(T0)
+    rig.screen.press('r')
+    await shows(rig, 'Reviewing now')
     await rig.stop()
   })
 })

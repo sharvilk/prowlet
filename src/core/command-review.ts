@@ -6,7 +6,10 @@
 //   queued                       ──► moved up, attempts kept        "was already queued; it now goes ahead"
 //   reviewing                    ──► nothing changes                "being reviewed now"
 //   done in a dry run            ──► queued, attempts back at 0     "queued ..."
-//   done (live)                  ──► nothing changes                "already reviewed at this head"
+//   done (live)                  ──► queued again for the same      "queued ... to be reviewed again"
+//                                    head, asked for, attempts 0
+//   done with an approval on     ──► nothing changes                "already reviewed at this head"
+//     record for that head
 //   no job for it                ──► exit 1                         "no review request seen"
 //   repository not allow-listed  ──► exit 2
 //
@@ -64,6 +67,21 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
           `queued ${label}${sha === null ? '' : ` (head ${shortSha(sha)})`}: it is reviewed when the next review may start\n`,
         )
         return EXIT_OK
+      case 'again':
+        store.addEvent(
+          {
+            kind: 'requested',
+            repo: ref.repo,
+            number: ref.number,
+            headSha: sha,
+            detail: 'you asked for a review again: queued',
+          },
+          now,
+        )
+        context.io.out(
+          `queued ${label}${sha === null ? '' : ` (head ${shortSha(sha)})`} to be reviewed again: it is reviewed when the next review may start\n`,
+        )
+        return EXIT_OK
       case 'moved-up':
         context.io.out(
           `${label} was already queued; it now goes ahead of every review you did not ask for\n`,
@@ -74,7 +92,7 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
         return EXIT_OK
       case 'done':
         context.io.out(
-          `${label} was already reviewed at its current head${sha === null ? '' : ` (${shortSha(sha)})`}; a new commit queues it again\n`,
+          `${label} was already reviewed at its current head${sha === null ? '' : ` (${shortSha(sha)})`} and approved; a new commit queues it again\n`,
         )
         return EXIT_OK
       case 'none':

@@ -18,7 +18,7 @@ import { cleanLine, describeCounts, headline, quoteTitle } from './notifyEvent.j
 import type { Row, UiState } from './tui-state.js'
 import { pullKey, rowsOf, selectedRow } from './tui-state.js'
 import { INBOX_CANDIDATE_LIMIT } from './views.js'
-import type { InboxItem, PullView } from './views.js'
+import type { InboxItem, PullView, ReviewNow } from './views.js'
 
 export type ColorMode = 'none' | '256' | 'truecolor'
 
@@ -229,6 +229,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
         ),
         span(`${formatAge(item.ageMs)} ago`, tone('normal')),
         span(counts === '' ? '' : `  ${counts}`, tone('normal')),
+        span(item.review === null ? '' : `  ${reviewNowWords(item.review)}`, tone('bright')),
         span(item.title === '' ? '' : `  ${quoteTitle(safe(item.title))}`, tone('text')),
       ]
       if (selected) {
@@ -283,6 +284,10 @@ const JOB_STATES: Record<string, string> = {
   dropped: 'dropped',
 }
 
+/** What a pull request's review is doing right now, in words; the place in line is its turn in the queue. */
+export const reviewNowWords = (review: ReviewNow): string =>
+  review.state === 'reviewing' ? 'Reviewing now' : `Queued for review · place ${review.place}`
+
 const labeled = (label: string, value: string, width: number): Line[] => {
   const pad = 14
   return wrap(safe(value), Math.max(1, width - MARGIN.length - pad)).map((text, i) => [
@@ -314,6 +319,7 @@ function detailLines(state: UiState, width: number): Line[] {
   const counts = describeCounts(item.counts)
   lines.push(...labeled('findings', counts === '' ? 'none recorded' : counts, width))
   lines.push(...labeled('waiting', row.section === 'needs' ? 'yes, on you' : 'no', width))
+  if (item.review !== null) lines.push(...labeled('review', reviewNowWords(item.review), width))
   lines.push(blank(), [span(`${MARGIN}what PRowlet read`, 'normal')])
   const read: Line[] = []
   for (const job of pull?.jobs ?? []) {
@@ -371,7 +377,7 @@ const HELP: readonly (readonly [string, string])[] = [
   ['d', 'dismiss the selected item from your inbox on this Mac only; asks y/n'],
   [
     'R',
-    'review the pull request again (asks y/n); PRowlet says "already reviewed at its current head" when there is nothing new',
+    'review the pull request again, at the same head if nothing is new (asks y/n); a head it already approved stays as it is',
   ],
   ['p', 'pause reviewing, or resume when it is paused'],
   ['c', 'copy the pull request link (macOS pbcopy); shows it when it cannot copy'],
@@ -497,7 +503,7 @@ function confirmText(state: UiState, width: number): string | null {
   const [lead, full, short] =
     confirm.action === 'dismiss'
       ? ['Dismiss ', ' from your inbox on this Mac only? (y/n)', '? (y/n)']
-      : ['Review again ', '? It says if already reviewed. (y/n)', '? (y/n)']
+      : ['Review again ', '? It costs one review when it runs. (y/n)', '? (y/n)']
   // One cell for the leading space and one left empty, so the last column is never written.
   const room = Math.max(0, width - 2)
   for (const rest of [full, short]) {

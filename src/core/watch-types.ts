@@ -106,6 +106,10 @@ export type QueuedJob = {
   dry: boolean
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" and its team twin, and nothing else. */
   rereview: boolean
+  /** The owner asked for this review (`prowlet review`, or a head move of a job he asked for): it is claimed ahead of the ones nobody asked for. */
+  promoted: boolean
+  /** When it last failed or was given back, which sends it behind the jobs that have not; null when it never did. */
+  lastFailedAt: number | null
   createdAt: number
   updatedAt: number
 }

@@ -1421,7 +1421,7 @@ describe('what an action asks and says', () => {
       confirm: 'Dismiss',
     })
     assert.deepEqual(render.confirmView({ kind: 'review-again', ...pull }), {
-      text: 'Review acme/api#412 again? It costs one review when it runs; PRowlet says if it is already reviewed at its current head.',
+      text: 'Review acme/api#412 again? It costs one review when it runs, at the commit PRowlet last read; a head it already approved stays as it is.',
       confirm: 'Review again',
     })
     assert.match(
@@ -1595,6 +1595,54 @@ describe('what an action asks and says', () => {
     // the request is built from the checked action, never from the button's own text
     assert.match(app, /actionRequest\(action\)/)
     assert.equal(/innerHTML|eval\(|new Function/.test(app), false)
+  })
+})
+
+describe('a review that is queued or running', () => {
+  const words = (nodes: Node[]): string => build(nodes).texts.join('|')
+
+  it('says Queued for review, with its place in line, on the card and on the pull request screen', () => {
+    const review = { state: 'queued', place: 2 }
+    assert.ok(
+      words(render.homeView(inbox({ needsYou: [item({ review })] }), NOW)).includes(
+        'Queued for review · place 2',
+      ),
+    )
+    const pull = render.pullView(
+      {
+        repo: 'acme/api',
+        number: 412,
+        url: null,
+        title: 'Add retry to the uploader',
+        review,
+        jobs: [],
+        outcomes: [],
+        notifications: [],
+        activity: [],
+        truncated: false,
+      },
+      NOW,
+    )
+    assert.ok(words(pull).includes('Queued for review · place 2'))
+  })
+
+  it('says Reviewing now while it is being reviewed, and nothing when there is no review', () => {
+    assert.ok(
+      words(
+        render.homeView(inbox({ needsYou: [item({ review: { state: 'reviewing' } })] }), NOW),
+      ).includes('Reviewing now'),
+    )
+    const idle = words(render.homeView(inbox({ needsYou: [item({ review: null })] }), NOW))
+    assert.equal(idle.includes('Queued for review'), false)
+    assert.equal(idle.includes('Reviewing now'), false)
+    const odd = words(
+      render.homeView(
+        inbox({ needsYou: [item({ review: { state: 'queued', place: 'x' } })] }),
+        NOW,
+      ),
+    )
+    assert.ok(odd.includes('Queued for review'))
+    assert.equal(odd.includes('place'), false)
   })
 })
 

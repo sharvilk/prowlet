@@ -329,13 +329,13 @@ describe('the queue', () => {
     store.close()
   })
 
-  it('asking for a job done in a dry run queues it again, and a job done live stays done', async () => {
+  it('asking for a job done in a dry run queues it again, and a job done live queues again for the same head', async () => {
     const store = await openWatchStore(':memory:')
     store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
     store.saveCheck(check({ number: 2, checkedAt: 2 }), job({ number: 2 }))
     store.finish(store.claimNext(10)!.id, 'done', 11, 1, true)
     store.finish(store.claimNext(12)!.id, 'done', 13, 1, false)
-    assert.equal(store.requestReview('acme/api', 2, 20), 'done')
+    assert.equal(store.requestReview('acme/api', 2, 20), 'again')
     assert.equal(store.requestReview('acme/api', 1, 21), 'queued')
     const one = store.listJobs().find((j) => j.number === 1)
     assert.deepEqual([one?.state, one?.attempts], ['queued', 0])
@@ -989,8 +989,64 @@ describe('asking for a review, the history and the pause switch', () => {
     const claimed = claim(store)
     assert.equal(store.requestReview('acme/api', 1, 160), 'reviewing')
     store.finish(claimed.id, 'done', 170, 0)
-    assert.equal(store.requestReview('acme/api', 1, 180), 'done')
-    assert.equal(store.listJobs()[0]?.updatedAt, 170)
+    assert.equal(store.requestReview('acme/api', 1, 180), 'again')
+    assert.equal(store.listJobs()[0]?.updatedAt, 180)
+    store.close()
+  })
+
+  it('asking again for a job done live queues the same job: asked-for, attempts 0, claimed ahead of unasked ones, the same head', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 2, checkedAt: 2 }), job({ number: 2 }))
+    store.finish(store.claimNext(10)!.id, 'done', 11, 1, false)
+    const done = store.listJobs().find((j) => j.number === 1)!
+    assert.equal(store.requestReview('acme/api', 1, 20), 'again')
+    const again = store.listJobs().find((j) => j.number === 1)!
+    assert.deepEqual(
+      [again.id, again.headSha, again.state, again.promoted, again.attempts, again.lastFailedAt],
+      [done.id, done.headSha, 'queued', true, 0, null],
+    )
+    assert.equal(store.listJobs().length, 2, 'no second job for the head')
+    assert.equal(store.claimNext(21)?.number, 1, 'asked for: ahead of the job nobody asked for')
+    assert.equal(store.requestReview('acme/api', 1, 22), 'reviewing')
+    store.close()
+  })
+
+  it('never queues a head with an approval on record: an approved outcome, a held approval or an approval record', async () => {
+    const outcome = (kind: 'approved' | 'posted', postedHead: string): NewOutcome => ({
+      kind,
+      reviewId: 9,
+      postedHead,
+      repositoryId: 'R_1',
+      ...(kind === 'posted' ? { holdsApproval: true as const } : {}),
+    })
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    store.saveCheck(check({ number: 2, checkedAt: 2 }), job({ number: 2 }))
+    store.saveCheck(check({ number: 3, checkedAt: 3 }), job({ number: 3 }))
+    store.saveCheck(check({ number: 4, checkedAt: 4 }), job({ number: 4 }))
+    const first = store.claimNext(10)!
+    store.finish(first.id, 'done', 11, 0, false, undefined, outcome('approved', first.headSha))
+    const second = store.claimNext(12)!
+    store.finish(second.id, 'done', 13, 0, false, undefined, outcome('posted', second.headSha))
+    const third = store.claimNext(14)!
+    store.logApproval('acme/api', third.number, third.headSha, 15)
+    store.finish(third.id, 'done', 16, 0, false)
+    const fourth = store.claimNext(17)!
+    store.finish(fourth.id, 'done', 18, 0, false, undefined, {
+      kind: 'needs_you',
+      reviewId: null,
+      postedHead: fourth.headSha,
+      repositoryId: 'R_1',
+    })
+    assert.deepEqual(
+      [1, 2, 3, 4].map((n) => store.requestReview('acme/api', n, 30)),
+      ['done', 'done', 'done', 'again'],
+    )
+    assert.deepEqual(
+      store.listJobs().map((j) => j.state),
+      ['done', 'done', 'done', 'queued'],
+    )
     store.close()
   })
 
@@ -3299,12 +3355,12 @@ describe('review records, questions and retention rows (migration 14)', () => {
     store.close()
   })
 
-  it('writes nothing for a second record of one job or for an invalid one', async () => {
+  it('replaces the record of a job reviewed again, and writes nothing for an invalid one', async () => {
     const store = await openWatchStore(':memory:')
     store.saveReviewRecord(record())
-    assert.throws(() => store.saveReviewRecord(record({ draftText: 'other' })))
+    store.saveReviewRecord(record({ draftText: 'other' }))
     assert.equal(store.listReviewRecords('acme/api', 7).length, 1)
-    assert.equal(store.getLatestReviewRecord('acme/api', 7)?.draftText, 'the draft')
+    assert.equal(store.getLatestReviewRecord('acme/api', 7)?.draftText, 'other')
     assert.throws(() => store.saveReviewRecord(record({ jobId: 5, headSha: 'abc' })))
     assert.throws(() => store.saveReviewRecord(record({ jobId: 6, gate: 'MAYBE' as 'PASS' })))
     assert.throws(() => store.saveReviewRecord(record({ jobId: 7, number: 0 })))

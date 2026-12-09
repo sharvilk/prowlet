@@ -78,7 +78,8 @@ version, and says what to do about anything that is not right. A warning is advi
 
 The first time PRowlet runs it records the review requests that are already waiting as a backlog and reviews none of
 them; only requests that arrive afterwards are reviewed automatically. `prowlet queue` lists the backlog, and
-`prowlet review owner/repo#123` queues one of them.
+`prowlet review owner/repo#123` queues one of them. It also reviews a pull request again at the head PRowlet already
+reviewed (after an upgrade, or for an item that needs you), unless PRowlet approved that head.
 
 ## Which GitHub account
 
@@ -517,7 +518,7 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `r` | read the records again now (it also does so by itself every 7 seconds) |
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
-| `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`, so PRowlet replies "already reviewed at its current head" when there is nothing new |
+| `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`: a head that was already reviewed is queued again and the notice says so (a head PRowlet approved stays as it is); the list and the detail then show "Queued for review" and "Reviewing now" |
 | `c` | copy the pull request link with `pbcopy`; when that fails it shows the link instead |
 | `o` | open the pull request link where `open_links_with` says (your default browser unless set); when it cannot, it shows the link instead |
 | `q`, Ctrl-C | quit |
@@ -559,7 +560,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
 | **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the page's own sentence ("Paused. No review starts until you resume; ...", "Already paused ...", "Not paused") |
-| **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ...", or "already reviewed at its current head" when there is nothing new, or "being reviewed now" |
+| **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ..." (also "queued ... to be reviewed again" for a head that was already reviewed), or "being reviewed now", or "already reviewed at its current head ... and approved"; the card and the pull request screen then show "Queued for review · place N" and, once it starts, "Reviewing now" |
 | **Dismiss** | each card on Home (everything there waits on you), and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
 
 **Copy link** and the two tabs are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
@@ -568,7 +569,7 @@ read-only box, already selected, to copy by hand, and says so. **Open in GitHub*
 
 Every action button first asks in a dialog that names the pull request and says what will happen ("Dismiss acme/api#412 from
 your inbox on this Mac? Nothing changes on GitHub."; "Review acme/api#412 again? It costs one review when it
-runs; PRowlet says if it is already reviewed at its current head."). Focus moves into the dialog on Cancel, Esc cancels
+runs, at the commit PRowlet last read; a head it already approved stays as it is."). Focus moves into the dialog on Cancel, Esc cancels
 and returns focus to the button, and Enter on the confirm button confirms. While a request is running every action
 button is disabled; afterwards the answer is shown at the top and announced once, and the screen reads again. The page words the
 answers of Pause and Resume itself ("Paused. No review starts until you resume; ..."), and the other answers are the

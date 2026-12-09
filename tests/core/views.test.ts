@@ -18,6 +18,7 @@ import {
   inboxView,
   pullRequestLink,
   pullView,
+  reviewNow,
   usageView,
 } from '../../src/core/views.js'
 import type { HealthInput } from '../../src/core/views.js'
@@ -73,6 +74,8 @@ const job = (over: Partial<QueuedJob> = {}): QueuedJob => ({
   failure: null,
   findings: null,
   dry: false,
+  promoted: false,
+  lastFailedAt: null,
   rereview: false,
   createdAt: NOW - 2 * HOUR,
   updatedAt: NOW - 2 * HOUR,
@@ -319,6 +322,29 @@ describe('inboxView: a superseded item', () => {
       ],
     )
     assert.equal(view.counts.needsYou, 1)
+  })
+
+  it('is hidden by a later review result for the same head (a review asked for again), not by a failure or a reminder', () => {
+    const old = note({ kind: 'needs_you' })
+    assert.deepEqual(inbox([old, note({ kind: 'posted' })]).counts, { needsYou: 0, superseded: 1 })
+    assert.deepEqual(inbox([old, note({ kind: 'approved' })]).counts, {
+      needsYou: 0,
+      superseded: 1,
+    })
+    assert.deepEqual(inbox([old, note({ kind: 'no_findings' })]).counts, {
+      needsYou: 0,
+      superseded: 1,
+    })
+    assert.equal(inbox([old, note({ kind: 'failed' })]).counts.needsYou, 1)
+  })
+
+  it('comes back when the review asked for again needs the owner too: only the newer item stands', () => {
+    const old = note({ kind: 'needs_you' })
+    const again = note({ kind: 'needs_you' })
+    assert.deepEqual(
+      inbox([old, again]).needsYou.map((i) => i.id),
+      [again.id],
+    )
   })
 
   it('is not hidden by a notice about a different pull request', () => {
@@ -648,5 +674,63 @@ describe('activityView and usageView', () => {
     assert.equal(view.notifications[0]?.waiting, true)
     assert.equal(view.activity.length, 1)
     assert.equal(view.jobs[0]?.state, 'queued')
+  })
+})
+
+describe('the review of a pull request right now', () => {
+  const at = (over: Partial<QueuedJob>): QueuedJob => job({ id: nextId++, ...over })
+
+  it('is null with no queued or reviewing job, and counts only those', () => {
+    assert.equal(reviewNow([], 'acme/api', 412), null)
+    assert.equal(
+      reviewNow([at({ state: 'done' }), at({ state: 'backlog' })], 'acme/api', 412),
+      null,
+    )
+  })
+
+  it('says reviewing before queued', () => {
+    assert.deepEqual(
+      reviewNow([at({ state: 'queued' }), at({ state: 'reviewing' })], 'acme/api', 412),
+      {
+        state: 'reviewing',
+      },
+    )
+  })
+
+  it('gives the place in the claim order: asked-for first, a failed job behind, then oldest first', () => {
+    const jobs = [
+      at({ number: 1, createdAt: 1 }),
+      at({ number: 2, createdAt: 2, promoted: true }),
+      at({ number: 3, createdAt: 3, promoted: true, lastFailedAt: 5 }),
+      at({ number: 4, createdAt: 0 }),
+    ]
+    const place = (n: number): unknown => reviewNow(jobs, 'acme/api', n)
+    assert.deepEqual(place(2), { state: 'queued', place: 1 })
+    assert.deepEqual(place(4), { state: 'queued', place: 2 })
+    assert.deepEqual(place(1), { state: 'queued', place: 3 })
+    assert.deepEqual(place(3), { state: 'queued', place: 4 })
+    assert.equal(place(99), null)
+  })
+
+  it('is on the inbox items and the pull request view, and reads the place from the whole queue', () => {
+    const mine = at({ number: 412, promoted: true, createdAt: 50 })
+    const other = at({ number: 7, promoted: true, createdAt: 10 })
+    const view = inbox([note({ kind: 'needs_you' })], [other, mine])
+    assert.deepEqual(view.needsYou[0]?.review, { state: 'queued', place: 2 })
+    const pull = pullView({
+      repo: 'acme/api',
+      number: 412,
+      notifications: [],
+      jobs: [mine],
+      queue: [other, mine],
+      outcomes: [],
+      events: [],
+      state: INITIAL_WATCH_STATE,
+      now: NOW,
+    })
+    assert.deepEqual(pull.review, { state: 'queued', place: 2 })
+    const reviewing = inbox([note({ kind: 'needs_you' })], [at({ state: 'reviewing' })])
+    assert.deepEqual(reviewing.needsYou[0]?.review, { state: 'reviewing' })
+    assert.equal(inbox([note({ kind: 'needs_you' })]).needsYou[0]?.review, null)
   })
 })

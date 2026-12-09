@@ -52,7 +52,16 @@ export type TokenSource = {
 /** A job as the watcher first describes it: the store adds its id and times. */
 export type NewJob = Omit<
   QueuedJob,
-  'id' | 'createdAt' | 'updatedAt' | 'attempts' | 'failure' | 'findings' | 'dry' | 'rereview'
+  | 'id'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'attempts'
+  | 'failure'
+  | 'findings'
+  | 'dry'
+  | 'rereview'
+  | 'promoted'
+  | 'lastFailedAt'
 > & {
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" only. Absent means false. */
   rereview?: boolean
@@ -427,14 +436,17 @@ export type WatchStore = NotificationStore & {
    * back at 0 and its reason cleared, and stays asked-for if the head moves before it is claimed.
    * A `queued` job is moved up (`moved-up`): marked asked-for with its last-failure stamp cleared and its
    * attempts untouched, so it is claimed ahead of the jobs that never failed and were not asked for.
-   * `reviewing` and a job `done` in a live run change nothing; a job `done` in a dry run is queued
-   * again like a failed one, since a dry run published nothing; `none` means no job exists for it.
+   * `reviewing` changes nothing. A job `done` in a dry run is queued again like a failed one, since a dry
+   * run published nothing (`queued`). A job `done` in a live run is queued again for the same head
+   * (`again`, attempts at 0, asked-for) unless an approval is on record for that head (an `approved`
+   * outcome, a held approval or an approval record), which answers `done` and changes nothing; the earlier
+   * outcome stays until the new review's own replaces it. `none` means no job exists for it.
    */
   requestReview(
     repo: string,
     number: number,
     now: number,
-  ): 'queued' | 'moved-up' | 'reviewing' | 'done' | 'none'
+  ): 'queued' | 'again' | 'moved-up' | 'reviewing' | 'done' | 'none'
   /**
    * Keeps what each claude run of one review attempt used, under the job, the next attempt number (1 more than the
    * job's highest so far, whether the earlier attempts ended or failed) and the pass name, in one transaction. A

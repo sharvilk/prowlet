@@ -272,7 +272,8 @@ from there, and no GitHub request is made.
 | `backlog`, `failed` or `dropped` | `queued acme/api#7 (head 1a2b3c4): it is reviewed when the next review may start`; attempts back at 0, reason cleared | 0 |
 | `queued` | `acme/api#7 was already queued; it now goes ahead of every review you did not ask for` (it is marked asked-for and its last-failure stamp cleared, attempts kept, so it is claimed ahead of every job that was not asked for and every job that failed; among the asked-for jobs that never failed, the oldest (the one PRowlet filed first) still goes first) | 0 |
 | `reviewing` | `acme/api#7 is being reviewed now` | 0 |
-| `done` in a live run | `acme/api#7 was already reviewed at its current head (1a2b3c4); a new commit queues it again` | 0 |
+| `done` in a live run | `queued acme/api#7 (head 1a2b3c4) to be reviewed again: it is reviewed when the next review may start`; the same job goes back to `queued` for the same head, asked-for, attempts back at 0, and the history says `you asked for a review again: queued` | 0 |
+| `done` in a live run, with an approval on record for that head (an `approved` outcome, a held approval or an approval record) | `acme/api#7 was already reviewed at its current head (1a2b3c4) and approved; a new commit queues it again`; nothing changes, so a head is never approved twice | 0 |
 | `done` in a dry run | `queued acme/api#7 (head 1a2b3c4): it is reviewed when the next review may start`; a dry run published nothing, so it is queued again like a `failed` job | 0 |
 | none | `prowlet: acme/api#7 has not been seen asking for your review, so there is nothing to queue` | 1 |
 | the repository is not on the allow-list | `prowlet: acme/api is not on the allow-list; add it under [repos] in config.toml first` | 2 |

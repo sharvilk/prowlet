@@ -10,6 +10,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- Review again now reviews a pull request again at the same head. Pressing **Review again** in the window or `R` in the
+  terminal UI, or running `prowlet review <owner/repo#N>`, on a pull request whose current head was already reviewed
+  used to answer "already reviewed at its current head" and queue nothing, so an item that needs you could never be
+  reviewed again after an upgrade. It now queues a fresh review of that head, asked for (ahead of the reviews nobody
+  asked for), says `queued ... to be reviewed again`, and records "you asked for a review again: queued" in the
+  history. A head PRowlet approved is left as it is, so nothing is approved twice; a Comment PRowlet already posted for
+  the head is found and not posted again; and the needs-you item of the earlier review leaves the inbox when the new
+  review posts, and comes back only if the new review needs you too.
+- The window and the terminal UI show a pull request's review while it waits or runs: a card, a list row and the pull
+  request screen say "Queued for review" (with its place in line) and then "Reviewing now". They appear on the
+  next refresh, which is the screens' existing one.
+
 ## [0.1.0-beta.8] - 2026-12-09
 
 ### Added

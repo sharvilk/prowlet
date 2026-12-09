@@ -1146,10 +1146,38 @@ describe('prowlet review', () => {
     const claimed = store.claimNext(T0)!
     assert.equal((await h.run('review', 'acme/api#1')).out, 'acme/api#1 is being reviewed now\n')
     store.finish(claimed.id, 'done', T0, 1)
+    const again = await h.run('review', 'acme/api#1')
+    assert.equal(again.code, 0)
     assert.equal(
-      (await h.run('review', 'acme/api#1')).out,
-      `acme/api#1 was already reviewed at its current head (${sha(0xa1).slice(0, 7)}); a new commit queues it again\n`,
+      again.out,
+      `queued acme/api#1 (head ${sha(0xa1).slice(0, 7)}) to be reviewed again: it is reviewed when the next review may start\n`,
     )
+    const job = store.listJobs()[0]!
+    assert.deepEqual(
+      [job.state, job.promoted, job.attempts, job.headSha],
+      ['queued', true, 0, sha(0xa1)],
+    )
+    assert.deepEqual(
+      store
+        .listEvents(10)
+        .filter((e) => e.kind === 'requested')
+        .map((e) => e.detail),
+      ['you asked for a review again: queued'],
+    )
+  })
+
+  it('leaves a head that has an approval on record as it is: it is never reviewed or approved again', async () => {
+    const h = harness()
+    enqueue(1)
+    const claimed = store.claimNext(T0)!
+    store.logApproval('acme/api', 1, claimed.headSha, T0)
+    store.finish(claimed.id, 'done', T0, 1)
+    const out = (await h.run('review', 'acme/api#1')).out
+    assert.equal(
+      out,
+      `acme/api#1 was already reviewed at its current head (${sha(0xa1).slice(0, 7)}) and approved; a new commit queues it again\n`,
+    )
+    assert.equal(store.listJobs()[0]?.state, 'done')
   })
 
   it('exits 1 for a pull request never seen asking for the review', async () => {

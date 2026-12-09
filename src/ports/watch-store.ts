@@ -729,6 +729,8 @@ function toJob(row: Row): QueuedJob {
     findings: (row['findings'] as number | null) ?? null,
     dry: row['dry'] === 1,
     rereview: row['rereview'] === 1,
+    promoted: row['promoted'] === 1,
+    lastFailedAt: (row['last_failed_at'] as number | null) ?? null,
     createdAt: row['created_at'] as number,
     updatedAt: row['updated_at'] as number,
   }
@@ -1483,7 +1485,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       checkReviewRecord(record)
       transaction(() => {
         run(
-          `INSERT INTO review_records
+          `INSERT OR REPLACE INTO review_records
              (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses,
               posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1677,7 +1679,23 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           return 'moved-up'
         }
         if (state === 'reviewing') return 'reviewing'
-        if (state === 'done' && row['dry'] !== 1) return 'done'
+        if (state === 'done' && row['dry'] !== 1) {
+          // An approval stays the last word on its head: never queue another review over it.
+          const approval = get(
+            `SELECT 1 AS found FROM jobs j
+             WHERE j.id = ? AND (j.outcome = 'approved'
+               OR EXISTS (SELECT 1 FROM approval_holds h WHERE h.job_id = j.id)
+               OR EXISTS (SELECT 1 FROM approval_log a WHERE a.repo = j.repo AND a.number = j.number AND a.head_sha = j.head_sha))`,
+            row['id'] as number,
+          )
+          if (approval !== undefined) return 'done'
+          run(
+            `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
+            now,
+            row['id'] as number,
+          )
+          return 'again'
+        }
         run(
           `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
           now,

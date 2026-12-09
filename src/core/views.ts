@@ -57,6 +57,8 @@ export const INBOX_ROWS = 500
 export const INBOX_CANDIDATE_LIMIT = 1000
 
 const WAITING_KINDS: readonly NotifyKind[] = ['draft_ready', 'needs_you']
+/** A review's own result: a later one settles an item that waited on the owner, even for the same head (a review asked for again). */
+const RESULT_KINDS: readonly NotifyKind[] = ['approved', 'no_findings', 'posted']
 const RECENT_KINDS: readonly NotifyKind[] = ['approved', 'no_findings', 'posted', 'failed']
 const OUTSIDE_TEXT_MAX = 1000
 const REPO = /^[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}$/
@@ -201,6 +203,43 @@ export function readHealth(
 }
 
 // ---------------------------------------------------------------------------------------------
+// where a review stands
+
+/**
+ * A pull request's review right now: waiting in the queue (`place` is its turn, 1 for the next one claimed) or being
+ * reviewed. A pull request with neither has none (null).
+ */
+export type ReviewNow = { state: 'queued'; place: number } | { state: 'reviewing' }
+
+/**
+ * The review of one pull request from the jobs, which may be any list that holds every queued and reviewing job:
+ * a job being reviewed wins over a queued one. The place counts the queued jobs claimed before this one, in the
+ * store's claim order: jobs that never failed first (the ones the owner asked for ahead of the rest), then the ones
+ * that failed, the one that failed longest ago first, then oldest first.
+ */
+export function reviewNow(
+  jobs: readonly QueuedJob[],
+  repo: string,
+  number: number,
+): ReviewNow | null {
+  if (jobs.some((j) => j.state === 'reviewing' && j.repo === repo && j.number === number)) {
+    return { state: 'reviewing' }
+  }
+  const queued = jobs
+    .filter((j) => j.state === 'queued')
+    .sort(
+      (a, b) =>
+        Number(a.lastFailedAt !== null) - Number(b.lastFailedAt !== null) ||
+        (a.lastFailedAt ?? 0) - (b.lastFailedAt ?? 0) ||
+        Number(b.promoted) - Number(a.promoted) ||
+        a.createdAt - b.createdAt ||
+        a.id - b.id,
+    )
+  const at = queued.findIndex((j) => j.repo === repo && j.number === number)
+  return at < 0 ? null : { state: 'queued', place: at + 1 }
+}
+
+// ---------------------------------------------------------------------------------------------
 // inbox
 
 export type InboxItem = {
@@ -220,6 +259,8 @@ export type InboxItem = {
   ageMs: number
   /** `https://github.com/<owner>/<repo>/pull/<number>`, built from `repo` and `number`; null when there is no pull request. */
   url: string | null
+  /** The pull request's review right now (queued, with its place, or reviewing); null when none is. */
+  review: ReviewNow | null
 }
 
 export type InboxInput = {
@@ -259,7 +300,7 @@ export type InboxView = {
 
 const stamp = (n: StoredNotification): number => n.notifiedAt ?? n.createdAt
 
-function itemOf(n: StoredNotification, now: number): InboxItem {
+function itemOf(n: StoredNotification, now: number, jobs: readonly QueuedJob[] = []): InboxItem {
   const at = stamp(n)
   return {
     id: n.id,
@@ -272,6 +313,7 @@ function itemOf(n: StoredNotification, now: number): InboxItem {
     at,
     ageMs: Math.max(0, now - at),
     url: pullRequestLink(n.repo, n.number),
+    review: n.repo === null || n.number === null ? null : reviewNow(jobs, n.repo, n.number),
   }
 }
 
@@ -295,7 +337,7 @@ function isWaiting(n: StoredNotification, state: WatchState): boolean {
 
 /**
  * The pull request moved on after the item: a later notice about it for another head, a later item that
- * waits on the owner, or a job queued later for another head. The store alone says so; whether the
+ * waits on the owner, a later review result (approved, no findings, a Comment posted), or a job queued later for another head. The store alone says so; whether the
  * owner handled the item or GitHub closed the pull request is known once one of the service's checks (the
  * 4-hour reminder or the touch sweep) found it touched.
  */
@@ -311,7 +353,9 @@ function isSuperseded(
       !m.dry &&
       m.kind !== 'reminder' &&
       samePull(n, m) &&
-      (WAITING_KINDS.includes(m.kind) || (m.headSha !== null && m.headSha !== n.headSha)),
+      (WAITING_KINDS.includes(m.kind) ||
+        RESULT_KINDS.includes(m.kind) ||
+        (m.headSha !== null && m.headSha !== n.headSha)),
   )
   if (later) return true
   return jobs.some(
@@ -357,8 +401,8 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     generatedAt: now,
     counts: { needsYou: live.length, superseded: waiting.length - live.length },
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
-    needsYou: live.map((n) => itemOf(n, now)),
-    recent: recent.map((n) => itemOf(n, now)),
+    needsYou: live.map((n) => itemOf(n, now, jobs)),
+    recent: recent.map((n) => itemOf(n, now, jobs)),
     health,
   }
 }
@@ -451,6 +495,8 @@ export type PullInput = {
   number: number
   notifications: readonly StoredNotification[]
   jobs: readonly QueuedJob[]
+  /** Every queued and reviewing job of any pull request, for the place in line; `jobs` stands in when absent. */
+  queue?: readonly QueuedJob[]
   outcomes: readonly StoredOutcome[]
   events: readonly StoredEvent[]
   state: WatchState
@@ -463,6 +509,8 @@ export type PullView = {
   url: string | null
   /** The newest title any record carries, cleaned. */
   title: string | null
+  /** Its review right now: queued (with its place) or being reviewed; null when neither. */
+  review: ReviewNow | null
   /** The job states, newest first. */
   jobs: { id: number; state: QueueState; headSha: string; at: number }[]
   /** What the finished reviews did, newest first. */
@@ -493,6 +541,7 @@ export function pullView(input: PullInput): PullView {
         : newestNotification !== undefined
           ? cleanText(newestNotification.title, LIMITS.prTitle)
           : null,
+    review: reviewNow(input.queue ?? input.jobs, repo, number),
     jobs: jobs.map((j) => ({ id: j.id, state: j.state, headSha: j.headSha, at: j.updatedAt })),
     outcomes: input.outcomes
       .filter((o) => o.repo === repo && o.number === number)
