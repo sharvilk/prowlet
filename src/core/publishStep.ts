@@ -53,6 +53,7 @@ import type { Decision, PolicyInput, PullFacts as PolicyFacts } from './publicat
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, publish } from './publisher.js'
+import type { NitDetail } from './publishingSettings.js'
 import type {
   ApprovalHold,
   LivePull,
@@ -117,6 +118,10 @@ export type PublishStepInput = {
   footerFiles: number | null
   /** `[publishing] fold_duplicates`: post findings the cross-examiner called the same problem, inside one group, as one entry. */
   foldDuplicates: boolean
+  /** `[publishing] nit_detail`: what a posted nit shows. */
+  nitDetail: NitDetail
+  /** `[publishing] diagrams`: whether a posted finding carries its diagram. */
+  diagrams: boolean
   dry: boolean
   /** The watcher's state: the signed-in login, the owner's teams, the pause switch. */
   state: Pick<WatchState, 'login' | 'teamIds' | 'paused'>
@@ -808,6 +813,8 @@ async function liveEffect(
     deleted: p.deleted,
     binary: p.binary,
     footerFiles: input.footerFiles,
+    nitDetail: input.nitDetail,
+    diagrams: input.diagrams,
     ...(p.team === undefined ? {} : { team: p.team }),
     stateNotes: await stateNotesOf(input, repo, p),
     ownerLogin: p.viewer,

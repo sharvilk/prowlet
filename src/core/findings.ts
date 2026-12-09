@@ -75,9 +75,17 @@ export type TextSignals = {
   linksRemoved: number
   /** Invisible and bidirectional characters removed. */
   hiddenChars: number
+  /** Diagrams left out of a finding because they broke a rule (too long, too wide, not plain ASCII, or holding a secret or home path). The finding is kept. */
+  diagramsDropped: number
 }
 
-export const NO_SIGNALS: TextSignals = { secrets: 0, homePaths: 0, linksRemoved: 0, hiddenChars: 0 }
+export const NO_SIGNALS: TextSignals = {
+  secrets: 0,
+  homePaths: 0,
+  linksRemoved: 0,
+  hiddenChars: 0,
+  diagramsDropped: 0,
+}
 
 export function addSignals(a: TextSignals, b: TextSignals): TextSignals {
   return {
@@ -85,6 +93,7 @@ export function addSignals(a: TextSignals, b: TextSignals): TextSignals {
     homePaths: a.homePaths + b.homePaths,
     linksRemoved: a.linksRemoved + b.linksRemoved,
     hiddenChars: a.hiddenChars + b.hiddenChars,
+    diagramsDropped: a.diagramsDropped + b.diagramsDropped,
   }
 }
 
@@ -108,6 +117,8 @@ export type Finding = {
   evidence: string | null
   /** Replacement code, as the model wrote it. */
   suggestion: string | null
+  /** A small plain-text picture of a flow, an ordering, a race or a state change; null for most findings. */
+  diagram?: string | null
   /**
    * inline: the line (or range) is shown by one hunk of the diff, so a review comment can sit there.
    * general: it cannot be anchored (no line, a line outside the hunks, a deleted, renamed-away or
@@ -155,6 +166,9 @@ export const LIMITS = {
   body: 6000,
   evidence: 4000,
   suggestion: 4000,
+  /** A diagram: at most this many lines, each at most this many characters. */
+  diagramLines: 12,
+  diagramWidth: 100,
 } as const
 
 const MAX_LINE = 10_000_000
@@ -323,6 +337,39 @@ function readText(
   return { ok: true, value }
 }
 
+/** Printable ASCII only: a diagram is a picture made of plain characters. */
+const DIAGRAM_LINE = /^[\x20-\x7e]*$/
+
+/** Whether a diagram is within the line and width caps and plain ASCII. */
+export function diagramFits(text: string): boolean {
+  const lines = text.split('\n')
+  return (
+    lines.length <= LIMITS.diagramLines &&
+    lines.every((line) => line.length <= LIMITS.diagramWidth && DIAGRAM_LINE.test(line))
+  )
+}
+
+/**
+ * The diagram of a finding as it may be kept: cleaned like code, within the line and width caps, plain ASCII. A
+ * diagram that breaks a rule is left out and the finding stays; `dropped` counts it. A secret or a home path in one
+ * counts too, so the answer is not trusted any more than if it had been in another field.
+ */
+function readDiagram(value: unknown): { text: string | null; signals: TextSignals } {
+  const none = { text: null, signals: NO_SIGNALS }
+  if (value === undefined || value === null) return none
+  const dropped = (signals: TextSignals = NO_SIGNALS) => ({
+    text: null,
+    signals: { ...signals, diagramsDropped: 1 },
+  })
+  if (typeof value !== 'string') return dropped()
+  const done = scrubTextWhy(value, 'code')
+  if (!done.ok) return dropped()
+  const { text, signals } = done.value
+  if (signals.secrets > 0 || signals.homePaths > 0) return dropped(signals)
+  if (text === '') return { text: null, signals }
+  return diagramFits(text) ? { text, signals } : dropped(signals)
+}
+
 function readLine(
   item: Record<string, unknown>,
   field: 'line' | 'endLine',
@@ -427,6 +474,8 @@ export function validateFindings(
     const suggestion = readText(item, 'suggestion', position, false)
     if (!suggestion.ok) return suggestion
 
+    const diagram = readDiagram(item.diagram)
+
     const where = anchorOf(diff, path, line.value, endLine.value)
     if (where === null) {
       return reject('path-not-in-diff', `${position}: its "path" is not a file in the diff`)
@@ -483,7 +532,7 @@ export function validateFindings(
     }
     const signals = [cleanTitle, cleanBody, cleanEvidence, cleanSuggestion].reduce<TextSignals>(
       (sum, part) => (part === null ? sum : addSignals(sum, part.signals)),
-      NO_SIGNALS,
+      diagram.signals,
     )
     total = addSignals(total, signals)
     findings.push({
@@ -498,6 +547,7 @@ export function validateFindings(
       evidence: cleanEvidence === null || cleanEvidence.text === '' ? null : cleanEvidence.text,
       suggestion:
         cleanSuggestion === null || cleanSuggestion.text === '' ? null : cleanSuggestion.text,
+      diagram: diagram.text,
       anchor: where.anchor,
       source,
       signals,

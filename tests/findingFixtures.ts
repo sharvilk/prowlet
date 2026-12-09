@@ -53,6 +53,7 @@ export const finding = (id: string, over: Partial<Finding> = {}): Finding => ({
   body: `body ${id}`,
   evidence: null,
   suggestion: null,
+  diagram: null,
   anchor: 'inline',
   source: { pass: 'reviewer', lens: 'correctness' },
   signals: NO_SIGNALS,

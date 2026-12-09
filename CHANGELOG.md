@@ -12,12 +12,24 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Findings are concise. Every finder is told to give a title of one line (about 90 characters) and a body of at most
+  three short sentences (what breaks, the concrete case, what to do; one sentence for a nit), and the verifier,
+  cross-examination and tie-break reasons are one or two sentences. A posted nit is now one line, its place and title
+  (inline and in the Comment's list); set `[publishing] nit_detail = "full"` to post its body as before. A private draft
+  and the kept record keep every body.
+- A finding can carry a small plain-text `diagram` (at most 12 lines of 100 ASCII characters) when a flow, an ordering,
+  a race or a state change is clearer as a picture. It is cleaned like code, one that breaks a rule is dropped and the
+  finding kept, and a posted Comment shows it in a fenced `text` block no line of it can close. Set
+  `[publishing] diagrams = false` to leave diagrams out of posted Comments. `status` and `doctor` show either setting when
+  it differs from its default.
 - Severity is calibrated. Every pass that rates a severity (the trace, each lens, the top-up, the cross-examination, the
   verifier and the tie-break) now gets the same definitions: a missing or weak test is a nit unless it hides a real
   defect the change introduces (then the defect is the finding, at its own severity); style, naming and structure with
-  no behavioural effect are nits; and a compatibility, maintainability or performance concern with no visible effect in
-  the change is a nit. A concern that depends only on code outside the checkout (another service, an API's server side)
-  is not a finding (a statement that another system handles it does not make a claim outside-only), and the verifier refutes such a claim instead of leaving it as a
+  no behavioural effect are nits; and a compatibility, maintainability or performance concern with no visible effect because
+  of the change is a nit. Whether an attacker could reach a weakness is decided from code the pass can read: a statement
+  in the diff, a comment, a document or the pull request's text that another system blocks the attacker is a promise, and
+  never lowers a severity. A concern that depends only on code outside the checkout (another service, an API's server side)
+  is not a finding unless the diff itself shows the risk (a statement that another system handles it does not make a claim outside-only), and the verifier refutes such a claim instead of leaving it as a
   question for the author; a claim with any mechanism in the repository is checked as before.
 - A finding lowered to a nit no longer holds an approval by default. When the verifier corrected a finding down to a nit,
   or the tie-break settled it as one (each after reading the file and giving a reason), the nit is listed and the review
@@ -27,7 +39,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   a lens reported (correctness, intent, security, scrutiny, top-up) still holds it, and a finding the verifier was unsure
   of is still a question that holds, whichever pass found it. A draft still lists every refuted finding as refuted, and a
   posted Comment still lists none. Set `refuted_holds_approval = "all"` in a repository's entry to keep the old rule for
-  every refuted finding. A value of either setting that is not recognised holds like the stricter one. Both values are allowed on an `owner/*` entry. `prowlet approvals status` and `prowlet doctor`
+  every refuted finding. `config.toml` refuses any other value of either setting (the policy also holds on one, as defence in depth). Both values are allowed on an `owner/*` entry. `prowlet approvals status` and `prowlet doctor`
   show it when it is `all`.
 
 ## [0.1.0-beta.8] - 2026-12-09

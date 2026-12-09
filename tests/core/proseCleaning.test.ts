@@ -81,6 +81,7 @@ describe('the reproductions of the review: nothing renders live', () => {
         homePaths: 1,
         linksRemoved: 0,
         hiddenChars: 0,
+        diagramsDropped: 0,
       })
     }
   })

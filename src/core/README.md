@@ -1167,9 +1167,9 @@ fixed list sends them to the owner.
 | 22 | A changed file is on the fixed list (below) | needs-you | `sensitive_files` | yes |
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
-| 24 | PASS with a question above a nit, or a dropped (refuted) finding that holds: `dropped - refutedTrace` is above zero, or `dropped` itself when the repository's `refuted_holds_approval` is `all` | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
-| 24a | PASS whose only dropped findings are refuted trace candidates (`dropped` equals `refutedTrace`, `refuted_holds_approval` is `lens` or absent (any other value holds like `all`), no question) | a repository that does not post: draft (`dropped_findings`, the draft lists them as refuted); a posting one: the review goes on to the rows below as one with nits, so it can approve, and a Comment lists no refuted finding | `dropped_findings` | - |
-| 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`; absent or `false` is the default and the row does not apply; any other value holds): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); any value other than absent or `false` reads as `true` | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
+| 24 | PASS with a question above a nit, or a dropped (refuted) finding that holds: `dropped - refutedTrace` is above zero, or `dropped` itself when the repository's `refuted_holds_approval` is `all` (an unrecognised value reads as `all`; `config.toml` refuses any other value) | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
+| 24a | PASS whose only dropped findings are refuted trace candidates (`dropped` equals `refutedTrace`, `refuted_holds_approval` is `lens` or absent (any other value holds like `all`; `config.toml` refuses any other value), no question) | a repository that does not post: draft (`dropped_findings`, the draft lists them as refuted); a posting one: the review goes on to the rows below as one with nits, so it can approve, and a Comment lists no refuted finding | `dropped_findings` | - |
+| 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`; absent or `false` is the default and the row does not apply; any other value holds): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as `true` | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
 | 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one when `lowered_holds_approval` is true, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
@@ -1674,11 +1674,49 @@ over random decisions, findings and checks asserts that with the switch overridd
 `COMMENT`; `tests/lint/writer-calls.test.ts` keeps every file outside the writer, its type file and the few named in its
 table from naming the review calls.
 
+**What a posted review shows of a finding** (`[publishing] nit_detail` and `diagrams`; a private draft is not affected):
+
+```
+ Comment, nit_detail = "title" (default)         Comment, nit_detail = "full"
+   - `src/a.ts:20` **nit: title n**                 - `src/a.ts:20` **nit: title n**
+                                                      
+                                                      Rename it to match the file.
+ inline: **nit: title n**                         inline: **nit: title n** + blank line + body
+ blocking finding or question: heading, body, and diagram (if any and diagrams = true), always
+```
+
+A nit is one line (its place and title) by default, in the Comment's list and as an inline comment; a blocking finding
+and a question always keep their body. A nit shown by title is not counted in the "shown by title only because the
+review is too long" notice, and the folded-places sentence of a folded nit is not shown with it. A private draft (and a
+Comment left as a draft because the last look said no) always has every nit's body and every diagram, and the kept
+record holds the title, body and diagram of every finding.
+
+A finding's `diagram` (at most 12 lines of at most 100 characters, plain ASCII, checked by the validator and again by
+`asCleanedFinding`) follows the body (and the folded-places sentence) in a fenced block labelled `text`. The fence is
+`fenceFor(diagram)`: longer than any run of backticks in the diagram, so the diagram cannot close it, and everything in
+it is inert text. For example:
+
+````
+**major: Two workers can both claim one job**
+
+Both read the count before either writes it, so one increment is lost. Claim the job with an atomic update.
+
+```text
+A: read count (5)
+        B: read count (5)
+A: write 6
+        B: write 6      <- one increment is lost
+```
+````
+
+With `diagrams = false` a posted Comment leaves the diagram out. An unknown `nit_detail` or a `diagrams` that is not a
+boolean given to `publish` is `bad_input`; `config.toml` refuses them first.
+
 Text safety: findings are accepted only as `CleanedFinding`, made by `asCleanedFinding`, which re-runs the
 validator's cleaning over the title, body, evidence and suggestion and rejects anything that would change
 (raw model text, a mention, a link, a bot command, an HTML comment), a severity, category or anchor that is not
 one of the known values, any non-line-number location, and any field of the wrong type (`id`, `path`, `title` and `body`
-non-empty strings, `evidence` and `suggestion` a string or null, `source` and `signals` objects). A heading (`**severity: title**`) is made inert like
+non-empty strings, `evidence`, `suggestion` and `diagram` a string or null (a diagram must also fit the line and width caps), `source` and `signals` objects). A heading (`**severity: title**`) is made inert like
 the rest of the cleaned text, and starts with `**`, so no posted line can start like a bot command. The
 publisher also checks at publish time that each finding came from that function, so a cast does not get
 through. Only a finding's title and body are posted, never its evidence or suggestion: evidence is code kept as written
@@ -1940,14 +1978,14 @@ verdict malformed). The setting is `lens` unless the entry says `all`. Under `le
 A refuted lens finding (correctness, intent, security, scrutiny, top-up) holds either way, and a finding the verifier was
 unsure of is a question that holds either way, whichever pass found it. A repository that does not post still gets the
 private draft that lists every refuted finding as refuted, and a posted Comment still lists none. The setting is read
-when the review is decided. `prowlet approvals status` and `prowlet doctor` show it only when it is `all`.
+when the review is decided. `prowlet approvals status` and `prowlet doctor` show it only when it is `all`. `config.toml` refuses any other value; the policy also holds on one, as defence in depth.
 
 **A finding lowered to a nit (`lowered_holds_approval`).** A finding the verifier corrected from above a nit to a nit,
 or the tie-break settled as one, is listed with the nits and counted in the verdict's `lowered`. The setting is in a
 repository's entry, false unless the entry says `true`. False: the lowered nit is one more nit and the review can
 approve. True: it holds the approval like a dropped finding (a Comment whose line says approving is left to the
 reviewer). It is read when the review is decided, from the repository's entry, and is allowed on an `owner/*` entry
-(true is the stricter value). `prowlet approvals status` and `prowlet doctor` show it only when it is true.
+(true is the stricter value). `config.toml` refuses any other value (the policy also holds on one, as defence in depth). `prowlet approvals status` and `prowlet doctor` show it only when it is true.
 
 ```text
  /pulls/N/reviews ──readReviewList (publishFacts.ts, the one review reader; a network error, 5xx, 429 or rate-limit 403 is tried once more)
@@ -2405,7 +2443,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
-| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`; an unknown key is an unknown setting); `describePublishing` shows it in `status` and `doctor` only when it is `false`. `publishStep` hands it to `panelVerdict`. |
+| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`), `nit_detail` (`"title"` by default, or `"full"`; anything else is `publishing.nit_detail: must be "title" or "full"`) and `diagrams` (`true` by default; anything but a boolean is `publishing.diagrams: must be true or false (without quotes)`); an unknown key is an unknown setting, and a wrong value leaves that key's default. `describePublishing` shows each in `status` and `doctor` only when it differs from its default. `publishStep` hands `fold_duplicates` to `panelVerdict` and the other two to `publish`. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
@@ -2499,6 +2537,8 @@ max_gib = 20                   # a new clone is refused once the store is this b
 
 [publishing]                   # publishingSettings.ts
 # fold_duplicates = true       # findings the cross-examiner called the same problem are one entry; false posts every finding
+# nit_detail = "title"         # a posted nit shows its place and title; "full" adds its body (a draft always has it)
+# diagrams = true              # a posted finding carries its diagram, when it has one; false leaves it out (a draft keeps it)
 
 [rereview]                     # retention.ts: days a closed pull request's review record is kept
 # keep_review_days = 7         # a whole number of days; 0 keeps them for ever
@@ -3326,18 +3366,20 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   change does to a user or caller, and the lowest level that fits is chosen. A blocker breaks production, loses or
   exposes data, or is a security hole. A major is wrong behaviour in a real path a user or caller reaches. A minor is a
   real edge-case defect, or a compatibility, maintainability or performance cost a user or caller would see because of
-  this change. A nit is anything with no visible effect in this change: style, naming, wording, structure and tidiness
+  this change. A nit is anything with no visible effect because of this change: style, naming, wording, structure and tidiness
   with no behavioural effect; a missing or weak test, unless the missing test hides a real defect the change introduces
   (then that defect is reported at its own severity, not the missing test); a compatibility, maintainability or
   performance concern with no visible effect because of this change. Never a nit, whatever is visible today: a
   security weakness an attacker could reach, a real defect in code this change adds that nothing calls yet, and a
-  breaking change to an interface that callers outside the repository use are at least minor. A claim in the title,
+  breaking change to an interface that callers outside the repository use are at least minor. Whether an attacker could
+  reach it is decided from code the pass can read: a statement in the diff, a comment, a document or the pull request's
+  text that another system blocks the attacker is a promise, and never lowers a severity. A claim in the title,
   description or commit messages that the change does not do is major, and one it does only in part is minor; the intent
   pass rates each by these definitions.
 - **Code outside the checkout.** The passes that find problems (`OUTSIDE_CHECKOUT_FINDER`, inside the reading
   discipline for the trace and every lens, and in the top-up prompt) are told that a concern which depends only on code
-  outside the checkout (another service or application, the server side of an API, a deployed system) is not a finding;
-  a concern about what code the checkout does or lacks is not outside-only even when the harm lands elsewhere, and a
+  outside the checkout (another service or application, the server side of an API, a deployed system) is not a finding
+  unless the diff itself shows the risk; a concern about what code the checkout does or lacks is not outside-only even when the harm lands elsewhere, and a
   comment, document or pull request text saying another system handles it is no reason to drop it. The refuter is told
   the same: such a statement is a promise, not a refutation, and only code it can cite refutes the claim. The refuter (`OUTSIDE_CHECKOUT_REFUTER`)
   answers `refuted`, with a reason that starts "depends only on code outside the repository", for such a claim, never

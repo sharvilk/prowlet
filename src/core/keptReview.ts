@@ -37,7 +37,9 @@ function keptFinding(finding: PanelFinding, kept: boolean): KeptFinding {
     file: cleanForRecord(finding.path),
     line: finding.line,
     endLine: finding.endLine,
-    text: cleanForRecord(`${finding.title}\n${finding.body}`),
+    text: cleanForRecord(
+      `${finding.title}\n${finding.body}${finding.diagram == null ? '' : `\n${finding.diagram}`}`,
+    ),
     kept,
     lens: finding.lens,
     verdict: finding.verdict,

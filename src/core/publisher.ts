@@ -20,10 +20,12 @@ import {
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import type { Finding } from './findings.js'
-import { CATEGORIES, SEVERITIES, isAboveNit, scrubText } from './findings.js'
+import { CATEGORIES, SEVERITIES, diagramFits, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
 import { isRecord } from './jsonShape.js'
 import { markerFor } from './marker.js'
+import { fenceFor } from './prompts.js'
+import type { NitDetail } from './publishingSettings.js'
 import type { Decision } from './publication-types.js'
 import type { StateNote } from './prState.js'
 import type {
@@ -70,6 +72,11 @@ export function asCleanedFinding(finding: Finding): CleanedFinding | null {
   if (!stable(f.title, 'line') || !stable(f.body, 'prose')) return null
   for (const extra of [f.evidence, f.suggestion]) {
     if (extra !== null && (typeof extra !== 'string' || !stable(extra, 'code'))) return null
+  }
+  if (f.diagram !== undefined && f.diagram !== null) {
+    if (typeof f.diagram !== 'string' || !stable(f.diagram, 'code') || !diagramFits(f.diagram)) {
+      return null
+    }
   }
   for (const n of [f.line, f.endLine]) {
     if (n !== null && !isCount(n)) return null
@@ -129,6 +136,13 @@ type Shared = {
   binary: readonly string[]
   /** How many files the footer names before it counts the rest (`footer_files`); null or absent names them all. */
   footerFiles?: number | null
+  /**
+   * `[publishing] nit_detail`: a posted Comment lists a nit by its place and title (`title`, the default) or with its
+   * body too (`full`). A draft always has the body.
+   */
+  nitDetail?: NitDetail
+  /** `[publishing] diagrams`: a posted Comment carries a finding's diagram (true, the default) or leaves it out. A draft always has it. */
+  diagrams?: boolean
   /** The owner's login, for the footer. */
   ownerLogin: string
   /** The signed-in account. */
@@ -406,39 +420,64 @@ function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | n
   return `The same problem also shows at ${list}.`
 }
 
-/** A finding's text: its own words, then the sentence naming the places folded into it, when there is one. */
-function textOf(finding: CleanedFinding, lead: string, folded: Folded | undefined): string {
-  const also = alsoShows(finding, folded)
-  return `${lead}${inert(finding.body)}${also === null ? '' : `\n\n${also}`}`
+/** What a finding's text is made of besides the words: the folded places, and whether its diagram is shown. */
+type Detail = { folded: Folded | undefined; diagrams: boolean }
+
+/** The diagram in a code block whose fence no line of it can close, labelled as plain text. */
+function diagramBlock(diagram: string): string {
+  const fence = fenceFor(diagram)
+  return `${fence}text\n${diagram}\n${fence}`
 }
 
-const bodyOf = (finding: CleanedFinding, kind: Kind, folded: Folded | undefined): string =>
-  textOf(finding, kind === 'question' ? `${QUESTION_LEAD}\n\n` : '', folded)
+/**
+ * A finding's text: its own words, the sentence naming the places folded into it when there is one, then its
+ * diagram when it has one and diagrams are shown.
+ */
+function textOf(finding: CleanedFinding, lead: string, detail: Detail): string {
+  const also = alsoShows(finding, detail.folded)
+  const diagram = detail.diagrams && isText(finding.diagram) ? finding.diagram : null
+  return [
+    `${lead}${inert(finding.body)}`,
+    ...(also === null ? [] : [also]),
+    ...(diagram === null ? [] : [diagramBlock(diagram)]),
+  ].join('\n\n')
+}
+
+const bodyOf = (finding: CleanedFinding, kind: Kind, detail: Detail): string =>
+  textOf(finding, kind === 'question' ? `${QUESTION_LEAD}\n\n` : '', detail)
+
+const detailOf = (input: ReadInput): Detail => ({
+  folded: input.findings.folded,
+  diagrams: input.diagrams,
+})
+
+/** Whether a finding is shown by its place and title alone: a nit, when nits are set to show no more. */
+const compactNit = (input: ReadInput, finding: CleanedFinding): boolean =>
+  input.nitDetail === 'title' && !isAboveNit(finding.severity)
 
 function anchored(finding: CleanedFinding): boolean {
   return finding.anchor === 'inline' && finding.line !== null
 }
 
-function asComment(finding: CleanedFinding, folded: Folded | undefined): ReviewComment {
+function asComment(input: ReadInput, finding: CleanedFinding): ReviewComment {
   const line = finding.line ?? 1
   const end = finding.endLine
   const base: ReviewComment = {
     path: finding.path,
     line: end !== null && end > line ? end : line,
     side: 'RIGHT',
-    body: `${heading(finding)}\n\n${textOf(finding, '', folded)}`,
+    body: compactNit(input, finding)
+      ? heading(finding)
+      : `${heading(finding)}\n\n${textOf(finding, '', detailOf(input))}`,
   }
   return end !== null && end > line ? { ...base, startLine: line, startSide: 'RIGHT' } : base
 }
 
-function listItem(
-  finding: CleanedFinding,
-  full: boolean,
-  kind: Kind,
-  folded: Folded | undefined,
-): string {
+function listItem(input: ReadInput, finding: CleanedFinding, full: boolean, kind: Kind): string {
   const head = `- ${place(finding)} ${heading(finding, kind)}`
-  return full ? `${head}\n\n${indent(bodyOf(finding, kind, folded))}` : head
+  return full && !compactNit(input, finding)
+    ? `${head}\n\n${indent(bodyOf(finding, kind, detailOf(input)))}`
+    : head
 }
 
 function indent(text: string): string {
@@ -587,9 +626,7 @@ function render(
   for (const { title, items, kind } of groups(sections)) {
     if (items.length === 0) continue
     lines.push('', `**${title}**`, '')
-    lines.push(
-      items.map((item) => listItem(item, full.has(item), kind, input.findings.folded)).join('\n\n'),
-    )
+    lines.push(items.map((item) => listItem(input, item, full.has(item), kind)).join('\n\n'))
   }
   lines.push('', ...footerLines(input, posted, fit))
   // The marker comes last, after every other line, so that it is the last non-blank line.
@@ -608,8 +645,9 @@ function bodyFor(
   marker: string,
   posted: boolean,
 ): string | null {
+  // A nit shown by its title alone is not a candidate for full text, and is not counted as cut for size.
   const ordered = groups(sections).flatMap(({ items, kind }) =>
-    items.map((item) => ({ item, kind })),
+    items.filter((item) => !compactNit(input, item)).map((item) => ({ item, kind })),
   )
   const all = ordered.map(({ item }) => item)
   const everything = render(input, sections, marker, posted, new Set(all), 0)
@@ -635,9 +673,8 @@ function bodyFor(
   if (room < 0) return null
   const chosen = new Set<CleanedFinding>()
   for (const { item, kind } of ordered) {
-    const { folded } = input.findings
     const extra =
-      listItem(item, true, kind, folded).length - listItem(item, false, kind, folded).length
+      listItem(input, item, true, kind).length - listItem(input, item, false, kind).length
     if (extra <= room) {
       chosen.add(item)
       room -= extra
@@ -659,7 +696,7 @@ function plan(
     else rest.push(finding)
   }
   return {
-    comments: inline.map((finding) => asComment(finding, input.findings.folded)),
+    comments: inline.map((finding) => asComment(input, finding)),
     sections: {
       blocking: rest.filter((f) => isAboveNit(f.severity)),
       questions: input.findings.questions,
@@ -688,6 +725,8 @@ type ReadInput = Omit<Shared, 'readPull'> & {
     before: ApproveInput['beforeApprove']
     log: ApproveInput['logApproval']
   } | null
+  nitDetail: NitDetail
+  diagrams: boolean
   /** What the summary's first line says: an approval, a short "no blocking findings" Comment, or the findings. */
   headline: 'approved' | 'short' | 'findings'
   /** Why a short Comment is not an approval. */
@@ -772,6 +811,8 @@ function readInput(given: PublishInput): ReadInput | null {
       deleted,
       binary,
       footerFiles,
+      nitDetail,
+      diagrams,
       stateNotes,
       team,
       beforeSubmit,
@@ -826,6 +867,8 @@ function readInput(given: PublishInput): ReadInput | null {
     ) {
       return null
     }
+    if (nitDetail !== undefined && nitDetail !== 'title' && nitDetail !== 'full') return null
+    if (diagrams !== undefined && typeof diagrams !== 'boolean') return null
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)
     const gone = stringList(deleted)
@@ -888,6 +931,8 @@ function readInput(given: PublishInput): ReadInput | null {
       deleted: gone,
       binary: media,
       footerFiles: footerFiles ?? null,
+      nitDetail: nitDetail ?? 'title',
+      diagrams: diagrams ?? true,
       stateNotes: notes,
       ...(teamNote === undefined ? {} : { team: teamNote }),
       ownerLogin,
@@ -918,6 +963,11 @@ function readInput(given: PublishInput): ReadInput | null {
   } catch {
     return null
   }
+}
+
+/** The input for a private draft: the owner reads and edits it, so nits keep their body and diagrams stay. */
+function whole(input: ReadInput): ReadInput {
+  return { ...input, nitDetail: 'full', diagrams: true }
 }
 
 /** The reader's answer tested the same way, with its own copy of what is used, or null. */
@@ -1047,7 +1097,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     stateNotes: notesNow ?? input.stateNotes,
   }
   const view: ReadInput =
-    post === null ? shown : { ...shown, findings: { ...shown.findings, dropped: [] } }
+    post === null ? whole(shown) : { ...shown, findings: { ...shown.findings, dropped: [] } }
   const why = keptWhy === null ? {} : { why: keptWhy }
   // Why a short Comment is not an approval, for the owner's notification (the Comment itself says it in public words).
   const notApprovedNow = shown.headline === 'short' ? shown.notApproved : approvalWhy
@@ -1117,7 +1167,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
   }
   if (approving) {
     // The record is written, so the approval is not tried again; the review is kept as a private draft so nothing is lost.
-    const kept: ReadInput = { ...input, headline: 'short', notApproved: 'approval_failed' }
+    const kept: ReadInput = whole({ ...input, headline: 'short', notApproved: 'approval_failed' })
     const drafted = await write(kept, plan(kept, false), marker, null)
     if (drafted.ok) {
       return {

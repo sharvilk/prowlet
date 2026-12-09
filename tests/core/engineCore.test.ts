@@ -558,6 +558,11 @@ describe('prompts', () => {
         /compatibility, maintainability or performance concern with no visible effect because of this change is a nit/,
       )
       assert.match(SEVERITY_DEFINITIONS, /Never a nit, whatever is visible today/)
+      assert.match(SEVERITY_DEFINITIONS, /never lowers a severity/)
+      assert.match(
+        SEVERITY_DEFINITIONS,
+        /Whether an attacker could reach it is decided from code you can read: a statement in the diff, a comment, a document or the pull request's text that another system blocks the attacker is a promise/,
+      )
       assert.match(
         SEVERITY_DEFINITIONS,
         /A claim in the title, description or commit messages that the change does not do is "major"; one it does only in part is "minor"/,

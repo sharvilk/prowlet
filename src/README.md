@@ -1143,17 +1143,23 @@ The reviewer's answer is untrusted text from a model that has read hostile files
                                       │     cleaning the result again must change nothing, else the whole answer is rejected
                                       ├─ the limits checked again on the cleaned text      ─ over: the whole answer is rejected
                                       └─ anchored: inline if the line (range) sits in one hunk, else general
-                                   ─► { findings: Finding[], signals: { secrets, homePaths, linksRemoved, hiddenChars } }
+                                   ─► { findings: Finding[], signals: { secrets, homePaths, linksRemoved, hiddenChars, diagramsDropped } }
 ```
 
 A finding: `id`, `severity` (`nit`, `minor`, `major`, `blocker`), `category` (`correctness`, `security`, `reliability`,
 `performance`, `concurrency`, `compatibility`, `tests`, `maintainability`, `other`), `path`, `line` and `endLine` (new
-side of the diff, optional), `title`, `body`, `evidence` and `suggestion` (optional code), and the fields PRowlet sets
+side of the diff, optional), `title`, `body`, `evidence` and `suggestion` (optional code), `diagram` (optional, below), and the fields PRowlet sets
 itself: `anchor` (`inline` or `general`), `source` (`{ pass, lens }`) and `signals` (what was removed from this finding).
 The model cannot set those three: anything it sends under those names is ignored, as is any other unknown field.
 Severity is by consequence: `blocker` breaks production, loses or exposes data, or is a security hole; `major` is wrong
 behaviour in a real path; `minor` is an edge case, missing tests for new logic, or a real maintainability cost; `nit` is
 style and naming. `isAboveNit(severity)` is true for the last three: those are the findings that count against approving.
+
+Findings are asked to be short: a title of one line (about 90 characters), a body of at most three short sentences (what
+breaks, the concrete case, what to do) and, for a nit, one sentence. `diagram` is for the few findings where a flow, an
+ordering, a race or a state change reads better as a picture: at most 12 lines of at most 100 characters, printable
+ASCII only. It is cleaned like code; one that is too long or too wide, is not plain ASCII, or holds a secret or a home
+path is left out, the finding is kept, and `signals.diagramsDropped` counts it.
 
 Worked example. The diff shows `src/a.ts` new lines 10 to 15 and 40 to 42. The model answers:
 

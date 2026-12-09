@@ -789,6 +789,7 @@ describe('the same decisions with folding on and off, over many panels', () => {
           const t = build({
             publish,
             foldDuplicates,
+            nitDetail: 'full',
             dry,
             approve: eligible,
             outcome: { ...outcomeOf(), panel },

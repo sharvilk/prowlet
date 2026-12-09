@@ -99,6 +99,10 @@ export type Setup = {
   footerFiles?: number | null
   /** `fold_duplicates`; true (the default) posts findings the examiner linked as one entry. */
   foldDuplicates?: boolean
+  /** `nit_detail`; "title" by default. */
+  nitDetail?: 'title' | 'full'
+  /** `diagrams`; true by default. */
+  diagrams?: boolean
   acceptStaleLater?: boolean
   /** The repository's `hold_for_others` (default on), at the start of the turn and as read again right before writing. */
   holdForOthers?: boolean
@@ -203,6 +207,8 @@ export function build(over: Setup = {}) {
   const input: PublishStepInput = {
     footerFiles: over.footerFiles ?? null,
     foldDuplicates: over.foldDuplicates ?? true,
+    nitDetail: over.nitDetail ?? 'title',
+    diagrams: over.diagrams ?? true,
     job: {
       ...JOB,
       via: over.via ?? 'user',
