@@ -562,19 +562,96 @@ export async function restartService(ports: ServicePorts): Promise<RestartOutcom
     return { ok: 'foreground', pid: held.pid }
   }
   const built = await buildPlan(ports, manager.kind)
-  if (!built.ok) return built
-  if (built.plan.contents !== existing) {
-    const installed = await installService(ports, { restart: true })
-    if (!installed.ok) return installed
-    return {
-      ok: true,
-      message: `Updated the startup file and restarted the background service (${file})`,
-      kind: installed.kind,
+  if (built.ok && built.plan.contents !== existing) {
+    if (manager.kind === 'systemd') {
+      const installed = await installService(ports, { restart: true })
+      if (!installed.ok) return installed
+      return {
+        ok: true,
+        message: `Updated the startup file and restarted the background service (${file})`,
+        kind: installed.kind,
+      }
     }
+    return rewriteLaunchd(ports, file, existing, built.plan.contents)
   }
   const ran = manager.kind === 'launchd' ? await restartLaunchd(ports) : await restartSystemd(ports)
   if (!ran.ok) return { ok: false, reason: `${ran.what} failed (${ran.why})` }
-  return { ok: true, message: `Restarted the background service (${file})`, kind: manager.kind }
+  const note = built.ok
+    ? ''
+    : `. The startup file could not be refreshed (${built.reason}); once that is fixed, run \`prowlet service install\``
+  return {
+    ok: true,
+    message: `Restarted the background service (${file})${note}`,
+    kind: manager.kind,
+  }
+}
+
+/**
+ * Puts a changed macOS agent file in place without ever leaving the service down. Over SSH
+ * nothing is booted out (the new file could not be bootstrapped without a screen session): the
+ * file is written and the loaded job is restarted, and the new file takes effect at the next login
+ * at the screen. Elsewhere the job is booted out and the new file bootstrapped; when that is
+ * refused the previous file is put back and bootstrapped, so the service is as it was.
+ */
+async function rewriteLaunchd(
+  ports: ServicePorts,
+  file: string,
+  previous: string,
+  contents: string,
+): Promise<RestartOutcome> {
+  const { setup } = ports
+  const write = async (text: string): Promise<string | null> => {
+    try {
+      await setup.files.writeAtomic(file, text, 0o644)
+      return null
+    } catch (error) {
+      return `${file} could not be written (${errorCodeOf(error)})`
+    }
+  }
+  if (overSsh(setup)) {
+    const failure = await write(contents)
+    if (failure !== null) return { ok: false, reason: failure }
+    const ran = await restartLaunchd(ports)
+    if (!ran.ok) return { ok: false, reason: `${ran.what} failed (${ran.why})` }
+    return {
+      ok: true,
+      message: `Restarted the background service (${file}). Its new startup file takes effect at your next login at the screen, or when you run \`prowlet restart\` there (a session over SSH has no screen to load it into)`,
+      kind: 'launchd',
+    }
+  }
+  const target = `${domain(setup)}/${SERVICE_LABEL}`
+  const out = await runTool(ports, LAUNCHCTL, ['bootout', target], BOOTOUT_TIMEOUT_MS)
+  if (!out.ok && (await isLoaded(ports, 'launchd'))) {
+    return {
+      ok: false,
+      reason: `the running service did not stop (${out.why}); it may still be finishing a GitHub write. Run \`prowlet restart\` again in a minute`,
+    }
+  }
+  const written = await write(contents)
+  const loaded =
+    written === null ? await runTool(ports, LAUNCHCTL, ['bootstrap', domain(setup), file]) : null
+  if (loaded !== null && loaded.ok) {
+    return {
+      ok: true,
+      message: `Updated the startup file and restarted the background service (${file})`,
+      kind: 'launchd',
+    }
+  }
+  const refusal =
+    written ?? bootstrapRefused(setup, file, loaded === null ? 'not run' : loaded.short)
+  if (written === null && (await write(previous)) !== null) {
+    return {
+      ok: false,
+      reason: `${refusal}. The service is not loaded and the previous startup file could not be put back: run \`prowlet service install\``,
+    }
+  }
+  const back = await runTool(ports, LAUNCHCTL, ['bootstrap', domain(setup), file])
+  return {
+    ok: false,
+    reason: back.ok
+      ? `${refusal}. The previous startup file is back in place and loaded, so the service runs as before`
+      : `${refusal}. The service is not loaded (${back.why}): run \`prowlet service install\`, or sign out and in at the screen`,
+  }
 }
 
 /**
@@ -584,10 +661,15 @@ export async function restartService(ports: ServicePorts): Promise<RestartOutcom
  * another cause (the agent turned off under Login Items, an invalid file), so nothing is
  * promised.
  */
-function bootstrapRefused(setup: SetupPorts, file: string, short: string): string {
-  const noScreen = [setup.env['SSH_CONNECTION'], setup.env['SSH_TTY']].some(
+/** Whether this shell is an SSH session: there is no screen session for launchd to load an agent into. */
+function overSsh(setup: SetupPorts): boolean {
+  return [setup.env['SSH_CONNECTION'], setup.env['SSH_TTY']].some(
     (value) => value !== undefined && value !== '',
   )
+}
+
+function bootstrapRefused(setup: SetupPorts, file: string, short: string): string {
+  const noScreen = overSsh(setup)
   const head = `\`launchctl bootstrap\` failed (${short}); the agent file is in place at ${file}`
   return noScreen
     ? `${head} and loads at your next login at the screen (a session over SSH has no screen to load it into)`

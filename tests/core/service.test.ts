@@ -1106,6 +1106,51 @@ describe('prowlet restart', () => {
     assert.ok(out.includes('Updated the startup file and restarted the background service'), out)
   })
 
+  describe('a changed startup file on macOS', () => {
+    const old = GOLDEN_PLIST.replace(/\s*<key>ExitTimeOut<\/key>\s*<integer>180<\/integer>/, '')
+    const stale = { files: { [PLIST]: old }, loaded: true, servicePid: 900 }
+
+    it('over SSH never boots out: it writes the file, kills the loaded job and says when the file loads', async () => {
+      const r = await rig({
+        ...stale,
+        env: { SSH_CONNECTION: '10.0.0.1 1 10.0.0.2 22' },
+        passOnSleep: 1,
+      })
+      const { code, out, err } = await r.prowlet('restart')
+      assert.equal(code, 0, err)
+      assert.ok(!r.calls.some((c) => c.includes('bootout') || c.startsWith('launchctl bootstrap')))
+      assert.ok(r.calls.includes('launchctl kill SIGTERM gui/501/dev.prowlet.service'))
+      assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)
+      assert.ok(out.includes('takes effect at your next login at the screen'), out)
+    })
+
+    it('a refused bootstrap puts the previous file back and loads it', async () => {
+      const r = await rig({ ...stale, bootstrapResults: [ran(5)], passOnSleep: 1 })
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.ok(err.includes('previous startup file is back in place and loaded'), err)
+      assert.equal(r.files.files.get(PLIST)?.text, old)
+      assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 2)
+    })
+
+    it('both bootstraps refused says plainly that the service is not loaded', async () => {
+      const r = await rig({ ...stale, load: ran(5) })
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.ok(err.includes('The service is not loaded'), err)
+      assert.ok(err.includes('`prowlet service install`'), err)
+    })
+  })
+
+  it('a shell that cannot find a tool still restarts, and says the file was not refreshed', async () => {
+    const r = await rig({ ...live, tools: { git: '/usr/bin/git' }, passOnSleep: 1 })
+    const { code, out } = await r.prowlet('restart')
+    assert.equal(code, 0)
+    assert.ok(r.calls.includes('launchctl kill SIGTERM gui/501/dev.prowlet.service'))
+    assert.ok(out.includes('The startup file could not be refreshed'), out)
+    assert.ok(out.includes('`prowlet service install`'), out)
+  })
+
   it('a current startup file gets only the kill, no rewrite or bootstrap', async () => {
     const r = await rig({ ...live, passOnSleep: 1 })
     await r.prowlet('restart')

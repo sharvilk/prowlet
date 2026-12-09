@@ -766,27 +766,42 @@ started with no file, or one without the account, does not start: the command re
 ### restart
 
 `prowlet restart` restarts a live installed service of any version: after `npm i -g`, after a change to `config.toml`, or to
-give the window a new token. When the startup file differs from the one this PRowlet would write (a new setting such as
-`ExitTimeOut`, another node or `prowlet` path) it first rewrites and reloads it exactly as `service install` does
-(`Updated the startup file and restarted the background service (<file>)`); otherwise it writes nothing. It never sets up a
-service from nothing. `restartService` (`core/service.ts`) uses the same `restartLaunchd` and `restartSystemd` as `install`;
-systemd's restart is given 210 s, longer than its 90 s stop wait. The wait for the new process is the heartbeat wait alone,
-after the foreground check made before the restart.
+give the window a new token. It never sets up a service from nothing. When the startup file differs from the one this
+PRowlet would write (a new setting such as `ExitTimeOut`, another node or `prowlet` path) it rewrites it first; otherwise it
+writes nothing. Like `service install`, that comparison builds the file from the shell it runs in: the folders of `claude`,
+`gh` and `git` on its `PATH`, and `USER`, `LOGNAME`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR` and `PROWLET_HOME` as that
+shell has them. When a tool is not found there, the file is left as it is, the service is restarted on it, and one line says the
+startup file could not be refreshed and that `prowlet service install` does it once the tool is on `PATH`. `restartService`
+(`core/service.ts`) uses the same `restartLaunchd` and `restartSystemd` as `install`; systemd's restart is given 210 s, longer
+than its 90 s stop wait. The wait for the new process is the heartbeat wait alone, after the foreground check made before the
+restart.
 
 ```text
- prowlet restart ─ no startup file of PRowlet's ─► stderr: no background service is installed; `prowlet service install` sets it up   exit 1
+ prowlet restart ─ no manager (CI, container, no systemd) ─► stderr: why                                                       exit 1
+                 ─ no startup file of PRowlet's ─► stderr: no background service is installed; `prowlet service install` sets it up   exit 1
                  ─ file there, manager says not running ─► stderr: the background service is installed but not running; `prowlet service install` loads it   exit 1
                  ─ a foreground `prowlet start` holds the lock (not the service's own pid) ─► stdout: Another PRowlet is running in the foreground (process <n>); ... Nothing was restarted.   exit 0
-                 ─ else macOS: `launchctl kill SIGTERM gui/<uid>/dev.prowlet.service` (launchd starts it again), or a plain
-                          `launchctl kickstart` when the loaded service has no process
+                 ─ the file is what this PRowlet writes (or a tool was not found: `... The startup file could not be refreshed (<why>); ...`)
+                       macOS: `launchctl kill SIGTERM gui/<uid>/dev.prowlet.service` (launchd starts it again), or a plain `launchctl kickstart` with no process
                        Linux: `systemctl --user restart prowlet.service`
-                   ─► `Restarted the background service (<file>)` ─► wait for a watch pass or a claimed review
-                   ─► `PRowlet is running; its first check is done` | `... it is busy with a review` | the same failure lines as install   exit 0 | 1
+                   ─► `Restarted the background service (<file>)`
+                 ─ the file differs
+                       Linux: `service install`'s steps (daemon-reload, enable --now, restart) ─► `Updated the startup file and restarted ...`
+                       macOS over SSH (SSH_CONNECTION or SSH_TTY set): no bootout; the file is written, the loaded job gets `launchctl kill SIGTERM`
+                             ─► `Restarted ... Its new startup file takes effect at your next login at the screen, or when you run `prowlet restart` there`
+                       macOS otherwise: `launchctl bootout`, write the file, `launchctl bootstrap`
+                             ─► `Updated the startup file and restarted ...`
+                             ─ bootout did not stop it ─► stderr: the running service did not stop (<why>); ... Run `prowlet restart` again in a minute   exit 1
+                             ─ bootstrap refused ─► the previous file is written back and bootstrapped:
+                                   ok     ─► stderr: <refusal>. The previous startup file is back in place and loaded, so the service runs as before   exit 1
+                                   failed ─► stderr: <refusal>. The service is not loaded (<why>): run `prowlet service install`, or sign out and in at the screen   exit 1
+                 ─► then the heartbeat wait:  `PRowlet is running; its first check is done` | `... it is busy with a review`   exit 0
+                                              | `restarted, but it has not finished a check or claimed a review yet; check `prowlet status` and <log>`   exit 1
 ```
 
-An unreadable startup file is `prowlet: <file> could not be read (<code>)`; a startup file PRowlet did not write counts as no service. A refused restart is `` prowlet: `launchctl kill SIGTERM` failed (exit 1: <first line>) `` (or `kickstart`, `systemctl --user restart`),
-exit 1. An argument is a usage error: `prowlet: usage: prowlet restart`, exit 2. A machine with no manager (CI, a container)
-says why it has none, exit 1.
+An unreadable startup file is `prowlet: <file> could not be read (<code>)`, and one that cannot be written is `<file> could
+not be written (<code>)`; a startup file PRowlet did not write counts as no service. A refused restart is ``prowlet: `launchctl kill SIGTERM` failed (exit 1: <first line>)`` (or
+`kickstart`, `systemctl --user restart`), exit 1. An argument is a usage error: `prowlet: usage: prowlet restart`, exit 2.
 
 ### service install | remove
 
