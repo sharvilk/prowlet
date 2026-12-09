@@ -1045,7 +1045,7 @@ describe('asking for a review, the history and the pause switch', () => {
     store.settleApprovalHold(fifth.id, 60)
     finishWith(70, outcome('needs_you'))
     assert.deepEqual(
-      [1, 2, 3, 4, 5, 6].map((n) => store.requestReview('acme/api', n, 100)),
+      [1, 2, 3, 4, 5, 6].map((n) => store.requestReview('acme/api', n, 100, 'gone')),
       ['done', 'again', 'approval-may-be-live', 'approval-may-be-live', 'again', 'again'],
     )
     assert.deepEqual(
@@ -1077,6 +1077,148 @@ describe('asking for a review, the history and the pause switch', () => {
     assert.equal(store.requestReview('acme/api', 1, 20), 'again')
     assert.deepEqual(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER), [])
     assert.equal(store.hasLiveApprovalHold('acme/api', 1), false)
+    store.close()
+  })
+
+  it('lets the ask through once GitHub says the draft is gone, refuses with draft-unknown when it could not be asked, and never changes the job when it refuses', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const n of [1, 2, 3])
+      store.saveCheck(check({ number: n, checkedAt: n }), job({ number: n }))
+    for (const [at, kind] of [
+      [10, 'draft'],
+      [20, 'draft'],
+      [30, 'needs_you'],
+    ] as const) {
+      const claimed = store.claimNext(at)!
+      store.finish(claimed.id, 'done', at + 1, 0, false, undefined, {
+        kind,
+        reviewId: 9,
+        postedHead: claimed.headSha,
+        repositoryId: 'R_1',
+      })
+    }
+    assert.equal(store.pendingDraftHead('acme/api', 1), 'a'.repeat(40))
+    assert.equal(
+      store.pendingDraftHead('acme/api', 3),
+      'a'.repeat(40),
+      'a needs_you outcome that kept a review id',
+    )
+    assert.equal(store.requestReview('acme/api', 1, 100, 'unknown'), 'draft-unknown')
+    assert.equal(store.requestReview('acme/api', 3, 100, 'unknown'), 'draft-unknown')
+    assert.equal(store.requestReview('acme/api', 3, 100), 'draft-pending')
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.asked, j.updatedAt]),
+      [
+        ['done', 0, 11],
+        ['done', 0, 21],
+        ['done', 0, 31],
+      ],
+    )
+    assert.equal(store.requestReview('acme/api', 1, 100, 'gone'), 'again')
+    assert.equal(store.requestReview('acme/api', 3, 100, 'gone'), 'again')
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.asked]),
+      [
+        ['queued', 1],
+        ['done', 0],
+        ['queued', 1],
+      ],
+    )
+    store.close()
+  })
+
+  it('has no pending draft to ask about for a needs_you outcome without a review id, a dry run, an approval or a job that is not done', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const n of [1, 2, 3, 4])
+      store.saveCheck(check({ number: n, checkedAt: n }), job({ number: n }))
+    const first = store.claimNext(10)!
+    store.finish(first.id, 'done', 11, 0, false, undefined, {
+      kind: 'needs_you',
+      reviewId: null,
+      postedHead: first.headSha,
+      repositoryId: 'R_1',
+    })
+    const second = store.claimNext(20)!
+    store.finish(second.id, 'done', 21, 0, true)
+    const third = store.claimNext(30)!
+    store.finish(third.id, 'done', 31, 0, false, undefined, {
+      kind: 'approved',
+      reviewId: 9,
+      postedHead: third.headSha,
+      repositoryId: 'R_1',
+    })
+    assert.deepEqual(
+      [1, 2, 3, 4, 5].map((n) => store.pendingDraftHead('acme/api', n)),
+      [null, null, null, null, null],
+    )
+    store.close()
+  })
+
+  it('a pending review kept with an approval that may be live answers approval-may-be-live, not draft-pending', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    const claimed = store.claimNext(10)!
+    store.finish(claimed.id, 'done', 11, 0, false, undefined, {
+      kind: 'needs_you',
+      reviewId: 9,
+      postedHead: claimed.headSha,
+      repositoryId: 'R_1',
+      unconfirmedApproval: true,
+    })
+    assert.equal(store.requestReview('acme/api', 1, 20), 'approval-may-be-live')
+    assert.equal(store.requestReview('acme/api', 1, 20, 'gone'), 'approval-may-be-live')
+    store.close()
+  })
+
+  it('asking again settles a held hold, while an unconfirmed hold on an earlier head of the pull request stays open', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1, headSha: 'a'.repeat(40) }))
+    const earlier = store.claimNext(10)!
+    store.finish(earlier.id, 'done', 11, 0, false, undefined, {
+      kind: 'needs_you',
+      reviewId: null,
+      postedHead: earlier.headSha,
+      repositoryId: 'R_1',
+      unconfirmedApproval: true,
+    })
+    store.saveCheck(
+      check({ number: 1, checkedAt: 20 }),
+      job({ number: 1, headSha: 'b'.repeat(40) }),
+    )
+    const newest = store.claimNext(30)!
+    store.finish(newest.id, 'done', 31, 0, false, undefined, {
+      kind: 'posted',
+      reviewId: 9,
+      postedHead: newest.headSha,
+      repositoryId: 'R_1',
+      holdsApproval: true,
+    })
+    // the ask acts on the newest job: its own hold is settled, the earlier head's unconfirmed hold is not its to settle
+    assert.equal(store.requestReview('acme/api', 1, 40), 'again')
+    assert.deepEqual(
+      store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).map((h) => [h.jobId, h.kind]),
+      [[earlier.id, 'unconfirmed']],
+    )
+    store.close()
+  })
+
+  it('counts an ask once when its job was superseded and the ask carried to the new head', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1, headSha: 'a'.repeat(40) }))
+    store.finish(store.claimNext(10)!.id, 'done', 11, 0, false)
+    assert.equal(store.requestReview('acme/api', 1, 20), 'again')
+    store.saveCheck(
+      check({ number: 1, checkedAt: 30 }),
+      job({ number: 1, headSha: 'b'.repeat(40), rereview: true, asked: 1 }),
+    )
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.headSha[0], j.state, j.asked]),
+      [
+        ['a', 'superseded', 1],
+        ['b', 'queued', 1],
+      ],
+    )
+    assert.deepEqual(store.listAskedAgain(), [{ repo: 'acme/api', number: 1, count: 1 }])
     store.close()
   })
 
@@ -3479,6 +3621,25 @@ describe('review records, questions and retention rows (migration 14)', () => {
     store.saveReviewRecord(record({ jobId: first.id, draftText: 'other' }))
     assert.equal(store.listReviewRecords('acme/api', 7).length, 1)
     assert.equal(store.getLatestReviewRecord('acme/api', 7)?.draftText, 'other')
+    store.close()
+  })
+
+  it('refuses a second record for a head-move re-review job that was never asked for again', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 7, checkedAt: 1 }), job({ number: 7, headSha: 'a'.repeat(40) }))
+    store.saveCheck(
+      check({ number: 7, checkedAt: 2 }),
+      job({ number: 7, headSha: 'b'.repeat(40), rereview: true }),
+    )
+    const rereview = store.listJobs().find((j) => j.headSha[0] === 'b')!
+    assert.deepEqual([rereview.rereview, rereview.asked], [true, 0])
+    store.saveReviewRecord(record({ jobId: rereview.id, number: 7, headSha: 'b'.repeat(40) }))
+    assert.throws(() =>
+      store.saveReviewRecord(
+        record({ jobId: rereview.id, number: 7, headSha: 'b'.repeat(40), draftText: 'other' }),
+      ),
+    )
+    assert.equal(store.listReviewRecords('acme/api', 7).length, 1)
     store.close()
   })
 

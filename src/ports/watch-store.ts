@@ -1507,7 +1507,9 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     listAskedAgain() {
       return all(
-        `SELECT repo, number, SUM(asked) AS n FROM jobs WHERE asked > 0 GROUP BY repo, number ORDER BY repo, number`,
+        // A superseded job's ask was carried to the job for the new head, which counts it; counting both would show
+        // one ask twice.
+        `SELECT repo, number, SUM(asked) AS n FROM jobs WHERE asked > 0 AND state <> 'superseded' GROUP BY repo, number ORDER BY repo, number`,
       ).map((r) => ({
         repo: r['repo'] as string,
         number: r['number'] as number,
@@ -1518,12 +1520,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     saveReviewRecord(record) {
       checkReviewRecord(record)
       transaction(() => {
-        // A job reviewed again keeps one record, the newest; for any other job a second record is refused.
+        // A job the owner asked to have reviewed again keeps one record, the newest; for any other job a second record
+        // is refused. A head-move re-review (`rereview` without an ask) is a job of its own for the new head, so it
+        // never writes a second record and does not get this allowance.
         const reviewedAgain =
-          get(
-            'SELECT 1 AS found FROM jobs WHERE id = ? AND (asked > 0 OR rereview = 1)',
-            record.jobId,
-          ) !== undefined
+          get('SELECT 1 AS found FROM jobs WHERE id = ? AND asked > 0', record.jobId) !== undefined
         run(
           `INSERT ${reviewedAgain ? 'OR REPLACE ' : ''}INTO review_records
              (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses,
@@ -1700,7 +1701,23 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return row !== undefined
     },
 
-    requestReview(repo, number, now) {
+    pendingDraftHead(repo, number) {
+      const row = get(
+        `SELECT state, dry, outcome, review_id, head_sha FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
+         ORDER BY updated_at DESC, id DESC LIMIT 1`,
+        repo,
+        number,
+      )
+      if (row === undefined || row['state'] !== 'done' || row['dry'] === 1) return null
+      const waiting =
+        row['outcome'] === 'draft' ||
+        (row['outcome'] === 'needs_you' &&
+          row['review_id'] !== null &&
+          row['review_id'] !== undefined)
+      return waiting ? (row['head_sha'] as string) : null
+    },
+
+    requestReview(repo, number, now, pendingDraft) {
       return transaction(() => {
         const row = get(
           `SELECT id, state, dry FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
@@ -1729,10 +1746,6 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             id,
           )
           if (approved !== undefined) return 'done'
-          // A pending review PRowlet wrote at this head is waiting on GitHub: a new review would only find it and
-          // record it again, so the owner submits or deletes it first.
-          const draft = get(`SELECT 1 AS found FROM jobs WHERE id = ? AND outcome = 'draft'`, id)
-          if (draft !== undefined) return 'draft-pending'
           const mayBeLive = get(
             `SELECT 1 AS found FROM jobs j
              WHERE j.id = ? AND (
@@ -1741,6 +1754,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             id,
           )
           if (mayBeLive !== undefined) return 'approval-may-be-live'
+          // A pending review PRowlet wrote at this head (a draft, or a review kept private because the Comment could
+          // not be posted) is waiting on GitHub: a new review would only find it and record it again, so the owner
+          // submits or deletes it first. The caller has asked GitHub: `gone` says the review is no longer pending,
+          // `unknown` that GitHub could not be asked; with neither, it is taken to be still pending.
+          const waiting = get(
+            `SELECT 1 AS found FROM jobs WHERE id = ? AND (outcome = 'draft' OR (outcome = 'needs_you' AND review_id IS NOT NULL))`,
+            id,
+          )
+          if (waiting !== undefined && pendingDraft !== 'gone') {
+            return pendingDraft === 'unknown' ? 'draft-unknown' : 'draft-pending'
+          }
           // The new review decides afresh: a hold left by the earlier review must not approve the head on the old
           // review's word while the new one is still running or has found blockers.
           run(

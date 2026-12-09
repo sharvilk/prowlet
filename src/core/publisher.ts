@@ -513,7 +513,10 @@ function footerLines(input: ReadInput, posted: boolean, fit: number): string[] {
   ]
 }
 
-/** The first line of a review the owner asked for again at a head that already has one. */
+/**
+ * The first line of a review the owner asked for again: at a head that already has one, and at a new head the ask was
+ * carried to because the head moved before the review ran.
+ */
 const AGAIN_LINE = 'Reviewed again at your request.'
 
 const TITLES_ONLY_NOTICE = (n: number): string =>

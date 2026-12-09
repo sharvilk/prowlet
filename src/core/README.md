@@ -2421,10 +2421,17 @@ job's open `held` hold in the same transaction, so the hold pass can never appro
 word while the new review is queued, running or has found blockers (an asked-again review can never approve itself: the
 approval gate refuses it as `not_requested`). The publisher's approval record still refuses a second approval.
 
-A job whose outcome is `draft` has a PRowlet pending review waiting on GitHub at that head. A new review would only find
-that draft and record it again, discarding its own findings, so the ask is refused (`draft-pending`) and nothing is
-queued: the owner submits or deletes the draft on GitHub, then asks again. The window and the terminal UI show the same
-sentence, since they run the same command.
+A job whose outcome is `draft`, or `needs_you` with a stored review id (the Comment was not posted and the review was
+kept as a private draft), has a PRowlet pending review that may be waiting on GitHub at that head. A new review would
+only find that draft and record it again, discarding its own findings, so the ask is refused and nothing is queued. The
+outcome never clears by itself, so the command asks GitHub first (`pendingDraftHead` names the head, then
+`findViewerReviews` reads the viewer's reviews, the read the publisher uses) and hands the answer to `requestReview`:
+still pending is `draft-pending` (the owner submits or deletes the draft on GitHub, then asks again); submitted, deleted
+or dismissed lets the ask through as `again`; a read that fails, or a stored login that is missing, is `draft-unknown`
+("GitHub could not be asked just now; try again in a minute") and never lets an ask through. The store itself makes no
+network call and PRowlet never deletes or replaces the draft. An approval record or an unsettled unconfirmed hold is
+checked before the draft and answers `approval-may-be-live`. The window and the terminal UI show the same sentences,
+since they run the same command.
 
 When the head moves before the asked-again job is claimed, the claim retires that job as superseded and carries the ask
 to the new head: the new head's job is made (or, if it exists and has not run, updated) with `rereview` and `asked` set

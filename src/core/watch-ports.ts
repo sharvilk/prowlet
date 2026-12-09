@@ -445,8 +445,11 @@ export type WatchStore = NotificationStore & {
    * run published nothing (`queued`). A job `done` in a live run is queued again for the same head
    * (`again`, attempts at 0, asked-for, past the requested-reviewer gate, its ask count up by one so the review posts
    * its own Comment) unless the head is approved (an `approved` outcome: `done`) or an approval may be live (an approval
-   * record, or an unsettled unconfirmed hold: `approval-may-be-live`) or a PRowlet draft is pending at the head (a `draft`
-   * outcome: `draft-pending`); all three change nothing. A Comment whose approval was only held back by the pull
+   * record, or an unsettled unconfirmed hold: `approval-may-be-live`) or a PRowlet pending review is waiting at the head
+   * (a `draft` outcome, or a `needs_you` outcome that kept a review id: `draft-pending`); all three change nothing.
+   * `pendingDraft` is what the caller learned from GitHub about that pending review (see `pendingDraftHead`): `gone`
+   * (submitted, deleted or dismissed) lets the ask through, `unknown` (GitHub could not be asked) refuses with
+   * `draft-unknown`, and absent means it is still pending. A Comment whose approval was only held back by the pull
    * request's state does not block it: the requeue settles that hold, so the new review decides afresh. The earlier outcome stays until the new
    * review's own replaces it. `none` means no job exists for it.
    */
@@ -454,6 +457,7 @@ export type WatchStore = NotificationStore & {
     repo: string,
     number: number,
     now: number,
+    pendingDraft?: 'gone' | 'unknown',
   ):
     | 'queued'
     | 'again'
@@ -462,7 +466,14 @@ export type WatchStore = NotificationStore & {
     | 'done'
     | 'approval-may-be-live'
     | 'draft-pending'
+    | 'draft-unknown'
     | 'none'
+  /**
+   * The head of the pull request's newest job that is not superseded when that job is a live `done` one whose PRowlet
+   * pending review may be waiting on GitHub (a `draft` outcome, or a `needs_you` outcome with a review id); null
+   * otherwise. The caller asks GitHub about that review before `requestReview`.
+   */
+  pendingDraftHead(repo: string, number: number): string | null
   /**
    * Keeps what each claude run of one review attempt used, under the job, the next attempt number (1 more than the
    * job's highest so far, whether the earlier attempts ended or failed) and the pass name, in one transaction. A

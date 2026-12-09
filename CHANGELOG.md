@@ -23,6 +23,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   by the pull request's state can be reviewed again. The needs-you item of the earlier review leaves the inbox when the
   new review posts, and comes back only if the new review needs you too. A queued review says "(reviews are paused)" or
   "(waiting for the usage limit to reset)" while it is held.
+- Review again no longer stays refused after you deal with the draft. While a PRowlet draft is waiting on GitHub at the
+  head, asking again answers "has a PRowlet draft waiting ...; submit or delete it there, then ask again". It now asks
+  GitHub first, so once you have submitted or deleted the draft the next ask queues a fresh review. If GitHub cannot be
+  asked just then, it says so and asks you to try again in a minute instead of guessing. PRowlet never deletes your draft.
+- An ask for a review again made while the pull request's head moves is not lost: the ask follows the head to the new
+  head's review, which posts the "Reviewed again at your request." Comment there, and `prowlet status` counts the ask once.
 - The window and the terminal UI show a pull request's review while it waits or runs: a card, a list row and the pull
   request screen say "Queued for review" (with its place in line) and then "Reviewing now". They appear on the
   next refresh, which is the screens' existing one.

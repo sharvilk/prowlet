@@ -1004,6 +1004,10 @@ describe('a dry run does not count as a review once the owner goes live', () => 
     assert.equal(store.listJobs().find((j) => j.number === 1)?.state, 'queued')
     await r.run('run', '--once')
     await r.run('run', '--once')
+    const head = store.listJobs().find((j) => j.number === 1)!.headSha
+    const listed = (state: string) =>
+      json(200, [{ id: 9, state, user: { login: OWNER }, body: `a draft\n\n${markerFor(head)}` }])
+    r.gh.on('/repos/acme/api/pulls/1/reviews', listed('PENDING'))
     const live = await r.run('review', 'acme/api#1')
     assert.match(
       live.out,
