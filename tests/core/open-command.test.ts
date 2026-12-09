@@ -894,3 +894,50 @@ describe('prowlet open against the real server and client', () => {
     assert.equal(hmacHex('k', 'v').length, 64)
   })
 })
+
+describe('prowlet ui: another name for open', () => {
+  it('prints the same one-use address as `open --print`, with the same note', async () => {
+    const ui = rig()
+    const named = await main(
+      ['ui', '--print'],
+      { out: () => undefined, err: () => undefined },
+      ui.ports,
+      {
+        version: '0',
+      },
+    )
+    assert.equal(named, 0)
+    assert.deepEqual(ui.browser.launched, [])
+    const out: string[] = []
+    const err: string[] = []
+    const r = rig()
+    await main(['ui', '--print'], { out: (t) => out.push(t), err: (t) => err.push(t) }, r.ports, {
+      version: '0',
+    })
+    assert.equal(out.join(''), `http://127.0.0.1:${PORT}/#c=${CODE}\n`)
+    assert.match(err.join(''), /^prowlet: this address works once and expires in 60 seconds/)
+  })
+
+  it('opens the window in the browser, not the terminal screen', async () => {
+    const r = rig()
+    const code = await main(['ui'], { out: () => undefined, err: () => undefined }, r.ports, {
+      version: '0',
+    })
+    assert.equal(code, 0)
+    assert.equal(r.browser.launched.length, 1)
+  })
+
+  it('refuses an argument it does not know with the usage line of open', async () => {
+    const err: string[] = []
+    const code = await main(
+      ['ui', '--plain'],
+      { out: () => undefined, err: (t) => err.push(t) },
+      rig().ports,
+      {
+        version: '0',
+      },
+    )
+    assert.equal(code, 2)
+    assert.equal(err.join(''), 'prowlet: usage: prowlet open [--print]\n')
+  })
+})

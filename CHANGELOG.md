@@ -12,14 +12,25 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet restart` restarts the background service, whatever version it is. After `npm i -g prowlet@beta` it is the one
+  command to run (`prowlet service install` still restarts a service that an older PRowlet started). It waits for the new
+  process to finish a check or claim a review, and says so. With no service installed it says so and names `prowlet service
+  install`; when a `prowlet start` in a terminal holds the lock it says that and restarts nothing. `prowlet doctor`
+  and the window's own sentences now say `prowlet restart` where they used to say to restart the service or to run
+  `prowlet service install` to do it.
 - `open_links_with` in `config.toml` chooses where PRowlet opens a pull request's link: your default browser (the default), a
   Chrome profile (`"chrome-profile:Profile 2"`), Chrome incognito (`"chrome-incognito"`), or your own command with `{url}`
-  in it (`"command:open -a Firefox {url}"`, started directly, never through a shell). `o` in `prowlet ui` now opens the link
+  in it (`"command:open -a Firefox {url}"`, started directly, never through a shell). `o` in `prowlet tui` now opens the link
   that way, and `prowlet open` starts its window in the same Chrome incognito window or profile so **Open in GitHub** opens
   where you are signed in. With the default or a command the window's links open in the window's own browser. If Chrome is
   not installed PRowlet says so in one sentence: `o` uses your default browser, and `prowlet open` starts its window in Edge if
   that is installed, else in your default browser. A `command:` value is refused while `config.toml` or its folder is writable by others
   (the message says `chmod 600` and `chmod 700`). `prowlet status` and `prowlet doctor` show the setting on a `links` line of its own. A setting only: `prowlet init` does not ask.
+
+### Changed
+
+- The terminal UI is now `prowlet tui` (`prowlet ui` sounded like the window). `prowlet ui` is now another name for
+  `prowlet open`: it opens the PRowlet window, with the same `--print` flag, and no longer takes `--plain`.
 
 ### Fixed
 

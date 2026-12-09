@@ -763,6 +763,27 @@ keeps the last good settings, adds one history row (`config.toml no longer reads
 dropped as not on the allow-list. So is one that lost its `[github] account` (it no longer reads: PRowlet never runs unpinned). A service
 started with no file, or one without the account, does not start: the command refuses before opening the database.
 
+### restart
+
+`prowlet restart` is the restart step of `service install` on its own, for a live installed service of any version: after
+`npm i -g`, after a change to `config.toml`, or to give the window a new token. It writes nothing. `restartService`
+(`core/service.ts`) is the one restart code: `install` calls the same `restartLaunchd` and `restartSystemd`.
+
+```text
+ prowlet restart ─ no startup file of PRowlet's ─► stderr: no background service is installed; `prowlet service install` sets it up   exit 1
+                 ─ file there, manager says not running ─► stderr: the background service is installed but not running; `prowlet service install` loads it   exit 1
+                 ─ a foreground `prowlet start` holds the lock (not the service's own pid) ─► stdout: Another PRowlet is running in the foreground (process <n>); ... Nothing was restarted.   exit 0
+                 ─ else macOS: `launchctl kill SIGTERM gui/<uid>/dev.prowlet.service` (launchd starts it again), or a plain
+                          `launchctl kickstart` when the loaded service has no process
+                       Linux: `systemctl --user restart prowlet.service`
+                   ─► `Restarted the background service (<file>)` ─► wait for a watch pass or a claimed review
+                   ─► `PRowlet is running; its first check is done` | `... it is busy with a review` | the same failure lines as install   exit 0 | 1
+```
+
+A refused restart is `` prowlet: `launchctl kill SIGTERM` failed (exit 1: <first line>) `` (or `kickstart`, `systemctl --user restart`),
+exit 1. An argument is a usage error: `prowlet: usage: prowlet restart`, exit 2. A machine with no manager (CI, a container)
+says why it has none, exit 1.
+
 ### service install | remove
 
 `service install` puts the background service in place, or repairs it (Node moved, PRowlet updated): it writes the startup
@@ -999,7 +1020,7 @@ Give its entry in `core/commands.ts` a `handler`. The handler receives the argum
 | `ProcessPort` | `ports.processes.run(file, args, { cwd, env, timeoutMs })` | the file and argument vector go straight to the operating system, `shell: false`: an argument such as `; rm -rf ~` is only a string. The program gets exactly the environment given. Output is capped at 1 MiB per stream (or at `outputCap` bytes when the run names one: the review passes name 32 MiB), cut on a UTF-8 character boundary; `truncated` says it was cut, and nothing past the cap is buffered. Env entries that are `undefined` are left out. At the timeout the program is asked to end (SIGTERM); if it has not ended after the grace period (10 s, or `graceMs`), it is sent SIGKILL, its listeners are removed and its pipes destroyed, and `run` resolves with `killed: true` and `exit: { code: null, signal: 'SIGKILL' }`. Options: `endAtCap` (end the program the way the timeout does as soon as an output stream passes the cap; `Ran.stdoutTruncated` says whether it was the standard output); `stdoutCap` (bytes of standard output kept in place of `outputCap`; `Infinity` keeps all; only git's diff asks for it); `stdin` (text written to the program, then closed; a program that exits without reading it is not an error); `group: true` (the program leads its own process group, and the timeout, an abort and the program's own exit all signal the whole group, so grandchildren end with it); `signal` (an `AbortSignal`; aborting ends the program like the timeout does and sets `aborted: true`). `run` resolves when the program exits, not when its pipes close: a grandchild that keeps a pipe open delays the output by at most half a second |
 | `FilePort` | `ports.setup.files` | `init` and `service` only: `read` (missing is `undefined`), `writeAtomic(path, text, mode, privateFolder?)` (a temporary file beside the target, created exclusively with the mode, flushed, renamed over it, removed on any failure; missing folders made, 0700 when asked), `remove` (a missing file is not an error), `exists`, `stat` (kind, permission bits and owner's user id, without following a link) and `list` (a folder's names with their change times; empty for a missing folder) |
 | `Terminal` | `ports.setup.terminal` | `interactive` is true only when standard input and output are both a terminal; `ask(question)` reads one line, `null` when the input ended |
-| `Screen` | `ports.screen` | `prowlet ui` only: `interactive` (both standard input and output are a terminal), `size()`, `write(text)` (dropped once the terminal is gone), and `open({ onInput, onResize })`, which turns raw mode on a real terminal and returns the function that turns it off and removes the listeners (callable twice). A process that exits any other way, an uncaught exception included, still gets the restore sequence written by an exit handler |
+| `Screen` | `ports.screen` | `prowlet tui` only: `interactive` (both standard input and output are a terminal), `size()`, `write(text)` (dropped once the terminal is gone), and `open({ onInput, onResize })`, which turns raw mode on a real terminal and returns the function that turns it off and removes the listeners (callable twice). A process that exits any other way, an uncaught exception included, still gets the restore sequence written by an exit handler |
 | `SetupPorts` | `ports.setup` | the platform, user id and name, home, environment, the absolute path and the version of the Node that is running and the absolute path of the `prowlet` command file, `FilePort`, `ProgramFinder`, `Terminal` and the heartbeat wait (90 s, every 2 s). The service is started and stopped only through `ProcessPort` (`launchctl`, `systemctl`) |
 | `writeFileAtomic` | state files | writes `.name.<random>.tmp` beside the target (created `wx`, mode 0600), fsyncs, renames over the target, then fsyncs the folder (a platform that refuses a folder fsync with EPERM, EINVAL or EISDIR is tolerated; any other error is thrown); the reader sees the old file or the new one. Missing folders are created 0700; that mode applies only to folders the port creates, never to a folder that already exists |
 

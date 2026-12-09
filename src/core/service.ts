@@ -14,6 +14,10 @@
 //            was started by a different PRowlet (version, node or command file differ from the
 //            `startedWith` that `start` records in the state database)
 //
+//   `prowlet restart` takes the restart step alone: whatever version started the live service, it is
+//            restarted the same way; nothing is touched when no service is installed or a foreground
+//            PRowlet holds the lock
+//
 //   confirm: a foreground PRowlet holds the lock? ─► say so; else (unless nothing changed) poll the
 //            state database for a successful watch pass, or a review claimed, after loading
 //
@@ -501,6 +505,57 @@ async function restartSystemd(
 ): Promise<{ ok: boolean; why: string; what: string }> {
   const ran = await runTool(ports, 'systemctl', ['--user', 'restart', SYSTEMD_UNIT])
   return { ...ran, what: '`systemctl --user restart`' }
+}
+
+/** What `restartService` did: restarted the live service, or found nothing to restart and said why. */
+export type RestartOutcome =
+  | { ok: true; message: string; kind: ServiceKind }
+  | { ok: false; reason: string }
+  | { ok: 'foreground'; pid: number }
+
+/**
+ * Restarts the installed background service whatever started it, the way `installService` restarts
+ * one: macOS `launchctl kill SIGTERM` (a plain `kickstart` when it has no process), Linux
+ * `systemctl --user restart`. Nothing is written. A service that is not installed, or installed
+ * but not running, is left alone with a sentence naming `prowlet service install`; so is one whose
+ * lock a foreground PRowlet holds (the service is only waiting for it).
+ */
+export async function restartService(ports: ServicePorts): Promise<RestartOutcome> {
+  const { setup } = ports
+  const manager = await detectManager(setup)
+  if (manager.kind === 'none') return { ok: false, reason: manager.why }
+  const file = serviceFile(setup, manager.kind)
+  let existing: string | undefined
+  try {
+    existing = await setup.files.read(file)
+  } catch (error) {
+    return { ok: false, reason: `${file} could not be read (${errorCodeOf(error)})` }
+  }
+  if (existing === undefined || !isOurs(existing, manager.kind)) {
+    return {
+      ok: false,
+      reason: 'no background service is installed; `prowlet service install` sets it up',
+    }
+  }
+  if (!(await unitState(ports, manager.kind)).live) {
+    return {
+      ok: false,
+      reason:
+        'the background service is installed but not running; `prowlet service install` loads it',
+    }
+  }
+  let held: { held: false } | { held: true; pid: number } = { held: false }
+  try {
+    held = await ports.app.lock.inspect()
+  } catch {
+    // the lock cannot be read: nothing to say about a holder
+  }
+  if (held.held && held.pid !== (await servicePid(ports, manager.kind))) {
+    return { ok: 'foreground', pid: held.pid }
+  }
+  const ran = manager.kind === 'launchd' ? await restartLaunchd(ports) : await restartSystemd(ports)
+  if (!ran.ok) return { ok: false, reason: `${ran.what} failed (${ran.why})` }
+  return { ok: true, message: `Restarted the background service (${file})`, kind: manager.kind }
 }
 
 /**

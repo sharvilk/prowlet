@@ -306,7 +306,7 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
             result(
               'links.set',
               'ok',
-              `Links open as \`config.toml\` says: ${link}. \`prowlet open\` starts its window in the same Chrome context; \`o\` in \`prowlet ui\` opens a pull request link that way.`,
+              `Links open as \`config.toml\` says: ${link}. \`prowlet open\` starts its window in the same Chrome context; \`o\` in \`prowlet tui\` opens a pull request link that way.`,
             ),
           )
         }

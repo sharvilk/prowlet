@@ -1745,7 +1745,7 @@ describe('doctor: the service agrees with the service commands', () => {
         const v = (await m.checks()).by('service.version')
         assert.equal(v.status, 'warn', started)
         assert.equal(v.message, 'The service is running an older PRowlet than this one.')
-        assert.equal(v.fix, 'Run `prowlet service install` to restart it.')
+        assert.equal(v.fix, 'Run `prowlet restart`.')
         assert.ok(
           !m.calls.some((c) =>
             /kickstart|restart|bootstrap|bootout|daemon-reload|\benable\b/.test(c),

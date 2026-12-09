@@ -625,7 +625,7 @@ What the owner can see:
 | The program could not be started | `the program that opens links could not be started` |
 | No opener on this system | `this system has no way to open a link; nothing was started` |
 
-`prowlet ui` shows the sentence followed by `; the link is <url>`. Chrome is the installed Google Chrome in a usual place (the same
+`prowlet tui` shows the sentence followed by `; the link is <url>`. Chrome is the installed Google Chrome in a usual place (the same
 paths `prowlet open` tries). Tests: `tests/ports/links.test.ts`.
 
 ## lockfile.ts: the single-instance lock
@@ -678,7 +678,7 @@ Both exit 130 for SIGINT, 143 for SIGTERM and 129 for SIGHUP. A process with no 
 the timer and the abort listener are removed either way, so a stopped `start` leaves nothing running. It is the `sleeper`
 member of `Ports`; the loop sleeps only through it, and tests hand in a fake that moves their clock. No alerts exist.
 
-## screen.ts: the full-screen terminal for `prowlet ui`
+## screen.ts: the full-screen terminal for `prowlet tui`
 
 `nodeScreen()` is the `screen` member of `Ports`. `interactive` is true only when standard input and output are both a
 terminal; `size()` is the output's columns and rows (80 by 24 when the output cannot say); `write` is a `quietWriter`

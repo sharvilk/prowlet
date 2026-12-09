@@ -106,7 +106,7 @@ async function versionCheck(
           'service.version',
           'warn',
           'The service is running an older PRowlet than this one.',
-          'Run `prowlet service install` to restart it.',
+          'Run `prowlet restart`.',
         ),
   ]
 }
@@ -347,7 +347,7 @@ export async function serviceChecks(
               'service.window',
               'warn',
               'The window is unavailable: its page files are missing from this install.',
-              'Reinstall PRowlet, then run `prowlet service install` to restart the service.',
+              'Reinstall PRowlet, then run `prowlet restart`.',
             )
           : result(
               'service.window',
@@ -355,7 +355,7 @@ export async function serviceChecks(
               window.error === 'in_use'
                 ? `The window is unavailable: port ${window.port} is in use by another program.`
                 : `The window is unavailable: the service could not listen on port ${window.port}.`,
-              'Set window.port in config.toml to a free port (1024 to 65535), then run `prowlet service install` to restart the service.',
+              'Set window.port in config.toml to a free port (1024 to 65535), then run `prowlet restart`.',
             ),
     )
   }
