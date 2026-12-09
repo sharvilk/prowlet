@@ -125,8 +125,9 @@ const SHORT_QUOTED_NAME = /(?:password|passwd|secret)$/i
 
 // A quoted value that is plainly not a secret: it says so in a word, is a template reference, a date or a number.
 const PLACEHOLDER_WORD =
-  /fake|dummy|example|placeholder|changeme|redacted|your[_-]?(?:key|token|secret|password)/i
-const TEMPLATE_REFERENCE = /^(?:\$\{[^}]*\}|\{\{[^}]*\}\}|<[^<>]*>|\$[A-Za-z_]\w*|%[A-Za-z_]\w*%)$/
+  /fake|dummy|example|placeholder|changeme|your[_-]?(?:key|token|secret|password)/i
+const TEMPLATE_REFERENCE =
+  /^(?:\$\{[A-Z_][A-Z0-9_]*\}|\{\{[^}]*\}\}|<[^<>]*>|\$[A-Z_][A-Z0-9_]*|%[A-Z_][A-Z0-9_]*%)$/
 const ISO_DATE =
   /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$/
 const PLAIN_NUMBER = /^[+-]?\d+(?:\.\d+)?$/
@@ -207,7 +208,10 @@ function redactSecretsOnce(input: string): Redacted {
       if (quote !== undefined && value.length < 6 && !SHORT_QUOTED_NAME.test(name)) return all
       // An unquoted value is only taken as a secret when it looks like one: it holds a digit.
       if (quote === undefined && !/\d/.test(value)) return all
-      if (quote !== undefined && plainlyNotASecret(value)) return all
+      // A value that holds a marker, an inner `=` or `;` is more than a placeholder: a rule may have masked
+      // one part of it and another part (a `Password=` pair) can still be a secret.
+      if (quote !== undefined && !/REDACTED-|[=;]/.test(value) && plainlyNotASecret(value))
+        return all
       count++
       kinds = addKinds(kinds, { secret: 1 })
       return `${name}${glue}${quote ?? ''}${mark('secret')}${quote ?? ''}`

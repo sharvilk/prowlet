@@ -92,7 +92,11 @@ describe('the configuration file', () => {
       DEFAULT_RETRIES,
       'the give-up tries keep their built-in values',
     )
-    assert.equal(config.schedule.waitForInteractive, false, 'reviews do not wait for his sessions')
+    assert.equal(
+      config.schedule.waitForInteractive,
+      false,
+      'reviews do not wait for their sessions',
+    )
   })
 
   it('reads a whole file into the settings the watcher, the scheduler and the notifier take', () => {

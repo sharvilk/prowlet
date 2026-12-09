@@ -129,6 +129,11 @@ const SENSITIVE_DIFFS = [
   'REVIEW.md',
   'config/.env',
   'terraform/main.tf',
+  '.vscode/tasks.json',
+  '.devcontainer/devcontainer.json',
+  '.envrc',
+  'Makefile',
+  'conftest.py',
 ].map((path) => WORKFLOW_DIFF.replaceAll('.github/workflows/ci.yml', path))
 
 describe('property: an approval is written exactly when every gate holds, at both looks, with both switches on', () => {

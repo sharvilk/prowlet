@@ -3286,7 +3286,7 @@ describe('the head-move pass in the loop', () => {
     assert.deepEqual(r.gh.paths('/repos/acme/api/pulls/1'), [])
   })
 
-  it('a moved head is not re-reviewed after someone removed him from the pull request without his review', async () => {
+  it('a moved head is not re-reviewed after someone removed them from the pull request without their review', async () => {
     const r = rig()
     speak(7, sha(0xc7))
     r.gh.on(
@@ -3306,7 +3306,7 @@ describe('the head-move pass in the loop', () => {
     )
   })
 
-  it('a moved head is re-reviewed end to end after the owner reviewed it himself and GitHub dropped him from the requested reviewers', async () => {
+  it('a moved head is re-reviewed end to end after the owner reviewed it themselves and GitHub dropped them from the requested reviewers', async () => {
     const r = rig()
     speak(7, sha(0xc7))
     r.gh.on(
@@ -3720,7 +3720,7 @@ describe('approval through the real run loop', () => {
 
   /** The pull request and the reads behind its state, answering "nothing in the way" (or a conflict). */
   const approvable = (r: Rig, flags: { conflict: boolean } = { conflict: false }): typeof flags => {
-    // as on GitHub: once the owner's review (PRowlet's Comment) is posted, he is no longer a requested reviewer
+    // as on GitHub: once the owner's review (PRowlet's Comment) is posted, they are no longer a requested reviewer
     const commented = (): boolean => r.writerDouble.commented().length > 0
     const pull = (): unknown => ({
       ...(pullJson({ number: 1, head: HEAD1, users: commented() ? [] : [OWNER] }) as object),

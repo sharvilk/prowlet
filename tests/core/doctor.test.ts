@@ -1171,7 +1171,7 @@ describe('doctor: hooks, plugins and read rules in Claude settings', () => {
   })
 })
 
-describe('doctor: the review deny rules against his Claude settings', () => {
+describe('doctor: the review deny rules against their Claude settings', () => {
   const settings = `${HOME}/.claude/settings.json`
   const ids = (parsed: { checks: { id: string }[] }): string[] =>
     parsed.checks.map((c) => c.id).filter((id) => /^settings\.(mode|deniedAllow)$/.test(id))

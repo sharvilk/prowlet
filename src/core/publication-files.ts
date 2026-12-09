@@ -1,7 +1,7 @@
 // Which changed files always need the owner's own eyes, which are ordinary enough to approve, and when a
 // lockfile change is only hashes.
 //
-// These functions are pure and fail toward "needs him": a path nobody recognised is not sensitive,
+// These functions are pure and fail toward "needs the owner": a path nobody recognised is not sensitive,
 // but a lockfile whose lines nobody recognised is not hashes-only.
 
 import { foldName } from './sanitize.js'
@@ -159,7 +159,21 @@ const INFRA_NAMES = new Set([
 /** A directory (or the file itself) named exactly, or anything under it. */
 const under = (p: string, dir: string): boolean => p === dir || p.startsWith(`${dir}/`)
 
-function kindOfPath(raw: string, chartRoots: string[]): SensitiveKind | null {
+/** Build and test hook names that sit beside the extension rule: they run code when a project is built, tested or opened. */
+const AUTO_RUN_NAMES = new Set([
+  'makefile',
+  'gnumakefile',
+  'rakefile',
+  'justfile',
+  'taskfile.yml',
+  'taskfile.yaml',
+])
+
+/**
+ * The one list of risky paths. It decides which sensitive kind a path carries, and the scrutiny lens and
+ * the media exemption read it through `classifyPath`. A path with none is null.
+ */
+export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKind | null {
   const p = norm(raw)
   const name = baseName(p)
   if (
@@ -208,7 +222,8 @@ function kindOfPath(raw: string, chartRoots: string[]): SensitiveKind | null {
     p === '.github/settings.yml' ||
     p === '.github/settings.yaml' ||
     p === '.github/mergify.yml' ||
-    p.startsWith('.mergify/')
+    p.startsWith('.mergify/') ||
+    /^\.github\/(?!issue_template\/)(?:[^/]+\/)*[^/]+\.(ya?ml|json)$/.test(p)
   ) {
     return 'repository-settings'
   }
@@ -224,6 +239,7 @@ function kindOfPath(raw: string, chartRoots: string[]): SensitiveKind | null {
   if (
     /(^|\/)(migrations?|alembic|flyway|liquibase)(\/|$)/.test(p) ||
     /(^|\/)db\/migrate(\/|$)/.test(p) ||
+    name.endsWith('.sql') ||
     /(^|\/)sql\/(ddl|dml|dcl|migrations?)(\/|$)/.test(p) ||
     /(^|\/)prisma\/migrations(\/|$)/.test(p)
   ) {
@@ -246,6 +262,20 @@ function kindOfPath(raw: string, chartRoots: string[]): SensitiveKind | null {
     name.endsWith('.sops.json')
   ) {
     return 'secrets'
+  }
+  if (
+    p === '.vscode/tasks.json' ||
+    p === '.vscode/launch.json' ||
+    p === '.vscode/settings.json' ||
+    /(^|\/)\.idea\/runconfigurations(\/|$)/.test(p) ||
+    /(^|\/)\.devcontainer(\/|$)/.test(p) ||
+    name === '.devcontainer.json' ||
+    name === '.envrc' ||
+    AUTO_RUN_NAMES.has(name) ||
+    name.endsWith('.mk') ||
+    BUILD_TOOL_NAMES.has(name)
+  ) {
+    return 'auto-run'
   }
   if (
     INFRA_NAMES.has(name) ||
@@ -307,6 +337,8 @@ export const SENSITIVE_KIND_NAMES: Readonly<Record<SensitiveKind, string>> = {
   migration: 'a migration',
   secrets: 'a secrets file',
   infrastructure: 'an infrastructure file',
+  'auto-run':
+    'files that run code by themselves: editor tasks, dev containers, direnv or build scripts',
 }
 
 /** The first sensitive kind among the changed files, or null. */

@@ -152,7 +152,7 @@ function finishLoggedApprovals(state: State, now: number): number {
  *
  * One kind is not put back: a review whose head already has an approval record and no outcome. The record is written
  * before the approval, so the approval may be on GitHub, and a queued job would be dropped at the claim (GitHub takes the
- * owner off the requested reviewers once his review is submitted) without anyone looking for it. Such a job finishes as
+ * owner off the requested reviewers once their review is submitted) without anyone looking for it. Such a job finishes as
  * `done` with the unconfirmed-approval notice and hold, which the head-move pass settles: it finds the approval by its
  * marker and records it (and withdraws it when the head moved or the pull request closed), or gives up after a day. The
  * review ran, so its count stays on the day.

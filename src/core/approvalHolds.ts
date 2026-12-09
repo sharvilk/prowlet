@@ -410,7 +410,7 @@ export async function reDecideHold(
   }
   if (!asked) {
     // GitHub takes the owner off the requested reviewers once PRowlet's Comment is posted, so that alone does not end
-    // the hold: it ends when the owner's latest review is not PRowlet's Comment, or one of his own came after it.
+    // the hold: it ends when the owner's latest review is not PRowlet's Comment, or one of their own came after it.
     const seen = await readHistory()
     if (seen.kind === 'unreadable') {
       defer()

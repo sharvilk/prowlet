@@ -39,9 +39,8 @@ import {
 } from './redact.js'
 
 /**
- * By consequence. blocker: breaks production, loses or exposes data, a security hole. major: wrong
- * behaviour in a real path. minor: an edge case, missing tests for new logic, a maintainability cost
- * that is real. nit: style and naming. Anything above a nit counts against approving.
+ * By consequence, from least to most: nit, minor, major, blocker. The definitions every pass is given are
+ * `SEVERITY_DEFINITIONS` in prompts.ts. Anything above a nit counts against approving.
  */
 export const SEVERITIES = ['nit', 'minor', 'major', 'blocker'] as const
 export type Severity = (typeof SEVERITIES)[number]

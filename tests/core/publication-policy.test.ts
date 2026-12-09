@@ -249,7 +249,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     assert.equal(reasonOf(on(withVerdict({ gate: 'STOP' }))), 'gate_stop')
   })
 
-  it('files that always need him: needs-you', () => {
+  it('files that always need the owner: needs-you', () => {
     const d = onHold({ ...base(), files: [file('.github/workflows/ci.yml')] })
     assert.equal(reasonOf(d), 'sensitive_files')
   })
@@ -725,6 +725,40 @@ describe('the fixed list of files, one test per kind, both ways', () => {
     }
     assert.equal(kind('src/secret-santa.ts'), null)
     assert.equal(kind('docs/environment.md'), null)
+  })
+
+  it('files that run code by themselves', () => {
+    for (const p of [
+      '.vscode/tasks.json',
+      '.vscode/launch.json',
+      '.vscode/settings.json',
+      '.idea/runConfigurations/app.xml',
+      '.devcontainer/devcontainer.json',
+      'sub/.devcontainer/Dockerfile',
+      '.devcontainer.json',
+      '.envrc',
+      'app/.envrc',
+      'Makefile',
+      'GNUmakefile',
+      'mk/common.mk',
+      'Rakefile',
+      'Justfile',
+      'Taskfile.yml',
+      'crate/build.rs',
+      'tests/conftest.py',
+      'noxfile.py',
+    ]) {
+      assert.equal(kind(p), 'auto-run', p)
+    }
+    for (const p of [
+      '.prettierrc',
+      '.editorconfig',
+      '.vscode/extensions.json',
+      'src/make.ts',
+      'docs/Makefile.md',
+    ]) {
+      assert.equal(kind(p), null, p)
+    }
   })
 
   it('infrastructure', () => {
@@ -1725,8 +1759,9 @@ describe('the wider file list', () => {
     assert.equal(kind('docs/gitattributes.md'), null)
   })
 
-  it('Makefile, justfile and scripts/ stay off the list', () => {
-    for (const p of ['Makefile', 'justfile', 'scripts/build.sh']) assert.equal(kind(p), null, p)
+  it('a Makefile and a justfile run code by themselves; a plain script does not', () => {
+    for (const p of ['Makefile', 'justfile']) assert.equal(kind(p), 'auto-run', p)
+    assert.equal(kind('scripts/build.sh'), null)
   })
 
   it('the workflow, actions and circleci paths match exactly, as a symlink would be', () => {
@@ -1957,7 +1992,6 @@ describe('third-round additions', () => {
       needsHim(p, 'review-instructions')
     }
     for (const p of [
-      '.vscode/settings.json',
       'docs/windsurf/x.md',
       'src/gemini/x.ts',
       '.github/prompt/x.md',

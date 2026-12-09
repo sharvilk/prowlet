@@ -14,13 +14,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A review whose text had a secret or a home path replaced by a `REDACTED` marker is no longer handed over with nothing
   to read. It posts with the markers (under `publish = "post"`), writes its private draft otherwise, and may be approved
-  when every other gate passes. The Comment gets one neutral closing line that something was replaced (no kind, no
-  count), and your notice says how many values and which kinds (`secret ×2`, `home-path ×1`), never the values. The
-  kept record stores the kinds.
+  when every other gate passes. The Comment gets one neutral closing line, only when a marker shows in the text it posts; the line
+  itself names no kind and no count, while each marker in the text shows its own kind (`REDACTED-github-token`). Your
+  notice says how many values and which kinds (`secret ×2`, `home-path ×1`) were replaced over every pass, never the
+  values. The kept record stores the kinds.
 - Findings are concise. Every finder is told to give a title of one line (about 90 characters) and a body of at most
   three short sentences (what breaks, the concrete case, what to do; one sentence for a nit), and the verifier,
-  cross-examination and tie-break reasons are one or two sentences. A posted nit is now one line, its place and title
-  (inline and in the Comment's list); set `[publishing] nit_detail = "full"` to post its body as before. A private draft
+  cross-examination and tie-break reasons are one or two sentences. A posted nit shows its place, its title and the first
+  sentence of its body (at most 200 characters), and the places a folded nit also shows at; `[publishing] nit_detail =
+  "title"` posts the place and title only, `"full"` the whole body as before. A private draft
   and the kept record keep every body.
 - A finding can carry a small plain-text `diagram` (at most 12 lines of 100 ASCII characters) when a flow, an ordering,
   a race or a state change is clearer as a picture. It is cleaned like code, one that breaks a rule is dropped and the
@@ -47,21 +49,24 @@ release. This file is not part of the npm package; each GitHub release quotes it
   every refuted finding. `config.toml` refuses any other value of either setting (the policy also holds on one, as defence in depth). Both values are allowed on an `owner/*` entry. `prowlet approvals status` and `prowlet doctor`
   show it when it is `all`.
 - A pull request that changes sensitive files (CI workflows, dependency manifests and lockfiles, CODEOWNERS and
-  repository settings, AI review instructions, migrations, secrets, infrastructure) is now reviewed and posted like any
+  repository settings, AI review instructions, migrations, secrets, infrastructure, and files that run code by
+  themselves: editor tasks, dev containers, direnv and build scripts) is now reviewed and posted like any
   other, and is never approved. Where it would have approved, the short "No blocking findings" Comment says approving is
   left to the reviewer, and the notification tells you which kind of file it touched; before, it went to you as a
   needs-you item and was never posted. A pull request that changes a file that is neither source nor docs is posted too
   and may be approved when nothing else holds; before, it went to you when the review had findings. Set
-  `sensitive_files = "hold"` or `unusual_files = "hold"` in a repository's entry to keep the old hand-over (both are
+  `sensitive_files = "hold"` or `unusual_files = "hold"` in a repository's entry to keep the old hand-over (the pull request
+  always comes to you, with a draft when the review has findings; both are
   allowed on an `owner/*` entry, and `config.toml` refuses any other value). `prowlet approvals status` and `prowlet doctor`
   show either one when it is `"hold"`.
 
 ### Fixed
 
 - Quoted fake values no longer count as secrets: a quoted value next to a secret-like name that holds `fake`, `dummy`,
-  `example`, `placeholder`, `changeme`, `redacted` or `your-key`, is only a template reference (`${X}`, `{{x}}`, `<x>`,
-  `$X`, `%X%`), or is an ISO date or a plain number is left alone. Real token shapes and other quoted values are still
-  replaced.
+  `example`, `placeholder`, `changeme` or `your-key`, is only a template reference (`${X}`, `{{x}}`, `<x>`, `$X`, `%X%`,
+  environment names in upper case only), or is an ISO date or a plain number is left alone. A value that holds an inner
+  `=` or `;` or an earlier marker is never skipped, so a connection string with a password is still masked. Real token
+  shapes and other quoted values are still replaced.
 
 ## [0.1.0-beta.8] - 2026-12-09
 

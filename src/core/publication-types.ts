@@ -106,7 +106,7 @@ export type ApprovalInput = {
   refutedHoldsApproval?: 'lens' | 'all'
   /** The repository's `sensitive_files`: `post` (absent counts as `post`) posts the review but never approves; any other value hands it to the owner. */
   sensitiveFiles?: 'post' | 'hold'
-  /** The repository's `unusual_files`: `post` (absent counts as `post`) posts the review as for any pull request; any other value hands it to the owner when it has findings. */
+  /** The repository's `unusual_files`: `post` (absent counts as `post`) posts the review as for any pull request; any other value hands it to the owner (with a draft when the review has findings). */
   unusualFiles?: 'post' | 'hold'
 }
 
@@ -186,3 +186,4 @@ export type SensitiveKind =
   | 'migration'
   | 'secrets'
   | 'infrastructure'
+  | 'auto-run'

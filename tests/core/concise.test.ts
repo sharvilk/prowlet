@@ -326,6 +326,24 @@ describe('a posted nit and diagram', () => {
     assert.ok(text.endsWith('\u2026') && [...text].length <= 201, text)
   })
 
+  it('does not end a nit sentence at an abbreviation, a file name or a version', async () => {
+    const cases: [string, string][] = [
+      ['Use e.g. a map here. Then more.', 'Use e.g. a map here.'],
+      ['Use a map, i.e. a lookup. Then more.', 'Use a map, i.e. a lookup.'],
+      ['Rename the helpers, etc. They differ. Then more.', 'Rename the helpers, etc. They differ.'],
+      ['Compare a vs. b here. Then more.', 'Compare a vs. b here.'],
+      ['See config.ts and v1.2 for it. Then more.', 'See config.ts and v1.2 for it.'],
+    ]
+    for (const [body, want] of cases) {
+      const call = await post(
+        {},
+        { ...make(), nits: [clean(finding('n', { severity: 'nit', line: 20, body }))] },
+      )
+      const text = (call.comments.find((c) => c.line === 20)?.body ?? '').split('\n\n')[1]
+      assert.equal(text, want, body)
+    }
+  })
+
   it('does not call a nit that is a one-line entry "shown by title only because the review is too long"', async () => {
     const call = await post({})
     assert.ok(!call.body.includes('shown by title only'))

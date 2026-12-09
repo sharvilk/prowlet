@@ -315,15 +315,15 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (verdict.gate === 'STOP') return needsYou('gate_stop')
   // `sensitive_files` and `unusual_files`: "post" (the default) lets the review go on through the rows below, where a
   // sensitive change is posted but never approved (the approval gates see to that); any other value hands it over.
-  const approvalSettings = approvalOf(input)
-  const sensitiveSetting: unknown = approvalSettings?.sensitiveFiles
+  const approval = approvalOf(input)
+  const sensitiveSetting: unknown = approval?.sensitiveFiles
   if (
     firstSensitiveKind(input.files) !== null &&
     !(sensitiveSetting === undefined || sensitiveSetting === 'post')
   ) {
     return needsYou('sensitive_files')
   }
-  const unusualSetting: unknown = approvalSettings?.unusualFiles
+  const unusualSetting: unknown = approval?.unusualFiles
   if (
     firstNotOrdinary(input.files) !== null &&
     !(unusualSetting === undefined || unusualSetting === 'post')
@@ -344,7 +344,6 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   }
   // Under `refuted_holds_approval = "lens"` (the default) a refuted trace candidate holds nothing; "all" holds on every one.
   // Any other value than absent or "lens" is not recognised and takes the stricter rule.
-  const approval = approvalOf(input)
   const refuted: unknown = approval?.refutedHoldsApproval
   const lensOnly = refuted === undefined || refuted === 'lens'
   const holdingDropped = lensOnly ? verdict.dropped - verdict.refutedTrace : verdict.dropped

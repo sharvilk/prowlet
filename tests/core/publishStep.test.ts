@@ -946,13 +946,13 @@ describe('publishing a review: a crash left a pending review behind', () => {
         [pending({ body: `${MARKER}\n\nand then some more text` })],
         NOT_OURS,
       ],
-      ['no marker', [pending({ body: 'a draft of his own' })], NOT_OURS],
+      ['no marker', [pending({ body: 'a draft of their own' })], NOT_OURS],
       ['two markers', [pending({ body: `${MARKER}\n${MARKER}` })], NOT_OURS],
       ['no id', [pending({ id: 'nine' })], NONE],
       [
         'an earlier draft and one without a marker',
         [
-          pending({ body: 'his own' }),
+          pending({ body: 'their own' }),
           pending({ id: 5, body: `x\n\n<!-- prowlet:reviewed-head=${sha(0xc3)} -->` }),
         ],
         EARLIER,

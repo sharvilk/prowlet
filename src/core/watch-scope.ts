@@ -48,13 +48,13 @@ export type RepoSettings = {
   refutedHoldsApproval: RefutedHolds
   /**
    * A pull request that changes sensitive files (workflows, dependencies, ownership and settings, review
-   * instructions, migrations, secrets, infrastructure): `post` (the default) reviews and posts it like any other but
+   * instructions, migrations, secrets, infrastructure, files that run code by themselves): `post` (the default) reviews and posts it like any other but
    * never approves it, `hold` hands it to the owner instead.
    */
   sensitiveFiles: FilesHandling
   /**
    * A pull request that changes a file that is neither source nor docs: `post` (the default) reviews and posts it like
-   * any other, `hold` hands it to the owner when the review has findings.
+   * any other, `hold` always hands it to the owner (with a draft when the review has findings).
    */
   unusualFiles: FilesHandling
   /**

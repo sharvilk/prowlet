@@ -290,9 +290,12 @@ export const NOT_POSTED_SUMMARIES: Readonly<Record<NotPostedWhy, string>> = {
     'The check right before posting could not be made, so the review stays a private draft for you to send.',
 }
 
-/** The one closing line of a body whose text had something replaced; it names neither a kind nor a count. */
+/** The one closing line of a body that shows a marker; it names neither a kind nor a count (each marker in the text names its own kind). */
 export const REDACTED_LINE =
   'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
+
+/** A marker a reader can see in posted text: `REDACTED-secret`, `REDACTED-github-token`. */
+const SHOWN_MARKER = /\bREDACTED-[a-z]/
 
 export const SENTENCES = {
   drafted: 'a private draft review was left for the owner to check and send',
@@ -462,12 +465,15 @@ const detailOf = (input: ReadInput): Detail => ({
 const compactNit = (input: ReadInput, finding: CleanedFinding): boolean =>
   input.nitDetail !== 'full' && !isAboveNit(finding.severity)
 
+/** A word that ends in a full stop without ending the sentence: `e.g.`, `i.e.`, `etc.`, `vs.`. */
+const ABBREVIATION = /(?:^|[\s(])(?:e\.g|i\.e|etc|vs)\.$/i
+
 /** The longest a nit's first sentence runs before it is cut. */
 const MAX_FIRST_SENTENCE = 200
 
 /**
  * The body up to its first sentence end (a full stop, `!` or `?` followed by a space or the end, outside a code
- * span), or its first 200 characters followed by an ellipsis when that comes first. A cut never leaves a code span
+ * span, and not the stop of `e.g.`, `i.e.`, `etc.` or `vs.`; a dot inside `config.ts` or `v1.2` is never followed by a space), or its first 200 characters followed by an ellipsis when that comes first. A cut never leaves a code span
  * or an escape half open.
  */
 function firstSentence(body: string): string {
@@ -480,7 +486,8 @@ function firstSentence(body: string): string {
     else if (
       !inCode &&
       '.!?'.includes(chars[i] as string) &&
-      (i + 1 === chars.length || chars[i + 1] === ' ')
+      (i + 1 === chars.length || chars[i + 1] === ' ') &&
+      !ABBREVIATION.test(chars.slice(Math.max(0, i - 5), i + 1).join(''))
     ) {
       end = i + 1
       break
@@ -546,6 +553,8 @@ type Sections = {
   dropped: readonly CleanedFinding[]
   nits: readonly CleanedFinding[]
   inlineCount: number
+  /** True when an inline comment's text shows a REDACTED marker. */
+  inlineMarker: boolean
 }
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -681,8 +690,15 @@ function render(
     lines.push('', `**${title}**`, '')
     lines.push(items.map((item) => listItem(input, item, full.has(item), kind)).join('\n\n'))
   }
-  if (input.redacted) lines.push('', REDACTED_LINE)
-  lines.push('', ...footerLines(input, posted, fit))
+  const footer = footerLines(input, posted, fit)
+  // The closing line explains a marker the reader can see; text that was replaced only in a place that is
+  // not posted (a refuted candidate, a dropped diagram) leaves nothing to explain.
+  if (
+    input.redacted &&
+    (sections.inlineMarker || SHOWN_MARKER.test([...lines, ...footer].join('\n')))
+  )
+    lines.push('', REDACTED_LINE)
+  lines.push('', ...footer)
   // The marker comes last, after every other line, so that it is the last non-blank line.
   const text = lines.join('\n').replace(/<!--/g, '&lt;!--')
   return `${text}\n\n${marker}`
@@ -749,9 +765,11 @@ function plan(
     if (!allInBody && anchored(finding) && inline.length < MAX_COMMENTS) inline.push(finding)
     else rest.push(finding)
   }
+  const comments = inline.map((finding) => asComment(input, finding))
   return {
-    comments: inline.map((finding) => asComment(input, finding)),
+    comments,
     sections: {
+      inlineMarker: comments.some((comment) => SHOWN_MARKER.test(comment.body)),
       blocking: rest.filter((f) => isAboveNit(f.severity)),
       questions: input.findings.questions,
       dropped: input.findings.dropped,

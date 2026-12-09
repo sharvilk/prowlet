@@ -222,8 +222,8 @@ describe('the tarball gate rules', () => {
   })
 
   it('allows the owner name in the LICENSE, the NOTICE and the package.json author only', () => {
-    assert.ok(LICENSE.includes('Sharvil'), 'control: the LICENSE does name him')
-    assert.ok(NOTICE.includes('Sharvil'), 'control: the NOTICE does name him')
+    assert.ok(LICENSE.includes('Sharvil'), 'control: the LICENSE does name the maintainer')
+    assert.ok(NOTICE.includes('Sharvil'), 'control: the NOTICE does name the maintainer')
     assert.deepEqual(gate.checkPackage(pkg()), [])
     assert.deepEqual(gate.checkPackage(pkg({ files: { NOTICE } })), [], 'the real NOTICE ships')
     const withAuthor = { files: { 'package.json': manifestText({ author: OWNER }) } }

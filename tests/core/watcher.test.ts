@@ -332,7 +332,7 @@ describe('notifications', () => {
     e.gh.on('/repos/acme/api/pulls/7', json(200, pullJson({ number: 7, users: ['someone-else'] })))
     e.clock.set(T0 + MIN)
     const report = await watchOnce(e.deps)
-    // A comment after the request changed the thread's reason: the pull request still asks him.
+    // A comment after the request changed the thread's reason: the pull request still asks the owner.
     assert.deepEqual(outcomes(report), ['acme/api#4 queued', 'acme/api#7 skipped not_requested'])
     assert.deepEqual(e.gh.paths('/repos/'), ['/repos/acme/api/pulls/4', '/repos/acme/api/pulls/7'])
   })
@@ -658,12 +658,12 @@ describe('team requests', () => {
     return outcomes(await watchOnce(e.deps)).map((o) => o.replace(`#${n}`, '#N'))
   }
 
-  it('reviews a request to one of his teams, and not to a team he is not in', async () => {
+  it('reviews a request to one of their teams, and not to a team they are not in', async () => {
     assert.deepEqual(await queuedVia(ALL, [], [TEAM_CORE]), ['acme/api#N queued'])
     assert.deepEqual(await queuedVia(ALL, [], [TEAM_OTHER]), ['acme/api#N skipped not_requested'])
   })
 
-  it('turns team requests off for one repository, but a request to him personally still counts', async () => {
+  it('turns team requests off for one repository, but a request to the owner personally still counts', async () => {
     const off = config({ watch: { allow: 'all' }, repos: { 'acme/api': { teams: false } } })
     assert.deepEqual(await queuedVia(off, [], [TEAM_CORE]), ['acme/api#N skipped teams_off'])
     assert.deepEqual(await queuedVia(off, [OWNER], [TEAM_CORE]), ['acme/api#N queued'])

@@ -97,7 +97,7 @@ function sensitiveHoldResult(repo: string): CheckResult {
   return result(
     `approval.sensitive.${repo}`,
     'ok',
-    `${repo}: sensitive_files is hold; a pull request that changes workflows, dependencies, ownership or settings, review instructions, migrations, secrets or infrastructure is handed to you instead of being posted (the default, post, posts it and never approves it).`,
+    `${repo}: sensitive_files is hold; a pull request that changes workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure or files that run code by themselves is handed to you instead of being posted (the default, post, posts it and never approves it).`,
   )
 }
 
@@ -106,7 +106,7 @@ function unusualHoldResult(repo: string): CheckResult {
   return result(
     `approval.unusual.${repo}`,
     'ok',
-    `${repo}: unusual_files is hold; a pull request that changes a file that is neither source nor docs is handed to you when its review has findings (the default, post, posts it).`,
+    `${repo}: unusual_files is hold; a pull request that changes a file that is neither source nor docs is handed to you, with a draft when its review has findings (the default, post, posts it).`,
   )
 }
 

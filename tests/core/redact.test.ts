@@ -184,6 +184,25 @@ describe('redactSecrets', () => {
     }
   })
 
+  it('a template reference is an upper-case environment name only', () => {
+    assert.equal(redactSecrets('password: "$unshine2024"').count, 1)
+    assert.equal(redactSecrets('password: "%Passw0rd%"').count, 1)
+    assert.equal(redactSecrets('token: "${api_token}"').count, 1)
+    assert.equal(redactSecrets('token: "${API_TOKEN}"').count, 0)
+    assert.equal(redactSecrets('token: "$API_TOKEN"').count, 0)
+  })
+
+  it('a quoted value that a rule partly masked is not skipped whole', () => {
+    const conn = `connection_secret: "Server=prod;Password=Pa55w0rd!;ApiKey=${secrets.openai}"`
+    const r = redactSecrets(conn)
+    assert.ok(!r.text.includes('Pa55w0rd'), r.text)
+    assert.ok(!r.text.includes(secrets.openai), r.text)
+    const tail = redactSecrets(`token: "${secrets.github}:tail"`)
+    assert.equal(tail.text, 'token: "REDACTED-secret"')
+    const named = redactSecrets('db_password_url: "Server=db.example-corp.net;Password=Pa55w0rd!"')
+    assert.ok(!named.text.includes('Pa55w0rd'), named.text)
+  })
+
   it('the specific token rules redact whatever words the value holds', () => {
     for (const text of [
       `fake_token = '${secrets.github}'`,
