@@ -19,7 +19,17 @@ import type { PanelReviewResult } from '../src/core/panel.js'
 import type { GetOptions, GithubHttp, HttpResponse, WatchStore } from '../src/core/watch-ports.js'
 import type { CreatePendingReview, ReviewWriter } from '../src/core/review-writer-types.js'
 import { openWatchStore } from '../src/ports/watch-store.js'
-import { fakeSetup, fixedClock, idleDeadlines, scriptedRng } from './fakes.js'
+import {
+  fakeBrowser,
+  fakeLinks,
+  fakeSetup,
+  fakeWindow,
+  fakeWindowClient,
+  fixedClock,
+  idleDeadlines,
+  noScreen,
+  scriptedRng,
+} from './fakes.js'
 import { FakeGithub, json } from './fake-github.js'
 import { finding } from './findingFixtures.js'
 import { atHead, panelReview } from './panelFixtures.js'
@@ -40,7 +50,7 @@ export const MIN = 60_000
 export const DAY = '2026-11-25'
 export const HEAD1 = sha(0xa1)
 export const HEAD2 = sha(0xee)
-export const BASE = '[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n'
+export const BASE = `[github]\naccount = "${OWNER}"\n[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n`
 export const DRAFT = `${BASE}[repos."acme/api"]\npublish = "draft"\n`
 export const POST = `${BASE}[repos."acme/api"]\npublish = "post"\n`
 export const APPROVE = `${BASE}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n`
@@ -311,6 +321,8 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
       acquire: () => Promise.resolve({ ok: true as const, release: () => Promise.resolve() }),
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
+    pinAccount: () => undefined,
+    forgetToken: () => undefined,
     github: () => http,
     approvalWriter: () => writer,
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
@@ -351,6 +363,11 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
       },
     }),
     processes: { run: () => Promise.reject(new Error('no program may be started')) },
+    screen: noScreen,
+    window: fakeWindow(),
+    windowClient: fakeWindowClient(),
+    browser: fakeBrowser(),
+    links: fakeLinks(),
     signals: {
       subscribe: (handler) => {
         subscribers.add(handler)
