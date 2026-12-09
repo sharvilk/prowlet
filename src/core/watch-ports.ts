@@ -236,6 +236,8 @@ export type NotificationStore = {
    */
   listTouchSweep(now: number, limit: number, firstLookAfterMs: number): WaitingNotification[]
   markTouched(id: number, now: number): void
+  /** Marks the job's open `needs_you` rows as touched, so no reminder follows once the matter is settled. */
+  touchJobNotifications(jobId: number, now: number): void
   /** Marks the item reminded and writes its `reminder` row, in one transaction; false when it was already reminded. */
   raiseReminder(id: number, reminder: NewNotification): boolean
   /** A failed read of GitHub: look at the item again at `at`. */

@@ -635,7 +635,7 @@ describe('the approval record, written before the approval', () => {
     const step = await t.step()
     assert.deepEqual([t.w.approved(), t.w.commented(), t.w.created()], [[], [], []])
     assert.equal(step.notification?.kind, 'needs_you')
-    assert.match(step.notification?.summary ?? '', /does not approve a second time/)
+    assert.match(step.notification?.summary ?? '', /will not approve again/)
   })
 
   it('a crash after the record and the post: the next try finds the approval and records it, without a second one', async () => {

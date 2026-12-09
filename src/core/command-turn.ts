@@ -44,7 +44,7 @@ import {
 import type { NotifiedJob } from './notifications.js'
 import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
-import { publishStep, stepEvents } from './publishStep.js'
+import { APPROVAL_RESTART_SUMMARY, publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
@@ -102,12 +102,75 @@ export function endReserveHold(state: State, detail: string): void {
   logEvent(state, { kind: 'request_reserve', repo: null, number: null, headSha: null, detail })
 }
 
-/** Reviews a crash left half-done go back to queued, and their count off the day's cap. Call it once, under the lock, before anything is asked. */
+/** Finishes each `reviewing` job whose approval record exists with no outcome for that head; returns how many. */
+function finishLoggedApprovals(state: State, now: number): number {
+  const { store } = state
+  let finished = 0
+  for (const job of store.listJobs(['reviewing'])) {
+    const repo = job.repo.toLowerCase()
+    try {
+      const repositoryId = store.getPin(repo)
+      if (
+        repositoryId === null ||
+        !store.approvalLogged(repo, job.number, job.headSha) ||
+        store.listOutcomes(repo, job.number).some((o) => o.postedHead === job.headSha)
+      ) {
+        continue
+      }
+      const notified: NotifiedJob = {
+        jobId: job.id,
+        repo,
+        number: job.number,
+        headSha: job.headSha,
+        title: job.title,
+      }
+      store.finish(
+        job.id,
+        'done',
+        now,
+        undefined,
+        false,
+        needsYouNotification(notified, APPROVAL_RESTART_SUMMARY, now, false),
+        {
+          kind: 'needs_you',
+          reviewId: null,
+          postedHead: job.headSha,
+          repositoryId,
+          unconfirmedApproval: true,
+        },
+      )
+      finished++
+    } catch {
+      // left for the release below: the job goes back to the queue as before
+    }
+  }
+  return finished
+}
+
+/**
+ * Reviews a crash left half-done go back to queued, and their count off the day's cap. Call it once, under the lock, before anything is asked.
+ *
+ * One kind is not put back: a review whose head already has an approval record and no outcome. The record is written
+ * before the approval, so the approval may be on GitHub, and a queued job would be dropped at the claim (GitHub takes the
+ * owner off the requested reviewers once his review is submitted) without anyone looking for it. Such a job finishes as
+ * `done` with the unconfirmed-approval notice and hold, which the head-move pass settles: it finds the approval by its
+ * marker and records it (and withdraws it when the head moved or the pull request closed), or gives up after a day. The
+ * review ran, so its count stays on the day.
+ */
 export function releaseInterruptedReviews(state: State): void {
   const { config, store, context } = state
-  const interrupted = store.releaseInterrupted(context.ports.clock.now(), (at) =>
-    localDay(at, config.schedule.timeZone),
-  )
+  const now = context.ports.clock.now()
+  const unconfirmed = finishLoggedApprovals(state, now)
+  const interrupted = store.releaseInterrupted(now, (at) => localDay(at, config.schedule.timeZone))
+  if (unconfirmed > 0) {
+    logEvent(state, {
+      kind: 'review_requeued',
+      repo: null,
+      number: null,
+      headSha: null,
+      detail: `${unconfirmed} interrupted ${unconfirmed === 1 ? 'review' : 'reviews'} that may have approved a pull request ${unconfirmed === 1 ? 'is' : 'are'} being checked on GitHub`,
+    })
+  }
   if (interrupted > 0) {
     logEvent(state, {
       kind: 'review_requeued',

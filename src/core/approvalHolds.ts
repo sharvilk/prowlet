@@ -60,6 +60,7 @@ export const HOLD_LATER_EVERY_MS = 30 * 60_000
 export const UNCONFIRMED_GIVE_UP_MS = 24 * 60 * 60_000
 
 const APPROVED_LINE = 'the pull request state now allows it: PRowlet approved the reviewed commit'
+const FOUND_LINE = 'PRowlet found the approval it wrote before it stopped and recorded it'
 const SETTLED_LINES = {
   gone: 'the held approval ended: the pull request closed, moved or no longer asks for you',
   base: 'the held approval ended: the pull request now targets another base branch',
@@ -103,6 +104,7 @@ export type HoldEnv = {
     | 'logApproval'
     | 'approvalLogged'
     | 'recordApproval'
+    | 'touchJobNotifications'
     | 'settleApprovalHold'
     | 'deferApprovalHold'
     | 'leaveApprovalUnconfirmed'
@@ -269,6 +271,7 @@ function recordApproval(
   hold: StoredApprovalHold,
   title: string,
   reviewId: number,
+  line: string = APPROVED_LINE,
 ): boolean {
   const now = env.clock.now()
   const id = String(reviewId)
@@ -296,7 +299,7 @@ function recordApproval(
     return false
   }
   env.report.approved++
-  logLine(env, hold, APPROVED_LINE)
+  logLine(env, hold, line)
   return true
 }
 
@@ -328,7 +331,10 @@ async function reconcile(
     look = await lookOnGithub(env, hold)
   }
   if (look.approvalId !== null) {
-    if (!env.dry) recordApproval(env, hold, pull.title, look.approvalId)
+    if (!env.dry && recordApproval(env, hold, pull.title, look.approvalId, FOUND_LINE)) {
+      // the needs-you notice raised when the approval was not confirmed is out of date now: no reminder for it
+      env.store.touchJobNotifications(hold.jobId, env.clock.now())
+    }
     return 'done'
   }
   if (env.dry) return 'done'
