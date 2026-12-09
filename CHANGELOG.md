@@ -12,6 +12,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- Two settings per repository in `config.toml`. `approve_requires_full_read` (default `true`) keeps the one guard on an
+  approval: PRowlet approves only when every required changed file was read in full, and otherwise posts the review the
+  way it posts a non-approval, with one line (`Not approved because: N changed files were reviewed from the diff only`).
+  `false` approves whatever the reviewer opened; it is refused on an `owner/*` entry. `topup` (`"for_approval"` by default,
+  `"always"`, `"never"`) says when the extra pass that opens unread files runs: by default only when the review could
+  otherwise approve (no finding above a nit, approvals on, `approve = true`, `publish = "post"`, the guard on), which saves
+  its tokens everywhere else.
 - `open_links_with` in `config.toml` chooses where PRowlet opens a pull request's link: your default browser (the default), a
   Chrome profile (`"chrome-profile:Profile 2"`), Chrome incognito (`"chrome-incognito"`), or your own command with `{url}`
   in it (`"command:open -a Firefox {url}"`, started directly, never through a shell). `o` in `prowlet ui` now opens the link
@@ -20,6 +27,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
   not installed PRowlet says so in one sentence: `o` uses your default browser, and `prowlet open` starts its window in Edge if
   that is installed, else in your default browser. A `command:` value is refused while `config.toml` or its folder is writable by others
   (the message says `chmod 600` and `chmod 700`). `prowlet status` and `prowlet doctor` show the setting on a `links` line of its own. A setting only: `prowlet init` does not ask.
+
+### Changed
+
+- A review no longer comes to you just because the reviewer did not open every changed file; it posts and says how much was
+  read. The gate reasons `no_read_call` and `coverage_gap` are gone: what the reviewer opened is reported in the footer
+  (the files reviewed from the diff only) and the history, and only an approval needs every file read. Still sent to you:
+  no lens answered, the outside-read tripwire, a forbidden tool, a refused prompt-injection or pre-trust hit, a change with
+  nothing to read, a severity split, and every other reason that is not about what was read.
 
 ### Fixed
 

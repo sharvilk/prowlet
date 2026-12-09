@@ -42,7 +42,7 @@ describe('the would-approve measure', () => {
   })
 
   it('a STOP would not', () => {
-    const r = measure({ read: [] })
+    const r = measure({ forbiddenRefused: 1 })
     assert.equal(r.wouldApprove, false)
     assert.equal(r.decision?.kind, 'needs-you')
   })
@@ -86,7 +86,7 @@ describe('the would-approve measure', () => {
     const base = [
       panelRun({}).panel,
       panelRun({ kept: [finding('b1')] }).panel,
-      panelRun({ read: [] }).panel,
+      panelRun({ forbiddenRefused: 1 }).panel,
       panelRun({ dropped: [finding('d1')] }).panel,
     ].map((panel) => ({ panel, preTrust: clear }))
     assert.equal(mod.approvalCount(CORE, base), 1)

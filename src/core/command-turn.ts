@@ -346,6 +346,7 @@ function approvalStepInput(
     approve: settings.approve,
     repositoryPin: pin,
     acceptStaleApproval: settings.acceptStaleApproval,
+    requireFullRead: settings.approveRequiresFullRead,
     ownerSwitch: approvalsOnAtStart(store),
     pinNow: () => store.getPin(repo),
     ownerSwitchNow: () => approvalsOn(store.getState()),
@@ -514,7 +515,20 @@ export async function claimAndReview(
   const ticket = scheduling.recordStart()
   log({ kind: 'review_started', ...target, detail: 'review started' })
 
-  const result = await app.reviewer(config)(job, scheduling.panelOptions(), stop)
+  const repoSettings = resolveRepo(deps.config, target.repo).settings
+  const result = await app.reviewer(config)(
+    job,
+    {
+      ...scheduling.panelOptions(),
+      topup: repoSettings.topup,
+      approvalPossible:
+        repoSettings.approve &&
+        repoSettings.approveRequiresFullRead &&
+        repoSettings.publish === 'post' &&
+        approvalsOnAtStart(store),
+    },
+    stop,
+  )
   const record = summarizeReview(result)
   const now = clock.now()
   // The passes used the owner's Claude whatever became of the attempt, so they are recorded before anything else.

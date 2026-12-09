@@ -125,6 +125,8 @@ safety_net_search_minutes = 5        # 1 or more
 teams = false                        # requests made to the owner's teams do not count here (default true)
 approve = false                      # true: PRowlet may approve here, behind every gate (needs publish = "post"; off in code until the owner switches it on)
 accept_stale_approval = false        # true: approve even where a new push does not dismiss an approval (or the rule cannot be read)
+approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
+topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow), "always", "never"
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 
@@ -140,7 +142,7 @@ only adjust settings.
 
 `publish` is `"post"` or `"draft"`; anything else (a boolean, another word, a different case) is refused with a line
 naming the setting. Absent means `"draft"`, so an upgrade never starts posting under the owner's name on its own, and
-there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true` and `accept_stale_approval` are refused on an `owner/*` entry at parse time (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams` and `publish` stay allowed on a wildcard. The exact
+there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true` and `accept_stale_approval` are refused on an `owner/*` entry at parse time (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams`, `publish` and `topup` stay allowed on a wildcard. `approve_requires_full_read = true` is allowed there too, but `approve_requires_full_read = false` is refused on a wildcard for the same reason: loosening the approval guard is a choice for one named repository. `approve_requires_full_read` takes true or false and `topup` one of `"for_approval"`, `"always"` or `"never"`; anything else is refused with a line naming the setting. The exact
 entry wins over the wildcard as a whole entry, like `teams`: an exact entry replaces the wildcard entirely, so it must
 repeat `publish = "post"` to post, and one that does not name `publish` reads `"draft"`, the default. Two entries that
 differ only in case name one repository and are refused.
@@ -888,7 +890,7 @@ recorded and counted in `forbiddenRefused`), the `result` line is checked as the
 tool call is kept (file text is not; a Glob's pattern is, since a path can hide in it). `tripwire.ts` then checks every pass's calls (lenses, cross-examination, verifier), including the calls a failed pass made before it failed (`parseStream` attaches them to its failures, and the panel removes them again): a call that worked on a path outside the checkout fails the review as `outside-read` with a fixed detail, never retried; a refused one is counted on the pass record. `engineArgs.ts` gives every pass, and the clear check, one inline `--settings` argument whose `permissions.deny` lists `Read(...)` rules for his credential folders, the state folder and Claude's own folder (see `HOME_READ_DENY`). A malformed stream (a repeated tool call id, a result with no earlier call, a non-boolean `is_error`) fails as `not-json`. A usage limit in a stream is read only from the `result` line's text, `system`
 lines and standard error, never from the model's text or tool results.
 `coverage.ts` turns the Read records, `parseDiff`'s hunks and the changed-file list into `PanelResult.coverage`: files
-and hunks read, files not read, `binaryFiles` (exempt media and font files, listed as not opened, never required and never a stop by themselves; every other binary, and a media file at an executable mode, is required and always stops the review, found by git's Binary line or by a NUL byte in the first 8,000 bytes of a file with no content diff), and `noRead` when no successful Read of a changed file happened. The model's answer is not an input to it. `filesRead` lists the files some Read opened successfully (the panel uses it for the verifier's own pass). Both take the checkout as every spelling of its folder: the temp folder is reached through a link on macOS (`/var` is `/private/var`), and Claude Code reports each Read's path by the real folder, so the panel passes the linked root and the real root (`realRoot`, when it differs) and a path inside either counts as inside; a path outside both stays outside, and the `.` and `..` rules are the same for each. Passing only the linked root made every Read count as outside and every review stop on `no_read_call` or `coverage_gap`. The panel works coverage out twice: after the lenses, to pick the top-up's targets (each required file no Read covered in full, other than the ones no Read can ever cover: a link, a submodule, a non-regular file, a binary; a file is listed with its uncovered hunks, part-read or unopened; only a file with no hunks at all, such as a rename, is listed without any), and at the end from the Reads of the lenses and the top-up together, which is the coverage the gate sees. Cross-examination and verifier Reads never count. The
+and hunks read, files not read, `binaryFiles` (exempt media and font files, listed as not opened, never required and never a stop by themselves; every other binary, and a media file at an executable mode, is required and is always reported as unread (it holds an approval back, and never stops the review), found by git's Binary line or by a NUL byte in the first 8,000 bytes of a file with no content diff), and `noRead` when no successful Read of a changed file happened. The model's answer is not an input to it. `filesRead` lists the files some Read opened successfully (the panel uses it for the verifier's own pass). Both take the checkout as every spelling of its folder: the temp folder is reached through a link on macOS (`/var` is `/private/var`), and Claude Code reports each Read's path by the real folder, so the panel passes the linked root and the real root (`realRoot`, when it differs) and a path inside either counts as inside; a path outside both stays outside, and the `.` and `..` rules are the same for each. Passing only the linked root made every Read count as outside and every file look unread. The panel works coverage out twice: after the lenses, to pick the top-up's targets (each required file no Read covered in full, other than the ones no Read can ever cover: a link, a submodule, a non-regular file, a binary; a file is listed with its uncovered hunks, part-read or unopened; only a file with no hunks at all, such as a rename, is listed without any), and at the end from the Reads of the lenses and the top-up together, which is the coverage the footer, the history and the approval guard see; the gate does not read it. Cross-examination and verifier Reads never count. The
 stream shape, the per-pass 32 MiB output cap, the coverage rules and every failure are in
 [../README.md](../README.md#the-stream-the-tool-call-record-and-coverage).
 
@@ -1156,7 +1158,7 @@ fixed list sends them to the owner.
 | 16 | The diff was too big for the prompt | needs-you | `too_big` | no |
 | 17 | The review text was redacted (a redaction count above zero) | needs-you | `redactions` | no |
 | 18 | The gate's reasons include `forbidden_tool_attempt` (the review tried a tool call it was not allowed, a sign the pull request may have steered the model) | needs-you | `steered_tool_call` | no |
-| 19 | The gate gave any other reason | needs-you | `gate_reasons` | yes |
+| 19 | The gate gave any other reason (`nothing_to_read` or `severity_split`; `no_read_call` and `coverage_gap` no longer exist: what the reviewer opened is reported, and holds an approval back, but does not stop a review) | needs-you | `gate_reasons` | yes |
 | 20 | The gate is PASS but a blocking finding is counted | needs-you | `inconsistent_verdict` | no |
 | 21 | The gate is STOP | needs-you | `gate_stop` | yes |
 | 22 | A changed file is on the fixed list (below) | needs-you | `sensitive_files` | yes |
@@ -1164,6 +1166,7 @@ fixed list sends them to the owner.
 | 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
 | 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 25 | PASS with no blocking or dropped findings, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
 | 27 | Any other clean PASS | silent, and a "no findings" notice is due | `clean_pass_not_approved` | - |
@@ -2216,6 +2219,8 @@ safety_net_search_minutes = 5  # 1 or more
 teams = true                   # review requests made to your teams count
 approve = false                # approving needs publish = "post", the owner's switch (`prowlet approvals`) and the switch in code
 accept_stale_approval = false  # true accepts a base branch that keeps an approval after a push, and one whose rule cannot be read
+approve_requires_full_read = true  # an approval needs every required changed file read in full (default true)
+topup = "for_approval"         # the pass that opens unread files: "for_approval" (default), "always" or "never"
 publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 
 [skip]
@@ -3009,12 +3014,18 @@ port in use, stop, the size, time and connection limits, a silent and a half-sen
 
 ## The top-up pass (`panel.ts`)
 
+Reading is information, not a gate. The top-up exists only so an approval can be backed by a full read, so it runs only
+where an approval could follow.
+
 ```text
  lenses done ─► coverage so far ─► required file or hunk unread? ─ no ─► cross-examination
                                           │ yes
                                           ▼
-                    gate already STOP for a reason no Read can fix?
-                    (an unreadable required file, a refused forbidden tool) ─ yes ─► skip
+              topup = "never"? ─ yes ─► skip
+              topup = "for_approval" (default) and any of: a lens finding above a nit, approvals off,
+              `approve` not true, `publish` not "post", `approve_requires_full_read` false,
+              an unreadable required file ─ yes ─► skip          (topup = "always" ignores these)
+              a refused forbidden tool (a STOP of its own) ─ yes ─► skip, whatever `topup` says
                                           │ no
                                           ▼
                            ONE top-up pass (topup_minutes, default 5)
@@ -3024,10 +3035,15 @@ port in use, stop, the size, time and connection limits, a silent and a half-sen
         findings join the panel           the pass's usage), findings and Reads dropped
 ```
 
+The caller (`claimAndReview`) passes the panel two options per job: `topup` (the repository's setting) and
+`approvalPossible` (the repository's `approve = true`, `publish = "post"`, `approve_requires_full_read` and the owner's
+`prowlet approvals` switch all hold). The panel adds what only it knows: a finding above a nit, an unopenable file, a
+refused forbidden tool.
+
 - It is told every unread file and its unread hunk ranges. A file with no hunks (a rename, a mode change) has an empty
   list, which means "open it once"; every other file lists its uncovered hunks, opened or not.
-- A failed top-up costs coverage, not the review: the gate then stops on `coverage_gap` with the lenses' findings, as a
-  review with no top-up would. The job is not retried, so the lenses are not paid for twice. The failed pass is still
+- A failed top-up costs coverage, not the review: the files stay reported as read from the diff only and the lenses'
+  findings stand, as for a review with no top-up. The job is not retried, so the lenses are not paid for twice. The failed pass is still
   charged (the cost its failed run reported when that was above 0, else, when a budget is set, its whole share; with no
   budget it is charged nothing), recorded as a pass, and a forbidden call it made and was refused
   still counts toward `forbidden_tool_attempt`.

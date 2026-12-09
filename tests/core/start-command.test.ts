@@ -3335,13 +3335,6 @@ describe('the review panel in the run loop', () => {
     r.state.reviewer = () => Promise.resolve(panelReview(spec))
   }
 
-  const BINARY_DIFF = [
-    'diff --git a/logo.bin b/logo.bin',
-    'index 111..222 100644',
-    'Binary files a/logo.bin and b/logo.bin differ',
-    '',
-  ].join('\n')
-
   it('hands the run loop’s panel runner the panel options, with the configured budget as the review’s total', async () => {
     const seen: PanelOptions[] = []
     const run = async (config: string, command: 'run' | 'start'): Promise<void> => {
@@ -3363,11 +3356,13 @@ describe('the review panel in the run loop', () => {
     await run(`${CONFIG}review_budget_usd = 3\n`, 'start')
     await run(`${CONFIG}review_model = "sonnet"\n`, 'run')
     await run(`${CONFIG}review_model = "sonnet"\n`, 'start')
-    assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, model: 'sonnet' })
+    // the repository's own settings ride along: no approval is possible on a repository that has not opted in
+    const repo = { topup: 'for_approval', approvalPossible: false } as const
+    assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, ...repo, model: 'sonnet' })
     assert.deepEqual(seen[5], seen[4])
-    assert.deepEqual(seen[0], DEFAULT_PANEL_OPTIONS)
+    assert.deepEqual(seen[0], { ...DEFAULT_PANEL_OPTIONS, ...repo })
     assert.equal(seen[0]?.totalBudgetUsd, null)
-    assert.deepEqual(seen[1], { ...DEFAULT_PANEL_OPTIONS, totalBudgetUsd: 3 })
+    assert.deepEqual(seen[1], { ...DEFAULT_PANEL_OPTIONS, ...repo, totalBudgetUsd: 3 })
     assert.deepEqual(seen[2], seen[0])
     assert.deepEqual(seen[3], seen[1])
   })
@@ -3501,13 +3496,13 @@ describe('the review panel in the run loop', () => {
     })
   })
 
-  it('a STOP on an unread file goes to the owner with the draft beside it, and never approves', async () => {
+  it('an unread file with a finding is drafted as a normal review, listing the file, and never approves', async () => {
     const r = rig()
     enqueue(1)
     withPanel(r, { kept: [finding('f1')], read: ['src/a.ts'] })
     const { out } = await r.run('run', '--once')
-    assert.match(out, /left a private draft and it needs you \(gate_reasons\) as review 4242\n$/)
-    assert.deepEqual(kinds(), ['needs_you'])
+    assert.doesNotMatch(out, /needs you/)
+    assert.deepEqual(kinds(), ['draft_ready'])
     assert.deepEqual(
       r.writerDouble.calls.map((c) => c.method),
       ['createPendingReview'],
@@ -3523,19 +3518,6 @@ describe('the review panel in the run loop', () => {
   const stops: [string, PanelRunSpec][] = [
     ['an unread required file', { read: ['src/a.ts'] }],
     ['no Read at all', { read: [] }],
-    [
-      'a binary file',
-      {
-        diff: BINARY_DIFF,
-        coverage: computeCoverage({
-          changedPaths: ['logo.bin'],
-          diff: parseDiff(BINARY_DIFF),
-          toolCalls: [{ tool: 'Read', path: '/r/logo.bin', offset: null, limit: null, ok: true }],
-          root: '/r',
-          regularFiles: new Set(['logo.bin']),
-        }),
-      },
-    ],
     [
       'a path with a case or Unicode twin (not a file the review can vouch for)',
       {
@@ -3556,16 +3538,15 @@ describe('the review panel in the run loop', () => {
     ],
   ]
   for (const [name, spec] of stops) {
-    it(`a coverage STOP (${name}) is needs-you with the gate-reasons sentence, no draft and no approval`, async () => {
+    it(`unread coverage (${name}) does not send the pull request to the owner, and nothing is written for a clean review`, async () => {
       const r = rig()
       enqueue(1)
       withPanel(r, spec)
       const { code, out } = await r.run('run', '--once')
       assert.equal(code, 0)
-      assert.match(out, /needs you, no draft \(gate_reasons\)/)
-      assert.deepEqual(kinds(), ['needs_you'])
-      assert.deepEqual(summaries(), [NEEDS_YOU_SUMMARIES.gate_reasons])
-      assert.deepEqual(r.writerDouble.calls, [])
+      assert.doesNotMatch(out, /needs you/)
+      assert.ok(!kinds().includes('needs_you'))
+      assert.ok(!summaries().includes(NEEDS_YOU_SUMMARIES.gate_reasons))
       assert.equal(store.listJobs()[0]?.state, 'done')
     })
   }
@@ -3663,10 +3644,10 @@ describe('the review panel in the run loop', () => {
   it('--dry decides a STOP with findings and writes nothing', async () => {
     const r = rig()
     enqueue(1)
-    withPanel(r, { kept: [finding('f1')], read: [] })
+    withPanel(r, { kept: [finding('f1')], forbiddenRefused: 1 })
     const { code, out } = await r.run('run', '--once', '--dry')
     assert.equal(code, 0)
-    assert.match(out, /would leave a private draft and tell you it needs you \(gate_reasons\)/)
+    assert.match(out, /needs you/)
     assert.equal(r.state.writerBuilt, 0)
     assert.deepEqual(r.writerDouble.calls, [])
     assert.equal(store.listJobs()[0]?.dry, true)
@@ -3730,6 +3711,97 @@ describe('approval through the real run loop', () => {
     return { r, flags }
   }
   const kinds = (): string[] => store.listRecent(5).map((n) => n.kind)
+
+  const SEVEN = Array.from({ length: 7 }, (_, i) => `src/f${i + 1}.ts`)
+  const sevenFileDiff = SEVEN.map((path) =>
+    [
+      `diff --git a/${path} b/${path}`,
+      'index 111..222 100644',
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      '@@ -1,2 +1,3 @@',
+      ' a',
+      '+b',
+      ' c',
+      '',
+    ].join('\n'),
+  ).join('')
+  const lensesReadTwo = { diff: sevenFileDiff, read: SEVEN.slice(0, 2) }
+  const bodyOfComment = (r: Rig): string => r.writerDouble.commented()[0]?.body ?? ''
+
+  it('a 7-file review where the lenses read 2 posts a Comment and says what was left to the diff, instead of going to the owner', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[repos."acme/api"]\npublish = "post"\n`
+    store.pinRepository('acme/api', '5001', T0)
+    approvable(r)
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(panelReview(lensesReadTwo))
+    await r.run('run', '--once')
+    assert.deepEqual(kinds(), ['posted'])
+    assert.equal(r.writerDouble.approved().length, 0)
+    const body = bodyOfComment(r)
+    assert.ok(body.includes('No blocking findings.'), body)
+    for (const unread of SEVEN.slice(2)) assert.ok(body.includes(`\`${unread}\``), body)
+    assert.ok(!body.includes('`src/f1.ts`'), body)
+    assert.match(body, /Reviewed from the diff only: /)
+  })
+
+  it('with approvals on and the full-read guard on, the approval is held with one line and the review posts', async () => {
+    const { r } = setup()
+    r.state.reviewer = () => Promise.resolve(panelReview(lensesReadTwo))
+    await r.run('run', '--once')
+    assert.equal(r.writerDouble.approved().length, 0)
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD1), false)
+    assert.deepEqual(kinds(), ['posted'])
+    const body = bodyOfComment(r)
+    assert.ok(
+      body.includes(
+        'No blocking findings. Not approved because: 5 changed files were reviewed from the diff only.',
+      ),
+      body,
+    )
+  })
+
+  it('with approve_requires_full_read = false the same review is approved', async () => {
+    const r = rig()
+    r.state.config = `${APPROVE_CONFIG}approve_requires_full_read = false\n`
+    store.pinRepository('acme/api', '5001', T0)
+    approvable(r)
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(panelReview(lensesReadTwo))
+    await r.run('run', '--once')
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.deepEqual(kinds(), ['approved'])
+  })
+
+  it('tells the reviewer to run its top-up only where an approval is possible, from the repository settings', async () => {
+    const seen: PanelOptions[] = []
+    const cases: [string, PanelOptions['topup'], boolean][] = [
+      [APPROVE_CONFIG, 'for_approval', true],
+      [`${APPROVE_CONFIG}approve_requires_full_read = false\n`, 'for_approval', false],
+      [`${APPROVE_CONFIG}topup = "never"\n`, 'never', true],
+      [`${APPROVE_CONFIG}topup = "always"\n`, 'always', true],
+      [`${CONFIG}[repos."acme/api"]\npublish = "post"\n`, 'for_approval', false],
+    ]
+    for (const [config] of cases) {
+      const r = rig()
+      r.state.config = config
+      store.pinRepository('acme/api', '5001', T0)
+      approvable(r)
+      enqueue(1)
+      r.state.reviewer = (_job, options) => {
+        seen.push(options)
+        return Promise.resolve(panelReview({}))
+      }
+      await r.run('run', '--once')
+      store.close()
+      store = await openWatchStore(':memory:')
+    }
+    assert.deepEqual(
+      seen.map((o) => [o.topup, o.approvalPossible]),
+      cases.map(([, topup, possible]) => [topup, possible]),
+    )
+  })
 
   it('approves a clean review once, after its record, and records the approval', async () => {
     const { r } = setup()

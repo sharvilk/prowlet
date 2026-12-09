@@ -40,6 +40,7 @@ const base = (): PolicyInput => ({
     lensesRan: ['correctness', 'intent'],
     redactions: 0,
     tooBig: false,
+    unreadFiles: 0,
   },
   currentHead: HEAD,
   facts: {
@@ -100,6 +101,40 @@ describe('the approval switch', () => {
     assert.deepEqual(decidePublication({ ...base(), publish: 'post' }), {
       kind: 'approve',
       reason: 'clean_pass_opted_in',
+    })
+  })
+
+  describe('the full-read guard', () => {
+    const partlyRead = (rest: Partial<PolicyInput> = {}): PolicyInput =>
+      withVerdict({ unreadFiles: 3 }, rest)
+    const guardOff = (): PolicyInput => ({
+      ...partlyRead(),
+      approval: { ...openApproval(HEAD), requireFullRead: false },
+    })
+
+    it('posts a Comment that says why, where the review would approve', () => {
+      assert.deepEqual(approving(partlyRead()), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'unread',
+      })
+    })
+
+    it('holds the approval the same way when the setting is absent', () => {
+      assert.equal(approving(partlyRead()).kind, 'comment')
+    })
+
+    it('approves when the guard is off', () => {
+      assert.deepEqual(approving(guardOff()), { kind: 'approve', reason: 'clean_pass_opted_in' })
+    })
+
+    it('does not send the pull request to its owner: unread files alone are not a reason', () => {
+      assert.equal(on(partlyRead()).kind, 'silent')
+      assert.equal(on(withVerdict({ unreadFiles: 3, nits: 1 })).kind, 'draft')
+    })
+
+    it('rejects a count that is not a whole number', () => {
+      assert.equal(reasonOf(on(withVerdict({ unreadFiles: -1 }))), 'malformed_verdict')
     })
   })
 

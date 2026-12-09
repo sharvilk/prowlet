@@ -1162,18 +1162,17 @@ describe('what the panel is given besides the diff', () => {
       ['app.txt'],
       'the stand-in opened the listed file',
     )
-    assert.ok(!result.panel.reasons.includes('no_read_call'))
+    assert.deepEqual(result.panel.reasons, [])
     assert.equal(result.panel.passes, 2, 'no top-up: the lenses opened everything')
   })
 
-  it('never passes a review whose model ignores the instruction to open the files: needs-you after the top-up', async () => {
+  it('reports a review whose model ignores the instruction to open the files, and does not stop it', async () => {
     const w = await world('panel-reads-nothing', false, {}, 0, true)
     const result = await w.runner()(w.job(), DEFAULT_PANEL_OPTIONS)
     assert.ok(result.ok, JSON.stringify(result))
     assert.equal(result.panel.passes, 3, 'two lenses, then the top-up, which reads nothing either')
-    assert.equal(result.panel.gate, 'STOP')
-    assert.ok(result.panel.reasons.includes('no_read_call'))
-    assert.ok(result.panel.reasons.includes('coverage_gap'))
+    assert.equal(result.panel.gate, 'PASS')
+    assert.equal(result.panel.coverage.noRead, true)
     assert.deepEqual(result.panel.coverage.filesNotRead, ['app.txt'])
   })
 

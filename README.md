@@ -131,9 +131,12 @@ default).
 Each review runs up to 6 `claude -p` passes on your own Claude seat (2 to 3 lenses, a top-up when some files were left
 unopened, the cross-examination and the verifier). The correctness and intent lenses are told to open each changed file
 and the scrutiny lens its risky ones; if some files or changed lines are still unopened after the lenses, one extra
-short top-up pass opens just those (never more than one per review). A review whose files are still unopened after the
-top-up, or whose top-up failed in an ordinary way (a time-out, an unusable answer), goes to you as needs-you; a top-up
-that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
+short top-up pass opens just those (never more than one per review). What the reviewer opened never sends a review to
+you: the footer says which files were reviewed from the diff only, and only an approval needs every required file read in
+full (`approve_requires_full_read`, default `true`; otherwise the review posts as a Comment with one line saying why it
+was not approved). The top-up pass runs only where an approval could follow (`topup = "for_approval"`, the default;
+`"always"` and `"never"` are the other values). A top-up that failed in an ordinary way (a time-out, an unusable answer)
+costs only that coverage; a top-up that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
 throttle (the first three in a row) put the job back in the queue without counting an attempt; an administrator's switch-off and a tool the sandbox
 does not allow count an attempt and go through the circuit breaker; a read outside the checkout and a prompt too large
 for the model end the job and tell you, and are not retried. A pull request that gets new commits can be
@@ -162,6 +165,7 @@ refused.
 | | `confirmations_per_pass`, `claim_sweep_jobs` | pending pull requests confirmed per watch pass; stale jobs retired per claim |
 | | `history_rows_kept`, `notifications_kept` | rows of `prowlet log` and handled notifications kept |
 | | `reserve_requests` | GitHub requests to leave for your other tools: when a response shows fewer left in the hour, the background checks stop and wait for the reset |
+| `[repos."owner/name"]` | `approve_requires_full_read` (`true`), `topup` (`"for_approval"`) | the guard that an approval needs every required changed file read in full (`false` approves whatever was opened; refused on `owner/*`), and when the top-up pass runs (`"for_approval"`, `"always"`, `"never"`) |
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
 | (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
 | `[window]` | `port` (47615) | the port of the local API on 127.0.0.1, from 1024 to 65535; it is a setting, not a limit, and takes effect at the next start |

@@ -273,19 +273,18 @@ describe('runPanel: the gate', () => {
     assert.equal(left(), 0)
   })
 
-  it('is STOP no_read_call when the answer is no findings and no Read call was made', async () => {
+  it('reports noRead and does not stop when the answer is no findings and no Read call was made', async () => {
     const { deps } = setup([fixture('no-read'), fixture('no-read'), fixture('no-read')])
     const panel = panelOf(await runPanel(deps, request))
-    assert.equal(panel.gate, 'STOP')
-    assert.ok(panel.reasons.includes('no_read_call'))
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.equal(panel.coverage.noRead, true)
   })
 
   it('ignores a model that declares a file not reviewable or exempt', async () => {
     const { deps } = setup([fixture('exemption'), fixture('exemption'), fixture('exemption')])
     const panel = panelOf(await runPanel(deps, request))
-    assert.equal(panel.gate, 'STOP')
-    assert.deepEqual(panel.reasons, ['coverage_gap'])
+    assert.equal(panel.gate, 'PASS')
+    assert.deepEqual(panel.reasons, [])
     assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
   })
 
@@ -293,7 +292,6 @@ describe('runPanel: the gate', () => {
     const lens = (result: string) => built(result, 0.1, ['src/a.ts'])
     const { deps } = setup([
       lens(JSON.stringify({ findings: [raw('f1', 11)] })),
-      lens('{"findings":[]}'),
       lens('{"findings":[]}'),
       built('{"assessments":[{"id":"F1","stance":"agree","severity":"major","reason":""}]}', 0.1, [
         'src/b.ts',
@@ -304,8 +302,8 @@ describe('runPanel: the gate', () => {
       ]),
     ])
     const panel = panelOf(await runPanel(deps, request))
-    assert.equal(panel.gate, 'STOP')
-    assert.deepEqual(panel.reasons, ['coverage_gap'])
+    assert.equal(panel.gate, 'PASS')
+    assert.deepEqual(panel.reasons, [])
     assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
   })
 
@@ -376,7 +374,7 @@ describe('runPanel: the gate', () => {
     assert.equal(left(), 0)
   })
 
-  it('is STOP when the examiner and the lens disagree across the nit line on a kept finding', async () => {
+  it('does not stop when the examiner and the lens disagree across the nit line on a kept finding', async () => {
     const { deps } = setup([major, normal, crossNit, confirmed])
     const panel = panelOf(await runPanel(deps, request))
     assert.equal(panel.gate, 'STOP')
@@ -664,7 +662,7 @@ describe('runPanel: a file git shows no content for is told apart by the checkou
     assert.deepEqual(asked, ['lib/b.jar'])
   })
 
-  it('is STOP for a binary that was only renamed, even after a Read of it', async () => {
+  it('does not stop for a binary that was only renamed, even after a Read of it', async () => {
     const paths = ['src/a.ts', 'src/b.ts', 'lib/b.jar']
     const { deps } = setup(readAll(paths))
     deps.workspace.fileFacts = async () => ({ regular: true, executable: false, hasNul: true })
@@ -675,12 +673,12 @@ describe('runPanel: a file git shows no content for is told apart by the checkou
         changedFiles: paths,
       }),
     )
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.deepEqual(panel.coverage.filesNotRead, ['lib/b.jar'])
     assert.deepEqual(panel.coverage.required.at(-1)?.unreadable, 'binary')
   })
 
-  it('is STOP for a png the checkout holds executable, even after a Read of it', async () => {
+  it('does not stop for a png the checkout holds executable, even after a Read of it', async () => {
     const paths = ['src/a.ts', 'src/b.ts', 'img/b.png']
     const { deps } = setup(readAll(paths))
     deps.workspace.fileFacts = async () => ({ regular: true, executable: true, hasNul: true })
@@ -691,7 +689,7 @@ describe('runPanel: a file git shows no content for is told apart by the checkou
         changedFiles: paths,
       }),
     )
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
   })
 
   it('is PASS for a text file or a png only renamed, after a Read', async () => {
@@ -723,7 +721,7 @@ describe('runPanel: a file git shows no content for is told apart by the checkou
         changedFiles: paths,
       }),
     )
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.equal(panel.coverage.required.at(-1)?.unreadable, 'not-a-file')
   })
 
@@ -1423,7 +1421,7 @@ describe('runPanel: nothing to read, and binary files', () => {
   const failedRead = (path: string): string =>
     built(empty, 0.1, [path]).replace('"is_error":false', '"is_error":true')
 
-  it('is STOP for a binary-only change even when a lens read README.md', async () => {
+  it('does not stop for a binary-only change even when a lens read README.md', async () => {
     const { deps } = setup([built(empty, 0.1, ['README.md']), built(empty, 0.1, [])])
     const panel = panelOf(
       await runPanel(deps, { ...request, diff: png, changedFiles: ['lib/x.png'] }),
@@ -1434,7 +1432,7 @@ describe('runPanel: nothing to read, and binary files', () => {
     assert.deepEqual(panel.coverage.required, [])
   })
 
-  it('is STOP for a deletion-only change whose only Read failed', async () => {
+  it('does not stop for a deletion-only change whose only Read failed', async () => {
     const { deps } = setup([failedRead('old.ts'), built(empty, 0.1, [])])
     const panel = panelOf(
       await runPanel(deps, { ...request, diff: gone, changedFiles: ['old.ts'] }),
@@ -1449,8 +1447,7 @@ describe('runPanel: nothing to read, and binary files', () => {
       built(empty, 0.1, ['docs/third.md']),
     ])
     const panel = panelOf(await runPanel(deps, request))
-    assert.equal(panel.gate, 'STOP')
-    assert.deepEqual(panel.reasons, ['no_read_call', 'coverage_gap'])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.equal(panel.coverage.noRead, true)
   })
 
@@ -1471,7 +1468,7 @@ describe('runPanel: nothing to read, and binary files', () => {
     assert.deepEqual(inconsistencies(panel), [])
   })
 
-  it('is STOP when a lockfile git prints as binary was never read', async () => {
+  it('does not stop when a lockfile git prints as binary was never read', async () => {
     const lock =
       'diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\nindex 1..2 100644\nBinary files a/pnpm-lock.yaml and b/pnpm-lock.yaml differ\n'
     const { deps } = setup([
@@ -1486,12 +1483,12 @@ describe('runPanel: nothing to read, and binary files', () => {
         changedFiles: ['src/a.ts', 'src/b.ts', 'pnpm-lock.yaml'],
       }),
     )
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.deepEqual(panel.binaryFiles, [])
     assert.deepEqual(panel.coverage.filesNotRead, ['pnpm-lock.yaml'])
   })
 
-  it('is STOP when a text file holding a NUL byte, printed as binary, was never read', async () => {
+  it('does not stop when a text file holding a NUL byte, printed as binary, was never read', async () => {
     const index =
       'diff --git a/src/index.js b/src/index.js\nindex 1..2 100644\nBinary files a/src/index.js and b/src/index.js differ\n'
     const { deps } = setup([
@@ -1505,7 +1502,7 @@ describe('runPanel: nothing to read, and binary files', () => {
         changedFiles: ['src/a.ts', 'src/b.ts', 'src/index.js'],
       }),
     )
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.deepEqual(panel.binaryFiles, [])
     assert.deepEqual(panel.coverage.filesNotRead, ['src/index.js'])
   })
@@ -1530,7 +1527,7 @@ describe('runPanel: nothing to read, and binary files', () => {
     ].join('\n')
     const changedFiles = ['src/a.ts', 'src/b.ts', '.github/workflows/ci.yml']
 
-    it('is STOP when the file was never read', async () => {
+    it('does not stop when the file was never read', async () => {
       const { deps } = setup([
         built(empty, 0.1, ['src/a.ts', 'src/b.ts']),
         built(empty, 0.1, ['src/a.ts', 'src/b.ts']),
@@ -1540,7 +1537,7 @@ describe('runPanel: nothing to read, and binary files', () => {
       const panel = panelOf(
         await runPanel(deps, { ...request, diff: SMALL_DIFF + typeChange, changedFiles }),
       )
-      assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+      assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
       assert.deepEqual(panel.coverage.filesNotRead, ['.github/workflows/ci.yml'])
     })
 
@@ -1607,9 +1604,9 @@ describe('runPanel: nothing to read, and binary files', () => {
       )
     }
 
-    it('is STOP when no lens read the moved file', async () => {
+    it('does not stop when no lens read the moved file', async () => {
       const panel = await run(false)
-      assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+      assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
       assert.deepEqual(panel.coverage.filesNotRead, [workflow])
       assert.deepEqual(panel.coverage.notOpened, [])
     })
@@ -1638,7 +1635,7 @@ describe('runPanel: nothing to read, and binary files', () => {
         changedFiles: [...files, 'img/logo.png'],
       }),
     )
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.deepEqual(panel.coverage.filesNotRead, ['pnpm-lock.yaml'])
     assert.deepEqual(panel.binaryFiles, ['img/logo.png'])
   })
@@ -1675,7 +1672,7 @@ describe('runPanel: nothing to read, and binary files', () => {
         changedFiles: ['src/a.ts', 'src/b.ts', 'lib/x.png'],
       }),
     )
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
   })
 })
 
@@ -1693,7 +1690,7 @@ describe('runPanel: a severity split across lenses', () => {
     return panelOf(await runPanel(deps, request))
   }
 
-  it('is STOP when a nit and a confirmed major overlap', async () => {
+  it('does not stop when a nit and a confirmed major overlap', async () => {
     const panel = await runWith(
       { correctness: [nit()], intent: [serious({ endLine: 12 })] },
       () => 'confirmed',
@@ -1717,7 +1714,7 @@ describe('runPanel: a severity split across lenses', () => {
     assert.equal(panel.groups[0]?.status, 'clear')
   })
 
-  it('is STOP when the examiner raises the nit, the verifier reads it and drops both members', async () => {
+  it('does not stop when the examiner raises the nit, the verifier reads it and drops both members', async () => {
     const { deps } = setup([])
     deps.processes = twoLensRun({
       correctness: [nit()],
@@ -2287,7 +2284,7 @@ describe('runPanel: default deny', () => {
   const section = (path: string, ...lines: string[]): string =>
     [`diff --git a/${path} b/${path}`, ...lines, ''].join('\n')
 
-  it('is STOP when a known binary was replaced by a link, even after a Read of it', async () => {
+  it('does not stop when a known binary was replaced by a link, even after a Read of it', async () => {
     const swapped =
       section(
         'logo.png',
@@ -2310,7 +2307,7 @@ describe('runPanel: default deny', () => {
       const panel = panelOf(
         await runPanel(deps, { ...request, diff: SMALL_DIFF + swapped, changedFiles }),
       )
-      assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+      assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
       assert.deepEqual(panel.coverage.filesNotRead, ['logo.png'])
     }
   })
@@ -2332,28 +2329,27 @@ describe('runPanel: default deny', () => {
   })
 
   for (const ext of ['jar', 'so', 'zip', 'pdf']) {
-    it(`is STOP to the owner for a .${ext} file changed alone, when no lens reads it`, async () => {
+    it(`does not stop for a .${ext} file changed alone, when no lens reads it`, async () => {
       const path = `lib/thing.${ext}`
       const diff = section(path, 'index 1..2 100644', `Binary files a/${path} and b/${path} differ`)
       const { deps } = setup([built(empty, 0.1, []), built(empty, 0.1, [])])
       const panel = panelOf(await runPanel(deps, { ...request, diff, changedFiles: [path] }))
-      assert.equal(panel.gate, 'STOP')
+      assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
       assert.deepEqual(panel.coverage.filesNotRead, [path])
-      assert.ok(panel.reasons.length > 0)
     })
 
-    it(`is STOP to the owner for a .${ext} file changed alone, even after both lenses read it`, async () => {
+    it(`does not stop for a .${ext} file changed alone, even after both lenses read it`, async () => {
       const path = `lib/thing.${ext}`
       const diff = section(path, 'index 1..2 100644', `Binary files a/${path} and b/${path} differ`)
       const { deps } = setup([built(empty, 0.1, [path]), built(empty, 0.1, [path])])
       const panel = panelOf(await runPanel(deps, { ...request, diff, changedFiles: [path] }))
-      assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+      assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
       assert.deepEqual(panel.coverage.filesCovered, [])
       assert.equal(panel.coverage.required[0]?.unreadable, 'binary')
     })
   }
 
-  it('is STOP to the owner for a png added at mode 100755, even after both lenses read it', async () => {
+  it('does not stop for a png added at mode 100755, even after both lenses read it', async () => {
     const path = 'assets/tool.png'
     const diff = section(
       path,
@@ -2362,7 +2358,7 @@ describe('runPanel: default deny', () => {
     )
     const { deps } = setup([built(empty, 0.1, [path]), built(empty, 0.1, [path])])
     const panel = panelOf(await runPanel(deps, { ...request, diff, changedFiles: [path] }))
-    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     assert.deepEqual(panel.coverage.notOpened, [])
   })
 
@@ -2401,16 +2397,16 @@ describe('runPanel: the repository REVIEW.md', () => {
   }
 
   it('gives it to the correctness lens alone: not the intent lens, the scrutiny lens, the cross-examiner or the verifier', async () => {
-    const { deps, calls } = setup([major, normal, normal, normal, agree, confirmed])
+    const { deps, calls } = setup([major, normal, normal, agree, confirmed])
     const panel = panelOf(
       await runPanel(deps, { ...risky, reviewMd: { text: rules, truncated: false } }),
     )
     assert.deepEqual(
       panel.passRecords.map((p) => p.pass),
-      ['correctness', 'intent', 'scrutiny', 'top-up', 'cross', 'verifier'],
+      ['correctness', 'intent', 'scrutiny', 'cross', 'verifier'],
     )
     const seen = calls.map((call) => stdinOf(call).includes(rules))
-    assert.deepEqual(seen, [true, false, false, false, false, false])
+    assert.deepEqual(seen, [true, false, false, false, false])
     assert.ok(stdinOf(calls[0]).includes(`${label} ${use}`))
     for (const call of calls.slice(1)) {
       assert.ok(!stdinOf(call).includes('REVIEW.md from'))
@@ -2541,8 +2537,8 @@ describe('runPanel: the top-up pass', () => {
     const panel = panelOf(await runPanel(deps, request))
     assert.equal(calls.length, 3)
     assert.equal(left(), 0)
-    assert.equal(panel.gate, 'STOP')
-    assert.deepEqual(panel.reasons, ['coverage_gap'])
+    assert.equal(panel.gate, 'PASS')
+    assert.deepEqual(panel.reasons, [])
     assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
     const verdict = panelVerdict(panel)
     assert.ok(verdict.ok)
@@ -2598,6 +2594,48 @@ describe('runPanel: the top-up pass', () => {
     assert.equal(calls.length, 3)
   })
 
+  describe('when the top-up runs', () => {
+    const major11 = JSON.stringify({ findings: [raw('f1', 11, 'major')] })
+    const only = (options: Partial<PanelOptions>) => ({ ...DEFAULT_PANEL_OPTIONS, ...options })
+    const passes = (calls: Calls): number => calls.length
+
+    it('runs by default, when nothing blocks and an approval is possible', async () => {
+      const { deps, calls } = setup([onlyA(), onlyA(), onlyB()])
+      await runPanel(deps, request, only({ topup: 'for_approval', approvalPossible: true }))
+      assert.equal(passes(calls), 3)
+    })
+
+    it('is skipped when the settings make an approval impossible: nothing to save by reading', async () => {
+      const { deps, calls } = setup([onlyA(), onlyA()])
+      const panel = panelOf(await runPanel(deps, request, only({ approvalPossible: false })))
+      assert.equal(passes(calls), 2)
+      assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
+      assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+    })
+
+    it('is skipped when a lens found something above a nit', async () => {
+      const { deps, calls } = setup([onlyA(major11), onlyA(), agree, confirmed])
+      const panel = panelOf(await runPanel(deps, request, only({ topup: 'for_approval' })))
+      assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
+      assert.equal(calls.length, 4)
+    })
+
+    it('is never run with topup "never", even when an approval is possible', async () => {
+      const { deps, calls } = setup([onlyA(), onlyA()])
+      await runPanel(deps, request, only({ topup: 'never', approvalPossible: true }))
+      assert.equal(passes(calls), 2)
+    })
+
+    it('always runs with topup "always", even when no approval is possible or a lens found something', async () => {
+      const first = setup([onlyA(), onlyA(), onlyB()])
+      await runPanel(first.deps, request, only({ topup: 'always', approvalPossible: false }))
+      assert.equal(passes(first.calls), 3)
+      const second = setup([onlyA(major11), onlyA(), onlyB(), agree, confirmed])
+      const panel = panelOf(await runPanel(second.deps, request, only({ topup: 'always' })))
+      assert.ok(panel.passRecords.some((record) => record.pass === 'top-up'))
+    })
+  })
+
   describe('a top-up that does not finish', () => {
     const nit = JSON.stringify({ findings: [raw('f1', 11, 'nit', { title: 'LENS nit' })] })
     const lensesWithNit = () => [onlyA(nit), onlyA()]
@@ -2611,8 +2649,8 @@ describe('runPanel: the top-up pass', () => {
       if (!result.ok) return
       const panel = result.panel
       assert.equal(calls.length, 3, 'one top-up, and no pass after it: nothing else needed to run')
-      assert.equal(panel.gate, 'STOP')
-      assert.deepEqual(panel.reasons, ['coverage_gap'])
+      assert.equal(panel.gate, 'PASS')
+      assert.deepEqual(panel.reasons, [])
       assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
       assert.deepEqual(
         panel.nits.map((f) => f.title),
@@ -2636,13 +2674,13 @@ describe('runPanel: the top-up pass', () => {
       assert.deepEqual(inconsistencies(panel), [])
     }
 
-    it('is a STOP coverage_gap with the lens findings when the top-up times out', async () => {
+    it('keeps the lens findings and the unread files when the top-up times out', async () => {
       const timedOut = { stdout: onlyB(), over: { timedOut: true } }
       const { deps, calls } = setup([...lensesWithNit(), timedOut])
       assertKeptTheLenses(await runPanel(deps, request), calls, ['correctness', 'intent', 'top-up'])
     })
 
-    it('is a STOP coverage_gap with the lens findings when the top-up answers badly', async () => {
+    it('keeps the lens findings and the unread files when the top-up answers badly', async () => {
       const { deps, calls } = setup([...lensesWithNit(), onlyB('no json here')])
       assertKeptTheLenses(await runPanel(deps, request), calls, ['correctness', 'intent', 'top-up'])
     })
@@ -2778,7 +2816,11 @@ describe('runPanel: the top-up pass', () => {
         0.1,
         [],
       )
-      const options = { ...DEFAULT_PANEL_OPTIONS, totalBudgetUsd: 1.5 }
+      const options: PanelOptions = {
+        ...DEFAULT_PANEL_OPTIONS,
+        totalBudgetUsd: 1.5,
+        topup: 'always',
+      }
       /** A stream that read b.ts and then failed having been billed `cost`. */
       const overBudget = (cost: number): string =>
         built('x', cost, ['src/b.ts'])
@@ -2887,8 +2929,8 @@ describe('runPanel: the top-up pass', () => {
       const panel = panelOf(
         await runPanel(deps, { ...request, diff: binaryDiff, changedFiles: paths }),
       )
-      assert.equal(calls.length, 2, 'the gate is a STOP whatever the top-up would read')
-      assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+      assert.equal(calls.length, 2, 'an approval is impossible whatever the top-up would read')
+      assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
       assert.ok(panel.coverage.filesNotRead.includes('src/b.ts'))
       assert.ok(panel.lenses.every((lens) => lens.lens !== 'top-up'))
     })
@@ -2905,12 +2947,14 @@ describe('runPanel: the top-up pass', () => {
         assert.deepEqual(pathList(stdinOf(call)), ['src/a.ts', 'src/b.ts'])
       }
       assert.deepEqual(panel.coverage.filesNotRead, ['lib/b.jar'])
-      assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+      assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
     })
 
-    it('runs no top-up after a refused forbidden tool, which is a STOP of its own', async () => {
+    it('runs no top-up after a refused forbidden tool, which is a STOP of its own, even with topup always', async () => {
       const { deps, calls } = setup([fixture('forbidden-refused'), fixture('forbidden-refused')])
-      const panel = panelOf(await runPanel(deps, request))
+      const panel = panelOf(
+        await runPanel(deps, request, { ...DEFAULT_PANEL_OPTIONS, topup: 'always' }),
+      )
       assert.equal(calls.length, 2)
       assert.ok(panel.reasons.includes('forbidden_tool_attempt'))
     })

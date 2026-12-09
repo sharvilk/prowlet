@@ -164,6 +164,7 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !count(v.dropped) ||
     !count(v.questions) ||
     !count(v.nits) ||
+    !count(v.unreadFiles) ||
     !count(v.redactions) ||
     !Array.isArray(v.reasons) ||
     !v.reasons.every(text) ||
@@ -286,6 +287,7 @@ function gatesOf(
     reviewedBaseRef: approvalInput?.reviewedBaseRef ?? '',
     intentRan: verdict.lensesRan.includes(INTENT_LENS),
     state: approvalInput?.state ?? null,
+    unreadHolds: approvalInput?.requireFullRead !== false && verdict.unreadFiles > 0,
   })
 }
 

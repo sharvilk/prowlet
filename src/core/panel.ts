@@ -49,6 +49,7 @@ import type {
   PassRecord,
 } from './panelResult.js'
 import type { Rng } from './ports.js'
+import type { TopupMode } from './watch-scope.js'
 import {
   crossPrompt,
   disprovePrompt,
@@ -86,6 +87,13 @@ export type PanelOptions = {
   maxVerifiedFindings: number | null
   /** The model every pass runs on (`--model`), an alias or a full name; null for the owner's own default. */
   model?: string | null
+  /** The repository's `topup` setting; absent means `for_approval`. */
+  topup?: TopupMode
+  /**
+   * Whether this review could end as an approval as far as the settings go (approvals on, the repository's
+   * `approve = true`, posting, and the full-read guard on). Absent means yes.
+   */
+  approvalPossible?: boolean
 }
 
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
@@ -608,13 +616,19 @@ async function runPasses(
 
   // One pass, once, that only opens what the lenses left unread. What it reads counts like a lens's
   // Reads; what it finds goes through the cross-examination and the verifier with the lenses' findings.
+  // Reading only decides whether an approval is allowed, so by default the pass runs only when the review
+  // could approve: no finding above a nit, nothing that can never be opened, no refused forbidden tool, and
+  // the settings allow an approval.
   const afterLenses = coverageOf(coverageCalls)
   const targets = topUpTargets(afterLenses)
-  // No Read can change the gate when it is already a STOP for a reason visible now: a required file that
-  // can never be opened (a link, a submodule, a non-regular file, a binary) is a coverage gap for good, and a
-  // refused forbidden tool is its own STOP.
+  const mode = options.topup ?? 'for_approval'
+  const couldApprove =
+    options.approvalPossible !== false &&
+    forbiddenRefused === 0 &&
+    !found.some(({ findings }) => findings.some((finding) => isAboveNit(finding.severity))) &&
+    !afterLenses.required.some((file) => file.unreadable !== undefined)
   const cannotHelp =
-    forbiddenRefused > 0 || afterLenses.required.some((file) => file.unreadable !== undefined)
+    mode === 'never' || forbiddenRefused > 0 || (mode === 'for_approval' && !couldApprove)
   if (targets.length > 0 && !cannotHelp) {
     const ran = await run('top-up', topUpPrompt(input, targets), options.topupTimeoutMs, [
       'top-up',
@@ -640,7 +654,7 @@ async function runPasses(
       })
     } else {
       // The top-up only adds Reads, so its failure costs coverage, not the review: its findings and Reads are
-      // dropped, the gate then stops on the files still unread, and the lenses' findings stand. What the pass
+      // dropped, the files stay reported as unread, and the lenses' findings stand. What the pass
       // cost is still charged, and a forbidden call it made and was refused still counts.
       if (!ran.ok) {
         spentUsd += ran.chargedUsd

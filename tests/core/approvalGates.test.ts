@@ -29,6 +29,7 @@ const open = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts => ({
   requested: true,
   labelBlocks: false,
   intentRan: true,
+  unreadHolds: false,
   closed: false,
   reviewedBaseRef: 'main',
   reviewedHead: HEAD,
