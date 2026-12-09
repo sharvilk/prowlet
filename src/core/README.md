@@ -127,11 +127,11 @@ approve = false                      # true: PRowlet may approve here, behind ev
 accept_stale_approval = false        # true: approve even where a new push does not dismiss an approval (or the rule cannot be read)
 hold_for_others = true               # false: approve even while another reviewer's request for changes stands (default true)
 approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
-lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve; true: it holds the approval (allowed on owner/*)
-refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval, and a trace candidate does not stop the top-up; "all": a refuted trace candidate holds it too, and counts for the top-up (allowed on owner/*)
+lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve, and a lens minor does not stop the top-up; true: it holds the approval, and any lens finding above a nit stops the top-up (allowed on owner/*)
+refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval, and a trace candidate does not stop the top-up; "all": a refuted trace candidate holds it too, and its finding above a nit stops the top-up (allowed on owner/*)
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
-topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow; a trace candidate does not stop it unless refuted_holds_approval = "all"), "always", "never"
+topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow: under the other defaults only a lens major or blocker stops it), "always", "never"
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 
@@ -3669,15 +3669,19 @@ footer's "Lenses that ran" lists `tiebreak` when it ran.
 ## The top-up pass (`panel.ts`)
 
 Reading is information, not a gate. The top-up exists only so an approval can be backed by a full read, so it runs only
-where an approval could follow.
+where an approval could follow. It decides before the verifier, so it counts only findings the verifier cannot take off
+the table: a lens minor may still be lowered to a nit (which holds nothing under the default `lowered_holds_approval`),
+and a trace candidate may still be refuted (which holds nothing under the default `refuted_holds_approval`). A finding
+that does hold in the end blocks the approval anyway, at the cost of this one read-only pass.
 
 ```text
  lenses done ─► coverage so far ─► required file or hunk unread? ─ no ─► cross-examination
                                           │ yes
                                           ▼
               topup = "never"? ─ yes ─► skip
-              topup = "for_approval" (default) and any of: a lens finding above a nit (a trace candidate
-              counts only under refuted_holds_approval = "all"), approvals off,
+              topup = "for_approval" (default) and any of: a lens major or blocker (a lens minor counts
+              only under lowered_holds_approval = true, a trace candidate above a nit only under
+              refuted_holds_approval = "all"), approvals off,
               `approve` not true, `publish` not "post", `approve_requires_full_read` false,
               an unreadable required file ─ yes ─► skip          (topup = "always" ignores these)
               a refused forbidden tool (a STOP of its own) ─ yes ─► skip, whatever `topup` says

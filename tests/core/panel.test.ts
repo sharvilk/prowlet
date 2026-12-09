@@ -2760,14 +2760,38 @@ describe('runPanel: the top-up pass', () => {
       assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
     })
 
-    it('is skipped for a lens finding above a nit, under either value', async () => {
+    it('runs for a lens minor by default: the verifier may lower it to a nit, which holds nothing', async () => {
       for (const refutedHoldsApproval of ['lens', 'all'] as const) {
-        const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), agree, confirmed])
+        const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), onlyB(), agree, confirmed])
         const panel = panelOf(await runPanel(deps, request, traceOpts({ refutedHoldsApproval })))
-        assert.equal(calls.length, 5, refutedHoldsApproval)
+        assert.equal(calls.length, 6, refutedHoldsApproval)
+        assert.ok(
+          panel.passRecords.some((record) => record.pass === 'top-up'),
+          refutedHoldsApproval,
+        )
+        assert.deepEqual(panel.coverage.filesNotRead, [], refutedHoldsApproval)
+      }
+    })
+
+    it('is skipped for a lens minor under lowered_holds_approval = true: a lowered nit would still hold', async () => {
+      const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), agree, confirmed])
+      const panel = panelOf(
+        await runPanel(deps, request, traceOpts({ loweredHoldsApproval: true })),
+      )
+      assert.equal(calls.length, 5)
+      assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
+      assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+    })
+
+    it('is skipped for a lens major or blocker, whatever the settings', async () => {
+      for (const severity of ['major', 'blocker'] as const) {
+        const found = JSON.stringify({ findings: [raw('f1', 11, severity)] })
+        const { deps, calls } = setup([onlyA(), onlyA(found), onlyA(), agree, confirmed])
+        const panel = panelOf(await runPanel(deps, request, traceOpts()))
+        assert.equal(calls.length, 5, severity)
         assert.ok(
           panel.passRecords.every((record) => record.pass !== 'top-up'),
-          refutedHoldsApproval,
+          severity,
         )
       }
     })
