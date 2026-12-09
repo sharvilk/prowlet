@@ -77,6 +77,8 @@ export type NewOutcome = {
   repositoryId: string
   /** A `posted` outcome whose approval was held back by the pull request's state alone: the head-move pass re-decides it. */
   holdsApproval?: true
+  /** With `holdsApproval`: the review left required files unread, so the held approval is re-checked against `approve_requires_full_read`. */
+  heldUnread?: true
   /** A `needs_you` outcome whose approval may have been posted without being confirmed: the head-move pass reconciles it. */
   unconfirmedApproval?: true
 }
@@ -167,11 +169,16 @@ export type StoredApprovalHold = {
   repositoryId: string
   heldAt: number
   nextCheckAt: number
+  /** The held review left required files unread (read from the diff only). */
+  unread: boolean
   /** The review the job's outcome names: the Comment, or the private draft kept after an ambiguous approval. Never the approval itself. */
   reviewId: number | null
 }
 
-export type StoredOutcome = Omit<NewOutcome, 'holdsApproval' | 'unconfirmedApproval'> & {
+export type StoredOutcome = Omit<
+  NewOutcome,
+  'holdsApproval' | 'unconfirmedApproval' | 'heldUnread'
+> & {
   jobId: number
   repo: string
   number: number

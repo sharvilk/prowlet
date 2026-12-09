@@ -9,6 +9,7 @@
 //                   lensesRan   the lenses that ran, in order
 //                   notOpened   deleted and exempt media files, plus every required file no Read opened
 //                               in full
+//                   unreadFiles required files no Read covered in full (information; it can hold an approval back)
 //                   riskFiles   the changed files on the risk list
 //                   blocking / questions / dropped / nits   the verified findings, as cleaned findings. A
 //                   question is a dropped finding whose verdict is `unsure`, whatever the examiner said or
@@ -17,7 +18,7 @@
 //                   redactions  secrets and home paths the cleaning removed from the model's text
 //                   tooBig      false: a diff too big for a review ends before the panel runs
 //
-// A result that contradicts itself (a PASS with an unread file, a blocking nit) is not trusted and
+// A result that contradicts itself (a PASS with a blocking finding, a blocking nit) is not trusted and
 // gives no verdict. So does a finding whose text would change under the cleaning again. The findings
 // leave as plain `CleanedFinding`s: the lens, the examiner and the verifier's remarks stay behind.
 
@@ -118,6 +119,7 @@ export function panelVerdict(panel: PanelResult): PanelVerdict {
       questions: questions.length,
       nits: nits.length,
       notOpened: notOpenedOf(panel),
+      unreadFiles: panel.coverage.required.filter((file) => !file.covered).length,
       riskFiles: panel.riskFiles.map((file) => file.path),
       lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
       redactions: secrets + homePaths,

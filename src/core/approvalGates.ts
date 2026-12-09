@@ -36,6 +36,7 @@ export const NOT_APPROVED_WHY = [
   'not_requested',
   'label',
   'lens',
+  'unread',
   'closed',
   'base_moved',
   'head_moved',
@@ -61,6 +62,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   not_requested: 'you are no longer a requested reviewer',
   label: `the pull request has the ${NO_APPROVE_LABEL} label`,
   lens: 'the intent check did not run',
+  unread: 'some changed files were reviewed from the diff only',
   closed: 'the pull request is closed',
   base_moved:
     'the pull request now targets another base branch than the one it was reviewed against',
@@ -102,6 +104,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   unspecified: 'left_to_reviewer',
   label: 'author',
   lens: 'left_to_reviewer',
+  unread: 'author',
   closed: 'author',
   base_moved: 'author',
   head_moved: 'author',
@@ -129,6 +132,8 @@ export type ApprovalGateFacts = {
   labelBlocks: boolean
   /** The intent lens ran in the review. */
   intentRan: boolean
+  /** The repository requires every changed file to be read in full for an approval, and some were not. */
+  unreadHolds: boolean
   /** The pull request is closed or merged. */
   closed: boolean
   /** The branch the review was made against. */
@@ -163,6 +168,7 @@ export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   if (!f.requested) return 'not_requested'
   if (f.labelBlocks) return 'label'
   if (!f.intentRan) return 'lens'
+  if (f.unreadHolds) return 'unread'
   if (f.closed) return 'closed'
   if (f.state !== null && f.state.baseRef !== f.reviewedBaseRef) return 'base_moved'
   if (f.currentHead !== f.reviewedHead) return 'head_moved'
@@ -208,6 +214,8 @@ export type ApprovalFactsInput = {
   reviewedHead: string
   reviewedBaseRef: string
   intentRan: boolean
+  /** The full-read guard holds the approval back; absent means it does not (the decision already looked). */
+  unreadHolds?: boolean
   state: PrState | null
 }
 
@@ -223,6 +231,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     requested: i.requested ?? true,
     labelBlocks: hasLabel(i.pull.labels, [NO_APPROVE_LABEL]),
     intentRan: i.intentRan,
+    unreadHolds: i.unreadHolds === true,
     closed: i.pull.closed,
     reviewedBaseRef: i.reviewedBaseRef,
     reviewedHead: i.reviewedHead,

@@ -1564,19 +1564,19 @@ describe('the outcome columns', () => {
   })
 
   it('reaches the current version on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 14)
+    assert.equal(MIGRATIONS.length, 15)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      14,
+      15,
     )
     raw.close()
-    const newer = join(dir, 'newer15.db')
+    const newer = join(dir, 'newer16.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 15')
+    other.exec('PRAGMA user_version = 16')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -2763,11 +2763,13 @@ describe('the approval record and the holds', () => {
     return claimed.id
   }
 
-  it('is its own migration 13: migration 12 is as it was', async () => {
+  it('is its own migration 13: migration 12 is as it was, and 15 only adds the unread column', async () => {
     const store = await openWatchStore(':memory:')
-    assert.equal(MIGRATIONS.length, 14)
+    assert.equal(MIGRATIONS.length, 15)
     assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
     assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
+    assert.ok((MIGRATIONS[14] ?? '').includes('ADD COLUMN unread'))
+    assert.ok(!(MIGRATIONS[13] ?? '').includes('unread'), 'the unread column is not in 14')
     store.close()
   })
 
@@ -2825,9 +2827,27 @@ describe('the approval record and the holds', () => {
         repositoryId: '5001',
         heldAt: 200,
         nextCheckAt: 200,
+        unread: false,
         reviewId: 4242,
       },
     ])
+    store.close()
+  })
+
+  it('remembers that a held review left files unread', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1, headSha: HEAD }))
+    const claimed = store.claimNext(100)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', 200, 0, false, undefined, {
+      kind: 'posted',
+      reviewId: 4242,
+      postedHead: HEAD,
+      repositoryId: '5001',
+      holdsApproval: true,
+      heldUnread: true,
+    })
+    assert.equal(store.listApprovalHolds(null, 1000)[0]?.unread, true)
     store.close()
   })
 
@@ -3158,14 +3178,15 @@ describe('review records, questions and retention rows (migration 14)', () => {
       .sort()
 
   it('is migration 14 and the three tables are in it alone', () => {
-    assert.equal(MIGRATIONS.length, 14)
+    assert.equal(MIGRATIONS.length, 15)
     for (const name of ['review_records', 'chat_turns', 'pull_retention']) {
       assert.ok((MIGRATIONS[13] ?? '').includes(`CREATE TABLE ${name}`))
       assert.ok(!MIGRATIONS.slice(0, 13).join('\n').includes(name))
+      assert.ok(!MIGRATIONS.slice(14).join('\n').includes(name))
     }
   })
 
-  it('upgrades a version 13 database to 14, keeping its rows, with the three tables empty and indexed', async () => {
+  it('upgrades a version 13 database to the current version, keeping its rows, with the three tables empty and indexed', async () => {
     const path = join(dir, 'v13.db')
     const { DatabaseSync } = await loadSqlite()
     const old = new DatabaseSync(path)
@@ -3185,7 +3206,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      14,
+      MIGRATIONS.length,
     )
     assert.ok(
       ['chat_turns', 'pull_retention', 'review_records'].every((t) => tableNames(raw).includes(t)),
@@ -3205,7 +3226,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
     const again = new DatabaseSync(path)
     assert.equal(
       (again.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      14,
+      MIGRATIONS.length,
     )
     again.close()
   })

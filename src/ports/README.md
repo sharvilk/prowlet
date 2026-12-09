@@ -217,8 +217,8 @@ the work done and does not fail with `duplicate column name`. A
 database from an earlier version is upgraded in place when it is opened; its rows keep their meaning (a version 1
 pending row was listed by the first-start search). Version 2 added the pending-check columns, the claim counters and
 the `dropped` job state (SQLite cannot change a CHECK, so the migration rebuilds the `jobs` table and copies its rows,
-ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). Version 13 added the `approval_log` and `approval_holds` tables and `jobs.approval_settled_at` (the approval path). Version 14 added the `review_records`, `chat_turns` and `pull_retention` tables (the record kept of a finished review; below). A database at version 14 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
-The tables after version 14:
+ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). Version 13 added the `approval_log` and `approval_holds` tables and `jobs.approval_settled_at` (the approval path). Version 14 added the `review_records`, `chat_turns` and `pull_retention` tables (the record kept of a finished review; below). Version 15 added `approval_holds.unread` (the held review left required files unread, so the head-move pass checks `approve_requires_full_read` again before it approves; existing holds default to 0). A database at version 15 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
+The tables after version 15:
 
 ```text
 kv         key, value (JSON)            the watcher's small values, one key per field of the watcher's state, listed
@@ -408,7 +408,7 @@ changeMark()                     a text that differs after any write to the data
 The local API's `/api/inbox` reuses its last answer for 1.5 s while `changeMark()` is unchanged; `data_version` alone would
 not do, because it does not move for the connection's own writes.
 
-### The approval record and the holds (version 13)
+### The approval record and the holds (version 13, `unread` added by 14)
 
 Migration 13 adds two tables and a column for the approval path (migration 12 is untouched). A version 12 database gains them and keeps every row.
 
@@ -417,7 +417,8 @@ approval_log      one row per (repo, number, head_sha), primary key on all three
                   written BEFORE an approval is posted, never removed: a head that has a row is never approved again, and an
                   APPROVED review is claimed as PRowlet's own only when its head has a row (the owner could send PRowlet's draft as an approval by hand).
 approval_holds    one row per job (job_id primary key): kind held|unconfirmed, repo, number, head_sha, base_ref, repository_id,
-                  held_at, next_check_at, settled_at.  `held`: a posted Comment whose approval the pull request's state alone held back.
+                  held_at, next_check_at, settled_at, unread (version 15: 1 when the held review left required changed files unread;
+                  read back as unread unless the stored value is exactly 0).  `held`: a posted Comment whose approval the pull request's state alone held back.
                   `unconfirmed`: an approval whose write was not confirmed. Open while settled_at is NULL; due when next_check_at <= now.
 jobs.approval_settled_at   set when an approved outcome was withdrawn or found already dismissed: the head-move pass reads its reviews no more
 ```

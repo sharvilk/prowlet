@@ -461,10 +461,15 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
   if (input.headline !== 'findings') {
     // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
-    const sentence = (posted ? publicNotApprovedSentence : notApprovedSentence)(
+    const said = (posted ? publicNotApprovedSentence : notApprovedSentence)(
       input.notApproved,
       input.stateNotes,
     )
+    const unread = input.notOpened.length
+    const sentence =
+      input.notApproved === 'unread' && unread > 0
+        ? `${plural(unread, 'changed file was', 'changed files were')} reviewed from the diff only`
+        : said
     const lines =
       input.headline === 'approved'
         ? [APPROVED_HEADLINE]

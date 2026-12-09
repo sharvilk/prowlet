@@ -12,6 +12,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- Two settings per repository in `config.toml`. `approve_requires_full_read` (default `true`) keeps the one guard on an
+  approval: PRowlet approves only when every required changed file was read in full, and otherwise posts the review the
+  way it posts a non-approval, with one line (`Not approved because: N changed files were reviewed from the diff only`).
+  `false` approves whatever the reviewer opened; it is refused on an `owner/*` entry. `topup` (`"for_approval"` by default,
+  `"always"`, `"never"`) says when the extra pass that opens unread files runs: by default only when the review could
+  otherwise approve (no finding above a nit, approvals on, `approve = true`, `publish = "post"`, the guard on), which saves
+  its tokens everywhere else.
 - `[window] enabled = false` in `config.toml` switches the window off. `prowlet start` then starts no local API and opens no
   port, and no window token file is made (one left by an earlier start is removed). `prowlet open` says in one sentence that the
   window is switched off and how to switch it on; `prowlet status` and `prowlet doctor` show `window off`, and `doctor` does not
@@ -34,6 +41,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The state database moves to schema 15 (an `unread` flag on held approvals, for `approve_requires_full_read`); an older
+  PRowlet refuses a database that has been opened by this version.
+- A review no longer comes to you just because the reviewer did not open every changed file; it posts and says how much was
+  read. The gate reasons `no_read_call` and `coverage_gap` are gone: what the reviewer opened is reported in the footer
+  (the files reviewed from the diff only), and only an approval needs every file read. Still sent to you:
+  no lens answered, the outside-read tripwire, a forbidden tool, a refused prompt-injection or pre-trust hit, a change with
+  nothing to read, a severity split, and every other reason that is not about what was read.
 - PRowlet now keeps a record of each finished review (its findings, coverage and the review it wrote, with secrets, hidden characters and home-folder paths removed), the base for asking about a review. For now the records are kept and not removed; removing them 7 days after the pull request closes comes with a background sweep in a later change. `keep_review_days` under `[rereview]` in `config.toml` (7 by default, `0` for ever) is read and checked now and has no effect until then. Reviews and what they post are unchanged.
 - The terminal UI is now `prowlet tui` (`prowlet ui` sounded like the window). `prowlet ui` is now another name for
   `prowlet open`: it opens the PRowlet window, with the same `--print` flag, and no longer takes `--plain`.

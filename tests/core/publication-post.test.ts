@@ -25,6 +25,7 @@ const base = (publish: 'post' | 'draft' = 'draft'): PolicyInput => ({
     lensesRan: ['correctness', 'intent'],
     redactions: 0,
     tooBig: false,
+    unreadFiles: 0,
   },
   currentHead: HEAD,
   facts: {

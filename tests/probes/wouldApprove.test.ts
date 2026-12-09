@@ -42,9 +42,21 @@ describe('the would-approve measure', () => {
   })
 
   it('a STOP would not', () => {
-    const r = measure({ read: [] })
+    const r = measure({ forbiddenRefused: 1 })
     assert.equal(r.wouldApprove, false)
     assert.equal(r.decision?.kind, 'needs-you')
+  })
+
+  it('a review that read no file would not, and neither would one that read only some', () => {
+    const none = measure({ read: [] })
+    assert.equal(none.wouldApprove, false)
+    assert.equal(
+      none.why,
+      'silent / clean_pass_not_approved',
+      'the policy row alone would count it',
+    )
+    assert.equal(measure({ read: ['src/a.ts'] }).wouldApprove, false)
+    assert.equal(measure({}).wouldApprove, true)
   })
 
   it('a PASS that dropped a finding would not', () => {
