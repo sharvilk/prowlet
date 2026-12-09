@@ -136,6 +136,31 @@ describe('the panel verdict', () => {
     assert.deepEqual(verdict.notOpened, ['old.txt'])
   })
 
+  it('counts as unread only the required files no Read covered: a deleted file and an exempt png are listed apart, a link counts', () => {
+    const diff =
+      SMALL_DIFF +
+      DELETION_DIFF +
+      [
+        'diff --git a/assets/logo.png b/assets/logo.png',
+        'new file mode 100644',
+        'index 0000000..1111111',
+        'Binary files /dev/null and b/assets/logo.png differ',
+        'diff --git a/src/link.ts b/src/link.ts',
+        'new file mode 120000',
+        'index 0000000..2222222',
+        '--- /dev/null',
+        '+++ b/src/link.ts',
+        '@@ -0,0 +1 @@',
+        '+target',
+        '\\ No newline at end of file',
+        '',
+      ].join('\n')
+    const v = verdictFor({ diff, read: ['src/a.ts'] })
+    assert.deepEqual(v.notRead, ['src/b.ts', 'src/link.ts'])
+    assert.deepEqual([v.deleted, v.binary], [['old.txt'], ['assets/logo.png']])
+    assert.equal(v.verdict.unreadFiles, 2)
+  })
+
   it('names a refused tool call as the gate reason, with the panel STOP', () => {
     const { verdict } = verdictFor({ forbiddenRefused: 2 })
     assert.equal(verdict.gate, 'STOP')

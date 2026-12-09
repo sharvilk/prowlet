@@ -332,6 +332,12 @@ export const MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX approval_holds_due ON approval_holds (next_check_at, job_id) WHERE settled_at IS NULL;
   `,
+  // Version 14: a hold made for a review that left required files unread (read from the diff only). The head-move
+  // pass checks the repository's `approve_requires_full_read` again before it approves such a hold. Existing holds
+  // were made when an unread file always went to the owner, so they default to 0.
+  `
+  ALTER TABLE approval_holds ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
+  `,
 ]
 
 function nullable(value: unknown): number | null {
@@ -1139,13 +1145,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         if (changed > 0 && outcome !== undefined && holdKind !== null) {
           run(
             `INSERT OR IGNORE INTO approval_holds
-               (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at)
-             SELECT id, ?, repo, number, ?, base_ref, ?, ?, ? FROM jobs WHERE id = ?`,
+               (job_id, kind, repo, number, head_sha, base_ref, repository_id, held_at, next_check_at, unread)
+             SELECT id, ?, repo, number, ?, base_ref, ?, ?, ?, ? FROM jobs WHERE id = ?`,
             holdKind,
             outcome.postedHead,
             outcome.repositoryId,
             now,
             now,
+            outcome.heldUnread === true ? 1 : 0,
             id,
           )
         }
@@ -1188,7 +1195,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       }
       checkNow(now)
       return all(
-        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at,
+        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at, h.unread,
                 j.review_id AS review_id
          FROM approval_holds h JOIN jobs j ON j.id = h.job_id
          WHERE h.settled_at IS NULL AND h.next_check_at <= ?
@@ -1205,6 +1212,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         repositoryId: r['repository_id'] as string,
         heldAt: r['held_at'] as number,
         nextCheckAt: r['next_check_at'] as number,
+        unread: r['unread'] === 1,
         reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
       }))
     },

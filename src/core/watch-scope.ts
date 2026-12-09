@@ -42,6 +42,8 @@ export type PostSettings = {
   approve: boolean
   /** The repository's `accept_stale_approval = true`. */
   acceptStaleApproval: boolean
+  /** The repository's `approve_requires_full_read` (default true). */
+  approveRequiresFullRead: boolean
   skipLabels: readonly string[]
   skipAuthors: readonly string[]
 }

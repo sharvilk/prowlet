@@ -32,7 +32,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - A review no longer comes to you just because the reviewer did not open every changed file; it posts and says how much was
   read. The gate reasons `no_read_call` and `coverage_gap` are gone: what the reviewer opened is reported in the footer
-  (the files reviewed from the diff only) and the history, and only an approval needs every file read. Still sent to you:
+  (the files reviewed from the diff only), and only an approval needs every file read. Still sent to you:
   no lens answered, the outside-read tripwire, a forbidden tool, a refused prompt-injection or pre-trust hit, a change with
   nothing to read, a severity split, and every other reason that is not about what was read.
 

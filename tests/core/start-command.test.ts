@@ -3335,6 +3335,13 @@ describe('the review panel in the run loop', () => {
     r.state.reviewer = () => Promise.resolve(panelReview(spec))
   }
 
+  const BINARY_DIFF = [
+    'diff --git a/logo.bin b/logo.bin',
+    'index 111..222 100644',
+    'Binary files a/logo.bin and b/logo.bin differ',
+    '',
+  ].join('\n')
+
   it('hands the run loop’s panel runner the panel options, with the configured budget as the review’s total', async () => {
     const seen: PanelOptions[] = []
     const run = async (config: string, command: 'run' | 'start'): Promise<void> => {
@@ -3547,9 +3554,30 @@ describe('the review panel in the run loop', () => {
       assert.doesNotMatch(out, /needs you/)
       assert.ok(!kinds().includes('needs_you'))
       assert.ok(!summaries().includes(NEEDS_YOU_SUMMARIES.gate_reasons))
+      assert.deepEqual(r.writerDouble.calls, [])
       assert.equal(store.listJobs()[0]?.state, 'done')
     })
   }
+
+  it('a changed binary file still goes to the owner, as a file outside the ordinary set (not as unread coverage)', async () => {
+    const r = rig()
+    enqueue(1)
+    withPanel(r, {
+      diff: BINARY_DIFF,
+      coverage: computeCoverage({
+        changedPaths: ['logo.bin'],
+        diff: parseDiff(BINARY_DIFF),
+        toolCalls: [{ tool: 'Read', path: '/r/logo.bin', offset: null, limit: null, ok: true }],
+        root: '/r',
+        regularFiles: new Set(['logo.bin']),
+      }),
+    })
+    const { code, out } = await r.run('run', '--once')
+    assert.equal(code, 0)
+    assert.match(out, /needs you, no draft \(files_not_ordinary\)/)
+    assert.deepEqual(summaries(), [NEEDS_YOU_SUMMARIES.files_not_ordinary])
+    assert.deepEqual(r.writerDouble.calls, [])
+  })
 
   it('a refused tool call gives no draft, even with findings', async () => {
     const r = rig()
@@ -3875,6 +3903,35 @@ describe('approval through the real run loop', () => {
       r.writerDouble.calls.map((c) => c.method),
       ['createPendingReview'],
     )
+  })
+
+  it('a partly read review held back by a conflict leaves no hold: unread is decided before the state', async () => {
+    const { r } = setup({ conflict: true })
+    r.state.reviewer = () => Promise.resolve(panelReview(lensesReadTwo))
+    await r.run('run', '--once')
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.deepEqual(kinds(), ['posted'])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 0)
+  })
+
+  it('a hold made with the guard off and files unread is not approved by the watch loop once the guard is back on', async () => {
+    const r = rig()
+    r.state.config = `${APPROVE_CONFIG}approve_requires_full_read = false\n`
+    store.pinRepository('acme/api', '5001', T0)
+    const flags = approvable(r, { conflict: true })
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(panelReview(lensesReadTwo))
+    r.writerDouble.commentWith(() => ({ ok: true, reviewId: 4141 }))
+    await r.run('run', '--once')
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+    // the owner turns the guard back on and the conflict is resolved on the same head
+    r.state.config = APPROVE_CONFIG
+    flags.conflict = false
+    r.state.reviewer = () => Promise.reject(new Error('no new review may run'))
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.deepEqual(r.writerDouble.approved(), [])
   })
 
   it('a review held back by a conflict is approved by the watch loop once the conflict is gone, with no new review', async () => {

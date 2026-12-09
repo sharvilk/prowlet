@@ -1558,20 +1558,20 @@ describe('the outcome columns', () => {
     assert.deepEqual(row, before)
   })
 
-  it('reaches version 13 on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 13)
+  it('reaches version 14 on a fresh file, and a file from a newer version is still refused', async () => {
+    assert.equal(MIGRATIONS.length, 14)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      13,
+      14,
     )
     raw.close()
-    const newer = join(dir, 'newer14.db')
+    const newer = join(dir, 'newer15.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 14')
+    other.exec('PRAGMA user_version = 15')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -1602,7 +1602,7 @@ describe('the outcome columns', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      13,
+      14,
     )
     after.close()
     // opening again is a no-op and keeps the row
@@ -1659,7 +1659,7 @@ describe('the outcome columns', () => {
     )
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      13,
+      14,
     )
     assert.equal(
       after.prepare(`SELECT name FROM sqlite_master WHERE name = 'notifications_unsent'`).all()
@@ -2758,11 +2758,12 @@ describe('the approval record and the holds', () => {
     return claimed.id
   }
 
-  it('is its own migration 13: migration 12 is as it was', async () => {
+  it('is its own migration 13: migration 12 is as it was, and 14 only adds the unread column', async () => {
     const store = await openWatchStore(':memory:')
-    assert.equal(MIGRATIONS.length, 13)
+    assert.equal(MIGRATIONS.length, 14)
     assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
     assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
+    assert.ok((MIGRATIONS[13] ?? '').includes('ADD COLUMN unread'))
     store.close()
   })
 
@@ -2820,9 +2821,27 @@ describe('the approval record and the holds', () => {
         repositoryId: '5001',
         heldAt: 200,
         nextCheckAt: 200,
+        unread: false,
         reviewId: 4242,
       },
     ])
+    store.close()
+  })
+
+  it('remembers that a held review left files unread', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1, headSha: HEAD }))
+    const claimed = store.claimNext(100)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', 200, 0, false, undefined, {
+      kind: 'posted',
+      reviewId: 4242,
+      postedHead: HEAD,
+      repositoryId: '5001',
+      holdsApproval: true,
+      heldUnread: true,
+    })
+    assert.equal(store.listApprovalHolds(null, 1000)[0]?.unread, true)
     store.close()
   })
 
@@ -2971,7 +2990,7 @@ describe('the approval record and the holds', () => {
     assert.deepEqual(row, before[0])
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      13,
+      14,
     )
     after.close()
   })

@@ -6,7 +6,7 @@
 // (no owner's switch, no pull request state). Those are gates of their own, so the policy cannot return `approve` for
 // this input, and the one thing that separates it from an approval is exactly what the measure answers about: the
 // review itself. The review WOULD have been approved exactly when the decision is one of two rows of the policy's
-// table:
+// table and every required changed file was read in full (`unreadFiles` is 0: the full-read guard is on by default):
 //
 //   silent / clean_pass_not_approved   a clean PASS: the approve row is skipped only because a gate outside the review stands
 //   draft  / nits                      a PASS with nits only: the approve row is skipped, nits go in a draft
@@ -69,7 +69,10 @@ export function wouldApproveOf(core, { panel, preTrust, files }) {
       "the policy approved the measure's input: the approval gates changed, so this measure no longer applies",
     )
   }
-  return { wouldApprove: isApprovalRow(decision), decision, why: labelOf(decision) }
+  // The full-read guard is part of the review: with every repository's default (guard on), a review that left a
+  // required changed file unread is not one the product would approve, whatever row the policy gave it.
+  const fullyRead = built.verdict.unreadFiles === 0
+  return { wouldApprove: isApprovalRow(decision) && fullyRead, decision, why: labelOf(decision) }
 }
 
 /** How many of the runs would have been approved. */

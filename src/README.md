@@ -1487,7 +1487,8 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    ▼
  code: coverage so far; some required file or hunk still unread, and could an approval follow
    │     (no finding above a nit, approvals on, `approve = true`, `publish = "post"`, `approve_requires_full_read`
-   │     on, nothing unopenable)? `topup = "never"` skips, `"always"` runs whenever a file is unread
+   │     on, nothing unopenable)? `topup = "never"` skips, `"always"` runs whenever a file is unread; a refused
+   │     forbidden tool skips it in every mode
    │     no ─► skip [3b]
    ▼ yes
  [3b] top-up            one extra pass, at most one per review, that only Reads the unread files and hunks

@@ -98,6 +98,10 @@ export type Setup = {
   /** `footer_files`; null (the default) names every file. */
   footerFiles?: number | null
   acceptStaleLater?: boolean
+  /** The repository's `approve_requires_full_read` when the review was decided (absent counts as true). */
+  requireFullRead?: boolean
+  /** The repository's `approve_requires_full_read` as the last look reads it again (default true). */
+  requireFullReadLater?: boolean
   /** The owner's `prowlet approvals` switch at the start of the turn (default on), and right before writing. */
   ownerSwitch?: boolean
   ownerSwitchLater?: boolean | 'throws'
@@ -209,6 +213,7 @@ export function build(over: Setup = {}) {
       approve: over.approve ?? false,
       repositoryPin: over.pin === undefined ? '5001' : over.pin,
       acceptStaleApproval: over.acceptStale ?? false,
+      ...(over.requireFullRead === undefined ? {} : { requireFullRead: over.requireFullRead }),
       ownerSwitch: over.ownerSwitch ?? true,
       pinNow: () => {
         if (over.pinLater === 'throws') throw new Error('the state cannot be read')
@@ -242,6 +247,7 @@ export function build(over: Setup = {}) {
               publish: over.publishLater ?? over.publish ?? 'draft',
               approve: over.approveLater ?? over.approve ?? false,
               acceptStaleApproval: over.acceptStaleLater ?? over.acceptStale ?? false,
+              approveRequiresFullRead: over.requireFullReadLater ?? true,
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
             },

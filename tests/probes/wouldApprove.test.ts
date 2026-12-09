@@ -47,6 +47,18 @@ describe('the would-approve measure', () => {
     assert.equal(r.decision?.kind, 'needs-you')
   })
 
+  it('a review that read no file would not, and neither would one that read only some', () => {
+    const none = measure({ read: [] })
+    assert.equal(none.wouldApprove, false)
+    assert.equal(
+      none.why,
+      'silent / clean_pass_not_approved',
+      'the policy row alone would count it',
+    )
+    assert.equal(measure({ read: ['src/a.ts'] }).wouldApprove, false)
+    assert.equal(measure({}).wouldApprove, true)
+  })
+
   it('a PASS that dropped a finding would not', () => {
     const r = measure({ dropped: [finding('d1')] })
     assert.equal(r.wouldApprove, false)
@@ -86,7 +98,7 @@ describe('the would-approve measure', () => {
     const base = [
       panelRun({}).panel,
       panelRun({ kept: [finding('b1')] }).panel,
-      panelRun({ forbiddenRefused: 1 }).panel,
+      panelRun({ read: [] }).panel,
       panelRun({ dropped: [finding('d1')] }).panel,
     ].map((panel) => ({ panel, preTrust: clear }))
     assert.equal(mod.approvalCount(CORE, base), 1)

@@ -374,7 +374,7 @@ describe('runPanel: the gate', () => {
     assert.equal(left(), 0)
   })
 
-  it('does not stop when the examiner and the lens disagree across the nit line on a kept finding', async () => {
+  it('is STOP when the examiner and the lens disagree across the nit line on a kept finding', async () => {
     const { deps } = setup([major, normal, crossNit, confirmed])
     const panel = panelOf(await runPanel(deps, request))
     assert.equal(panel.gate, 'STOP')
@@ -1421,7 +1421,7 @@ describe('runPanel: nothing to read, and binary files', () => {
   const failedRead = (path: string): string =>
     built(empty, 0.1, [path]).replace('"is_error":false', '"is_error":true')
 
-  it('does not stop for a binary-only change even when a lens read README.md', async () => {
+  it('is STOP for a binary-only change even when a lens read README.md', async () => {
     const { deps } = setup([built(empty, 0.1, ['README.md']), built(empty, 0.1, [])])
     const panel = panelOf(
       await runPanel(deps, { ...request, diff: png, changedFiles: ['lib/x.png'] }),
@@ -1432,7 +1432,7 @@ describe('runPanel: nothing to read, and binary files', () => {
     assert.deepEqual(panel.coverage.required, [])
   })
 
-  it('does not stop for a deletion-only change whose only Read failed', async () => {
+  it('is STOP for a deletion-only change whose only Read failed', async () => {
     const { deps } = setup([failedRead('old.ts'), built(empty, 0.1, [])])
     const panel = panelOf(
       await runPanel(deps, { ...request, diff: gone, changedFiles: ['old.ts'] }),
@@ -1690,7 +1690,7 @@ describe('runPanel: a severity split across lenses', () => {
     return panelOf(await runPanel(deps, request))
   }
 
-  it('does not stop when a nit and a confirmed major overlap', async () => {
+  it('is STOP when a nit and a confirmed major overlap', async () => {
     const panel = await runWith(
       { correctness: [nit()], intent: [serious({ endLine: 12 })] },
       () => 'confirmed',
@@ -1714,7 +1714,7 @@ describe('runPanel: a severity split across lenses', () => {
     assert.equal(panel.groups[0]?.status, 'clear')
   })
 
-  it('does not stop when the examiner raises the nit, the verifier reads it and drops both members', async () => {
+  it('is STOP when the examiner raises the nit, the verifier reads it and drops both members', async () => {
     const { deps } = setup([])
     deps.processes = twoLensRun({
       correctness: [nit()],

@@ -309,6 +309,7 @@ export async function postSettingsNow(
       publish: settings.publish,
       approve: settings.approve,
       acceptStaleApproval: settings.acceptStaleApproval,
+      approveRequiresFullRead: settings.approveRequiresFullRead,
       skipLabels: watch.skipLabels,
       skipAuthors: watch.skipAuthors,
     }
