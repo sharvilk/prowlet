@@ -42,6 +42,9 @@ function keptFinding(finding: PanelFinding, kept: boolean): KeptFinding {
     lens: finding.lens,
     verdict: finding.verdict,
     ...(finding.group === null ? {} : { group: finding.group }),
+    ...(finding.examiner?.sameAs == null
+      ? {}
+      : { sameAs: cleanForRecord(finding.examiner.sameAs) }),
     ...(finding.tiebreak === null
       ? {}
       : {

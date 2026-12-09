@@ -1,6 +1,6 @@
 // The `[publishing]` table: what a posted review lists, as opposed to what decides it.
 //
-//   [publishing]   fold_duplicates   true or false   findings that are the same issue are posted as one entry   true
+//   [publishing]   fold_duplicates   true or false   findings the examiner called the same problem are one entry   true
 //
 // Folding changes only the lists a review shows (and the counts read from them). The verdict, and so every hold and
 // the gate, is computed from every finding either way (foldDuplicates.ts).
@@ -10,7 +10,7 @@ import type { Say } from './limits.js'
 import type { TomlTable } from './toml.js'
 
 export type PublishingSettings = {
-  /** Post the findings of one group (the same issue seen by several lenses) as one entry. */
+  /** Post findings of one group that the cross-examiner called the same problem as one entry. */
   foldDuplicates: boolean
 }
 

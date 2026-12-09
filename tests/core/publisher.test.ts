@@ -1343,6 +1343,48 @@ describe('publish: properties over many shapes', () => {
   })
 })
 
+describe('publish: the folded map', () => {
+  const kept = clean(finding('F1'))
+  const member = clean(finding('F2', { line: 40 }))
+  const given = (folded: unknown) =>
+    build({
+      findings: {
+        blocking: [kept],
+        questions: [],
+        dropped: [],
+        nits: [],
+        folded,
+      } as PublishFindings,
+    })
+
+  it('takes a map keyed to a listed entry and names its members once', async () => {
+    const { input, rec } = given({ F1: [member] })
+    assert.equal((await publish(input)).kind, 'drafted')
+    const sent = rec.creates[0] as CreatePendingReview
+    assert.equal(
+      sent.comments[0]?.body,
+      '**major: title F1**\n\nbody F1\n\nThe same problem also shows at `src/a.ts:40`.',
+    )
+  })
+
+  it('refuses a member that was not vouched, a key that is not a listed entry, an empty list and a non-record', async () => {
+    const raw = finding('F2', { line: 40 }) as unknown as typeof member
+    for (const folded of [
+      { F1: [raw] },
+      { F9: [member] },
+      { F1: [] },
+      { F1: member },
+      Object.defineProperty({}, '__proto__', { value: [member], enumerable: true }),
+      [member],
+      'F1',
+    ]) {
+      const { input, rec } = given(folded)
+      assert.equal((await publish(input)).kind, 'bad_input', JSON.stringify(folded))
+      assert.equal(rec.creates.length, 0)
+    }
+  })
+})
+
 describe('publish: the body it returns', () => {
   it('a draft returns exactly the body it sent', async () => {
     const { input, rec } = build()

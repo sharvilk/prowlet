@@ -87,6 +87,12 @@ export type PublishFindings = {
   /** Findings above a nit that the verifier dropped (refuted): listed in a draft as refuted, never in a Comment. */
   dropped: readonly CleanedFinding[]
   nits: readonly CleanedFinding[]
+  /**
+   * For a listed entry that absorbed other findings the examiner called the same problem: the absorbed ones that
+   * are not refuted, keyed by the entry's id. The publisher ends that entry's text with one sentence naming where
+   * they point. Absent when nothing was absorbed.
+   */
+  folded?: Readonly<Record<string, readonly CleanedFinding[]>>
 }
 
 /** Why a Comment that was decided was left as a private draft instead. */
@@ -354,28 +360,85 @@ function heading(finding: CleanedFinding, kind: Kind = 'finding'): string {
 /** The fixed sentence that opens a question's text, so it reads as one. */
 const QUESTION_LEAD = 'PRowlet could not rule this out. Could you confirm whether it is a problem?'
 
-const bodyOf = (finding: CleanedFinding, kind: Kind): string =>
-  kind === 'question' ? `${QUESTION_LEAD}\n\n${inert(finding.body)}` : inert(finding.body)
+/** The most other places the sentence names; the rest are counted. */
+const MAX_NAMED = 3
+
+type Folded = NonNullable<PublishFindings['folded']>
+
+const lastLine = (finding: CleanedFinding): number | null =>
+  finding.line === null ? null : (finding.endLine ?? finding.line)
+
+/** Whether `other` lies wholly inside the lines `kept` points at. */
+function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
+  const keptLast = lastLine(kept)
+  const otherLast = lastLine(other)
+  if (kept.line === null || keptLast === null || other.line === null || otherLast === null) {
+    return false
+  }
+  return other.line >= kept.line && otherLast <= keptLast
+}
+
+/**
+ * The sentence naming where the findings folded into `kept` point, or null when there is nothing to add: each place
+ * outside the kept lines once, ordered by line, at most three named and the rest counted. It is built here, from
+ * `shown`, because a code span cannot be part of a cleaned body.
+ */
+function alsoShows(kept: CleanedFinding, folded: Folded | undefined): string | null {
+  const members =
+    folded !== undefined && Object.hasOwn(folded, kept.id) ? (folded[kept.id] ?? []) : []
+  const places: string[] = []
+  const ordered = members
+    .filter((member) => !insideKept(kept, member))
+    .sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || (lastLine(a) ?? 0) - (lastLine(b) ?? 0))
+  for (const member of ordered) {
+    const text = place(member)
+    if (!places.includes(text)) places.push(text)
+  }
+  if (places.length === 0) return null
+  const named = places.slice(0, MAX_NAMED)
+  const more = places.length - named.length
+  const list =
+    more > 0
+      ? `${named.join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}`
+      : named.length === 1
+        ? (named[0] as string)
+        : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] as string}`
+  return `The same problem also shows at ${list}.`
+}
+
+/** A finding's text: its own words, then the sentence naming the places folded into it, when there is one. */
+function textOf(finding: CleanedFinding, lead: string, folded: Folded | undefined): string {
+  const also = alsoShows(finding, folded)
+  return `${lead}${inert(finding.body)}${also === null ? '' : `\n\n${also}`}`
+}
+
+const bodyOf = (finding: CleanedFinding, kind: Kind, folded: Folded | undefined): string =>
+  textOf(finding, kind === 'question' ? `${QUESTION_LEAD}\n\n` : '', folded)
 
 function anchored(finding: CleanedFinding): boolean {
   return finding.anchor === 'inline' && finding.line !== null
 }
 
-function asComment(finding: CleanedFinding): ReviewComment {
+function asComment(finding: CleanedFinding, folded: Folded | undefined): ReviewComment {
   const line = finding.line ?? 1
   const end = finding.endLine
   const base: ReviewComment = {
     path: finding.path,
     line: end !== null && end > line ? end : line,
     side: 'RIGHT',
-    body: `${heading(finding)}\n\n${inert(finding.body)}`,
+    body: `${heading(finding)}\n\n${textOf(finding, '', folded)}`,
   }
   return end !== null && end > line ? { ...base, startLine: line, startSide: 'RIGHT' } : base
 }
 
-function listItem(finding: CleanedFinding, full: boolean, kind: Kind): string {
+function listItem(
+  finding: CleanedFinding,
+  full: boolean,
+  kind: Kind,
+  folded: Folded | undefined,
+): string {
   const head = `- ${place(finding)} ${heading(finding, kind)}`
-  return full ? `${head}\n\n${indent(bodyOf(finding, kind))}` : head
+  return full ? `${head}\n\n${indent(bodyOf(finding, kind, folded))}` : head
 }
 
 function indent(text: string): string {
@@ -524,7 +587,9 @@ function render(
   for (const { title, items, kind } of groups(sections)) {
     if (items.length === 0) continue
     lines.push('', `**${title}**`, '')
-    lines.push(items.map((item) => listItem(item, full.has(item), kind)).join('\n\n'))
+    lines.push(
+      items.map((item) => listItem(item, full.has(item), kind, input.findings.folded)).join('\n\n'),
+    )
   }
   lines.push('', ...footerLines(input, posted, fit))
   // The marker comes last, after every other line, so that it is the last non-blank line.
@@ -570,7 +635,9 @@ function bodyFor(
   if (room < 0) return null
   const chosen = new Set<CleanedFinding>()
   for (const { item, kind } of ordered) {
-    const extra = listItem(item, true, kind).length - listItem(item, false, kind).length
+    const { folded } = input.findings
+    const extra =
+      listItem(item, true, kind, folded).length - listItem(item, false, kind, folded).length
     if (extra <= room) {
       chosen.add(item)
       room -= extra
@@ -592,7 +659,7 @@ function plan(
     else rest.push(finding)
   }
   return {
-    comments: inline.map(asComment),
+    comments: inline.map((finding) => asComment(finding, input.findings.folded)),
     sections: {
       blocking: rest.filter((f) => isAboveNit(f.severity)),
       questions: input.findings.questions,
@@ -667,6 +734,27 @@ function cleanedList(value: unknown): CleanedFinding[] | null {
   return copy.every((entry) => typeof entry === 'object' && entry !== null && vouched.has(entry))
     ? (copy as CleanedFinding[])
     : null
+}
+
+/**
+ * A copy of the `folded` map, or undefined when there is none, or null when it is malformed: not a record, a key
+ * that is not the id of a listed entry, or a value that is empty or not made of vouched findings.
+ */
+function readFolded(value: unknown, lists: readonly unknown[]): Folded | undefined | null {
+  if (value === undefined) return undefined
+  if (!isRecord(value)) return null
+  const listed = new Set<unknown>()
+  for (const list of lists) {
+    if (!Array.isArray(list)) return null
+    for (const entry of list as unknown[]) if (isRecord(entry)) listed.add(entry.id)
+  }
+  const copy: Record<string, readonly CleanedFinding[]> = {}
+  for (const [id, members] of Object.entries(value)) {
+    const clean = cleanedList(members)
+    if (!listed.has(id) || clean === null || clean.length === 0) return null
+    copy[id] = clean
+  }
+  return copy
 }
 
 /**
@@ -752,6 +840,8 @@ function readInput(given: PublishInput): ReadInput | null {
       if (!isRecord(team) || (team.slug !== null && typeof team.slug !== 'string')) return null
       teamNote = { slug: team.slug }
     }
+    const foldedIn = readFolded(findings.folded, [blocking, questions, dropped, nits])
+    if (foldedIn === null) return null
     const groups = {
       blocking: cleanedList(blocking),
       questions: cleanedList(questions),
@@ -787,6 +877,7 @@ function readInput(given: PublishInput): ReadInput | null {
         questions: groups.questions,
         dropped: groups.dropped,
         nits: groups.nits,
+        ...(foldedIn === undefined ? {} : { folded: foldedIn }),
       },
       lensesRan: lenses,
       notOpened: skipped,

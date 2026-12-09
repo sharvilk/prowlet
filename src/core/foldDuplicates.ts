@@ -1,28 +1,40 @@
-// Posts the findings of one group (the same issue, reported by different lenses on overlapping lines of one path)
-// as one entry. Pure: it reads the cleaned lists and the panel's groups and returns shorter lists.
+// Posts findings that are the same problem once. Pure: it reads the cleaned lists, the panel's groups and the
+// cross-examiner's "same problem" pairs, and returns shorter lists.
 //
-//   PublishFindings + groups ──► the member that ranks first stays, in its own section, unchanged
-//                                the others are not posted; where they point at lines outside the kept
-//                                entry's range, one sentence is added to its body:
-//                                "The same problem also shows at `a.ts:40`, `a.ts:77` and 2 more places."
+//   PublishFindings + groups + sameAs pairs ──► within one group, findings the examiner linked (either direction,
+//                                               transitively) are one set; the member that ranks first stays,
+//                                               in its own section, unchanged. The others are not posted, and
+//                                               `folded` lists them under the kept id so the publisher can name
+//                                               where they point.
 //
-// The kept entry is the member with the best section (blocking, questions, nits, refuted), then the highest severity,
-// then an inline anchor with a line over a general one, then the lowest F-number. A finding in no group is untouched.
-// The verdict's counts are made from every finding before this runs and are never changed by it; the sentence names
-// no lens, pass or model text.
+// Overlapping lines alone never fold anything: two lenses can report different bugs in one range, and posting
+// only one of them would hide a real issue. A finding the examiner did not link to another member of its group is
+// posted as it is, and with no examiner (a panel of nits only) nothing folds.
+//
+// The kept entry is the member with the best section (blocking, questions, nits, refuted), then the highest
+// severity, then an inline anchor with a line over a general one, then the lowest F-number, so a member only ever
+// folds into an equal or higher section. A refuted member is folded silently and never named; a set that is all
+// refuted is one refuted entry. The verdict's counts are made from every finding before this runs and are never
+// changed by it.
 
 import type { FindingGroup } from './panelResult.js'
-import { SEVERITIES, scrubText } from './findings.js'
-import { asCleanedFinding } from './publisher.js'
+import { SEVERITIES } from './findings.js'
 import type { CleanedFinding, PublishFindings } from './publisher.js'
 
 const SECTIONS = ['blocking', 'questions', 'nits', 'dropped'] as const
 type Section = (typeof SECTIONS)[number]
-
-/** The most extra locations the sentence names; the rest are counted. */
-const MAX_NAMED = 3
+const REFUTED = SECTIONS.indexOf('dropped')
 
 type Member = { finding: CleanedFinding; section: number }
+
+/** The examiner's claim that finding `from` reports the same problem as finding `to`. */
+export type SamePair = readonly [from: string, to: string]
+
+export type FoldResult = {
+  lists: PublishFindings
+  /** For each kept id that absorbed others: the absorbed findings that are not refuted, to be named. */
+  folded: Record<string, CleanedFinding[]>
+}
 
 const idNumber = (finding: CleanedFinding): number => Number(finding.id.slice(1))
 const hasLine = (finding: CleanedFinding): boolean =>
@@ -38,75 +50,57 @@ function rank(a: Member, b: Member): number {
   )
 }
 
-const last = (finding: CleanedFinding): number | null =>
-  finding.line === null ? null : (finding.endLine ?? finding.line)
-
-/** Whether `other` lies wholly inside the lines `kept` already points at. */
-function insideKept(kept: CleanedFinding, other: CleanedFinding): boolean {
-  const keptLast = last(kept)
-  const otherLast = last(other)
-  if (kept.line === null || keptLast === null || other.line === null || otherLast === null) {
-    return false
+/** The members split into sets of findings linked by a pair, in either direction, through any chain. */
+function linkedSets(present: readonly Member[], pairs: readonly SamePair[]): Member[][] {
+  const parent = new Map<string, string>(present.map((m) => [m.finding.id, m.finding.id]))
+  const root = (id: string): string => {
+    let at = id
+    while (parent.get(at) !== at) at = parent.get(at) as string
+    return at
   }
-  return other.line >= kept.line && otherLast <= keptLast
-}
-
-/** The sentence naming where the others point, or null when there is nothing to add. */
-function alsoShows(kept: CleanedFinding, others: readonly CleanedFinding[]): string | null {
-  const places: string[] = []
-  for (const other of others) {
-    if (other.line === null || insideKept(kept, other)) continue
-    const place = `\`${other.path}:${other.line}\``
-    if (!places.includes(place)) places.push(place)
+  for (const [from, to] of pairs) {
+    if (parent.has(from) && parent.has(to)) parent.set(root(from), root(to))
   }
-  if (places.length === 0) return null
-  const named = places.slice(0, MAX_NAMED)
-  const more = places.length - named.length
-  const list =
-    more > 0
-      ? `${named.join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}`
-      : named.length === 1
-        ? (named[0] as string)
-        : `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] as string}`
-  const text = scrubText(`The same problem also shows at ${list}.`, 'prose')
-  return text === null ? null : text.text
-}
-
-/** The kept finding with the sentence in its body; the finding as it was when the longer text would not clean. */
-function withSentence(kept: CleanedFinding, sentence: string | null): CleanedFinding {
-  if (sentence === null) return kept
-  return asCleanedFinding({ ...kept, body: `${kept.body}\n\n${sentence}` }) ?? kept
+  const sets = new Map<string, Member[]>()
+  for (const member of present) {
+    const key = root(member.finding.id)
+    sets.set(key, [...(sets.get(key) ?? []), member])
+  }
+  return [...sets.values()]
 }
 
 export function foldDuplicates(
   findings: PublishFindings,
   groups: readonly FindingGroup[],
-): PublishFindings {
+  pairs: readonly SamePair[],
+): FoldResult {
   const members = new Map<string, Member>()
   SECTIONS.forEach((name: Section, section) => {
     for (const finding of findings[name]) members.set(finding.id, { finding, section })
   })
-  const dropped = new Set<string>()
-  const replaced = new Map<string, CleanedFinding>()
+  const gone = new Set<string>()
+  const folded: Record<string, CleanedFinding[]> = {}
   for (const group of groups) {
     const present = group.members.flatMap((id) => members.get(id) ?? [])
-    if (present.length < 2) continue
-    const [keep, ...rest] = [...present].sort(rank) as [Member, ...Member[]]
-    for (const member of rest) dropped.add(member.finding.id)
-    const sentence = alsoShows(
-      keep.finding,
-      rest.map((member) => member.finding),
-    )
-    if (sentence !== null) replaced.set(keep.finding.id, withSentence(keep.finding, sentence))
+    for (const set of linkedSets(present, pairs)) {
+      if (set.length < 2) continue
+      const [keep, ...rest] = [...set].sort(rank) as [Member, ...Member[]]
+      for (const member of rest) gone.add(member.finding.id)
+      const named = rest.filter((member) => member.section !== REFUTED)
+      if (named.length > 0) {
+        folded[keep.finding.id] = named.map((member) => member.finding)
+      }
+    }
   }
-  const fold = (list: readonly CleanedFinding[]): CleanedFinding[] =>
-    list
-      .filter((finding) => !dropped.has(finding.id))
-      .map((finding) => replaced.get(finding.id) ?? finding)
+  const keepOnly = (list: readonly CleanedFinding[]): CleanedFinding[] =>
+    list.filter((finding) => !gone.has(finding.id))
   return {
-    blocking: fold(findings.blocking),
-    questions: fold(findings.questions),
-    dropped: fold(findings.dropped),
-    nits: fold(findings.nits),
+    lists: {
+      blocking: keepOnly(findings.blocking),
+      questions: keepOnly(findings.questions),
+      dropped: keepOnly(findings.dropped),
+      nits: keepOnly(findings.nits),
+    },
+    folded,
   }
 }

@@ -19,7 +19,7 @@
 //   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
 //   [review]     trace, trace_model, tiebreak_model: the trace pass and the tie-break pass (reviewSettings.ts)
 //   [needs_you]  lenses_disagree: a tie-break pass or a stop when the lenses split on the nit line (reviewSettings.ts)
-//   [publishing] fold_duplicates (post findings that are the same issue as one entry; true) (publishingSettings.ts)
+//   [publishing] fold_duplicates (post findings the examiner called the same problem as one entry; true) (publishingSettings.ts)
 //   [rereview]   keep_review_days (days a closed pull request's review record is kept; 7, or 0 for ever) (retention.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:

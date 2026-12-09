@@ -392,7 +392,7 @@ pass: nothing new; review: acme/api#9 failed: the review ran out of time; it sta
 ```
 
 After the review, the publish step decides what it is worth and writes it, as a private draft or, only on a repository that says `publish = "post"`, as a Comment review ("Publishing a review" in
-`core/README.md` has the whole flow, every outcome and every failure). Findings that are the same issue (one group of the panel: different lenses, overlapping lines of one path) are listed once, as the highest-ranked member plus one sentence naming where the others point; the count line, the inline comments and the footer count that entry, while every decision is made from every finding (`[publishing] fold_duplicates = false` lists each separately; "Folding duplicates" in `core/README.md`). The words after the findings count say what happened:
+`core/README.md` has the whole flow, every outcome and every failure). Findings the cross-examiner called the same problem, inside one group of the panel (different lenses, overlapping lines of one path), are listed once, as the highest-ranked member plus one sentence naming where the others point; distinct issues on overlapping lines are posted separately. The count line, the title-only notice, the inline comments and the notification counts count that entry, while every decision is made from every finding (`[publishing] fold_duplicates = false` lists each separately; "Folding duplicates" in `core/README.md`). The words after the findings count say what happened:
 `left a private draft (<reason>) as review <id>`, `left a private draft and it needs you (<reason>) as review <id>`, `posted a Comment review as review <id>`, `the Comment was not posted (<why>); left a private draft as review <id>`, `needs you, no draft (<reason>)`,
 `found its own pending review on the pull request and recorded it as review <id>`, or a fixed sentence such as
 `nothing was written: the pull request is closed or merged`. A reason is a fixed code of the publication policy, never text from
@@ -1649,7 +1649,7 @@ not run), `unsureOnSerious` (verdicts of unsure on a finding whose lens severity
 nothing more), `verifierUnread` (findings kept blocking because the verifier would have dropped them without reading
 the file or giving a reason), `forbiddenRefused`, `passRecords` (each run: pass, cost, Reads, refused calls), `passes`, `costUsd` and
 `signals` (what the cleaners removed from model text; a redaction above zero needs a person). Each `PanelFinding` also
-carries `lens` (the one lens that reported it), `group`, `lensSeverity`, `examiner` (stance, severity, reason, `sameAs`; `sameAs` is only recorded),
+carries `lens` (the one lens that reported it), `group`, `lensSeverity`, `examiner` (stance, severity, reason, `sameAs`; a `sameAs` between two findings of one group is what lets them be posted as one entry),
 `verdict` (`unverified` for nits, for findings the verifier was not asked about and for findings it would have dropped unread), `verifierReason`, `split`, `lowered` (the verifier or the tie-break lowered it to a nit, which holds any approval) and `tiebreak` (the severity and reason the tie-break gave its unit, kept for the owner, never posted).
 `PASS` is one input to an approval, never enough on its own.
 

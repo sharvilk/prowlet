@@ -48,7 +48,7 @@ export type Examiner = {
   severity: Severity
   /** The reason the examiner gave, cleaned; empty for an agreement that gave none. */
   reason: string
-  /** Another finding the examiner says reports the same problem; recorded, never acted on. */
+  /** Another finding the examiner says reports the same problem; a linked pair in one group is posted as one entry. */
   sameAs: string | null
 }
 
@@ -81,7 +81,8 @@ export type PanelFinding = Finding & {
 /**
  * Findings of different lenses on the same path and overlapping lines, put together after the
  * verdicts. Each member keeps its own text, verdict and place in `blocking`, `dropped` or `nits`.
- * The gate reads only `split`.
+ * The gate reads only `split`. Sharing lines does not make members one problem: posting folds only the members the
+ * cross-examiner linked with `sameAs`.
  */
 export type FindingGroup = {
   id: string
