@@ -12,6 +12,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Install](#install)
 - [Set it up](#set-it-up)
 - [Which GitHub account](#which-github-account)
+- [How a review works](#how-a-review-works)
 - [What it posts](#what-it-posts)
 - [What it costs](#what-it-costs)
 - [Limits, timeouts and tries](#limits-timeouts-and-tries)
@@ -116,6 +117,86 @@ account = "octo-owner"
   to its author); one on a pull request the new account cannot read stays in the inbox, where `prowlet dismiss` can
   take it off.
 - The login is 1 to 39 letters, digits, hyphens or underscores (enterprise-managed logins hold `_`), and never starts with a hyphen or underscore.
+
+## How a review works
+
+PRowlet runs on your Mac. It finds the pull requests waiting for your review, reviews each one with several read-only
+`claude` passes, and code (never a model) decides what to post. Every GitHub write is PRowlet's own, with your `gh` login.
+
+```text
+ GitHub ── a review request for you, on a repository you allow
+   │
+   ▼
+ watch pass (about every 5 minutes) ──► queue (state.db on this Mac)
+   │
+   ▼
+ scheduler: the next job, when your hours, the usage limit and open sessions allow
+   │
+   ▼
+ checkout of the head commit in a fresh, sanitized folder (never your own clone)
+   │
+   ▼
+ the review panel: up to 9 `claude -p` passes, one after another, each read-only (Read, Grep, Glob)
+   │
+   ▼
+ the gate (code): PASS · REVISE · STOP
+   │
+   ▼
+ the decision (code): a Comment · a private draft · an approval · "needs you"
+   │
+   ▼
+ GitHub writes with your login, then a notification
+```
+
+### The passes
+
+```text
+ 0 trace           follows each changed flow from where it starts to where it stores or sends data, reads the
+   │               callers, and lists every possible problem; nothing is filtered yet
+ 1 correctness ─► 2 intent ─► 3 security ─► (scrutiny, only for risky files)
+   │               each reads what its question needs, outside the diff too: callers, models, configuration
+   ▼
+ top-up            only when an approval could follow and a changed file is still unread
+   ▼
+ cross-examination every finding, shuffled and anonymous: agree or dispute, its own severity, and which findings
+   │               report the same problem
+   ▼
+ refuter           tries to disprove each finding above a nit with code; a refuted finding is dropped
+   ▼
+ tie-break         only when the passes rated one problem on both sides of the nit line: reads the code and
+   │               decides one severity; a disagreement it cannot settle comes to you
+   ▼
+ the gate
+```
+
+| Pass | Runs | Model | Settings |
+| --- | --- | --- | --- |
+| trace | every review | `opus` | `[review] trace`, `trace_model`; `[timeouts] trace_minutes` |
+| correctness, intent, security | every review | your default, or `review_model` | `[schedule] review_model`; `[timeouts] lens_minutes` |
+| scrutiny | a changed file on the risk list | as the lenses | `[timeouts] lens_minutes` |
+| top-up | an approval could follow and files are unread | as the lenses | `topup` per repository; `[timeouts] topup_minutes` |
+| cross-examination | some finding above a nit | as the lenses | `[timeouts] cross_minutes` |
+| refuter | some finding above a nit | as the lenses | `[limits] max_verified_findings`; `[timeouts] verify_minutes` |
+| tie-break | the passes disagree across the nit line | `opus` | `[needs_you] lenses_disagree`; `[review] tiebreak_model`; `[timeouts] tiebreak_minutes` |
+
+Every pass gets the pull request's text as untrusted data, and a read outside its checkout fails the review. The pull
+request's code goes to Anthropic through your own `claude`; nothing else leaves your machine unless you set a webhook.
+
+### What gets posted
+
+```text
+ STOP, or a pull request only you should judge (a fork, a workflow change, hidden text, a disagreement left
+ unsettled)  ──► "needs you": a notification, with a private draft where that is safe
+ REVISE    a finding above a nit stands
+             ──► a Comment with the findings (inline where they anchor); a private draft where `publish` is not "post"
+ PASS      nothing above a nit
+             ├─ every approval gate open (below) ──► an approval
+             └─ otherwise ──► "No blocking findings. Not approved because: …" (a private draft where `publish` is not "post")
+```
+
+Before it is posted, findings the cross-examination called the same problem become one entry, under the highest
+severity, with one sentence naming the other places it shows (`[publishing] fold_duplicates`). A different problem on
+nearby lines keeps its own entry, and folding never changes the decision. PRowlet never requests changes.
 
 ## What it posts
 
