@@ -697,6 +697,16 @@ async function pinnedAccount(ports: DoctorPorts): Promise<string | undefined> {
   }
 }
 
+/** `[window] enabled` as config.toml says now; null when the file cannot be read or is invalid. */
+async function windowEnabled(ports: DoctorPorts): Promise<boolean | null> {
+  try {
+    const resolved = resolveConfigFile(ports.app, await ports.app.readConfig())
+    return resolved?.ok === true ? resolved.config.window.enabled : null
+  } catch {
+    return null
+  }
+}
+
 export async function runDoctor(
   ports: DoctorPorts,
   store: StateView | null,
@@ -706,7 +716,7 @@ export async function runDoctor(
   return [
     ...platformChecks(ports.setup),
     ...(await signInChecks(ports, context, await pinnedAccount(ports))),
-    ...(await serviceChecks(ports, store, openFailure)),
+    ...(await serviceChecks(ports, store, openFailure, await windowEnabled(ports))),
     ...stateDatabaseChecks(openFailure),
     ...(await fileChecks(ports)),
     ...(await approvalChecks(ports)),

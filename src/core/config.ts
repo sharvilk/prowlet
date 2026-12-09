@@ -13,7 +13,7 @@
 //   [notify]     macos (true or false), webhook ("" or an address)
 //   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; required)
 //   open_links_with  where a pull request's link opens: a top-level key (openLinks.ts)
-//   [window]     port (the local API the window and the menu bar read; 127.0.0.1 only)
+//   [window]     enabled (true unless false: false starts no local API), port (the local API the window and the menu bar read; 127.0.0.1 only)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
 //   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
@@ -80,7 +80,7 @@ export type GithubSettings = { account: string }
 export type CloneSettings = { maxGib: number | null }
 
 /** The local API's port on 127.0.0.1. */
-export type WindowSettings = { port: number }
+export type WindowSettings = { enabled: boolean; port: number }
 
 /** The port when `[window] port` is not set: above the well-known ports, below macOS's dynamic range (49152 and up), and not a usual development-server port. */
 export const DEFAULT_WINDOW_PORT = 47615
@@ -133,6 +133,7 @@ const KNOWN_KEYS = new Set([
   'notify.webhook',
   'github.account',
   'clones.max_gib',
+  'window.enabled',
   'window.port',
   ...Object.values(LIMIT_KEYS).map((key) => `limits.${key}`),
   ...Object.values(TIMEOUT_KEYS).map((key) => `timeouts.${key}`),
@@ -292,11 +293,16 @@ export function resolveUnpinnedConfig(
     if (maxGib !== undefined) clones = { maxGib }
   }
 
-  let windowSettings: WindowSettings = { port: DEFAULT_WINDOW_PORT }
+  let windowSettings: WindowSettings = { enabled: true, port: DEFAULT_WINDOW_PORT }
   const windowTable = root['window']
   if (windowTable !== undefined && !isTable(windowTable)) add('window', "'window' must be a table")
   else if (windowTable !== undefined) {
-    rejectUnknownKeys(windowTable, ['port'], 'window', add)
+    rejectUnknownKeys(windowTable, ['enabled', 'port'], 'window', add)
+    const enabled = windowTable['enabled']
+    if (enabled !== undefined) {
+      if (typeof enabled === 'boolean') windowSettings = { ...windowSettings, enabled }
+      else add('window.enabled', 'must be true or false')
+    }
     const port = windowTable['port']
     if (port !== undefined) {
       if (
@@ -305,7 +311,7 @@ export function resolveUnpinnedConfig(
         port >= MIN_WINDOW_PORT &&
         port <= MAX_WINDOW_PORT
       )
-        windowSettings = { port }
+        windowSettings = { ...windowSettings, port }
       else
         add('window.port', `must be a whole number from ${MIN_WINDOW_PORT} to ${MAX_WINDOW_PORT}`)
     }
