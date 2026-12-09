@@ -340,7 +340,7 @@ An item of `needsYou` or `recent`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `service` | `{ running, pid }` | whether a service holds the lock; `pid` is null when none |
+| `service` | `{ running, pid }` | whether a service holds the lock; `pid` is null when none. The window is served by the process that holds the lock, which counts itself as running, so a reply from the window says `running: true` unless the lock file was removed under it |
 | `lastCheckAt` | text or null | the last watch pass, ISO 8601 |
 | `paused` | `{ by, since }` or null | `by` is `you`, or `prowlet` when the usage limit kept coming back; `since` is ISO 8601 text and can be null |
 | `adminSwitchedOff` | boolean | an administrator switched Claude off for the account |
@@ -480,10 +480,10 @@ The page reads again every 10 seconds while it is visible, and stops while it is
 screen-reader use: headings and landmarks, words instead of symbols ("Approved", not a tick), times also given in
 words ("2 hours ago"), and nothing that blinks or moves. Keyboard focus stays where it is when
 the page draws itself again. A screen reader hears, in a polite announcement, what a press of Refresh found, and during
-the automatic refresh only what matters, once each: the "Needs you" count going up, PRowlet changing between running,
-paused and stopped, losing contact with the service, and contact coming back. If a refresh cannot reach PRowlet, a
+the automatic refresh only what matters, once each: the "Needs you" count going up, PRowlet changing between running
+and paused, losing contact with the service, and contact coming back. If a refresh cannot reach PRowlet (which is what a stopped PRowlet looks like to an open page, since the window is served by PRowlet itself), a
 banner "Could not reach PRowlet since 15:05" stays at the top until one works; the screen under it shows the last
-figures it had. If only the lists in the sidebar and the status bar cannot be read, the screen still draws and they say
+figures it had, not "Stopped". If only the lists in the sidebar and the status bar cannot be read, the screen still draws and they say
 "Could not read the lists." Once the window has been signed out (a used or expired link), only the message stays.
 
 ```text

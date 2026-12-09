@@ -2763,7 +2763,7 @@ A handler's reads are bounded but synchronous, and the review loop and the serve
 between two steps of the loop and holds the loop while it reads. The worst is `/api/inbox` at the largest inbox: its
 scan for superseded notifications (`listSupersedingNotifications`) takes up to about half a second. The 1.5 s inbox cache
 means a poller or several tabs cost one such read per change or per 1.5 s, not one per request; every other endpoint reads
-a few capped queries and one `lock.inspect()` (a file read, for `/api/inbox` and `/api/health` only). The 5 s timer cannot
+a few capped queries and one `lock.inspect()` (a file read, for `/api/inbox` and `/api/health` only; the API runs inside the process that holds the lock, so it answers `service.running: true` with that process's id (unless the lock file was removed under it), and the window's state line says Paused or Running from `paused`). The 5 s timer cannot
 interrupt a synchronous read; it limits a handler that waits.
 
 ### The window page and how it gets a session
@@ -2877,7 +2877,7 @@ from a signed-in window passed every guard, and nothing was refused or logged.
 
 *Announcements.* The page has one polite live region. Pressing Refresh announces what the screen holds ("2 pull requests
 need you. Updated at 15:05."). An automatic refresh announces only these, once each: the "Needs you" count went up ("3 pull
-requests need you now (was 1)."), the service changed between Running, Paused and Stopped ("PRowlet is now paused."),
+requests need you now (was 1)."), the service changed between Running and Paused ("PRowlet is now paused."; a page cannot see Stopped, because the window is served by the running PRowlet and a stopped one shows as lost contact),
 contact was lost ("Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.", not again on each
 retry) and contact is back ("PRowlet is reachable again."). The first load, an unchanged refresh and a fall in the count say
 nothing.

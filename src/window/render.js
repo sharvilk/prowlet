@@ -770,6 +770,21 @@ export function escapeAction(open, focusInside) {
   return { close: open, focusMenu: open && focusInside }
 }
 
+/**
+ * Whether a screen change should move focus to the page heading (which helps screen-reader users hear where they
+ * are): not for the first screen shown, where nobody has navigated yet and the heading would only get a focus ring.
+ */
+export function newNavigationFocus() {
+  let shownBefore = false
+  return {
+    next() {
+      const move = shownBefore
+      shownBefore = true
+      return move
+    },
+  }
+}
+
 /** The tab row: a real tablist, one tab selected and in the tab order, the others reached by the arrow keys. */
 function tabRow(selected) {
   return h(

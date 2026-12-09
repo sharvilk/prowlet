@@ -649,6 +649,11 @@ process id alone is checked (`kill(pid, 0)`). `release` removes the lock only wh
  inspect ──► the same reading, without taking the lock                       { held, pid }
 ```
 
+`inspect` from the process that holds the lock answers held, with its own pid: the local API (and so the window's health
+and inbox) runs inside that process, and the process table's rule that our own id in a lock file is a leftover from an
+earlier life would otherwise make a running service report itself stopped. Only a port that has itself acquired the lock
+and not yet released it says so; a starter that meets its own id in a file it did not write still finds it stale.
+
 Errors: file system errors from creating the folder or the lock (`EACCES`, `EPERM`, `EROFS`, `ENOTDIR`, `EEXIST`) pass
 through with their code; three lost tries in a row throw `LockError` ("the lock could not be taken"). `run --once` turns
 each into a fixed sentence (src/README.md, the commands table).

@@ -28,6 +28,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- The window said PRowlet was stopped while it was running (and showed the reason it was paused only in the terminal). It now says Running, or Paused with the reason. The status strip also no longer says "The service stopped while a review was running" during every live review, and shows the request-reserve hold it never showed. The window no longer draws a focus outline around the page heading when it first opens.
 - Stopping the service no longer cuts a GitHub write short. macOS now waits up to 180 seconds (`ExitTimeOut`, up from
   launchd's default 20; a service that is not writing exits at once) between asking PRowlet to stop and ending it, enough for a publish attempt that has begun (its write, and
   the retry or draft that follows a failed one) to finish. And once a stop is asked for (logout, a restart, a reload,

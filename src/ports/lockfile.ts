@@ -17,6 +17,10 @@
 // same, it is deleted. If it is not (a fresh lock that arrived meanwhile), it is linked back at once
 // and this process starts over, finding the other's lock live.
 //
+// `inspect` from the process that holds the lock (the local API runs inside it) answers held, with its own
+// pid. Only a port that has itself acquired the lock and not yet released it says so; a starter still treats
+// its own id in a leftover file as stale (core/lockfile.ts).
+//
 // Known limits: between the rename and the link back (two file system calls, no waiting on other
 // programs) a third process could take the lock, in which case the put-back fails and that lock's
 // owner and the third process both run; that needs three starters inside the same few
@@ -42,6 +46,9 @@ export function fileLock(deps: {
   selfPid: number
   files?: readonly string[]
 }): LockPort {
+  /** True from the moment this port took the lock until it released it: then the lock's holder is this very process. */
+  let owned = false
+
   /** The process table's answer for one id: the probe, null for no such process, or 'unknown' when `ps` cannot be run. */
   async function probe(pid: number): Promise<ProcessProbe | null | 'unknown'> {
     for (const file of deps.files ?? PS_FILES) {
@@ -132,9 +139,11 @@ export function fileLock(deps: {
         for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
           try {
             await link(temp, deps.path)
+            owned = true
             return {
               ok: true as const,
               release: async () => {
+                owned = false
                 const now = await read().catch(() => 'missing' as const)
                 if (now !== 'missing' && now !== null && now.pid === deps.selfPid) {
                   await rm(deps.path, { force: true })
@@ -161,6 +170,9 @@ export function fileLock(deps: {
     async inspect() {
       const record = await read()
       if (record === 'missing' || record === null) return { held: false }
+      // The holder asking about its own lock (the local API runs inside it) is live by definition; the
+      // process table cannot say so, because a starter must see its own id as a leftover of an earlier life.
+      if (owned && record.pid === deps.selfPid) return { held: true as const, pid: record.pid }
       return (await holder(record)) === 'live'
         ? { held: true as const, pid: record.pid }
         : { held: false }
