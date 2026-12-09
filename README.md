@@ -229,8 +229,9 @@ the service; a `prowlet run --once` you type is not held.
 
 Reviews run on your default Claude model, which can be an expensive one. To choose another, set `review_model` under
 `[schedule]` in `config.toml`, to an alias such as `sonnet` or `opus[1m]`, or a full model name (up to 100 letters,
-digits and `. _ : - [ ]`, not starting with `-`); PRowlet runs every pass on it, and `prowlet doctor` shows the model
-in use. It sits beside `review_budget_usd` because both are limits on what one review may spend.
+digits and `. _ : - [ ]`, not starting with `-`); PRowlet runs every pass on it except the trace, which runs on
+`trace_model` under `[review]` (`opus` by default; `"review_model"` makes it follow `review_model` too), and
+`prowlet doctor` shows the models in use. It sits beside `review_budget_usd` because both are limits on what one review may spend.
 
 PRowlet records what every review used, including attempts that failed (they still spend your Claude) and every pass
 that ran: a pass cut off before `claude` reported has no figures, shown as `-`. `prowlet usage` lists each attempt with

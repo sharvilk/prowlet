@@ -333,7 +333,7 @@ naming its key, never a silent default):
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
 | `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
-| `review_model` | the model every pass runs on (`--model`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
+| `review_model` | the model every pass but the trace runs on (`--model`; the trace runs on `[review] trace_model`, and follows this one when that is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
 
 `review_model` is under `[schedule]` rather than a new table because it travels the same way as `review_budget_usd`: through
 `ScheduleConfig` and `panelOptionsFor` into the panel's options. Both limit what one review costs, and a second table

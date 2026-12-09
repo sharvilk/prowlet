@@ -808,13 +808,16 @@ describe('hashes-only lockfile changes', () => {
 })
 
 describe('property: approve only when every precondition holds', () => {
-  // A small deterministic generator, so a failure repeats.
+  // A small deterministic generator, so a failure repeats. It takes the high bits: the low bits of this generator
+  // repeat every few draws, so `seed % 4` alone would tie each pick to the ones before it.
   let seed = 12345
   const rnd = (n: number): number => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff
-    return seed % n
+    return (seed >>> 16) % n
   }
-  const pick = <T>(xs: T[]): T => xs[rnd(xs.length)]!
+  // Every list starts with the value that lets an approval through. A pick takes it three times in four and otherwise
+  // any value of the list, so whole approving inputs and inputs one or two values away from one both come up often.
+  const pick = <T>(xs: T[]): T => (rnd(4) === 0 ? xs[rnd(xs.length)]! : xs[0]!)
 
   const random = (): PolicyInput => {
     const b = base()
@@ -827,6 +830,7 @@ describe('property: approve only when every precondition holds', () => {
         blocking: pick([0, 0, 0, 1, -1]),
         dropped: pick([0, 0, 0, 2]),
         questions: pick([0, 0, 0, 1]),
+        lowered: pick([0, 0, 0, 1]),
         nits: pick([0, 0, 0, 4]),
         redactions: pick([0, 0, 0, 1]),
         lensesRan: pick([['correctness', 'intent'], ['correctness', 'intent'], ['correctness']]),
@@ -881,6 +885,7 @@ describe('property: approve only when every precondition holds', () => {
     i.verdict.blocking === 0 &&
     i.verdict.dropped === 0 &&
     i.verdict.questions === 0 &&
+    i.verdict.lowered === 0 &&
     Number.isInteger(i.verdict.nits) &&
     i.verdict.nits >= 0 &&
     i.verdict.redactions === 0 &&
@@ -919,7 +924,7 @@ describe('property: approve only when every precondition holds', () => {
       optIn?: unknown
       files: unknown[]
     }
-    switch (rnd(9)) {
+    switch (rnd(10)) {
       case 0:
         o.verdict.nits = Number.NaN
         break
@@ -943,6 +948,9 @@ describe('property: approve only when every precondition holds', () => {
         break
       case 7:
         o.facts.requestedOnlyViaTeam = 0
+        break
+      case 8:
+        o.verdict.lowered = 0.5
         break
       default:
         o.verdict.dropped = undefined

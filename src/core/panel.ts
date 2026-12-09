@@ -98,7 +98,7 @@ export type PanelOptions = {
   graceMs?: number
   /** The verifier is asked about at most this many findings above a nit, the most severe first; the rest stay blocking, unverified (REVISE). Null asks about them all. */
   maxVerifiedFindings: number | null
-  /** The model every pass runs on (`--model`), an alias or a full name; null for the owner's own default. */
+  /** The model every pass but the trace runs on (`--model`), an alias or a full name; null for the owner's own default. */
   model?: string | null
   /** The repository's `topup` setting; absent means `for_approval`. */
   topup?: TopupMode
