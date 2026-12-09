@@ -186,4 +186,5 @@ export type SensitiveKind =
   | 'migration'
   | 'secrets'
   | 'infrastructure'
+  | 'access-policy'
   | 'auto-run'
