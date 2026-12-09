@@ -426,6 +426,9 @@ jobs.approval_settled_at   set when an approved outcome was withdrawn or found a
 ```text
 logApproval(repo, number, headSha, now)   INSERT OR IGNORE: 'logged' the first time, 'already' for a head that has a row.
                                           A bad repo, number, head (40 lower-case hex) or time is a StoreError before any SQL.
+                                          The commit runs with `synchronous = FULL` (and `fullfsync = ON` on macOS), then the
+                                          connection's `NORMAL` returns: one extra sync per approval, so a power loss cannot roll
+                                          the row back (under WAL with `NORMAL` a committed transaction may be lost).
 approvalLogged(repo, number, headSha)     whether the head has a row
 listApprovalHolds(limit, now)             the open holds that are due, in due order (next_check_at, then job id), at most `limit`
 hasLiveApprovalHold(repo, number)         whether the pull request has an open hold whose approval may be live, due or not: `unconfirmed`, or `held` with an approval record for its head
@@ -480,7 +483,11 @@ would read as "nothing to do" and hide a caller's bug.
 
 `releaseInterrupted(now, dayOf)` puts every job found `reviewing` back to `queued` in one transaction; given `dayOf`
 (the local day a time falls on) it also takes one count off the `review_days` row of the day each job's `updated_at`
-(its claim time) falls on, never below 0, so a crash does not cost the daily cap. Both commands pass it at boot.
+(its claim time) falls on, never below 0, so a crash does not cost the daily cap. Both commands call
+`releaseInterruptedReviews` at boot, which first finishes the jobs whose head has an approval record and no outcome
+(see "Crash and sleep" in `src/core/README.md`) and then calls `releaseInterrupted` itself, so those jobs are no longer
+`reviewing` when it runs. `touchJobNotifications(jobId, now)` marks the job's open `needs_you` rows touched (the head-move
+pass calls it once it has recorded an approval it found for an unconfirmed hold), so no reminder follows.
 
 The keys of `kv` are the camelCase field names of the state (the list is checked against the code by a test):
 
