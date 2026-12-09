@@ -125,7 +125,10 @@ export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
     postedKind: postedKindOf(step.outcome, step.draftText !== undefined),
     reviewId: step.outcome?.reviewId ?? null,
     model: totals.models.length === 0 ? null : totals.models.join(', '),
-    costUsd: totals.costUsd ?? panel.costUsd,
+    costUsd: totals.costUsd,
+    // A figure that some pass did not report is a partial sum, marked as `prowlet usage` marks it.
+    costPartial:
+      totals.costUsd !== null && (totals.unreportedPasses > 0 || totals.partialPasses > 0),
     inputTokens: totals.inputTokens,
     outputTokens: totals.outputTokens,
     cacheReadTokens: totals.cacheReadTokens,

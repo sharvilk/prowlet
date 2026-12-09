@@ -167,7 +167,7 @@ refused.
 | `[window]` | `port` (47615) | the port of the local API on 127.0.0.1, from 1024 to 65535; it is a setting, not a limit, and takes effect at the next start |
 | `[timeouts]` | `lens_minutes` (10), `topup_minutes` (5), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
-| `[rereview]` | `keep_review_days` (7) | days PRowlet keeps the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` keeps it for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed) |
+| `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). For now records are kept and not removed: removal after a pull request closes arrives with a background sweep in a later change, and until then this setting is read but has no effect |
 
 ### What stays fixed
 

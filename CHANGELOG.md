@@ -23,7 +23,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- PRowlet now keeps a record of each finished review (its findings, coverage and the review it wrote, with secrets, hidden characters and home-folder paths removed) for 7 days after the pull request closes, the base for asking about a review. `keep_review_days` under `[rereview]` in `config.toml` sets the number of days; `0` keeps the records for ever. Reviews and what they post are unchanged.
+- PRowlet now keeps a record of each finished review (its findings, coverage and the review it wrote, with secrets, hidden characters and home-folder paths removed), the base for asking about a review. For now the records are kept and not removed; removing them 7 days after the pull request closes comes with a background sweep in a later change. `keep_review_days` under `[rereview]` in `config.toml` (7 by default, `0` for ever) is read and checked now and has no effect until then. Reviews and what they post are unchanged.
 
 ### Fixed
 

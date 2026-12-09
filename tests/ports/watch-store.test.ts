@@ -3144,6 +3144,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
     reviewId: 4242,
     model: 'claude-opus-5-5',
     costUsd: 0.5,
+    costPartial: true,
     inputTokens: 3,
     outputTokens: 4,
     cacheReadTokens: 5,
@@ -3288,6 +3289,18 @@ describe('review records, questions and retention rows (migration 14)', () => {
     assert.throws(() => store.saveReviewRecord(record({ jobId: 7, number: 0 })))
     assert.equal(store.listReviewRecords('acme/api', 7).length, 1)
     assert.equal(store.listPullRetention().length, 1)
+    store.close()
+  })
+
+  it('writes the record and the retention row together: when the second fails the first is not kept', async () => {
+    const path = join(dir, 'atomic.db')
+    const store = await openWatchStore(path)
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec('DROP TABLE pull_retention')
+    assert.throws(() => store.saveReviewRecord(record()))
+    assert.deepEqual(store.listReviewRecords('acme/api', 7), [])
+    raw.close()
     store.close()
   })
 })

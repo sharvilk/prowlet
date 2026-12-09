@@ -1725,9 +1725,7 @@ record of the review (`keptReview.ts`: `buildReviewRecord`) and hands it to `sto
 and the pull request's `pull_retention` row in one transaction (ports README, "The review record, the questions and
 retention"). The record holds the gate and its reasons, the findings as cleaned text and as JSON, the coverage (files read in
 full, files worked from the diff only), the lenses that ran, the review body PRowlet sent to GitHub, what was posted,
-the model, cost and tokens, and the finish time. The body is the text of the last review the publish step's writer
-accepted: `publishStep` wraps the writer it is given in one that remembers the body of each successful create call
-and puts it on the step's result as `draftText`; the wrapper changes no request and no answer. Every text is cleaned
+the model, cost and tokens, and the finish time. The body is the one the publisher built and sent: `publisher.ts` returns it on its `drafted`, `posted`, `approved`, `kept_as_draft` and `approval_failed` outcomes (and, when GitHub's answer was lost and the review was found posted, the body of the last attempt), and `liveEffect` puts it on the step's result as `draftText`; a write GitHub refused returns none. Every text is cleaned
 again in `cleanForRecord` (`stripHidden`, `redactSecrets`, `redactHomePaths`) before it is stored. The record is a note
 about the review, never part of it: it is written after the job is closed, a failure to build or save it is caught and
 becomes one history line, `the record of this review was not kept`, and the job, the outcome, the notification, the

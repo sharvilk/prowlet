@@ -134,7 +134,10 @@ export type NewReviewRecord = {
   reviewId: number | null
   /** The model names `claude` reported, joined; null when none was reported. */
   model: string | null
+  /** What `claude` reported, summed; null when no pass reported a cost (never the panel's own budget share). */
   costUsd: number | null
+  /** Some pass reported no cost or only part of its figures, so `costUsd` is a partial sum. */
+  costPartial: boolean
   inputTokens: number | null
   outputTokens: number | null
   cacheReadTokens: number | null

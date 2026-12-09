@@ -5,6 +5,7 @@ import { buildReviewRecord, cleanForRecord } from '../../src/core/keptReview.js'
 import { finding } from '../findingFixtures.js'
 import { panelRun } from '../panelFixtures.js'
 import type { ReviewJob } from '../../src/core/watch-types.js'
+import { NO_USAGE } from '../../src/core/usage.js'
 import type { RunUsage } from '../../src/core/usage.js'
 
 const TOKEN = `ghp_${'aB3dE6gH9'.repeat(4)}`
@@ -83,6 +84,7 @@ describe('the record of a finished review', () => {
     assert.ok(rec.lenses.length >= 2)
     assert.equal(rec.model, 'claude-opus-5-5, claude-sonnet-5-5')
     assert.deepEqual([rec.costUsd, rec.inputTokens, rec.outputTokens], [0.75, 20, 40])
+    assert.equal(rec.costPartial, false)
   })
 
   it('says nothing was posted when no outcome and no body exist, and maps each outcome kind', () => {
@@ -103,7 +105,8 @@ describe('the record of a finished review', () => {
     assert.equal(build(outcome('needs_you', null)).postedKind, 'nothing')
     const none = build({})
     assert.deepEqual([none.model, none.inputTokens, none.draftText], [null, null, null])
-    assert.equal(none.costUsd, panel.costUsd, 'the panel’s own cost when no pass reported one')
+    assert.equal(none.costUsd, null, 'never the panel’s budget share')
+    assert.equal(none.costPartial, false)
   })
 
   it('stores no raw token, home path or hidden character, in a finding, the coverage or the draft', () => {
@@ -135,5 +138,44 @@ describe('the record of a finished review', () => {
   it('cleans hidden characters first, so a token split by one cannot slip past', () => {
     const split = `${TOKEN.slice(0, 6)}${ZERO_WIDTH}${TOKEN.slice(6)}`
     assert.ok(!cleanForRecord(split).includes(TOKEN.slice(6)))
+  })
+
+  it('marks a cost some pass did not report as partial', () => {
+    const { panel } = panelRun()
+    const rec = buildReviewRecord({
+      job,
+      panel,
+      passUsage: [{ usage: usage('claude-opus-5-5', 0.25) }, { usage: NO_USAGE }],
+      step: {},
+      now: 1,
+    })
+    assert.deepEqual([rec.costUsd, rec.costPartial], [0.25, true])
+  })
+
+  it('cleans the paths too: coverage (read, partial, not opened) and a finding’s id and path', () => {
+    const dirty = (name: string) => `${name}${ZERO_WIDTH}/${TOKEN} ${HOME}`
+    const { panel: base } = panelRun({ kept: [finding('f1')] })
+    const panel = {
+      ...base,
+      blocking: base.blocking.map((f) => ({ ...f, id: dirty('id'), path: dirty('src') })),
+      coverage: {
+        ...base.coverage,
+        filesCovered: [dirty('covered')],
+        filesPartial: [dirty('partial')],
+        filesNotRead: [dirty('unread')],
+        notOpened: [
+          { path: dirty('gone'), reason: 'deleted' as const },
+          { path: dirty('bin'), reason: 'binary' as const },
+        ],
+      },
+    }
+    const rec = buildReviewRecord({ job, panel, passUsage: [], step: {}, now: 1 })
+    const everything = JSON.stringify(rec)
+    for (const raw of [TOKEN, '/Users/alice', ZERO_WIDTH]) {
+      assert.ok(!everything.includes(raw), `${raw.slice(0, 8)} must not be stored`)
+    }
+    assert.equal(rec.coverage.readInFull.length, 1)
+    assert.equal(rec.coverage.diffOnly.length, 2)
+    assert.equal(rec.coverage.deleted.length + rec.coverage.binary.length, 2)
   })
 })

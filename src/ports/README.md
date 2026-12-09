@@ -283,7 +283,7 @@ approval_holds job_id (primary key), kind a posted Comment whose approval the pu
               settled_at
 review_records job_id (primary key),     what PRowlet kept of one finished review (below)
               repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage,
-              lenses, posted_kind, review_id, model, cost_usd, the four token counts, created_at
+              lenses, posted_kind, review_id, model, cost_usd, cost_partial, the four token counts, created_at
 chat_turns    id, repo, number, head_sha, state, cancel_requested, stage, question, answer, ...
                                         one row per question asked about a pull request; created empty, nothing writes it yet (below)
 pull_retention repo, number (primary key), closed_at, checked_at
@@ -320,7 +320,7 @@ whatever cleaning it had earlier. The store takes the record as it is given and 
 | `coverage` | JSON: `readInFull` (files a Read opened with every changed hunk inside it), `diffOnly` (read in part or not opened), `deleted`, `binary` |
 | `lenses` | JSON: each lens, whether it ran, how many findings it reported, or why it did not run |
 | `posted_kind`, `review_id` | what PRowlet did with it: `comment`, `approval`, `draft` or `nothing`, and the GitHub review's id when one was written (a needs-you outcome counts as a draft only when a private draft was left) |
-| `model`, `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` | what `claude` reported for the review's passes (models joined with a comma); null when it reported nothing. The cost falls back to the panel's own sum |
+| `model`, `cost_usd`, `cost_partial`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` | what `claude` reported for the review's passes (models joined with a comma); each figure is null when no pass reported it, and the cost is never filled in from the panel's own budget share. `cost_partial` is 1 when some pass reported no cost or only part of its figures, so the sum is partial (`prowlet usage` marks the same sum with `*`) |
 | `created_at` | when the review finished, milliseconds |
 
 `getLatestReviewRecord(repo, number)` returns the newest record (by `created_at`, then job id) or null;

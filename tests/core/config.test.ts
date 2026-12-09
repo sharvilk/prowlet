@@ -469,6 +469,7 @@ describe('the [rereview] table', () => {
     assert.equal(load('[rereview]\nkeep_review_days = 30\n').rereview.keepReviewDays, 30)
     assert.equal(load('[rereview]\nkeep_review_days = 1\n').rereview.keepReviewDays, 1)
     assert.equal(load('[rereview]\nkeep_review_days = 0\n').rereview.keepReviewDays, 0)
+    assert.equal(load('[rereview]\nkeep_review_days = 36500\n').rereview.keepReviewDays, 36500)
   })
 
   it('refuses a value that is not a whole number of days, a key it does not know and a table of the wrong shape', () => {

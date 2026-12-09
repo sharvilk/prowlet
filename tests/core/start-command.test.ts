@@ -4820,4 +4820,45 @@ describe('the record kept of a finished review', () => {
     assert.ok(!everything.includes('/Users/alice'))
     assert.match(rec.findingsText, /REDACTED/)
   })
+
+  it('a review stopped while it runs keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => {
+      r.send('SIGTERM')
+      return Promise.resolve(ok(2))
+    }
+    assert.equal((await r.run('run', '--once')).code, 143)
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a review stopped while the publish step reads keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.gh.on('/repos/acme/api/pulls/1/commits', () => {
+      r.send('SIGTERM')
+      return json(200, [{ commit: { message: 'a change' } }])
+    })
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    assert.equal((await r.run('run', '--once')).code, 143)
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a write GitHub refuses leaves no draft text in the record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.writerDouble.createWith(() => ({
+      ok: false,
+      kind: 'forbidden',
+      message: 'fixed',
+    }))
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    await r.run('run', '--once')
+    const [rec] = recordsOf()
+    assert.ok(rec !== undefined)
+    assert.equal(rec.draftText, null)
+    assert.equal(rec.postedKind, 'nothing')
+  })
 })

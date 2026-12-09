@@ -362,6 +362,7 @@ export const MIGRATIONS: readonly string[] = [
     review_id INTEGER,
     model TEXT,
     cost_usd REAL,
+    cost_partial INTEGER NOT NULL DEFAULT 0,
     input_tokens INTEGER,
     output_tokens INTEGER,
     cache_read_tokens INTEGER,
@@ -513,6 +514,7 @@ function toReviewRecord(row: Row): StoredReviewRecord {
     reviewId: nullable(row['review_id']),
     model: typeof row['model'] === 'string' ? row['model'] : null,
     costUsd: nullable(row['cost_usd']),
+    costPartial: row['cost_partial'] === 1,
     inputTokens: nullable(row['input_tokens']),
     outputTokens: nullable(row['output_tokens']),
     cacheReadTokens: nullable(row['cache_read_tokens']),
@@ -1463,8 +1465,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         run(
           `INSERT INTO review_records
              (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses,
-              posted_kind, review_id, model, cost_usd, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           record.jobId,
           record.repo,
           record.number,
@@ -1481,6 +1483,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           record.reviewId,
           record.model,
           record.costUsd,
+          record.costPartial ? 1 : 0,
           record.inputTokens,
           record.outputTokens,
           record.cacheReadTokens,
