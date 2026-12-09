@@ -48,6 +48,7 @@ const SETTINGS: PostSettings = {
   approve: true,
   acceptStaleApproval: false,
   holdForOthers: true,
+  approveRequiresFullRead: true,
   skipLabels: ['no-ai-review'],
   skipAuthors: [],
 }
@@ -86,6 +87,7 @@ function rig(over: { switchOverride?: boolean | undefined; dry?: boolean } = {})
     store,
     clock: fixedClock(T0),
     dry: over.dry ?? false,
+    account: OWNER,
     limits: NO_LIMITS,
     memory,
     approval: {
@@ -116,7 +118,13 @@ function speak(
   n: number,
   kind: OutcomeKind,
   head: string,
-  over: { reviewId?: number; hold?: boolean; unconfirmed?: boolean; at?: number } = {},
+  over: {
+    reviewId?: number
+    hold?: boolean
+    unread?: boolean
+    unconfirmed?: boolean
+    at?: number
+  } = {},
 ): number {
   const job: NewJob = {
     repo: REPO,
@@ -152,6 +160,7 @@ function speak(
     postedHead: head,
     repositoryId: '5001',
     ...(over.hold === true ? { holdsApproval: true as const } : {}),
+    ...(over.hold === true && over.unread === true ? { heldUnread: true as const } : {}),
     ...(over.unconfirmed === true ? { unconfirmedApproval: true as const } : {}),
   })
   return claimed.id
@@ -286,6 +295,48 @@ describe('withdrawing an approval', () => {
     const report = await headMovePass(r.deps)
     assert.deepEqual([report.withdrawn, report.notified, r.w.dismissed()], [0, 0, []])
     assert.deepEqual(r.gh.paths('/repos/acme/api/pulls/1/reviews'), [])
+  })
+})
+
+describe('a stop asked for before the pass writes', () => {
+  /** What `app.approvalWriter` does for the pass once a stop was asked for: it hands out no writer. */
+  const refused = (): never => {
+    throw new Error('a stop was requested')
+  }
+
+  it('a withdrawal waits for the next pass: nothing is sent and nothing is said', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW })
+    r.reviews.set(1, [approvedReview()])
+    speak(1, 'approved', OLD)
+    const real = r.deps.approval
+    assert.ok(real)
+    r.deps.approval = { ...real, writer: refused }
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.withdrawn, r.w.calls.length, notices().length], [0, 0, 0])
+    assert.equal(report.unread, 0, 'a stop is not an unreadable pull request')
+    r.deps.approval = real
+    r.gh.clear()
+    const next = await headMovePass(r.deps)
+    assert.equal(next.withdrawn, 1)
+    assert.equal(r.w.dismissed().length, 1)
+  })
+
+  it('a held approval keeps its hold and gets no record, then is approved once at the next pass', async () => {
+    const r = rig()
+    speak(2, 'posted', OLD, { hold: true })
+    r.mutable.state = clearState(OLD)
+    const real = r.deps.approval
+    assert.ok(real)
+    r.deps.approval = { ...real, writer: refused }
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.approved, r.w.calls.length, notices().length], [0, 0, 0])
+    assert.equal(report.unread, 0, 'a stop is not an unreadable pull request')
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+    r.deps.approval = real
+    r.gh.clear()
+    assert.equal((await headMovePass(r.deps)).approved, 1)
+    assert.equal(r.w.approved().length, 1)
   })
 })
 
@@ -600,6 +651,28 @@ describe('re-deciding a review held back by the state alone', () => {
     r.mutable.settings = { ...SETTINGS, acceptStaleApproval: true }
     await headMovePass(r.deps)
     assert.equal(r.w.approved().length, 1)
+  })
+
+  it('a hold made while approve_requires_full_read was false, with files unread, is not approved once the guard is back on', async () => {
+    const r = rig()
+    speak(next++, 'posted', OLD, { hold: true, unread: true })
+    r.mutable.settings = { ...SETTINGS, approveRequiresFullRead: true }
+    await headMovePass(r.deps)
+    await headMovePass(r.deps)
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(r.mutable.writerBuilds, 0)
+  })
+
+  it('the same hold is approved while the guard is still off, and a fully read hold is approved with the guard on', async () => {
+    const off = rig()
+    speak(next++, 'posted', OLD, { hold: true, unread: true })
+    off.mutable.settings = { ...SETTINGS, approveRequiresFullRead: false }
+    await headMovePass(off.deps)
+    assert.equal(off.w.approved().length, 1)
+    const full = rig()
+    speak(next++, 'posted', OLD, { hold: true })
+    await headMovePass(full.deps)
+    assert.equal(full.w.approved().length, 1)
   })
 
   it('with the switch in code overridden off, nothing is approved however good the state, and the hold waits', async () => {

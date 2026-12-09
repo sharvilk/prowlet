@@ -14,6 +14,8 @@
 // summary, an event's detail) and is cleaned as well, as a precaution.
 
 import { breakerHold, readBreaker } from './breaker.js'
+import { describeLinks, describeSettings } from './config.js'
+import type { ProwletConfig } from './config.js'
 import { cleanLine, LIMITS } from './notifyEvent.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { StoredNotification } from './notifications.js'
@@ -76,7 +78,7 @@ export function pullRequestLink(repo: string | null, number: number | null): str
 }
 
 /** A plain `owner/name`: the allowed characters only, and neither part is `.` or `..`. */
-function isPlainRepo(repo: string): boolean {
+export function isPlainRepo(repo: string): boolean {
   return REPO.test(repo) && !repo.split('/').some((part) => part === '.' || part === '..')
 }
 
@@ -287,7 +289,7 @@ const samePull = (a: StoredNotification, b: StoredNotification): boolean =>
  */
 function isWaiting(n: StoredNotification, state: WatchState): boolean {
   if (n.dry || !WAITING_KINDS.includes(n.kind)) return false
-  if (n.condition !== null) return conditionStands(n, state)
+  if (conditionKey(n) !== null) return conditionStands(n, state)
   return n.lastTouchedAt === null || n.lastTouchedAt < stamp(n)
 }
 
@@ -361,47 +363,83 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
   }
 }
 
+/** The store reads `readInbox` makes. */
+export type InboxStore = HealthStore &
+  Pick<WatchStore, 'listRecent' | 'listInboxCandidates' | 'listSupersedingNotifications'>
+
+/** `inboxView` over what the store holds: `prowlet inbox` and the local API both read the inbox through here. */
+export function readInbox(
+  store: InboxStore,
+  lock: HealthInput['lock'],
+  zone: string,
+  now: number,
+): InboxView {
+  const health = readHealth(store, lock, zone, now)
+  const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
+  return inboxView(
+    {
+      notifications: store.listRecent(INBOX_ROWS),
+      waiting,
+      superseding: store.listSupersedingNotifications(waiting),
+      jobs: store.listJobs(['queued', 'backlog', 'reviewing']),
+      state: store.getState(),
+      now,
+    },
+    health,
+  )
+}
+
 /** An absolute time as ISO 8601 text, the way `prowlet usage --json` writes it. */
 const iso = (ms: number): string => new Date(ms).toISOString()
 const isoOrNull = (ms: number | null): string | null => (ms === null ? null : iso(ms))
+
+/** `HealthView` with every absolute time as ISO 8601 text. */
+export type HealthDocument = Omit<
+  HealthView,
+  'lastCheckAt' | 'paused' | 'breaker' | 'usageLimit' | 'throttle' | 'reserve'
+> & {
+  lastCheckAt: string | null
+  paused: { by: 'you' | 'prowlet'; since: string | null } | null
+  breaker: { until: string | null } | null
+  usageLimit: { until: string } | null
+  throttle: { until: string } | null
+  reserve: (Omit<StoredReserve, 'until'> & { until: string }) | null
+}
+
+export function healthDocument(health: HealthView): HealthDocument {
+  return {
+    ...health,
+    lastCheckAt: isoOrNull(health.lastCheckAt),
+    paused:
+      health.paused === null ? null : { ...health.paused, since: isoOrNull(health.paused.since) },
+    breaker: health.breaker === null ? null : { until: isoOrNull(health.breaker.until) },
+    usageLimit: health.usageLimit === null ? null : { until: iso(health.usageLimit.until) },
+    throttle: health.throttle === null ? null : { until: iso(health.throttle.until) },
+    reserve:
+      health.reserve === null ? null : { ...health.reserve, until: iso(health.reserve.until) },
+  }
+}
 
 /** The document `prowlet inbox --json` prints: the view with every absolute time as ISO 8601 text; `ageMs` stays a number. */
 export type InboxDocument = Omit<InboxView, 'generatedAt' | 'needsYou' | 'recent' | 'health'> & {
   generatedAt: string
   needsYou: (Omit<InboxItem, 'at'> & { at: string })[]
   recent: (Omit<InboxItem, 'at'> & { at: string })[]
-  health: Omit<
-    HealthView,
-    'lastCheckAt' | 'paused' | 'breaker' | 'usageLimit' | 'throttle' | 'reserve'
-  > & {
-    lastCheckAt: string | null
-    paused: { by: 'you' | 'prowlet'; since: string | null } | null
-    breaker: { until: string | null } | null
-    usageLimit: { until: string } | null
-    throttle: { until: string } | null
-    reserve: (Omit<StoredReserve, 'until'> & { until: string }) | null
-  }
+  health: HealthDocument
 }
 
+const itemDocument = (i: InboxItem): Omit<InboxItem, 'at'> & { at: string } => ({
+  ...i,
+  at: iso(i.at),
+})
+
 export function inboxDocument(view: InboxView): InboxDocument {
-  const { health } = view
-  const item = (i: InboxItem): InboxDocument['needsYou'][number] => ({ ...i, at: iso(i.at) })
   return {
     ...view,
     generatedAt: iso(view.generatedAt),
-    needsYou: view.needsYou.map(item),
-    recent: view.recent.map(item),
-    health: {
-      ...health,
-      lastCheckAt: isoOrNull(health.lastCheckAt),
-      paused:
-        health.paused === null ? null : { ...health.paused, since: isoOrNull(health.paused.since) },
-      breaker: health.breaker === null ? null : { until: isoOrNull(health.breaker.until) },
-      usageLimit: health.usageLimit === null ? null : { until: iso(health.usageLimit.until) },
-      throttle: health.throttle === null ? null : { until: iso(health.throttle.until) },
-      reserve:
-        health.reserve === null ? null : { ...health.reserve, until: iso(health.reserve.until) },
-    },
+    needsYou: view.needsYou.map(itemDocument),
+    recent: view.recent.map(itemDocument),
+    health: healthDocument(view.health),
   }
 }
 
@@ -471,6 +509,28 @@ export function pullView(input: PullInput): PullView {
   }
 }
 
+/** `PullView` with every absolute time as ISO 8601 text. */
+export type PullDocument = Omit<PullView, 'jobs' | 'outcomes' | 'notifications' | 'activity'> & {
+  jobs: (Omit<PullView['jobs'][number], 'at'> & { at: string })[]
+  outcomes: (Omit<PullView['outcomes'][number], 'at'> & { at: string })[]
+  notifications: (Omit<PullView['notifications'][number], 'at'> & { at: string })[]
+  activity: ActivityDocument[]
+}
+
+export function pullDocument(view: PullView): PullDocument {
+  const at = <T extends { at: number }>(row: T): Omit<T, 'at'> & { at: string } => ({
+    ...row,
+    at: iso(row.at),
+  })
+  return {
+    ...view,
+    jobs: view.jobs.map(at),
+    outcomes: view.outcomes.map(at),
+    notifications: view.notifications.map(at),
+    activity: view.activity.map(at),
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // activity
 
@@ -499,6 +559,12 @@ export function activityView(events: readonly StoredEvent[], limit: number): Act
     }))
 }
 
+export type ActivityDocument = Omit<ActivityRow, 'at'> & { at: string }
+
+export function activityDocument(rows: readonly ActivityRow[]): ActivityDocument[] {
+  return rows.map((row) => ({ ...row, at: iso(row.at) }))
+}
+
 // ---------------------------------------------------------------------------------------------
 // usage
 
@@ -522,5 +588,86 @@ export function usageView(rows: readonly StoredPassUsage[], zone: string, now: n
       last7Days: totalsOf(all.filter((a) => a.at >= now - 7 * DAY_MS)),
       allTime: totalsOf(all),
     },
+  }
+}
+
+/** One attempt with its time as ISO 8601 text, as `prowlet usage --json` writes it. */
+export type UsageAttemptDocument = Omit<UsageAttempt, 'at'> & { at: string }
+
+export function usageAttemptDocument(attempt: UsageAttempt): UsageAttemptDocument {
+  return { ...attempt, at: iso(attempt.at) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// settings
+
+const clock = (minute: number): string =>
+  `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
+
+/**
+ * The settings in force, for the window to show and never to change. Only values the owner wrote or the defaults:
+ * a webhook is reported as set or not (its address can carry a secret), and no path or token is in it.
+ */
+export function settingsDocument(config: ProwletConfig): {
+  account: string
+  watch: {
+    allow: 'list' | 'all'
+    safetyNetMinutes: number
+    repos: {
+      pattern: string
+      teams: boolean | null
+      approve: boolean | null
+      publish: string | null
+    }[]
+    skipLabels: string[]
+    skipAuthors: string[]
+  }
+  schedule: {
+    timeZone: string
+    dailyCap: number | null
+    quietHours: string | null
+    waitForInteractive: boolean
+    whenInteractiveUnknown: 'run' | 'wait'
+    reviewBudgetUsd: number | null
+    reviewModel: string | null
+  }
+  notify: { macos: boolean; webhook: boolean }
+  clonesMaxGib: number | null
+  windowPort: number
+  other: string[]
+} {
+  const { watch, schedule } = config
+  const quiet = schedule.quietHours
+  return {
+    account: cleanText(config.github.account, LIMITS.repo),
+    watch: {
+      allow: watch.allow,
+      safetyNetMinutes: watch.safetyNetMinutes,
+      repos: watch.repos.map((r) => ({
+        pattern: cleanText(r.pattern, LIMITS.repo),
+        teams: r.settings.teams ?? null,
+        approve: r.settings.approve ?? null,
+        publish: r.settings.publish ?? null,
+      })),
+      skipLabels: watch.skipLabels.map((label) => cleanText(label, LIMITS.repo)),
+      skipAuthors: watch.skipAuthors.map((author) => cleanText(author, LIMITS.repo)),
+    },
+    schedule: {
+      timeZone: cleanText(schedule.timeZone, LIMITS.repo),
+      dailyCap: schedule.dailyCap,
+      quietHours:
+        quiet === null ? null : `${clock(quiet.startMinute)} to ${clock(quiet.endMinute)}`,
+      waitForInteractive: schedule.waitForInteractive,
+      whenInteractiveUnknown: schedule.whenInteractiveUnknown,
+      reviewBudgetUsd: schedule.reviewBudgetUsd,
+      reviewModel:
+        schedule.reviewModel === null ? null : cleanText(schedule.reviewModel, LIMITS.repo),
+    },
+    notify: { macos: config.notify.macos, webhook: config.notify.webhook !== '' },
+    clonesMaxGib: config.clones.maxGib,
+    windowPort: config.window.port,
+    other: [describeLinks(config) ?? [], describeSettings(config)]
+      .flat()
+      .map((line) => cleanText(line, LIMITS.repo)),
   }
 }

@@ -8,7 +8,7 @@
 //     clones/<owner>/<name>.git  PRowlet's own bare clones (cloneStore.ts)
 
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import type { AppPorts, Clock, ConfigFile, ProcessPort, Rng } from '../core/ports.js'
 import type { ApprovalWriter, ReviewWriter, WithdrawWriter } from '../core/review-writer-types.js'
@@ -22,6 +22,7 @@ import type { FetchLike } from './github-http.js'
 import { fileLock } from './lockfile.js'
 import { nodeProgramFinder } from './program.js'
 import { systemRng } from './random.js'
+import { gateWriter } from '../core/stopGate.js'
 import { aliasesOf } from '../core/pathAliases.js'
 import { runClearCheck } from '../core/runner.js'
 import { gitReviewRunner } from './reviewRunner.js'
@@ -106,6 +107,7 @@ export function nodeApp(deps: {
     return fullWriter
   }
   let tokenSource: TokenSource | undefined
+  let pinned: string | null = null
 
   const tokens = (): TokenSource => {
     tokenSource ??= ghTokenSource({
@@ -113,6 +115,7 @@ export function nodeApp(deps: {
       clock: deps.clock,
       env: deps.env,
       cwd: deps.home,
+      account: () => pinned,
     })
     return tokenSource
   }
@@ -124,7 +127,9 @@ export function nodeApp(deps: {
       try {
         const info = await stat(paths.config)
         if (!info.isFile() || info.size > MAX_CONFIG_BYTES) return { kind: 'unreadable' }
-        return { kind: 'text', text: await readFile(paths.config, 'utf8') }
+        const folder = await stat(dirname(paths.config))
+        const loose = process.platform !== 'win32' && ((info.mode | folder.mode) & 0o022) !== 0
+        return { kind: 'text', text: await readFile(paths.config, 'utf8'), writableByOthers: loose }
       } catch (error) {
         return (error as NodeJS.ErrnoException).code === 'ENOENT'
           ? { kind: 'missing' }
@@ -142,6 +147,16 @@ export function nodeApp(deps: {
 
     tokens,
 
+    pinAccount(login) {
+      if (login === pinned) return
+      pinned = login
+      tokenSource?.invalidate()
+    },
+
+    forgetToken() {
+      tokenSource?.invalidate()
+    },
+
     github() {
       http ??= (deps.makeHttp ?? githubHttp)({
         tokens: tokens(),
@@ -150,7 +165,7 @@ export function nodeApp(deps: {
       return http
     },
 
-    approvalWriter() {
+    approvalWriter(gate) {
       if (approvalWriter === undefined) {
         const full = builtWriter()
         // The approval path's calls and nothing more: the fixed-event approval and the dismissal of PRowlet's own approval.
@@ -161,7 +176,7 @@ export function nodeApp(deps: {
           dismissReview: (...args) => full.dismissReview(...args),
         }
       }
-      return approvalWriter
+      return gateWriter(approvalWriter, gate)
     },
 
     sessions: () => psSessionDetector({ processes: deps.processes, selfPid: deps.selfPid }),
@@ -205,6 +220,7 @@ export function nodeApp(deps: {
         limits: config.limits,
         timeouts: config.timeouts,
         github: () => app.github(),
+        account: () => pinned,
         rng: deps.rng ?? systemRng,
       }),
   }

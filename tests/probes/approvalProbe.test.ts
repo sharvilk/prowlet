@@ -8,10 +8,19 @@ import { pathToFileURL } from 'node:url'
 import { describe, it } from 'node:test'
 
 type Parsed =
-  | { repo: string; number: number; owner: string | null; waitMinutes: number; pollSeconds: number }
+  | {
+      repo: string
+      number: number
+      account: string
+      owner: string | null
+      waitMinutes: number
+      pollSeconds: number
+    }
   | { error: string }
 type Lib = {
   THROWAWAY_SUFFIX: string
+  ACCOUNT_LOGIN: RegExp
+  USAGE: string
   parseArgs(argv: string[]): Parsed
   ownerProblem(repo: string, login: unknown, explicitOwner: string | null): string | null
 }
@@ -21,7 +30,15 @@ const lib = (await import(
   pathToFileURL(join(ROOT, 'scripts', 'approval-probe-lib.mjs')).href
 )) as Lib
 
-const args = (repo: string, ...rest: string[]): string[] => ['--repo', repo, '--pr', '7', ...rest]
+const args = (repo: string, ...rest: string[]): string[] => [
+  '--repo',
+  repo,
+  '--pr',
+  '7',
+  '--account',
+  'octo-owner',
+  ...rest,
+]
 const ok = (argv: string[]): Extract<Parsed, { repo: string }> => {
   const parsed = lib.parseArgs(argv)
   assert.ok('repo' in parsed, JSON.stringify(parsed))
@@ -38,6 +55,7 @@ describe('the approval probe: which repositories it touches', () => {
     assert.deepEqual(ok(args('Owl/Scratch-approval-test')), {
       repo: 'owl/scratch-approval-test',
       number: 7,
+      account: 'octo-owner',
       owner: null,
       waitMinutes: 10,
       pollSeconds: 15,
@@ -71,8 +89,14 @@ describe('the approval probe: which repositories it touches', () => {
   })
 
   it('refuses a bad pull request number, an unknown or repeated option, and a missing value', () => {
-    assert.match(error(['--repo', 'a/b-approval-test', '--pr', '0']), /pull request number/)
-    assert.match(error(['--repo', 'a/b-approval-test', '--pr', 'x']), /pull request number/)
+    assert.match(
+      error(['--repo', 'a/b-approval-test', '--pr', '0', '--account', 'x']),
+      /pull request number/,
+    )
+    assert.match(
+      error(['--repo', 'a/b-approval-test', '--pr', 'x', '--account', 'x']),
+      /pull request number/,
+    )
     assert.match(error(['--repo', 'a/b-approval-test']), /usage/)
     assert.match(error(['--pr', '3']), /usage/)
     assert.match(error([...args('a/b-approval-test'), '--force', 'yes']), /unknown argument/)
@@ -80,6 +104,36 @@ describe('the approval probe: which repositories it touches', () => {
     assert.match(error(['--repo']), /needs one value/)
     assert.match(error(args('a/b-approval-test', '--wait-minutes', '0')), /--wait-minutes/)
     assert.match(error(args('a/b-approval-test', '--poll-seconds', '601')), /--poll-seconds/)
+  })
+})
+
+describe('the approval probe: the account whose token it uses', () => {
+  const bare = ['--repo', 'owl/x-approval-test', '--pr', '7']
+
+  it('needs --account, and prints the usage line without it', () => {
+    assert.equal(error(bare), lib.USAGE)
+  })
+
+  it('refuses a login that is not one, and keeps one that is', () => {
+    for (const login of ['-flag', 'a b', 'a/b', '', 'x'.repeat(40), '$(id)']) {
+      assert.match(
+        error([...bare, '--account', login]),
+        /--account must be a GitHub login|needs one value/,
+        login,
+      )
+    }
+    assert.equal(ok([...bare, '--account', 'Octo_Owner-1']).account, 'Octo_Owner-1')
+  })
+
+  it('uses the same login rule as the pinned account', () => {
+    const src = readFileSync(join(ROOT, 'src', 'core', 'github-parse.ts'), 'utf8')
+    const rule = /export const USER_LOGIN = (\/.*\/)$/m.exec(src)?.[1]
+    assert.equal(String(lib.ACCOUNT_LOGIN), rule)
+  })
+
+  it('hands the login to the token source', () => {
+    const probe = readFileSync(join(ROOT, 'scripts', 'approval-probe.mjs'), 'utf8')
+    assert.match(probe, /account: \(\) => account,/)
   })
 })
 

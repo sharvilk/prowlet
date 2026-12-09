@@ -10,12 +10,14 @@ import { checkoutLimitMs } from '../../src/core/runner.js'
 import {
   PLIST_MARKER,
   reviewLimitMs,
+  EXIT_TIMEOUT_SECONDS,
   launchdPlist,
   systemdUnit,
   waitForHeartbeat,
 } from '../../src/core/service.js'
 import { LOG, PLIST, UNIT, ran, rig } from '../setup-rig.js'
 
+const PIN = '[github]\naccount = "octo-owner"\n'
 const INPUT = {
   nodePath: '/opt/node/bin/node',
   cliPath: '/opt/prowlet/bin/prowlet.mjs',
@@ -63,6 +65,8 @@ const GOLDEN_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
   </dict>
   <key>ThrottleInterval</key>
   <integer>30</integer>
+  <key>ExitTimeOut</key>
+  <integer>180</integer>
   <key>StandardOutPath</key>
   <string>/home/test/.prowlet/prowlet.log</string>
   <key>StandardErrorPath</key>
@@ -100,6 +104,11 @@ WantedBy=default.target
 describe('the startup files', () => {
   it('the LaunchAgent is exactly this text', () => {
     assert.equal(launchdPlist(INPUT), GOLDEN_PLIST)
+  })
+
+  it('the LaunchAgent gives launchd 180 seconds between SIGTERM and SIGKILL', () => {
+    assert.match(launchdPlist(INPUT), /<key>ExitTimeOut<\/key>\s*<integer>180<\/integer>/)
+    assert.equal(EXIT_TIMEOUT_SECONDS, 180)
   })
 
   it('the systemd unit is exactly this text', () => {
@@ -152,6 +161,58 @@ describe('service install', () => {
     const bootout = r.calls.findIndex((c) => c.startsWith('launchctl bootout'))
     const bootstrap = r.calls.findIndex((c) => c.startsWith('launchctl bootstrap'))
     assert.ok(bootout >= 0 && bootstrap > bootout)
+  })
+
+  it('an installed file from before ExitTimeOut counts as changed: it is rewritten and the service reloaded', async () => {
+    const withoutIt = GOLDEN_PLIST.replace(
+      '  <key>ExitTimeOut</key>\n  <integer>180</integer>\n',
+      '',
+    )
+    assert.notEqual(withoutIt, GOLDEN_PLIST)
+    const r = await rig({ passOnSleep: 1, files: { [PLIST]: withoutIt }, loaded: true })
+    const { code } = await r.prowlet('service', 'install')
+    assert.equal(code, 0)
+    assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)
+    const bootout = r.calls.findIndex((c) => c.startsWith('launchctl bootout'))
+    const bootstrap = r.calls.findIndex((c) => c.startsWith('launchctl bootstrap'))
+    assert.ok(bootout >= 0 && bootstrap > bootout)
+  })
+
+  it("a slow bootout gets the old job's whole ExitTimeOut, and bootstrap waits until it has finished", async () => {
+    const r = await rig({ passOnSleep: 1, files: { [PLIST]: OLD_PLIST }, loaded: true })
+    const run = r.ports.processes.run
+    const timeouts: number[] = []
+    r.ports.processes.run = (file, args, o) => {
+      if (args[0] === 'bootout') timeouts.push(o?.timeoutMs ?? 0)
+      return run(file, args, o)
+    }
+    const { code } = await r.prowlet('service', 'install')
+    assert.equal(code, 0)
+    assert.equal(timeouts.length, 1)
+    assert.ok((timeouts[0] ?? 0) >= (EXIT_TIMEOUT_SECONDS + 10) * 1000, String(timeouts[0]))
+  })
+
+  it('a bootout that times out with the old service still loaded stops the reload before bootstrap and says so', async () => {
+    const r = await rig({ files: { [PLIST]: OLD_PLIST }, loaded: true })
+    const run = r.ports.processes.run
+    r.ports.processes.run = (file, args, o) =>
+      args[0] === 'bootout' ? Promise.resolve({ ...ran(1), timedOut: true }) : run(file, args, o)
+    const { code, err } = await r.prowlet('service', 'install')
+    assert.equal(code, 1)
+    assert.ok(err.includes('the running service did not stop (it took too long)'), err)
+    assert.ok(!err.includes('Login Items'), err)
+    assert.ok(!r.calls.some((c) => c.startsWith('launchctl bootstrap')))
+  })
+
+  it('remove says a slow stop was too slow, not that it failed, and keeps the file', async () => {
+    const r = await rig({ files: { [PLIST]: GOLDEN_PLIST }, loaded: true })
+    const run = r.ports.processes.run
+    r.ports.processes.run = (file, args, o) =>
+      args[0] === 'bootout' ? Promise.resolve({ ...ran(1), timedOut: true }) : run(file, args, o)
+    const { code, err } = await r.prowlet('service', 'remove')
+    assert.equal(code, 1)
+    assert.ok(err.includes('the service did not stop in time'), err)
+    assert.ok(r.files.files.has(PLIST))
   })
 
   it('the same file that is not loaded is loaded without a rewrite', async () => {
@@ -316,7 +377,7 @@ describe('the heartbeat', () => {
 })
 
 describe('status: the background row', () => {
-  const CONFIG_TEXT = '[watch]\nallow = "all"\n'
+  const CONFIG_TEXT = `${PIN}[watch]\nallow = "all"\n`
   const status = async (options: Parameters<typeof rig>[0]) => {
     const r = await rig({
       ...options,
@@ -731,7 +792,10 @@ describe('a PRowlet running in the foreground', () => {
 
   it('status in a container says the service cannot be installed here', async () => {
     const r = await rig({
-      files: { '/.dockerenv': '', '/home/test/.prowlet/config.toml': '[watch]\nallow = "all"\n' },
+      files: {
+        '/.dockerenv': '',
+        '/home/test/.prowlet/config.toml': `${PIN}[watch]\nallow = "all"\n`,
+      },
     })
     const { out } = await r.prowlet('status')
     assert.ok(out.includes('cannot be installed here: this is a container'))
@@ -745,7 +809,7 @@ describe('a systemd unit that is restarting itself', () => {
     files: {
       '/run/systemd/system': '',
       [UNIT]: GOLDEN_UNIT,
-      '/home/test/.prowlet/config.toml': '[watch]\nallow = "all"\n',
+      '/home/test/.prowlet/config.toml': `${PIN}[watch]\nallow = "all"\n`,
     },
   }
 
@@ -889,6 +953,7 @@ describe('a long review is still life', () => {
       DEFAULT_TIMEOUTS,
       { ...DEFAULT_TIMEOUTS, lensMs: 60 * 60_000, cloneMs: 90 * 60_000 },
       {
+        traceMs: 60_000,
         lensMs: 60_000,
         topupMs: 60_000,
         crossMs: 60_000,
@@ -900,14 +965,15 @@ describe('a long review is still life', () => {
     for (const timeouts of rows) {
       const needed =
         checkoutLimitMs(timeouts) +
-        3 * timeouts.lensMs +
+        timeouts.traceMs +
+        4 * timeouts.lensMs +
         timeouts.topupMs +
         timeouts.crossMs +
         timeouts.verifyMs
       assert.ok(reviewLimitMs(timeouts) > needed)
       assert.equal(reviewLimitMs(timeouts), needed + 10 * 60_000)
     }
-    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 105 * 60_000)
+    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 165 * 60_000)
   })
 
   const claimedMinutesAgo = async (minutes: number, config: string | null) => {
@@ -926,11 +992,11 @@ describe('a long review is still life', () => {
   }
 
   it('a review claimed 200 minutes ago counts only when [timeouts] allow a review that long', async () => {
-    const raised = '[watch]\nallow = "all"\n[timeouts]\nlens_minutes = 60\n'
+    const raised = `${PIN}[watch]\nallow = "all"\n[timeouts]\nlens_minutes = 60\n`
     const kept = await claimedMinutesAgo(200, raised)
     assert.equal(kept.code, 0)
     assert.ok(kept.out.includes('busy with a review'), kept.out)
-    for (const config of ['[watch]\nallow = "all"\n', null, 'not toml [[[']) {
+    for (const config of [`${PIN}[watch]\nallow = "all"\n`, null, 'not toml [[[']) {
       const dead = await claimedMinutesAgo(200, config)
       assert.equal(dead.code, 1, String(config))
       assert.ok(dead.err.includes('no recent successful pass'), dead.err)
@@ -951,5 +1017,229 @@ describe('a stale review row is not life', () => {
     const { code, err } = await r.prowlet('service', 'install')
     assert.equal(code, 1)
     assert.ok(err.includes('no recent successful pass'), err)
+  })
+})
+
+describe('prowlet restart', () => {
+  const live = { files: { [PLIST]: GOLDEN_PLIST }, loaded: true, servicePid: 900 }
+
+  it('restarts a live service even when the same PRowlet started it, then waits for a pass', async () => {
+    const r = await rig({ ...live, startedWith: 'current', passOnSleep: 1 })
+    const { code, out, err } = await r.prowlet('restart')
+    assert.equal(code, 0, err)
+    assert.ok(r.calls.includes('launchctl kill SIGTERM gui/501/dev.prowlet.service'))
+    assert.ok(!r.calls.some((c) => c.startsWith('launchctl bootstrap') || c.includes('bootout')))
+    assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST, 'nothing is written')
+    assert.ok(out.includes(`Restarted the background service (${PLIST})`), out)
+    assert.ok(out.includes('PRowlet is running; its first check is done'), out)
+  })
+
+  it('a loaded service with no process is started with a plain kickstart', async () => {
+    const r = await rig({ files: { [PLIST]: GOLDEN_PLIST }, loaded: true, passOnSleep: 1 })
+    const { code } = await r.prowlet('restart')
+    assert.equal(code, 0)
+    assert.ok(r.calls.includes('launchctl kickstart gui/501/dev.prowlet.service'))
+  })
+
+  it('on systemd it is `systemctl --user restart`', async () => {
+    const linux = { platform: 'linux', files: { '/run/systemd/system': '' }, passOnSleep: 1 }
+    const first = await rig(linux)
+    await first.prowlet('service', 'install')
+    const r = await rig({
+      ...linux,
+      files: { ...linux.files, [UNIT]: first.files.files.get(UNIT)?.text ?? '' },
+      loaded: true,
+      servicePid: 900,
+      startedWith: 'current',
+    })
+    const { code } = await r.prowlet('restart')
+    assert.equal(code, 0)
+    assert.ok(r.calls.includes('systemctl --user restart prowlet.service'))
+  })
+
+  it('with no service installed it says so and names `prowlet service install`', async () => {
+    const r = await rig({})
+    const { code, out, err } = await r.prowlet('restart')
+    assert.equal(code, 1)
+    assert.equal(out, '')
+    assert.equal(
+      err,
+      'prowlet: no background service is installed; `prowlet service install` sets it up\n',
+    )
+    assert.ok(!r.calls.some((c) => /kill|kickstart|restart/.test(c)))
+  })
+
+  it('an installed service that is not loaded is left alone', async () => {
+    const r = await rig({ files: { [PLIST]: GOLDEN_PLIST } })
+    const { code, err } = await r.prowlet('restart')
+    assert.equal(code, 1)
+    assert.ok(err.includes('installed but not running; `prowlet service install` loads it'), err)
+    assert.ok(!r.calls.some((c) => /kill|kickstart/.test(c)))
+  })
+
+  it('a foreground `prowlet start` holding the lock is named and nothing is restarted', async () => {
+    const r = await rig({ ...live, lockHeldBy: 4242 })
+    const { code, out } = await r.prowlet('restart')
+    assert.equal(code, 0)
+    assert.ok(
+      out.includes('Another PRowlet is running in the foreground (process 4242)') &&
+        out.includes('Nothing was restarted.'),
+      out,
+    )
+    assert.ok(!r.calls.some((c) => /kill|kickstart|restart/.test(c)))
+  })
+
+  it('the service itself holding the lock is restarted', async () => {
+    const r = await rig({ ...live, lockHeldBy: 900, passOnSleep: 1 })
+    const { code } = await r.prowlet('restart')
+    assert.equal(code, 0)
+    assert.ok(r.calls.some((c) => c.startsWith('launchctl kill SIGTERM')))
+  })
+
+  it('an old startup file is rewritten and reloaded by restart, as install does', async () => {
+    const old = GOLDEN_PLIST.replace(/\s*<key>ExitTimeOut<\/key>\s*<integer>180<\/integer>/, '')
+    assert.notEqual(old, GOLDEN_PLIST, 'control: the old file differs')
+    const r = await rig({ files: { [PLIST]: old }, loaded: true, servicePid: 900, passOnSleep: 1 })
+    const { code, out, err } = await r.prowlet('restart')
+    assert.equal(code, 0, err)
+    assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)
+    assert.ok(r.calls.includes('launchctl bootout gui/501/dev.prowlet.service'))
+    assert.ok(r.calls.includes(`launchctl bootstrap gui/501 ${PLIST}`))
+    assert.ok(out.includes('Updated the startup file and restarted the background service'), out)
+  })
+
+  describe('a changed startup file on macOS', () => {
+    const old = GOLDEN_PLIST.replace(/\s*<key>ExitTimeOut<\/key>\s*<integer>180<\/integer>/, '')
+    const stale = { files: { [PLIST]: old }, loaded: true, servicePid: 900 }
+
+    const noScreen = async (over: Parameters<typeof rig>[0]): Promise<void> => {
+      const r = await rig({ ...stale, passOnSleep: 1, ...over })
+      const { code, out, err } = await r.prowlet('restart')
+      assert.equal(code, 0, err)
+      assert.ok(!r.calls.some((c) => c.includes('bootout') || c.startsWith('launchctl bootstrap')))
+      assert.ok(r.calls.includes('launchctl kill SIGTERM gui/501/dev.prowlet.service'))
+      assert.equal(r.files.files.get(PLIST)?.text, old, 'the file is not written')
+      assert.equal(r.files.writes.length, 0)
+      assert.ok(
+        out.includes('The startup file has changed, so run `prowlet restart` at the screen'),
+        out,
+      )
+    }
+
+    it('over SSH it restarts the loaded job as it is and writes nothing', async () => {
+      await noScreen({ env: { SSH_CONNECTION: '10.0.0.1 1 10.0.0.2 22' } })
+    })
+
+    it('a session that is not Aqua (cron, sudo -u, a launchd job) takes the same path', async () => {
+      await noScreen({ session: 'Background' })
+    })
+
+    it('a managername that cannot be read counts as no screen session', async () => {
+      await noScreen({ session: 'fail' })
+    })
+
+    it('in an Aqua session the file is rewritten and loaded', async () => {
+      const r = await rig({ ...stale, passOnSleep: 1 })
+      const { code } = await r.prowlet('restart')
+      assert.equal(code, 0)
+      assert.ok(r.calls.includes('launchctl managername'))
+      assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)
+    })
+
+    it('a restore write that fails says the service is not loaded', async () => {
+      const r = await rig({ ...stale, bootstrapResults: [ran(5)] })
+      const real = r.files.writeAtomic.bind(r.files)
+      let writes = 0
+      r.files.writeAtomic = (path, text, mode, privateFolder) => {
+        writes += 1
+        if (writes === 2) return Promise.reject(Object.assign(new Error('x'), { code: 'EIO' }))
+        return real(path, text, mode, privateFolder)
+      }
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.ok(err.includes('previous startup file could not be put back'), err)
+      assert.ok(err.includes('`prowlet service install`'), err)
+    })
+
+    it('a refused bootstrap puts the previous file back and loads it', async () => {
+      const r = await rig({ ...stale, bootstrapResults: [ran(5)], passOnSleep: 1 })
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.ok(
+        err.includes('previous one is back in place and the service is running as before'),
+        err,
+      )
+      assert.equal(r.files.files.get(PLIST)?.text, old)
+      assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 2)
+    })
+
+    it('both bootstraps refused says plainly that the service is not loaded', async () => {
+      const r = await rig({ ...stale, load: ran(5) })
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.ok(err.includes('The service is not loaded'), err)
+      assert.ok(err.includes('`prowlet service install`'), err)
+    })
+  })
+
+  it('a shell that cannot find a tool still restarts, and says the file was not refreshed', async () => {
+    const r = await rig({ ...live, tools: { git: '/usr/bin/git' }, passOnSleep: 1 })
+    const { code, out } = await r.prowlet('restart')
+    assert.equal(code, 0)
+    assert.ok(r.calls.includes('launchctl kill SIGTERM gui/501/dev.prowlet.service'))
+    assert.ok(out.includes('The startup file could not be refreshed'), out)
+    assert.ok(out.includes('`prowlet service install`'), out)
+  })
+
+  it('a current startup file gets only the kill, no rewrite or bootstrap', async () => {
+    const r = await rig({ ...live, passOnSleep: 1 })
+    await r.prowlet('restart')
+    assert.ok(r.calls.includes('launchctl kill SIGTERM gui/501/dev.prowlet.service'))
+    assert.ok(!r.calls.some((c) => c.startsWith('launchctl bootstrap') || c.includes('bootout')))
+    assert.equal(r.files.writes.length, 0)
+  })
+
+  it('a restart whose new process never confirms fails and names `prowlet status`', async () => {
+    const r = await rig({ ...live })
+    const { code, out, err } = await r.prowlet('restart')
+    assert.equal(code, 1)
+    assert.ok(out.includes('Restarted the background service'), out)
+    assert.ok(err.includes('`prowlet status`') && err.includes(LOG), err)
+  })
+
+  it('a systemd unit that is installed but inactive is left alone', async () => {
+    const linux = { platform: 'linux', files: { '/run/systemd/system': '' } }
+    const first = await rig({ ...linux, passOnSleep: 1 })
+    await first.prowlet('service', 'install')
+    const r = await rig({
+      ...linux,
+      files: { ...linux.files, [UNIT]: first.files.files.get(UNIT)?.text ?? '' },
+    })
+    const { code, err } = await r.prowlet('restart')
+    assert.equal(code, 1)
+    assert.ok(err.includes('installed but not running'), err)
+    assert.ok(!r.calls.some((c) => c.includes('restart prowlet.service')))
+  })
+
+  it('with no manager (CI=true) it says why and does nothing', async () => {
+    const r = await rig({ env: { CI: 'true' } })
+    const { code, err } = await r.prowlet('restart')
+    assert.equal(code, 1)
+    assert.ok(err.includes('CI=true: a CI runner is thrown away after the job'), err)
+    assert.ok(!r.calls.some((c) => /kill|kickstart|restart/.test(c)))
+  })
+
+  it('a restart the manager refuses is reported, naming the command', async () => {
+    const r = await rig({ ...live, load: ran(1, '', 'no such service\n') })
+    const { code, err } = await r.prowlet('restart')
+    assert.equal(code, 1)
+    assert.ok(err.includes('`launchctl kill SIGTERM` failed (exit 1: no such service)'), err)
+  })
+
+  it('says it is not built for an argument: the usage line', async () => {
+    const r = await rig(live)
+    const { code, err } = await r.prowlet('restart', 'now')
+    assert.equal(code, 2)
+    assert.equal(err, 'prowlet: usage: prowlet restart\n')
   })
 })

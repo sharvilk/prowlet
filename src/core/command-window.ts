@@ -1,0 +1,169 @@
+// Starts the local API beside the loop of `prowlet start` and stops it with the service.
+//
+//   token file, page files ─► createLocalApi ─► window.listen(port) ─► ok:     status "listening", closed at stop
+//                                                       └ not ok:  status "in_use" or "failed", one log line,
+//                                                                  and the service keeps reviewing
+//   page files missing: the API still listens (the menu-bar icon reads it), but the status is "no_page", so `status`
+//   and `prowlet open` say the window cannot open.
+//
+// The window's four actions (pause, resume, review again, dismiss) run the terminal's own command handlers
+// (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`) with the same ports, each with an `Io` that
+// keeps what the command printed; the answer is the command's last line, cleaned like the terminal UI's notice.
+//
+// With `[window] enabled = false` none of that happens: no token file, no port, and the status is "off". The setting
+// is read when the service starts; a change made while it runs applies at the next start.
+//
+// The state database's `windowStatus` is what `prowlet status` and `doctor` read, from their own process.
+
+import { dismissCommand } from './command-dismiss.js'
+import { pauseCommand, resumeCommand } from './command-pause.js'
+import { reviewCommand } from './command-review.js'
+import type { CommandContext, Handler } from './commands.js'
+import { LAUNCHER_STALE_MS, launcherName, sweepLaunchers } from './launcher.js'
+import { WINDOW_TOKEN_NAME, createLocalApi, createRefusalLog } from './localApi.js'
+import type { ActionResult, ApiStore, PageFiles, WindowActions } from './localApi.js'
+import { cleanLine } from './notifyEvent.js'
+import type { ProwletConfig } from './config.js'
+import type { WatchState } from './watch-types.js'
+
+/** The longest sentence an action answers with. */
+const ANSWER_MAX = 400
+
+/**
+ * The actions of the window: each calls the terminal's handler with the arguments the terminal would be given.
+ *
+ * The handlers re-read config.toml and pin the account on their app port, which is the running service's own. The
+ * service moves its pin only in `turn()`, at the next watch pass after the account changes in config.toml, and clears
+ * its stored login in the same step. An action must not move it: outside `turn()` the new account's token would
+ * sit beside the old stored login until the next pass. So the context given to the handlers has a `pinAccount`
+ * that does nothing. This is safe because none of the four commands reads a
+ * token or calls GitHub; they only read the clock and write the state database. An action therefore still runs
+ * when config.toml names another account than the one the service runs with.
+ */
+export function windowActions(serviceContext: CommandContext): WindowActions {
+  const context: CommandContext = {
+    ...serviceContext,
+    ports: {
+      ...serviceContext.ports,
+      app: { ...serviceContext.ports.app, pinAccount: () => undefined },
+    },
+  }
+  const run = async (handler: Handler, args: readonly string[]): Promise<ActionResult> => {
+    const lines: string[] = []
+    const keep = (text: string): void => {
+      lines.push(...text.split('\n').filter((line) => line.trim() !== ''))
+    }
+    const exit = await handler({
+      args,
+      io: { out: keep, err: keep },
+      ports: context.ports,
+    })
+    const last = (lines[lines.length - 1] ?? '').replace(/^prowlet: /, '')
+    return { exit, message: cleanLine(last, ANSWER_MAX) || `finished with exit code ${exit}` }
+  }
+  return {
+    pause: () => run(pauseCommand, []),
+    resume: () => run(resumeCommand, []),
+    reviewAgain: (repo, number) => run(reviewCommand, [`${repo}#${number}`]),
+    dismiss: (repo, number) => run(dismissCommand, [`${repo}#${number}`]),
+  }
+}
+
+export type RunningWindow = { close(): Promise<void> }
+
+export async function openWindow(args: {
+  context: CommandContext
+  /** The settings and store in force at each request. */
+  read: () => { config: ProwletConfig; store: ApiStore }
+  /** Records the window's status where `status` and `doctor` read it. */
+  record(status: WatchState['windowStatus']): void
+  say(line: string): void
+}): Promise<RunningWindow> {
+  const { context, read, record, say } = args
+  const { window, clock, app, setup } = context.ports
+  const { port: asked, enabled } = read().config.window
+  const pid = window.pid
+  // A failure here must never replace the loop's own result or error.
+  const clear = (): void => {
+    try {
+      record(null)
+    } catch {
+      // the status row is a courtesy; the next start replaces it
+    }
+  }
+  const unavailable = (error: 'in_use' | 'failed', line: string): RunningWindow => {
+    record({ port: asked, error, pid })
+    say(line)
+    return { close: () => Promise.resolve(clear()) }
+  }
+
+  if (!enabled) {
+    // No token is made and no port is bound; a token left by an earlier start is removed, as nothing serves it now.
+    try {
+      await setup.files.remove(`${app.paths.folder}/${WINDOW_TOKEN_NAME}`)
+      await sweepLaunchers(app.paths.folder, setup.files, LAUNCHER_STALE_MS, clock.now())
+    } catch {
+      say('window: switched off, but the old token file in the state folder could not be removed')
+    }
+    record({ port: asked, error: 'off', pid })
+    return { close: () => Promise.resolve(clear()) }
+  }
+
+  let token: string
+  try {
+    token = await window.token()
+  } catch {
+    return unavailable(
+      'failed',
+      'window: the token file in the state folder could not be read or written; the window is unavailable',
+    )
+  }
+  let pages: PageFiles | null = null
+  try {
+    pages = await window.pages()
+  } catch {
+    say('window: the page files could not be read; the local API runs without the window page')
+  }
+  const status = (port: number): NonNullable<WatchState['windowStatus']> => ({
+    port,
+    error: pages === null ? 'no_page' : null,
+    pid,
+  })
+  const handle = createLocalApi({
+    token,
+    safeEqual: window.safeEqual,
+    newSessionId: window.newSessionId,
+    randomId: window.randomId,
+    hmac: window.hmac,
+    pages,
+    read,
+    lock: app.lock,
+    actions: windowActions(context),
+    clock,
+    refused: createRefusalLog({ clock, say }),
+    // The launcher file of a spent code holds nothing live any more; remove it so `prowlet open` can return.
+    codeSpent: (code) => {
+      const name = launcherName(window.hmac, token, code)
+      void context.ports.setup.files.remove(`${app.paths.folder}/${name}`).catch(() => undefined)
+    },
+  })
+  const listened = await window.listen({ port: asked, handle })
+  if (!listened.ok) {
+    return unavailable(
+      listened.reason,
+      listened.reason === 'in_use'
+        ? `window: port ${asked} is in use; the window is unavailable until the port is free or window.port in config.toml names another`
+        : `window: could not listen on port ${asked}; the window is unavailable`,
+    )
+  }
+  record(status(listened.server.port))
+  return {
+    async close() {
+      try {
+        await listened.server.close()
+      } finally {
+        clear()
+      }
+    },
+  }
+}

@@ -8,10 +8,9 @@
 //
 //   STOP    the diff is over the cap, the diff is cut, git's file list and the diff disagree
 //           (no pass ran, so nothing below is looked at), or: files changed but none is readable
-//           (every changed file is deleted or an exempt media or font file), or none was opened by a
-//           successful Read, a changed file not fully read, a severity split (a finding's lens and its
+//           (every changed file is deleted or an exempt media or font file), a severity split (a finding's lens and its
 //           examiner, or two lenses on overlapping lines, on both sides of the nit line), a forbidden-tool attempt
-//   REVISE  a finding above a nit survived the verifier (or was never put to it: more than `max_verified_findings`, when set, or the
+//   REVISE  a finding above a nit survived the verifier (or was never put to it: past the `max_verified_findings` most severe, when set, or the
 //           verifier would have dropped it without reading the file it names or without a reason)
 //   PASS    anything else
 
@@ -22,7 +21,7 @@ import type { FileKind, RiskFile } from './fileKinds.js'
 import { isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 
-export type LensName = 'correctness' | 'intent' | 'scrutiny' | 'top-up'
+export type LensName = 'trace' | 'correctness' | 'intent' | 'security' | 'scrutiny' | 'top-up'
 export type Gate = 'PASS' | 'REVISE' | 'STOP'
 
 /** Why the gate is not PASS. Closed list. */
@@ -30,8 +29,6 @@ export type GateReason =
   | 'diff_truncated'
   | 'file_list_mismatch'
   | 'nothing_to_read'
-  | 'no_read_call'
-  | 'coverage_gap'
   | 'severity_split'
   | 'forbidden_tool_attempt'
   | 'surviving_finding'
@@ -40,8 +37,6 @@ export const GATE_REASONS: readonly GateReason[] = [
   'diff_truncated',
   'file_list_mismatch',
   'nothing_to_read',
-  'no_read_call',
-  'coverage_gap',
   'severity_split',
   'forbidden_tool_attempt',
   'surviving_finding',
@@ -73,6 +68,8 @@ export type PanelFinding = Finding & {
    * member of a group whose lenses disagree on which side of the nit line it falls.
    */
   split: boolean
+  /** The verifier corrected it from above a nit to a nit: it is listed with the nits and, like a refuted finding, holds any approval. */
+  lowered: boolean
 }
 
 /**
@@ -163,15 +160,11 @@ export type GateInput = {
   fileListMismatch: boolean
   /** Files git lists as changed. */
   changedFiles: number
-  /** No lens pass opened a changed file with a successful Read. */
-  noRead: boolean
   /**
    * No changed file is one the review can be asked to read (every changed file is deleted or an exempt
    * media or font file).
    */
   nothingToRead: boolean
-  /** A required changed file has a hunk no Read covered. */
-  coverageGap: boolean
   forbiddenRefused: number
   /** Findings above a nit that were confirmed or never put to the verifier. */
   blocking: readonly { split: boolean }[]
@@ -187,8 +180,6 @@ export function decideGate(input: GateInput): { gate: Gate; reasons: GateReason[
 
   const stops: GateReason[] = []
   if (input.changedFiles === 0 || input.nothingToRead) stops.push('nothing_to_read')
-  else if (input.noRead) stops.push('no_read_call')
-  if (input.coverageGap) stops.push('coverage_gap')
   if (input.splitGroup || input.blocking.some((finding) => finding.split))
     stops.push('severity_split')
   if (input.forbiddenRefused > 0) stops.push('forbidden_tool_attempt')
@@ -212,9 +203,7 @@ export function makePanelResult(parts: PanelParts): PanelResult {
     diffTruncated,
     fileListMismatch,
     changedFiles,
-    noRead: rest.coverage.noRead,
     nothingToRead: rest.coverage.required.length === 0,
-    coverageGap: rest.coverage.required.some((file) => !file.covered),
     forbiddenRefused: rest.forbiddenRefused,
     blocking: rest.blocking,
     splitGroup: rest.groups.some((group) => group.split),
@@ -230,10 +219,6 @@ export function inconsistencies(result: PanelResult): string[] {
   }
   if (result.gate === 'PASS') {
     if (result.blocking.length > 0) problems.push('PASS with a blocking finding')
-    if (result.coverage.required.some((file) => !file.covered))
-      problems.push('PASS with an unread file')
-    if (result.coverage.noRead && result.coverage.required.length > 0)
-      problems.push('PASS without a Read')
     if (result.coverage.required.length === 0 && result.coverage.notOpened.length > 0)
       problems.push('PASS with nothing to read')
     if (result.groups.some((group) => group.split)) problems.push('PASS with a severity split')

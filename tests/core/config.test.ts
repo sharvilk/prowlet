@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { describeIssue, resolveConfig } from '../../src/core/config.js'
+import {
+  DEFAULT_WINDOW_PORT,
+  describeIssue,
+  describeSettings,
+  resolveConfig,
+  resolveUnpinnedConfig,
+} from '../../src/core/config.js'
 import {
   DEFAULT_RETRIES,
   DEFAULT_TIMEOUTS,
@@ -49,13 +55,17 @@ authors = ["dependabot[bot]"]
 
 `
 
+/** The text with a pinned account added at the end, unless it has a `[github]` table of its own. */
+const pinned = (text: string): string =>
+  /^\s*\[github\]|^github\s*=/m.test(text) ? text : `${text}\n[github]\naccount = "octo-owner"\n`
+
 function load(text: string) {
-  const r = resolveConfig(text, LA)
+  const r = resolveConfig(pinned(text), LA)
   assert.ok(r.ok, r.ok ? '' : r.issues.map(describeIssue).join('; '))
   return r.config
 }
 function problems(text: string): string[] {
-  const r = resolveConfig(text, LA)
+  const r = resolveConfig(pinned(text), LA)
   assert.ok(!r.ok, 'expected the configuration to be refused')
   return r.issues.map(describeIssue)
 }
@@ -189,6 +199,42 @@ max_gib = 5
     assert.equal(load('[clones]\nmax_gib = 500000\n').clones.maxGib, 500000, 'no ceiling')
   })
 
+  it('[window] enabled is on unless it is false, and takes only true or false', () => {
+    assert.equal(load('').window.enabled, true)
+    assert.equal(load('[window]\nport = 5000\n').window.enabled, true)
+    assert.equal(load('[window]\nenabled = true\n').window.enabled, true)
+    assert.deepEqual(load('[window]\nenabled = false\nport = 5000\n').window, {
+      enabled: false,
+      port: 5000,
+    })
+    for (const bad of ['"no"', '0', '1', '"false"']) {
+      assert.match(
+        problems(`[window]\nenabled = ${bad}\n`).join(),
+        /line 2: 'window.enabled': must be true or false/,
+      )
+    }
+  })
+
+  it('has a default local API port, and [window] port sets it from 1024 to 65535', () => {
+    assert.deepEqual(load('').window, { enabled: true, port: DEFAULT_WINDOW_PORT })
+    assert.equal(DEFAULT_WINDOW_PORT, 47615)
+    assert.equal(load('[window]\nport = 5000\n').window.port, 5000)
+    assert.equal(load('[window]\nport = 1024\n').window.port, 1024)
+    assert.equal(load('[window]\nport = 65535\n').window.port, 65535)
+    for (const bad of ['0', '80', '1023', '65536', '-1', '5000.5', '"5000"', 'true']) {
+      assert.match(
+        problems(`[window]\nport = ${bad}\n`).join(),
+        /line 2: 'window.port': must be a whole number from 1024 to 65535/,
+        bad,
+      )
+    }
+    assert.match(problems('window = 1\n').join(), /'window' must be a table/)
+    assert.match(
+      problems('[window]\nhost = "0.0.0.0"\n').join(),
+      /line 2: 'window.host': unknown setting/,
+    )
+  })
+
   it('refuses the old [clones] repository entries as unknown settings, naming the line', () => {
     assert.deepEqual(problems('[clones]\n"acme/api" = "/Users/me/src/api"\n'), [
       "line 2: 'clones.acme/api': unknown setting",
@@ -243,6 +289,63 @@ max_gib = 5
     const bad = problems('[repos."acme/api"]\naccept_stale_approval = "yes"\n')
     assert.equal(bad.length, 1)
     assert.match(bad[0] ?? '', /^line 2: .*accept_stale_approval' must be true or false/)
+  })
+})
+
+describe('the [github] table', () => {
+  it('is required: a file without an account is refused with one fixed sentence, whatever else it holds', () => {
+    const sentence =
+      'config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`'
+    for (const text of ['', '[github]\n', '[watch]\nallow = "list"\n']) {
+      const r = resolveConfig(text, LA)
+      assert.ok(!r.ok, text)
+      assert.deepEqual(r.issues.map(describeIssue), [sentence], text)
+    }
+  })
+
+  it('is read as unpinned only by the init reader, which tells an old file from a broken one', () => {
+    const old = resolveUnpinnedConfig('[watch]\nallow = "list"\n', LA)
+    assert.ok(old.ok)
+    assert.equal(old.config.github.account, null)
+    assert.ok(!resolveUnpinnedConfig('[nope]\n', LA).ok)
+    const set = resolveUnpinnedConfig('[github]\naccount = "octo-owner"\n', LA)
+    assert.ok(set.ok)
+    assert.equal(set.config.github.account, 'octo-owner')
+  })
+
+  it('reads a pinned login, hyphens, underscores and digits included', () => {
+    for (const login of ['octo-owner', 'octo_owner', 'a', 'A1-b2-c3', 'x'.repeat(39), '9lives']) {
+      assert.deepEqual(load(`[github]\naccount = "${login}"\n`).github, { account: login }, login)
+    }
+  })
+
+  it('refuses a login GitHub would not allow, naming the key and never repeating the value', () => {
+    for (const login of [
+      '',
+      '-octo',
+      '_octo',
+      'octo owner',
+      'x'.repeat(40),
+      'octo/owner',
+      '@octo',
+      'octo\\n',
+    ]) {
+      const found = problems(`[github]\naccount = "${login}"\n`)
+      assert.equal(found.length, 1, login)
+      assert.match(found[0] ?? '', /^line 2: 'github.account': must be a GitHub login in quotes/)
+      assert.equal((found[0] ?? '').includes('octo'), false)
+    }
+  })
+
+  it('refuses a login that is not text, an unknown key and a table in the wrong place', () => {
+    assert.match(
+      problems('[github]\naccount = 5\n')[0] ?? '',
+      /'github.account': must be a GitHub login/,
+    )
+    assert.deepEqual(problems('[github]\nuser = "octo"\n'), [
+      "line 2: 'github.user': unknown setting",
+    ])
+    assert.deepEqual(problems('github = "octo"\n'), ["line 1: 'github': 'github' must be a table"])
   })
 })
 
@@ -316,12 +419,13 @@ describe('the [limits] table', () => {
 })
 
 describe('the [timeouts] and [retries] tables', () => {
-  it('keep today’s values: 10 minutes for a lens, 5 each for the top-up, the cross-examination and the verifier, 10 and 30 for git, 3, 3 and 5 tries', () => {
+  it('keep the built-in values: 20 minutes for the trace, 15 for a lens, 5 for the top-up, 10 each for the cross-examination and the refuter, 10 and 30 for git, 3, 3 and 5 tries', () => {
     assert.deepEqual(DEFAULT_TIMEOUTS, {
-      lensMs: 10 * 60_000,
+      traceMs: 20 * 60_000,
+      lensMs: 15 * 60_000,
       topupMs: 5 * 60_000,
-      crossMs: 5 * 60_000,
-      verifyMs: 5 * 60_000,
+      crossMs: 10 * 60_000,
+      verifyMs: 10 * 60_000,
       gitNetworkMs: 10 * 60_000,
       cloneMs: 30 * 60_000,
     })
@@ -370,5 +474,69 @@ describe('the [timeouts] and [retries] tables', () => {
       "line 2: 'retries.breaker': unknown setting",
     ])
     assert.deepEqual(problems('timeouts = 5\n'), ["line 1: 'timeouts': 'timeouts' must be a table"])
+  })
+})
+
+describe('the [review] table', () => {
+  it('runs the trace on opus unless told otherwise, and lists nothing while the settings are the defaults', () => {
+    assert.deepEqual(load('').review, { trace: true, traceModel: 'opus' })
+    assert.deepEqual(load('[review]\n').review, { trace: true, traceModel: 'opus' })
+    assert.deepEqual(describeSettings(load('[review]\n')), [])
+  })
+
+  it('reads trace and trace_model, and shows only what differs', () => {
+    const config = load('[review]\ntrace = false\ntrace_model = "opus[1m]"\n')
+    assert.deepEqual(config.review, { trace: false, traceModel: 'opus[1m]' })
+    assert.deepEqual(describeSettings(config), [
+      'review.trace = false',
+      'review.trace_model = "opus[1m]"',
+    ])
+  })
+
+  it('reads trace_model = "review_model" as following the lenses, and describes it', () => {
+    const config = load('[review]\ntrace_model = "review_model"\n')
+    assert.deepEqual(config.review, { trace: true, traceModel: null })
+    assert.deepEqual(describeSettings(config), ['review.trace_model = "review_model"'])
+  })
+
+  it('refuses an empty trace_model and names "review_model" among the allowed values', () => {
+    assert.deepEqual(problems('[review]\ntrace_model = ""\n'), [
+      `line 2: 'review.trace_model': must be "review_model" (the lenses' model) or a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "opus" or "opus[1m]"`,
+    ])
+  })
+
+  it('refuses a trace that is not a switch, a model that is not a plain name, a key nobody reads and a table of the wrong shape', () => {
+    assert.deepEqual(problems('[review]\ntrace = "yes"\n'), [
+      "line 2: 'review.trace': must be true or false (without quotes)",
+    ])
+    assert.equal(problems('[review]\ntrace_model = "a b"\n').length, 1)
+    assert.deepEqual(problems('[review]\ndepth = 3\n'), ["line 2: 'review.depth': unknown setting"])
+    assert.deepEqual(problems('review = 5\n'), ["line 1: 'review': 'review' must be a table"])
+  })
+})
+
+describe('the [rereview] table', () => {
+  it('keeps closed pull requests’ records for 7 days unless told otherwise', () => {
+    assert.deepEqual(load('').rereview, { keepReviewDays: 7 })
+    assert.deepEqual(load('[rereview]\n').rereview, { keepReviewDays: 7 })
+  })
+
+  it('reads keep_review_days as whole days, and 0 as for ever', () => {
+    assert.equal(load('[rereview]\nkeep_review_days = 30\n').rereview.keepReviewDays, 30)
+    assert.equal(load('[rereview]\nkeep_review_days = 1\n').rereview.keepReviewDays, 1)
+    assert.equal(load('[rereview]\nkeep_review_days = 0\n').rereview.keepReviewDays, 0)
+    assert.equal(load('[rereview]\nkeep_review_days = 36500\n').rereview.keepReviewDays, 36500)
+  })
+
+  it('refuses a value that is not a whole number of days, a key it does not know and a table of the wrong shape', () => {
+    for (const bad of ['-1', '1.5', '"7"', 'true', '36501']) {
+      assert.deepEqual(problems(`[rereview]\nkeep_review_days = ${bad}\n`), [
+        "line 2: 'rereview.keep_review_days': must be a whole number of days from 0 to 36500, or 0 to keep them for ever",
+      ])
+    }
+    assert.deepEqual(problems('[rereview]\nkeep_days = 7\n'), [
+      "line 2: 'rereview.keep_days': unknown setting",
+    ])
+    assert.deepEqual(problems('rereview = 7\n'), ["line 1: 'rereview': 'rereview' must be a table"])
   })
 })

@@ -28,7 +28,7 @@ export const APPROVED_HEADLINE = 'Approved by PRowlet: no blocking findings.'
 /** The label that keeps a pull request from being approved. */
 export const NO_APPROVE_LABEL = 'no-ai-approve'
 
-/** Every reason an otherwise clean review was not approved, in the order the gates run (the policy adds `dropped`, the publisher `not_logged`). */
+/** Every reason an otherwise clean review was not approved, in the order the gates run (the policy adds `dropped` and `lowered`, the publisher `not_logged`). */
 export const NOT_APPROVED_WHY = [
   'switch_off',
   'owner_switch_off',
@@ -39,6 +39,7 @@ export const NOT_APPROVED_WHY = [
   'not_requested',
   'label',
   'lens',
+  'unread',
   'closed',
   'base_moved',
   'head_moved',
@@ -47,6 +48,7 @@ export const NOT_APPROVED_WHY = [
   'others_changes_requested',
   'state',
   'dropped',
+  'lowered',
   'not_logged',
   'approval_failed',
   'unspecified',
@@ -65,6 +67,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   not_requested: 'you are no longer a requested reviewer',
   label: `the pull request has the ${NO_APPROVE_LABEL} label`,
   lens: 'the intent check did not run',
+  unread: 'some changed files were reviewed from the diff only',
   closed: 'the pull request is closed',
   base_moved:
     'the pull request now targets another base branch than the one it was reviewed against',
@@ -76,6 +79,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
     "another reviewer's request for changes still stands (`hold_for_others = false` in this repository's entry of config.toml lets PRowlet approve over it)",
   state: "the pull request's state is not ready for an approval",
   dropped: 'the verifier dropped a finding it could not confirm, which PRowlet leaves to you',
+  lowered: 'the verifier lowered a finding to a nit, which PRowlet leaves to you',
   not_logged: 'PRowlet could not record the approval before posting it',
   approval_failed: 'the approval could not be posted',
   unspecified: 'PRowlet leaves approving this pull request to you',
@@ -106,9 +110,11 @@ export const NOT_APPROVED_VOICE: Readonly<
   stale_rule: 'settings',
   others_changes_requested: 'left_to_reviewer',
   dropped: 'left_to_reviewer',
+  lowered: 'left_to_reviewer',
   unspecified: 'left_to_reviewer',
   label: 'author',
   lens: 'left_to_reviewer',
+  unread: 'author',
   closed: 'author',
   base_moved: 'author',
   head_moved: 'author',
@@ -136,6 +142,8 @@ export type ApprovalGateFacts = {
   labelBlocks: boolean
   /** The intent lens ran in the review. */
   intentRan: boolean
+  /** The repository requires every changed file to be read in full for an approval, and some were not. */
+  unreadHolds: boolean
   /** The pull request is closed or merged. */
   closed: boolean
   /** The branch the review was made against. */
@@ -177,6 +185,7 @@ export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   if (!f.requested) return 'not_requested'
   if (f.labelBlocks) return 'label'
   if (!f.intentRan) return 'lens'
+  if (f.unreadHolds) return 'unread'
   if (f.closed) return 'closed'
   if (f.state !== null && f.state.baseRef !== f.reviewedBaseRef) return 'base_moved'
   if (f.currentHead !== f.reviewedHead) return 'head_moved'
@@ -228,6 +237,8 @@ export type ApprovalFactsInput = {
   reviewedHead: string
   reviewedBaseRef: string
   intentRan: boolean
+  /** The full-read guard holds the approval back; absent means it does not (the decision already looked). */
+  unreadHolds?: boolean
   state: PrState | null
 }
 
@@ -243,6 +254,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     requested: i.requested ?? true,
     labelBlocks: hasLabel(i.pull.labels, [NO_APPROVE_LABEL]),
     intentRan: i.intentRan,
+    unreadHolds: i.unreadHolds === true,
     closed: i.pull.closed,
     reviewedBaseRef: i.reviewedBaseRef,
     reviewedHead: i.reviewedHead,

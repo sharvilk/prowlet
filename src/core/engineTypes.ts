@@ -1,7 +1,7 @@
 // The small types the engine's callers build on. The finding itself, and the checks that make a
 // model's answer into findings, are in findings.ts.
 
-import type { Finding } from './findings.js'
+import type { Finding, Severity } from './findings.js'
 import type { FailureTail } from './limitSignals.js'
 import type { ToolCall } from './streamRun.js'
 import type { RunUsage } from './usage.js'
@@ -9,7 +9,13 @@ import type { UsageLimitHit } from './usageLimit.js'
 
 export type Verdict = 'confirmed' | 'refuted' | 'unsure'
 
-export type FindingVerdict = { finding: Finding; verdict: Verdict; reason: string }
+/** `severity` is set only when the refuter confirmed the finding with a corrected severity. */
+export type FindingVerdict = {
+  finding: Finding
+  verdict: Verdict
+  reason: string
+  severity?: Severity
+}
 
 /** Why a run produced no usable result. Every one of these is a failure, never a pass. */
 export type FailureKind =

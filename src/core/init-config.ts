@@ -1,6 +1,6 @@
 // The text of `config.toml` as `init` writes and edits it.
 //
-//   a new file   newConfigText ─► [watch] [schedule] [notify] [repos."o/n"]… (comments none)
+//   a new file   newConfigText ─► [watch] [schedule] [notify] [github] (the pinned account) [repos."o/n"]… (comments none)
 //   an old file  describeChanges ─► what would change, in words (never the webhook address)
 //                applyEdits ─► the same text with only those lines changed: comments, [skip],
 //                              [schedule] and every other table stay byte for byte
@@ -8,8 +8,8 @@
 // An edit is checked by reading the result back with the strict reader; one that would not read
 // is refused and the file stays as it was.
 
-import { resolveConfig } from './config.js'
-import type { ProwletConfig } from './config.js'
+import { resolveUnpinnedConfig } from './config.js'
+import type { UnpinnedConfig } from './config.js'
 import { PATTERN } from './watch-scope.js'
 
 /** `a/b, c/*` as lower-case patterns in order, without repeats; null when anything is malformed or nothing is listed. */
@@ -29,6 +29,8 @@ export function newConfigText(input: {
   repos: readonly string[]
   webhook: string
   macos: boolean
+  /** The login to pin, written as `[github] account`. */
+  account: string
 }): string {
   return [
     '# PRowlet settings, written by `prowlet init`. A key that is not here has its default.',
@@ -41,12 +43,23 @@ export function newConfigText(input: {
     '[notify]',
     `macos = ${input.macos}`,
     `webhook = ${quote(input.webhook)}`,
+    '',
+    '[github]',
+    `account = ${quote(input.account)}`,
     ...input.repos.flatMap((repo) => ['', `[repos.${quote(repo)}]`]),
     '',
   ].join('\n')
 }
 
-export type Wanted = { repos?: readonly string[] | undefined; webhook?: string | undefined }
+export type Wanted = {
+  repos?: readonly string[] | undefined
+  webhook?: string | undefined
+  /** The login to pin. */
+  account?: string | undefined
+}
+
+const sameAccount = (have: string | null, want: string): boolean =>
+  have !== null && have.toLowerCase() === want.toLowerCase()
 
 const same = (a: readonly string[], b: readonly string[]): boolean => {
   const left = [...a].sort()
@@ -55,7 +68,7 @@ const same = (a: readonly string[], b: readonly string[]): boolean => {
 }
 
 /** One sentence per difference between the file and what was asked for; empty when none. */
-export function describeChanges(current: ProwletConfig, wanted: Wanted): string[] {
+export function describeChanges(current: UnpinnedConfig, wanted: Wanted): string[] {
   const lines: string[] = []
   const have = current.watch.repos.map((r) => r.pattern)
   if (wanted.repos !== undefined && (current.watch.allow === 'all' || !same(have, wanted.repos))) {
@@ -71,6 +84,10 @@ export function describeChanges(current: ProwletConfig, wanted: Wanted): string[
     const before = current.notify.webhook === '' ? 'none' : 'set'
     const after = wanted.webhook === '' ? 'none' : current.notify.webhook === '' ? 'set' : 'changed'
     lines.push(`webhook: ${before} -> ${after}`)
+  }
+  if (wanted.account !== undefined && !sameAccount(current.github.account, wanted.account)) {
+    const before = current.github.account === null ? 'none' : `@${current.github.account}`
+    lines.push(`GitHub account: ${before} -> @${wanted.account}`)
   }
   return lines
 }
@@ -108,8 +125,8 @@ function setKey(blocks: Block[], table: string, key: string, value: string): voi
 }
 
 /**
- * The file's text with the allow-list and the webhook set as asked, or null when the result would
- * not read back as a valid configuration. Repository tables that stay keep their own settings.
+ * The file's text with the allow-list, the webhook and the pinned account set as asked, or null when the result would
+ * not read back as a valid configuration (a file with no account still reads here: `init` always asks for one). Repository tables that stay keep their own settings.
  */
 export function applyEdits(text: string, wanted: Wanted, timeZone: string): string | null {
   const blocks = blocksOf(text)
@@ -130,6 +147,7 @@ export function applyEdits(text: string, wanted: Wanted, timeZone: string): stri
     }
   }
   if (wanted.webhook !== undefined) setKey(blocks, 'notify', 'webhook', quote(wanted.webhook))
+  if (wanted.account !== undefined) setKey(blocks, 'github', 'account', quote(wanted.account))
   const edited = blocks.flatMap((b) => b.lines).join('\n')
-  return resolveConfig(edited, timeZone).ok ? edited : null
+  return resolveUnpinnedConfig(edited, timeZone).ok ? edited : null
 }

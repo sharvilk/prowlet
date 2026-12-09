@@ -9,7 +9,8 @@
 //
 // A broad token is reported as a warning (`BROAD_TOKEN_RESULT` below).
 
-import { describeIssue, describeSettings } from './config.js'
+import { NO_ACCOUNT_SENTENCE } from './account.js'
+import { describeIssue, describeLinks, describeSettings } from './config.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { approvalChecks } from './doctor-approval.js'
 import { settingsChecks } from './doctor-settings.js'
@@ -79,13 +80,15 @@ function claudeExpiry(text: string, now: number): Expiry {
 export async function signInChecks(
   ports: DoctorPorts,
   context: CheckContext,
+  /** The login PRowlet is pinned to: its sign-in in `gh` is checked, not the active account's. */
+  pinned?: string,
 ): Promise<CheckResult[]> {
   const out: CheckResult[] = []
   if (context.git === undefined) {
     out.push(result('git', 'fail', '`git` was not found.', 'Install it.'))
   } else out.push(result('git', 'ok', '`git` is installed.'))
 
-  const gh = await checkGitHub(ports, context)
+  const gh = await checkGitHub(ports, context, pinned)
   const claude = await checkClaude(ports, context)
   for (const [id, check] of [
     ['signin.github', gh],
@@ -96,7 +99,7 @@ export async function signInChecks(
         result(
           id,
           'fail',
-          'GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; the background service cannot use it.',
+          'GitHub is signed in only through GH_TOKEN or GITHUB_TOKEN in this shell; PRowlet cannot use it.',
           'Sign in with `gh auth login`.',
         ),
       )
@@ -272,21 +275,53 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
               'config.read',
               'fail',
               '`config.toml` has problems.',
-              'Fix the lines below, or move the file aside and run `prowlet init`.',
+              resolved.issues.length === 1 && resolved.issues[0]?.message === NO_ACCOUNT_SENTENCE
+                ? 'Run `prowlet init` to set your GitHub account (your settings are kept).'
+                : 'Fix the lines below, or move the file aside and run `prowlet init`.',
               resolved.issues.map(describeIssue),
             ),
       )
       if (resolved.ok) {
+        const account = resolved.config.github.account
+        out.push(
+          result(
+            'account.pinned',
+            'ok',
+            `PRowlet acts as the GitHub account @${account}, even if you switch accounts in gh.`,
+          ),
+        )
         const model = resolved.config.schedule.reviewModel
         out.push(
           result(
             'review.model',
             'ok',
             model === null
-              ? 'Reviews run on your default Claude model (`review_model` is not set).'
-              : `Reviews run on the model \`${model}\` (\`review_model\` in \`config.toml\`).`,
+              ? 'The lenses, the cross-examination and the verifier run on your default Claude model (`review_model` is not set).'
+              : `The lenses, the cross-examination and the verifier run on the model \`${model}\` (\`review_model\` in \`config.toml\`).`,
           ),
         )
+        const { trace, traceModel } = resolved.config.review
+        out.push(
+          result(
+            'review.trace',
+            'ok',
+            !trace
+              ? 'The trace pass is off (`[review] trace = false`): reviews start with the lenses.'
+              : traceModel === null
+                ? 'The trace pass runs first, on the same model as the lenses (`[review] trace_model = "review_model"`).'
+                : `The trace pass runs first, on the model \`${traceModel}\` (\`[review] trace_model\`). If your Claude plan cannot use it, each review goes on without the trace and its line in \`prowlet log\` says so; \`trace_model = "review_model"\` runs it on the lenses' model.`,
+          ),
+        )
+        const link = describeLinks(resolved.config)
+        if (link !== null) {
+          out.push(
+            result(
+              'links.set',
+              'ok',
+              `Links open as \`config.toml\` says: ${link}. \`prowlet open\` starts its window in the same Chrome context; \`o\` in \`prowlet tui\` opens a pull request link that way.`,
+            ),
+          )
+        }
         const set = describeSettings(resolved.config)
         out.push(
           result(
@@ -664,6 +699,26 @@ export function platformChecks(setup: DoctorPorts['setup']): CheckResult[] {
   return out
 }
 
+/** The login in `config.toml`'s `[github] account`; undefined when the file is missing, unreadable or invalid (a file with no account is invalid). */
+async function pinnedAccount(ports: DoctorPorts): Promise<string | undefined> {
+  try {
+    const resolved = resolveConfigFile(ports.app, await ports.app.readConfig())
+    return resolved?.ok === true ? resolved.config.github.account : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** `[window] enabled` as config.toml says now; null when the file cannot be read or is invalid. */
+async function windowEnabled(ports: DoctorPorts): Promise<boolean | null> {
+  try {
+    const resolved = resolveConfigFile(ports.app, await ports.app.readConfig())
+    return resolved?.ok === true ? resolved.config.window.enabled : null
+  } catch {
+    return null
+  }
+}
+
 export async function runDoctor(
   ports: DoctorPorts,
   store: StateView | null,
@@ -672,8 +727,8 @@ export async function runDoctor(
   const context = await checkContext(ports)
   return [
     ...platformChecks(ports.setup),
-    ...(await signInChecks(ports, context)),
-    ...(await serviceChecks(ports, store, openFailure)),
+    ...(await signInChecks(ports, context, await pinnedAccount(ports))),
+    ...(await serviceChecks(ports, store, openFailure, await windowEnabled(ports))),
     ...stateDatabaseChecks(openFailure),
     ...(await fileChecks(ports)),
     ...(await approvalChecks(ports)),

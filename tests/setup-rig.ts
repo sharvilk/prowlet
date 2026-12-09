@@ -47,6 +47,10 @@ export type Options = {
   claude?: Ran
   /** `launchctl bootstrap` / `systemctl enable` result. */
   load?: Ran
+  /** The results of the first `launchctl bootstrap` calls, in order; later calls give `load`. */
+  bootstrapResults?: Ran[]
+  /** What `launchctl managername` prints (default `Aqua`, a screen session); `fail` makes it fail. */
+  session?: string
   /** Which call to sleep (counting from 1) records a fresh watch pass; never when absent. */
   passOnSleep?: number
   loaded?: boolean
@@ -58,6 +62,8 @@ export type Options = {
   enabled?: boolean
   /** A live PRowlet (not the service) or the service itself holds the lock, with this process id. */
   lockHeldBy?: number
+  /** Replaces the lock reader, to count its reads or make them fail. */
+  lockInspect?: () => Promise<{ held: false } | { held: true; pid: number }>
   /** Which call to sleep records a failed watch pass with this failure kind instead. */
   failOnSleep?: { call: number; kind: 'token_unavailable' | 'network' }
   /** Which call to sleep leaves a review claimed (state `reviewing`) instead. */
@@ -157,6 +163,11 @@ export async function rig(options: Options = {}) {
             ran(0, `dev.prowlet.service = {\n\tpid = ${options.servicePid}\n}\n`),
           )
         }
+        if (line === 'launchctl managername') {
+          return Promise.resolve(
+            options.session === 'fail' ? ran(1) : ran(0, `${options.session ?? 'Aqua'}\n`),
+          )
+        }
         if (line.startsWith('systemctl --user show --property=ActiveState')) {
           return Promise.resolve(
             ran(
@@ -186,7 +197,10 @@ export async function rig(options: Options = {}) {
           line.startsWith('launchctl kickstart') ||
           line.startsWith('launchctl kill')
         ) {
-          const result = options.load ?? ran(0)
+          const scripted = line.startsWith('launchctl bootstrap')
+            ? options.bootstrapResults?.shift()
+            : undefined
+          const result = scripted ?? options.load ?? ran(0)
           if (result.exit.code === 0) state.loaded = true
           return Promise.resolve(result)
         }
@@ -212,12 +226,14 @@ export async function rig(options: Options = {}) {
       },
       lock: {
         acquire: () => Promise.reject(new Error('no lock may be taken in this test')),
-        inspect: () =>
-          Promise.resolve(
-            options.lockHeldBy === undefined
-              ? { held: false as const }
-              : { held: true as const, pid: options.lockHeldBy },
-          ),
+        inspect:
+          options.lockInspect ??
+          (() =>
+            Promise.resolve(
+              options.lockHeldBy === undefined
+                ? { held: false as const }
+                : { held: true as const, pid: options.lockHeldBy },
+            )),
       },
       openStore: () => Promise.resolve({ ...store, close: () => undefined } as WatchStore),
       openStateReadOnly: () =>

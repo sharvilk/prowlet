@@ -36,6 +36,7 @@
 import { NO_APPROVE_LABEL, hasLabel, onSkipList } from './approvalGates.js'
 import { holdHasRecord, holdNeedsRead, nextHoldCheck, reDecideHold } from './approvalHolds.js'
 import type { ApprovalPassDeps, HoldEnv } from './approvalHolds.js'
+import { sameLogin } from './account.js'
 import { stillRequested } from './gate.js'
 import { getPullWithText } from './github-api.js'
 import type { PullWithText } from './github-api.js'
@@ -55,6 +56,7 @@ import { findViewerReviews, listReviews } from './publishFacts.js'
 import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
 import type { PostSettings } from './watch-scope.js'
+import type { WithdrawWriter } from './review-writer-types.js'
 import { withdrawApproval } from './withdraw.js'
 import type { WithdrawReason } from './withdraw.js'
 import type { GithubHttp, StoredApprovalHold, StoredOutcome, WatchStore } from './watch-ports.js'
@@ -108,6 +110,8 @@ export type HeadMovePassDeps = {
   limits: Pick<Limits, 'pullsPerPass' | 'reservedNonApprovalPulls' | 'holdsPerPass'>
   /** A dry run queues nothing and raises nothing: it writes one history line saying what it would have done. */
   dry: boolean
+  /** The pinned GitHub account: a stored login that is not this one is not known yet, and the pass waits. */
+  account: string
   /**
    * What the last pass logged, kept by the caller and updated by the pass, so a line that would repeat
    * is not written again until it changes. A caller without one logs every time.
@@ -230,6 +234,8 @@ const SHARED_FAULT: ReadonlySet<string> = new Set([
   'network',
   'auth',
   'token_unavailable',
+  'account_unavailable',
+  'account_mismatch',
   'rate_limited',
 ])
 
@@ -497,7 +503,14 @@ async function applyWithdraw(
     c.report.wouldWithdraw++
     return true
   }
-  const done = await withdrawApproval(approval.writer(), {
+  let writer: WithdrawWriter
+  try {
+    writer = approval.writer()
+  } catch {
+    // No writer is handed out once a stop is asked for: the withdrawal waits for the next pass.
+    return false
+  }
+  const done = await withdrawApproval(writer, {
     repo,
     number,
     reviewId: decision.reviewId,
@@ -623,7 +636,7 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
     if (deps.memory !== undefined) deps.memory.unread = ''
     return report
   }
-  if (login === null) {
+  if (login === null || !sameLogin(login, deps.account)) {
     log({ repo: null, number: null, headSha: null, detail: NO_LOGIN_LINE })
     return report
   }

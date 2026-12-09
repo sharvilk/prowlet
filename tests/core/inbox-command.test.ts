@@ -24,7 +24,9 @@ beforeEach(async () => {
 })
 afterEach(() => store.close())
 
-function ports(config: ConfigFile = { kind: 'missing' }): { ports: Ports; tokenReads: number[] } {
+const PINNED: ConfigFile = { kind: 'text', text: '[github]\naccount = "octo-owner"\n' }
+
+function ports(config: ConfigFile = PINNED): { ports: Ports; tokenReads: number[] } {
   const tokenReads: number[] = []
   const base = fakePorts({ clock: fixedClock(T0) })
   return {

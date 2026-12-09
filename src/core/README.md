@@ -25,6 +25,7 @@ One pass: watchOnce(deps)                                                       
         │
         ▼
  identity, once a day, at each `start` and `run --once`, and on the pass after a 401:  GET /user  +  GET /user/teams            (teams unreadable → noted, see below)
+        │   /user must answer as the pinned account (case-blind), else the pass fails as `account_mismatch` and the cached token is dropped
         │
         ▼
  notifications ───────────────────────────────────────────────────────────────┐
@@ -125,6 +126,8 @@ teams = false                        # requests made to the owner's teams do not
 approve = false                      # true: PRowlet may approve here, behind every gate (needs publish = "post"; off in code until the owner switches it on)
 accept_stale_approval = false        # true: approve even where a new push does not dismiss an approval (or the rule cannot be read)
 hold_for_others = true               # false: approve even while another reviewer's request for changes stands (default true)
+approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
+topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow), "always", "never"
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 
@@ -140,7 +143,7 @@ only adjust settings.
 
 `publish` is `"post"` or `"draft"`; anything else (a boolean, another word, a different case) is refused with a line
 naming the setting. Absent means `"draft"`, so an upgrade never starts posting under the owner's name on its own, and
-there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true`, `accept_stale_approval` and `hold_for_others = false` are refused on an `owner/*` entry at parse time (`hold_for_others = true` is harmless there) (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams` and `publish` stay allowed on a wildcard. The exact
+there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true`, `accept_stale_approval` and `hold_for_others = false` are refused on an `owner/*` entry at parse time (`hold_for_others = true` is harmless there) (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams`, `publish` and `topup` stay allowed on a wildcard. `approve_requires_full_read = true` is allowed there too, but `approve_requires_full_read = false` is refused on a wildcard for the same reason: loosening the approval guard is a choice for one named repository. `approve_requires_full_read` takes true or false and `topup` one of `"for_approval"`, `"always"` or `"never"`; anything else is refused with a line naming the setting. The exact
 entry wins over the wildcard as a whole entry, like `teams`: an exact entry replaces the wildcard entirely, so it must
 repeat `publish = "post"` to post, and one that does not name `publish` reads `"draft"`, the default. Two entries that
 differ only in case name one repository and are refused.
@@ -331,7 +334,7 @@ naming its key, never a silent default):
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
 | `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
-| `review_model` | the model every pass runs on (`--model`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
+| `review_model` | the model every pass but the trace runs on (`--model`; the trace runs on `[review] trace_model`, and follows this one when that is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
 
 `review_model` is under `[schedule]` rather than a new table because it travels the same way as `review_budget_usd`: through
 `ScheduleConfig` and `panelOptionsFor` into the panel's options. Both limit what one review costs, and a second table
@@ -341,7 +344,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights correctness 3, intent 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2).
+run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2).
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
 default is `run` because `ps` exists everywhere a Mac or a typical Linux server runs, and a machine without it (a
@@ -805,6 +808,8 @@ A failed pass returns a `WatchFailure { kind, message, retryAfterMs? }` in its r
 | kind | When | message |
 | --- | --- | --- |
 | `token_unavailable` | `gh` missing, signed out, timed out, or printed something that is not a token | "the GitHub CLI (`gh`) was not found; install it and run `gh auth login`", "`gh auth token` gave no token: <first line of gh's complaint>; run `gh auth login`", "`gh auth token` took too long", "`gh auth token` printed something that is not a token" |
+| `account_unavailable` | `gh` has no sign-in for the pinned account, is too old for `--user`, or gave no token (ports README, "gh-token.ts"), or the token is asked for before any account is pinned | the fixed sentences in the ports README: "`gh` has no sign-in for @<login>, the account PRowlet acts as; run `gh auth login` and sign in as that account", "the GitHub CLI (`gh`) is too old to pick an account (`gh auth token` has no `--user`); upgrade it, then run `prowlet doctor`", "`gh` gave no token for @<login>, ...", "config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`" |
+| `account_mismatch` | `GET /user` answered as another login than the pinned one; also, as a claim failure only (never stored as a pass failure), a claim that found no checked login for the pin | "GitHub answered as another account than @<login>, the one PRowlet acts as, so it stopped all GitHub work; check `gh auth status` shows @<login> signed in (a renamed account needs `prowlet init` again)" |
 | `auth` | GitHub answered 401 | "GitHub rejected the token (401); sign in again with `gh auth login`" |
 | `forbidden` | 403 that is not a rate limit (on one pull request: recorded as a skip with GitHub's message, not a pass failure; elsewhere: the pass failure; at claim: an attempt is counted against the job) | "GitHub refused the request (403): <GitHub's message, 200 characters at most>"; "GitHub says not found (404); the token may not see it" (an organisation's single sign-on rule comes through in GitHub's own message) |
 | `rate_limited` | 429, or a 403 with `Retry-After`, an exhausted limit, or a secondary-limit message | "GitHub is rate limiting this token; waiting" (`retryAfterMs` carries the wait) |
@@ -812,6 +817,46 @@ A failed pass returns a `WatchFailure { kind, message, retryAfterMs? }` in its r
 | `server` | a 5xx (on one pull request: counted, not a pass failure; the third failed read skips it as `unreadable` with this message as its detail; elsewhere: the pass failure; at claim: an attempt counts only when 15 minutes have passed since the last one that counted, for any job, and a whole claim has worked since (every GitHub read it made answered), so one outage counts once, and a job given up on stores the fixed reason `claim:server`, shown as "GitHub kept answering with an error when it was read") | "GitHub had a problem (503); will try again" |
 | `bad_request` | a 422 (on one pull request: handled like a 5xx above) | "GitHub rejected the request (422): <message>" |
 | `bad_response` | an envelope or a pull request with a missing field or the wrong shape, an unknown status, a response over 8 MiB | "GitHub sent something unexpected (pull.head.sha)". The one pull request is skipped as `unreadable` and looked at again when it changes or after six hours; the rest of the pass goes on |
+
+**The pinned account** (`account.ts`, `watcher.ts`, `command-start.ts`). `[github] account` is the login PRowlet acts as, and
+it is required: `resolveConfig` refuses a file without it with one issue, no key and no line, the fixed sentence
+"config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`" (so `status`, `run`,
+`start`, `review` and every other stateful command stop before opening the database; `doctor` lists it under
+`config.read`). Only `init` reads a file without it, through `resolveUnpinnedConfig`, to pin it. The identity step
+compares `/user`'s login with the pin, ignoring case. On a mismatch the pass stops with `account_mismatch` before anything is
+stored or read under the wrong login (the login in the state is not replaced), the watcher calls `forgetToken` (so the
+next pass asks `gh` again, not the cache), and the identity is read again on the next pass; a login kept in the state that
+is not the pinned one is not trusted either, so a newly pinned config is checked on its first pass. A failed pass stops
+the whole turn, as for `auth`: no claim, no review, no head-move pass, no write, and the notify sender reads nothing
+from GitHub (an item waiting for a reminder or a touch look is held back; a notice about PRowlet itself and every
+notification already recorded still go out, since the state database answers those).
+
+`account_unavailable` (the token for the pin could not be had) ends the pass the same way. `raiseAccountFailure` raises one
+`needs_you` notification with no pull request when a pass first ends in either failure (the previous pass had not): for a
+mismatch the title is "GitHub is answering as another account" and the summary the mismatch sentence, with episode
+`account_mismatch:<time>`; for an unavailable account the title is "PRowlet cannot use its GitHub account" and the summary
+the failure's own fixed sentence, with episode `account_unavailable:<time>`. It is raised once while the failure goes on
+and again if it returns after a pass that worked. The inbox lists it while `lastFailure` has that kind
+(`conditionStands` in `touched.ts`) and drops it once a pass works; if it is still failing four hours later, the one
+reminder is sent, and none once a pass has worked. `status` shows the stored failure's sentence on its `account` row
+(`watchFailureDetail`), and `doctor` shows it on the heartbeat row.
+
+When a running service reads a changed `[github] account` (`turn()` in `command-start.ts`) it pins the token source to
+the new login and clears the stored `login`, `teamIds` and `identityCheckedAt`, because they belong to the old account.
+A claim is refused (`claimReviewJob` throws `account_mismatch` with "GitHub has not yet been checked to answer as
+@<login>, the account PRowlet acts as; no review starts until the next pass has checked it, and the job stays
+queued", before it takes any job) unless the stored login is set and equals the pin, ignoring case. Publishing without a
+stored login leaves the review a private draft for the owner (`unknown_viewer`) and the head-move pass waits ("head moves:
+the signed-in login is not known yet, so the pass waited"), so nothing is claimed, posted, approved or moved under the
+old identity before the next pass has asked `/user` for the new pin. A process that boots with a stored login that is
+not the pin (`prowlet init` moved it and restarted the service) clears the same three fields in `forgetIdentity`, and the
+head-move pass takes a stored login that is not the pin, ignoring case, for "not known yet" (`HeadMovePassDeps.account`),
+so even a first pass whose `/user` read worked but whose teams read the request reserve refused cannot dismiss or approve
+with the old login's checks. The publish step reads the stored login through the same check and sees none for another
+account's. After a pin moves to another account, the old account's pending drafts stay on GitHub under that account:
+each leaves the inbox at its next check (the reminder or the sweep) when the new account can read the pull request,
+because the review read returns 404 for another author's pending review (`readTouch`); one on a pull request the new
+account cannot read stays listed, because the pull read itself fails and the item is only deferred.
 
 Events a pass reports once: `first_start`, `baseline_listed`, `notifications_unavailable`, `notifications_restored`,
 `teams_unreadable` (the token cannot list the owner's teams, so a request made only to a team is skipped as
@@ -846,7 +891,7 @@ recorded and counted in `forbiddenRefused`), the `result` line is checked as the
 tool call is kept (file text is not; a Glob's pattern is, since a path can hide in it). `tripwire.ts` then checks every pass's calls (lenses, cross-examination, verifier), including the calls a failed pass made before it failed (`parseStream` attaches them to its failures, and the panel removes them again): a call that worked on a path outside the checkout fails the review as `outside-read` with a fixed detail, never retried; a refused one is counted on the pass record. `engineArgs.ts` gives every pass, and the clear check, one inline `--settings` argument whose `permissions.deny` lists `Read(...)` rules for his credential folders, the state folder and Claude's own folder (see `HOME_READ_DENY`). A malformed stream (a repeated tool call id, a result with no earlier call, a non-boolean `is_error`) fails as `not-json`. A usage limit in a stream is read only from the `result` line's text, `system`
 lines and standard error, never from the model's text or tool results.
 `coverage.ts` turns the Read records, `parseDiff`'s hunks and the changed-file list into `PanelResult.coverage`: files
-and hunks read, files not read, `binaryFiles` (exempt media and font files, listed as not opened, never required and never a stop by themselves; every other binary, and a media file at an executable mode, is required and always stops the review, found by git's Binary line or by a NUL byte in the first 8,000 bytes of a file with no content diff), and `noRead` when no successful Read of a changed file happened. The model's answer is not an input to it. `filesRead` lists the files some Read opened successfully (the panel uses it for the verifier's own pass). The panel works coverage out twice: after the lenses, to pick the top-up's targets (each required file no Read covered in full, other than the ones no Read can ever cover: a link, a submodule, a non-regular file, a binary; a file is listed with its uncovered hunks, part-read or unopened; only a file with no hunks at all, such as a rename, is listed without any), and at the end from the Reads of the lenses and the top-up together, which is the coverage the gate sees. Cross-examination and verifier Reads never count. The
+and hunks read, files not read, `binaryFiles` (exempt media and font files, listed as not opened, never required and never a stop by themselves; every other binary, and a media file at an executable mode, is required and is always reported as unread (it holds an approval back, and never stops the review), found by git's Binary line or by a NUL byte in the first 8,000 bytes of a file with no content diff), and `noRead` when no successful Read of a changed file happened. The model's answer is not an input to it. `filesRead` lists the files some Read opened successfully (the panel uses it for the verifier's own pass). Both take the checkout as every spelling of its folder: the temp folder is reached through a link on macOS (`/var` is `/private/var`), and Claude Code reports each Read's path by the real folder, so the panel passes the linked root and the real root (`realRoot`, when it differs) and a path inside either counts as inside; a path outside both stays outside, and the `.` and `..` rules are the same for each. Passing only the linked root made every Read count as outside and every file look unread. The panel works coverage out twice: after the lenses, to pick the top-up's targets (each required file no Read covered in full, other than the ones no Read can ever cover: a link, a submodule, a non-regular file, a binary; a file is listed with its uncovered hunks, part-read or unopened; only a file with no hunks at all, such as a rename, is listed without any), and at the end from the Reads of the lenses and the top-up together, which is the coverage the footer and the approval guard see (it is not stored in the history); the gate does not read it. Cross-examination and verifier Reads never count. The
 stream shape, the per-pass 32 MiB output cap, the coverage rules and every failure are in
 [../README.md](../README.md#the-stream-the-tool-call-record-and-coverage).
 
@@ -1114,14 +1159,16 @@ fixed list sends them to the owner.
 | 16 | The diff was too big for the prompt | needs-you | `too_big` | no |
 | 17 | The review text was redacted (a redaction count above zero) | needs-you | `redactions` | no |
 | 18 | The gate's reasons include `forbidden_tool_attempt` (the review tried a tool call it was not allowed, a sign the pull request may have steered the model) | needs-you | `steered_tool_call` | no |
-| 19 | The gate gave any other reason | needs-you | `gate_reasons` | yes |
+| 19 | The gate gave any other reason (`nothing_to_read` or `severity_split`; `no_read_call` and `coverage_gap` no longer exist: what the reviewer opened is reported, and holds an approval back, but does not stop a review) | needs-you | `gate_reasons` | yes |
 | 20 | The gate is PASS but a blocking finding is counted | needs-you | `inconsistent_verdict` | no |
 | 21 | The gate is STOP | needs-you | `gate_stop` | yes |
 | 22 | A changed file is on the fixed list (below) | needs-you | `sensitive_files` | yes |
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
 | 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
-| 25 | PASS with no blocking or dropped findings, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 24b | PASS with a nit the verifier lowered (corrected from above a nit to a nit; `lowered` counts them, and they are in `nits`), and nothing dropped or questioned | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (a lowered finding holds an approval like a refuted one; a missing, negative or fractional `lowered` is a malformed verdict) |
+| 25 | PASS with no blocking, dropped or lowered findings, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
 | 27 | Any other clean PASS | silent, and a "no findings" notice is due | `clean_pass_not_approved` | - |
@@ -1355,8 +1402,18 @@ hold, or `null` when every one does. The policy runs it when a review ends (row 
 before an approval is written (the "last look"), and the head-move pass runs it again over facts read now to approve a review
 that was held back by the state alone or by another reviewer's request. Three callers, one list, and one mapping from what a caller read to the gates' facts:
 `approvalFactsNow(input)` (settings in force, the pull request as it is, the pin, the pause, both switches, the reviewed
-head and base, the state). The first five gates need nothing from GitHub and are `localApprovalBlock`: a caller that
+head and base, the state, and `unreadHolds`). The first five gates need nothing from GitHub and are `localApprovalBlock`: a caller that
 can stop on them reads nothing (the head-move pass does that for a held approval).
+
+`unreadHolds` is true when the repository's `approve_requires_full_read` holds and the review left a required changed
+file unread. Each caller works it out itself and reads the setting afresh: the policy from the verdict's `unreadFiles`
+and the approval input's `requireFullRead`; the last look from the plan's unread files and `config.toml`; the head-move
+pass from the `unread` flag stored on the hold row (written when the Comment was posted, in the `approval_holds` table's
+`unread` column, so a hold made while the guard was off still waits on the setting) and `config.toml`. Gate `unread` sits
+before every pull-request gate, so with the guard on a partly read review whose checks are pending is never held for
+later, and a hold made while the guard was off is not approved after the guard is turned back on. With the guard off, a
+review whose files were read from the diff only can be approved, including a changed link, submodule pointer, binary
+or case-twin path that no Read could open; that is the owner's choice per repository.
 
 ```text
  order  gate                          reason (NotApprovedWhy)   the short Comment says (posted)                        a draft says (exact)
@@ -1369,6 +1426,7 @@ can stop on them reads nothing (the head-move pass does that for a held approval
    7    owner still requested         not_requested             approval is held by the reviewer's settings            you are no longer a requested reviewer
    8    no `no-ai-approve` label      label                     the pull request has the no-ai-approve label           (same)
    9    `intent` lens ran             lens                      approving is left to the reviewer                      the intent check did not run
+  9a    full read, or the guard off   unread                    `N changed files were reviewed from the diff only`     (same; the count is the footer's unread list)
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
   12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
@@ -1573,7 +1631,7 @@ was given because a team was asked (``Reviewed because the `<slug>` team was ask
 when the slug cannot be read) and the pull request's state notes as a list (`prState.ts` builds each note once, with its sentence and whether it blocks
 an approval; a posted Comment lists only the notes that block and are about the pull request, never the owner-side stale-approval notes, a draft lists them all). The body ends with the footer, `Posted by
 PRowlet for @<owner> · reviewed at <sha>` for a Comment or `Drafted with PRowlet, checked and sent by @<owner> ·
-reviewed at <sha>` for a draft (anything left pending, such as a Comment the last look refused, gets the drafted footer), then a line naming the lenses that ran, a line `Reviewed from the diff only: ...`
+reviewed at <sha>` for a draft (anything left pending, such as a Comment the last look refused, gets the drafted footer), then a line naming the lenses that ran (the trace and the top-up appear in it when they ran), a line `Reviewed from the diff only: ...`
 naming the files no Read opened in full, the deleted files (`(deleted)`) and the exempt binary files (`(binary, not
 opened)`), and last the hidden marker `<!-- prowlet:reviewed-head=<sha> -->` (see the marker section above). The marker is
 added after all other text is final and is the last non-blank line, which is the only place `readMarker`
@@ -1682,11 +1740,24 @@ This is where `prowlet run --once` and `prowlet start` meet the publisher. After
 GitHub, then records the answer with the job in one `finish` transaction. `publishStep` itself never touches the store.
 It never throws: a fault inside it ends as a needs-you notice.
 
+**The record of the review.** Once `finish` has closed the job (and not for a dry run), `finishReviewed` builds a
+record of the review (`keptReview.ts`: `buildReviewRecord`) and hands it to `store.saveReviewRecord`, which writes it
+and the pull request's `pull_retention` row in one transaction (ports README, "The review record, the questions and
+retention"). The record holds the gate and its reasons, the findings as cleaned text and as JSON, the coverage (files read in
+full, files worked from the diff only), the lenses that ran, the review body PRowlet sent to GitHub, what was posted,
+the model, cost and tokens, and the finish time. The body is the one the publisher built and sent: `publisher.ts` returns it on its `drafted`, `posted`, `approved`, `kept_as_draft` and `approval_failed` outcomes (and, when GitHub's answer was lost and the review was found posted, the body of the last attempt), and `liveEffect` puts it on the step's result as `draftText`; a write GitHub refused returns none. Every text is cleaned
+again in `cleanForRecord` (`stripHidden`, `redactSecrets`, `redactHomePaths`) before it is stored. The record is a note
+about the review, never part of it: it is written after the job is closed, a failure to build or save it is caught and
+becomes one history line, `the record of this review was not kept`, and the job, the outcome, the notification, the
+exit code and the output are exactly what they would have been without it. `retention.ts` holds the `[rereview]` setting and
+`pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`; nothing calls
+it yet.
+
 ```text
  review ends ok ── stop requested meanwhile? ─ yes ─► job back in the queue, nothing read or written
         │ no
         ▼
- panelVerdict(panel)             gate: the chair's PASS, REVISE or STOP, as the panel decided it; a result that contradicts itself (a PASS with an unread file, a blocking nit, fewer than two passes) gives no verdict
+ panelVerdict(panel)             gate: the chair's PASS, REVISE or STOP, as the panel decided it; a result that contradicts itself (a PASS with a blocking finding, a blocking nit, fewer than two passes) gives no verdict; unread files are not a contradiction, they are counted in the verdict's `unreadFiles`
         │                         reasons: the panel's own reasons without `surviving_finding` (that is the blocking count); a refused tool call is `forbidden_tool_attempt`, so the policy sends the pull request to its owner (steered_tool_call) and writes no draft
         │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about, dropped = the refuted ones the verifier dropped after reading the file
         │                         lenses: the lenses that ran   notOpened: deleted and exempt media files, plus required files no Read opened in full
@@ -1872,8 +1943,8 @@ Known limits:
 - One approval attempt per head: the record is never removed, so after a failure that surely made no review (a refusal, a rate limit) the head is not retried; the owner is told and approves it himself if he wants.
 - The last look is a check, not a lock: the pull request can still move between it and GitHub receiving the Comment. The request names the reviewed commit (`commit_id`), so a Comment that lands just after a push is still a review of the head that was read, and GitHub shows it as made on an older commit.
 - A posted review records a `posted` outcome (job column `outcome`, store version 12). Like a draft's, it makes a later push wait for a re-request, and as the newest record of the pull request it stops an older needs-you record from queueing a re-review and posting again on every later push. Posting removes the owner from the requested reviewers, so a new review of the pull request needs a new request.
-- The footer lists the lenses that ran and the files reviewed from the diff only (deleted files, exempt media and font files, and required files no Read opened in full). `Reviewed from the diff only: none.` means the panel's coverage proof found every required file read in full, not that the footer proves it: the footer's list is capped at 50 files followed by `and N more`, and is not the coverage record. A panel STOP (an unread or binary or twin-path file, no Read, a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
-- A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun (its reads of the pull request, its commits and its reviews, and its one write), a stop no longer stops it: the step finishes, including any draft it decided to write, the job is recorded `done`, and the run then exits.
+- The footer lists the lenses that ran (the trace and the top-up included, when they ran) and the files reviewed from the diff only (deleted files, exempt media and font files, and required files no Read opened in full). `Reviewed from the diff only: none.` means the panel's coverage proof found every required file read in full, not that the footer proves it: the footer's list is capped at 50 files followed by `and N more`, and is not the coverage record. A panel STOP (a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
+- A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun, a stop does not cut it short but starts no new attempt. The step's attempt is its approval record (when it approves), its first write, the retry without inline comments or the draft that stands in for a failed approval, and the reads that confirm an ambiguous failure; the stop is looked at once, before the attempt's first step (`stopGate.ts`). A stop before that sends nothing, writes no approval record, puts the job back to `queued` with no attempt and the day given back (`the review was stopped: back in the queue`, the same history line as any stopped review; `<repo>#<n> was stopped and is back in the queue` on the screen), and the next start reviews it again and posts it once (it looks at the pull request's reviews before it writes, so a review sent earlier is found, never repeated). A stop after that lets the whole attempt finish, the job is recorded `done` and the run then exits; the reads that confirm an ambiguous failure can take longer than the service's `ExitTimeOut`, and an attempt killed there is recovered by the next start the same way. (The attempt the stop interrupted is still counted as a `done` attempt in the usage history, because the review's cost was real and is recorded before the publish step.) The head-move pass looks each time it takes a writer (once for each withdrawal and each held approval): after a stop it is handed none, so a held approval keeps its hold and a withdrawal waits for the next pass.
 - While PRowlet's draft for an earlier head is still pending, the owner is still a requested reviewer (a pending review is not a review), so every new head is queued and reviewed in full, and that paid review cannot be posted: GitHub allows one pending review per account per pull request. Each such head raises the earlier-draft notice once. The refused review records no outcome, so it never becomes the newest record, and the head-move pass adds no re-review of its own for that draft: a newest draft record waits for a re-request, and for a newest needs-you record that came with a draft the pass reads the pull request's reviews first and waits while a PRowlet draft is pending. This does not change the watcher's queueing above: while the owner is still a requested reviewer, each new head is still reviewed once and cannot be posted. A newest needs-you item with no draft (one that wrote nothing, or one recorded after the pending reviews could not be read) is re-reviewed on a later push only while the owner is still a requested reviewer or reviewed the pull request himself; once someone removed him without his review, no later push is re-reviewed. The head already reviewed is not reviewed again (a re-request is a duplicate; `prowlet review` says it was already reviewed). Deleting PRowlet's own earlier draft is not built yet.
 - A facts read that fails after the review goes to the owner as `needs_you`, whatever the cause, including a plain network error: the review is already paid for and is not repeated.
 - A write failure is never retried: the job is done and the owner is told. Retrying the write alone would need the findings kept per job.
@@ -2189,11 +2260,16 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-status.ts   command-queue.ts   command-review.ts   command-pause.ts   command-log.ts   command-run.ts   command-start.ts
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
+ command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
+ command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
+ localApi.ts         the local API (reads, plus the window's four actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
+ command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
  history.ts          every sentence shown about the queue and the history (fixed text, a table per kind)
  reviewRecord.ts     the one place a review result is read: findings kept, or the failure
+ stopGate.ts         the one stop check in front of GitHub writes: `attemptGate(stop)` decides once, at a publish attempt's first step, and `gateWriter` makes every writer call ask it; once it said yes the whole attempt finishes, once it said no every call answers `refused_after_stop` (nothing sent; not an ambiguous failure)
  lockfile.ts         is a lock file still held? (from ps's program name and start time)
  ports.ts            also SignalSource (SIGINT, SIGTERM and SIGHUP; run --once and start turn one into an abort) and Sleeper (waiting a stop can end)
 ```
@@ -2201,15 +2277,17 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | File | Decides |
 | --- | --- |
 | `toml.ts` | A strict reader for the part of TOML the configuration uses: tables, quoted and dotted keys, text in `"` or `'`, whole numbers, decimals, `true` and `false`, lists of text (over several lines, with comments). Anything else (arrays of tables, inline tables, multi-line text, dates, lists of numbers, hex, underscores in numbers) is an error that names the line (and the key only when it is a setting PRowlet knows) and never repeats a value. A stray line is reported as ``line N: a line that is not `key = value` ``; also refused: a list missing a comma across a line break, a table that dotted keys already defined and a header then reopens, a lone carriage return as a line break, a delete character in text, and a byte-order mark (`the file starts with a byte-order mark; save it as plain UTF-8`). A new dependency was not added: the subset is small, a general parser would accept syntax PRowlet must refuse, and a configuration that holds a webhook address is read by code that can be audited in one file. |
-| `config.ts` | `resolveConfig(text, systemTimeZone)`: the tree into `ProwletConfig`, or every problem as `{ key, line, message }`, sorted by line. An unknown key anywhere is an error; a string where a switch belongs (`macos = "true"`) is an error, never "off"; the webhook address goes through the notifier's own check and is never echoed. An empty file is the defaults: nothing watched. |
+| `account.ts` | The pinned account's case-blind comparison and every fixed sentence about it (signed out, no token, `gh` too old, mismatch, no pass has checked the login yet, no account in `config.toml`, `init` finding no account to pin). |
+| `config.ts` | `resolveConfig(text, systemTimeZone)`: the tree into `ProwletConfig`, or every problem as `{ key, line, message }`, sorted by line; a file with no `[github] account` is one problem, the fixed sentence with no key (`resolveUnpinnedConfig` reads such a file with a null account, for `init` alone). An unknown key anywhere is an error; a string where a switch belongs (`macos = "true"`) is an error, never "off"; the webhook address goes through the notifier's own check and is never echoed. |
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
+| `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
 | `command-approvals.ts`, `approvalSwitch.ts` | `prowlet approvals off \| on \| status`: the owner's approval switch, a stored `approvalsOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `approvals` history row, and say when it already is so; `status` shows the switch, the switch in code and each repository whose entry has `approve = true` with its `publish` setting and whether `accept_stale_approval` accepts the stale-approval rule (it reads nothing from GitHub; `doctor` reads the rule). Off makes every would-be approval a Comment at once, also at the last look right before one is posted. Anything but one of the three words is a usage error (exit 2). |
 | `withdraw.ts` | `withdrawApproval(writer, { repo, number, reviewId, why })`: one dismissal of PRowlet's own approval with a fixed message per reason (`head_moved`, `stopped`, `closed`), ok only when GitHub's answer says `DISMISSED`, else a fixed failure kind (`not_dismissed`, or the writer's kind, or `internal` for a throw). The caller has proven the review is PRowlet's approval (`headMoves.ts`); the head-move pass and `scripts/approval-probe.mjs` both call it. |
-| `command-doctor.ts`, `doctor-checks.ts`, `doctor-approval.ts`, `doctor-config.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. `doctor-config.ts` is the one place the checks read `config.toml` through the strict reader (`resolveConfigFile`); `doctor-approval.ts` is the stale-approval check built on the state reader. |
+| `command-doctor.ts`, `doctor-checks.ts`, `doctor-approval.ts`, `doctor-config.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. `service.ts` writes the macOS agent file with `ExitTimeOut` 180 (`EXIT_TIMEOUT_SECONDS`: an approval can make three writes, 45 s each at its limits, 135 s, plus 15 s for the lock release and ending a review in flight: 150 s, rounded up; install and remove give `launchctl bootout` 210 s and a reload does not bootstrap while the old job is still loaded; the confirming reads after an ambiguous failure can exceed it and are recovered by the next start), so launchd waits that long after SIGTERM before SIGKILL; `doctor-service.ts` warns with `service.stop_wait` when the installed file lacks it; `installService` compares the whole file, so an installed file without the key is rewritten and the service reloaded by `prowlet service install` or `prowlet init`. The systemd unit needs no setting: its default stop wait is 90 s. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. `doctor-config.ts` is the one place the checks read `config.toml` through the strict reader (`resolveConfigFile`); `doctor-approval.ts` is the stale-approval check built on the state reader. |
 | `lockfile.ts` | `lockHolder`: a lock is live only when the process exists, its program is `node` or `prowlet`, and it started when the lock says; anything else is stale. |
 
 ### The configuration file (`~/.prowlet/config.toml`)
@@ -2224,6 +2302,8 @@ teams = true                   # review requests made to your teams count
 approve = false                # approving needs publish = "post", the owner's switch (`prowlet approvals`) and the switch in code
 accept_stale_approval = false  # true accepts a base branch that keeps an approval after a push, and one whose rule cannot be read
 hold_for_others = true         # false lets PRowlet approve over another reviewer's standing request for changes
+approve_requires_full_read = true  # an approval needs every required changed file read in full (default true)
+topup = "for_approval"         # the pass that opens unread files: "for_approval" (default), "always" or "never"
 publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 
 [skip]
@@ -2243,12 +2323,19 @@ interactive_unknown = "run"
 macos = false
 webhook = ""
 
+[github]                       # written by `prowlet init`
+account = "octo-owner"         # the login PRowlet acts as (`gh auth token --user`); required
+
 [clones]                       # PRowlet's own clone store under the state folder
 max_gib = 20                   # a new clone is refused once the store is this big; no limit unless set, 0 is none
 
+[window]                       # the local API of `prowlet start` (localApi.ts), 127.0.0.1 only
+# enabled = true               # false: `start` starts no local API and opens no port; takes effect at the next start
+# port = 47615                 # 1024 to 65535; takes effect at the next start
+
 [limits]                       # limits.ts: every key off until set, 0 is none (a whole number)
 # max_diff_chars = 500000      # a longer diff ends as too big
-# max_verified_findings = 20   # more findings skip the verifier
+# max_verified_findings = 20   # the verifier checks at most this many findings, the most severe first
 # max_commits = 250    # more commits: not reviewed
 # prompt_body_chars, prompt_commit_chars, prompt_commits_total_chars, prompt_review_md_chars   cut the prompt's text
 # footer_files = 50
@@ -2262,30 +2349,59 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
 
 [timeouts]                     # giveUp.ts: minutes above 0, at most 35791 (Node's timer limit); the built-in value shown
-# lens_minutes = 10
+# trace_minutes = 20
+# lens_minutes = 15
 # topup_minutes = 5
-# cross_minutes = 5
-# verify_minutes = 5
+# cross_minutes = 10
+# verify_minutes = 10
 # git_network_minutes = 10
 # clone_minutes = 30
+
+[review]                       # reviewSettings.ts
+# trace = true                 # the trace pass that runs first on every review
+# trace_model = "opus"         # the model the trace runs on; "review_model" = the lenses' model
 
 [retries]                      # giveUp.ts: whole numbers, 1 or more; the built-in value shown
 # claim_attempts = 3
 # read_attempts = 3
 # usage_limit_repeats = 5
+
+[rereview]                     # retention.ts: days a closed pull request's review record is kept
+# keep_review_days = 7         # a whole number of days; 0 keeps them for ever
 ```
 
 The schedule settings live in `[schedule]`, not in `[watch]`: `[watch]` is what to discover (and the watcher rejects
 any key it does not know), `[schedule]` is when a review may start. Keys the earlier product sketch showed but nothing
-reads yet (`engine`, `auth`, `[github]`, `watch.interval`, a repository's `lane`) are errors too, so a setting that does
+reads yet (`engine`, `auth`, `watch.interval`, a repository's `lane`) are errors too, so a setting that does
 nothing is never silently accepted.
 
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
 setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
-a webhook that is not `https://`, has a login, or is a GitHub address, a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
+a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `enabled` and `port`, an `enabled` that is not `true` or `false` (`'window.enabled': must be true or false`), or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
-`prowlet: <path> could not be read`. A missing file is not an error.
+`prowlet: <path> could not be read`. A missing file, an empty one, or one with no `[github] account` is refused with `` prowlet: <path>: config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (exit 1, nothing opened). A running `start` that finds the file missing, unreadable or without the account keeps the settings it read last and adds one `config_unreadable` history row, like any file that stops reading.
+
+### `open_links_with` (`openLinks.ts`)
+
+A top-level key (above the first `[table]`; under a table it is `unknown setting`), read into `ProwletConfig.openLinksWith`.
+
+```text
+open_links_with = "default"                         { kind: 'default' }              (when unset)
+open_links_with = "chrome-incognito"                { kind: 'chrome-incognito' }
+open_links_with = "chrome-profile:Profile 2"        { kind: 'chrome-profile', profile }
+open_links_with = "command:open -a Firefox {url}"   { kind: 'command', program, args }
+```
+
+`parseOpenLinksWith` is strict and never repeats the value. Errors, each as `'open_links_with': <sentence>` with its line:
+not text (`must be "default", ... , in quotes`), any other text (`must be "default", "chrome-incognito", "chrome-profile:<profile folder name>" or "command:<program> <arguments, one of them with {url}>"`), a profile name that is empty, over 64 characters, or holds a slash, backslash, control character, `.` or `..`
+(`the Chrome profile name must be 1 to 64 characters, with no slash, backslash or control character`), a command that is empty, has a quote
+that is never closed, holds a control character, starts with anything but an absolute path or a plain name, puts `{url}` in the program, or has
+no `{url}` in an argument (`the command must contain {url}, which PRowlet replaces with the link`). `describeLinks` gives it
+(`open_links_with = "chrome-incognito"`; a command shows only its program's name and `…`, never its arguments, which may hold a secret) only when it is not the default: `prowlet status` shows it as its own `links` row, `prowlet doctor` as the `links.set` line, and the window's Settings screen lists it ahead of the limits; `describeSettings` (the `limits` row and `limits.set`) never includes it. A profile name is trimmed. A `command:` value is refused (`COMMAND_IN_OPEN_FILE`: names `chmod 600` and `chmod 700`) when `readConfig` reports `writableByOthers` (the file's or its folder's mode has a group or other write bit; never on Windows); `loadConfig` (so `status`, `open`, `tui`) and `doctor` pass the flag, while `start` and the running service do not read links and ignore it. `isPullPageUrl` is the one check of a link before it is opened: exactly `https://github.com/<owner>/<repo>/pull/<number>`.
+`prowlet init` neither asks about it nor writes it. `prowlet open` hands the setting to `chooseBrowser` (`browser.ts`), which adds
+`--incognito` or `--profile-directory=<name>` beside `--app=<launcher file>` when Chrome is installed, and otherwise chooses as before
+with one stderr sentence (`Google Chrome is not installed, so PRowlet used another browser`). Tests: `tests/core/openLinks.test.ts`.
 
 ## The view models and `prowlet inbox` (`views.ts`, `command-inbox.ts`)
 
@@ -2309,7 +2425,7 @@ What each function decides, from the code:
 | Function | Decides |
 | --- | --- |
 | `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts and today's reviews and usage. |
-| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition) waits while `conditionStands` says it still stands. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most. |
+| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition, or an account notice, which `conditionKey` names from its episode) waits while `conditionStands` says it still stands; the mismatch notice stands while the last pass failed as `account_mismatch`, the unavailable-account notice while it failed as `account_unavailable`. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most. |
 | superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, or a job queued later for another head) or a newer notice for the same condition stands. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (it scans the notifications table, which keeps every row unless `notifications_kept` is set; no index, schema stays at 13; about 1-2 ms for 50 candidate pull requests over 50,000 rows, about half a second for 1000 over 100,000), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's check at the 4-hour reminder or its touch sweep (hourly for a day after the notice, then every 6 hours); the inbox never calls GitHub. |
 | `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first. |
 | `activityView`, `usageView` | The history, newest first and cut to a limit; the attempts with the sums for today, 7 days and all time. `prowlet usage` takes its sums from `usageView`. |
@@ -2363,14 +2479,770 @@ Errors: a bad configuration, a state database that cannot be opened or is newer,
 Tests: `tests/core/views.test.ts` (each function over seeded rows) and `tests/core/inbox-command.test.ts` (both outputs,
 cleaning, the fake token never present).
 
+## `prowlet dismiss` (`command-dismiss.ts`)
+
+```text
+ owner/repo#N | id ─► listInboxCandidates (untouched, not dry, draft_ready | needs_you; newest 1000)
+                          │ match by pull request (condition rows skipped) or by row id
+                          ▼
+   per row:  not sent yet? ─► markHandled   (never sent afterwards)
+             markTouched(now)               (what the service writes when it sees an item handled)
+             addEvent('dismissed')          (one `prowlet log` line each)
+```
+
+It reads and writes the state database only: no `github()`, no `tokens()`, no writer (a test builds ports that fail on
+any of them). Effects: the item leaves `prowlet inbox` (both outputs) because `lastTouchedAt` is no earlier than when it
+was sent; `listWaiting` and so the reminder never return it (a touched item is never reminded); `listTouchSweep` reads
+untouched rows only, so it is not swept; a notice for a new head of the pull request is a new row and shows as usual.
+By pull request it dismisses every untouched waiting row, including an older one a newer item already hides from the
+inbox, and the printed line says how many when there is more than one. A row older than the newest 1000 candidates is
+not reached. A dismissal that lands while the service's reminder check is reading the same item still stops the
+reminder: `raiseReminder` marks an item reminded only while it is untouched since it was sent.
+
+Lines (stdout, exit 0): `dismissed <n> item(s) for <repo>#<N>: off your inbox on this Mac only; nothing changed on
+GitHub`; `nothing to dismiss for <repo>#<N>|item <id>: no item of it is waiting on you`; `item <id> is a notice about
+PRowlet itself and cannot be dismissed: it clears when the condition clears` (a condition row, by id). A missing,
+extra or malformed argument prints `prowlet: usage: prowlet dismiss <owner/repo#N | id>` and exits 2; a bad
+configuration or an unopenable database prints the same lines as every stateful command. The history line is the event
+kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
+kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
+
+## `prowlet tui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
+
+`prowlet ui` is not this: it is another name for `prowlet open` (the window), with the same flags, and takes `--print`, not `--plain`.
+
+The terminal UI shows what `prowlet inbox`, `status` and `log` show, from the same views, and lets a few keys act. It
+reads PRowlet's records and writes nothing except through the actions: each refresh opens the store the way `prowlet
+inbox` does (it is not a read-only open), and the actions are the commands `dismiss`, `pause`, `resume` and `review`. The
+screen is three pure pieces and a thin runner:
+
+```text
+  terminal ──bytes──► parseKeys ──keys──► reduce(state, key) ──► { state, action? }
+  (ports.screen)      tui-keys.ts         tui-state.ts              │          │
+       ▲                                                            │          └─► the runner carries out the action
+       │ one write per change                                       ▼
+       └──────────── render(state, { columns, rows, color }) ◄── state          quit · refresh · dismiss · review
+                     tui-render.ts: `rows` strings, each ≤ `columns` cells       pause · resume · copy
+  timer (ports.sleeper, every 7 s) ─► refresh ─► loadSnapshot(store) ─► withData(state, snapshot)
+```
+
+| File | What it is |
+| --- | --- |
+| `tui-keys.ts` | `parseKeys(chunk)`: arrows (both encodings), page, home, end, Enter, Esc, Backspace, Ctrl-C and printable characters become key names (`up`, `enter`, `escape`, `backspace`, `ctrl-c`, `j`, `R`, ...); other sequences give no key. |
+| `tui-state.ts` | `UiState`, `reduce(state, key)` (the whole key table), `withData` (fresh data; the selection follows the item's id, a detail whose item is gone closes), `initialState`. No clock, no I/O. |
+| `tui-render.ts` | `render(state, view)`: the inbox, the pull request detail, the activity and the help as exactly `rows` strings, wrapped or cut to `columns` cells (wide characters count two). `view.color` is `none`, `256` or `truecolor`; the words are identical in all three, colour only styles them. |
+| `tui-sequences.ts` | The fixed escape sequences: enter the alternate screen and hide the cursor, leave it and show the cursor, home, erase to the end of the line. |
+| `command-ui.ts` | `uiCommand`: the no-terminal check, the first read, the session (draw, keys, timer, signals, restore) and the actions. |
+| `ports/screen.ts` | the real terminal: raw mode on a TTY, key bytes in, text out, resize, and an exit handler that restores the terminal. |
+
+### The screens
+
+```text
+ inbox        needs you (selected row shows why under it) · recent (last 24 h) · the health line (healthLine, shared with `prowlet inbox`)
+ detail       Enter on a row: repo#N, kind and age, the cleaned title, the link, why, finding counts, whether it waits on you,
+              what PRowlet read (each job's head and state, each outcome's head and what it did), the pull request's history
+ activity     `a`: the newest 200 history rows, newest first (the same rows `prowlet log` reads)
+ help         `?`: every key
+```
+
+The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too), `pullView` for each
+pull request on the inbox, and `activityView`. Nothing else is read: the store only, never GitHub and never the token (a
+test counts the token reads over a whole session, actions included). The history of one pull request is drawn from the
+newest 200 history rows, so an older row is not shown there. The top line says how many need you; the bottom has the
+health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
+question while one is open. The key line always ends with its tail: `? help  q quit` on the inbox, detail and activity screens, `esc back  q quit` on
+the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
+`o link`, `c copy link`, `a activity`, `p pause`, and so on); the tail itself always fits, because the window is never
+narrower than 20 columns. The question for `d` and `R` always ends with `(y/n)`: when space is short it drops its
+explanation first (`It says if already reviewed.`, or `from your inbox on this Mac only`), then cuts the pull request name
+from its start, so the number stays (`…dashboard-web#1234`). Both lines stay one cell short of the window's width, so a
+terminal that blanks the last column after an erase-to-end-of-line never eats the end of them. `?` still lists every key.
+
+### The keys
+
+| Key | Where | Does |
+| --- | --- | --- |
+| up, down, `j`, `k` | inbox | move the selection (it stays on the same item across refreshes, by the item's id) |
+| up, down, `j`, `k` | detail, activity, help | scroll |
+| page up, page down | every screen | move the selection (inbox) or scroll (detail, activity, help) ten |
+| Enter | inbox | open the detail of the selected row |
+| Esc, Backspace | detail, activity | back to the inbox; from help back to where it came from |
+| `a` | inbox, detail, activity | the activity screen |
+| `?` | everywhere | help; `?` or Esc leaves it |
+| `r` | not on help | refresh now |
+| `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
+| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It says if already reviewed."), then `review`, which queues the job, or answers "already reviewed at its current head" when there is nothing new |
+| `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
+| `c` | inbox, detail | `copy` the link |
+| `o` | inbox, detail | the action `open`: the runner reads `open_links_with` from `config.toml` and gives the item's link to `ports.links.open`; the notice says where it opened ("opened in your default browser: <link>"), or the sentence and the link when it could not; when Chrome was missing the notice is the Chrome-not-installed sentence and the link, once |
+| `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only when their input arrived after the question was drawn (input chunks are numbered as they arrive, and the number is noted when the question is drawn): a paste such as `dy`, or a `y` typed while a copy or a refresh was still running, is ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
+| `q` | everywhere but a question | quit, exit 0 |
+| Ctrl-C | everywhere, even a question | quit, exit 130 |
+
+Any other key does nothing and clears the notice. A refresh that drops the selected item closes its question and a
+detail of it, with the notice "that item is no longer on the list"; the same when help was opened over that detail, where Esc then goes to the inbox instead of another pull request's detail.
+
+### The actions call the same core as the commands
+
+The runner does not copy the commands' logic. `dismiss` runs `dismissCommand` with the argument `owner/repo#N` (or the row
+id for an item with no pull request), `pause` and `resume` run `pauseCommand` and `resumeCommand`, and `review` runs
+`reviewCommand` with `owner/repo#N`, each with the same ports and an `Io` that collects what the command printed instead
+of writing it. The last line it printed, without its `prowlet: ` lead and cleaned, becomes the notice (so the screen says
+exactly what the command line says: `dismissed acme/api#412 from your inbox on this Mac only (2 waiting items, older ones included); ...`, `queued ...`, `... is not on the
+allow-list ...`). Then the store is read again. `review` is a re-ask: it queues the job (see `prowlet review`) and never
+starts a review itself. `copy` runs `/usr/bin/pbcopy` through `ports.processes` with the link on standard input, on
+macOS only; if it fails, throws or the platform is not macOS the notice shows the link instead.
+
+Actions, refreshes and keys run one at a time, in the order they came, so a refresh never overlaps a command. When the
+refresh after an action fails, the notice keeps the action's own answer and adds the failure after it. Once the screen
+has been given back (any way out), nothing is drawn and no queued job starts; a job already running finishes without
+drawing.
+
+### The terminal
+
+```text
+ prowlet tui ─ no TTY on input and output? ─► stderr: "prowlet: the terminal UI needs a terminal ..."   exit 2
+            ─ unreadable configuration / unopenable store? ─► the usual stderr line, exit 1 (before the screen is taken)
+            ─ else: ENTER_SCREEN (alternate screen, cursor hidden) ─► screen.open (raw mode) ─► draw ─► keys, timer, resize
+                    ─ q                ─► exit 0
+                    ─ Ctrl-C (a key)   ─► exit 130          ─ SIGINT 130 · SIGTERM 143 · SIGHUP 129 (ports.signals)
+                    ─ an exception     ─► exit 1, stderr "prowlet: the terminal UI stopped unexpectedly (<code>)"
+                    every exit: unsubscribe signals · close raw mode · LEAVE_SCREEN (colours reset, cursor shown, normal screen)
+```
+
+A frame is `HOME`, then every line followed by an erase-to-end-of-line, joined by CR LF, in one `write`: no clear, so no
+flicker. Colour mode pads each line to the full width so the background has no gaps; plain mode does not. A resize event
+draws again at the new size; a window under 20 columns or 6 rows shows "the window is too small for PRowlet". In a window too short for the header and footer, the notice lines and then the health lines are dropped; the last footer line (the question or the keys) always stays. Scrolling stops at the last screenful: `draw` limits the scroll to `maxScroll` (from the render module) before it renders, so one Up moves the view at once after holding Down. Colour is
+off for `--plain`, a non-empty `NO_COLOR` and `TERM=dumb`; otherwise true colour when `COLORTERM` is `truecolor` or
+`24bit`, and the nearest 256 colours when it is not. The palette: #0B0E14 background, #5CF25C bright (title, marker, what
+needs you), #2FB84A secondary text, #17702F rules and hints (and the selection bar's background), #D8FFD8 text.
+
+### Outside text
+
+A pull request's title is the only text a stranger wrote. It reaches the screen cleaned by `cleanText` in `views.ts`
+(control, invisible and direction characters out, one line, cut, secrets redacted), the same as in `prowlet inbox`; and
+`tui-render.ts` cleans the outside text again on its way in (`cleanLine`), so even a view that skipped it cannot put an
+escape sequence on the screen. PRowlet's own fixed strings (labels, key hints, the questions) are not cleaned. The notice a command printed is cleaned the same way. The only escape sequences written are
+the fixed ones in `tui-sequences.ts` and the palette's colour codes.
+
+### Errors and what a person sees
+
+| Cause | What is shown |
+| --- | --- |
+| no terminal | `prowlet: the terminal UI needs a terminal (a TTY on both input and output); `prowlet inbox` shows the same facts anywhere`, exit 2 |
+| an argument other than `--plain` | `prowlet: usage: prowlet tui [--plain]`, exit 2 |
+| bad configuration, store cannot be opened (at the start) | the same lines as every stateful command, exit 1, the terminal never taken |
+| a refresh fails later | the notice shows the command's usual line (`failed unexpectedly (EIO)`), after the answer of the action that asked for the refresh when there was one; the screen keeps the last data and tries again on the next refresh |
+| raw mode cannot be turned on, or anything throws | the terminal is restored, `prowlet: the terminal UI stopped unexpectedly (<code>)`, exit 1 |
+| an action's command refuses (not on the allow-list, nothing to queue, nothing to dismiss) | its own sentence as the notice |
+
+No alert watches it: it runs only when someone opens it.
+
+Tests: `tests/core/tui-keys.test.ts`, `tui-state.test.ts` (every key), `tui-render.test.ts` (snapshots at 80 and 120 columns in
+plain, true colour and 256 colours, widths, cleaning), `ui-command.test.ts` (a fake terminal over a real in-memory
+store: the actions through the commands, the no-terminal exit, restore on `q`, Ctrl-C, each signal and an exception,
+the timer, the token never read) and `tests/ports/screen.test.ts`.
+
+## The local API and the window (`localApi.ts`, `command-window.ts`, `command-open.ts`, `browser.ts`, `ports/window.ts`, `ports/windowClient.ts`, `ports/browser.ts`, `src/window/`)
+
+**Switching it off:** `[window] enabled = false` (true by default) makes `openWindow` return early: it makes no token and
+does not listen, removes a `window-token` file an earlier start left and sweeps stale `window-open-*` launcher files (one
+log line, `window: switched off, but the old token file in the state folder could not be removed`, if that fails), and records
+`windowStatus = { port, error: 'off', pid }` (cleared at stop like any other status). The service reads the setting only
+in `openWindow`, at start, so a change made while it runs applies at the next start. What each face says, by what the running
+service started with and what config.toml says now:
+
+| Service started | config.toml now | `status` (`windowSentence`) | `doctor` `service.window` (always ok for these) | `prowlet open` |
+| --- | --- | --- | --- | --- |
+| on | on | `local API on 127.0.0.1:N` | listens | opens |
+| on | off | `local API on …:N; config.toml now has [window] enabled = false: restart with `prowlet restart` to apply` (the same note follows any `window unavailable` sentence) | listens, but config.toml has it off: run `prowlet service install` | `the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet restart` to apply, or set `[window] enabled = true` to keep it`, nothing opened |
+| off | off | `window off ([window] enabled = false)` | switched off, a choice not a problem | `the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet restart`)` |
+| off | on | `window off (switched off when the service started); restart with ...` | off since the start; run `prowlet service install` | `the window was switched off when the service started; restart with ...` |
+| off | unreadable | not affected | off since the start; `config.toml` cannot be read, so whether it is on now is not known | follows `loadConfig`'s own error |
+
+**Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
+reviews, the settings and the GitHub token, and the faces read from it. The window can also do four fixed things (pause,
+resume, review again, dismiss), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
+that the same server serves (below); the icon does not exist yet. It runs inside `prowlet start`, beside the loop.
+
+```text
+  prowlet start ──► openWindow (command-window.ts)
+                        │ token()  ─► <state folder>/window-token   (ports/window.ts: a new token every start, mode 0600)
+                        │ pages()  ─► the page's five files, read once into memory (never again, never by a request's path)
+                        │ listen({ port: [window] port, handle })   (node:http, 127.0.0.1 only)
+                        ▼
+  browser or program ──► ports/window.ts: socket limits ─► LocalApiRequest ─► handle (localApi.ts, pure)
+                              ≤ 32 connections                 │ 1 peer    loopback address                  403 (peer)
+                              5 s idle, 5 s per request        │ 2 Host    127.0.0.1:<port>                  403 (host)
+                              ≤ 1 KiB POST body                │ 3 Sec-Fetch-Site  absent, same-origin, none 403 (site)
+                                                               │   (GET / as a top-level navigation may be cross-site)
+                                                               │ 4 Origin  a POST's own origin               403 (origin)
+                                                               │   (/api/proof and /api/code: no Origin, no Sec-Fetch-* at all;
+                                                               │    POST /open: a form navigation, Origin `null` or its own)
+                                                               ├─ GET / and the four asset paths ─► the page, no session
+                                                               ├─ POST /api/proof { nonce } ─► HMAC(token, nonce)
+                                                               ├─ POST /api/code, Bearer token ─► a one-time code   403 (token), 429
+                                                               ├─ POST /open code=<code> ─► 303 to / and Set-Cookie (a session id)   403 page (code)
+                                                               └─ every other /api path: a live session id   403 (cookie)
+                                                               ▼
+                                          GET ─► ApiStore reads ─► views.ts ─► JSON, Cache-Control: no-store
+                                          POST /api/pause | resume | review-again/… | dismiss/…
+                                              │ Sec-Fetch-Site same-origin (absent is refused)       403 (site)
+                                              │ Content-Type application/json                        403 (type)
+                                              │ path: plain owner/name, plain number                 404
+                                              │ body exactly {}                                      400, 413
+                                              │ the store knows the pull request                     404
+                                              ▼ WindowActions (command-window.ts), one at a time
+                                          pauseCommand | resumeCommand | reviewCommand | dismissCommand
+                                              ─► the command's last line ─► { ok, result, message }
+```
+
+The handler holds an `ApiStore`: a `Pick` of the store's read methods (`getState`, `listJobs`, `reviewsOn`, `listUsage`,
+`listRecent`, `listInboxCandidates`, `listSupersedingNotifications`, `listEvents`, `listOutcomes`, `listPullJobs`,
+`changeMark`), so
+no endpoint can write a setting, the approvals switch or a repository's `publish` or `approve` (the type has no method
+for it), and it holds no token source, so the GitHub token cannot reach a body. The writes it makes itself are the session ids
+`POST /open` mints and the one-time codes `POST /api/code` makes, both kept in the handler's memory (the session id also goes back as a cookie).
+The four actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
+(`WindowActions`), which `command-window.ts` builds from `pauseCommand`, `resumeCommand`, `reviewCommand` and
+`dismissCommand` (the same functions `prowlet pause`, `resume`, `review` and `dismiss` and the terminal UI call). Each
+runs with an `Io` that keeps what the command printed, and its answer is the command's last line without a leading
+`prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. None of the four reads the GitHub
+token (`dismiss`, `pause` and `resume` only write the state database, and `review` only queues a job; the process that
+reviews takes it from there). A command opens its own connection to the state database, as it does when the terminal runs
+it beside the service. A command also re-reads `config.toml` and pins the GitHub account on its app port, which here is the
+running service's own; the service moves its pin only in `turn()`, at the next watch pass after the account changes in
+`config.toml`, and clears the stored login, team ids and identity check in the same step. Moving the pin outside `turn()`
+would leave the new account's token with the old stored login until the next pass. So `windowActions` hands the commands a copy of the context whose `pinAccount` does
+nothing: an action never changes the service's account, and it still runs when `config.toml` was edited to another
+account meanwhile, which is safe because none of the four reads the token or calls GitHub (a test records the pins).
+`dismiss` is `prowlet dismiss`: it marks the items touched on this Mac and writes a history line,
+and it never calls GitHub, so a draft left on GitHub stays. The store is the service's own connection: every read is a synchronous call that runs
+between two awaits of the loop, so a handler never sees a half-written transaction and needs no second connection.
+
+### The guards, in the order they run
+
+| # | Guard | Refused with | Why |
+| --- | --- | --- | --- |
+| 1 | The peer address is `127.0.0.1` (or `::ffff:127.0.0.1`); the server also binds `127.0.0.1` only | 403, kind `peer` | nothing but this Mac may talk to it, even if the bind were widened by mistake |
+| 2 | `Host` is exactly `127.0.0.1:<port>`, with the port the connection arrived on, and the request has one `Host` header only | 403, kind `host` | DNS rebinding: a page on `evil.example` that is made to resolve to 127.0.0.1 still sends `Host: evil.example`, and a second header cannot hide the first |
+| 3 | `Sec-Fetch-Site` is absent (a program), `same-origin` or `none` (a window the owner opened); any other value, `cross-site` and `same-site` included, is refused. One exception: the page itself, `GET /`, may be `cross-site` when it is a top-level navigation (`Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`), because that is what the browser sends when it follows the redirect after a code was redeemed from the launcher file | 403, kind `site` | a browser says where a request came from. A page on another port of this machine is `same-site`, so the browser would send it the session cookie; this refusal is what stops it. The check runs on the page's files too. The page holds no data and cannot be framed, so letting it be navigated to exposes nothing; every other path, a frame (`Sec-Fetch-Dest: iframe`) and a script's request stay refused |
+| 4 | A `POST`'s `Origin` is exactly `http://<the Host>`; a missing or `null` one is refused. On `/api/proof` and `/api/code` the rule is the opposite: any `Origin`, and any `Sec-Fetch-*` header, is refused. `POST /open` has its own rule (guard 5) | 403, kind `origin` | a page on another site cannot make the browser write here, and a page (even this one) can never call the two paths meant for the command line |
+| 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
+| 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
+| 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to hold a live session id, compared in constant time | 403, kind `cookie` | the page swaps a code for a session id once; the token is not sent again, and the session id is worthless after 12 hours or a restart |
+| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
+| 9 | An action's `Content-Type` is `application/json` (any case, an optional `; charset=...`) | 403, kind `type` | a cross-site HTML form can send only a form, multipart or text type, so it can never be a JSON body, and a script that sends JSON from another site needs a preflight that nothing answers |
+
+Guards 1 to 4 run before any route, body read or token check, so a refused request reads nothing and learns the caller
+nothing. Guards 8 and 9 run after the session check, so a request without a session is a `cookie` refusal whatever else is wrong with it. The page's own files are behind guards 1 to 4 only: they hold no data.
+
+**The session.** On a good code the handler mints a session id (32 random bytes, 43 base64url characters, from
+`newSessionId`) and keeps it in memory with an expiry 12 hours on (`SESSION_TTL_MS`); a restart of the service ends every
+session (the sessions and codes are in memory only). At most 16 sessions are alive (`MAX_SESSIONS`); minting one more
+drops the oldest, so minting cannot grow memory. The cookie is
+`prowlet_session=<id>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`: there is no `Secure` (the page is
+`http://127.0.0.1`) and no `Domain`. Browsers send a `127.0.0.1` cookie to every `127.0.0.1` port, whatever the port, so
+any other program serving on this machine that the browser visits would see it; that is why the cookie holds a short-lived
+session id and never the token. An unknown or expired id is refused as a missing cookie. Constant time is `crypto.timingSafeEqual` over the SHA-256 of both
+texts (`safeEqual`, `ports/window.ts`), so neither the length nor the first difference shows; a cookie is compared with
+every live session id, with no early exit.
+
+**A refusal** is `403` with the body `{"error":"forbidden"}`, the same for every kind (a wrong code at `/open` is the signed-out page instead, below). The service logs one fixed line
+per kind, at most once a minute each, never the token, the Host, the Origin or any request text:
+
+| Kind | Log line (the service's output, `prowlet.log`) |
+| --- | --- |
+| `peer` | `window: refused a request that did not come from this machine` |
+| `host` | `window: refused a request addressed to another host name` |
+| `site` | `window: refused a request from another site` |
+| `origin` | `window: refused a write from another page` |
+| `cookie` | `window: refused a request without a valid session` |
+| `token` | `window: refused a code request with the wrong token` |
+| `type` | `window: refused a write with the wrong content type` |
+| `code` | `window: refused a session request with a wrong, used or expired code` |
+
+The owner sees these only in the log: a rebinding attempt, a stray script or a stale tab is not an event to wake anyone for.
+
+### The endpoints
+
+The `/api` answers are `Content-Type: application/json`; every answer, the page's files too, carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
+`Content-Length`, and never a CORS header. The query string is ignored. Every instant in every endpoint is ISO 8601 text
+(`2026-11-25T21:00:00.000Z`), like `prowlet inbox --json` and `prowlet usage --json`: `generatedAt`, `at`, `lastCheckAt`,
+`since`, `until`. Durations (`ageMs`) are whole milliseconds. Naming rule: one object is returned bare (`/api/health`,
+`/api/pull/...`), a list is wrapped under its name (`{ "activity": [...] }`); `/api/usage` is an object, so it is bare.
+The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityDocument` and `usageAttemptDocument` in
+`views.ts`; `inboxDocument` reuses `healthDocument` for its `health` block, and `settingsDocument` makes `/api/settings`.
+
+| Request | Answer |
+| --- | --- |
+| `POST /open` | `303` to `/` with `Set-Cookie` (a new session id) and an empty body; `400 {"error":"bad request"}` when the content type is not a form or the body is not exactly one `code` field; `413 {"error":"request too large"}` over 1 KiB; `403` with a small HTML page ("Open PRowlet again", the same sentence the window shows, with the page's security headers) for a wrong, used or expired code; guards 1 to 5 otherwise. `GET /open` is `405` |
+| `POST /api/proof` | `200 {"proof":"<hex>"}`: the HMAC-SHA256, keyed by the token, of `"prowlet-window-proof:"` and the `nonce` in the body (16 to 128 URL-safe characters, else `400`). It asks nothing of the caller and gives away nothing: HMAC does not reveal its key |
+| `POST /api/code` | `200 {"code":"<43 characters>","expiresInSeconds":60}`; `429 {"error":"too many codes waiting"}` when 4 live codes already wait; guards 1 to 4 and 6 otherwise |
+| `GET /api/settings` | `settingsDocument(config)`: `{ account, watch, schedule, notify, clonesMaxGib, windowPort, other }`, the settings in force for the window to show. A webhook is only `"webhook": true or false`; no token and no path is in it |
+| `GET /api/inbox` | exactly `prowlet inbox --json`: `inboxDocument(readInbox(...))`, one shared function (`readInbox` in `views.ts`). The body is reused for 1.5 s (`INBOX_CACHE_MS`) while the store's `changeMark()` is unchanged, so a polling menu bar or several tabs cost one read; a change in the store, or the end of the 1.5 s, reads again (the `ageMs` values are at most 1.5 s old) |
+| `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, today }`, instants as ISO text |
+| `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `truncated`: `{ repo, number, url, title, jobs, outcomes, notifications, activity, truncated }`; `truncated` is true when the store held more notification rows or history rows than the 500 each that are read (one row past the cap is read to know), so older ones are not shown. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), the newest 500 notification rows and the newest 500 history rows, so an older one is not shown |
+| `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, attempts, totals: { today, last7Days, last30Days } }`; `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
+| `GET /api/activity` | `{ "activity": ActivityDocument[] }`: the newest 200 history rows, newest first, each cleaned like `prowlet log`, `at` as ISO text |
+| `POST /api/pause`, `POST /api/resume` | the command's answer (below). Body exactly `{}` |
+| `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` | the command's answer (below). The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
+| anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
+| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
+| any other path outside `/api` | `404 {"error":"not found"}` |
+| a read that throws | `500 {"error":"the service could not answer"}`, never the error |
+| a body over 1,000,000 characters | `500 {"error":"response too large"}`, never sent; the fullest inbox (1000 items with full-length text) measured about 650,000 characters |
+
+**What an action answers.** `200 { "ok": true, "result": "done", "message": "<sentence>" }` when the command exited 0, and
+`422` with `"ok": false, "result": "failed"` when it refused (exit 1 or 2). The message is the command's own sentence, so
+the window and the terminal always say the same thing:
+
+| Action | Sentences the owner can see (the terminal prints the same) |
+| --- | --- |
+| pause | `paused: no review starts until ...`; `already paused (since ...)` |
+| resume | `resumed: reviews start again when the schedule allows`; `not paused` |
+| review again | `queued acme/api#412 (head abc1234): it is reviewed when the next review may start`; `acme/api#412 was already queued; it now goes ahead of every review you did not ask for`; `acme/api#412 is being reviewed now`; `acme/api#412 was already reviewed at its current head (abc1234); a new commit queues it again`; refused (422): `acme/api#412 has not been seen asking for your review, so there is nothing to queue`; `acme/api is not on the allow-list; add it under [repos] in config.toml first` |
+| dismiss | `dismissed acme/api#412 from your inbox on this Mac only; nothing changed on GitHub` (with `(N waiting items, older ones included)` when several went); `nothing to dismiss for acme/api#412: no item of it is waiting on you`; `item N is a notice about PRowlet itself ...` cannot occur from the window (the path names a pull request) |
+
+Every other error is a fixed one: `403 {"error":"forbidden"}` (no session, another site, another origin, a missing
+`Sec-Fetch-Site`, a content type that is not JSON; one log line each, above), `404 {"error":"not found"}` (a path that is
+not plain, or a pull request the store does not know), `400 {"error":"bad request"}` (a body that is not `{}`), `413`,
+`405` and `500 {"error":"the service could not answer"}` when a command throws (never its text). A command that cannot
+open the state database or read the settings answers `422` with its own sentence (for example the config's error). The
+page shows a failed answer as "Could not do that: <sentence>", an answer it cannot read as "PRowlet could not do that: its
+answer could not be read.", a `503` (the 5-second answer limit, while the command may still run and keeps its place in the
+queue) or no answer at all (a dropped connection) as "PRowlet may still be doing that; the screen will show it shortly.",
+and a refused session as the "Open PRowlet again" screen. The sentence of a success is the command's own, except that the
+page shows its own wording for the known results of pause and resume, whose terminal sentences name `prowlet resume`
+("Paused. No review starts until you resume; requests are still found and queued.", "Already paused. Resume when you want
+reviews to start again.", "Resumed. Reviews start again when the schedule allows.", "Not paused."); any other sentence is
+shown with its backticks removed. The API's own `message` and the terminal's output are unchanged. Actions run one at a time (a second one waits
+for the first), and each clears the 1.5-second inbox cache, so the next read shows the change at once. A pause, a resume
+and a dismissal are one write each; a review request is one job update. At 100 requests a day the cost is nothing; a
+flood of valid POSTs is bounded by the connection limit, one-at-a-time and the commands' own idempotence.
+
+Example (the token, the code and the session id are different texts, shortened):
+
+```text
+$ curl -s http://127.0.0.1:47615/api/code -X POST -H 'Authorization: Bearer Qk3…' -d '{}'     # what `prowlet open` does
+{"code":"Hd7…","expiresInSeconds":60}
+
+$ curl -si -X POST http://127.0.0.1:47615/open -H 'Origin: null' -H 'Sec-Fetch-Site: cross-site' \
+    -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document' -d 'code=Hd7…'     # what the launcher file's form sends
+HTTP/1.1 303 See Other
+Location: /
+Set-Cookie: prowlet_session=Zr9…; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
+
+$ curl -s http://127.0.0.1:47615/api/health -H 'Cookie: prowlet_session=Zr9…'
+{"service":{"running":true,"pid":4123},"lastCheckAt":"2025-11-25T20:59:10.000Z","paused":null,…,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":3,…}}
+
+$ curl -s http://127.0.0.1:47615/api/health        # no cookie
+{"error":"forbidden"}
+
+$ curl -s -X POST http://127.0.0.1:47615/api/dismiss/acme/api/412 -H 'Cookie: prowlet_session=Zr9…' \
+    -H 'Origin: http://127.0.0.1:47615' -H 'Sec-Fetch-Site: same-origin' -H 'Content-Type: application/json' -d '{}'
+{"ok":true,"result":"done","message":"dismissed acme/api#412 from your inbox on this Mac only; nothing changed on GitHub"}
+```
+
+### Limits
+
+| Limit | Value | Where | Past it |
+| --- | --- | --- | --- |
+| Open connections | 32 (`MAX_CONNECTIONS`) | `server.maxConnections` | the extra connection is dropped without an answer |
+| Idle connection | 5 s (`REQUEST_TIMEOUT_MS`) without a byte, whether it sent nothing or stopped inside a header | `socket.setTimeout` on each connection | the socket is destroyed at 5 s |
+| Header and request time | 5 s (`REQUEST_TIMEOUT_MS`) from the first byte of a request to its complete header (`headersTimeout`) and to its end (`requestTimeout`); Node checks them once a second (`connectionsCheckingInterval: 1000`) | the HTTP server | a header sent a byte at a time, so the idle limit never fires, is closed within about 6 s (5 s plus the check); a silent socket is closed at 5 s by the idle limit |
+| Time per request | 5 s (`REQUEST_TIMEOUT_MS`) from a complete request to its answer | a timer per request | `503 {"error":"timed out"}`, then the socket is destroyed |
+| A POST body | 1 KiB (`MAX_SESSION_BODY_BYTES`), read only after guards 1 to 5 pass (for an action, after guards 1 to 4, 7, 8 and 9) | `readBody` | `413`, with `Connection: close` |
+| Response | 1,000,000 characters of JSON | `json()` | `500 response too large` |
+| One-time codes | 4 waiting at most (`MAX_CODES`), 60 s each (`CODE_TTL_MS`), single use | `localApi.ts` | `429` until one is used or has expired |
+| Rows read | inbox: the inbox's own bounds (1000 candidates, 500 recent rows); usage: 30 days, 100 attempts shown; activity 200; one pull: 100 jobs, 500 and 500 rows | `localApi.ts` constants | older rows are not shown |
+
+A handler's reads are bounded but synchronous, and the review loop and the server share one thread, so a handler runs
+between two steps of the loop and holds the loop while it reads. The worst is `/api/inbox` at the largest inbox: its
+scan for superseded notifications (`listSupersedingNotifications`) takes up to about half a second. The 1.5 s inbox cache
+means a poller or several tabs cost one such read per change or per 1.5 s, not one per request; every other endpoint reads
+a few capped queries and one `lock.inspect()` (a file read, for `/api/inbox` and `/api/health` only; the API runs inside the process that holds the lock, so it answers `service.running: true` with that process's id (unless the lock file was removed under it), and the window's state line says Paused or Running from `paused`). The 5 s timer cannot
+interrupt a synchronous read; it limits a handler that waits.
+
+### The window page and how it gets a session
+
+The page is five files in `src/window/` (`index.html`, `window.css`, `app.js`, `render.js`, `favicon.svg`): plain HTML, CSS and
+JavaScript with no dependency and no build step of its own. The build only copies the folder to `dist/window`
+(`scripts/copy-window.mjs`, run by `pnpm build`), which is where the published package keeps it, and `scripts/smoke.mjs`
+loads those files from `dist` to prove they shipped. `ports/window.ts` reads the five files once, by their fixed names,
+when the service starts; `PAGE_ROUTES` (in `localApi.ts`) is the whole list of paths that answer with one, each with its
+content type. No part of a request ever reaches the file system, so `/../x`, `/%2e%2e/x` and `/secret.txt` are ordinary 404s
+(`tests/ports/window.test.ts` removes the folder after the start and checks the files are still served from memory).
+
+Every page file carries `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action
+'self'` (the one form the page builds, for a pasted address, posts to `/open` on this origin), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. The page holds no
+inline script or style (a test reads the files for `<script>` without `src`, `style=` and `<style>`), so the policy needs
+no exception, and it loads nothing from another origin (a test reads every file for an address that is not
+`github.com`). `render.js` turns data into a small tree of nodes and `toDom` builds elements from it with text nodes only;
+no file uses `innerHTML` or the like (a test reads the source for each), so a pull request title can only ever be text. A
+link is a screen of this page (`#/…`) or `https://github.com/<owner>/<repo>/pull/<n>` built from the repository and number
+of the record, never from the `url` of a response, and `toDom` drops any other `href`, any attribute off its list, and
+sets `rel="noopener noreferrer"` on a link that opens a new window, and `safeHref` refuses a path with a `.` or `..` part
+in either kind of link.
+
+**What the page does, and where it lives.** `app.js` is a thin shell: it fetches, draws, sets focus and runs the 10-second
+timer. Everything that can be decided without a page is a function in `render.js`, which the node tests import:
+
+| Function | What it decides |
+| --- | --- |
+| `parseRoute(hash)` | which screen an address names and the one API path it reads; `#/pull/<owner>/<name>/<number>` only when neither owner nor name is `.` or `..`, else Home |
+| `codeFromHash(hash)` | the one-time code of an address that is exactly `#c=<code>` |
+| `hashAction(hash)` | what a changed address does: `signIn` with the code when the address carries one (also when a `--print` address is pasted into a tab that is already open, where only the fragment changes), else `show` the screen |
+| `attemptKeys(attempts)` | the focus key of each Usage row: pull request, attempt number and time (the rows carry no id), so a new attempt on top does not shift the others' keys; equal rows get a count suffix. Activity rows use `act-<id>`, and every screen title has the key `title` |
+| `signatureOf(data, now)` | whether a screen must be drawn again: the data without `generatedAt` and `ageMs`, and the minute |
+| `newRequestCounter()` | each load takes a number; only the newest load's reply may be drawn, so a slow Home reply can never overwrite the Activity screen the owner has since opened |
+| `refreshSucceeded` and `refreshFailed` | the banner and what the live region says (below) |
+| `unkeyedFocusables(nodes)` | which links or buttons of a screen have no `data-key` (a test requires none) |
+| `parseAction(data)` | the action a button stands for, from its `data-action`, `data-repo` and `data-number`; null when the kind is unknown or a pull request action's repository or number fails the same plain-name rule as a link, so an edited button asks for nothing |
+| `confirmView(action)` | the dialog's sentence and its confirm label for each action ("Dismiss acme/api#412 from your inbox on this Mac? Nothing changes on GitHub.") |
+| `actionRequest(action)` | the one path an action posts to, built from the checked parts, and the fixed body `{}` |
+| `actionOutcome(status, body, kind)` | what an answer means: a refused session (403) signs out; a `503` or status 0 (no reply) is `pending`, "PRowlet may still be doing that; the screen will show it shortly."; otherwise the window's wording for a known pause or resume result, else the command's sentence without backticks, led by "Could not do that:" when it refused, or one fixed sentence for an answer that cannot be read |
+| `noticeLifetime(outcome)` | how long the notice stays: 15 seconds (`NOTICE_FADE_MS`) for a success or a pending answer, null for a failure, which stays until the next action or screen |
+| `newActionGate()` | one action at a time: `start` says whether another may begin while one is running, `release` ends it |
+
+*The frame.* Around the screen the page keeps a frame that is on every screen and is drawn from the same `/api/inbox`
+reply as Home (on any other screen `app.js` reads the inbox as well, in the same refresh). If only the inbox fails, the
+screen is still drawn from its own reply, there is no banner, and the sidebar lists and the status bar say "Could not read
+the lists." (`frameErrorView`, redrawn when the address changes so the tab bar stays right); that sentence is the only
+sign. A 403 from either reply signs the window out. If the screen's own reply fails it is a failed refresh (the banner
+below):
+
+```text
+  ┌ #tabbar ─────────────────────────────────────────────────── Refresh ┐  fixed   tabBarView(hash)
+  ├ #side ──────────┬ #screen (main) ───────────────────────────────────┤
+  │ PRowlet, owl    │ breadcrumb · title · buttons                      │  the
+  │ nav (static)    │ ┌ Detail | Ask ┐  sticks to the top of main        │  sidebar
+  │ #side-lists:    │ panels, each a small uppercase header over rows   │  and main
+  │  Needs you  n   │                                                   │  scroll on
+  │  Recent     n   │                                                   │  their own
+  ├─────────────────┴───────────────────────────────────────────────────┤
+  └ #statusbar: Running · 1 reviewing · 1 queued · 3 backlog · $2.52 today ┘  fixed   statusBarView(health)
+```
+
+`sidebarView(inbox, hash)` draws the two lists (a pull request is a link to its screen here, keyed `side-need-<id>` and
+`side-recent-<id>`, with its full text in `title`; the open one is `aria-current`), `statusBarView(health)` the bar and
+`tabBarView(hash)` the tab bar (Home, and the open screen). `app.js` draws each region into its own container again only
+when the inbox, the minute or the address changed, and puts focus back on the same key inside it (else on the first
+link of the sidebar). Long text in lists is cut by the stylesheet (`.cut`: one line with an ellipsis, the whole text in `title`); a repository
+name is cut and the number after it is not (`pullTag`); the pull request heading wraps (`.wrap`) instead. A title that is
+empty after cleaning shows the repository and number in its place (`acme/api#412` in list rows and the sidebar tooltip, `acme/api #412` in the heading). Below 900 pixels the sidebar is hidden and the Menu button (`#side-toggle`,
+`aria-expanded`) opens it over the screen; a navigation, a click outside it, Esc (focus returns to the Menu button when it was inside the
+sidebar) or widening the window past 900 pixels closes it. The stylesheet makes `body` a fixed-height
+column, `.side` and `main` scroll (`overflow-y: auto`) and `.ptabs` sticky, and gives `main` and `.side`
+`position: relative` so a visually hidden phrase (`.sr`, absolutely positioned) cannot widen the page's own scroll area.
+
+*The pull request screen.* `pullView(doc, now, tab)` draws the breadcrumb, the title, the buttons (**Open in GitHub**, **Copy
+link**, **Review again**, **Dismiss** while something waits) and a tab row, which are the same for both tabs, then the
+tab. The row is a real tablist (`role="tab"`, `aria-selected`, only the selected tab in the tab order, `aria-controls` the
+one panel). `tabAfterLoad(last, hash, tab)` keeps the chosen tab while the same address is refreshed and gives Detail for a
+new one, `canSelectTab(last, hash, tab, name)` refuses a choice until a pull request screen is loaded for the current
+address, and `escapeAction(open, focusInside)` decides what Esc does to the Menu; `app.js` only calls them.
+`nextTab(current, key)` decides the arrow keys (they wrap; Home and End go to the ends; other keys move
+nothing) and `parseTab` falls back to Detail. The chosen tab lives in `app.js` and is reset when the address changes, so a
+refresh keeps it; choosing a tab redraws from the data already read and asks for nothing. Detail shows "Why it needs you"
+and the records the store holds (reviews, what PRowlet did, notices, history). It shows no draft and no "what was read":
+neither the store nor `/api/pull` carries the files a review read, so there is nothing to show. Ask shows `ASK_SOON`.
+`copyTarget(data)` rebuilds the GitHub address from a Copy link button's repository and number (the same plain-name
+rule as a link); `copyLink(url, writeText)` returns `{ copied: true, say: "Copied" }` after `writeText` resolves, and
+`{ copied: false, say }` when it is missing or rejects, in which case `app.js` shows the address in the read-only
+`#copy-field`, selected, and says `COPY_FAILED` in the notice and the live region. `navigator.clipboard.writeText` works
+on `127.0.0.1` because it is a secure context.
+
+*Focus.* The screen is rebuilt when its data (or the chosen tab) changes and once a minute (the words of "5 minutes ago"). Every link and
+button in a screen has a stable `data-key` (`card-<id>`, `gh-<id>`, `recent-<id>`, `act-<id>` (the history row's id), `use-<attempt key>`, `back`, `copy-pull`, `tab-detail`, `tab-ask`), and
+every screen title has the key `title` (so focus on it survives the minute redraw); after a rebuild `app.js` puts focus
+back on the element with the key it had. The skip link ("Skip to the content") moves focus to the main region and leaves
+the address alone: its `#screen` would otherwise be read as an unknown screen and show Home.
+
+*Actions.* A button (`pause`, `resume`, `review-again`, `dismiss`; keys `action-pause`, `action-resume`,
+`review-<id>`, `dismiss-<id>` on each Home card, `review-pull`, `dismiss-pull`; a card's buttons carry that card's own
+repository and number and a card with no usable pull request has none) carries only its action and, for a pull request, the repository and number
+it was drawn for. A click is read by one delegated listener on the screen, checked again by `parseAction`, and opens the
+page's static `<dialog>` (`showModal`, so the rest of the page is inert and Tab stays inside). Focus starts on Cancel;
+Esc fires the dialog's cancel and closes it; Cancel and Esc put focus back on the button by its key (a refresh may have
+drawn the screen again meanwhile), Enter on the confirm button confirms. Confirming posts the fixed JSON body with the
+session cookie, disables every action button until the answer arrives (the buttons drawn by a refresh meanwhile are disabled
+too), then shows the sentence in the notice at the top of the page and announces it once (the live region is cleared
+first, so a repeated sentence is heard again), reads the screen again without its own announcement, and puts focus back on
+the button's key, or on the title when the card is gone. A new screen clears the notice; a success or pending notice also clears itself after 15 seconds, and a failure stays until the next action or screen. Observed in headless Chrome against
+a scratch server (the guards require an `Origin` equal to the page's own and `Sec-Fetch-Site: same-origin`): the page's POST
+from a signed-in window passed every guard, and nothing was refused or logged.
+
+*Announcements.* The page has one polite live region. Pressing Refresh announces what the screen holds ("2 pull requests
+need you. Updated at 15:05."). An automatic refresh announces only these, once each: the "Needs you" count went up ("3 pull
+requests need you now (was 1)."), the service changed between Running and Paused ("PRowlet is now paused."; a page cannot see Stopped, because the window is served by the running PRowlet and a stopped one shows as lost contact),
+contact was lost ("Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.", not again on each
+retry) and contact is back ("PRowlet is reachable again."). The first load, an unchanged refresh and a fall in the count say
+nothing.
+
+*The banner.* While a refresh cannot reach the service (a network error or a status other than 403), the page shows
+`Could not reach PRowlet since HH:MM` (24-hour local time of the first failure) in a persistent paragraph above the
+screen, and keeps the last screen under it. The next success clears it. A 403 is different: the session is gone, the
+screen is replaced by "Open PRowlet again" and the navigation and Refresh are hidden.
+
+```text
+ prowlet open                         service (localApi.ts)                       browser
+  │ status says serving; the state folder is yours and 0700; the token file is yours and 0600
+  ├─ POST /api/proof {nonce} ───────────► HMAC(token, nonce) ─┐
+  │◄──────────────────────────────────────────────────────────┘ equal? else "another program holds the port"
+  ├─ POST /api/code  Bearer <token> ────► code (60 s, once, ≤ 4 waiting)
+  │◄──────── {code}
+  ├─ writes <state folder>/window-open-<id>.html (0600): <form method=post action=http://127.0.0.1:<port>/open>
+  └─ starts the browser at file:///…/window-open-<id>.html         (its command line holds only this path)
+                                                                   the file loads; its one script submits the form
+                                  POST /open  code=<code>  ◄───────  Origin: null, Sec-Fetch-Site: cross-site,
+                                  code spent, its file removed        Sec-Fetch-Mode: navigate, Sec-Fetch-Dest: document
+                                  303 Location: /  + Set-Cookie ────► stores the cookie, follows the redirect
+                                  GET /  (cross-site navigation, allowed for the page only) ◄─ the page loads
+                                  GET /api/inbox … every 10 s  ◄───── Sec-Fetch-Site: same-origin, with the cookie
+  … the command sees the file gone and returns (10 s at most; then it removes the file itself)
+```
+
+**What Chrome sent (measured).** Against a scratch server, in headless Chrome 158 on macOS, for a form submitted by a
+`file://` page to `http://127.0.0.1:<port>/…`: the POST carried `Origin: null`, `Sec-Fetch-Site: cross-site`,
+`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`, `Content-Type: application/x-www-form-urlencoded` and no `Referer`.
+The 303's `Set-Cookie` (`HttpOnly; SameSite=Strict; Path=/`) was stored. The redirected `GET /` was also
+`Sec-Fetch-Site: cross-site` (the chain began on a file), `navigate`, `document`, and carried no cookie (Strict). The page's
+own `fetch` afterwards was `Sec-Fetch-Site: same-origin`, `cors`, `empty`, and carried the cookie. `tests/ports/window.test.ts`
+pins these headers. The page's own form for a pasted address (page `Referrer-Policy: no-referrer`) sent `Origin: null` with
+`Sec-Fetch-Site: same-origin`; the service accepts that, and also the page's own origin as `Origin`, and
+`tests/core/localApi.test.ts` has both so a later tightening of the Origin rule cannot break `--print` silently. A form in a
+sandboxed iframe on another site (`allow-forms allow-scripts allow-top-navigation`, target the top window) also sent the
+launcher's exact headers (`cross-site`, `Origin: null`); with a made-up code it got the signed-out page and with a code
+the test had minted it was signed in, which is why the code, not the headers, is the gate.
+Not measured: Chrome's visible app-window mode and other browsers (only headless Chrome was run); the service accepts any
+browser that sends these headers.
+
+**Why a file and not an address.** On macOS any user can read the arguments of other users' processes (measured on the
+owner's Mac: arguments were visible for 62 of 217 processes owned by other users). An address with the code on the
+browser's command line could be read, and redeemed, by another account before the owner's own window. The launcher's path
+is not a secret: its file is readable by the owner only, in a folder only the owner can enter, and `prowlet open` refuses
+to run unless the folder is 0700 and owned by the user. Another account can see the path in `ps` and cannot read the file.
+
+**The launcher file (`launcher.ts`).** `launcherHtml(port, code)` checks both values (a port number; 16 to 128 URL-safe
+characters), so nothing but those goes into markup. The page is a form with a hidden `code` field, one inline script that
+submits it, and a `<noscript>` button so it still works with script off; it loads nothing and requests nothing but the
+post. `fileUrl` percent-encodes each part of the path. The file's name is `window-open-<32 hex characters>.html`, the first 32 characters of `HMAC-SHA256(token,
+"prowlet-window-launcher:" + code)` (`launcherName`): the name says nothing about the code, but the command and the service,
+which both hold the token, can name the file of a given code. When the service spends a code (or finds it expired, never for
+an unknown one) `createLocalApi` calls `codeSpent(code)` and `command-window.ts` removes `<state folder>/<that name>`; a
+failure to remove is ignored. `prowlet open` looks for its file every 200 ms (`LAUNCHER_POLL_MS`) and returns as soon as it
+is gone, waiting at most 10 seconds (`LAUNCHER_KEEP_MS`), after which it removes the file itself. A Ctrl-C or a crash leaves
+the file, and then the next `prowlet open` removes every launcher file 60 seconds old or more (`LAUNCHER_STALE_MS`, the
+code's lifetime) and the service's start removes every one. So a file with a live code lives for seconds, and a stale one
+never survives the next open or start. If the browser is slower than 10 seconds to read the file it shows a missing-file page
+and the command has to be run again.
+
+*A fixed name was considered and not chosen.* Chrome probably keys an app window's remembered size and position by its start
+address (inferred, not measured), so a new name for every launch may mean the size is not remembered. One fixed name written
+atomically would fix that, but then a second `prowlet open` at the same moment replaces the first's file before its browser
+has read it, the spend of one code would remove a file holding another's still-live code, and the command could not tell
+whether the file it sees is its own. A per-code name keeps each launch independent, so two opens at once each sign in. Revisit
+only if the window size is confirmed not to be remembered.
+
+The token itself never leaves its file except in the `Authorization` header of one request to a server that has just
+shown it knows the token. The code is never on a command line with `prowlet open`; with `--print` it is in the printed
+address, which is safe only where nobody else can see the terminal and when pasted promptly. The long-lived token does not
+buy a session directly: the old `POST /api/session` was removed, and there is no JSON exchange of a code any more, since
+both the launcher and the page post a form.
+
+**`prowlet open` (`command-open.ts`)** checks, in order, and each failure is one stderr line, exit 1, and nothing opened or sent
+beyond the point of failure:
+
+| Check | What the owner sees |
+| --- | --- |
+| `[window] enabled` in config.toml is not false (checked first, whether or not a service runs) | `prowlet: the window is switched off; set ...` when no service serves it, or `the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet restart` to apply, or set `[window] enabled = true` to keep it` when the lock holder's status says it listens (table above) |
+| The lock is held (a service is running) | `prowlet: PRowlet is not running, so there is no window to open; run `prowlet start`, or see `prowlet status`` |
+| `windowStatus` exists and was written by the process that holds the lock | `prowlet: the running PRowlet is not serving the window (it may still be starting, or it was started by an older version); see `prowlet status`` |
+| `windowStatus.error` is null | `the window was switched off when the service started; restart with `prowlet restart` to apply` (error `off`: config.toml has the window on now, the running service does not), `the window is unavailable: port N is in use; set window.port in config.toml and run `prowlet restart``, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and run `prowlet restart``, or `… could not start on port N; the service log says why` |
+| the state folder (a symlink is followed: `realpath`, and everything after uses the folder it leads to) exists, is a folder, belongs to this user (where the system has user ids) and has no group or other bit | `the state folder is missing; run `prowlet init` or `prowlet start``, `the state folder belongs to another user`, or `the state folder can be read by other users; run `chmod 700` on it, then try again` |
+| `<state folder>/window-token` is a file | `the window token is missing from the state folder; run `prowlet restart` to make a new one` |
+| it belongs to this user | `the window token file belongs to another user` |
+| its mode has no group or other bit | `the window token file can be read by other users; run `prowlet restart` to replace it with a private one` |
+| it holds a token (20 to 128 URL-safe characters) | `the window token file is not a token; run `prowlet restart` to make a new one` |
+| `/api/proof` answers | `nothing answered on port N; the window is not reachable (see `prowlet status`)` |
+| the proof equals `windowProof(token, nonce)` (compared in constant time) | `another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and run `prowlet restart`` |
+| `/api/code` gives a code | `429`: `four one-time codes are already waiting; use one, or try again in a minute`; no answer: `the service on port N stopped answering`; anything else: `the service did not give a code; the token file may be from an older start, so run `prowlet restart`` |
+| the launcher file is written (not with `--print`) | `the launcher file could not be written to the state folder; run `prowlet open --print` and paste the address into a browser` |
+| a browser starts (not with `--print`) | `no browser could be started; run `prowlet open --print` and paste the address into one` (the launcher file is removed first) |
+
+On success it prints `Opened PRowlet in Google Chrome.` (or Microsoft Edge, or your default browser), waits until the service has spent
+the code and removed the launcher file (10 seconds at most, then it removes the file itself) and exits; with `--print` it prints the address on standard output and, on standard error,
+`this address works once and expires in 60 seconds; paste it into your own browser at once, because anyone who sees it first can use it`. An argument it does not
+know prints the usage line and exits 2. The nonce is a new random value every run, so an old proof cannot be replayed.
+
+**Which browser (`browser.ts`).** A fixed list of absolute paths, no search path and no environment variable picks the
+program: Chrome, then Edge, in app mode (`--app=<address of the launcher file>`), else the system's opener. A candidate counts only if the file can be run (`access` with `X_OK`), not merely present. `ports/browser.ts` starts the program
+detached through `launchDetached` in `ports/process.ts` (an argument vector, never a shell, no standard streams), with only
+a short list of environment variables (the display and home folder variables, and what Windows needs to start a program).
+
+| System | Chrome and Edge, in this order | Default opener |
+| --- | --- | --- |
+| macOS | `/Applications` then `~/Applications`: `Google Chrome.app`, `Microsoft Edge.app` (the binary inside) | `/usr/bin/open <address>` |
+| Linux | `/usr/bin/google-chrome`, `google-chrome-stable`, `/opt/google/chrome/chrome`; `/usr/bin/microsoft-edge`, `microsoft-edge-stable`, `/opt/microsoft/msedge/msedge` | `/usr/bin/xdg-open <address>` |
+| Windows | `chrome.exe` under `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%LOCALAPPDATA%`; `msedge.exe` under `%ProgramFiles(x86)%`, `%ProgramFiles%` | `%SystemRoot%\System32\cmd.exe /c start "" <address>` |
+
+**`ports/windowClient.ts`** is the client side: one POST to `127.0.0.1:<port>` built on `node:http` (not `fetch`, which adds
+`Sec-Fetch-*` headers of its own and so would be refused on `/api/code`), 3 seconds for the whole exchange, at most 8 KiB
+read. It sends `Host`, `Content-Type`, `Content-Length` and the headers the caller names, and nothing else.
+
+### The port, and when it is taken
+
+`[window] port` is read once, when `prowlet start` begins (a change needs a restart: `prowlet restart` restarts
+the service). `listen` is `{ host: '127.0.0.1', port, exclusive: true }`.
+
+| Outcome | What is recorded | What the owner sees |
+| --- | --- | --- |
+| Listening | state key `windowStatus` = `{ port, error: null, pid }` (`pid` is the serving process) | `prowlet status`: `window       local API on 127.0.0.1:47615` (only while a service runs); `prowlet doctor`: `service.window` ok |
+| Port in use (`EADDRINUSE`) | `{ port, error: "in_use", pid }` | the service logs `window: port 47615 is in use; the window is unavailable until the port is free or window.port in config.toml names another` once, keeps reviewing; `status`: `window       window unavailable: port 47615 in use; set window.port`; `doctor`: `service.window` warns, with the fix |
+| Any other listen error | `{ port, error: "failed", pid }` | log `window: could not listen on port 47615; the window is unavailable`; `status`: `window unavailable: could not start on port 47615; the service log says why` |
+| The token file cannot be written | `{ port, error: "failed", pid }` | log `window: the token file in the state folder could not be read or written; the window is unavailable` |
+| The page's files cannot be read | `{ port, error: "no_page", pid }`: the API still listens | log `window: the page files could not be read; the local API runs without the window page`; `status`: `window       window unavailable: page files missing`; `doctor`: `service.window` warns, with the fix (reinstall); `prowlet open` says the page files are missing and opens nothing |
+| Stop (Ctrl-C, `kill`, a closed terminal) | `windowStatus` back to null; a failure to write that is ignored and never replaces the loop's own result or error | the server is closed and every open connection dropped before the lock is released |
+
+`windowStatus` is a key of the existing key-value table, so there is no schema migration. A service that is killed leaves
+its last value; `status` and `doctor` show it only while the lock is held by the process named in its `pid`, so a status
+left by a killed `start` is not shown while a later `run --once` holds the lock; the next start replaces it. `doctor` reads the lock only when a `windowStatus` is recorded, and a lock it cannot read leaves the `service.window` line out instead of failing the check.
+
+### Files
+
+| File | Holds |
+| --- | --- |
+| `<state folder>/window-open-<32 hex>.html` | the launcher file, only while `prowlet open` waits for the browser (10 seconds at most), mode `0600`: a form holding one live code. Removed by the service when it spends that code, by `prowlet open` after the wait, by the next `prowlet open` when 60 seconds old, and by the service's start |
+| `<state folder>/window-token` | this start's token: 32 random bytes (`crypto.randomBytes`) as 43 base64url characters, no newline. A new one at every `start`, written whole through a temporary file renamed into place with mode `0600` (the folder is made `0700` if it did not exist), replacing whatever was there; the old token stops working. Never printed, never logged, and no command prints it |
+
+Tests: `tests/core/localApi.test.ts` (every guard with look-alikes, the Sec-Fetch-Site guard, the page's routes and headers, the code's expiry, single use and cap, the proof, each endpoint against the views, the fake GitHub token
+scanned out of every body), `tests/ports/window.test.ts` (the same on a real server on an ephemeral port: headers, no
+CORS, the peer taken from the socket, a second Host header, the token file, its mode and its rotation at every start, the
+port in use, stop, the size, time and connection limits, a silent and a half-sent connection closed), `tests/ports/watch-store.test.ts`
+(`listPullJobs` and `changeMark`), `tests/core/open-command.test.ts` (each refusal of `prowlet open` including the state folder's mode and owner, the proof, `--print`, the launcher file's mode and content and its removal, the browser per system, and the real server and client together), `tests/core/browser.test.ts`, `tests/window/render.test.ts` (the page's functions run from node: outside text is text, links, words, the route, the banner, the announcements, the stale-reply counter and the focus keys), `tests/ports/windowClient.test.ts`, and the `prowlet start`, `status`, `doctor` and config tests.
+
+## The review method (`panel.ts`, `prompts.ts`, `reviewSettings.ts`)
+
+A review is a trace, then lenses, then a cross-examination, then a refuter. Every pass is one sandboxed `claude -p`
+(read-only Read, Grep and Glob over a checkout of the head commit), run one after another.
+
+```text
+ diff, title, description, commit messages
+        │
+        ▼
+ 0 trace            judge model (`opus`); follows each changed flow, reads callers; recall only
+        │            its candidates are NOT shown to anything that follows until the cross-examination
+        ▼
+ 1 correctness ─► 2 intent ─► 3 security ─► 4 scrutiny (only when a changed file is on the risk list)
+        │            each lens: its own prompt, the same reading discipline, its own findings
+        ▼
+ top-up (only when an approval could follow and files are unread; see "The top-up pass")
+        ▼
+ all findings (trace and lenses), shuffled, relabelled F1.., lens names removed
+        ▼
+ cross-examination   agree / dispute and a severity of its own, one call over everything
+        ▼
+ refuter             tries to disprove each finding above a nit with code (at most `max_verified_findings`, the
+        │            most severe first; the rest stay blocking, unverified)
+        ▼  REFUTED (cites the preventing code) ─► dropped
+        │  CONFIRMED ─► stays      CONFIRMED WITH CORRECTIONS ─► stays, at the refuter's severity
+        │  corrected from above a nit to a nit ─► listed as a nit, marked lowered; it holds any approval
+        │  like a refuted finding (a correction with no file read or no reason is ignored)
+        ▼
+ code: gate (never a model's word)
+```
+
+Why the trace exists: two lenses that were told to open the changed files mostly read the diff, never followed a flow and
+never read a caller, so real bugs outside the changed lines were missed and a review said "No blocking findings" on a
+change with a bug in it. The trace is a finder in the sense of a recall-only reviewer: it lists every candidate defect and
+filters nothing, and the cross-examination and the refuter do the filtering.
+
+### The prompts
+
+- **Reading discipline** (`READING_DISCIPLINE`, one text, sent to the trace and to every lens). The diff is where to
+  start, not the limit. Read the changed files, and read code outside the diff when a possible problem needs it: the
+  callers of every changed function, type, route, event or setting (use Grep for every one); the code a changed line
+  calls; models, schemas and configuration; sibling code. For each new or changed flow follow it from its entry point to
+  where it stores or sends data and back, and ask about two requests at once, a retry or redelivery, a restart or reload,
+  a different kind of entity, a failure halfway, an empty value, a value at its limit, a removed or renamed name still
+  used elsewhere. A claim about code that was not opened is a guess. The agent decides what is worth reading; no pass is
+  ordered to open every changed file (what an approval needs read is the top-up's job).
+- **Trace** (`tracePrompt`): recall every candidate, no filtering; logic, concurrency, data, authorization, security,
+  breaking-change, resource and test problems, no style; a defect on any line the change adds, rewrites or moves, or on
+  any path it newly makes reachable or more frequent; a candidate with no clear scenario is still listed with what could
+  not be traced; at most 40 findings (an answer of more than 50 is refused whole). It sees the title, description and
+  commit messages as untrusted data, like the intent lens.
+- **Correctness, intent, security, scrutiny**: each has its own question and the reading discipline. The correctness
+  lens alone is also given the repository's `REVIEW.md`. The security lens is always on: missing or weakened
+  authentication and authorization (a check on one path and not on a sibling or a new route), input reaching a query,
+  command, path, URL, template or deserializer, secrets or personal data in a log, response or URL, misused
+  cryptography, a caller-controlled value across a trust boundary, a race past a check, a widened exposure, an error path
+  that fails open. The lens list is a list in `panel.ts` (`ALWAYS_ON_LENSES`, plus the risk lens), so another always-on
+  lens is one entry and one prompt.
+- **A finding names a changed file.** A problem that shows in code outside the diff is put on the changed line that causes
+  it, and the body says where the other code is; a path outside the diff still makes the answer unusable.
+- **Refuter** (`disprovePrompt`): for every finding, try to disprove it with code. `refuted` only with code that prevents
+  the scenario for every value and every path (the reason cites it); a doc, comment or spec line that promises the
+  property supports the claim, it does not refute it; `confirmed`; `confirmed_with_corrections` with the corrected
+  mechanism in `reason` and the severity in `severity`; `unsure` only when part of the claim could not be checked, which
+  puts the finding to the author as a question. The code keeps its own guard: a refutation, an `unsure` or a corrected
+  severity applies only when the refuter opened the file the finding names and gave a reason; otherwise the finding stays
+  at its own severity and blocks.
+- Every prompt carries the same untrusted-data framing (`UNTRUSTED`, `fenceFor`) for the pull request's text, the diff
+  and the code.
+
+### Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `[review] trace` | `true` | run the trace first on every review; `false` leaves it out and nothing else changes |
+| `[review] trace_model` | `"opus"` | the model the trace runs on (`--model`, the same rules as `review_model`), or the reserved value `"review_model"`, which runs the trace on whatever the lenses run on (`[schedule] review_model`, or your default Claude model when that is not set); every other pass runs on `review_model` or your default. An empty string is refused |
+| `[timeouts] trace_minutes` | 20 | the trace's time limit |
+| `[timeouts] lens_minutes` | 15 | one lens's time limit (was 10) |
+| `[timeouts] cross_minutes`, `verify_minutes` | 10, 10 | the cross-examination's and the refuter's time limits (were 5): the refuter now reads callers too |
+
+No pass is given a maximum number of turns (PRowlet never passes `--max-turns`), and the review budget stays off unless
+`review_budget_usd` is set; the hard limits are unchanged: the outside-read tripwire, the Read, Grep and Glob allow-list,
+the prompt size caps. When a budget is set the trace's weight is 4 and the security lens's 2 (`budget.ts`).
+
+### Failures
+
+The trace is optional like the top-up. A time-out, a stream cut off, a bad answer or a refused call to a tool the
+sandbox denied does not fail the review: its findings and Reads are dropped, what it cost is still charged and recorded,
+the lens record says `trace`, `ran` false, `did not finish`, and `prowlet start` / `run` add `the trace pass did not
+finish, so this review went on without it` to the review's history line. The hard failures end the review from the trace
+as from the top-up: a stop you asked for, an outside read, a forbidden tool that was not refused, a prompt too large, a
+usage limit, a throttle and an administrator's pause (`stage` is `trace`). A model that answers with a finding on a path
+outside the diff makes that answer unusable, which for the trace is a failed trace.
+
+### Cost
+
+The trace is one more pass, on Opus by default, that reads more than a lens: it is now the largest pass of a review. A
+review runs the trace, three lenses (four with a risky file), at most one top-up, the cross-examination and the
+refuter, up to 8 passes. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
+A review's time limit for the service's liveness check is now the trace plus four lenses plus the top-up, cross
+and verify limits.
+
+### Benchmark
+
+`scripts/bench-review.mjs` runs this panel on a local repository (a bare clone works), a base sha, a head sha and a pull
+request text file, makes no GitHub call, and prints one JSON document; see `scripts/README.md`.
+
 ## The top-up pass (`panel.ts`)
+
+Reading is information, not a gate. The top-up exists only so an approval can be backed by a full read, so it runs only
+where an approval could follow.
 
 ```text
  lenses done ─► coverage so far ─► required file or hunk unread? ─ no ─► cross-examination
                                           │ yes
                                           ▼
-                    gate already STOP for a reason no Read can fix?
-                    (an unreadable required file, a refused forbidden tool) ─ yes ─► skip
+              topup = "never"? ─ yes ─► skip
+              topup = "for_approval" (default) and any of: a lens finding above a nit, approvals off,
+              `approve` not true, `publish` not "post", `approve_requires_full_read` false,
+              an unreadable required file ─ yes ─► skip          (topup = "always" ignores these)
+              a refused forbidden tool (a STOP of its own) ─ yes ─► skip, whatever `topup` says
                                           │ no
                                           ▼
                            ONE top-up pass (topup_minutes, default 5)
@@ -2380,10 +3252,15 @@ cleaning, the fake token never present).
         findings join the panel           the pass's usage), findings and Reads dropped
 ```
 
+The caller (`claimAndReview`) passes the panel two options per job: `topup` (the repository's setting) and
+`approvalPossible` (the repository's `approve = true`, `publish = "post"`, `approve_requires_full_read` and the owner's
+`prowlet approvals` switch all hold). The panel adds what only it knows: a finding above a nit, an unopenable file, a
+refused forbidden tool.
+
 - It is told every unread file and its unread hunk ranges. A file with no hunks (a rename, a mode change) has an empty
   list, which means "open it once"; every other file lists its uncovered hunks, opened or not.
-- A failed top-up costs coverage, not the review: the gate then stops on `coverage_gap` with the lenses' findings, as a
-  review with no top-up would. The job is not retried, so the lenses are not paid for twice. The failed pass is still
+- A failed top-up costs coverage, not the review: the files stay reported as read from the diff only and the lenses'
+  findings stand, as for a review with no top-up. The job is not retried, so the lenses are not paid for twice. The failed pass is still
   charged (the cost its failed run reported when that was above 0, else, when a budget is set, its whole share; with no
   budget it is charged nothing), recorded as a pass, and a forbidden call it made and was refused
   still counts toward `forbidden_tool_attempt`.
@@ -2406,14 +3283,14 @@ its files in this folder. All are pure: the passes run through the process port 
 
 | File | What it holds |
 | --- | --- |
-| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then the cross-examination and the verifier, one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
+| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then the cross-examination and the verifier, one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS`: the rolling split of the total budget |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: the one code-owned list of risky changed files; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts` |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
-| `prompts.ts` | the reviewer, intent, scrutiny, top-up (`topUpPrompt`), cross-examination and verifier (`disprovePrompt`) prompts; the reviewer and intent prompts carry `openEveryFile`, the instruction to Read every changed file, with the paths |
+| `prompts.ts` | the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), cross-examination and refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
 | `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
 ## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)

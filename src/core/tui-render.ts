@@ -1,0 +1,634 @@
+// Draws the terminal UI as lines of text: `render(state, view)` returns exactly `view.rows` strings, each at most
+// `view.columns` cells wide, ready to be written one under the other. Pure: the state and the size go in, the
+// lines come out, with the colours as escape sequences only when `view.color` asks for them. The words are the
+// same in colour and in plain text; colour only adds styling.
+//
+//   render ─► layout (spans of text with a tone) ─► paint (escape sequences, or none)
+//
+// Everything a stranger wrote (a pull request's title) reaches here already cleaned by the views, and every
+// dynamic string is cleaned again on its way in (`safe`), so no control sequence can pass through to the screen.
+//
+// Palette: phosphor green on near-black, from the owner's terminal look.
+//   #0B0E14 background · #5CF25C bright (title, marker, the thing that needs you) · #2FB84A normal (secondary text)
+//   #17702F dim (rules, hints) · #D8FFD8 text (what you read) · selection = text on #17702F
+
+import { formatAge, shortSha } from './history.js'
+import { healthLine } from './command-inbox.js'
+import { cleanLine, describeCounts, headline, quoteTitle } from './notifyEvent.js'
+import type { Row, UiState } from './tui-state.js'
+import { pullKey, rowsOf, selectedRow } from './tui-state.js'
+import { INBOX_CANDIDATE_LIMIT } from './views.js'
+import type { InboxItem, PullView } from './views.js'
+
+export type ColorMode = 'none' | '256' | 'truecolor'
+
+export type View = { columns: number; rows: number; color: ColorMode }
+
+type Tone = 'bright' | 'normal' | 'dim' | 'text' | 'select'
+type Span = { text: string; tone: Tone }
+type Line = Span[]
+
+const MARKER = '>'
+const RULE = '-'
+const ELLIPSIS = '…'
+const MARGIN = '  '
+const MIN_COLUMNS = 20
+const MIN_ROWS = 6
+const KEEP_TEXT = 1000
+
+// ---------------------------------------------------------------------------------------------
+// text and width
+
+/** One line of text with no control, invisible or direction characters: what every dynamic string passes through. */
+const safe = (text: string): string => cleanLine(text, KEEP_TEXT)
+
+/** The wide emoji of the Basic Multilingual Plane (East Asian Wide), which terminals draw two cells across. */
+const WIDE_BMP_EMOJI: readonly (readonly [number, number])[] = [
+  [0x231a, 0x231b],
+  [0x23e9, 0x23ec],
+  [0x23f0, 0x23f0],
+  [0x23f3, 0x23f3],
+  [0x25fd, 0x25fe],
+  [0x2614, 0x2615],
+  [0x2648, 0x2653],
+  [0x267f, 0x267f],
+  [0x2693, 0x2693],
+  [0x26a1, 0x26a1],
+  [0x26aa, 0x26ab],
+  [0x26bd, 0x26be],
+  [0x26c4, 0x26c5],
+  [0x26ce, 0x26ce],
+  [0x26d4, 0x26d4],
+  [0x26ea, 0x26ea],
+  [0x26f2, 0x26f3],
+  [0x26f5, 0x26f5],
+  [0x26fa, 0x26fa],
+  [0x26fd, 0x26fd],
+  [0x2705, 0x2705],
+  [0x270a, 0x270b],
+  [0x2728, 0x2728],
+  [0x274c, 0x274c],
+  [0x274e, 0x274e],
+  [0x2753, 0x2755],
+  [0x2757, 0x2757],
+  [0x2795, 0x2797],
+  [0x27b0, 0x27b0],
+  [0x27bf, 0x27bf],
+  [0x2b1b, 0x2b1c],
+  [0x2b50, 0x2b50],
+  [0x2b55, 0x2b55],
+]
+
+/** How many cells a character takes: 0 for combining marks, 2 for wide (East Asian and emoji) ones, else 1. */
+function cellsOf(cp: number): number {
+  if (cp >= 0x300 && cp <= 0x36f) return 0
+  if (cp >= 0x231a && cp <= 0x2b55 && WIDE_BMP_EMOJI.some(([low, high]) => cp >= low && cp <= high))
+    return 2
+  const wide =
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe6f) ||
+    (cp >= 0xff00 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    cp === 0x1f004 ||
+    cp === 0x1f0cf ||
+    cp === 0x1f18e ||
+    (cp >= 0x1f191 && cp <= 0x1f19a) ||
+    (cp >= 0x1f200 && cp <= 0x1faff) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  return wide ? 2 : 1
+}
+
+export function widthOf(text: string): number {
+  let width = 0
+  for (const ch of text) width += cellsOf(ch.codePointAt(0) ?? 0)
+  return width
+}
+
+/** The text cut to `width` cells, ending in an ellipsis when something was cut. */
+export function clip(text: string, width: number): string {
+  if (width <= 0) return ''
+  if (widthOf(text) <= width) return text
+  let out = ''
+  let used = 0
+  for (const ch of text) {
+    const w = cellsOf(ch.codePointAt(0) ?? 0)
+    if (used + w > width - 1) break
+    out += ch
+    used += w
+  }
+  return `${out}${ELLIPSIS}`
+}
+
+/** The text broken into lines of at most `width` cells: at spaces where it can, inside a word (a link) where it must. */
+export function wrap(text: string, width: number): string[] {
+  const lines: string[] = []
+  let current = ''
+  const push = (word: string): void => {
+    let rest = word
+    while (widthOf(rest) > width) {
+      let piece = ''
+      for (const ch of rest) {
+        if (widthOf(piece + ch) > width) break
+        piece += ch
+      }
+      if (piece === '') piece = [...rest][0] as string
+      if (current !== '') lines.push(current)
+      current = ''
+      lines.push(piece)
+      rest = rest.slice(piece.length)
+    }
+    if (rest === '') return
+    if (current === '') current = rest
+    else if (widthOf(current) + 1 + widthOf(rest) <= width) current += ` ${rest}`
+    else {
+      lines.push(current)
+      current = rest
+    }
+  }
+  for (const word of text.split(' ')) if (word !== '') push(word)
+  if (current !== '') lines.push(current)
+  return lines.length === 0 ? [''] : lines
+}
+
+// ---------------------------------------------------------------------------------------------
+// lines
+
+const span = (text: string, tone: Tone): Span => ({ text, tone })
+const lineText = (line: Line): string => line.map((s) => s.text).join('')
+
+/** The line cut to `width` cells, keeping the spans' tones. */
+function clipLine(line: Line, width: number): Line {
+  if (widthOf(lineText(line)) <= width) return line
+  const kept = [...clip(lineText(line), width)]
+  const out: Line = []
+  let at = 0
+  for (const s of line) {
+    const piece = kept.slice(at, at + [...s.text].length).join('')
+    at += [...s.text].length
+    if (piece !== '') out.push(span(piece, s.tone))
+    if (at >= kept.length) break
+  }
+  return out
+}
+
+/** Text in one tone, wrapped to the width, each line indented. */
+const paragraph = (text: string, tone: Tone, width: number, indent = MARGIN): Line[] =>
+  wrap(safe(text), Math.max(1, width - indent.length)).map((t) => [span(`${indent}${t}`, tone)])
+
+const blank = (): Line => []
+
+// ---------------------------------------------------------------------------------------------
+// screens
+
+const who = (item: InboxItem): string =>
+  item.repo === null || item.number === null ? '' : pullKey(item.repo, item.number)
+
+function headerLines(state: UiState, width: number): Line[] {
+  const titles = { inbox: 'inbox', detail: 'pull request', activity: 'activity', help: 'help' }
+  const needs = state.snapshot.inbox.counts.needsYou
+  const count = needs === 0 ? 'nothing needs you' : `${needs} need${needs === 1 ? 's' : ''} you`
+  const left: Line = [span(' PRowlet', 'bright'), span(`  ${titles[state.screen]}`, 'normal')]
+  const gap = Math.max(1, width - widthOf(lineText(left)) - widthOf(count) - 1)
+  const head: Line = [...left, span(' '.repeat(gap), 'normal'), span(count, 'normal')]
+  return [clipLine(head, width), [span(RULE.repeat(width), 'dim')]]
+}
+
+function inboxBody(state: UiState, width: number, height: number): Line[] {
+  const { inbox } = state.snapshot
+  const rows = rowsOf(state.snapshot)
+  if (rows.length === 0) {
+    return [
+      blank(),
+      [span(`${MARGIN}nothing needs you, and nothing finished in the last day`, 'bright')],
+    ]
+  }
+  const nameWidth = Math.min(30, Math.max(...rows.map((r) => widthOf(safe(who(r.item))))))
+  const lines: Line[] = []
+  let selectedAt = 0
+  let selectedLength = 1
+  const section = (title: string): void => {
+    if (lines.length > 0) lines.push(blank())
+    lines.push([span(`${MARGIN}${title}`, 'normal')])
+  }
+  const addRows = (list: readonly Row[], offset: number): void => {
+    list.forEach((row, i) => {
+      const selected = offset + i === state.cursor
+      const { item } = row
+      const name = safe(who(item)).padEnd(nameWidth)
+      const counts = describeCounts(item.counts)
+      const tone = (t: Tone): Tone => (selected ? 'select' : t)
+      const main: Line = [
+        span(selected ? ` ${MARKER} ` : '   ', tone('bright')),
+        span(`${name}  `, tone('text')),
+        span(
+          `${headline(item.kind).toLowerCase()}  `,
+          tone(row.section === 'needs' ? 'bright' : 'normal'),
+        ),
+        span(`${formatAge(item.ageMs)} ago`, tone('normal')),
+        span(counts === '' ? '' : `  ${counts}`, tone('normal')),
+        span(item.title === '' ? '' : `  ${quoteTitle(safe(item.title))}`, tone('text')),
+      ]
+      if (selected) {
+        selectedAt = lines.length
+        selectedLength = 1
+      }
+      lines.push(main)
+      if (selected && item.why !== null) {
+        lines.push([span(`     ${safe(item.why)}`, 'normal')])
+        selectedLength = 2
+      }
+    })
+  }
+  const needs = rows.filter((r) => r.section === 'needs')
+  const recent = rows.filter((r) => r.section === 'recent')
+  if (needs.length > 0) {
+    section('needs you')
+    addRows(needs, 0)
+  }
+  if (inbox.truncated) {
+    lines.push([
+      span(
+        `${MARGIN}older items are not shown: only the newest ${INBOX_CANDIDATE_LIMIT} are looked at`,
+        'dim',
+      ),
+    ])
+  }
+  if (recent.length > 0) {
+    section('recent (last 24 h)')
+    addRows(recent, needs.length)
+  }
+  let start = 0
+  if (selectedAt + selectedLength > height) start = selectedAt + selectedLength - height
+  if (selectedAt < start) start = selectedAt
+  return lines.slice(start, start + height)
+}
+
+const OUTCOMES: Record<string, string> = {
+  approved: 'approved',
+  needs_you: 'needs you, no draft written',
+  draft: 'a private draft left for you',
+  posted: 'a Comment review posted',
+}
+
+const JOB_STATES: Record<string, string> = {
+  queued: 'queued',
+  backlog: 'in the backlog',
+  reviewing: 'being reviewed',
+  done: 'reviewed',
+  failed: 'failed',
+  superseded: 'replaced by a newer head',
+  dropped: 'dropped',
+}
+
+const labeled = (label: string, value: string, width: number): Line[] => {
+  const pad = 14
+  return wrap(safe(value), Math.max(1, width - MARGIN.length - pad)).map((text, i) => [
+    span(`${MARGIN}${i === 0 ? label.padEnd(pad) : ' '.repeat(pad)}`, 'dim'),
+    span(text, 'text'),
+  ])
+}
+
+function detailLines(state: UiState, width: number): Line[] {
+  const row = selectedRow(state)
+  if (row === undefined) return [[span(`${MARGIN}nothing is selected`, 'normal')]]
+  const { item } = row
+  const now = state.snapshot.inbox.generatedAt
+  const pull: PullView | undefined =
+    item.repo === null || item.number === null
+      ? undefined
+      : state.snapshot.pulls[pullKey(item.repo, item.number)]
+  const title = safe(pull?.title ?? item.title)
+  const lines: Line[] = [
+    [
+      span(`${MARGIN}${safe(who(item) === '' ? 'PRowlet' : who(item))}`, 'bright'),
+      span(`  ${headline(item.kind).toLowerCase()}  ${formatAge(item.ageMs)} ago`, 'normal'),
+    ],
+    ...(title === '' ? [] : paragraph(quoteTitle(title), 'text', width)),
+    ...(item.url === null ? [] : paragraph(item.url, 'normal', width)),
+    blank(),
+  ]
+  if (item.why !== null) lines.push(...labeled('why', item.why, width))
+  const counts = describeCounts(item.counts)
+  lines.push(...labeled('findings', counts === '' ? 'none recorded' : counts, width))
+  lines.push(...labeled('waiting', row.section === 'needs' ? 'yes, on you' : 'no', width))
+  lines.push(blank(), [span(`${MARGIN}what PRowlet read`, 'normal')])
+  const read: Line[] = []
+  for (const job of pull?.jobs ?? []) {
+    const stateText = JOB_STATES[job.state] ?? job.state
+    read.push([
+      span(`${MARGIN}  head ${shortSha(safe(job.headSha))}  `, 'text'),
+      span(`${stateText}  ${formatAge(now - job.at)} ago`, 'normal'),
+    ])
+  }
+  for (const outcome of pull?.outcomes ?? []) {
+    read.push([
+      span(`${MARGIN}  head ${shortSha(safe(outcome.headSha))}  `, 'text'),
+      span(
+        `${OUTCOMES[outcome.kind] ?? outcome.kind}  ${formatAge(now - outcome.at)} ago`,
+        'normal',
+      ),
+    ])
+  }
+  lines.push(
+    ...(read.length > 0 ? read : [[span(`${MARGIN}  nothing recorded for it yet`, 'dim')]]),
+  )
+  if (pull !== undefined && pull.activity.length > 0) {
+    lines.push(blank(), [span(`${MARGIN}history`, 'normal')])
+    for (const a of pull.activity) {
+      lines.push(
+        ...paragraph(`${formatAge(now - a.at)} ago  ${a.detail}`, 'text', width, `${MARGIN}  `),
+      )
+    }
+  }
+  return lines.map((l) => clipLine(l, width))
+}
+
+function activityLines(state: UiState, width: number): Line[] {
+  const { activity, inbox } = state.snapshot
+  if (activity.length === 0) return [blank(), [span(`${MARGIN}nothing has happened yet`, 'normal')]]
+  return activity.map((a) => {
+    const pull = a.repo === null || a.number === null ? '' : pullKey(a.repo, a.number)
+    return clipLine(
+      [
+        span(`${MARGIN}${formatAge(inbox.generatedAt - a.at).padStart(6)} ago  `, 'normal'),
+        span(pull === '' ? '' : `${safe(pull)}  `, 'bright'),
+        span(safe(a.detail), 'text'),
+      ],
+      width,
+    )
+  })
+}
+
+const HELP: readonly (readonly [string, string])[] = [
+  ['up down j k', 'move; scroll on the detail and activity screens'],
+  ['enter', 'open the selected pull request'],
+  ['esc backspace', 'go back'],
+  ['a', 'the activity screen: the recent history'],
+  ['r', 'refresh now (it also refreshes by itself every few seconds, from the local records only)'],
+  ['d', 'dismiss the selected item from your inbox on this Mac only; asks y/n'],
+  [
+    'R',
+    'review the pull request again (asks y/n); PRowlet says "already reviewed at its current head" when there is nothing new',
+  ],
+  ['p', 'pause reviewing, or resume when it is paused'],
+  ['c', 'copy the pull request link (macOS pbcopy); shows it when it cannot copy'],
+  [
+    'o',
+    'open the pull request link where `open_links_with` in config.toml says (your default browser unless set)',
+  ],
+  ['?', 'this help'],
+  ['q ctrl-c', 'quit'],
+]
+
+function helpLines(width: number): Line[] {
+  return [
+    blank(),
+    ...HELP.flatMap(([keys, what]): Line[] => {
+      const pad = 16
+      return wrap(what, Math.max(1, width - MARGIN.length - pad)).map((text, i) => [
+        span(`${MARGIN}${i === 0 ? keys.padEnd(pad) : ' '.repeat(pad)}`, 'bright'),
+        span(text, 'text'),
+      ])
+    }),
+  ]
+}
+
+type KeyHints = { hints: string[]; dropFirst: string[]; tail: string[] }
+
+const HELP_TAIL = ['? help', 'q quit']
+
+/** The hints of each screen, and the order they give way in when the window is narrow (lowest value first). */
+const KEYS: Record<UiState['screen'], KeyHints> = {
+  inbox: {
+    hints: [
+      'j/k move',
+      'enter open',
+      'd dismiss',
+      'R review again',
+      'p pause',
+      'c copy link',
+      'o link',
+      'a activity',
+      'r refresh',
+    ],
+    dropFirst: [
+      'r refresh',
+      'o link',
+      'c copy link',
+      'a activity',
+      'p pause',
+      'R review again',
+      'd dismiss',
+      'enter open',
+      'j/k move',
+    ],
+    tail: HELP_TAIL,
+  },
+  detail: {
+    hints: [
+      'esc back',
+      'j/k scroll',
+      'd dismiss',
+      'R review again',
+      'p pause',
+      'c copy link',
+      'o link',
+    ],
+    dropFirst: [
+      'o link',
+      'c copy link',
+      'p pause',
+      'R review again',
+      'd dismiss',
+      'j/k scroll',
+      'esc back',
+    ],
+    tail: HELP_TAIL,
+  },
+  activity: {
+    hints: ['esc back', 'j/k scroll', 'r refresh', 'p pause'],
+    dropFirst: ['r refresh', 'p pause', 'j/k scroll', 'esc back'],
+    tail: HELP_TAIL,
+  },
+  help: { hints: ['esc back'], dropFirst: ['esc back'], tail: ['q quit'] },
+}
+
+/** The key line for a screen: it always ends with its tail (help and quit); hints are dropped from the middle until it fits. */
+function keyLine(screen: UiState['screen'], width: number): string {
+  const { hints, dropFirst, tail } = KEYS[screen]
+  const join = (parts: string[]): string => parts.join('  ')
+  // One cell for the leading space and one left empty, so the last column is never written.
+  const room = Math.max(0, width - 2)
+  let kept = [...hints]
+  for (const drop of dropFirst) {
+    if (widthOf(join([...kept, ...tail])) <= room) break
+    kept = kept.filter((hint) => hint !== drop)
+  }
+  return join([...kept, ...tail])
+}
+
+/** The text's last `width` cells, with an ellipsis in front when something was cut. */
+function clipStart(text: string, width: number): string {
+  if (width <= 0) return ''
+  if (widthOf(text) <= width) return text
+  let out = ''
+  let used = 0
+  for (const ch of [...text].reverse()) {
+    const w = widthOf(ch)
+    if (used + w > width - 1) break
+    out = ch + out
+    used += w
+  }
+  return `${ELLIPSIS}${out}`
+}
+
+/**
+ * The question for the open confirmation. It always ends with "(y/n)": when space is short the optional
+ * explanation goes first, then the name is cut from its start (so the pull request number stays), and only then
+ * the beginning of the line.
+ */
+function confirmText(state: UiState, width: number): string | null {
+  const { confirm } = state
+  if (confirm === null) return null
+  const name = safe(who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item))
+  const [lead, full, short] =
+    confirm.action === 'dismiss'
+      ? ['Dismiss ', ' from your inbox on this Mac only? (y/n)', '? (y/n)']
+      : ['Review again ', '? It says if already reviewed. (y/n)', '? (y/n)']
+  // One cell for the leading space and one left empty, so the last column is never written.
+  const room = Math.max(0, width - 2)
+  for (const rest of [full, short]) {
+    if (widthOf(`${lead}${name}${rest}`) <= room) return `${lead}${name}${rest}`
+  }
+  const line = `${lead}${clipStart(name, room - widthOf(`${lead}${short}`))}${short}`
+  return widthOf(line) <= room ? line : clipStart(line, room)
+}
+
+/** The bottom of the screen in the order it is dropped from when the window is short: notice, then health. */
+function footerParts(
+  state: UiState,
+  width: number,
+): { rule: Line; health: Line[]; notice: Line[]; keys: Line } {
+  const health = wrap(
+    healthLine(state.snapshot.inbox.health, state.snapshot.inbox.generatedAt),
+    width - 2,
+  )
+    .slice(0, 2)
+    .map((t): Line => [span(`${MARGIN}${t}`, 'normal')])
+  const asked = confirmText(state, width)
+  const notice = state.notice === null ? [] : paragraph(state.notice, 'bright', width).slice(0, 3)
+  const keys: Line =
+    asked === null
+      ? [span(` ${keyLine(state.screen, width)}`, 'dim')]
+      : [span(` ${asked}`, 'bright')]
+  return { rule: [span(RULE.repeat(width), 'dim')], health, notice, keys: clipLine(keys, width) }
+}
+
+/** Header, footer and the lines left for the body. In a short window the notice and then the health lines give way; the last footer line stays. */
+function layout(state: UiState, view: View): { head: Line[]; foot: Line[]; room: number } {
+  const { columns: width, rows } = view
+  const head = headerLines(state, width)
+  const parts = footerParts(state, width)
+  const fits = (foot: Line[]): boolean => head.length + foot.length <= rows
+  let foot = [parts.rule, ...parts.health, ...parts.notice, parts.keys]
+  if (!fits(foot)) foot = [parts.rule, ...parts.health, parts.keys]
+  if (!fits(foot)) foot = [parts.rule, parts.keys]
+  return { head, foot, room: Math.max(0, rows - head.length - foot.length) }
+}
+
+function body(state: UiState, width: number, height: number): Line[] {
+  switch (state.screen) {
+    case 'inbox':
+      return inboxBody(state, width, height)
+    case 'detail':
+      return scrollWindow(detailLines(state, width), state.scroll, height)
+    case 'activity':
+      return scrollWindow(activityLines(state, width), state.scroll, height)
+    case 'help':
+      return scrollWindow(helpLines(width), state.scroll, height)
+  }
+}
+
+/** `height` lines from `lines`, starting `scroll` lines down; a scroll past the end stops at the last screenful. */
+function scrollWindow(lines: Line[], scroll: number, height: number): Line[] {
+  const start = Math.min(scroll, Math.max(0, lines.length - height))
+  return lines.slice(start, start + height)
+}
+
+// ---------------------------------------------------------------------------------------------
+// paint
+
+const PALETTE: Record<Tone | 'background', { truecolor: string; ansi256: number }> = {
+  background: { truecolor: '11;14;20', ansi256: 233 },
+  bright: { truecolor: '92;242;92', ansi256: 83 },
+  normal: { truecolor: '47;184;74', ansi256: 71 },
+  dim: { truecolor: '23;112;47', ansi256: 22 },
+  text: { truecolor: '216;255;216', ansi256: 194 },
+  select: { truecolor: '23;112;47', ansi256: 22 },
+}
+
+const ESC = '\u001b'
+const RESET = `${ESC}[0m`
+
+function sgr(tone: Tone, mode: Exclude<ColorMode, 'none'>): string {
+  const bg = tone === 'select' ? 'select' : 'background'
+  const fg = tone === 'select' ? 'text' : tone
+  return mode === 'truecolor'
+    ? `${ESC}[0;48;2;${PALETTE[bg].truecolor};38;2;${PALETTE[fg].truecolor}m`
+    : `${ESC}[0;48;5;${PALETTE[bg].ansi256};38;5;${PALETTE[fg].ansi256}m`
+}
+
+function paint(line: Line, width: number, color: ColorMode): string {
+  const text = lineText(line)
+  if (color === 'none') return text
+  const padding = Math.max(0, width - widthOf(text))
+  const spans = line.filter((s) => s.text !== '')
+  // the selection bar runs to the edge of the screen
+  const last = spans[spans.length - 1]
+  if (padding > 0)
+    spans.push(span(' '.repeat(padding), last?.tone === 'select' ? 'select' : 'text'))
+  return `${spans.map((s) => `${sgr(s.tone, color)}${s.text}`).join('')}${RESET}`
+}
+
+const tooSmall = (view: View): boolean => view.columns < MIN_COLUMNS || view.rows < MIN_ROWS
+
+function bodyLines(state: UiState, width: number): Line[] | null {
+  switch (state.screen) {
+    case 'detail':
+      return detailLines(state, width)
+    case 'activity':
+      return activityLines(state, width)
+    case 'help':
+      return helpLines(width)
+    case 'inbox':
+      return null
+  }
+}
+
+/** How far the current screen can scroll: the lines past what fits. `render` stops showing more at this point. */
+export function maxScroll(state: UiState, view: View): number {
+  if (tooSmall(view)) return 0
+  const lines = bodyLines(state, view.columns)
+  if (lines === null) return 0
+  return Math.max(0, lines.length - layout(state, view).room)
+}
+
+/** The whole screen as `view.rows` strings. */
+export function render(state: UiState, view: View): string[] {
+  const { columns: width, rows } = view
+  let lines: Line[]
+  if (tooSmall(view)) {
+    lines = [[span(clip('the window is too small for PRowlet', width), 'normal')]]
+  } else {
+    const { head, foot, room } = layout(state, view)
+    const middle = body(state, width, room).slice(0, room)
+    const filler = Array.from({ length: room - middle.length }, blank)
+    lines = [...head, ...middle, ...filler, ...foot]
+  }
+  const painted = lines.slice(0, rows).map((l) => paint(clipLine(l, width), width, view.color))
+  while (painted.length < rows) painted.push(paint(blank(), width, view.color))
+  return painted
+}

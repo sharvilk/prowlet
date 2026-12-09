@@ -372,6 +372,68 @@ describe('inboxView: a condition raised twice', () => {
     assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
   })
 
+  it('lists the account notice while GitHub still answers as another account, once, and drops it when that clears', () => {
+    const mismatch = {
+      ...INITIAL_WATCH_STATE,
+      lastFailure: {
+        kind: 'account_mismatch' as const,
+        message: 'another account',
+        at: NOW - HOUR,
+      },
+    }
+    const older = condition({
+      condition: null,
+      episode: 'account_mismatch:1',
+      notifiedAt: NOW - 3 * HOUR,
+    })
+    const newer = condition({
+      condition: null,
+      episode: 'account_mismatch:2',
+      notifiedAt: NOW - HOUR,
+    })
+    const view = inbox([older, newer], [], mismatch)
+    assert.deepEqual(
+      view.needsYou.map((i) => i.id),
+      [newer.id],
+    )
+    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
+    const cleared = inbox([older, newer], [], INITIAL_WATCH_STATE)
+    assert.deepEqual(cleared.needsYou, [], 'no longer standing, though never marked touched')
+  })
+
+  it('lists the unavailable-account notice while the pinned account cannot be used, once, and drops it when that clears', () => {
+    const down = {
+      ...INITIAL_WATCH_STATE,
+      lastFailure: {
+        kind: 'account_unavailable' as const,
+        message: 'signed out',
+        at: NOW - HOUR,
+      },
+    }
+    const older = condition({
+      condition: null,
+      episode: 'account_unavailable:1',
+      notifiedAt: NOW - 3 * HOUR,
+    })
+    const newer = condition({
+      condition: null,
+      episode: 'account_unavailable:2',
+      notifiedAt: NOW - HOUR,
+    })
+    const view = inbox([older, newer], [], down)
+    assert.deepEqual(
+      view.needsYou.map((i) => i.id),
+      [newer.id],
+    )
+    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
+    assert.deepEqual(inbox([newer], [], INITIAL_WATCH_STATE).needsYou, [], 'a pass worked')
+    const mismatch = {
+      ...down,
+      lastFailure: { ...down.lastFailure, kind: 'account_mismatch' as const },
+    }
+    assert.deepEqual(inbox([newer], [], mismatch).needsYou, [], 'another failure is not this one')
+  })
+
   it('keeps the administrator switch-off apart from the usage-limit pause', () => {
     const state = {
       ...INITIAL_WATCH_STATE,

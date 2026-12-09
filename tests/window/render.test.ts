@@ -1,0 +1,2111 @@
+// The window's page functions, run from node: text from outside is only ever text, links are only the ones the page
+// builds, words stand for glyphs, and the page's own source holds no way to write markup.
+
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { before, describe, it } from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
+
+type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | string)[] }
+type Fake = { name: string; attrs: Record<string, string>; kids: (Fake | string)[] }
+type Doc = {
+  createElement(tag: string): FakeElement
+  createTextNode(text: string): string
+}
+type FakeElement = Fake & {
+  setAttribute(name: string, value: string): void
+  appendChild(child: Fake | string): void
+}
+type Render = {
+  h(tag: string, attrs: Record<string, unknown> | null, ...children: unknown[]): Node
+  toDom(doc: Doc, node: Node | string): Fake | string
+  githubUrl(repo: unknown, number: unknown): string | null
+  pullHref(repo: unknown, number: unknown): string | null
+  durationWords(ms: number): string
+  agoWords(iso: unknown, now: number): string
+  absoluteTime(iso: unknown, zone?: string): string
+  findingWords(counts: unknown): string | null
+  homeView(inbox: unknown, now: number): Node[]
+  pullView(doc: unknown, now: number, tab?: string): Node[]
+  activityView(doc: unknown, now: number): Node[]
+  usageView(doc: unknown, now: number): Node[]
+  settingsView(doc: unknown): Node[]
+  liveSummary(inbox: unknown): string
+  safeHref(text: string): boolean
+  codeFromHash(hash: string): string | null
+  hashAction(hash: string): { kind: 'show' } | { kind: 'signIn'; code: string }
+  attemptKeys(attempts: unknown[]): string[]
+  parseRoute(hash: string): { name: string; title: string; api: string }
+  signatureOf(data: unknown, now: number): string
+  clockWords(ms: number, zone?: string): string
+  newRefreshState(): State
+  bannerText(state: State, zone?: string): string | null
+  refreshSucceeded(
+    state: State,
+    route: { name: string; title: string },
+    data: unknown,
+    now: number,
+    options?: { manual?: boolean; zone?: string },
+  ): { state: State; say: string[] }
+  refreshFailed(
+    state: State,
+    now: number,
+    options?: { manual?: boolean },
+  ): { state: State; say: string[] }
+  newRequestCounter(): { next(): number; isCurrent(id: number): boolean }
+  unkeyedFocusables(nodes: Node[]): Node[]
+  ACTION_KINDS: string[]
+  ACTION_PENDING: string
+  NOTICE_FADE_MS: number
+  noticeLifetime(outcome: { ok?: boolean; pending?: boolean }): number | null
+  parseAction(data: unknown): { kind: string; repo?: string; number?: number } | null
+  confirmView(action: unknown): { text: string; confirm: string }
+  actionRequest(action: unknown): { path: string; body: string }
+  actionOutcome(
+    status: number,
+    body: unknown,
+    kind?: string,
+  ): { signedOut: boolean; ok?: boolean; pending?: boolean; say?: string }
+  newActionGate(): { busy(): boolean; start(): boolean; release(): void }
+  TABS: string[]
+  ASK_SOON: string
+  COPIED: string
+  COPY_FAILED: string
+  parseTab(name: unknown): string
+  nextTab(current: string, key: string): string | null
+  copyTarget(data: unknown): string | null
+  copyLink(
+    url: unknown,
+    writeText: ((text: string) => Promise<void>) | undefined,
+  ): Promise<{ copied: boolean; say: string }>
+  sidebarView(inbox: unknown, hash: string): Node[]
+  statusBarView(health: unknown): Node[]
+  tabBarView(hash: string): Node[]
+  loadedScreen(route: unknown, data: unknown, hash: string): unknown
+  tabAfterLoad(last: unknown, hash: string, tab: string): string
+  canSelectTab(last: unknown, hash: string, tab: string, name: string): boolean
+  escapeAction(open: boolean, inside: boolean): { close: boolean; focusMenu: boolean }
+  frameErrorView(): Node[]
+  newNavigationFocus(): { next(): boolean }
+}
+type State = { failedSince: number | null; needs: number | null; service: string | null }
+
+let render: Render
+before(async () => {
+  render = (await import(pathToFileURL(join(FOLDER, 'render.js')).href)) as Render
+})
+
+const doc: Doc = {
+  createTextNode: (text) => text,
+  createElement: (name) => {
+    const element: FakeElement = {
+      name,
+      attrs: {},
+      kids: [],
+      setAttribute(attr, value) {
+        element.attrs[attr] = value
+      },
+      appendChild(child) {
+        element.kids.push(child)
+      },
+    }
+    return element
+  },
+}
+
+/** Every element in a built tree, and every text in it. */
+function walk(node: Fake | string, elements: Fake[] = [], texts: string[] = []) {
+  if (typeof node === 'string') texts.push(node)
+  else {
+    elements.push(node)
+    for (const kid of node.kids) walk(kid, elements, texts)
+  }
+  return { elements, texts }
+}
+const build = (nodes: Node[]) => {
+  const out = { elements: [] as Fake[], texts: [] as string[] }
+  for (const node of nodes) {
+    const part = walk(render.toDom(doc, node))
+    out.elements.push(...part.elements)
+    out.texts.push(...part.texts)
+  }
+  return out
+}
+
+const NOW = Date.parse('2026-12-07T12:00:00.000Z')
+const ago = (ms: number): string => new Date(NOW - ms).toISOString()
+const HOSTILE = '<img src=x onerror=alert(1)><script>alert(2)</script>"\'&'
+
+const health = {
+  service: { running: true, pid: 4 },
+  lastCheckAt: ago(40_000),
+  paused: null,
+  adminSwitchedOff: false,
+  breaker: null,
+  usageLimit: null,
+  throttle: null,
+  reserve: null,
+  interrupted: false,
+  queue: { reviewing: 1, queued: 2, backlog: 0, failed: 0 },
+  today: { reviews: 3, attempts: 4, outputTokens: 1200, costUsd: 1.5, partial: false },
+}
+const item = (over: Record<string, unknown> = {}) => ({
+  id: 1,
+  kind: 'draft_ready',
+  repo: 'acme/api',
+  number: 412,
+  title: 'Add retry',
+  why: 'The change touches the billing code.',
+  counts: { major: 1, minor: 1 },
+  at: ago(2 * 3_600_000),
+  ageMs: 2 * 3_600_000,
+  url: 'https://github.com/acme/api/pull/412',
+  ...over,
+})
+const inbox = (over: Record<string, unknown> = {}) => ({
+  version: 1,
+  generatedAt: ago(0),
+  counts: { needsYou: 1, superseded: 0 },
+  truncated: false,
+  needsYou: [item()],
+  recent: [],
+  health,
+  ...over,
+})
+
+describe('outside text is text', () => {
+  it('shows a hostile title, reason and repository name as text nodes, never as elements', () => {
+    const view = render.homeView(
+      inbox({
+        needsYou: [item({ title: HOSTILE, why: HOSTILE, repo: HOSTILE, number: 5, url: null })],
+        recent: [item({ id: 2, kind: 'approved', title: HOSTILE, repo: `x/${HOSTILE}` })],
+      }),
+      NOW,
+    )
+    const { elements, texts } = build(view)
+    assert.ok(texts.includes(HOSTILE), 'the title is a text node')
+    assert.equal(
+      elements.some((e) => ['img', 'script', 'iframe', 'style'].includes(e.name)),
+      false,
+    )
+    assert.equal(
+      elements.some((e) => Object.keys(e.attrs).some((a) => a.startsWith('on') || a === 'style')),
+      false,
+    )
+    for (const e of elements) {
+      if (e.attrs['href'] !== undefined) {
+        assert.match(e.attrs['href'], /^(#\/|https:\/\/github\.com\/)/)
+      }
+    }
+  })
+
+  it('shows hostile pull, activity, usage and settings fields as text too', () => {
+    const pull = render.pullView(
+      {
+        repo: 'acme/api',
+        number: 1,
+        url: null,
+        title: HOSTILE,
+        jobs: [{ id: 1, state: 'done', headSha: HOSTILE, at: ago(1000) }],
+        outcomes: [{ kind: 'draft', headSha: HOSTILE, at: ago(1000) }],
+        notifications: [{ ...item({ why: HOSTILE }), waiting: true }],
+        activity: [
+          { id: 1, at: ago(1000), repo: 'acme/api', number: 1, headSha: null, detail: HOSTILE },
+        ],
+        truncated: false,
+      },
+      NOW,
+    )
+    const activity = render.activityView(
+      {
+        activity: [
+          { id: 1, at: ago(1000), repo: HOSTILE, number: 1, headSha: null, detail: HOSTILE },
+        ],
+      },
+      NOW,
+    )
+    const usage = render.usageView(
+      {
+        windowDays: 30,
+        totals: { today: t(), last7Days: t(), last30Days: t() },
+        attempts: [
+          { at: ago(1000), repo: HOSTILE, number: 2, attempt: 1, outcome: 'done', totals: t() },
+        ],
+      },
+      NOW,
+    )
+    const settings = render.settingsView({
+      account: HOSTILE,
+      watch: {
+        allow: 'list',
+        safetyNetMinutes: 5,
+        repos: [{ pattern: HOSTILE, teams: null, approve: true, publish: 'draft' }],
+        skipLabels: [HOSTILE],
+        skipAuthors: [HOSTILE],
+      },
+      schedule: {
+        timeZone: HOSTILE,
+        dailyCap: null,
+        quietHours: null,
+        waitForInteractive: false,
+        whenInteractiveUnknown: 'run',
+        reviewBudgetUsd: null,
+        reviewModel: HOSTILE,
+      },
+      notify: { macos: true, webhook: false },
+      clonesMaxGib: null,
+      windowPort: 47615,
+      other: [HOSTILE],
+    })
+    for (const view of [pull, activity, usage, settings]) {
+      const { elements, texts } = build(view)
+      assert.ok(
+        texts.some((x) => x.includes('<img')),
+        'the hostile text is on the page as text',
+      )
+      assert.equal(
+        elements.some((e) => ['img', 'script', 'iframe'].includes(e.name)),
+        false,
+      )
+    }
+  })
+
+  it('drops an attribute that is not on the fixed list, a link that is not ours, and an unknown target', () => {
+    const node = render.h('a', {
+      href: 'javascript:alert(1)',
+      onclick: 'alert(1)',
+      style: 'color:red',
+      target: '_top',
+      class: 'ok',
+    })
+    const element = render.toDom(doc, node) as Fake
+    assert.deepEqual(element.attrs, { class: 'ok' })
+    for (const href of [
+      'https://evil.example/',
+      'http://github.com/a/b/pull/1',
+      '//evil',
+      'data:text/html,x',
+      'https://github.com/a/b/issues/1',
+      'https://github.com/a/b/pull/0',
+    ]) {
+      const dropped = render.toDom(doc, render.h('a', { href })) as Fake
+      assert.equal(dropped.attrs['href'], undefined, href)
+    }
+    for (const href of ['#/', '#/pull/acme/api/7', 'https://github.com/acme/api/pull/7']) {
+      const kept = render.toDom(doc, render.h('a', { href })) as Fake
+      assert.equal(kept.attrs['href'], href)
+    }
+  })
+
+  it('drops a link with a . or .. part in its path, in a screen of this page and on GitHub alike', () => {
+    for (const href of [
+      '#/pull/../x/1',
+      '#/pull/./x/1',
+      '#/../',
+      '#/a/..',
+      'https://github.com/../x/pull/1',
+      'https://github.com/x/../pull/1',
+      'https://github.com/./x/pull/1',
+    ]) {
+      assert.equal(render.safeHref(href), false, href)
+      const dropped = render.toDom(doc, render.h('a', { href })) as Fake
+      assert.equal(dropped.attrs['href'], undefined, href)
+    }
+    for (const href of [
+      '#/pull/a.b/c.d/1',
+      '#/pull/..a/b../1',
+      'https://github.com/a.b/c..d/pull/1',
+    ]) {
+      assert.equal(render.safeHref(href), true, href)
+    }
+  })
+
+  it('opens GitHub in a new window without giving the opener or the referrer', () => {
+    const element = render.toDom(
+      doc,
+      render.h('a', { href: 'https://github.com/acme/api/pull/7', target: '_blank' }),
+    ) as Fake
+    assert.equal(element.attrs['target'], '_blank')
+    assert.equal(element.attrs['rel'], 'noopener noreferrer')
+  })
+
+  it('has no way in its own source to write markup, run text or load another origin', () => {
+    for (const name of ['render.js', 'app.js']) {
+      const code = readFileSync(join(FOLDER, name), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^\s*\/\/.*$/gm, '')
+      for (const banned of [
+        /innerHTML/,
+        /outerHTML/,
+        /insertAdjacentHTML/,
+        /document\.write/,
+        /\beval\s*\(/,
+        /new Function/,
+        /setAttribute\(\s*['"]on/,
+        /createContextualFragment/,
+        /DOMParser/,
+        /XMLHttpRequest/,
+        /\bimport\s*\(/,
+        /https?:\/\/(?!github\.com)/,
+      ]) {
+        assert.equal(banned.test(code), false, `${name} holds ${String(banned)}`)
+      }
+    }
+  })
+})
+
+const t = () => ({ attempts: 1, passes: 1, outputTokens: 10, costUsd: 0.1 })
+
+describe('links', () => {
+  it('builds the GitHub address from a plain repository and a positive number only', () => {
+    assert.equal(render.githubUrl('acme/api', 412), 'https://github.com/acme/api/pull/412')
+    for (const [repo, n] of [
+      ['acme', 1],
+      ['a/b/c', 1],
+      ['../x', 1],
+      ['a/..', 1],
+      ['a b/c', 1],
+      ['a/b', 0],
+      ['a/b', -1],
+      ['a/b', 1.5],
+      ['a/b', '1'],
+      [null, 1],
+      ['a/b#x', 1],
+      ['a/b?x=1', 1],
+    ] as [unknown, unknown][]) {
+      assert.equal(render.githubUrl(repo, n), null, `${String(repo)} ${String(n)}`)
+    }
+    assert.equal(render.pullHref('acme/api', 7), '#/pull/acme/api/7')
+    assert.equal(render.pullHref('x', 7), null)
+  })
+
+  it('never uses the url a response carries: a changed one changes nothing', () => {
+    const view = render.homeView(inbox({ needsYou: [item({ url: 'https://evil.example/' })] }), NOW)
+    const { elements } = build(view)
+    const hrefs = elements.map((e) => e.attrs['href']).filter((x) => x !== undefined)
+    assert.ok(hrefs.includes('https://github.com/acme/api/pull/412'))
+    assert.equal(
+      hrefs.some((x) => x?.includes('evil')),
+      false,
+    )
+  })
+
+  it('gives a notice about PRowlet itself no links', () => {
+    const view = render.homeView(
+      inbox({
+        needsYou: [item({ repo: null, number: null, url: null, title: 'PRowlet needs attention' })],
+      }),
+      NOW,
+    )
+    const { elements } = build(view)
+    assert.equal(elements.filter((e) => e.name === 'a').length, 0)
+  })
+})
+
+describe('words, not glyphs', () => {
+  it('spells out kinds, findings and times', () => {
+    const { texts } = build(
+      render.homeView(
+        inbox({
+          recent: [
+            item({ id: 2, kind: 'approved', counts: null }),
+            item({ id: 3, kind: 'failed' }),
+            item({ id: 4, kind: 'no_findings' }),
+            item({ id: 5, kind: 'posted' }),
+          ],
+        }),
+        NOW,
+      ),
+    )
+    const all = texts.join('|')
+    assert.match(all, /Draft ready · 2 findings \(1 major, 1 minor\)/)
+    for (const word of [
+      'Approved',
+      'Review failed',
+      'No findings',
+      'Comment posted',
+      'Waiting ',
+      '2 hours ago',
+    ]) {
+      assert.ok(all.includes(word), word)
+    }
+    assert.equal(/[✓✔✗✕●○▲]/.test(all), false)
+  })
+
+  it('writes durations and times in words', () => {
+    assert.equal(render.durationWords(0), 'less than a minute')
+    assert.equal(render.durationWords(60_000), '1 minute')
+    assert.equal(render.durationWords(59 * 60_000), '59 minutes')
+    assert.equal(render.durationWords(3_600_000), '1 hour')
+    assert.equal(render.durationWords(49 * 3_600_000), '2 days')
+    assert.equal(render.agoWords(ago(10_000), NOW), 'just now')
+    assert.equal(render.agoWords(ago(5 * 60_000), NOW), '5 minutes ago')
+    assert.equal(render.agoWords('yesterday', NOW), '')
+    assert.equal(render.agoWords(5, NOW), '')
+    assert.equal(render.absoluteTime('2026-12-07T15:04:00.000Z', 'UTC'), 'Dec 7, 2026, 3:04 PM')
+  })
+
+  it('puts the exact time on each time element for programs, and the date beside the words in lists', () => {
+    const { elements, texts } = build(
+      render.activityView(
+        {
+          activity: [
+            {
+              id: 1,
+              at: ago(3 * 3_600_000),
+              repo: 'acme/api',
+              number: 1,
+              headSha: null,
+              detail: 'Reviewed.',
+            },
+          ],
+        },
+        NOW,
+      ),
+    )
+    const time = elements.find((e) => e.name === 'time')
+    assert.equal(time?.attrs['datetime'], ago(3 * 3_600_000))
+    assert.ok(texts.some((x) => x.startsWith('3 hours ago (')))
+  })
+
+  it('says what the findings are only for a draft, and nothing for a draft without any', () => {
+    assert.equal(render.findingWords({}), null)
+    assert.equal(render.findingWords(null), null)
+    assert.equal(render.findingWords({ question: 1 }), '1 finding (1 question)')
+  })
+})
+
+describe('the screens', () => {
+  it('Home: a status strip, the waiting cards and the recent list, with headings', () => {
+    const { elements, texts } = build(render.homeView(inbox(), NOW))
+    assert.deepEqual(
+      elements.filter((e) => e.name === 'h1' || e.name === 'h2').map((e) => e.kids[0]),
+      ['Home', 'Status', 'Needs you', 'Recent'],
+    )
+    const all = texts.join('|')
+    assert.ok(all.includes('Running'))
+    assert.ok(all.includes('1 reviewing, 2 queued, 0 in the backlog, 0 failed'))
+    assert.ok(all.includes('Today: 3 reviews, about $1.50 at API prices'))
+    assert.ok(all.includes('The change touches the billing code.'))
+    assert.ok(all.includes('Nothing finished in the last 24 hours.'))
+    const section = elements.filter((e) => e.name === 'section')
+    assert.ok(
+      section.every(
+        (e) => e.attrs['aria-labelledby'] !== undefined || e.attrs['aria-label'] !== undefined,
+      ),
+    )
+  })
+
+  it('Home: says plainly when PRowlet is stopped or paused, and what holds reviewing back', () => {
+    const stopped = build(
+      render.homeView(
+        inbox({ needsYou: [], health: { ...health, service: { running: false, pid: null } } }),
+        NOW,
+      ),
+    ).texts.join('|')
+    assert.match(stopped, /Stopped/)
+    assert.match(stopped, /isn't running/)
+    assert.match(stopped, /Nothing needs you right now\./)
+    const paused = build(
+      render.homeView(
+        inbox({
+          health: { ...health, paused: { by: 'you', since: null }, adminSwitchedOff: true },
+        }),
+        NOW,
+      ),
+    ).texts.join('|')
+    assert.match(paused, /Paused/)
+    assert.match(paused, /You paused reviewing\./)
+    const limited = build(
+      render.homeView(
+        inbox({ health: { ...health, paused: { by: 'prowlet', since: null } } }),
+        NOW,
+      ),
+    ).texts.join('|')
+    assert.match(limited, /Paused/)
+    assert.match(limited, /the usage limit kept coming back/)
+    assert.match(paused, /administrator switched Claude off/)
+  })
+
+  it('Pull request: the reason, the reviews, what PRowlet did and the history', () => {
+    const { texts, elements } = build(
+      render.pullView(
+        {
+          repo: 'acme/api',
+          number: 412,
+          url: null,
+          title: 'Add retry',
+          jobs: [{ id: 1, state: 'done', headSha: 'abcdef0123456789', at: ago(3_600_000) }],
+          outcomes: [{ kind: 'draft', headSha: 'abcdef0123456789', at: ago(3_500_000) }],
+          notifications: [{ ...item(), waiting: true }],
+          activity: [
+            {
+              id: 1,
+              at: ago(3_400_000),
+              repo: 'acme/api',
+              number: 412,
+              headSha: null,
+              detail: 'Left a draft.',
+            },
+          ],
+          truncated: true,
+        },
+        NOW,
+      ),
+    )
+    const all = texts.join('|')
+    for (const part of [
+      'acme/api #412',
+      'Why it needs you',
+      'The change touches the billing code.',
+      'Finished · commit abcdef0',
+      'Left a private draft',
+      'Left a draft.',
+      'Older records are not shown.',
+    ]) {
+      assert.ok(all.includes(part), part)
+    }
+    assert.ok(elements.some((e) => e.attrs['href'] === '#/'))
+  })
+
+  it('Pull request: says so when PRowlet has no record of it', () => {
+    const all = build(
+      render.pullView(
+        {
+          repo: 'acme/api',
+          number: 9,
+          url: null,
+          title: null,
+          jobs: [],
+          outcomes: [],
+          notifications: [],
+          activity: [],
+          truncated: false,
+        },
+        NOW,
+      ),
+    ).texts.join('|')
+    assert.ok(all.includes('PRowlet has no record of this pull request.'))
+  })
+
+  it('Usage: totals and attempts as tables with header cells, figures not reported said so', () => {
+    const { elements, texts } = build(
+      render.usageView(
+        {
+          windowDays: 30,
+          totals: {
+            today: { ...t(), outputTokens: null, costUsd: null },
+            last7Days: t(),
+            last30Days: t(),
+          },
+          attempts: [
+            {
+              at: ago(1000),
+              repo: 'acme/api',
+              number: 2,
+              attempt: 1,
+              outcome: 'failed',
+              totals: t(),
+            },
+          ],
+        },
+        NOW,
+      ),
+    )
+    assert.equal(elements.filter((e) => e.name === 'table').length, 2)
+    assert.ok(elements.some((e) => e.name === 'th' && e.attrs['scope'] === 'col'))
+    const all = texts.join('|')
+    assert.ok(all.includes('not reported'))
+    assert.ok(all.includes('Failed'))
+    assert.ok(all.includes('Last 30 days'))
+  })
+
+  it('Settings: read only, says to change them in the terminal, and has no control', () => {
+    const { elements, texts } = build(
+      render.settingsView({
+        account: 'octo-owner',
+        watch: {
+          allow: 'list',
+          safetyNetMinutes: 5,
+          repos: [{ pattern: 'acme/*', teams: null, approve: true, publish: 'draft' }],
+          skipLabels: [],
+          skipAuthors: [],
+        },
+        schedule: {
+          timeZone: 'UTC',
+          dailyCap: 10,
+          quietHours: '22:00 to 07:00',
+          waitForInteractive: true,
+          whenInteractiveUnknown: 'wait',
+          reviewBudgetUsd: 2,
+          reviewModel: null,
+        },
+        notify: { macos: true, webhook: true },
+        clonesMaxGib: 5,
+        windowPort: 47615,
+        other: ['limits.x = 3'],
+      }),
+    )
+    const all = texts.join('|')
+    assert.ok(all.includes('Change settings in the terminal.'))
+    for (const part of [
+      'octo-owner',
+      'acme/*',
+      'publish draft, approve on',
+      '22:00 to 07:00',
+      'Webhook',
+      'Set',
+      '5 GiB',
+    ]) {
+      assert.ok(all.includes(part), part)
+    }
+    assert.equal(
+      elements.some((e) => ['button', 'input', 'select', 'textarea', 'form'].includes(e.name)),
+      false,
+    )
+  })
+
+  it('the live line says how many need you', () => {
+    assert.equal(render.liveSummary(inbox({ needsYou: [] })), 'Nothing needs you.')
+    assert.equal(render.liveSummary(inbox()), '1 pull request needs you.')
+    assert.equal(
+      render.liveSummary(inbox({ needsYou: [item(), item({ id: 2 })] })),
+      '2 pull requests need you.',
+    )
+  })
+})
+
+describe('the page file', () => {
+  const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
+
+  it('is one module script from this origin, one stylesheet, a live region, a skip link and landmarks', () => {
+    assert.equal((html.match(/<script/g) ?? []).length, 1)
+    assert.match(html, /<script type="module" src="\/app\.js"><\/script>/)
+    assert.match(html, /<html lang="en">/)
+    assert.match(html, /role="status" aria-live="polite"/)
+    assert.match(html, /<a class="skip" href="#screen">/)
+    for (const tag of ['header', 'nav', 'main']) assert.ok(html.includes(`<${tag}`), tag)
+    assert.equal(/\son[a-z]+=|\sstyle=|<style|<iframe|<form/.test(html), false)
+  })
+
+  it('asks for nothing outside this origin, in the page or its stylesheet and scripts', () => {
+    for (const name of ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']) {
+      const text = readFileSync(join(FOLDER, name), 'utf8').replace(
+        /xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g,
+        '',
+      )
+      assert.equal(
+        /https?:\/\/(?!github\.com\/)|@import|url\(\s*['"]?(?!#)/.test(text),
+        false,
+        name,
+      )
+    }
+  })
+
+  it('is flat: nothing blinks or glows, and no scanlines, and motion is off when the system asks', () => {
+    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    assert.equal(
+      /@keyframes|animation: (?!none)|text-shadow|repeating-linear-gradient|blink/.test(css),
+      false,
+    )
+    assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
+  })
+
+  it('keeps the top bar, the sidebar and the status bar fixed while the main area scrolls on its own', () => {
+    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    assert.match(css, /body\s*\{[^}]*height: 100vh;[^}]*flex-direction: column;/)
+    assert.match(css, /\.side\s*\{[^}]*overflow-y: auto;/)
+    assert.match(css, /\nmain\s*\{[^}]*overflow-y: auto;/)
+    assert.match(css, /\.ptabs\s*\{[^}]*position: sticky;/)
+    assert.match(css, /@media \(max-width: 899px\)/)
+  })
+
+  it('takes the code from the address, removes it first, and posts it to /open as a form: no fetch of the code', () => {
+    const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.ok(app.indexOf('history.replaceState') < app.indexOf('form.submit()'))
+    assert.match(app, /form\.action = '\/open'/)
+    assert.equal(/api\/session/.test(app), false)
+    assert.match(app, /visibilityState/)
+    assert.match(app, /REFRESH_MS = 10000/)
+  })
+
+  it('has a banner element that starts hidden, outside the screen that is redrawn', () => {
+    assert.match(html, /<p id="banner" class="banner" hidden><\/p>/)
+    assert.ok(html.indexOf('id="banner"') < html.indexOf('<main id="screen"'))
+  })
+
+  it('hides the frame and Refresh once signed out, and has the frame regions and the Menu button', () => {
+    const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+    assert.match(
+      css,
+      /\[data-signed-out\] \.side,[^{]*\[data-signed-out\] #refresh[^{]*\{\s*display: none;/,
+    )
+    for (const id of ['tabbar', 'side', 'side-lists', 'statusbar', 'side-toggle', 'copy-field']) {
+      assert.ok(html.includes(`id="${id}"`), id)
+    }
+    assert.match(html, /<input\s+id="copy-field"[^>]*readonly[^>]*hidden/)
+    const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(app, /document\.body\.dataset\.signedOut = 'true'/)
+  })
+})
+
+describe('which screen an address names', () => {
+  it('knows the five screens and falls back to Home for anything else', () => {
+    assert.deepEqual(render.parseRoute('#/pull/acme/api/7'), {
+      name: 'pull',
+      title: 'acme/api #7',
+      api: '/api/pull/acme/api/7',
+    })
+    assert.equal(render.parseRoute('#/activity').api, '/api/activity')
+    assert.equal(render.parseRoute('#/usage').api, '/api/usage')
+    assert.equal(render.parseRoute('#/settings').api, '/api/settings')
+    for (const hash of [
+      '',
+      '#',
+      '#/',
+      '#/nothing',
+      '#/pull/acme/api/0',
+      '#/pull/a/b/c',
+      '#/activity/x',
+    ]) {
+      assert.deepEqual(
+        render.parseRoute(hash),
+        { name: 'home', title: 'Home', api: '/api/inbox' },
+        hash,
+      )
+    }
+  })
+
+  it('never lets an owner or name of . or .. make the page read another path', () => {
+    for (const hash of [
+      '#/pull/../x/1',
+      '#/pull/./x/1',
+      '#/pull/x/../1',
+      '#/pull/x/./1',
+      '#/pull/../../1',
+      '#/pull/%2e%2e/x/1',
+    ]) {
+      const route = render.parseRoute(hash)
+      assert.equal(route.name, 'home', hash)
+      assert.equal(route.api, '/api/inbox')
+    }
+    assert.equal(render.parseRoute('#/pull/a.b/c..d/1').name, 'pull')
+  })
+
+  it('reads a code only from an address that is exactly #c=<code>', () => {
+    const code = 'A'.repeat(43)
+    assert.equal(render.codeFromHash(`#c=${code}`), code)
+    for (const hash of [
+      '',
+      '#c=',
+      '#c=short',
+      `#c=${code}x y`,
+      `#/c=${code}`,
+      ` #c=${code}`,
+      `#c=${'A'.repeat(129)}`,
+    ]) {
+      assert.equal(render.codeFromHash(hash), null, hash)
+    }
+  })
+})
+
+describe('what a changed address does', () => {
+  it('posts the code of a pasted address, whether or not the page was just loaded, and shows the screen otherwise', () => {
+    const code = 'B'.repeat(43)
+    assert.deepEqual(render.hashAction(`#c=${code}`), { kind: 'signIn', code })
+    for (const hash of ['', '#/', '#/activity', '#c=short', `#/c=${code}`, `#c=${code}x y`]) {
+      assert.deepEqual(render.hashAction(hash), { kind: 'show' }, hash)
+    }
+  })
+})
+
+describe('the refresh: the banner, what is announced, and the counter that drops old replies', () => {
+  const route = { name: 'home', title: 'Home' }
+  const T = Date.parse('2026-12-07T15:05:00.000Z')
+  const home = (needs: number, running = true, paused = false) =>
+    inbox({
+      needsYou: Array.from({ length: needs }, (_, n) => item({ id: n + 1 })),
+      health: {
+        ...health,
+        service: { running, pid: running ? 4 : null },
+        paused: paused ? { by: 'you', since: null } : null,
+      },
+    })
+
+  it('shows "Could not reach PRowlet since HH:MM" from the first failure until a refresh works', () => {
+    let state = render.newRefreshState()
+    assert.equal(render.bannerText(state), null)
+    const failed = render.refreshFailed(state, T)
+    state = failed.state
+    assert.equal(render.bannerText(state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    const again = render.refreshFailed(state, T + 60_000)
+    assert.equal(
+      again.state.failedSince,
+      T,
+      'the time is when contact was lost, not the latest try',
+    )
+    assert.equal(render.bannerText(again.state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    const back = render.refreshSucceeded(again.state, route, home(1), T + 120_000)
+    assert.equal(render.bannerText(back.state), null)
+  })
+
+  it('announces the loss once, not on every retry, and the Refresh button each time it is pressed', () => {
+    const first = render.refreshFailed(render.newRefreshState(), T)
+    assert.equal(first.say.length, 1)
+    assert.match(first.say[0] ?? '', /Could not reach PRowlet/)
+    const retry = render.refreshFailed(first.state, T + 10_000)
+    assert.deepEqual(retry.say, [])
+    const retry2 = render.refreshFailed(retry.state, T + 20_000)
+    assert.deepEqual(retry2.say, [])
+    const pressed = render.refreshFailed(retry2.state, T + 30_000, { manual: true })
+    assert.equal(pressed.say.length, 1)
+  })
+
+  it('says once that contact is back', () => {
+    const lost = render.refreshFailed(render.newRefreshState(), T).state
+    const back = render.refreshSucceeded(lost, route, home(0), T + 10_000)
+    assert.deepEqual(back.say, ['PRowlet is reachable again.'])
+    const next = render.refreshSucceeded(back.state, route, home(0), T + 20_000)
+    assert.deepEqual(next.say, [])
+  })
+
+  it('says nothing on an automatic refresh when nothing meaningful changed, and on the first one', () => {
+    let state = render.newRefreshState()
+    const first = render.refreshSucceeded(state, route, home(2), T)
+    assert.deepEqual(first.say, [])
+    state = first.state
+    for (let n = 1; n <= 5; n++) {
+      const next = render.refreshSucceeded(state, route, home(2), T + n * 10_000)
+      assert.deepEqual(next.say, [], `refresh ${n}`)
+      state = next.state
+    }
+  })
+
+  it('announces a rise in "Needs you" once, and not a fall or the same count after it', () => {
+    let state = render.refreshSucceeded(render.newRefreshState(), route, home(1), T).state
+    const up = render.refreshSucceeded(state, route, home(3), T + 10_000)
+    assert.deepEqual(up.say, ['3 pull requests need you now (was 1).'])
+    state = up.state
+    assert.deepEqual(render.refreshSucceeded(state, route, home(3), T + 20_000).say, [])
+    const down = render.refreshSucceeded(state, route, home(2), T + 30_000)
+    assert.deepEqual(down.say, [])
+    const one = render.refreshSucceeded(down.state, route, home(0), T + 40_000)
+    assert.deepEqual(one.say, [])
+    assert.deepEqual(render.refreshSucceeded(one.state, route, home(1), T + 50_000).say, [
+      '1 pull request needs you now (was 0).',
+    ])
+  })
+
+  it('announces a change of the service state once: Running, Paused, Stopped', () => {
+    let state = render.refreshSucceeded(render.newRefreshState(), route, home(0), T).state
+    const paused = render.refreshSucceeded(state, route, home(0, true, true), T + 10_000)
+    assert.deepEqual(paused.say, ['PRowlet is now paused.'])
+    assert.deepEqual(
+      render.refreshSucceeded(paused.state, route, home(0, true, true), T + 20_000).say,
+      [],
+    )
+    const stopped = render.refreshSucceeded(paused.state, route, home(0, false), T + 30_000)
+    assert.deepEqual(stopped.say, ['PRowlet is now stopped.'])
+    state = stopped.state
+    assert.deepEqual(render.refreshSucceeded(state, route, home(0), T + 40_000).say, [
+      'PRowlet is now running.',
+    ])
+  })
+
+  it('tells what the screen holds when Refresh is pressed, Home or another screen', () => {
+    const state = render.newRefreshState()
+    const homeSay = render.refreshSucceeded(state, route, home(2), T, {
+      manual: true,
+      zone: 'UTC',
+    }).say
+    assert.deepEqual(homeSay, ['2 pull requests need you. Updated at 15:05.'])
+    const other = render.refreshSucceeded(state, { name: 'usage', title: 'Usage' }, {}, T, {
+      manual: true,
+    })
+    assert.deepEqual(other.say, ['Usage updated.'])
+    assert.deepEqual(
+      render.refreshSucceeded(state, { name: 'usage', title: 'Usage' }, {}, T).say,
+      [],
+    )
+  })
+
+  it('keeps the Home figures when another screen refreshes, so a later rise is still measured against them', () => {
+    const atHome = render.refreshSucceeded(render.newRefreshState(), route, home(1), T).state
+    const away = render.refreshSucceeded(
+      atHome,
+      { name: 'usage', title: 'Usage' },
+      {},
+      T + 10_000,
+    ).state
+    assert.equal(away.needs, 1)
+    assert.deepEqual(render.refreshSucceeded(away, route, home(2), T + 20_000).say, [
+      '2 pull requests need you now (was 1).',
+    ])
+  })
+
+  it('drops a reply that arrives after a newer request was made', () => {
+    const counter = render.newRequestCounter()
+    const home1 = counter.next()
+    assert.equal(counter.isCurrent(home1), true)
+    const activity = counter.next()
+    assert.equal(
+      counter.isCurrent(home1),
+      false,
+      'the Home reply is stale once Activity was asked for',
+    )
+    assert.equal(counter.isCurrent(activity), true)
+    const third = counter.next()
+    assert.equal(counter.isCurrent(activity), false)
+    assert.equal(counter.isCurrent(third), true)
+  })
+
+  it('redraws when the data changes or the minute turns, and not for its own clock fields', () => {
+    const a = render.signatureOf({ generatedAt: 'x', rows: [{ ageMs: 1, id: 1 }] }, 60_000)
+    assert.equal(
+      render.signatureOf({ generatedAt: 'y', rows: [{ ageMs: 9, id: 1 }] }, 60_000 + 59_999),
+      a,
+    )
+    assert.notEqual(
+      render.signatureOf({ generatedAt: 'y', rows: [{ ageMs: 9, id: 2 }] }, 60_000),
+      a,
+    )
+    assert.notEqual(
+      render.signatureOf({ generatedAt: 'y', rows: [{ ageMs: 1, id: 1 }] }, 120_000),
+      a,
+    )
+  })
+
+  it('writes the time of day as 24-hour hours and minutes', () => {
+    assert.equal(render.clockWords(Date.parse('2026-12-07T09:03:00.000Z'), 'UTC'), '09:03')
+    assert.equal(render.clockWords(Date.parse('2026-12-07T23:59:59.000Z'), 'UTC'), '23:59')
+  })
+})
+
+describe('keyboard focus survives a redraw: every focusable thing in a screen has a stable data-key', () => {
+  const pullDoc = {
+    repo: 'acme/api',
+    number: 1,
+    url: null,
+    title: 'T',
+    jobs: [],
+    outcomes: [],
+    notifications: [{ ...item(), waiting: true }],
+    activity: [],
+    truncated: false,
+  }
+  const keysOf = (nodes: Node[]): string[] => {
+    const keys: string[] = []
+    const walkNode = (node: Node | string): void => {
+      if (typeof node === 'string') return
+      const key = node.attrs['data-key']
+      if (typeof key === 'string') keys.push(key)
+      for (const child of node.children) walkNode(child)
+    }
+    nodes.forEach(walkNode)
+    return keys
+  }
+  const findById = (nodes: Node[], id: string): Node | undefined => {
+    for (const node of nodes) {
+      if (node.attrs['id'] === id) return node
+      const inside = findById(
+        node.children.filter((c): c is Node => typeof c !== 'string'),
+        id,
+      )
+      if (inside !== undefined) return inside
+    }
+    return undefined
+  }
+  const screens = (): [string, Node[]][] => [
+    [
+      'home',
+      render.homeView(
+        inbox({
+          needsYou: [item({ id: 1 }), item({ id: 2, number: 9 })],
+          recent: [item({ id: 3, kind: 'approved' }), item({ id: 4, kind: 'posted' })],
+        }),
+        NOW,
+      ),
+    ],
+    ['pull', render.pullView(pullDoc, NOW)],
+    [
+      'activity',
+      render.activityView(
+        {
+          activity: [
+            { id: 1, at: ago(1), repo: 'acme/api', number: 1, headSha: null, detail: 'x' },
+          ],
+        },
+        NOW,
+      ),
+    ],
+    [
+      'usage',
+      render.usageView(
+        {
+          windowDays: 30,
+          totals: { today: t(), last7Days: t(), last30Days: t() },
+          attempts: [
+            { at: ago(1), repo: 'acme/api', number: 2, attempt: 1, outcome: 'done', totals: t() },
+          ],
+        },
+        NOW,
+      ),
+    ],
+  ]
+  for (const name of ['home', 'pull', 'activity', 'usage']) {
+    it(`${name}: no link or button without a key, and no key twice`, () => {
+      const nodes = screens().find(([n]) => n === name)?.[1] ?? []
+      assert.deepEqual(render.unkeyedFocusables(nodes), [])
+      const keys = keysOf(nodes)
+      assert.ok(keys.length > 0)
+      assert.equal(new Set(keys).size, keys.length, keys.join(','))
+    })
+  }
+
+  it('every screen title is keyed, so focus on it survives a redraw', () => {
+    for (const [name, nodes] of screens()) {
+      const title = findById(nodes, 'title')
+      assert.equal(title?.attrs['data-key'], 'title', name)
+    }
+  })
+
+  it('activity rows are keyed by their id: a new event on top leaves the other rows their keys', () => {
+    const row = (id: number) => ({
+      id,
+      at: ago(id),
+      repo: 'acme/api',
+      number: id,
+      headSha: null,
+      detail: `row ${id}`,
+    })
+    const before = keysOf(render.activityView({ activity: [row(3), row(2), row(1)] }, NOW))
+    const after = keysOf(render.activityView({ activity: [row(4), row(3), row(2), row(1)] }, NOW))
+    assert.deepEqual(
+      before.filter((k) => k !== 'title'),
+      ['act-3', 'act-2', 'act-1'],
+    )
+    assert.deepEqual(
+      after.filter((k) => k !== 'title'),
+      ['act-4', 'act-3', 'act-2', 'act-1'],
+    )
+  })
+
+  it('usage rows keep their keys when a newer attempt is added on top, and equal rows are told apart', () => {
+    const a = (number: number, attempt: number, at: string) => ({
+      repo: 'acme/api',
+      number,
+      attempt,
+      at,
+    })
+    const old = [a(2, 1, '2026-12-06T10:00:00.000Z'), a(1, 2, '2026-12-05T10:00:00.000Z')]
+    const added = [a(3, 1, '2026-12-07T10:00:00.000Z'), ...old]
+    assert.deepEqual(render.attemptKeys(added).slice(1), render.attemptKeys(old))
+    const draw = (rows: ReturnType<typeof a>[]) =>
+      keysOf(
+        render.usageView(
+          {
+            windowDays: 30,
+            totals: { today: t(), last7Days: t(), last30Days: t() },
+            attempts: rows.map((row) => ({ ...row, outcome: 'done', totals: t() })),
+          },
+          NOW,
+        ),
+      ).filter((k) => k.startsWith('use-'))
+    assert.deepEqual(draw(added).slice(1), draw(old))
+    const twins = render.attemptKeys([old[0], old[0]])
+    assert.equal(new Set(twins).size, 2)
+  })
+
+  it('the finder does see a link without a key', () => {
+    const missing = render.unkeyedFocusables([
+      render.h('p', {}, render.h('a', { href: '#/' }, 'x'), render.h('button', {}, 'y')),
+      render.h('a', { href: '#/', 'data-key': 'k' }, 'z'),
+      render.h('span', { tabindex: '0' }, 'w'),
+      render.h('h1', { id: 'title', tabindex: '-1' }, 'v'),
+    ])
+    assert.equal(missing.length, 4)
+  })
+
+  it('keeps the same keys when the same data is drawn again a minute later', () => {
+    const inboxData = inbox({
+      needsYou: [item({ id: 1 })],
+      recent: [item({ id: 3, kind: 'approved' })],
+    })
+    assert.deepEqual(
+      keysOf(render.homeView(inboxData, NOW)),
+      keysOf(render.homeView(inboxData, NOW + 60_000)),
+    )
+  })
+})
+
+describe('the waiting time and where it sits', () => {
+  it('says "Waiting 5 minutes", not "Waiting 5 minutes ago", on Home and the pull screen', () => {
+    const home = build(render.homeView(inbox({ needsYou: [item({ at: ago(5 * 60_000) })] }), NOW))
+    const wait = home.elements.find((e) => e.attrs['class'] === 'wait')
+    assert.deepEqual(wait?.kids[0], 'Waiting ')
+    assert.equal((wait?.kids[1] as Fake).kids[0], '5 minutes')
+    assert.equal(home.texts.join('|').includes('minutes ago|'), false)
+    const pull = build(
+      render.pullView(
+        {
+          repo: 'acme/api',
+          number: 1,
+          url: null,
+          title: 'T',
+          jobs: [],
+          outcomes: [],
+          notifications: [{ ...item({ at: ago(5 * 60_000) }), waiting: true }],
+          activity: [],
+          truncated: false,
+        },
+        NOW,
+      ),
+    )
+    const pullWait = pull.elements.find((e) => e.attrs['class'] === 'wait')
+    assert.deepEqual(pullWait?.kids[0], 'Waiting ')
+    assert.equal((pullWait?.kids[1] as Fake).kids[0], '5 minutes')
+    const fresh = build(render.homeView(inbox({ needsYou: [item({ at: ago(5_000) })] }), NOW))
+    assert.ok(fresh.texts.includes('less than a minute'))
+  })
+
+  it('puts the title, the repository and number, the tag, the waiting time and "Open in GitHub" in every Home row, with its own Review again and Dismiss', () => {
+    const view = render.homeView(
+      inbox({
+        needsYou: [
+          item({ id: 1, title: 'x' }),
+          item({ id: 2, title: 'a very long title '.repeat(12), number: 7 }),
+        ],
+      }),
+      NOW,
+    )
+    const { elements } = build(view)
+    const rows = elements.filter((e) => e.attrs['class'] === 'item')
+    assert.equal(rows.length, 2)
+    for (const row of rows) {
+      assert.deepEqual(
+        row.kids.map((k) => (k as Fake).attrs['class']),
+        ['item-main', 'item-acts'],
+      )
+      const main = row.kids[0] as Fake
+      assert.deepEqual(
+        main.kids.map((k) => (k as Fake).attrs['class']),
+        ['cut ttl', 'meta'],
+      )
+      const meta = (main.kids[1] as Fake).kids.map((k) => (k as Fake).attrs['class'])
+      assert.deepEqual(meta, ['mono label', 'tag t-draft', 'why-text', 'wait'])
+    }
+    const long = rows[1]?.kids[0] as Fake
+    const title = long.kids[0] as Fake
+    assert.equal(title.attrs['title'], 'a very long title '.repeat(12))
+    for (const row of rows) {
+      const acts = (row.kids[1] as Fake).kids.map((k) => (k as Fake).attrs['class'])
+      assert.deepEqual(acts, ['btn small', 'btn small', 'btn small'])
+    }
+  })
+})
+
+describe('the action buttons', () => {
+  const buttonsOf = (nodes: Node[]): Node[] => {
+    const found: Node[] = []
+    const visit = (node: Node | string): void => {
+      if (typeof node === 'string') return
+      if (node.tag === 'button') found.push(node)
+      node.children.forEach(visit)
+    }
+    nodes.forEach(visit)
+    return found
+  }
+  const textOf = (node: Node | string): string =>
+    typeof node === 'string' ? node : node.children.map(textOf).join('')
+  const pullDoc = (waiting: boolean) => ({
+    repo: 'acme/api',
+    number: 412,
+    url: null,
+    title: 'T',
+    jobs: [],
+    outcomes: [],
+    notifications: [{ ...item(), waiting }],
+    activity: [],
+    truncated: false,
+  })
+
+  it('puts Pause on a running strip and Resume on a paused one, each with a stable key', () => {
+    const running = buttonsOf(render.homeView(inbox({ needsYou: [] }), NOW))
+    assert.deepEqual(
+      running.map((b) => [b.attrs['data-action'], b.attrs['data-key'], textOf(b)]),
+      [['pause', 'action-pause', 'Pause']],
+    )
+    const paused = buttonsOf(
+      render.homeView(
+        inbox({ needsYou: [], health: { ...health, paused: { by: 'you', since: ago(1) } } }),
+        NOW,
+      ),
+    )
+    assert.deepEqual(
+      paused.map((b) => [b.attrs['data-action'], b.attrs['data-key'], textOf(b)]),
+      [['resume', 'action-resume', 'Resume']],
+    )
+  })
+
+  it("puts Review again and Dismiss on each Home card, each naming that card's own pull request, and none on a notice about PRowlet", () => {
+    const cards = buttonsOf(
+      render.homeView(
+        inbox({
+          needsYou: [
+            item({ id: 1 }),
+            item({ id: 2, repo: 'octo/web', number: 9 }),
+            item({ id: 3, repo: null, number: null }),
+            item({ id: 4, repo: '../x/y', number: 3 }),
+          ],
+        }),
+        NOW,
+      ),
+    ).filter((b) => b.attrs['data-action'] !== 'pause')
+    assert.deepEqual(
+      cards.map((b) => [
+        b.attrs['data-action'],
+        b.attrs['data-key'],
+        b.attrs['data-repo'],
+        b.attrs['data-number'],
+      ]),
+      [
+        ['review-again', 'review-1', 'acme/api', '412'],
+        ['dismiss', 'dismiss-1', 'acme/api', '412'],
+        ['review-again', 'review-2', 'octo/web', '9'],
+        ['dismiss', 'dismiss-2', 'octo/web', '9'],
+      ],
+    )
+    assert.match(textOf(cards[2] as Node), /^Review again \(octo\/web number 9\)$/)
+    assert.match(textOf(cards[3] as Node), /^Dismiss \(octo\/web number 9\)$/)
+    for (const b of cards) {
+      const action = render.parseAction({
+        action: b.attrs['data-action'],
+        repo: b.attrs['data-repo'],
+        number: b.attrs['data-number'],
+      })
+      assert.ok(action !== null)
+      assert.match(
+        render.confirmView(action).text,
+        new RegExp(`${b.attrs['data-repo']}#${b.attrs['data-number']}`),
+      )
+    }
+  })
+
+  it('puts Open in GitHub, Copy link, Review again and Dismiss on the pull request screen, in that order, and Dismiss only while something waits on you', () => {
+    const order = (nodes: Node[]): string[] => {
+      const found: string[] = []
+      const visit = (node: Node | string): void => {
+        if (typeof node === 'string') return
+        const key = node.attrs['data-key']
+        if (typeof key === 'string' && key.endsWith('-pull'))
+          found.push(`${key}:${textOf(node).split(' (')[0]}`)
+        node.children.forEach(visit)
+      }
+      nodes.forEach(visit)
+      return found
+    }
+    assert.deepEqual(order(render.pullView(pullDoc(true), NOW)), [
+      'gh-pull:Open in GitHub',
+      'copy-pull:Copy link',
+      'review-pull:Review again',
+      'dismiss-pull:Dismiss',
+    ])
+    assert.deepEqual(order(render.pullView(pullDoc(false), NOW)), [
+      'gh-pull:Open in GitHub',
+      'copy-pull:Copy link',
+      'review-pull:Review again',
+    ])
+  })
+
+  it('gives only Open in GitHub and Copy link on a pull request screen that says PRowlet has no record of it', () => {
+    const empty = { ...pullDoc(false), notifications: [] }
+    assert.deepEqual(
+      buttonsOf(render.pullView(empty, NOW)).map((b) => b.attrs['data-key']),
+      ['copy-pull', 'tab-detail', 'tab-ask'],
+    )
+  })
+
+  it('says what an error status means when its body has no sentence', () => {
+    assert.equal(
+      render.actionOutcome(404, { error: 'not found' }, 'review-again').say,
+      'PRowlet has no record of this pull request.',
+    )
+    assert.equal(
+      render.actionOutcome(400, null, 'dismiss').say,
+      'PRowlet could not do that: it did not understand the request.',
+    )
+    assert.equal(
+      render.actionOutcome(413, null, 'dismiss').say,
+      'PRowlet could not do that: the request was too large.',
+    )
+    assert.equal(
+      render.actionOutcome(500, {}, 'pause').say,
+      'PRowlet could not do that: it hit an error.',
+    )
+    assert.equal(
+      render.actionOutcome(422, 'x', 'pause').say,
+      'PRowlet could not do that: its answer could not be read.',
+    )
+  })
+
+  it('gives no button to a pull request whose name cannot be a link', () => {
+    const bad = buttonsOf(
+      render.homeView(inbox({ needsYou: [item({ repo: '../x/y', number: 3 })] }), NOW),
+    ).filter((b) => b.attrs['data-action'] !== 'pause')
+    assert.deepEqual(bad, [])
+  })
+
+  it('keeps every button keyed, so focus survives a redraw', () => {
+    const nodes = render.homeView(
+      inbox({ needsYou: [item({ id: 1 }), item({ id: 2, number: 9 })] }),
+      NOW,
+    )
+    assert.deepEqual(render.unkeyedFocusables(nodes), [])
+    assert.deepEqual(render.unkeyedFocusables(render.pullView(pullDoc(true), NOW)), [])
+  })
+
+  it('builds a button element only with type button and a known action', () => {
+    const node = render.h(
+      'button',
+      { type: 'submit', 'data-action': 'format-disk', class: 'btn' },
+      'x',
+    )
+    const built = render.toDom(doc, node) as Fake
+    assert.equal(built.attrs['type'], undefined)
+    assert.equal(built.attrs['data-action'], undefined)
+    const good = render.toDom(
+      doc,
+      render.h('button', { type: 'button', 'data-action': 'dismiss' }, 'x'),
+    ) as Fake
+    assert.equal(good.attrs['type'], 'button')
+    assert.equal(good.attrs['data-action'], 'dismiss')
+  })
+})
+
+describe('what an action asks and says', () => {
+  it('reads an action only from a well-formed button', () => {
+    assert.deepEqual(render.parseAction({ action: 'pause' }), { kind: 'pause' })
+    assert.deepEqual(render.parseAction({ action: 'resume', repo: 'x/y', number: '1' }), {
+      kind: 'resume',
+    })
+    assert.deepEqual(render.parseAction({ action: 'dismiss', repo: 'acme/api', number: '412' }), {
+      kind: 'dismiss',
+      repo: 'acme/api',
+      number: 412,
+    })
+    for (const bad of [
+      null,
+      {},
+      { action: 'format' },
+      { action: 'dismiss' },
+      { action: 'dismiss', repo: 'acme/api' },
+      { action: 'dismiss', repo: 'acme/api', number: '0' },
+      { action: 'dismiss', repo: 'acme/api', number: '4 12' },
+      { action: 'dismiss', repo: 'acme/api', number: '1e3' },
+      { action: 'dismiss', repo: '../api', number: '4' },
+      { action: 'review-again', repo: 'acme/../x', number: '4' },
+      { action: 'review-again', repo: 'acme/api/../x', number: '4' },
+      { action: 'review-again', repo: 'a b/c', number: '4' },
+    ]) {
+      assert.equal(render.parseAction(bad), null, JSON.stringify(bad))
+    }
+  })
+
+  it('names the pull request and what will happen in each confirmation', () => {
+    const pull = { repo: 'acme/api', number: 412 }
+    assert.deepEqual(render.confirmView({ kind: 'dismiss', ...pull }), {
+      text: 'Dismiss acme/api#412 from your inbox on this Mac? Nothing changes on GitHub.',
+      confirm: 'Dismiss',
+    })
+    assert.deepEqual(render.confirmView({ kind: 'review-again', ...pull }), {
+      text: 'Review acme/api#412 again? It costs one review when it runs; PRowlet says if it is already reviewed at its current head.',
+      confirm: 'Review again',
+    })
+    assert.match(
+      render.confirmView({ kind: 'pause' }).text,
+      /^Pause PRowlet\? No review starts until you resume/,
+    )
+    assert.match(
+      render.confirmView({ kind: 'resume' }).text,
+      /^Resume PRowlet\? Reviews start again/,
+    )
+  })
+
+  it('builds the one path from the checked parts, with a fixed empty body', () => {
+    assert.deepEqual(render.actionRequest({ kind: 'pause' }), { path: '/api/pause', body: '{}' })
+    assert.deepEqual(render.actionRequest({ kind: 'resume' }), { path: '/api/resume', body: '{}' })
+    assert.deepEqual(render.actionRequest({ kind: 'dismiss', repo: 'acme/api', number: 412 }), {
+      path: '/api/dismiss/acme/api/412',
+      body: '{}',
+    })
+    assert.deepEqual(
+      render.actionRequest({ kind: 'review-again', repo: 'acme/api', number: 412 }),
+      {
+        path: '/api/review-again/acme/api/412',
+        body: '{}',
+      },
+    )
+  })
+
+  it('shows the command sentence on success and a lead in words on failure; a refused session signs out', () => {
+    assert.deepEqual(
+      render.actionOutcome(200, { ok: true, result: 'done', message: 'not paused' }),
+      {
+        signedOut: false,
+        ok: true,
+        say: 'not paused',
+      },
+    )
+    assert.deepEqual(
+      render.actionOutcome(422, { ok: false, result: 'failed', message: 'no review request seen' }),
+      {
+        signedOut: false,
+        ok: false,
+        say: 'Could not do that: no review request seen',
+      },
+    )
+    assert.deepEqual(render.actionOutcome(403, { error: 'forbidden' }), { signedOut: true })
+  })
+
+  it("says the window's own sentence for the known results of pause and resume, and drops backticks from any other", () => {
+    const say = (kind: string, message: string): string | undefined =>
+      render.actionOutcome(200, { ok: true, result: 'done', message }, kind).say
+    assert.equal(
+      say(
+        'pause',
+        'paused: no review starts until `prowlet resume`; requests are still found and queued',
+      ),
+      'Paused. No review starts until you resume; requests are still found and queued.',
+    )
+    assert.equal(
+      say('pause', 'already paused (since 3m ago); `prowlet resume` starts reviewing again'),
+      'Already paused. Resume when you want reviews to start again.',
+    )
+    assert.equal(
+      say('resume', 'resumed: reviews start again when the schedule allows'),
+      'Resumed. Reviews start again when the schedule allows.',
+    )
+    assert.equal(say('resume', 'not paused'), 'Not paused.')
+    assert.equal(
+      say('dismiss', 'dismissed acme/api#412 from your inbox on this Mac only'),
+      'dismissed acme/api#412 from your inbox on this Mac only',
+    )
+    assert.equal(
+      say('pause', 'something new: run `prowlet x` later'),
+      'something new: run prowlet x later',
+    )
+    assert.equal(
+      say(
+        'review-again',
+        'queued acme/api#412 (head bbbbbbb): it is reviewed when the next review may start',
+      ),
+      'queued acme/api#412 (head bbbbbbb): it is reviewed when the next review may start',
+    )
+    for (const kind of [undefined, 'unknown']) {
+      assert.equal(render.actionOutcome(200, { ok: true, message: 'a `b` c' }, kind).say, 'a b c')
+    }
+    // a failure keeps its lead and loses the backticks too
+    assert.equal(
+      render.actionOutcome(422, { ok: false, message: 'try `prowlet resume`' }, 'resume').say,
+      'Could not do that: try prowlet resume',
+    )
+  })
+
+  it('treats a 503 and a dropped connection as an action that may still be running', () => {
+    for (const status of [503, 0]) {
+      const outcome = render.actionOutcome(status, { error: 'busy' }, 'pause')
+      assert.deepEqual(outcome, {
+        signedOut: false,
+        ok: false,
+        pending: true,
+        say: 'PRowlet may still be doing that; the screen will show it shortly.',
+      })
+    }
+    assert.equal(render.actionOutcome(503, null, 'dismiss').say, render.ACTION_PENDING)
+  })
+
+  it('keeps a failure notice until the next action, and fades a success or a pending one after 15 seconds', () => {
+    assert.equal(render.NOTICE_FADE_MS, 15000)
+    assert.equal(
+      render.noticeLifetime(render.actionOutcome(200, { ok: true, message: 'x' }, 'pause')),
+      15000,
+    )
+    assert.equal(render.noticeLifetime(render.actionOutcome(503, null, 'pause')), 15000)
+    assert.equal(
+      render.noticeLifetime(render.actionOutcome(422, { ok: false, message: 'x' }, 'pause')),
+      null,
+    )
+    assert.equal(render.noticeLifetime(render.actionOutcome(500, null, 'pause')), null)
+  })
+
+  it('wires the notice timer and the pending sentence into the page script', () => {
+    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(script, /showNotice\(outcome\.say, noticeLifetime\(outcome\)\)/)
+    assert.match(script, /setTimeout\(\(\) => showNotice\(null\), lifetimeMs\)/)
+    assert.match(script, /actionOutcome\(0, null, action\.kind\)/)
+  })
+
+  it('says one fixed sentence for an answer it cannot read, and cuts a long sentence', () => {
+    for (const body of [
+      null,
+      {},
+      'x',
+      { ok: true },
+      { ok: 'yes', message: 'x' },
+      { ok: true, message: '' },
+      { ok: true, message: 5 },
+    ]) {
+      assert.equal(
+        render.actionOutcome(200, body).say,
+        'PRowlet could not do that: its answer could not be read.',
+        JSON.stringify(body),
+      )
+    }
+    const long = render.actionOutcome(200, { ok: true, message: 'x'.repeat(900) }).say ?? ''
+    assert.ok(long.length <= 403)
+  })
+
+  it('lets one action run at a time, until it finishes', () => {
+    const gate = render.newActionGate()
+    assert.equal(gate.busy(), false)
+    assert.equal(gate.start(), true)
+    assert.equal(gate.busy(), true)
+    assert.equal(gate.start(), false)
+    gate.release()
+    assert.equal(gate.busy(), false)
+    assert.equal(gate.start(), true)
+  })
+
+  it('has the dialog in the page file, with Cancel focused first and the page script wiring Esc, focus and the in-flight state', () => {
+    const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
+    assert.match(
+      html,
+      /<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">/,
+    )
+    assert.match(html, /id="confirm-no" class="btn" autofocus/)
+    assert.match(html, /<p id="notice" class="notice" hidden><\/p>/)
+    const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(app, /dialog\.showModal\(\)/)
+    assert.match(app, /dialog\.returnValue === 'confirm'/)
+    assert.match(app, /button\.disabled = busy/)
+    assert.match(app, /'Content-Type': 'application\/json'/)
+    // the request is built from the checked action, never from the button's own text
+    assert.match(app, /actionRequest\(action\)/)
+    assert.equal(/innerHTML|eval\(|new Function/.test(app), false)
+  })
+})
+
+describe('the pull request screen: tabs, no draft, Copy link', () => {
+  const pullDoc = (over: Record<string, unknown> = {}) => ({
+    repo: 'acme/api',
+    number: 412,
+    url: null,
+    title: 'Add retry to the uploader',
+    jobs: [],
+    outcomes: [],
+    notifications: [{ ...item(), waiting: true }],
+    activity: [],
+    truncated: false,
+    ...over,
+  })
+  const find = (nodes: Node[], match: (n: Node) => boolean): Node[] => {
+    const found: Node[] = []
+    const visit = (node: Node | string): void => {
+      if (typeof node === 'string') return
+      if (match(node)) found.push(node)
+      node.children.forEach(visit)
+    }
+    nodes.forEach(visit)
+    return found
+  }
+
+  it('never draws a draft, even when the data carries one', () => {
+    const secret = 'THE-DRAFT-TEXT-SHOULD-NOT-BE-HERE'
+    const nodes = render.pullView(
+      pullDoc({ draft: secret, findings: [{ body: secret }], read: [secret] }),
+      NOW,
+    )
+    const { texts, elements } = build(nodes)
+    assert.equal(texts.join('|').includes(secret), false)
+    const headings = elements.filter((e) => e.name === 'h2').map((e) => e.kids[0])
+    assert.equal(headings.includes('The draft'), false)
+    assert.equal(headings.includes('What was read'), false)
+    assert.deepEqual(headings, ['Why it needs you', 'Notices'])
+  })
+
+  it('has the title and the buttons, then a real tablist of Detail and Ask, then the selected tab', () => {
+    const nodes = render.pullView(pullDoc(), NOW)
+    const [list] = find(nodes, (n) => n.attrs['role'] === 'tablist')
+    assert.ok(list)
+    const tabs = find(nodes, (n) => n.attrs['role'] === 'tab')
+    assert.deepEqual(
+      tabs.map((n) => [n.attrs['data-tab'], n.attrs['aria-selected'], n.attrs['tabindex']]),
+      [
+        ['detail', 'true', '0'],
+        ['ask', 'false', '-1'],
+      ],
+    )
+    const [panelNode] = find(nodes, (n) => n.attrs['role'] === 'tabpanel')
+    assert.equal(panelNode?.attrs['aria-labelledby'], 'tab-detail')
+    assert.ok(tabs.every((n) => n.attrs['aria-controls'] === panelNode?.attrs['id']))
+    const asked = render.pullView(pullDoc(), NOW, 'ask')
+    const askTabs = find(asked, (n) => n.attrs['role'] === 'tab')
+    assert.deepEqual(
+      askTabs.map((n) => [n.attrs['aria-selected'], n.attrs['tabindex']]),
+      [
+        ['false', '-1'],
+        ['true', '0'],
+      ],
+    )
+  })
+
+  it('draws the same title and buttons above the tabs on both tabs', () => {
+    const above = (nodes: Node[]): Node[] =>
+      nodes.slice(
+        0,
+        nodes.findIndex((n) => n.attrs['role'] === 'tablist'),
+      )
+    const detail = render.pullView(pullDoc(), NOW, 'detail')
+    const ask = render.pullView(pullDoc(), NOW, 'ask')
+    assert.ok(above(detail).length >= 3)
+    assert.deepEqual(above(detail), above(ask))
+  })
+
+  it('shows the Ask tab as one short line and nothing of the Detail tab', () => {
+    const all = build(render.pullView(pullDoc(), NOW, 'ask')).texts.join('|')
+    assert.ok(all.includes('Asking about this pull request comes in the next version.'))
+    assert.equal(all.includes('Why it needs you'), false)
+    const detail = build(render.pullView(pullDoc(), NOW, 'detail')).texts.join('|')
+    assert.equal(detail.includes('comes in the next version'), false)
+    assert.ok(detail.includes('Why it needs you'))
+    assert.equal(render.ASK_SOON, 'Asking about this pull request comes in the next version.')
+  })
+
+  it('falls back to Detail for a tab name it does not know', () => {
+    assert.equal(render.parseTab('ask'), 'ask')
+    assert.equal(render.parseTab('chat'), 'detail')
+    assert.equal(render.parseTab(undefined), 'detail')
+    const sel = find(
+      render.pullView(pullDoc(), NOW, 'chat'),
+      (n) => n.attrs['aria-selected'] === 'true',
+    )
+    assert.equal(sel[0]?.attrs['data-tab'], 'detail')
+  })
+
+  it('moves between tabs with the arrow keys, wraps, and ignores the rest', () => {
+    assert.deepEqual(render.TABS, ['detail', 'ask'])
+    assert.equal(render.nextTab('detail', 'ArrowRight'), 'ask')
+    assert.equal(render.nextTab('ask', 'ArrowRight'), 'detail')
+    assert.equal(render.nextTab('detail', 'ArrowLeft'), 'ask')
+    assert.equal(render.nextTab('ask', 'ArrowLeft'), 'detail')
+    assert.equal(render.nextTab('ask', 'Home'), 'detail')
+    assert.equal(render.nextTab('detail', 'End'), 'ask')
+    assert.equal(render.nextTab('detail', 'Enter'), null)
+    assert.equal(render.nextTab('detail', 'ArrowDown'), null)
+    assert.equal(render.nextTab('nope', 'ArrowRight'), null)
+  })
+
+  it('keeps every focusable thing of the screen keyed, tabs included, with no key twice', () => {
+    for (const tab of ['detail', 'ask']) {
+      const nodes = render.pullView(pullDoc(), NOW, tab)
+      assert.deepEqual(render.unkeyedFocusables(nodes), [], tab)
+      const keys = find(nodes, (n) => typeof n.attrs['data-key'] === 'string').map(
+        (n) => n.attrs['data-key'],
+      )
+      assert.equal(new Set(keys).size, keys.length, keys.join(','))
+      assert.ok(keys.includes('tab-detail') && keys.includes('tab-ask'))
+    }
+  })
+
+  it('wraps a long title on the pull request screen instead of cutting it, and keeps it whole in the title attribute', () => {
+    const long = 'a very long title '.repeat(20)
+    const [h1] = find(render.pullView(pullDoc({ title: long }), NOW), (n) => n.tag === 'h1')
+    assert.match(String(h1?.attrs['class']), /\bwrap\b/)
+    assert.doesNotMatch(String(h1?.attrs['class']), /\bcut\b/)
+    assert.equal(h1?.attrs['title'], long)
+    assert.deepEqual(h1?.children, [long])
+  })
+
+  it('names the pull request in the Copy link button, and builds the address only from a checked repository and number', () => {
+    assert.equal(
+      render.copyTarget({ repo: 'acme/api', number: '412' }),
+      'https://github.com/acme/api/pull/412',
+    )
+    for (const bad of [
+      { repo: '../x/y', number: '1' },
+      { repo: 'acme/api', number: '0' },
+      { repo: 'acme/api', number: '1e3' },
+      { repo: 'acme/api', number: 5 },
+      { repo: 5, number: '5' },
+      {},
+      null,
+    ]) {
+      assert.equal(render.copyTarget(bad), null, JSON.stringify(bad))
+    }
+    const [copy] = find(render.pullView(pullDoc(), NOW), (n) => n.attrs['data-copy'] === 'link')
+    assert.equal(copy?.attrs['data-repo'], 'acme/api')
+    assert.equal(copy?.attrs['data-number'], '412')
+    const none = find(
+      render.pullView(pullDoc({ repo: '../x/y' }), NOW),
+      (n) => n.attrs['data-copy'] !== undefined,
+    )
+    assert.deepEqual(none, [])
+  })
+
+  it('says Copied when the clipboard takes the link', async () => {
+    const written: string[] = []
+    const result = await render.copyLink('https://github.com/acme/api/pull/412', async (text) => {
+      written.push(text)
+    })
+    assert.deepEqual(result, { copied: true, say: 'Copied' })
+    assert.deepEqual(written, ['https://github.com/acme/api/pull/412'])
+  })
+
+  it('falls back to the read-only box and says so when the clipboard refuses or is missing', async () => {
+    const refused = await render.copyLink('https://github.com/acme/api/pull/412', async () => {
+      throw new Error('denied')
+    })
+    assert.equal(refused.copied, false)
+    assert.equal(refused.say, render.COPY_FAILED)
+    assert.match(refused.say, /selected in the box below/)
+    const missing = await render.copyLink('https://github.com/acme/api/pull/412', undefined)
+    assert.deepEqual(missing, { copied: false, say: render.COPY_FAILED })
+    let called = false
+    const noUrl = await render.copyLink(null, async () => {
+      called = true
+    })
+    assert.equal(noUrl.copied, false)
+    assert.equal(called, false)
+  })
+
+  it('builds a tab, copy or selected attribute only with a known value', () => {
+    const built = (attrs: Record<string, unknown>) =>
+      render.toDom(doc, render.h('button', attrs, 'x')) as Fake
+    assert.equal(built({ 'data-tab': 'ask' }).attrs['data-tab'], 'ask')
+    assert.equal(built({ 'data-tab': 'x" onclick="y' }).attrs['data-tab'], undefined)
+    assert.equal(built({ 'data-copy': 'link' }).attrs['data-copy'], 'link')
+    assert.equal(built({ 'data-copy': 'https://evil.example' }).attrs['data-copy'], undefined)
+    assert.equal(built({ 'aria-selected': 'true' }).attrs['aria-selected'], 'true')
+    assert.equal(built({ 'aria-selected': 'maybe' }).attrs['aria-selected'], undefined)
+    assert.equal(built({ title: HOSTILE }).attrs['title'], HOSTILE)
+  })
+})
+
+describe('the frame: sidebar lists, tab bar and status bar', () => {
+  const many = (n: number, kind: string, from = 1) =>
+    Array.from({ length: n }, (_, i) =>
+      item({
+        id: from + i,
+        kind,
+        number: from + i,
+        title: `Pull request number ${from + i} `.repeat(6),
+        repo: 'acme/a-rather-long-repository-name',
+      }),
+    )
+  const flat = (nodes: Node[]): Node[] => {
+    const out: Node[] = []
+    const visit = (node: Node | string): void => {
+      if (typeof node === 'string') return
+      out.push(node)
+      node.children.forEach(visit)
+    }
+    nodes.forEach(visit)
+    return out
+  }
+
+  it('lists what needs you and the recent ones with each outcome, and counts them', () => {
+    const view = render.sidebarView(
+      inbox({
+        needsYou: [item({ id: 1 }), item({ id: 2, number: 9, kind: 'needs_you' })],
+        recent: [
+          item({ id: 3, number: 15, kind: 'approved' }),
+          item({ id: 4, number: 16, kind: 'posted' }),
+          item({ id: 5, number: 17, kind: 'failed' }),
+        ],
+      }),
+      '#/',
+    )
+    const { texts, elements } = build(view)
+    const headings = elements.filter((e) => e.name === 'h2')
+    assert.deepEqual(
+      headings.map((e) => [e.kids[0], (e.kids[1] as Fake).kids[0]]),
+      [
+        ['Needs you', '2'],
+        ['Recent', '3'],
+      ],
+    )
+    const all = texts.join('|')
+    for (const word of ['acme/api', '#412', '#9', 'Approved', 'Comment posted', 'Review failed']) {
+      assert.ok(all.includes(word), word)
+    }
+    const links = elements.filter((e) => e.name === 'a')
+    assert.deepEqual(
+      links.map((e) => e.attrs['href']),
+      [
+        '#/pull/acme/api/412',
+        '#/pull/acme/api/9',
+        '#/pull/acme/api/15',
+        '#/pull/acme/api/16',
+        '#/pull/acme/api/17',
+      ],
+    )
+  })
+
+  it('marks the open pull request as the current page, and gives each link its full text in a title', () => {
+    const view = render.sidebarView(inbox(), '#/pull/acme/api/412')
+    const links = flat(view).filter((n) => n.tag === 'a')
+    assert.equal(links[0]?.attrs['aria-current'], 'page')
+    assert.equal(links[0]?.attrs['title'], 'acme/api#412: Add retry')
+    const other = render.sidebarView(inbox(), '#/')
+    assert.equal(flat(other).filter((n) => n.attrs['aria-current'] === 'page').length, 0)
+  })
+
+  it('stays usable with 40 waiting and 50 recent: every item keyed once, text cut, no link without a key', () => {
+    const view = render.sidebarView(
+      inbox({ needsYou: many(40, 'draft_ready'), recent: many(50, 'approved', 100) }),
+      '#/',
+    )
+    assert.deepEqual(render.unkeyedFocusables(view), [])
+    const keys = flat(view)
+      .map((n) => n.attrs['data-key'])
+      .filter((k): k is string => typeof k === 'string')
+    assert.equal(keys.length, 90)
+    assert.equal(new Set(keys).size, 90)
+    assert.ok(keys.includes('side-need-1') && keys.includes('side-recent-149'))
+    const labels = flat(view).filter((n) => n.attrs['class'] === 'mono label grow')
+    assert.equal(labels.length, 90)
+  })
+
+  it('says so when a list is empty, and shows a notice about PRowlet itself as text, not a link', () => {
+    const empty = build(render.sidebarView(inbox({ needsYou: [], recent: [] }), '#/')).texts.join(
+      '|',
+    )
+    assert.ok(empty.includes('Nothing needs you.'))
+    assert.ok(empty.includes('Nothing recent.'))
+    const own = render.sidebarView(inbox({ needsYou: [item({ repo: null, number: null })] }), '#/')
+    assert.equal(flat(own).filter((n) => n.tag === 'a').length, 0)
+    assert.ok(build(own).texts.includes('PRowlet'))
+  })
+
+  it('keeps hostile repository names and titles in text and attributes only', () => {
+    const view = render.sidebarView(
+      inbox({
+        needsYou: [item({ repo: HOSTILE, title: HOSTILE })],
+        recent: [item({ id: 2, repo: `x/${HOSTILE}`, title: HOSTILE, kind: 'approved' })],
+      }),
+      '#/',
+    )
+    const { elements } = build(view)
+    assert.equal(
+      elements.some((e) => ['img', 'script', 'iframe', 'style'].includes(e.name)),
+      false,
+    )
+    for (const e of elements) assert.equal(e.attrs['href']?.startsWith('#/pull/') ?? true, true)
+  })
+
+  it('has a Home tab and, for any other screen, a tab for it that carries its full name', () => {
+    const home = build(render.tabBarView('#/')).elements.filter((e) => e.name === 'a')
+    assert.deepEqual(
+      home.map((e) => [e.attrs['href'], e.attrs['aria-current']]),
+      [['#/', 'page']],
+    )
+    const pull = build(render.tabBarView('#/pull/acme/api/412')).elements.filter(
+      (e) => e.name === 'a',
+    )
+    assert.deepEqual(
+      pull.map((e) => [e.attrs['href'], e.attrs['aria-current'] ?? null, e.attrs['title'] ?? null]),
+      [
+        ['#/', null, null],
+        ['#/pull/acme/api/412', 'page', 'acme/api #412'],
+      ],
+    )
+    assert.deepEqual(build(render.tabBarView('#/pull/acme/api/412')).texts.slice(1), [
+      'acme/api',
+      '#412',
+    ])
+    const usage = build(render.tabBarView('#/usage')).texts
+    assert.ok(usage.includes('Usage'))
+    assert.deepEqual(render.unkeyedFocusables(render.tabBarView('#/pull/acme/api/412')), [])
+    const odd = build(render.tabBarView('#/pull/../../x/1')).elements.filter((e) => e.name === 'a')
+    assert.equal(odd.length, 1)
+  })
+
+  it("shows the state, the counts and today's cost in the status bar, and no cost when there is none", () => {
+    const running = build(render.statusBarView(health)).texts.join('|')
+    assert.ok(running.includes('Running'))
+    assert.ok(running.includes('1 reviewing · 2 queued · 0 backlog · 0 failed'))
+    assert.ok(running.includes('$1.50 today'))
+    const paused = build(
+      render.statusBarView({ ...health, paused: { by: 'you', since: null } }),
+    ).texts.join('|')
+    assert.ok(paused.includes('Paused'))
+    const noCost = build(
+      render.statusBarView({ ...health, today: { ...health.today, costUsd: null } }),
+    ).texts.join('|')
+    assert.equal(noCost.includes('today'), false)
+    const stopped = build(
+      render.statusBarView({ ...health, service: { running: false, pid: null } }),
+    ).texts.join('|')
+    assert.ok(stopped.includes('Stopped'))
+  })
+})
+
+describe('empty titles and the wiring of app.js', () => {
+  const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+  const body = (start: string): string => {
+    const at = app.indexOf(start)
+    assert.ok(at >= 0, start)
+    return app.slice(at, app.indexOf('\n}\n', at))
+  }
+
+  it('falls back to the repository and number when a title is empty: Home rows, Recent rows and the pull request heading', () => {
+    const home = build(
+      render.homeView(
+        inbox({
+          needsYou: [item({ title: '' })],
+          recent: [item({ id: 2, kind: 'approved', number: 9, title: '' })],
+        }),
+        NOW,
+      ),
+    )
+    const links = home.elements.filter((e) => e.name === 'a' && e.attrs['class']?.includes('ttl'))
+    assert.deepEqual(
+      links.map((e) => [e.kids[0], e.attrs['title']]),
+      [
+        ['acme/api#412', 'acme/api#412'],
+        ['acme/api#9', 'acme/api#9'],
+      ],
+    )
+    const pull = render.pullView(
+      {
+        repo: 'acme/api',
+        number: 412,
+        url: null,
+        title: '',
+        jobs: [],
+        outcomes: [],
+        notifications: [{ ...item(), waiting: true }],
+        activity: [],
+        truncated: false,
+      },
+      NOW,
+    )
+    const h1 = build(pull).elements.find((e) => e.name === 'h1')
+    assert.equal(h1?.kids[0], 'acme/api #412')
+  })
+
+  it('draws a small error in the frame when the inbox could not be read', () => {
+    assert.match(build(render.frameErrorView()).texts.join(''), /Could not read the lists/)
+    assert.deepEqual(render.unkeyedFocusables(render.frameErrorView()), [])
+    assert.match(body('async function load('), /Promise\.allSettled/)
+    assert.match(
+      body('async function load('),
+      /inbox\.status === 'fulfilled' \? inbox\.value : null/,
+    )
+    assert.match(body('function drawFrame('), /inbox === null/)
+  })
+
+  it('draws a pull request screen only from its own address: navigation clears the data, and the tab is decided after the load', () => {
+    assert.match(body('async function navigate('), /last = null/)
+    assert.equal(/tab = 'detail'/.test(body('async function navigate(')), false)
+    const r = body('async function render(')
+    assert.match(r, /const hash = location\.hash\s+const route = parseRoute\(hash\)/)
+    assert.match(r, /tab = tabAfterLoad\(last, hash, tab\)/)
+    assert.match(r, /last = loadedScreen\(route, data, hash\)/)
+    assert.ok(
+      r.indexOf('tabAfterLoad(') < r.indexOf('last = loadedScreen('),
+      'the tab is decided from the old last',
+    )
+    assert.match(body('function selectTab('), /canSelectTab\(last, location\.hash, tab, name\)/)
+  })
+
+  it('decides the tab after a load and whether one may be chosen, as plain functions', () => {
+    const route = { name: 'pull', title: 't', api: 'a' }
+    const loaded = render.loadedScreen(route, { x: 1 }, '#/pull/a/b/1')
+    assert.deepEqual(loaded, { route, data: { x: 1 }, hash: '#/pull/a/b/1' })
+    assert.equal(render.tabAfterLoad(null, '#/pull/a/b/1', 'ask'), 'detail')
+    assert.equal(render.tabAfterLoad(loaded, '#/pull/a/b/2', 'ask'), 'detail')
+    assert.equal(render.tabAfterLoad(loaded, '#/pull/a/b/1', 'ask'), 'ask')
+    assert.equal(render.canSelectTab(loaded, '#/pull/a/b/1', 'detail', 'ask'), true)
+    assert.equal(render.canSelectTab(loaded, '#/pull/a/b/1', 'ask', 'ask'), false)
+    assert.equal(render.canSelectTab(null, '#/pull/a/b/1', 'detail', 'ask'), false)
+    assert.equal(render.canSelectTab(loaded, '#/pull/a/b/2', 'detail', 'ask'), false)
+    const home = render.loadedScreen({ name: 'home', title: 'Home', api: 'x' }, {}, '#/')
+    assert.equal(render.canSelectTab(home, '#/', 'detail', 'ask'), false)
+  })
+
+  it('decides what Esc does to the Menu: nothing when closed, close when open, focus Menu only from inside the sidebar', () => {
+    assert.deepEqual(render.escapeAction(false, true), { close: false, focusMenu: false })
+    assert.deepEqual(render.escapeAction(true, false), { close: true, focusMenu: false })
+    assert.deepEqual(render.escapeAction(true, true), { close: true, focusMenu: true })
+  })
+
+  it('Copy link: shows the box with the address, focuses and selects it, and ignores a late answer for another address', () => {
+    const copy = body('async function copy(')
+    assert.match(copy, /copyField\.hidden = result\.copied \|\| url === null/)
+    assert.match(copy, /copyField\.value = url/)
+    assert.match(copy, /copyField\.focus\(\)/)
+    assert.match(copy, /copyField\.select\(\)/)
+    assert.match(copy, /showNotice\(result\.say/)
+    assert.match(copy, /const focusWas = document\.activeElement\s+const url/)
+    assert.match(copy, /document\.activeElement === focusWas\) copyField\.focus\(\)/)
+    assert.match(copy, /location\.hash !== at \|\| !signedIn\) return/)
+  })
+
+  it('tabs: a click or an arrow key selects through selectTab and moves focus only when it switched; a key with a modifier does nothing', () => {
+    assert.match(app, /event\.ctrlKey \|\| event\.metaKey \|\| event\.altKey \|\| event\.shiftKey/)
+    assert.ok(
+      app.indexOf('event.ctrlKey') < app.indexOf('nextTab(parseTab(target.dataset.tab)'),
+      'the modifier check comes before the key is read',
+    )
+    assert.match(app, /if \(selectTab\(next\)\) focusKey\(`tab-\$\{next\}`\)/)
+    assert.match(app, /selectTab\(parseTab\(tabButton\.dataset\.tab\)\)/)
+    assert.match(body('function selectTab('), /VIEWS\.pull\(last\.data, now\)/)
+  })
+
+  it('the Menu: opens and closes the sidebar, Esc and an outside click close it, Esc returns focus to the button, and widening clears it', () => {
+    assert.match(app, /toggleAttribute\('data-side-open'\)/)
+    assert.match(app, /event\.key !== 'Escape'/)
+    const esc = app.slice(app.indexOf("event.key !== 'Escape'"))
+    assert.ok(
+      esc.indexOf('escapeAction(') < esc.indexOf('closeSide()'),
+      'the decision is read before the overlay closes',
+    )
+    assert.match(esc, /if \(act\.focusMenu\) sideToggle\.focus\(\)/)
+    assert.match(app, /closest\('#side, #side-toggle'\) === null\) closeSide\(\)/)
+    assert.match(app, /\(min-width: 900px\)[\s\S]*closeSide\(\)/)
+  })
+
+  it('a redraw of a frame region puts focus back on the same key, else on a fallback', () => {
+    const redraw = body('function redraw(')
+    assert.match(redraw, /container\.contains\(focused\)/)
+    assert.match(redraw, /data-key="\$\{CSS\.escape\(key\)\}"/)
+    assert.match(redraw, /\(target \?\? fallback\(\)\)\?\.focus\(\)/)
+  })
+})
+
+describe('a tooltip for an empty title', () => {
+  it('is the label alone, with no trailing colon', () => {
+    const view = render.sidebarView(inbox({ needsYou: [item({ title: '' })], recent: [] }), '#/')
+    const link = build(view).elements.find((e) => e.name === 'a')
+    assert.equal(link?.attrs['title'], 'acme/api#412')
+  })
+})
+
+describe('focus on the page heading', () => {
+  it('moves focus to the page heading on a later navigation, never on the first load', () => {
+    const focus = render.newNavigationFocus()
+    assert.equal(focus.next(), false)
+    assert.equal(focus.next(), true)
+    assert.equal(focus.next(), true)
+    assert.equal(render.newNavigationFocus().next(), false)
+  })
+
+  it('asks the first navigation of the page script for no focus move, and later ones for one', () => {
+    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(script, /render\(\{ moveFocus: navigation\.next\(\), manual: false \}\)/)
+  })
+})
