@@ -802,3 +802,44 @@ describe('computeCoverage: binary files, normal-form twins', () => {
     assert.deepEqual(c.unparsed, [])
   })
 })
+
+describe('computeCoverage with a checkout reached through a link', () => {
+  const linked = '/var/folders/x/run-1/tree'
+  const real = '/private/var/folders/x/run-1/tree'
+  const diff = diffOf(modified('src/a.ts', [1, 4]), modified('src/b.ts', [1, 4]))
+  const cover = (paths: string[]) =>
+    computeCoverage({
+      changedPaths: ['src/a.ts', 'src/b.ts'],
+      diff,
+      toolCalls: paths.map((path) => read(path)),
+      root: [linked, real],
+    })
+
+  it('counts reads by the real path', () => {
+    const c = cover([`${real}/src/a.ts`, `${real}/src/b.ts`])
+    assert.deepEqual(c.filesCovered, ['src/a.ts', 'src/b.ts'])
+    assert.deepEqual([c.readsOutsideRoot, c.noRead], [0, false])
+  })
+
+  it('counts reads by the linked path, and a mix', () => {
+    const c = cover([`${linked}/src/a.ts`, `${real}/./src/../src/b.ts`])
+    assert.deepEqual(c.filesCovered, ['src/a.ts', 'src/b.ts'])
+    assert.equal(c.readsOutsideRoot, 0)
+  })
+
+  it('keeps a path outside both spellings outside', () => {
+    const c = cover([`/private/var/folders/x/run-2/tree/src/a.ts`, `${real}/../x.ts`, '/etc/hosts'])
+    assert.deepEqual(c.filesCovered, [])
+    assert.equal(c.readsOutsideRoot, 3)
+  })
+
+  it('does not count the real path when only the linked root is given', () => {
+    const c = computeCoverage({
+      changedPaths: ['src/a.ts'],
+      diff,
+      toolCalls: [read(`${real}/src/a.ts`)],
+      root: linked,
+    })
+    assert.equal(c.readsOutsideRoot, 1)
+  })
+})

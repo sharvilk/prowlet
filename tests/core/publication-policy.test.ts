@@ -35,11 +35,13 @@ const base = (): PolicyInput => ({
     dropped: 0,
     questions: 0,
     nits: 0,
+    lowered: 0,
     notOpened: [],
     riskFiles: [],
     lensesRan: ['correctness', 'intent'],
     redactions: 0,
     tooBig: false,
+    unreadFiles: 0,
   },
   currentHead: HEAD,
   facts: {
@@ -100,6 +102,40 @@ describe('the approval switch', () => {
     assert.deepEqual(decidePublication({ ...base(), publish: 'post' }), {
       kind: 'approve',
       reason: 'clean_pass_opted_in',
+    })
+  })
+
+  describe('the full-read guard', () => {
+    const partlyRead = (rest: Partial<PolicyInput> = {}): PolicyInput =>
+      withVerdict({ unreadFiles: 3 }, rest)
+    const guardOff = (): PolicyInput => ({
+      ...partlyRead(),
+      approval: { ...openApproval(HEAD), requireFullRead: false },
+    })
+
+    it('posts a Comment that says why, where the review would approve', () => {
+      assert.deepEqual(approving(partlyRead()), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'unread',
+      })
+    })
+
+    it('holds the approval the same way when the setting is absent', () => {
+      assert.equal(approving(partlyRead()).kind, 'comment')
+    })
+
+    it('approves when the guard is off', () => {
+      assert.deepEqual(approving(guardOff()), { kind: 'approve', reason: 'clean_pass_opted_in' })
+    })
+
+    it('does not send the pull request to its owner: unread files alone are not a reason', () => {
+      assert.equal(on(partlyRead()).kind, 'silent')
+      assert.equal(on(withVerdict({ unreadFiles: 3, nits: 1 })).kind, 'draft')
+    })
+
+    it('rejects a count that is not a whole number', () => {
+      assert.equal(reasonOf(on(withVerdict({ unreadFiles: -1 }))), 'malformed_verdict')
     })
   })
 
@@ -232,6 +268,60 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     assert.deepEqual(on(withVerdict({ nits: 3, dropped: 1 })), {
       kind: 'draft',
       reason: 'dropped_findings',
+    })
+  })
+
+  describe('a finding the verifier lowered to a nit', () => {
+    const lowered = (rest: Partial<PolicyInput> = {}): PolicyInput =>
+      withVerdict({ nits: 1, lowered: 1 }, { publish: 'post', ...rest })
+
+    it('holds the approval: a Comment that says so, where the review would approve', () => {
+      assert.deepEqual(on(lowered()), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'lowered',
+      })
+    })
+
+    it('says the switch is off while approving is off in code', () => {
+      assert.deepEqual(decideWithSwitch(lowered(), false), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'switch_off',
+      })
+    })
+
+    it('is a draft when the repository does not post', () => {
+      assert.deepEqual(on(lowered({ publish: 'draft' })), {
+        kind: 'draft',
+        reason: 'lowered_findings',
+      })
+    })
+
+    it('control: the same review with nothing lowered is approved', () => {
+      assert.deepEqual(on(withVerdict({ nits: 1, lowered: 0 }, { publish: 'post' })), {
+        kind: 'approve',
+        reason: 'clean_pass_opted_in',
+      })
+    })
+
+    it('is named after a dropped finding when both are there', () => {
+      assert.deepEqual(on(withVerdict({ nits: 1, lowered: 1, dropped: 1 }, { publish: 'draft' })), {
+        kind: 'draft',
+        reason: 'dropped_findings',
+      })
+      assert.deepEqual(on(withVerdict({ nits: 1, lowered: 1, dropped: 1 }, { publish: 'post' })), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'dropped',
+      })
+    })
+
+    it('is malformed when missing, negative or fractional', () => {
+      for (const bad of [undefined, -1, 0.5, Number.NaN]) {
+        const input = withVerdict({ lowered: bad as unknown as number })
+        assert.equal(reasonOf(on(input)), 'malformed_verdict', String(bad))
+      }
     })
   })
 
@@ -718,13 +808,16 @@ describe('hashes-only lockfile changes', () => {
 })
 
 describe('property: approve only when every precondition holds', () => {
-  // A small deterministic generator, so a failure repeats.
+  // A small deterministic generator, so a failure repeats. It takes the high bits: the low bits of this generator
+  // repeat every few draws, so `seed % 4` alone would tie each pick to the ones before it.
   let seed = 12345
   const rnd = (n: number): number => {
     seed = (seed * 1103515245 + 12345) & 0x7fffffff
-    return seed % n
+    return (seed >>> 16) % n
   }
-  const pick = <T>(xs: T[]): T => xs[rnd(xs.length)]!
+  // Every list starts with the value that lets an approval through. A pick takes it three times in four and otherwise
+  // any value of the list, so whole approving inputs and inputs one or two values away from one both come up often.
+  const pick = <T>(xs: T[]): T => (rnd(4) === 0 ? xs[rnd(xs.length)]! : xs[0]!)
 
   const random = (): PolicyInput => {
     const b = base()
@@ -737,6 +830,7 @@ describe('property: approve only when every precondition holds', () => {
         blocking: pick([0, 0, 0, 1, -1]),
         dropped: pick([0, 0, 0, 2]),
         questions: pick([0, 0, 0, 1]),
+        lowered: pick([0, 0, 0, 1]),
         nits: pick([0, 0, 0, 4]),
         redactions: pick([0, 0, 0, 1]),
         lensesRan: pick([['correctness', 'intent'], ['correctness', 'intent'], ['correctness']]),
@@ -791,6 +885,7 @@ describe('property: approve only when every precondition holds', () => {
     i.verdict.blocking === 0 &&
     i.verdict.dropped === 0 &&
     i.verdict.questions === 0 &&
+    i.verdict.lowered === 0 &&
     Number.isInteger(i.verdict.nits) &&
     i.verdict.nits >= 0 &&
     i.verdict.redactions === 0 &&
@@ -829,7 +924,7 @@ describe('property: approve only when every precondition holds', () => {
       optIn?: unknown
       files: unknown[]
     }
-    switch (rnd(9)) {
+    switch (rnd(10)) {
       case 0:
         o.verdict.nits = Number.NaN
         break
@@ -853,6 +948,9 @@ describe('property: approve only when every precondition holds', () => {
         break
       case 7:
         o.facts.requestedOnlyViaTeam = 0
+        break
+      case 8:
+        o.verdict.lowered = 0.5
         break
       default:
         o.verdict.dropped = undefined

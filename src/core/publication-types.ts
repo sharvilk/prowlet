@@ -29,8 +29,12 @@ export type ReviewVerdict = {
    */
   questions: number
   nits: number
+  /** Nits the verifier corrected down from a finding above a nit: they are in `nits`, and like a dropped finding they keep a review from being approved. */
+  lowered: number
   /** Files the review did not open (binary files, hashes-only lockfiles). */
   notOpened: string[]
+  /** Required changed files no Read covered in full, and files no Read can open (links, submodules, binaries): reported, and the reason an approval can be held back. */
+  unreadFiles: number
   riskFiles: string[]
   lensesRan: string[]
   /** Secrets or paths the redaction step removed from the review's own text. */
@@ -84,6 +88,8 @@ export type ApprovalInput = {
   ownerSwitch: boolean
   /** The branch the pull request targeted when the review read it; the state must still say so. */
   reviewedBaseRef: string
+  /** The repository's `approve_requires_full_read`; absent counts as true. */
+  requireFullRead?: boolean
 }
 
 export type PolicyInput = {
@@ -126,7 +132,7 @@ export type NeedsYouReason =
   | 'files_not_ordinary'
   | 'redactions'
 
-export type DraftReason = 'gate_revise' | 'dropped_findings' | 'nits'
+export type DraftReason = 'gate_revise' | 'dropped_findings' | 'lowered_findings' | 'nits'
 
 /**
  * `findings`: a finding above a nit stands or a question is open, so the Comment carries it.

@@ -10,12 +10,17 @@ import { computeCoverage } from '../../src/core/coverage.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
-import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
+import { DEFAULT_PANEL_OPTIONS } from '../../src/core/panel.js'
+import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
 import type { PanelOptions } from '../../src/core/panel.js'
 import { failedNotification } from '../../src/core/notifications.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
+import { DEFAULT_WINDOW_PORT } from '../../src/core/config.js'
 import type { NotifySettings } from '../../src/core/config.js'
+import { launcherName } from '../../src/core/launcher.js'
+import { REFUSAL_LINES } from '../../src/core/localApi.js'
+import type { LocalApiRequest } from '../../src/core/localApi.js'
 import type { AppPorts, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
 import type { FailureTail } from '../../src/core/limitSignals.js'
@@ -23,9 +28,20 @@ import type { PanelReviewResult } from '../../src/core/panel.js'
 import type { ClearCheck } from '../../src/core/runner.js'
 import type { NotifyEvent, NotifyResult } from '../../src/core/notifyEvent.js'
 import type { NewJob, TokenSource, WatchStore } from '../../src/core/watch-ports.js'
+import { gateWriter } from '../../src/core/stopGate.js'
 import { nodeApp } from '../../src/ports/app.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
-import { fakeSetup, fixedClock, idleDeadlines, scriptedRng } from '../fakes.js'
+import {
+  fakeSetup,
+  fakeBrowser,
+  fakeLinks,
+  fakeWindow,
+  fakeWindowClient,
+  fixedClock,
+  idleDeadlines,
+  noScreen,
+  scriptedRng,
+} from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
@@ -41,6 +57,16 @@ import {
 } from '../tripwireFixtures.js'
 import type { Step } from '../tripwireFixtures.js'
 import type { PanelRunSpec } from '../panelFixtures.js'
+import {
+  accountMismatchSentence,
+  accountSignedOutSentence,
+  accountUncheckedSentence,
+} from '../../src/core/account.js'
+import { GithubError, TokenUnavailableError } from '../../src/core/github-errors.js'
+import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
+import { NO_LIMITS } from '../../src/core/limits.js'
+import { DEFAULT_WATCH_CONFIG } from '../../src/core/watch-scope.js'
+import { claimReviewJob } from '../../src/core/watcher.js'
 import { FakeGithub, json } from '../fake-github.js'
 import {
   OWNER,
@@ -54,7 +80,9 @@ import {
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
 const MIN = 60_000
-const CONFIG = '[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n'
+const configFor = (login: string): string =>
+  `[github]\naccount = "${login}"\n[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n`
+const CONFIG = configFor(OWNER)
 
 let store: WatchStore
 beforeEach(async () => {
@@ -98,7 +126,7 @@ function rig() {
     released: 0,
     held: false,
     /** Runs on each sleep, after the clock has moved; the call number counts from 1. */
-    onSleep: (_call: number) => undefined as void,
+    onSleep: (_call: number) => undefined as void | Promise<void>,
     sleeps: [] as number[],
     /** What the fake notifier does with an event; the default sends it. */
     send: (_event: NotifyEvent, _settings: NotifySettings): Promise<NotifyResult[]> =>
@@ -109,6 +137,10 @@ function rig() {
     clearCheck: (() => Promise.resolve({ kind: 'answered' })) as () => Promise<ClearCheck>,
     /** How many times the code under test asked for the review writer. */
     writerBuilt: 0,
+    /** The login each `pinAccount` call was given, in order. */
+    pins: [] as string[],
+    /** How many times the code under test asked for the cached token to be dropped. */
+    forgets: 0,
   }
   const writerDouble = fakeWriter()
   const sent: NotifyEvent[] = []
@@ -177,10 +209,12 @@ function rig() {
       },
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
+    pinAccount: (login) => void state.pins.push(login),
+    forgetToken: () => void state.forgets++,
     github: () => gh,
-    approvalWriter: () => {
+    approvalWriter: (gate) => {
       state.writerBuilt++
-      return writerDouble.writer
+      return gateWriter(writerDouble.writer, gate)
     },
     sessions: () => ({ detect: () => Promise.resolve('closed' as const) }),
     workspaceLeftovers: () => Promise.resolve({ count: 0, bytes: 0 }),
@@ -191,21 +225,27 @@ function rig() {
       return atHead(job.headSha, await state.reviewer(job, options, signal))
     },
   }
+  const windowDouble = fakeWindow()
+  const setup = fakeSetup()
   const ports: Ports = {
     clock,
     sleeper: {
       sleep(ms, signal) {
         state.sleeps.push(ms)
         clock.set(clock.now() + ms)
-        state.onSleep(state.sleeps.length)
+        const pending = state.onSleep(state.sleeps.length)
         // A test that needs the background sender to make progress between turns lets the event loop run.
-        return state.yieldTurns && !signal.aborted
-          ? new Promise((resolve) => setImmediate(resolve))
-          : Promise.resolve()
+        const next = (): Promise<void> =>
+          state.yieldTurns && !signal.aborted
+            ? new Promise((resolve) => setImmediate(resolve))
+            : Promise.resolve()
+        // An async hook (a test that calls the local API) is waited for; a plain one adds no turn.
+        return pending instanceof Promise ? pending.then(next) : next()
       },
     },
     rng: scriptedRng(0.5),
     deadlines: { sleep: (ms, signal) => state.deadlines.sleep(ms, signal) },
+    screen: noScreen,
     notifier: (settings) => ({
       send: (event) => {
         sent.push(event)
@@ -221,7 +261,11 @@ function rig() {
       },
     },
     app,
-    setup: fakeSetup(),
+    window: windowDouble,
+    windowClient: fakeWindowClient(),
+    browser: fakeBrowser(),
+    links: fakeLinks(),
+    setup,
     get approvalSwitchOverride() {
       return state.approvalSwitch
     },
@@ -230,6 +274,8 @@ function rig() {
     clock,
     gh,
     app,
+    setup,
+    window: windowDouble,
     state,
     writerDouble,
     reviewed,
@@ -412,8 +458,7 @@ describe('prowlet start', () => {
 
   it('a daily cap that ends far past the next poll sleeps to the poll and reviews nothing', async () => {
     const r = rig()
-    r.state.config =
-      '[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\nmax_reviews_per_day = 1\n'
+    r.state.config = `[github]\naccount = "${OWNER}"\n[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\nmax_reviews_per_day = 1\n`
     store.addReviews('2026-11-25', 1)
     enqueue(1)
     stopOnSleep(r, 2)
@@ -530,7 +575,7 @@ describe('prowlet start', () => {
 
 describe('prowlet start re-reads config.toml every turn', () => {
   const LISTED = (repo: string): string =>
-    `[watch]\nallow = "list"\n[schedule]\nwait_for_interactive = false\n[repos."${repo}"]\n`
+    `[github]\naccount = "${OWNER}"\n[watch]\nallow = "list"\n[schedule]\nwait_for_interactive = false\n[repos."${repo}"]\n`
 
   it('a repository taken off the allow-list stops being reviewed within one turn', async () => {
     const r = rig()
@@ -594,16 +639,37 @@ describe('prowlet start re-reads config.toml every turn', () => {
     assert.match(rows[0]?.detail ?? '', /config\.toml is gone/)
   })
 
-  it('a file missing from the first start stays empty settings: nothing is on the allow-list', async () => {
+  it('a file missing from the first start, or with no account, is refused: nothing runs and no login is pinned', async () => {
+    const sentence =
+      'config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`'
+    for (const config of [null, '[watch]\nallow = "all"\n']) {
+      const r = rig()
+      r.state.config = config
+      enqueue(1)
+      const { code, err } = await r.run('start')
+      assert.equal(code, 1)
+      assert.equal(err, `prowlet: /c.toml: ${sentence}\n`)
+      assert.deepEqual(r.reviewed, [])
+      assert.deepEqual(r.state.pins, [], 'no account was pinned, so no token can be asked for')
+      assert.deepEqual(r.gh.calls, [])
+    }
+  })
+
+  it('a file that loses its account mid-run no longer reads: the settings read last stay in force', async () => {
     const r = rig()
-    r.state.config = null
+    r.state.config = LISTED('acme/api')
     enqueue(1)
-    stopOnSleep(r, 1)
-    const { code } = await r.run('start')
-    assert.equal(code, 143)
-    assert.deepEqual(r.reviewed, [])
-    assert.equal(store.listJobs(['dropped']).length, 1)
-    assert.equal(store.listEvents(100).filter((e) => e.kind === 'config_unreadable').length, 0)
+    enqueue(2)
+    r.state.reviewer = () => {
+      r.state.config = r.state.config?.replace(`[github]\naccount = "${OWNER}"\n`, '') ?? null
+      return Promise.resolve(ok(0))
+    }
+    stopOnSleep(r, 3)
+    await r.run('start')
+    assert.deepEqual(r.reviewed, ['acme/api#1', 'acme/api#2'])
+    const rows = store.listEvents(100).filter((e) => e.kind === 'config_unreadable')
+    assert.equal(rows.length, 1)
+    assert.match(rows[0]?.detail ?? '', /config\.toml no longer reads/)
   })
 
   it('a changed schedule applies on the next turn', async () => {
@@ -658,7 +724,7 @@ describe('prowlet start re-reads config.toml every turn', () => {
       const r = await changeDuring('[timeouts]\nlens_minutes = 3\n')
       assert.deepEqual(
         r.optionsSeen.map((options) => options.lensTimeoutMs),
-        [10 * MIN, 3 * MIN],
+        [15 * MIN, 3 * MIN],
       )
     })
     it('rebuilds scheduling when only [retries] changes: the new usage_limit_repeats pauses PRowlet itself', async () => {
@@ -1554,6 +1620,253 @@ describe('the circuit breaker', () => {
       await runFor(r, 60)
       assert.deepEqual(r.reviewed.slice(0, 3), ['acme/api#1', 'acme/api#2', 'acme/api#3'])
       assert.equal(store.listJobs().filter((j) => j.state === 'done').length, 2)
+    })
+  })
+})
+
+describe('a pinned account', () => {
+  const pinnedTo = (login: string): string => configFor(login)
+  const rows = () => store.listRecent(50)
+
+  it('pins the token source to the configured login each time the settings are read', async () => {
+    const pinned = rig()
+    pinned.state.config = pinnedTo(OWNER)
+    await pinned.run('run', '--once')
+    assert.deepEqual(pinned.state.pins, [OWNER])
+  })
+
+  it('at boot drops a stored login and teams that are not the pin, though no pass can read /user', async () => {
+    for (const command of [['run', '--once'], ['start']]) {
+      const r = rig()
+      r.gh.on('/user', json(500, { message: 'boom' }))
+      store.patchState({ login: 'old-owner', teamIds: [1], identityCheckedAt: T0 - MIN })
+      r.state.onSleep = () => r.send('SIGTERM')
+      await r.run(...command)
+      const kept = store.getState()
+      assert.deepEqual([kept.login, kept.teamIds, kept.identityCheckedAt], [null, null, null])
+    }
+  })
+
+  it('at boot keeps a stored login that is the pin in another case, and only forgets when it was read', async () => {
+    const r = rig()
+    r.gh.on('/user', json(500, { message: 'boom' }))
+    store.patchState({ login: OWNER.toUpperCase(), teamIds: [1], identityCheckedAt: T0 - MIN })
+    await r.run('run', '--once')
+    const kept = store.getState()
+    assert.deepEqual(
+      [kept.login, kept.teamIds, kept.identityCheckedAt],
+      [OWNER.toUpperCase(), [1], null],
+    )
+  })
+
+  it('lets a pass and a review run when /user answers as the pinned login', async () => {
+    const r = rig()
+    r.state.config = pinnedTo(OWNER.toUpperCase())
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    const { code } = await r.run('run', '--once')
+    assert.equal(code, 0)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    assert.deepEqual(
+      rows().filter((n) => n.kind === 'needs_you'),
+      [],
+    )
+  })
+
+  it('on a mismatch run --once stops before any GitHub work, says the fixed sentence, and raises one notice for the episode', async () => {
+    const r = rig()
+    r.state.config = pinnedTo('octo-owner')
+    enqueue(1)
+    const first = await r.run('run', '--once')
+    assert.equal(first.code, 1)
+    assert.equal(first.out, `pass failed: ${accountMismatchSentence('octo-owner')}\n`)
+    assert.deepEqual(r.reviewed, [], 'no review started')
+    assert.deepEqual(r.gh.paths(), ['/user'], 'nothing but the identity read')
+    assert.deepEqual(
+      rows().map((n) => [n.kind, n.condition, n.repo, n.title, n.summary]),
+      [
+        [
+          'needs_you',
+          null,
+          null,
+          'GitHub is answering as another account',
+          accountMismatchSentence('octo-owner'),
+        ],
+      ],
+    )
+    r.clock.set(r.clock.now() + MIN)
+    await r.run('run', '--once')
+    assert.equal(rows().length, 1, 'a failure that goes on does not raise a second notice')
+  })
+
+  it('raises a new notice when the mismatch returns after a pass that worked', async () => {
+    const r = rig()
+    r.state.config = pinnedTo('octo-owner')
+    await r.run('run', '--once')
+    r.state.config = pinnedTo(OWNER)
+    r.clock.set(r.clock.now() + MIN)
+    assert.equal((await r.run('run', '--once')).code, 0)
+    r.state.config = pinnedTo('octo-owner')
+    r.clock.set(r.clock.now() + MIN)
+    await r.run('run', '--once')
+    assert.equal(rows().length, 2)
+  })
+
+  it('a running service stops its review turns on a mismatch and raises the notice once', async () => {
+    const r = rig()
+    r.state.config = pinnedTo('octo-owner')
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    stopOnSleep(r, 3)
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(r.reviewed, [])
+    assert.ok(out.includes(`pass failed: ${accountMismatchSentence('octo-owner')}`))
+    assert.equal(rows().length, 1)
+    assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
+  })
+
+  it('a running service follows a pin changed in config.toml: the new login reaches the token source and the next pass reads /user again', async () => {
+    const r = rig()
+    r.state.config = pinnedTo(OWNER)
+    r.state.onSleep = (n) => {
+      if (n === 1) r.state.config = pinnedTo('second-owner')
+      if (n === 2) r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.state.pins.at(-1), 'second-owner')
+    assert.ok(r.state.pins.includes(OWNER))
+    assert.equal(
+      r.gh.paths().filter((p) => p === '/user').length,
+      2,
+      'the cached identity was not trusted for the new pin',
+    )
+    assert.ok(out.includes(`pass failed: ${accountMismatchSentence('second-owner')}`))
+    assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
+  })
+
+  it('drops the cached token at once on a mismatch, in a single run and in the service', async () => {
+    const once = rig()
+    once.state.config = pinnedTo('octo-owner')
+    await once.run('run', '--once')
+    assert.equal(once.state.forgets, 1)
+    const service = rig()
+    service.state.config = pinnedTo('octo-owner')
+    stopOnSleep(service, 2)
+    await service.run('start')
+    assert.ok(service.state.forgets >= 1)
+    const fine = rig()
+    await fine.run('run', '--once')
+    assert.equal(fine.state.forgets, 0, 'a matching login keeps its token')
+  })
+
+  it('a pin changed between a pass and a claim: nothing is claimed or written until a pass has checked /user for the new pin', async () => {
+    const r = rig()
+    r.state.config = pinnedTo(OWNER)
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    // the owner edits the pin right after the pass has read /user for the old one
+    r.gh.on('/user$', () => {
+      r.state.config = pinnedTo('second-owner')
+      return json(200, viewerJson())
+    })
+    const seen: { login: string | null; reads: number; reviewed: number }[] = []
+    r.state.onSleep = (n) => {
+      seen.push({
+        login: store.getState().login,
+        reads: r.gh.paths('/user').filter((p) => p === '/user').length,
+        reviewed: r.reviewed.length,
+      })
+      if (n === 2) r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(
+      seen[0],
+      { login: null, reads: 1, reviewed: 0 },
+      'the old login is gone and no claim happened before the next pass',
+    )
+    assert.ok(out.includes(accountUncheckedSentence('second-owner')), out)
+    assert.deepEqual(r.reviewed, [], 'no review started under the old identity')
+    assert.equal(store.listJobs(['queued']).length, 1, 'the job stays queued')
+    assert.equal(r.state.writerBuilt, 0, 'nothing was written')
+    assert.equal(
+      r.gh.paths('/user').filter((p) => p === '/user').length,
+      2,
+      'the next pass asked /user for the new pin',
+    )
+    assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
+  })
+
+  it('refuses a claim when the stored login is unset or not the pinned one, and leaves the job queued', async () => {
+    for (const login of [null, 'someone-else']) {
+      const r = rig()
+      enqueue(1)
+      store.patchState({ login })
+      await assert.rejects(
+        claimReviewJob(
+          {
+            http: r.gh,
+            store,
+            clock: r.clock,
+            config: DEFAULT_WATCH_CONFIG,
+            retries: DEFAULT_RETRIES,
+            limits: NO_LIMITS,
+            account: OWNER,
+            forgetToken: () => undefined,
+          },
+          false,
+        ),
+        (error: unknown) =>
+          error instanceof GithubError && error.message === accountUncheckedSentence(OWNER),
+      )
+      assert.equal(store.listJobs(['queued']).length, 1)
+      assert.deepEqual(r.gh.calls, [])
+    }
+  })
+
+  describe('an account that cannot be used', () => {
+    const signedOut = (): never => {
+      throw new TokenUnavailableError(accountSignedOutSentence(OWNER), { account: true })
+    }
+    const title = 'PRowlet cannot use its GitHub account'
+
+    it('raises one needs-you notice per episode, listed in the inbox while it stands, and clears when a pass works', async () => {
+      const r = rig()
+      let down = true
+      r.gh.on('/user$', () => (down ? signedOut() : json(200, viewerJson())))
+      const first = await r.run('run', '--once')
+      assert.equal(first.code, 1)
+      assert.equal(first.out, `pass failed: ${accountSignedOutSentence(OWNER)}\n`)
+      assert.deepEqual(
+        store
+          .listRecent(50)
+          .map((n) => [n.kind, n.condition, n.repo, n.title, n.summary, n.episode?.split(':')[0]]),
+        [['needs_you', null, null, title, accountSignedOutSentence(OWNER), 'account_unavailable']],
+      )
+      r.clock.set(r.clock.now() + MIN)
+      await r.run('run', '--once')
+      assert.equal(store.listRecent(50).length, 1, 'a failure that goes on raises no second notice')
+      const id = store.listRecent(50)[0]?.id as number
+      store.markSent(id, r.clock.now())
+      assert.ok((await r.run('inbox')).out.includes(title), 'listed while it stands')
+      down = false
+      r.clock.set(r.clock.now() + MIN)
+      assert.equal((await r.run('run', '--once')).code, 0)
+      assert.equal((await r.run('inbox')).out.includes(title), false, 'gone once a pass works')
+      down = true
+      r.clock.set(r.clock.now() + MIN)
+      await r.run('run', '--once')
+      assert.equal(store.listRecent(50).length, 2, 'a new episode raises a new notice')
+    })
+
+    it('a running service raises it once too', async () => {
+      const r = rig()
+      r.gh.on('/user$', signedOut)
+      stopOnSleep(r, 3)
+      await r.run('start')
+      assert.equal(store.listRecent(50).filter((n) => n.title === title).length, 1)
     })
   })
 })
@@ -2594,12 +2907,54 @@ describe('publishing a review', () => {
     )
   })
 
-  it('a stop that lands while the publish step reads does not stop it: one draft is written and the job is done', async () => {
+  it('a stop that lands while the publish step reads sends no write: the job goes back in the queue and the day is given back', async () => {
     const r = rig()
     enqueue(1)
     r.gh.on('/repos/acme/api/pulls/1/commits', () => {
       r.send('SIGTERM')
       return json(200, [{ commit: { message: 'a change' } }])
+    })
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    const { code, out } = await r.run('run', '--once')
+    assert.equal(code, 143)
+    assert.match(out, /was stopped and is back in the queue/)
+    assert.deepEqual(r.writerDouble.calls, [])
+    assert.equal(store.listJobs()[0]?.state, 'queued')
+    assert.equal(store.reviewsOn('2026-11-25'), 0)
+    assert.deepEqual(store.listOutcomes('acme/api', 1), [])
+    assert.deepEqual(store.listRecent(5), [])
+  })
+
+  it('the next run after that stop reviews the job again and writes its one draft exactly once', async () => {
+    const r = rig()
+    enqueue(1)
+    let stopNext = true
+    r.gh.on('/repos/acme/api/pulls/1/commits', () => {
+      if (stopNext) r.send('SIGTERM')
+      return json(200, [{ commit: { message: 'a change' } }])
+    })
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    assert.equal((await r.run('run', '--once')).code, 143)
+    assert.deepEqual(r.writerDouble.calls, [])
+    stopNext = false
+    const second = await r.run('run', '--once')
+    assert.equal(second.code, 0)
+    assert.equal(r.writerDouble.created().length, 1)
+    assert.equal(store.listJobs()[0]?.state, 'done')
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => o.reviewId),
+      [4242],
+    )
+    assert.equal((await r.run('run', '--once')).code, 0)
+    assert.equal(r.writerDouble.created().length, 1, 'a third run posts nothing more')
+  })
+
+  it('a stop that lands during a write lets that write finish: the job is done with its review', async () => {
+    const r = rig()
+    enqueue(1)
+    r.writerDouble.createWith(() => {
+      r.send('SIGTERM')
+      return { ok: true, reviewId: 4242 }
     })
     r.state.reviewer = () => Promise.resolve(ok(2))
     const { code } = await r.run('run', '--once')
@@ -3009,11 +3364,19 @@ describe('the review panel in the run loop', () => {
     await run(`${CONFIG}review_budget_usd = 3\n`, 'start')
     await run(`${CONFIG}review_model = "sonnet"\n`, 'run')
     await run(`${CONFIG}review_model = "sonnet"\n`, 'start')
-    assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, model: 'sonnet' })
+    // the repository's own settings ride along: no approval is possible on a repository that has not opted in
+    const repo = {
+      topup: 'for_approval',
+      approvalPossible: false,
+      trace: true,
+      traceModel: 'opus',
+      traceTimeoutMs: 20 * MIN,
+    } as const
+    assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, ...repo, model: 'sonnet' })
     assert.deepEqual(seen[5], seen[4])
-    assert.deepEqual(seen[0], DEFAULT_PANEL_OPTIONS)
+    assert.deepEqual(seen[0], { ...DEFAULT_PANEL_OPTIONS, ...repo })
     assert.equal(seen[0]?.totalBudgetUsd, null)
-    assert.deepEqual(seen[1], { ...DEFAULT_PANEL_OPTIONS, totalBudgetUsd: 3 })
+    assert.deepEqual(seen[1], { ...DEFAULT_PANEL_OPTIONS, ...repo, totalBudgetUsd: 3 })
     assert.deepEqual(seen[2], seen[0])
     assert.deepEqual(seen[3], seen[1])
   })
@@ -3147,13 +3510,13 @@ describe('the review panel in the run loop', () => {
     })
   })
 
-  it('a STOP on an unread file goes to the owner with the draft beside it, and never approves', async () => {
+  it('an unread file with a finding is drafted as a normal review, listing the file, and never approves', async () => {
     const r = rig()
     enqueue(1)
     withPanel(r, { kept: [finding('f1')], read: ['src/a.ts'] })
     const { out } = await r.run('run', '--once')
-    assert.match(out, /left a private draft and it needs you \(gate_reasons\) as review 4242\n$/)
-    assert.deepEqual(kinds(), ['needs_you'])
+    assert.doesNotMatch(out, /needs you/)
+    assert.deepEqual(kinds(), ['draft_ready'])
     assert.deepEqual(
       r.writerDouble.calls.map((c) => c.method),
       ['createPendingReview'],
@@ -3169,19 +3532,6 @@ describe('the review panel in the run loop', () => {
   const stops: [string, PanelRunSpec][] = [
     ['an unread required file', { read: ['src/a.ts'] }],
     ['no Read at all', { read: [] }],
-    [
-      'a binary file',
-      {
-        diff: BINARY_DIFF,
-        coverage: computeCoverage({
-          changedPaths: ['logo.bin'],
-          diff: parseDiff(BINARY_DIFF),
-          toolCalls: [{ tool: 'Read', path: '/r/logo.bin', offset: null, limit: null, ok: true }],
-          root: '/r',
-          regularFiles: new Set(['logo.bin']),
-        }),
-      },
-    ],
     [
       'a path with a case or Unicode twin (not a file the review can vouch for)',
       {
@@ -3202,19 +3552,39 @@ describe('the review panel in the run loop', () => {
     ],
   ]
   for (const [name, spec] of stops) {
-    it(`a coverage STOP (${name}) is needs-you with the gate-reasons sentence, no draft and no approval`, async () => {
+    it(`unread coverage (${name}) does not send the pull request to the owner, and nothing is written for a clean review`, async () => {
       const r = rig()
       enqueue(1)
       withPanel(r, spec)
       const { code, out } = await r.run('run', '--once')
       assert.equal(code, 0)
-      assert.match(out, /needs you, no draft \(gate_reasons\)/)
-      assert.deepEqual(kinds(), ['needs_you'])
-      assert.deepEqual(summaries(), [NEEDS_YOU_SUMMARIES.gate_reasons])
+      assert.doesNotMatch(out, /needs you/)
+      assert.ok(!kinds().includes('needs_you'))
+      assert.ok(!summaries().includes(NEEDS_YOU_SUMMARIES.gate_reasons))
       assert.deepEqual(r.writerDouble.calls, [])
       assert.equal(store.listJobs()[0]?.state, 'done')
     })
   }
+
+  it('a changed binary file still goes to the owner, as a file outside the ordinary set (not as unread coverage)', async () => {
+    const r = rig()
+    enqueue(1)
+    withPanel(r, {
+      diff: BINARY_DIFF,
+      coverage: computeCoverage({
+        changedPaths: ['logo.bin'],
+        diff: parseDiff(BINARY_DIFF),
+        toolCalls: [{ tool: 'Read', path: '/r/logo.bin', offset: null, limit: null, ok: true }],
+        root: '/r',
+        regularFiles: new Set(['logo.bin']),
+      }),
+    })
+    const { code, out } = await r.run('run', '--once')
+    assert.equal(code, 0)
+    assert.match(out, /needs you, no draft \(files_not_ordinary\)/)
+    assert.deepEqual(summaries(), [NEEDS_YOU_SUMMARIES.files_not_ordinary])
+    assert.deepEqual(r.writerDouble.calls, [])
+  })
 
   it('a refused tool call gives no draft, even with findings', async () => {
     const r = rig()
@@ -3309,10 +3679,10 @@ describe('the review panel in the run loop', () => {
   it('--dry decides a STOP with findings and writes nothing', async () => {
     const r = rig()
     enqueue(1)
-    withPanel(r, { kept: [finding('f1')], read: [] })
+    withPanel(r, { kept: [finding('f1')], forbiddenRefused: 1 })
     const { code, out } = await r.run('run', '--once', '--dry')
     assert.equal(code, 0)
-    assert.match(out, /would leave a private draft and tell you it needs you \(gate_reasons\)/)
+    assert.match(out, /needs you/)
     assert.equal(r.state.writerBuilt, 0)
     assert.deepEqual(r.writerDouble.calls, [])
     assert.equal(store.listJobs()[0]?.dry, true)
@@ -3376,6 +3746,97 @@ describe('approval through the real run loop', () => {
     return { r, flags }
   }
   const kinds = (): string[] => store.listRecent(5).map((n) => n.kind)
+
+  const SEVEN = Array.from({ length: 7 }, (_, i) => `src/f${i + 1}.ts`)
+  const sevenFileDiff = SEVEN.map((path) =>
+    [
+      `diff --git a/${path} b/${path}`,
+      'index 111..222 100644',
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      '@@ -1,2 +1,3 @@',
+      ' a',
+      '+b',
+      ' c',
+      '',
+    ].join('\n'),
+  ).join('')
+  const lensesReadTwo = { diff: sevenFileDiff, read: SEVEN.slice(0, 2) }
+  const bodyOfComment = (r: Rig): string => r.writerDouble.commented()[0]?.body ?? ''
+
+  it('a 7-file review where the lenses read 2 posts a Comment and says what was left to the diff, instead of going to the owner', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[repos."acme/api"]\npublish = "post"\n`
+    store.pinRepository('acme/api', '5001', T0)
+    approvable(r)
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(panelReview(lensesReadTwo))
+    await r.run('run', '--once')
+    assert.deepEqual(kinds(), ['posted'])
+    assert.equal(r.writerDouble.approved().length, 0)
+    const body = bodyOfComment(r)
+    assert.ok(body.includes('No blocking findings.'), body)
+    for (const unread of SEVEN.slice(2)) assert.ok(body.includes(`\`${unread}\``), body)
+    assert.ok(!body.includes('`src/f1.ts`'), body)
+    assert.match(body, /Reviewed from the diff only: /)
+  })
+
+  it('with approvals on and the full-read guard on, the approval is held with one line and the review posts', async () => {
+    const { r } = setup()
+    r.state.reviewer = () => Promise.resolve(panelReview(lensesReadTwo))
+    await r.run('run', '--once')
+    assert.equal(r.writerDouble.approved().length, 0)
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD1), false)
+    assert.deepEqual(kinds(), ['posted'])
+    const body = bodyOfComment(r)
+    assert.ok(
+      body.includes(
+        'No blocking findings. Not approved because: 5 changed files were reviewed from the diff only.',
+      ),
+      body,
+    )
+  })
+
+  it('with approve_requires_full_read = false the same review is approved', async () => {
+    const r = rig()
+    r.state.config = `${APPROVE_CONFIG}approve_requires_full_read = false\n`
+    store.pinRepository('acme/api', '5001', T0)
+    approvable(r)
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(panelReview(lensesReadTwo))
+    await r.run('run', '--once')
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.deepEqual(kinds(), ['approved'])
+  })
+
+  it('tells the reviewer to run its top-up only where an approval is possible, from the repository settings', async () => {
+    const seen: PanelOptions[] = []
+    const cases: [string, PanelOptions['topup'], boolean][] = [
+      [APPROVE_CONFIG, 'for_approval', true],
+      [`${APPROVE_CONFIG}approve_requires_full_read = false\n`, 'for_approval', false],
+      [`${APPROVE_CONFIG}topup = "never"\n`, 'never', true],
+      [`${APPROVE_CONFIG}topup = "always"\n`, 'always', true],
+      [`${CONFIG}[repos."acme/api"]\npublish = "post"\n`, 'for_approval', false],
+    ]
+    for (const [config] of cases) {
+      const r = rig()
+      r.state.config = config
+      store.pinRepository('acme/api', '5001', T0)
+      approvable(r)
+      enqueue(1)
+      r.state.reviewer = (_job, options) => {
+        seen.push(options)
+        return Promise.resolve(panelReview({}))
+      }
+      await r.run('run', '--once')
+      store.close()
+      store = await openWatchStore(':memory:')
+    }
+    assert.deepEqual(
+      seen.map((o) => [o.topup, o.approvalPossible]),
+      cases.map(([, topup, possible]) => [topup, possible]),
+    )
+  })
 
   it('approves a clean review once, after its record, and records the approval', async () => {
     const { r } = setup()
@@ -3451,6 +3912,35 @@ describe('approval through the real run loop', () => {
     )
   })
 
+  it('a partly read review held back by a conflict leaves no hold: unread is decided before the state', async () => {
+    const { r } = setup({ conflict: true })
+    r.state.reviewer = () => Promise.resolve(panelReview(lensesReadTwo))
+    await r.run('run', '--once')
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.deepEqual(kinds(), ['posted'])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 0)
+  })
+
+  it('a hold made with the guard off and files unread is not approved by the watch loop once the guard is back on', async () => {
+    const r = rig()
+    r.state.config = `${APPROVE_CONFIG}approve_requires_full_read = false\n`
+    store.pinRepository('acme/api', '5001', T0)
+    const flags = approvable(r, { conflict: true })
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(panelReview(lensesReadTwo))
+    r.writerDouble.commentWith(() => ({ ok: true, reviewId: 4141 }))
+    await r.run('run', '--once')
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+    // the owner turns the guard back on and the conflict is resolved on the same head
+    r.state.config = APPROVE_CONFIG
+    flags.conflict = false
+    r.state.reviewer = () => Promise.reject(new Error('no new review may run'))
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.deepEqual(r.writerDouble.approved(), [])
+  })
+
   it('a review held back by a conflict is approved by the watch loop once the conflict is gone, with no new review', async () => {
     const { r, flags } = setup({ conflict: true })
     r.writerDouble.commentWith(() => ({ ok: true, reviewId: 4141 }))
@@ -3469,6 +3959,72 @@ describe('approval through the real run loop', () => {
       ['approved'],
     )
     assert.equal(r.reviewed.length, 1, 'the model ran once, for the first review only')
+  })
+
+  it('a stop during the last look before an approval: no record, nothing sent, the job is queued; the next run approves it once', async () => {
+    const { r } = setup()
+    let stopNow = true
+    r.gh.on('/repos/acme/api/rules/branches/main', () => {
+      if (stopNow) r.send('SIGTERM')
+      return json(200, [])
+    })
+    const first = await r.run('run', '--once')
+    assert.equal(first.code, 143)
+    assert.deepEqual(r.writerDouble.calls, [])
+    assert.equal(
+      store.approvalLogged('acme/api', 1, HEAD1),
+      false,
+      'no record for a write that was not sent',
+    )
+    assert.equal(store.listJobs()[0]?.state, 'queued')
+    stopNow = false
+    assert.equal((await r.run('run', '--once')).code, 0)
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.deepEqual(kinds(), ['approved'])
+    assert.equal((await r.run('run', '--once')).code, 0)
+    assert.equal(r.writerDouble.approved().length, 1, 'never approved twice')
+  })
+
+  it('a stop that lands while the approval is being posted, and the post fails: the draft that stands in for it is still written, with no unconfirmed-approval notice', async () => {
+    const { r } = setup()
+    r.writerDouble.approveWith(() => {
+      r.send('SIGTERM')
+      return { ok: false, kind: 'forbidden', message: 'x' }
+    })
+    const first = await r.run('run', '--once')
+    assert.equal(first.code, 0)
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.equal(r.writerDouble.created().length, 1, 'the attempt finished: its draft was written')
+    assert.equal(store.listJobs()[0]?.state, 'done')
+    const said = store
+      .listRecent(10)
+      .map((n) => `${n.kind} ${n.summary}`)
+      .join('\n')
+    assert.ok(!/may have been posted|recorded an approval for this commit/.test(said), said)
+    assert.equal((await r.run('run', '--once')).code, 0)
+    assert.equal(r.writerDouble.approved().length, 1, 'not approved again')
+    assert.equal(r.writerDouble.created().length, 1, 'not posted again')
+  })
+
+  it('a stop that lands while the loop re-decides a held approval: the hold stays, no record is written, and the next start approves it once', async () => {
+    const { r, flags } = setup({ conflict: true })
+    r.writerDouble.commentWith(() => ({ ok: true, reviewId: 4141 }))
+    await r.run('run', '--once')
+    flags.conflict = false
+    r.state.reviewer = () => Promise.reject(new Error('no new review may run'))
+    let stopNow = true
+    r.gh.on('/repos/acme/api/rules/branches/main', () => {
+      if (stopNow) r.send('SIGTERM')
+      return json(200, [])
+    })
+    assert.equal((await r.run('start')).code, 143)
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD1), false)
+    stopNow = false
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.equal(r.writerDouble.approved().length, 1)
   })
 
   it('the loop hands the head-move pass what it needs: a standing approval is taken back when the head moves', async () => {
@@ -3791,6 +4347,38 @@ describe('the request reserve', () => {
     )
   })
 
+  it('boots after the pin moved with the old login stored: the reserve refuses the teams read, and the head-move pass builds no writer and dismisses nothing', async () => {
+    const r = rig()
+    r.state.config = APPROVING
+    budget(r, () => 120)
+    store.patchState({ login: 'old-owner', teamIds: [1], identityCheckedAt: T0 - MIN })
+    approvedAt(1, OLD_HEAD)
+    r.gh.on('/repos/acme/api/pulls/1/reviews', () =>
+      json(200, [
+        {
+          id: 4242,
+          state: 'APPROVED',
+          user: { login: OWNER },
+          body: `Approved by PRowlet: no blocking findings.\n\n${markerFor(OLD_HEAD)}`,
+        },
+      ]),
+    )
+    // stops at the first sleep, which is inside the hold: the reset has not come
+    r.state.onSleep = () => r.send('SIGTERM')
+    await r.run('start')
+    assert.ok(r.clock.now() < RESET, 'the run ended inside the hold')
+    assert.ok(r.gh.paths('/user').length > 0, 'the first pass asked who is signed in')
+    assert.equal(r.gh.paths('/user/teams').length, 0, 'the reserve refused the teams read')
+    assert.equal(store.getState().login, null)
+    assert.equal(r.writerDouble.dismissed().length, 0)
+    assert.equal(r.state.writerBuilt, 0)
+    assert.ok(
+      store
+        .listEvents(100)
+        .some((e) => e.kind === 'head_move' && /signed-in login is not known yet/.test(e.detail)),
+    )
+  })
+
   it('wakes for the head-move cadence while it holds, not only at the reset', async () => {
     const r = rig()
     r.state.config = LIMITED
@@ -4038,5 +4626,428 @@ describe('the request reserve', () => {
     r.state.onSleep = () => r.send('SIGTERM')
     await r.run('start')
     assert.equal(r.writerDouble.approved().length, 1, 'the approval is not held by the reserve')
+  })
+})
+
+describe('the local API beside the loop', () => {
+  const COOKIE = 'prowlet_session=session-1'
+  const requestFor = (port: number, over: Partial<LocalApiRequest> = {}): LocalApiRequest => ({
+    method: 'GET',
+    target: '/api/health',
+    peer: '127.0.0.1',
+    port,
+    host: `127.0.0.1:${port}`,
+    origin: undefined,
+    cookie: COOKIE,
+    secFetchSite: undefined,
+    fetchMetadata: false,
+    authorization: undefined,
+    body: () => Promise.resolve(null),
+    ...over,
+  })
+
+  it('listens on the default port while the loop runs, answers from the same store, and is closed at stop', async () => {
+    const r = rig()
+    let seen: unknown
+    let statusWhileRunning: unknown
+    r.state.onSleep = async (n) => {
+      if (n !== 1) return
+      statusWhileRunning = store.getState().windowStatus
+      const handle = r.window.listened[0]?.handle
+      const minted = await handle?.(
+        requestFor(DEFAULT_WINDOW_PORT, {
+          method: 'POST',
+          target: '/api/code',
+          cookie: undefined,
+          authorization: 'Bearer fake-token',
+        }),
+      )
+      const code = (JSON.parse(minted?.body ?? '{}') as { code?: string }).code ?? ''
+      const launcher = `${r.app.paths.folder}/${launcherName(r.window.hmac, 'fake-token', code)}`
+      await r.setup.files.writeAtomic(launcher, 'a launcher', 0o600)
+      const opened = await handle?.(
+        requestFor(DEFAULT_WINDOW_PORT, {
+          method: 'POST',
+          target: '/open',
+          cookie: undefined,
+          origin: 'null',
+          secFetchSite: 'cross-site',
+          secFetchMode: 'navigate',
+          secFetchDest: 'document',
+          fetchMetadata: true,
+          contentType: 'application/x-www-form-urlencoded',
+          body: () => Promise.resolve(`code=${code}`),
+        }),
+      )
+      assert.equal(opened?.status, 303)
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(
+        await r.setup.files.exists(launcher),
+        false,
+        'spending the code removed its launcher file',
+      )
+      const answer = await handle?.(requestFor(DEFAULT_WINDOW_PORT))
+      seen = JSON.parse(answer?.body ?? 'null')
+      r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(
+      r.window.listened.map((l) => l.port),
+      [DEFAULT_WINDOW_PORT],
+    )
+    assert.deepEqual(statusWhileRunning, {
+      port: DEFAULT_WINDOW_PORT,
+      error: null,
+      pid: r.window.pid,
+    })
+    assert.deepEqual((seen as { service: unknown }).service, { running: false, pid: null })
+    assert.equal(r.window.closed, 1)
+    assert.equal(store.getState().windowStatus, null)
+    assert.equal(out.includes('window'), false)
+  })
+
+  it('with [window] enabled = false it binds no port, makes no token, and records the window as off', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[window]\nenabled = false\n`
+    r.window.tokenFails = true
+    const folder = r.app.paths.folder
+    await r.setup.files.writeAtomic(`${folder}/window-token`, 'left-from-an-earlier-start', 0o600)
+    await r.setup.files.writeAtomic(`${folder}/window-open-abcdefgh.html`, 'old launcher', 0o600)
+    let during: unknown
+    r.state.onSleep = (n) => {
+      if (n !== 1) return
+      during = store.getState().windowStatus
+      r.send('SIGTERM')
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.listened.length, 0)
+    assert.deepEqual(during, { port: DEFAULT_WINDOW_PORT, error: 'off', pid: r.window.pid })
+    assert.equal(out.includes('window:'), false, 'no failure line: the token was never asked for')
+    assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+    assert.equal(
+      await r.setup.files.exists(`${folder}/window-token`),
+      false,
+      'the old token is removed',
+    )
+    assert.equal(
+      await r.setup.files.exists(`${folder}/window-open-abcdefgh.html`),
+      false,
+      'old launcher swept',
+    )
+  })
+
+  it('status says the window is off, and that a changed setting waits for a restart', async () => {
+    const r = rig()
+    r.state.held = true
+    store.patchState({ windowStatus: { port: 47615, error: 'off', pid: 77 } })
+    r.state.config = `${CONFIG}[window]\nenabled = false\n`
+    assert.match(
+      (await r.run('status')).out,
+      /\n {2}window {7}window off \(\[window\] enabled = false\)\n/,
+    )
+    r.state.config = CONFIG
+    assert.match(
+      (await r.run('status')).out,
+      /window off \(switched off when the service started\); restart with `prowlet restart` to apply\n/,
+    )
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 77 } })
+    r.state.config = `${CONFIG}[window]\nenabled = false\n`
+    assert.match(
+      (await r.run('status')).out,
+      /local API on 127\.0\.0\.1:47615; config\.toml now has \[window\] enabled = false: restart with `prowlet restart` to apply\n/,
+    )
+  })
+
+  it('takes its port from [window] port', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[window]\nport = 5123\n`
+    stopOnSleep(r, 1)
+    await r.run('start')
+    assert.deepEqual(
+      r.window.listened.map((l) => l.port),
+      [5123],
+    )
+  })
+
+  it('closes the server when the loop ends on its own signal, SIGINT too', async () => {
+    const r = rig()
+    stopOnSleep(r, 1, 'SIGINT')
+    assert.equal((await r.run('start')).code, 130)
+    assert.equal(r.window.closed, 1)
+  })
+
+  it('a port in use: one fixed line, the loop keeps reviewing, and status says so', async () => {
+    const r = rig()
+    r.window.result = { ok: false, reason: 'in_use' }
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    r.state.onSleep = (n) => {
+      if (n === 1) {
+        assert.deepEqual(store.getState().windowStatus, {
+          port: DEFAULT_WINDOW_PORT,
+          error: 'in_use',
+          pid: r.window.pid,
+        })
+        r.send('SIGTERM')
+      }
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    const lines = out.split('\n').filter((l) => l.startsWith('window:'))
+    assert.deepEqual(lines, [
+      `window: port ${DEFAULT_WINDOW_PORT} is in use; the window is unavailable until the port is free or window.port in config.toml names another`,
+    ])
+    store.patchState({ windowStatus: { port: DEFAULT_WINDOW_PORT, error: 'in_use', pid: 77 } })
+    r.state.held = true
+    const status = await r.run('status')
+    assert.match(
+      status.out,
+      new RegExp(
+        `\\n  window       window unavailable: port ${DEFAULT_WINDOW_PORT} in use; set window.port\\n`,
+      ),
+    )
+  })
+
+  it('page files that cannot be read: the API still listens, the status says the page files are missing, and status says so', async () => {
+    const r = rig()
+    r.window.pagesFail = true
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(0))
+    let during: unknown = null
+    r.state.onSleep = (n) => {
+      if (n === 1) {
+        during = store.getState().windowStatus
+        r.send('SIGTERM')
+      }
+    }
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.listened.length, 1, 'the API still listens')
+    assert.deepEqual(during, { port: DEFAULT_WINDOW_PORT, error: 'no_page', pid: r.window.pid })
+    assert.match(
+      out,
+      /window: the page files could not be read; the local API runs without the window page\n/,
+    )
+    assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+    store.patchState({ windowStatus: { port: DEFAULT_WINDOW_PORT, error: 'no_page', pid: 77 } })
+    r.state.held = true
+    const status = await r.run('status')
+    assert.match(status.out, /\n {2}window {7}window unavailable: page files missing\n/)
+  })
+
+  it('a token file that cannot be made: the window is unavailable, the loop keeps running', async () => {
+    const r = rig()
+    r.window.tokenFails = true
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(0))
+    stopOnSleep(r, 1)
+    const { code, out } = await r.run('start')
+    assert.equal(code, 143)
+    assert.deepEqual(r.reviewed, ['acme/api#1'])
+    assert.equal(r.window.listened.length, 0)
+    assert.match(
+      out,
+      /window: the token file in the state folder could not be read or written; the window is unavailable\n/,
+    )
+    assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
+  })
+
+  it('status shows the window only while a service runs', async () => {
+    const r = rig()
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 77 } })
+    assert.doesNotMatch((await r.run('status')).out, /window/)
+    r.state.held = true
+    assert.match((await r.run('status')).out, /\n {2}window {7}local API on 127\.0\.0\.1:47615\n/)
+    store.patchState({ windowStatus: { port: 47615, error: 'failed', pid: 77 } })
+    assert.match(
+      (await r.run('status')).out,
+      /\n {2}window {7}window unavailable: could not start on port 47615; the service log says why\n/,
+    )
+  })
+
+  it('status does not show a window left by a killed service while another run holds the lock', async () => {
+    const r = rig()
+    r.state.held = true
+    store.patchState({ windowStatus: { port: 47615, error: null, pid: 4242 } })
+    assert.doesNotMatch((await r.run('status')).out, /window/)
+  })
+
+  it("a status row that cannot be cleared at stop never replaces the loop's own result", async () => {
+    const r = rig()
+    const patch = store.patchState.bind(store)
+    store.patchState = (change) => {
+      if (change.windowStatus === null) throw new Error('the state cannot be written')
+      patch(change)
+    }
+    stopOnSleep(r, 1)
+    const { code } = await r.run('start')
+    assert.equal(code, 143)
+    assert.equal(r.window.closed, 1)
+  })
+
+  it('refuses a request while the loop runs and logs it once', async () => {
+    const r = rig()
+    r.state.onSleep = async (n) => {
+      if (n !== 1) return
+      const handle = r.window.listened[0]?.handle
+      for (let i = 0; i < 3; i++)
+        await handle?.(requestFor(DEFAULT_WINDOW_PORT, { host: 'evil.example' }))
+      r.send('SIGTERM')
+    }
+    const { out } = await r.run('start')
+    assert.equal(out.split('\n').filter((l) => l === REFUSAL_LINES.host).length, 1)
+  })
+})
+
+describe('the record kept of a finished review', () => {
+  const TOKEN = `ghp_${'aB3dE6gH9'.repeat(4)}`
+  const HOME = '/Users/alice/work/app/secret.ts'
+  const recordsOf = () => store.listReviewRecords('acme/api', 1)
+
+  it('a live review writes exactly one record, with what the review did, and the pull request’s retention row', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    await r.run('run', '--once')
+    const records = recordsOf()
+    assert.equal(records.length, 1)
+    const [rec] = records
+    assert.deepEqual(
+      [rec?.jobId, rec?.repo, rec?.number, rec?.headSha, rec?.gate, rec?.postedKind, rec?.reviewId],
+      [store.listJobs()[0]?.id, 'acme/api', 1, sha(0xa1), 'REVISE', 'draft', 4242],
+    )
+    assert.deepEqual(
+      rec?.findings.map((f) => [f.id, f.kept]),
+      [
+        ['f0', true],
+        ['f1', true],
+      ],
+    )
+    // the body that went to GitHub is the one kept
+    assert.equal(rec?.draftText, r.writerDouble.created()[0]?.body)
+    assert.deepEqual(store.listPullRetention(), [
+      { repo: 'acme/api', number: 1, closedAt: null, checkedAt: null },
+    ])
+    assert.deepEqual(store.getLatestReviewRecord('acme/api', 1), rec)
+  })
+
+  it('a dry run keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    await r.run('run', '--once', '--dry')
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a failed review keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(fail('exit-code'))
+    await r.run('run', '--once')
+    assert.deepEqual(recordsOf(), [])
+  })
+
+  it('a record that cannot be written changes nothing else: same outcome, notification and exit code, one history line', async () => {
+    const withRecord = rig()
+    enqueue(1)
+    withRecord.state.reviewer = () => Promise.resolve(ok(2))
+    const first = await withRecord.run('run', '--once')
+    const outcomes = store
+      .listOutcomes('acme/api', 1)
+      .map((o) => [o.kind, o.reviewId, o.postedHead])
+    const notices = store.listRecent(5).map((n) => [n.kind, n.reviewId, n.dry])
+    const state = store.listJobs().map((j) => [j.state, j.findings, j.dry])
+
+    store.close()
+    store = await openWatchStore(':memory:')
+    store.saveReviewRecord = () => {
+      throw new Error('disk full')
+    }
+    const broken = rig()
+    enqueue(1)
+    broken.state.reviewer = () => Promise.resolve(ok(2))
+    const second = await broken.run('run', '--once')
+
+    assert.deepEqual([second.code, second.out], [first.code, first.out])
+    assert.deepEqual(
+      store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId, o.postedHead]),
+      outcomes,
+    )
+    assert.deepEqual(
+      store.listRecent(5).map((n) => [n.kind, n.reviewId, n.dry]),
+      notices,
+    )
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.findings, j.dry]),
+      state,
+    )
+    const lines = store
+      .listEvents(20)
+      .filter((e) => e.detail === 'the record of this review was not kept')
+    assert.equal(lines.length, 1)
+    assert.ok(store.listEvents(20).some((e) => e.detail.startsWith('review done: 2 findings')))
+  })
+
+  it('stores no raw token or home path from a finding, even when the review is not posted because of it', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () =>
+      Promise.resolve(
+        panelReview({
+          kept: [finding('f0', { title: `leaks ${TOKEN}`, body: `in ${HOME}` })],
+        }),
+      )
+    await r.run('run', '--once')
+    const [rec] = recordsOf()
+    assert.ok(rec !== undefined)
+    const everything = JSON.stringify(rec)
+    assert.ok(!everything.includes(TOKEN))
+    assert.ok(!everything.includes('/Users/alice'))
+    assert.match(rec.findingsText, /REDACTED/)
+  })
+
+  it('a review stopped while it runs keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.state.reviewer = () => {
+      r.send('SIGTERM')
+      return Promise.resolve(ok(2))
+    }
+    assert.equal((await r.run('run', '--once')).code, 143)
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a review stopped while the publish step reads keeps no record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.gh.on('/repos/acme/api/pulls/1/commits', () => {
+      r.send('SIGTERM')
+      return json(200, [{ commit: { message: 'a change' } }])
+    })
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    assert.equal((await r.run('run', '--once')).code, 143)
+    assert.deepEqual(recordsOf(), [])
+    assert.deepEqual(store.listPullRetention(), [])
+  })
+
+  it('a write GitHub refuses leaves no draft text in the record', async () => {
+    const r = rig()
+    enqueue(1)
+    r.writerDouble.createWith(() => ({
+      ok: false,
+      kind: 'forbidden',
+      message: 'fixed',
+    }))
+    r.state.reviewer = () => Promise.resolve(ok(2))
+    await r.run('run', '--once')
+    const [rec] = recordsOf()
+    assert.ok(rec !== undefined)
+    assert.equal(rec.draftText, null)
+    assert.equal(rec.postedKind, 'nothing')
   })
 })

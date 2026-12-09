@@ -59,12 +59,16 @@ describe('the allow-list', () => {
       approve: true,
       acceptStaleApproval: false,
       publish: 'draft',
+      approveRequiresFullRead: true,
+      topup: 'for_approval',
     })
     assert.deepEqual(resolveRepo(config, 'acme/web').settings, {
       teams: false,
       approve: false,
       acceptStaleApproval: false,
       publish: 'draft',
+      approveRequiresFullRead: true,
+      topup: 'for_approval',
     })
     assert.equal(DEFAULT_REPO_SETTINGS.approve, false)
     assert.equal(DEFAULT_REPO_SETTINGS.acceptStaleApproval, false)
@@ -204,5 +208,44 @@ describe('the allow-list', () => {
       )
     }
     assert.match(error({ skip: { labels: 'wip' } }), /list/)
+  })
+
+  it('reads approve_requires_full_read and topup per repository, true and for_approval by default', () => {
+    const config = ok({
+      repos: {
+        'acme/api': { approve_requires_full_read: false, topup: 'never' },
+        'acme/web': { topup: 'always' },
+        'acme/*': { approve_requires_full_read: true },
+      },
+    })
+    const api = resolveRepo(config, 'acme/api').settings
+    assert.deepEqual([api.approveRequiresFullRead, api.topup], [false, 'never'])
+    const web = resolveRepo(config, 'acme/web').settings
+    assert.deepEqual([web.approveRequiresFullRead, web.topup], [true, 'always'])
+    const other = resolveRepo(config, 'acme/other').settings
+    assert.deepEqual([other.approveRequiresFullRead, other.topup], [true, 'for_approval'])
+    assert.equal(DEFAULT_REPO_SETTINGS.approveRequiresFullRead, true)
+    assert.equal(DEFAULT_REPO_SETTINGS.topup, 'for_approval')
+  })
+
+  it('rejects a bad approve_requires_full_read or topup, and a loosened guard on an owner wildcard', () => {
+    for (const bad of ['yes', 'false', 1, 0, null]) {
+      assert.match(
+        error({ repos: { 'acme/api': { approve_requires_full_read: bad } } }),
+        /repos\.acme\/api\.approve_requires_full_read' must be true or false/,
+        String(bad),
+      )
+    }
+    for (const bad of ['Always', 'sometimes', '', true, false, 1, null, ['never']]) {
+      assert.match(
+        error({ repos: { 'acme/api': { topup: bad } } }),
+        /repos\.acme\/api\.topup' must be "for_approval", "always" or "never"/,
+        String(bad),
+      )
+    }
+    assert.match(
+      error({ repos: { 'acme/*': { approve_requires_full_read: false } } }),
+      /not allowed on an owner\/\* entry/,
+    )
   })
 })

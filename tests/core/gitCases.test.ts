@@ -5,7 +5,7 @@ import { describe, it } from 'node:test'
 
 import { computeCoverage } from '../../src/core/coverage.js'
 import { parseDiff } from '../../src/core/diffParse.js'
-import { runPanel } from '../../src/core/panel.js'
+import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
 import type { PanelDeps, PanelRequest } from '../../src/core/panel.js'
 import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import type { WorkspacePort } from '../../src/core/runner.js'
@@ -66,6 +66,10 @@ function stream(reads: string[]): string {
   })
   return lines.map((line) => JSON.stringify(line)).join('\n')
 }
+
+/** Whether a required changed file is not covered in full; the gate no longer looks at it, an approval does. */
+const unreadOf = (panel: { coverage: { required: { covered: boolean }[] } }): boolean =>
+  panel.coverage.required.some((file) => !file.covered)
 
 async function gateOf(
   name: string,
@@ -389,15 +393,17 @@ describe('real git diffs: deny by default', () => {
         )
       })
 
-      it(`is ${c.unread} when the lenses read only the text files`, async () => {
+      it(`${c.unread === 'STOP' ? 'leaves a file unread' : 'covers everything'} when the lenses read only the text files`, async () => {
         const text = namesOf(c.name).filter((p) => p === 'src/a.ts')
-        assert.equal((await gateOf(c.name, text, treeOf(c))).gate, c.unread)
+        const panel = await gateOf(c.name, text, treeOf(c))
+        assert.equal(unreadOf(panel), c.unread === 'STOP')
+        assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
       })
 
-      it(`is ${c.read} when the lenses read every changed path`, async () => {
+      it(`${c.read === 'STOP' ? 'leaves a file unread' : 'covers everything'} when the lenses read every changed path`, async () => {
         const panel = await gateOf(c.name, namesOf(c.name), treeOf(c))
-        assert.equal(panel.gate, c.read)
-        if (c.read === 'STOP') assert.deepEqual(panel.reasons, ['coverage_gap'])
+        assert.equal(unreadOf(panel), c.read === 'STOP')
+        assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
       })
     })
   }
@@ -428,16 +434,17 @@ describe('real git diffs: deny by default', () => {
     const folder = await gateOf('R2', namesOf('R2'), treeOf(caseOf('R2')), [
       { path: 'lib', kind: 'dir' },
     ])
-    assert.deepEqual([folder.gate, folder.reasons], ['STOP', ['coverage_gap']])
+    assert.equal(unreadOf(folder), true)
+    assert.deepEqual([folder.gate, folder.reasons], ['PASS', []])
   })
 
-  it('on PASS, every changed path is deleted, an exempt known binary, or covered', async () => {
+  it('when nothing is left unread, every changed path is deleted, an exempt known binary, or covered', async () => {
     let passes = 0
     for (const c of CASES) {
       const all = namesOf(c.name)
       for (const reads of [[], all.filter((p) => p === 'src/a.ts'), all]) {
         const panel = await gateOf(c.name, reads, treeOf(c))
-        if (panel.gate !== 'PASS') continue
+        if (unreadOf(panel)) continue
         passes++
         const settled = new Set([
           ...panel.coverage.notOpened.map((f) => f.path),
@@ -469,9 +476,10 @@ describe('real git trees with twin paths', () => {
     ['Y18t', 'a new ß/x.ts beside a harmless ẞ/x.ts'],
   ]
   for (const [name, what] of TWINS) {
-    it(`${name} (${what}) stops even when the lenses read every changed path`, async () => {
+    it(`${name} (${what}) is left unread even when the lenses read every changed path`, async () => {
       const panel = await gateOf(name, namesOf(name), namesOf(name), [], treeOf(name))
-      assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['coverage_gap']])
+      assert.equal(unreadOf(panel), true)
+      assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
       const twin = panel.coverage.required.find((f) => f.path !== 'src/a.ts')
       assert.equal(twin?.unreadable, 'not-a-file')
       assert.equal(twin?.covered, false)

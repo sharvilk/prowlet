@@ -7,7 +7,9 @@
 //                              ▼  one pass
 //                      drain: each unsent row ─► notifier.send, at most SEND_LIMIT_MS ─► recorded
 //                              │
-//                              ▼  (after every send is out, so a slow GitHub never delays one)
+//                              ▼  (after every send is out, so a slow GitHub never delays one; an item that
+//                              │   needs a read of GitHub waits, here and in the sweep, while the last pass
+//                              │   failed as account_mismatch or account_unavailable)
 //                      reminders: items waiting 4 h that nobody touched ─► one `reminder` row each
 //                                     (GitHub read only for due items, a few per pass, stoppable)
 //                              │
@@ -27,11 +29,11 @@
 
 import type { NotificationStore } from './watch-ports.js'
 import { eventOf, reminderNotification } from './notifications.js'
-import type { StoredNotification } from './notifications.js'
+import type { StoredNotification, WaitingNotification } from './notifications.js'
 import type { NotifierPort, Sleeper } from './ports.js'
 import { remindersDue } from './reminder.js'
 import type { Clock } from './ports.js'
-import { readTouch } from './touched.js'
+import { conditionKey, readTouch } from './touched.js'
 import type { GithubHttp } from './watch-ports.js'
 import { channelName } from './notifyEvent.js'
 import type { NotifyResult } from './notifyEvent.js'
@@ -222,6 +224,7 @@ export function createSender(deps: SenderDeps): Sender {
     const due = remindersDue(store.listWaiting(clock.now()), clock)
     for (const item of due) {
       if (stop.aborted || reads >= MAX_TOUCH_READS) return raised
+      if (heldByAccount(item)) continue
       reads++
       const touch = await untilStopped(
         readTouch(deps.github, item, store.getState(), clock.now(), stop),
@@ -254,6 +257,7 @@ export function createSender(deps: SenderDeps): Sender {
     // after it was recorded, like the sweep's own wait, not seconds after PRowlet made its draft.
     for (const item of store.listTouchSweep(clock.now(), room, SWEEP_EARLY_MS)) {
       if (stop.aborted) return
+      if (heldByAccount(item)) continue
       reads++
       const touch = await untilStopped(
         readTouch(deps.github, item, store.getState(), clock.now(), stop),
@@ -264,6 +268,16 @@ export function createSender(deps: SenderDeps): Sender {
       else if (touch === 'untouched') store.deferTouchCheck(item.id, now + sweepEvery(item, now))
       else store.deferTouchCheck(item.id, now + sweepRetry(item, now))
     }
+  }
+
+  /**
+   * Whether `item` has to wait: it needs a read of GitHub while the last pass failed on the pinned account.
+   * A notice about PRowlet itself is answered by the state database, so it is never held back.
+   */
+  function heldByAccount(item: Pick<WaitingNotification, 'condition' | 'episode'>): boolean {
+    if (conditionKey(item) !== null) return false
+    const kind = store.getState().lastFailure?.kind
+    return kind === 'account_mismatch' || kind === 'account_unavailable'
   }
 
   async function pass(): Promise<void> {

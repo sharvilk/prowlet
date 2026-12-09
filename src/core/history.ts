@@ -83,6 +83,10 @@ export function failureSentence(stored: string | null): string {
 
 const WATCH_FAILURE: Readonly<Record<FailureKind, string>> = {
   token_unavailable: 'the GitHub login is not available (is `gh` installed and signed in?)',
+  account_unavailable:
+    'the GitHub account PRowlet acts as cannot be used (`prowlet doctor` says what to do)',
+  account_mismatch:
+    'GitHub answered as another account than the one PRowlet acts as, so GitHub work is stopped (`prowlet doctor` says what to do)',
   auth: 'GitHub rejected the login',
   forbidden: 'GitHub refused access',
   rate_limited: 'GitHub is rate-limiting requests',
@@ -94,6 +98,15 @@ const WATCH_FAILURE: Readonly<Record<FailureKind, string>> = {
 
 export function watchFailureSentence(kind: FailureKind): string {
   return WATCH_FAILURE[kind]
+}
+
+/**
+ * The sentence for a failure as it happened: the two account failures carry their own fixed sentence
+ * (it names the account and the fix); every other kind has the one sentence of its kind.
+ */
+export function watchFailureDetail(failure: { kind: FailureKind; message: string }): string {
+  const own = failure.kind === 'account_unavailable' || failure.kind === 'account_mismatch'
+  return own && failure.message !== '' ? failure.message : WATCH_FAILURE[failure.kind]
 }
 
 function plural(n: number, one: string, many = `${one}s`): string {
@@ -150,7 +163,7 @@ export function passEvents(report: PassReport): HistoryEvent[] {
   for (const event of report.events) rows.push(row(watchEventSentence(event)))
   // a refusal by the request reserve has its own row (the reserve's start row), not a failed check
   if (report.failure !== undefined && report.failure.reserved !== true) {
-    rows.push(row(`the check failed: ${watchFailureSentence(report.failure.kind)}`))
+    rows.push(row(`the check failed: ${watchFailureDetail(report.failure)}`))
   }
   return rows
 }

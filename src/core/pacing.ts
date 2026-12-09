@@ -23,6 +23,8 @@ const BACKOFF: Record<FailureKind, { baseMs: number; capMs: number }> = {
   // A signed-out or blocked token needs the person; looking again every few minutes costs nothing
   // and picks up a fresh `gh auth login` without a restart.
   token_unavailable: { baseMs: 5 * 60_000, capMs: 60 * 60_000 },
+  account_unavailable: { baseMs: 5 * 60_000, capMs: 60 * 60_000 },
+  account_mismatch: { baseMs: 5 * 60_000, capMs: 60 * 60_000 },
   auth: { baseMs: 5 * 60_000, capMs: 60 * 60_000 },
   forbidden: { baseMs: 5 * 60_000, capMs: 60 * 60_000 },
   bad_request: { baseMs: 5 * 60_000, capMs: 60 * 60_000 },

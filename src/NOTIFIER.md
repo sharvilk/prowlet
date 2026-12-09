@@ -89,6 +89,7 @@ table in `src/ports/watch-store.ts`.
 | `needs_you`, condition `breaker` | the circuit breaker first tripping in an episode | right after the state that tripped it is saved, in its own transaction (the state is patched inside the scheduler and the row is written by the turn; one transaction would need both moved into one store call, which this does not do. A crash between the two loses one notification and never sends a false one; a database error writing the row is swallowed and never reaches the failure path) |
 | `needs_you`, condition `usage_limit` | the usage limit coming back five times in a row (the sixth limit), so PRowlet paused itself ("The Claude usage limit keeps coming back; reviews are paused until you run prowlet resume") | right after the state is saved, in its own transaction for the same reason, with the same swallowed error; once per pause (the row's `episode` is unique) |
 | `needs_you`, condition `usage_limit`, episode `usage_limit:admin:...` | the first run of an episode whose output says an administrator switched Claude off for the account ("Claude reviews are switched off for this account") | written the same way; the state key `adminPause` marks the episode and a review that works clears it, so the next one raises again |
+| `needs_you`, episode `account_mismatch:<time>` or `account_unavailable:<time>` (no pull request) | a watch pass that ends, for the first time in a row, as `account_mismatch` (`GET /user` answered as another login than the one PRowlet acts as: title "GitHub is answering as another account", summary the fixed mismatch sentence) or `account_unavailable` (no token for that account: title "PRowlet cannot use its GitHub account", summary the failure's own fixed sentence) | `raiseAccountFailure` in `command-turn.ts`, called by `start` and `run --once`; once per episode, and again after a pass that worked. It stays in the inbox, and may get its one reminder, while `lastFailure` has that kind |
 | `approved` | the head-move pass, when a review held back by the pull request's state alone is approved (`recordApproval` writes the row with the outcome change, in one transaction) | one row with the review id |
 | `needs_you`, episode `withdraw_failed:<job id>` or `approval:<job id>` | the head-move pass: PRowlet could not dismiss its own approval; or could not post, or could not confirm, a held approval | one row per job, once, with a fixed sentence |
 | `draft_ready`, `needs_you`, `posted`, `approved` | the publisher step (`src/core/publishStep.ts`), which builds the row with `publisherNotification` and hands it to `finish`, so it shares the outcome's transaction (`raisePublisherEvent` writes the same row on its own) | one row, with the review id |
@@ -130,9 +131,14 @@ review writer is not wired to any caller yet. When it is, it must be given `app.
 to receive it; nothing enforces that before then. `gh auth switch` while `prowlet start` runs changes the account, for
 the read and the writer alike, once the 10-minute token cache expires.
 
-A condition (`breaker`, `usage_limit`) has no pull request: it is touched when the condition has cleared in the state
+While the last watch pass failed as `account_mismatch` or `account_unavailable` the sender makes no read of GitHub: a due
+reminder or sweep look at a pull request is held back (not counted as a read, not deferred, tried at the next pass that is
+not blocked), because a read then could go out as the wrong account. Sending what is already recorded is not a read, so it
+continues, and so do the reminders and looks for a condition below, which only the state database answers.
+
+A condition (`breaker`, `usage_limit`, `account_mismatch`, `account_unavailable`) has no pull request: it is touched when the condition has cleared in the state
 database, with no request (for the two `usage_limit` notices: when PRowlet's own pause ended with `prowlet resume`, or when
-the administrator episode ended with a review that worked). A read that fails (a network error, 5xx, 403, a body of an unexpected shape) leaves the item
+the administrator episode ended with a review that worked; for the two account notices: when a pass has worked, so `lastFailure` has another kind or none). A read that fails (a network error, 5xx, 403, a body of an unexpected shape) leaves the item
 untouched and is tried again 30 minutes later (an item over a day old: 6 hours later, at the reminder step or in the sweep); a touched item is marked with the time PRowlet saw it (`lastTouchedAt`;
 GitHub gives no better time) and is never read again.
 

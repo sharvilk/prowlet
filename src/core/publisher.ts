@@ -183,7 +183,15 @@ export type ApproveInput = Shared & {
 export type PublishInput = DraftInput | CommentInput | ApproveInput
 
 export type PublishOutcome =
-  | { kind: 'drafted'; reviewId: number; inline: number; inBody: number; sentence: string }
+  | {
+      kind: 'drafted'
+      reviewId: number
+      inline: number
+      inBody: number
+      sentence: string
+      /** The review body that was sent and accepted. */
+      body: string
+    }
   | {
       kind: 'posted'
       reviewId: number
@@ -191,24 +199,30 @@ export type PublishOutcome =
       inline: number | null
       inBody: number | null
       sentence: string
+      /** The body that was sent; when the answer was lost and the review was found, the body of the last attempt (absent if none was built). */
+      body?: string
       /** Set on a short Comment, and why it is not an approval: the exact reason, which the Comment itself words for its author. */
       notApproved?: NotApprovedWhy
       /** The exact sentence for `notApproved` (for `state`, the first blocking note's clause), for the owner's notification. */
       notApprovedSentence?: string
     }
-  | { kind: 'kept_as_draft'; reviewId: number; why: NotPostedWhy; sentence: string }
+  | { kind: 'kept_as_draft'; reviewId: number; why: NotPostedWhy; sentence: string; body: string }
   | {
       kind: 'approved'
       reviewId: number
       inline: number | null
       inBody: number | null
       sentence: string
+      /** The body that was sent; when the answer was lost and the review was found, the body of the last attempt (absent if none was built). */
+      body?: string
     }
   | { kind: 'approval_unconfirmed'; sentence: string }
   | {
       kind: 'approval_failed'
       /** The review kept as a private draft in place of the approval. */
       reviewId: number
+      /** The body of that draft. */
+      body: string
       failure: WriteFailureKind
       /** GitHub's answer was lost and no approval was found: it may be on the pull request. */
       maybePosted: boolean
@@ -447,10 +461,15 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   const where = `comments on the changed lines: ${sections.inlineCount}, and the rest are listed below.`
   if (input.headline !== 'findings') {
     // A posted Comment is read by the pull request's author, so it never carries an owner-side reason.
-    const sentence = (posted ? publicNotApprovedSentence : notApprovedSentence)(
+    const said = (posted ? publicNotApprovedSentence : notApprovedSentence)(
       input.notApproved,
       input.stateNotes,
     )
+    const unread = input.notOpened.length
+    const sentence =
+      input.notApproved === 'unread' && unread > 0
+        ? `${plural(unread, 'changed file was', 'changed files were')} reviewed from the diff only`
+        : said
     const lines =
       input.headline === 'approved'
         ? [APPROVED_HEADLINE]
@@ -950,7 +969,12 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
       attempt.sections.questions.length +
       attempt.sections.dropped.length +
       attempt.sections.nits.length
-    const done = { reviewId: result.reviewId, inline: attempt.comments.length, inBody }
+    const done = {
+      reviewId: result.reviewId,
+      inline: attempt.comments.length,
+      inBody,
+      body: result.body,
+    }
     if (post !== null) {
       return approving
         ? { kind: 'approved', ...done, sentence: SENTENCES.approved }
@@ -962,6 +986,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
         reviewId: result.reviewId,
         why: keptWhy,
         sentence: NOT_POSTED_SUMMARIES[keptWhy],
+        body: result.body,
       }
     }
     return { kind: 'drafted', ...done, sentence: SENTENCES.drafted }
@@ -976,7 +1001,12 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
     const look = input.comment.lookUpPosted
     const found = await lookedUp(() => look(approving))
     if (found !== null) {
-      const posted = { reviewId: found, inline: null, inBody: null }
+      const posted = {
+        reviewId: found,
+        inline: null,
+        inBody: null,
+        ...(result.sent === undefined ? {} : { body: result.sent }),
+      }
       return approving
         ? { kind: 'approved', ...posted, sentence: SENTENCES.approved }
         : { kind: 'posted', ...posted, sentence: SENTENCES.posted, ...notApprovedOutcome }
@@ -991,6 +1021,7 @@ export async function publish(given: PublishInput): Promise<PublishOutcome> {
       return {
         kind: 'approval_failed',
         reviewId: drafted.reviewId,
+        body: drafted.body,
         failure: result.kind,
         maybePosted,
         sentence: SENTENCES.approval_failed,
@@ -1017,8 +1048,14 @@ async function lookedUp(look: () => Promise<number | null>): Promise<number | nu
 }
 
 type Written =
-  | { ok: true; reviewId: number }
-  | { ok: false; kind: WriteFailureKind | 'too_long'; retryAfterMs?: number }
+  | { ok: true; reviewId: number; body: string }
+  | {
+      ok: false
+      kind: WriteFailureKind | 'too_long'
+      retryAfterMs?: number
+      /** The body that was sent when the write failed; absent when none was built. Never reaches an outcome that says nothing was written. */
+      sent?: string
+    }
 
 async function write(
   input: ReadInput,
@@ -1037,13 +1074,14 @@ async function write(
       body,
       comments: attempt.comments,
     })
-    if (res.ok) return { ok: true, reviewId: res.reviewId }
+    if (res.ok) return { ok: true, reviewId: res.reviewId, body }
     return {
       ok: false,
       kind: res.kind,
+      sent: body,
       ...(res.retryAfterMs === undefined ? {} : { retryAfterMs: res.retryAfterMs }),
     }
   } catch {
-    return { ok: false, kind: 'internal' }
+    return { ok: false, kind: 'internal', sent: body }
   }
 }

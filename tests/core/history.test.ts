@@ -7,6 +7,7 @@ import {
   failureSentence,
   formatAge,
   passEvents,
+  watchFailureDetail,
   watchFailureSentence,
 } from '../../src/core/history.js'
 import type { PassReport } from '../../src/core/watcher.js'
@@ -52,6 +53,8 @@ const ENGINE: EngineKind[] = [
 ]
 const WATCH: FailureKind[] = [
   'token_unavailable',
+  'account_unavailable',
+  'account_mismatch',
   'auth',
   'forbidden',
   'rate_limited',
@@ -67,6 +70,18 @@ describe('the sentences PRowlet shows', () => {
     for (const reason of SKIPS) assert.notEqual(failureSentence(reason), GENERIC, reason)
     for (const kind of ENGINE) assert.notEqual(failureSentence(engineReason(kind)), GENERIC, kind)
     for (const kind of WATCH) assert.ok(watchFailureSentence(kind).length > 10, kind)
+  })
+
+  it('shows the two account failures with their own fixed sentence, and every other kind by its kind', () => {
+    const own = 'sign in as @octo-owner'
+    for (const kind of ['account_unavailable', 'account_mismatch'] as const) {
+      assert.equal(watchFailureDetail({ kind, message: own }), own)
+      assert.equal(watchFailureDetail({ kind, message: '' }), watchFailureSentence(kind))
+    }
+    assert.equal(
+      watchFailureDetail({ kind: 'token_unavailable', message: 'gh said something' }),
+      watchFailureSentence('token_unavailable'),
+    )
   })
 
   it('shows anything it does not know as the generic sentence, never as stored', () => {

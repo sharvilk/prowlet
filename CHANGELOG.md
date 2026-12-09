@@ -12,10 +12,189 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- Two settings per repository in `config.toml`. `approve_requires_full_read` (default `true`) keeps the one guard on an
+  approval: PRowlet approves only when every required changed file was read in full, and otherwise posts the review the
+  way it posts a non-approval, with one line (`Not approved because: N changed files were reviewed from the diff only`).
+  `false` approves whatever the reviewer opened; it is refused on an `owner/*` entry. `topup` (`"for_approval"` by default,
+  `"always"`, `"never"`) says when the extra pass that opens unread files runs: by default only when the review could
+  otherwise approve (no finding above a nit, approvals on, `approve = true`, `publish = "post"`, the guard on), which saves
+  its tokens everywhere else.
+- `[window] enabled = false` in `config.toml` switches the window off. `prowlet start` then starts no local API and opens no
+  port, and no window token file is made (one left by an earlier start is removed). `prowlet open` says in one sentence that the
+  window is switched off and how to switch it on; `prowlet status` and `prowlet doctor` show `window off`, and `doctor` does not
+  count it as a problem. The setting is read when the service starts, so a change takes effect at the next start
+  (`prowlet restart`); `status` says so while the running service and `config.toml` disagree. On by default.
+- `prowlet restart` restarts the background service, whatever version it is. After `npm i -g prowlet@beta` it is the one
+  command to run (it also rewrites the startup file when this release writes a different one, as `prowlet service install` does). It never sets a service up from nothing. It waits for the new
+  process to finish a check or claim a review, and says so. With no service installed it says so and names `prowlet service
+  install`; when a `prowlet start` in a terminal holds the lock it says that and restarts nothing. `prowlet doctor`
+  and `prowlet open`'s own sentences now say `prowlet restart` where they used to say to restart the service or to run
+  `prowlet service install` to do it.
+- `open_links_with` in `config.toml` chooses where PRowlet opens a pull request's link: your default browser (the default), a
+  Chrome profile (`"chrome-profile:Profile 2"`), Chrome incognito (`"chrome-incognito"`), or your own command with `{url}`
+  in it (`"command:open -a Firefox {url}"`, started directly, never through a shell). `o` in `prowlet tui` now opens the link
+  that way, and `prowlet open` starts its window in the same Chrome incognito window or profile so **Open in GitHub** opens
+  where you are signed in. With the default or a command the window's links open in the window's own browser. If Chrome is
+  not installed PRowlet says so in one sentence: `o` uses your default browser, and `prowlet open` starts its window in Edge if
+  that is installed, else in your default browser. A `command:` value is refused while `config.toml` or its folder is writable by others
+  (the message says `chmod 600` and `chmod 700`). `prowlet status` and `prowlet doctor` show the setting on a `links` line of its own. A setting only: `prowlet init` does not ask.
+
+### Changed
+
+- Reviews look deeper. A trace pass now runs first on every review, on Opus by default: it follows each changed flow from its
+  entry point to storage and back and reads the callers, and its candidates go to the cross-examination and the refuter but
+  never to the lenses. Every lens is driven to read what matters (callers, called code, models, sibling code) and is no
+  longer told to open every changed file. A security lens now always runs. The verifier is now a refuter: it tries to
+  disprove each finding above a nit with code, and a finding it confirms with corrections keeps the refuter's severity,
+  except that a finding lowered from above a nit to a nit is listed as a nit and, like a refuted one, keeps the pull
+  request from being approved. `max_verified_findings`, when set, now means the refuter checks at most that many findings
+  above a nit, the most severe first; the rest stay blocking, unverified. Settings:
+  `[review] trace` (`true`) and `trace_model` (`"opus"`, or `"review_model"` to run the trace on the same model as the
+  lenses); `prowlet doctor` says which model the trace and the other passes run on; `[timeouts]` gains `trace_minutes` (20) and the defaults of
+  `lens_minutes` (15), `cross_minutes` and `verify_minutes` (10) are raised. A review can cost more: the trace is one more
+  Opus pass; `trace = false` leaves it out.
+- The state database moves to schema 15 (an `unread` flag on held approvals, for `approve_requires_full_read`); an older
+  PRowlet refuses a database that has been opened by this version.
+- A review no longer comes to you just because the reviewer did not open every changed file; it posts and says how much was
+  read. The gate reasons `no_read_call` and `coverage_gap` are gone: what the reviewer opened is reported in the footer
+  (the files reviewed from the diff only), and only an approval needs every file read. Still sent to you:
+  no lens answered, the outside-read tripwire, a forbidden tool, a refused prompt-injection or pre-trust hit, a change with
+  nothing to read, a severity split, and every other reason that is not about what was read.
+- PRowlet now keeps a record of each finished review (its findings, coverage and the review it wrote, with secrets, hidden characters and home-folder paths removed), the base for asking about a review. For now the records are kept and not removed; removing them 7 days after the pull request closes comes with a background sweep in a later change. `keep_review_days` under `[rereview]` in `config.toml` (7 by default, `0` for ever) is read and checked now and has no effect until then. Reviews and what they post are unchanged.
+- The terminal UI is now `prowlet tui` (`prowlet ui` sounded like the window). `prowlet ui` is now another name for
+  `prowlet open`: it opens the PRowlet window, with the same `--print` flag, and no longer takes `--plain`.
+
+### Fixed
+
+- The window said PRowlet was stopped while it was running (and showed the reason it was paused only in the terminal). It now says Running, or Paused with the reason. The status strip also no longer says "The service stopped while a review was running" during every live review, and shows the request-reserve hold it never showed. The window no longer draws a focus outline around the page heading when it first opens.
+- Stopping the service no longer cuts a GitHub write short. macOS now waits up to 180 seconds (`ExitTimeOut`, up from
+  launchd's default 20; a service that is not writing exits at once) between asking PRowlet to stop and ending it, enough for a publish attempt that has begun (its write, and
+  the retry or draft that follows a failed one) to finish. And once a stop is asked for (logout, a restart, a reload,
+  Ctrl-C), PRowlet starts no new publish attempt: a review not yet sent is reviewed again at the next start and posted
+  once, and a held approval or a withdrawal not yet sent waits for the next pass. Run `prowlet restart` (or `prowlet service install`, or `prowlet
+  init`) once to put the new setting into an installed service; `prowlet doctor` warns while it is missing.
+
+## [0.1.0-beta.7] - 2026-12-08
+
+### Added
+
+- A read-only local API in `prowlet start`, the base for the window and the menu-bar icon that come next: JSON for the
+  inbox, health, one pull request, usage and recent activity, on 127.0.0.1 only, behind a token made fresh at every start
+  (`~/.prowlet/window-token`, readable by you only) that is swapped for a 12-hour session cookie holding a random session
+  id (never the token; a restart ends every session), with Host (one header only) and Origin checks, and a 5-second limit
+  for idle connections (a header sent a byte at a time is closed within about 6 seconds). Every time in every answer is ISO 8601 text, as in `prowlet inbox --json`; the inbox
+  answer is reused for 1.5 seconds while nothing changes, and a pull request's answer says `truncated` when older rows were
+  left out. Nothing in it can change a setting or what PRowlet posts or approves. The port is `[window] port` (47615 unless
+  set); when it is taken, PRowlet keeps reviewing and `prowlet status` and `prowlet doctor` say so, and they show the
+  local API only while the process that serves it holds the lock.
+- `prowlet ui`: PRowlet in a full-screen terminal. The inbox (what needs you, what finished lately, a health line), a
+  screen for one pull request (why it needs you, its counts, which heads were read and what each review did, its history
+  and link), the activity history and a key list. Arrows or `j`/`k` move, Enter opens, Esc goes back, `r` refreshes (it
+  also refreshes itself every 7 seconds from PRowlet's own records), `d` dismisses, `p` pauses or resumes, `R` reviews
+  again (PRowlet replies "already reviewed at its current head" when there is nothing new; each asks first where it matters), `c` copies the link and `o` shows it. The keys that act run the same
+  commands as `prowlet dismiss`, `pause`, `resume` and `review`. Without a terminal it prints one line pointing to
+  `prowlet inbox` and exits 2. Colours follow a black and green palette; `--plain` and `NO_COLOR` turn them off.
+- `prowlet open`: opens the PRowlet window, a page your own service serves on this Mac (Home with what needs you and the
+  status of PRowlet, one pull request, Activity, Usage and read-only Settings), in Chrome or Microsoft Edge as an app
+  window when installed, else in your default browser. It is a near-black page in phosphor greens, reads again every 10
+  seconds while visible, and shows words rather than symbols, so a screen reader can use it. The window changes no
+  setting; it can only pause or resume, review again and dismiss (below), and posting a draft is not in it. `prowlet open` first
+  checks that the service is serving the window (else one sentence, nothing opened) and that the program on the port is
+  PRowlet (it asks for a proof only the real service can give, before sending the token anywhere), then starts the
+  browser on a small launcher file that only you can read (in the state folder, which must be yours and mode 0700, else
+  it refuses), so the one-time code (once, 60 seconds) is never on a command line that another account on the Mac could
+  read; the service removes the file when it spends the code and the command returns as soon as the file is gone (10 seconds at most). `prowlet open --print` prints an address
+  with the code instead, which is safe only on a Mac where nobody else is signed in or when pasted at once. The page
+  is served with a strict content policy, makes no request to any other site, shows pull request text only as text, and
+  a request from another site or another port of this Mac is refused (except the page itself and the sign-in form, which
+  needs a one-time code only you can get). A state folder that is a symlink is followed and the folder it leads to is
+  checked. A `--print` address pasted into a tab that already shows "Open PRowlet again" signs in. The skip link moves
+  focus to the content without changing the screen. If the page files are missing from the install,
+  `prowlet status` and `prowlet open` say so in one sentence. When a refresh cannot reach PRowlet the window shows
+  "Could not reach PRowlet since HH:MM" until one works; keyboard focus stays put when the screen is redrawn; a screen
+  reader hears a rise in "Needs you", a change of the service's state, and the loss and return of contact, once each.
+- `GET /api/settings` in the local API: the settings in force, read only, never a token, a path or a webhook address.
+- The window can now act, with four buttons that each run the very command the terminal runs: **Pause** or **Resume**
+  (on the status strip), **Review again** and **Dismiss** (on the pull request screen).
+  Each asks first in a dialog that names the pull request and what will happen (a dismissal is on this Mac only and
+  changes nothing on GitHub; a fresh review costs one review when it runs, and PRowlet says if it is already reviewed
+  at its current head). The answer is shown and announced once: the command's own sentence, except that Pause and Resume are worded for the
+  window ("Paused. No review starts until you resume; ..."); a success fades after 15 seconds, a failure stays, and a
+  slow answer reads "PRowlet may still be doing that; the screen will show it shortly." An action never changes the
+  GitHub account the running service uses. The window still never
+  changes a setting, the approvals switch or a repository's publish or approve, and posting the draft is not in it yet.
+  In the local API: `POST /api/pause`, `/api/resume`, `/api/review-again/<owner>/<repo>/<number>` and
+  `/api/dismiss/<owner>/<repo>/<number>`, each needing the session cookie, the page's own origin, `Sec-Fetch-Site:
+  same-origin` (a missing header is refused), a JSON content type and the body `{}`.
+
+### Changed
+
+- The window has a new look, "Editor": a tab bar along the top (Home, and the screen that is open), a left sidebar with
+  the screens and two lists (Needs you, and Recent with how each ended), panels with small headers, and a status bar
+  along the bottom. It is flat: no scanlines, no glow and no blinking cursor. The tab bar, sidebar and status bar stay in
+  place while the main area scrolls on its own; a window under about 900 pixels folds the sidebar behind a Menu button.
+- The pull request screen in the window shows no draft (read it on GitHub). It has the buttons **Open in GitHub**,
+  **Copy link**, **Review again** and **Dismiss**, and two tabs, Detail and Ask; Ask says that asking about a pull
+  request comes in the next version.
+- **Copy link** copies the pull request's GitHub address; when the browser will not allow it, the address is shown in a
+  small box, already selected, to copy by hand (it takes focus in every browser, including those where a click does not focus a button).
+- "Ask for a fresh review" is now **Review again**, in the window, its confirmation, and the terminal screen's key hint
+  and question (the command `prowlet review` is unchanged). Each Home card has Open in GitHub, Review again and Dismiss
+  (the same confirmation and answers as on the pull request screen; each acts on that card's own pull request).
+- The local API no longer swaps the install's token for a session cookie: a session now comes from a one-time code that
+  `prowlet open` makes (60 seconds, single use, at most 4 waiting). The token stays in its file and goes only in the
+  header of the request that asks for a code. A request whose `Sec-Fetch-Site` header says `cross-site` or `same-site` is
+  refused. (The local API has no release yet, so nothing outside the repository used the old swap.)
+
+- `prowlet status`, `init`, `doctor` and the notices now say plainly which GitHub account PRowlet acts as, without the
+  word "pinned": the `account` row reads `@<login> (stays the same if you switch accounts in gh)`, and `init` lists
+  `GitHub account: none -> @<login>` and confirms `PRowlet acts as @<login>, even if you switch accounts in gh.`
+- `prowlet status` no longer lists a `pinned` row for every watched repository. It shows one `repository` line only for
+  a repository on your allow-list with `approve = true` whose recorded id cannot be read, because every review there then
+  comes to you in the inbox instead of being posted or approved.
+- The `today` row names where a daily limit comes from: `10 of 10 reviews (max_reviews_per_day in config.toml)`.
+- `prowlet status` says "paused" once: while reviewing is paused the `next` row, which repeated it, is left out.
+
+### Fixed
+
+- On macOS every review was sent to you as "could not cover everything" because PRowlet did not count the files the
+  review opened: the temporary folder is reached through a link and the reads were reported by its real path. For the
+  same reason, findings the verifier refuted after reading a file by its real path stayed blocking.
+
+## [0.1.0-beta.6] - 2026-12-08
+
+### Added
+
 - `prowlet inbox`: what needs you (drafts and decisions not yet seen as handled; the background service checks each
   about hourly for a day, then every 6 hours), what finished in the last day, and whether
   PRowlet is healthy, read from PRowlet's own records without asking GitHub. `prowlet inbox --json` prints the same as
   one versioned JSON document (`"version": 1`, described field by field in the README). `prowlet status` is unchanged.
+- `prowlet dismiss <owner/repo#N | id>`: takes a pull request's waiting items (or the one item with that `id` from
+  `prowlet inbox --json`) off "needs you" on this Mac only. It never calls GitHub, so a draft left there stays. A
+  dismissed item gets no reminder and is not checked again, and each one is a line in `prowlet log`. Notices about
+  PRowlet itself cannot be dismissed.
+- PRowlet is pinned to the GitHub account it was set up with, and an account is always required. `prowlet init` records the
+  account `gh` has active as `[github] account` in `config.toml` and says which one; PRowlet then asks
+  `gh auth token --user=<login>` (and git's credential helper for clones and fetches does too), so a later
+  `gh auth switch` no longer makes its reads, drafts, approvals, dismissals and clones go out as another account. If `gh` is not
+  signed in as that account, or is too old for `--user`, it stops all GitHub work and says in one sentence what to do and raises
+  one needs-you notice per episode; if GitHub ever answers as another account it stops the same way, drops its cached token
+  and raises one needs-you notice per episode. `prowlet status` shows the sentence on its `account` row while either stands.
+  While one stands, the notification sender makes no read of GitHub either (recorded notifications still go out). When you
+  change the account in `config.toml` while the service runs, it forgets the login it stored and claims, publishes and
+  moves nothing until a pass has checked the new account; a service that boots after the pin moved does the same. `init` lists a move of the pin among the changes it asks about
+  when you run it again after a `gh auth switch`, and applies it only on yes or `--yes`.
+- `prowlet doctor` now judges the sign-in scopes and expiry from the pinned account's own block of `gh auth status`, and
+  says `gh` is too old (not that the sign-in is missing) when it prints no account block.
+
+### Breaking
+
+- A `config.toml` without `[github] account` is refused by every command that reads it, with
+  ``config.toml has no [github] account: run `prowlet init` to pin the GitHub account PRowlet acts as``. An existing
+  config needs `prowlet init` once to pin the account. `init` stops, and writes nothing, if `gh` names no account it can pin
+  (a sign-in held only in `GH_TOKEN` or `GITHUB_TOKEN`, or a `gh` too old to list its accounts). `GH_TOKEN` and
+  `GITHUB_TOKEN` are no longer passed to `gh`, and git is always signed in through the pinned account's token. Older betas
+  reject the `[github]` table, and only the latest beta is supported.
 
 ### Changed
 

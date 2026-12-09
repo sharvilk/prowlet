@@ -1,4 +1,25 @@
-import type { FilePort, Ports, SetupPorts, Terminal } from '../src/core/ports.js'
+import { createHmac } from 'node:crypto'
+
+import type {
+  ActionResult,
+  LocalApiHandle,
+  PageFiles,
+  WindowActions,
+} from '../src/core/localApi.js'
+import type {
+  BrowserPort,
+  FilePort,
+  LinkOutcome,
+  LinkPort,
+  Ports,
+  Screen,
+  SetupPorts,
+  Terminal,
+  WindowClient,
+  WindowListen,
+  WindowPort,
+} from '../src/core/ports.js'
+import type { OpenLinksWith } from '../src/core/openLinks.js'
 import type { FileFacts } from '../src/core/runner.js'
 
 /** A clock that only moves when told to. */
@@ -31,6 +52,10 @@ export type MemoryFiles = FilePort & {
   writes: { path: string; mode: number }[]
   /** Links by path, with the path each one resolves to (`realpath` follows them; `stat` does not). */
   links: Map<string, string>
+  /** The user id that owns a path; 501 (the fake setup's user) when not set. */
+  owners: Map<string, number>
+  /** The last change time of a file as `list` reports it; 0 when not set. */
+  ages: Map<string, number>
 }
 
 /** Files in memory; a write is whole at once, as the real port's is. */
@@ -39,6 +64,8 @@ export function memoryFiles(initial: Record<string, string> = {}): MemoryFiles {
   const writes: { path: string; mode: number }[] = []
   const dirs = new Map<string, number>()
   const links = new Map<string, string>()
+  const owners = new Map<string, number>()
+  const ages = new Map<string, number>()
   return {
     files,
     links,
@@ -54,15 +81,37 @@ export function memoryFiles(initial: Record<string, string> = {}): MemoryFiles {
       files.delete(path)
       return Promise.resolve()
     },
-    realpath: (path) => Promise.resolve(links.get(path) ?? path),
+    realpath: (path) => {
+      const target = links.get(path)
+      if (target === undefined) return Promise.resolve(path)
+      const there = files.has(target) || dirs.has(target) || links.has(target)
+      return Promise.resolve(there ? target : undefined)
+    },
     exists: (path) => Promise.resolve(files.has(path)),
     stat: (path) => {
-      if (links.has(path)) return Promise.resolve({ kind: 'other' as const, mode: 0o755 })
+      const uid = owners.get(path) ?? 501
+      if (links.has(path)) return Promise.resolve({ kind: 'other' as const, mode: 0o755, uid })
       const file = files.get(path)
-      if (file !== undefined) return Promise.resolve({ kind: 'file' as const, mode: file.mode })
+      if (file !== undefined)
+        return Promise.resolve({ kind: 'file' as const, mode: file.mode, uid })
       const dir = dirs.get(path)
-      return Promise.resolve(dir === undefined ? undefined : { kind: 'dir' as const, mode: dir })
+      return Promise.resolve(
+        dir === undefined ? undefined : { kind: 'dir' as const, mode: dir, uid },
+      )
     },
+    list: (path) =>
+      Promise.resolve(
+        [...files.keys()]
+          .filter(
+            (name) => name.startsWith(`${path}/`) && !name.slice(path.length + 1).includes('/'),
+          )
+          .map((name) => ({
+            name: name.slice(path.length + 1),
+            mtimeMs: ages.get(name) ?? 0,
+          })),
+      ),
+    owners,
+    ages,
   }
 }
 
@@ -81,6 +130,14 @@ export function scriptedTerminal(
       return Promise.resolve(index < answers.length ? (answers[index++] as string) : null)
     },
   }
+}
+
+/** A screen that is not a terminal: `prowlet tui` refuses it. */
+export const noScreen: Screen = {
+  interactive: false,
+  size: () => ({ columns: 80, rows: 24 }),
+  write: () => undefined,
+  open: () => () => undefined,
 }
 
 export function fakeSetup(overrides: Partial<SetupPorts> = {}): SetupPorts {
@@ -102,6 +159,143 @@ export function fakeSetup(overrides: Partial<SetupPorts> = {}): SetupPorts {
   }
 }
 
+/** A window port that listens nowhere: it keeps the handler it was given, and answers `listen` as the test says. */
+export type FakeWindow = WindowPort & {
+  /** The options of each `listen` call, in order. */
+  listened: { port: number; handle: LocalApiHandle }[]
+  /** How many servers were closed. */
+  closed: number
+  /** What the next `listen` answers; the default is a server on the port asked for. */
+  result: WindowListen | undefined
+  /** Makes `token` reject. */
+  tokenFails: boolean
+  /** How many session ids were handed out. */
+  sessions: number
+  /** How many one-time codes or nonces were handed out. */
+  ids: number
+  /** Makes `pages` reject. */
+  pagesFail: boolean
+}
+
+/** Page files that say nothing; a test that reads the real ones passes a folder to `nodeWindow`. */
+export const FAKE_PAGES: PageFiles = {
+  'index.html': '<!doctype html><title>fake</title>',
+  'window.css': 'body{}',
+  'app.js': '',
+  'render.js': '',
+  'favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+}
+
+/** Actions that must never run: a test that is not about them hands the handler these. */
+export const NO_ACTIONS: WindowActions = {
+  pause: () => Promise.reject(new Error('no action expected')),
+  resume: () => Promise.reject(new Error('no action expected')),
+  reviewAgain: () => Promise.reject(new Error('no action expected')),
+  dismiss: () => Promise.reject(new Error('no action expected')),
+}
+
+/** Actions that record each call as text ("pause", "dismiss acme/api#412") and answer with `result`. */
+export function recordingActions(result: ActionResult = { exit: 0, message: 'done' }): {
+  actions: WindowActions
+  calls: string[]
+} {
+  const calls: string[] = []
+  const note = (call: string): Promise<ActionResult> => {
+    calls.push(call)
+    return Promise.resolve(result)
+  }
+  return {
+    calls,
+    actions: {
+      pause: () => note('pause'),
+      resume: () => note('resume'),
+      reviewAgain: (repo, number) => note(`review ${repo}#${number}`),
+      dismiss: (repo, number) => note(`dismiss ${repo}#${number}`),
+    },
+  }
+}
+
+export function fakeWindow(token = 'fake-token'): FakeWindow {
+  const fake: FakeWindow = {
+    listened: [],
+    closed: 0,
+    result: undefined,
+    tokenFails: false,
+    pid: 4242,
+    newSessionId: () => `session-${++fake.sessions}`,
+    sessions: 0,
+    ids: 0,
+    pagesFail: false,
+    randomId: () => `id-${++fake.ids}-0123456789abcdef`,
+    hmac: (key, text) => createHmac('sha256', key).update(text).digest('hex'),
+    pages: () =>
+      fake.pagesFail ? Promise.reject(new Error('no pages')) : Promise.resolve(FAKE_PAGES),
+    token: () => (fake.tokenFails ? Promise.reject(new Error('no token')) : Promise.resolve(token)),
+    safeEqual: (a, b) => a === b,
+    listen(options) {
+      fake.listened.push(options)
+      return Promise.resolve(
+        fake.result ?? {
+          ok: true,
+          server: {
+            port: options.port,
+            close: () => {
+              fake.closed++
+              return Promise.resolve()
+            },
+          },
+        },
+      )
+    },
+  }
+  return fake
+}
+
+/** A client that reaches nothing; a test that needs an answer replaces `post`. */
+export function fakeWindowClient(): WindowClient & { posted: { port: number; path: string }[] } {
+  const client = {
+    posted: [] as { port: number; path: string }[],
+    post(options: { port: number; path: string }) {
+      client.posted.push({ port: options.port, path: options.path })
+      return Promise.resolve({ ok: false as const })
+    },
+  }
+  return client
+}
+
+/** A browser port that starts nothing: it records what it was asked to start and knows only the files a test lists. */
+export function fakeBrowser(installed: readonly string[] = []): BrowserPort & {
+  launched: { file: string; args: readonly string[] }[]
+  launchWorks: boolean
+} {
+  const browser = {
+    launched: [] as { file: string; args: readonly string[] }[],
+    launchWorks: true,
+    executable: (path: string) => Promise.resolve(installed.includes(path)),
+    launch(file: string, args: readonly string[]) {
+      browser.launched.push({ file, args })
+      return Promise.resolve(browser.launchWorks)
+    },
+  }
+  return browser
+}
+
+/** A link port that starts nothing: it records the addresses and settings it was given. */
+export function fakeLinks(): LinkPort & {
+  opened: { url: string; setting: OpenLinksWith }[]
+  outcome: LinkOutcome
+} {
+  const links = {
+    opened: [] as { url: string; setting: OpenLinksWith }[],
+    outcome: { ok: true, via: 'your default browser' } as LinkOutcome,
+    open(url: string, setting: OpenLinksWith) {
+      links.opened.push({ url, setting })
+      return Promise.resolve(links.outcome)
+    },
+  }
+  return links
+}
+
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {
   return {
     clock: fixedClock(),
@@ -114,7 +308,12 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     processes: {
       run: () => Promise.reject(new Error('no program may be started in this test')),
     },
+    screen: noScreen,
     signals: { subscribe: () => () => undefined },
+    window: fakeWindow(),
+    windowClient: fakeWindowClient(),
+    browser: fakeBrowser(),
+    links: fakeLinks(),
     app: {
       paths: {
         folder: '/home/test/.prowlet',
@@ -135,6 +334,8 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
       tokens: () => {
         throw new Error('no GitHub login in this test')
       },
+      pinAccount: () => undefined,
+      forgetToken: () => undefined,
       github: () => {
         throw new Error('no GitHub in this test')
       },

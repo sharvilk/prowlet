@@ -8,6 +8,9 @@ import type { RepoKey } from './watch-types.js'
 /** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
 export type PublishMode = 'post' | 'draft'
 
+/** When the one top-up pass (which opens the changed files the lenses left unread) runs. */
+export type TopupMode = 'for_approval' | 'always' | 'never'
+
 /** Per-repository settings. Approval stays off until a repository's own entry turns it on; posting too. */
 export type RepoSettings = {
   /** Review requests made to one of the owner's teams count (the owner's own requests always do). */
@@ -20,6 +23,16 @@ export type RepoSettings = {
   acceptStaleApproval: boolean
   /** `post` submits a Comment review under the owner's name; `draft` (the default) leaves a private draft. */
   publish: PublishMode
+  /**
+   * An approval needs every required changed file read in full. When false, a review that could approve does so
+   * whatever it opened. The default is true.
+   */
+  approveRequiresFullRead: boolean
+  /**
+   * `for_approval` runs the top-up pass only when the review could otherwise approve; `always` runs it whenever
+   * a file is unread; `never` skips it.
+   */
+  topup: TopupMode
 }
 
 /** What `config.toml` says now about one repository, for the last look before a write and for the head-move pass. */
@@ -29,6 +42,8 @@ export type PostSettings = {
   approve: boolean
   /** The repository's `accept_stale_approval = true`. */
   acceptStaleApproval: boolean
+  /** The repository's `approve_requires_full_read` (default true). */
+  approveRequiresFullRead: boolean
   skipLabels: readonly string[]
   skipAuthors: readonly string[]
 }
@@ -38,6 +53,8 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   approve: false,
   acceptStaleApproval: false,
   publish: 'draft',
+  approveRequiresFullRead: true,
+  topup: 'for_approval',
 }
 
 export const NO_AI_REVIEW_LABEL = 'no-ai-review'
@@ -64,7 +81,14 @@ export const PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/(?:\*|[A-Za-z0-9._-]
 const KNOWN = {
   top: ['watch', 'repos', 'skip'],
   watch: ['allow', 'safety_net_search_minutes'],
-  repo: ['teams', 'approve', 'accept_stale_approval', 'publish'],
+  repo: [
+    'teams',
+    'approve',
+    'accept_stale_approval',
+    'approve_requires_full_read',
+    'publish',
+    'topup',
+  ],
   skip: ['labels', 'authors'],
 }
 
@@ -146,6 +170,7 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         ['teams', 'teams'],
         ['approve', 'approve'],
         ['accept_stale_approval', 'acceptStaleApproval'],
+        ['approve_requires_full_read', 'approveRequiresFullRead'],
       ] as const
       for (const [key, field] of switches) {
         const v = value[key]
@@ -153,7 +178,9 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         // Approval is an explicit choice for one repository, never for everything an owner has.
         if (
           pattern.endsWith('/*') &&
-          (key === 'accept_stale_approval' || (key === 'approve' && v === true))
+          (key === 'accept_stale_approval' ||
+            (key === 'approve' && v === true) ||
+            (key === 'approve_requires_full_read' && v === false))
         ) {
           return fail(
             `'repos.${pattern}.${key}' is not allowed on an owner/* entry: approval is a choice for one named repository`,
@@ -168,6 +195,13 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
           return fail(`'repos.${pattern}.publish' must be "post" or "draft"`)
         }
         settings.publish = publish
+      }
+      const topup = value['topup']
+      if (topup !== undefined) {
+        if (topup !== 'for_approval' && topup !== 'always' && topup !== 'never') {
+          return fail(`'repos.${pattern}.topup' must be "for_approval", "always" or "never"`)
+        }
+        settings.topup = topup
       }
       repos.push({ pattern: pattern.toLowerCase(), settings })
     }

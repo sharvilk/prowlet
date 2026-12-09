@@ -62,6 +62,17 @@ describe('reading and removing', () => {
   })
 })
 
+describe('list', () => {
+  it('names the entries of a folder with their change times, and is empty for a missing folder', async () => {
+    await writeFile(join(dir, 'a'), 'x')
+    await mkdir(join(dir, 'b'))
+    const entries = await nodeFiles.list(dir)
+    assert.deepEqual(entries.map((e) => e.name).sort(), ['a', 'b'])
+    for (const entry of entries) assert.ok(Math.abs(entry.mtimeMs - Date.now()) < 60_000)
+    assert.deepEqual(await nodeFiles.list(join(dir, 'missing')), [])
+  })
+})
+
 describe('stat', () => {
   it('tells a file, a folder and a link apart and gives the permission bits', async () => {
     const { symlink, chmod } = await import('node:fs/promises')
@@ -70,8 +81,9 @@ describe('stat', () => {
     await mkdir(join(dir, 'd'), { mode: 0o700 })
     await chmod(join(dir, 'd'), 0o700)
     await symlink(join(dir, 'f'), join(dir, 'l'))
-    assert.deepEqual(await nodeFiles.stat(join(dir, 'f')), { kind: 'file', mode: 0o600 })
-    assert.deepEqual(await nodeFiles.stat(join(dir, 'd')), { kind: 'dir', mode: 0o700 })
+    const uid = process.getuid?.()
+    assert.deepEqual(await nodeFiles.stat(join(dir, 'f')), { kind: 'file', mode: 0o600, uid })
+    assert.deepEqual(await nodeFiles.stat(join(dir, 'd')), { kind: 'dir', mode: 0o700, uid })
     assert.equal((await nodeFiles.stat(join(dir, 'l')))?.kind, 'other')
     assert.equal(await nodeFiles.stat(join(dir, 'missing')), undefined)
   })

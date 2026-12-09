@@ -453,6 +453,8 @@ export async function reDecideHold(
     requested: true,
     // the held review had its intent lens: only such a review is held
     intentRan: true,
+    // the setting is read again, so a guard switched on since the review still holds a review with unread files back
+    unreadHolds: local.settings.approveRequiresFullRead && hold.unread,
     reviewedHead: hold.headSha,
     reviewedBaseRef: hold.baseRef,
     state,

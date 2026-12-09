@@ -95,12 +95,15 @@ imports or calls `decideWithSwitch`, and a lint test already keeps it out of eve
 matching repository ids, `approve = true`, no labels, not paused, `currentHead` equal to the reviewed head, an ordinary
 file, the real pre-trust result) and the verdict `panelVerdict` builds from the panel's result. The input carries no `publish`
 setting and no approval facts (the owner's switch, the pull request's state), so those gates stand and the one thing left
-to answer about is the review itself: it would have been approved exactly when the decision is
+to answer about is the review itself: it would have been approved exactly when every required changed file was read in
+full (`unreadFiles` is 0; `approve_requires_full_read` is on by default, and the policy cannot see it here because the
+gate that reads it is an approval gate) and the decision is
 
 | Decision | Why it is the approval row | Count |
 | --- | --- | --- |
 | `silent / clean_pass_not_approved` | a clean PASS reaches the approve test, which only a gate outside the review fails | yes |
 | `draft / nits` | a PASS with nits only reaches the same test; nits do not block approval | yes |
+| either row, with `unreadFiles` above 0 | the default guard would hold the approval back | no |
 | every other row | `needs-you` (any reason), `draft / gate_revise`, `draft / dropped_findings`, `silent / own_pull_request` all return before the approve test | no |
 
 Both rows were re-derived from `decideAfterWho` in `src/core/publication-policy.ts`: each earlier rule returns first, and
@@ -130,7 +133,7 @@ Everything claude is asked goes through a wrapper around the process port: claud
 timed, and `git` calls pass through untouched. The wrapper:
 
 - adds `--no-session-persistence` to claude's arguments only when `--no-session-persistence` is given, and never to any other program;
-- refuses a claude call once the cap is reached: `--max-calls N`, default six per allowed review (`--max-reviews`);
+- refuses a claude call once the cap is reached: `--max-calls N`, default eight per allowed review (`--max-reviews`);
 - refuses a claude call, and the run ends, when a file named `STOP` exists in WORK (`touch WORK/STOP`);
 - the run also ends after `--max-reviews` reviews (default 1); after a review that failed with `usage-limit`, `admin-pause` or
   `throttle` (the seat itself is the problem); and after a review that failed with the same failure kind as the review before

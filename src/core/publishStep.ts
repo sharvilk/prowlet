@@ -82,6 +82,8 @@ export type ApprovalStepInput = {
   /** The repository id pinned when the repository was first read; null when none is. */
   repositoryPin: string | null
   acceptStaleApproval: boolean
+  /** The repository's `approve_requires_full_read`; absent counts as true. */
+  requireFullRead?: boolean
   /** The owner's `prowlet approvals` switch: false when turned off, or when it could not be read. */
   ownerSwitch: boolean
   /** The repository's pinned id right now, read again at the last look; it throws when the database cannot be read, which holds the approval back. */
@@ -139,6 +141,10 @@ export type PublishStepResult = {
   events: string[]
   /** The pending review that exists on GitHub for this job, so a failed store write can still say where it is. */
   reviewId: number | null
+  /** Set when a stop was asked for before the write was sent: nothing was posted, and the caller puts the job back. */
+  stopped?: true
+  /** The body of the review this step had written (a draft, a Comment or an approval), as the publisher sent it; absent when none was written or the publisher reported none. For the review record only. */
+  draftText?: string
 }
 
 /** A review the policy cannot place goes to the owner in these words. */
@@ -328,6 +334,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       acceptStaleApproval: input.approval.acceptStaleApproval,
       ownerSwitch: input.approval.ownerSwitch,
       reviewedBaseRef: job.baseRef,
+      ...(input.approval.requireFullRead === undefined
+        ? {}
+        : { requireFullRead: input.approval.requireFullRead }),
     },
   }
   const decided = decideWithSwitch(policyInput, codeSwitch(input.approval.switchOverride))
@@ -425,7 +434,7 @@ function outcomeFor(
   p: Plan,
   kind: NewOutcome['kind'],
   reviewId: number | null,
-  flags: { holdsApproval?: true; unconfirmedApproval?: true } = {},
+  flags: { holdsApproval?: true; heldUnread?: true; unconfirmedApproval?: true } = {},
 ): { outcome?: NewOutcome } {
   return p.repositoryId === null
     ? {}
@@ -574,6 +583,7 @@ function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
  */
 async function approvalLook(
   input: PublishStepInput,
+  p: Plan,
   look: Look,
   live: LivePull,
 ): Promise<ApprovalHold | null> {
@@ -603,6 +613,8 @@ async function approvalLook(
       requested: look.requested,
       // the review's own lenses were part of the decision this look follows
       intentRan: true,
+      // the setting is read again, so a guard switched on after the decision still holds the approval back
+      unreadHolds: look.settings.approveRequiresFullRead && p.notOpened.length > 0,
       reviewedHead: input.job.headSha,
       reviewedBaseRef: input.job.baseRef,
       state,
@@ -636,7 +648,13 @@ function posted(
         ? {}
         : { summary: `Not approved because: ${notApprovedText}.` }),
     }),
-    ...outcomeFor(input, p, 'posted', reviewId, holds ? { holdsApproval: true } : {}),
+    ...outcomeFor(
+      input,
+      p,
+      'posted',
+      reviewId,
+      holds ? { holdsApproval: true, ...(p.notOpened.length > 0 ? { heldUnread: true } : {}) } : {},
+    ),
     note: `${note} as review ${reviewId}`,
     events: [],
     reviewId,
@@ -732,7 +750,7 @@ function heldPending(
 async function liveEffect(
   input: PublishStepInput,
   p: Plan,
-  trace: { reviewId: number | null },
+  trace: { reviewId: number | null; body?: string },
 ): Promise<PublishStepResult> {
   const { decision, findings } = p
   const { job, http, notified, now } = input
@@ -825,7 +843,7 @@ async function liveEffect(
             ...shared,
             decision,
             writer: input.writer(),
-            beforeApprove: async (live) => approvalLook(input, await look(live), live),
+            beforeApprove: async (live) => approvalLook(input, p, await look(live), live),
             logApproval: async () => input.approval.logApproval(),
             beforeSubmit: beforeSubmitLook,
             lookUpPosted,
@@ -840,6 +858,7 @@ async function liveEffect(
   } else {
     result = await publish({ ...shared, decision, writer: input.writer() })
   }
+  if ('body' in result && result.body !== undefined) trace.body = result.body
   switch (result.kind) {
     case 'approved':
       trace.reviewId = result.reviewId
@@ -902,6 +921,14 @@ async function liveEffect(
         )
       )
     case 'write_failed': {
+      if (result.failure === 'refused_after_stop') {
+        return {
+          note: 'a stop was asked for before the first write: nothing was posted',
+          events: [],
+          reviewId: null,
+          stopped: true,
+        }
+      }
       // These may mean GitHub made the review and the answer was lost: look before declaring failure.
       if (AMBIGUOUS.has(result.failure)) {
         const found = (await owned()).pending
@@ -959,10 +986,12 @@ async function liveEffect(
  * fault inside it ends as a needs-you notice (naming the pending review, if one was already made).
  */
 export async function publishStep(input: PublishStepInput): Promise<PublishStepResult> {
-  const trace: { reviewId: number | null } = { reviewId: null }
+  const trace: { reviewId: number | null; body?: string } = { reviewId: null }
   try {
     const p = await plan(input)
-    return input.dry ? dryEffect(input, p) : await liveEffect(input, p, trace)
+    if (input.dry) return dryEffect(input, p)
+    const step = await liveEffect(input, p, trace)
+    return trace.body === undefined ? step : { ...step, draftText: trace.body }
   } catch {
     return unexpected(input, trace.reviewId)
   }
