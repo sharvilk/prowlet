@@ -13,7 +13,8 @@
 //
 // Both rows were re-derived from decideAfterWho in src/core/publication-policy.ts: every row before them
 // (repository mismatch, moved head, pre-trust hit, too big, redactions, forbidden tool, gate reasons,
-// inconsistent PASS, STOP, sensitive or non-ordinary files, REVISE, dropped findings) returns first, and
+// inconsistent PASS, STOP, sensitive or non-ordinary files, REVISE, dropped findings, findings the verifier lowered to a
+// nit) returns first, and
 // after the approval-gates test only the nits row and the clean-PASS row are left.
 // Nothing here imports or calls `decideWithSwitch`, and there is no switch override anywhere.
 //

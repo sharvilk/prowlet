@@ -952,7 +952,7 @@ export const RECENT_PASS_MS = 10 * 60_000
 
 /**
  * How long a claimed review can honestly still be running at these timeouts: the checkout's limits (a
- * first clone and two fetches), the time limits of the panel's longest run (three lens passes, the
+ * first clone and two fetches), the time limits of the panel's longest run (the trace, four lens passes, the
  * top-up, the cross-examination and the verifier), and a margin. The review runner's two local diff calls (the diff
  * and the changed-file list, 2 minutes each at their limit) take 4 of the margin's 10 minutes, and
  * the GitHub reads (the pull request, then up to three pages of its commits: 4 requests of 30 seconds
@@ -961,7 +961,8 @@ export const RECENT_PASS_MS = 10 * 60_000
 export function reviewLimitMs(timeouts: Timeouts): number {
   return (
     checkoutLimitMs(timeouts) +
-    3 * timeouts.lensMs +
+    timeouts.traceMs +
+    4 * timeouts.lensMs +
     timeouts.topupMs +
     timeouts.crossMs +
     timeouts.verifyMs +

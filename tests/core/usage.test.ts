@@ -9,7 +9,7 @@ import { describe, it } from 'node:test'
 
 import { buildClaudeArgs } from '../../src/core/engineArgs.js'
 import { parseEnvelope } from '../../src/core/envelope.js'
-import { runPanel } from '../../src/core/panel.js'
+import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
 import type { Ran } from '../../src/core/ports.js'
 import { resolveConfig } from '../../src/core/config.js'
 import { parseStream } from '../../src/core/streamRun.js'
@@ -453,6 +453,7 @@ describe('the panel and usage', () => {
       [
         ['correctness', 200],
         ['intent', 50],
+        ['security', null],
       ],
     )
   })

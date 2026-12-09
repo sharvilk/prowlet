@@ -3,25 +3,29 @@
 //   request ─► diff over the cap, cut, or not matching git's file list? ─► STOP, no pass runs
 //        │
 //        ▼  checkout + sanitize (withCheckout, runner.ts), then, strictly in this order, one run each:
-//   1 correctness lens ─► 2 intent lens ─► 3 scrutiny lens (only if a changed file is on the risk list)
+//   0 trace (the judge model, unless `[review] trace` is off): follows each changed flow and reads callers; its
+//     candidates are kept from the lenses and join the panel afterwards
+//   1 correctness lens ─► 2 intent lens ─► 3 security lens ─► 4 scrutiny lens (only if a changed file is on the risk list)
 //        │                      each answer ─► findings (validated), each pass's Reads recorded
-//        ▼   every lens is told to open each changed file; coverage is then worked out from the Reads
+//        ▼   every lens decides for itself what to read; coverage is then worked out from the Reads
 //   files or hunks still unread? yes ─► top-up: one extra pass that only opens them (at most one per
 //        │                              review); its findings join the panel like a lens's
 //        ▼
 //   code: shuffle every finding, relabel F1.., strip lens names (nothing is merged: each finding is its own)
 //        │   any finding above a nit?  no ─► skip 4 and 5
 //        ▼
-//   4 cross-examination: one call over all findings, anonymous ─► agree / dispute, own severity
-//   5 verifier: one call over the findings above a nit (all of them, unless `max_verified_findings` is set), shown the lens's
-//     severity, never the examiner's ─► confirmed / refuted / unsure
+//   cross-examination: one call over all findings, anonymous ─► agree / dispute, own severity
+//   refuter: one call over the findings above a nit (at most `max_verified_findings` of them when that is set, the most severe first), shown the lens's
+//     severity, never the examiner's; it tries to disprove each with code ─► confirmed (with a corrected severity,
+//     or not) / refuted / unsure
 //        ▼
 //   code: group findings of different lenses on overlapping lines (display only), coverage of every
 //   pass's Reads (the top-up's included), then decideGate ─► PanelResult
 //
 // The panel is atomic: a pass that fails or answers badly fails the whole review with its typed
-// failure and the name of the pass; there is never a result from fewer passes. The one exception is the
-// top-up: when it fails in an ordinary way the review goes on without it (a STOP on the files still unread). A model never decides
+// failure and the name of the pass; there is never a result from fewer passes. The exceptions are the trace and the
+// top-up: when either fails in an ordinary way the review goes on without it (the top-up's files stay unread, and the
+// lens record says the trace did not finish). A model never decides
 // the gate, never sets coverage and never exempts a file: nothing it writes is an input to either.
 
 import { passBudgetUsd } from './budget.js'
@@ -49,6 +53,7 @@ import type {
   PassRecord,
 } from './panelResult.js'
 import type { Rng } from './ports.js'
+import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
 import type { TopupMode } from './watch-scope.js'
 import {
   crossPrompt,
@@ -56,7 +61,9 @@ import {
   intentPrompt,
   reviewerPrompt,
   scrutinyPrompt,
+  securityPrompt,
   topUpPrompt,
+  tracePrompt,
 } from './prompts.js'
 import type { TopUpTarget } from './prompts.js'
 import { locateClaude, runPass, withCheckout } from './runner.js'
@@ -73,6 +80,12 @@ import type { ReviewMd } from './watch-types.js'
 const COMMIT = /^[0-9a-f]{40}$/
 
 export type PanelOptions = {
+  /** Run the trace pass first. Absent means yes. */
+  trace?: boolean
+  /** The model the trace pass runs on; absent means the built-in `opus`, null means `model`. */
+  traceModel?: string | null
+  /** How long the trace pass may run; absent means the built-in time. */
+  traceTimeoutMs?: number
   /**
    * What one review may spend in all, in US dollars, shared out between the passes (see budget.ts);
    * null for no budget: no pass is given `--max-budget-usd` and each keeps only its time limit.
@@ -83,9 +96,9 @@ export type PanelOptions = {
   crossTimeoutMs: number
   verifyTimeoutMs: number
   graceMs?: number
-  /** More findings above a nit than this skip the verifier and the gate is REVISE (no approval was possible anyway); null sends them all. */
+  /** The verifier is asked about at most this many findings above a nit, the most severe first; the rest stay blocking, unverified (REVISE). Null asks about them all. */
   maxVerifiedFindings: number | null
-  /** The model every pass runs on (`--model`), an alias or a full name; null for the owner's own default. */
+  /** The model every pass but the trace runs on (`--model`), an alias or a full name; null for the owner's own default. */
   model?: string | null
   /** The repository's `topup` setting; absent means `for_approval`. */
   topup?: TopupMode
@@ -156,13 +169,16 @@ export type PanelReviewResult = (
   passUsage?: PassUsage[]
 }
 
-const LENSES: readonly LensName[] = ['correctness', 'intent', 'scrutiny']
+/** The lenses in the order they run; the trace and the top-up are not lenses of this list. */
+const ALWAYS_ON_LENSES: readonly LensName[] = ['correctness', 'intent', 'security']
+const RISK_LENS: LensName = 'scrutiny'
+const LENSES: readonly LensName[] = [...ALWAYS_ON_LENSES, RISK_LENS]
 
 /**
- * Failures that end the review even from the top-up: a stop the owner asked for, the outside-read tripwire, a
- * call to a tool outside the sandbox that was not refused, a prompt too big for any pass, and the limits that pause the whole service. Any other top-up failure is soft.
+ * Failures that end the review even from an optional pass (the trace or the top-up): a stop the owner asked for, the outside-read tripwire, a
+ * call to a tool outside the sandbox that was not refused, a prompt too big for any pass, and the limits that pause the whole service. Any other failure of an optional pass is soft.
  */
-const HARD_TOPUP_FAILURES: ReadonlySet<FailureKind> = new Set([
+const HARD_OPTIONAL_FAILURES: ReadonlySet<FailureKind> = new Set([
   'aborted',
   'outside-read',
   'forbidden-tool',
@@ -196,6 +212,10 @@ function highest(a: Severity, b: Severity): Severity {
   return SEVERITIES.indexOf(a) >= SEVERITIES.indexOf(b) ? a : b
 }
 
+function idNumber(id: string): number {
+  return Number(id.slice(1))
+}
+
 function shuffled<T>(items: readonly T[], rng: Rng): T[] {
   const out = [...items]
   for (let i = out.length - 1; i > 0; i--) {
@@ -225,6 +245,7 @@ function itemsOf(found: readonly { lens: LensName; findings: Finding[] }[]): Wor
         verdict: 'unverified' as const,
         verifierReason: '',
         split: false,
+        lowered: false,
       },
     })),
   )
@@ -454,6 +475,7 @@ async function runPasses(
     prompt: string,
     timeoutMs: number,
     ahead: PassName[],
+    model: string | null = options.model ?? null,
   ): Promise<
     | { ok: true; value: StreamRun; chargedUsd: number }
     | {
@@ -471,7 +493,7 @@ async function runPasses(
       deps,
       claudeFile,
       root,
-      { prompt, budgetUsd, timeoutMs, model: options.model ?? null },
+      { prompt, budgetUsd, timeoutMs, model },
       {
         ...(options.graceMs === undefined ? {} : { graceMs: options.graceMs }),
         ...(realRoot === undefined ? {} : { realRoot }),
@@ -577,23 +599,67 @@ async function runPasses(
   const paths = coverageOf([])
     .required.filter((file) => file.unreadable === undefined)
     .map((file) => file.path)
-  const lensesToRun: LensName[] = risk.length > 0 ? [...LENSES] : ['correctness', 'intent']
+  const lensesToRun: LensName[] = risk.length > 0 ? [...LENSES] : [...ALWAYS_ON_LENSES]
   const lensRecords: LensRecord[] = []
   const found: { lens: LensName; findings: Finding[] }[] = []
+  const authorText = {
+    ...input,
+    paths,
+    body: request.body,
+    commitMessages: request.commitMessages,
+    bodyCut: request.bodyCut === true,
+    commitsCut: request.commitsCut === true,
+  }
+
+  // The trace goes first and alone: no lens is shown what it found, so the lenses stay independent. What it
+  // reads counts like a lens's Reads, and its candidates join the lenses' findings afterwards. When it fails in
+  // an ordinary way the review goes on without it and the lens record says so.
+  if (options.trace !== false) {
+    const ran = await run(
+      'trace',
+      tracePrompt(authorText),
+      options.traceTimeoutMs ?? DEFAULT_TIMEOUTS.traceMs,
+      ['trace', ...lensesToRun, 'cross', 'verifier'],
+      options.traceModel === undefined
+        ? DEFAULT_REVIEW_SETTINGS.traceModel
+        : (options.traceModel ?? options.model ?? null),
+    )
+    if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
+      return { ok: false, stage: 'trace', failure: ran.failure }
+    }
+    const answer = ran.ok
+      ? parseFindings(ran.value.text, diff, { pass: 'reviewer', lens: 'trace' })
+      : null
+    if (ran.ok && answer?.ok) {
+      signals = addSignals(signals, answer.value.signals)
+      coverageCalls.push(...ran.value.toolCalls)
+      found.push({ lens: 'trace', findings: answer.value.findings })
+      lensRecords.push({
+        lens: 'trace',
+        ran: true,
+        findings: answer.value.findings.length,
+        costUsd: ran.chargedUsd,
+        readCalls: readCount(ran.value.toolCalls),
+      })
+    } else {
+      if (!ran.ok) {
+        spentUsd += ran.chargedUsd
+        forbiddenRefused += ran.forbiddenRefused
+        passRecords.push(ran.record)
+      }
+      lensRecords.push({ lens: 'trace', ran: false, why: 'did not finish' })
+    }
+  }
+
   for (const [index, lens] of lensesToRun.entries()) {
     const prompt =
       lens === 'correctness'
         ? reviewerPrompt({ ...input, paths, reviewMd: request.reviewMd ?? null })
         : lens === 'intent'
-          ? intentPrompt({
-              ...input,
-              paths,
-              body: request.body,
-              commitMessages: request.commitMessages,
-              bodyCut: request.bodyCut === true,
-              commitsCut: request.commitsCut === true,
-            })
-          : scrutinyPrompt(input, risk)
+          ? intentPrompt(authorText)
+          : lens === 'security'
+            ? securityPrompt({ ...input, paths })
+            : scrutinyPrompt(input, risk)
     const ahead: PassName[] = [...lensesToRun.slice(index), 'cross', 'verifier']
     const ran = await run(lens, prompt, options.lensTimeoutMs, ahead)
     if (!ran.ok) return { ok: false, stage: lens, failure: ran.failure }
@@ -635,7 +701,7 @@ async function runPasses(
       'cross',
       'verifier',
     ])
-    if (!ran.ok && HARD_TOPUP_FAILURES.has(ran.failure.kind)) {
+    if (!ran.ok && HARD_OPTIONAL_FAILURES.has(ran.failure.kind)) {
       return { ok: false, stage: 'top-up', failure: ran.failure }
     }
     const answer = ran.ok
@@ -695,13 +761,21 @@ async function runPasses(
     }
   }
 
-  const toVerify = work.filter((item) => isAboveNit(item.finding.severity))
-  if (
-    toVerify.length > 0 &&
-    (options.maxVerifiedFindings === null || toVerify.length <= options.maxVerifiedFindings)
-  ) {
+  const aboveNitItems = work.filter((item) => isAboveNit(item.finding.severity))
+  // With a cap, the refuter is asked about the most severe findings (ties by id); the rest stay blocking, unverified.
+  const toVerify =
+    options.maxVerifiedFindings === null
+      ? aboveNitItems
+      : [...aboveNitItems]
+          .sort(
+            (a, b) =>
+              SEVERITIES.indexOf(b.finding.severity) - SEVERITIES.indexOf(a.finding.severity) ||
+              idNumber(a.finding.id) - idNumber(b.finding.id),
+          )
+          .slice(0, options.maxVerifiedFindings)
+  if (toVerify.length > 0) {
     const findings = toVerify.map((item) => item.finding)
-    // The verifier is shown each lens's own severity, never the examiner's opinion.
+    // The refuter is shown each lens's own severity, never the examiner's opinion.
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
     const ran = await run('verifier', disprovePrompt(input, shown), options.verifyTimeoutMs, [
       'verifier',
@@ -725,14 +799,15 @@ async function runPasses(
           stage: 'verifier',
           failure: fail('bad-verdicts', 'a finding has no verdict slot').failure,
         }
-      // A refutation (or "unsure", which also leaves `blocking`) only drops a finding when the verifier read
-      // the file it names and said why. Without both it stays blocking: the verifier's word alone
-      // is not evidence, and a hostile diff can tell it to refute everything. Every finding names a
+      // A refutation (or "unsure", which also leaves `blocking`) only drops a finding, and a corrected severity
+      // only applies, when the verifier read the file it names and said why. Without both it stays blocking
+      // at its own severity: the verifier's word alone is not evidence, and a hostile diff can tell it to
+      // refute everything or to lower everything. Every finding names a
       // file in the diff. A finding on a deleted file, or on a renamed file's old path, names a file
       // the checkout does not hold, so the verifier cannot read it and the finding stays blocking.
       const finding = item.finding
       const unfounded =
-        verdict.verdict === 'confirmed'
+        verdict.verdict === 'confirmed' && verdict.severity === undefined
           ? null
           : !opened.has(comparablePath(finding.path))
             ? 'not read by the verifier'
@@ -741,6 +816,17 @@ async function runPasses(
               : null
       if (unfounded === null) {
         finding.verdict = verdict.verdict
+        finding.verifierReason = verdict.reason
+        // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
+        // A correction from above a nit to a nit lists the finding with the nits, marked lowered; like a
+        // refutation it holds any approval.
+        if (verdict.severity !== undefined) {
+          if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
+          finding.severity = verdict.severity
+        }
+      } else if (verdict.verdict === 'confirmed') {
+        // A confirmation stands whatever it read; only its correction is left out.
+        finding.verdict = 'confirmed'
         finding.verifierReason = verdict.reason
       } else {
         finding.verdict = 'unverified'
@@ -754,7 +840,7 @@ async function runPasses(
   const aboveNit = all.filter((finding) => isAboveNit(finding.severity))
   // A confirmed verdict keeps a finding; "unsure" and a missing verdict leave `blocking`, but only
   // when the verifier's word was founded (see above). A finding the verifier was never asked about (more
-  // than `max_verified_findings`, when that is set) stays, since it was not refuted.
+  // than `max_verified_findings`, when that is set: the least severe ones) stays, since it was not refuted.
   const blocking = aboveNit.filter(
     (finding) => finding.verdict === 'confirmed' || finding.verdict === 'unverified',
   )

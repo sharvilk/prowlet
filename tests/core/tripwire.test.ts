@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { runPanel } from '../../src/core/panel.js'
+import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
 import type { ToolCall } from '../../src/core/streamRun.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from '../../src/core/tripwire.js'
 import {
@@ -353,6 +353,7 @@ describe('the tripwire in a review: every kind of pass, a fixed reason, no retry
       [
         ['correctness', 1],
         ['intent', 0],
+        ['security', 0],
       ],
     )
   })

@@ -41,6 +41,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- Reviews look deeper. A trace pass now runs first on every review, on Opus by default: it follows each changed flow from its
+  entry point to storage and back and reads the callers, and its candidates go to the cross-examination and the refuter but
+  never to the lenses. Every lens is driven to read what matters (callers, called code, models, sibling code) and is no
+  longer told to open every changed file. A security lens now always runs. The verifier is now a refuter: it tries to
+  disprove each finding above a nit with code, and a finding it confirms with corrections keeps the refuter's severity,
+  except that a finding lowered from above a nit to a nit is listed as a nit and, like a refuted one, keeps the pull
+  request from being approved. `max_verified_findings`, when set, now means the refuter checks at most that many findings
+  above a nit, the most severe first; the rest stay blocking, unverified. Settings:
+  `[review] trace` (`true`) and `trace_model` (`"opus"`, or `"review_model"` to run the trace on the same model as the
+  lenses); `prowlet doctor` says which model the trace and the other passes run on; `[timeouts]` gains `trace_minutes` (20) and the defaults of
+  `lens_minutes` (15), `cross_minutes` and `verify_minutes` (10) are raised. A review can cost more: the trace is one more
+  Opus pass; `trace = false` leaves it out.
 - The state database moves to schema 15 (an `unread` flag on held approvals, for `approve_requires_full_read`); an older
   PRowlet refuses a database that has been opened by this version.
 - A review no longer comes to you just because the reviewer did not open every changed file; it posts and says how much was

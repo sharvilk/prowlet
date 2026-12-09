@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 import {
   DEFAULT_WINDOW_PORT,
   describeIssue,
+  describeSettings,
   resolveConfig,
   resolveUnpinnedConfig,
 } from '../../src/core/config.js'
@@ -418,12 +419,13 @@ describe('the [limits] table', () => {
 })
 
 describe('the [timeouts] and [retries] tables', () => {
-  it('keep today’s values: 10 minutes for a lens, 5 each for the top-up, the cross-examination and the verifier, 10 and 30 for git, 3, 3 and 5 tries', () => {
+  it('keep the built-in values: 20 minutes for the trace, 15 for a lens, 5 for the top-up, 10 each for the cross-examination and the refuter, 10 and 30 for git, 3, 3 and 5 tries', () => {
     assert.deepEqual(DEFAULT_TIMEOUTS, {
-      lensMs: 10 * 60_000,
+      traceMs: 20 * 60_000,
+      lensMs: 15 * 60_000,
       topupMs: 5 * 60_000,
-      crossMs: 5 * 60_000,
-      verifyMs: 5 * 60_000,
+      crossMs: 10 * 60_000,
+      verifyMs: 10 * 60_000,
       gitNetworkMs: 10 * 60_000,
       cloneMs: 30 * 60_000,
     })
@@ -472,6 +474,44 @@ describe('the [timeouts] and [retries] tables', () => {
       "line 2: 'retries.breaker': unknown setting",
     ])
     assert.deepEqual(problems('timeouts = 5\n'), ["line 1: 'timeouts': 'timeouts' must be a table"])
+  })
+})
+
+describe('the [review] table', () => {
+  it('runs the trace on opus unless told otherwise, and lists nothing while the settings are the defaults', () => {
+    assert.deepEqual(load('').review, { trace: true, traceModel: 'opus' })
+    assert.deepEqual(load('[review]\n').review, { trace: true, traceModel: 'opus' })
+    assert.deepEqual(describeSettings(load('[review]\n')), [])
+  })
+
+  it('reads trace and trace_model, and shows only what differs', () => {
+    const config = load('[review]\ntrace = false\ntrace_model = "opus[1m]"\n')
+    assert.deepEqual(config.review, { trace: false, traceModel: 'opus[1m]' })
+    assert.deepEqual(describeSettings(config), [
+      'review.trace = false',
+      'review.trace_model = "opus[1m]"',
+    ])
+  })
+
+  it('reads trace_model = "review_model" as following the lenses, and describes it', () => {
+    const config = load('[review]\ntrace_model = "review_model"\n')
+    assert.deepEqual(config.review, { trace: true, traceModel: null })
+    assert.deepEqual(describeSettings(config), ['review.trace_model = "review_model"'])
+  })
+
+  it('refuses an empty trace_model and names "review_model" among the allowed values', () => {
+    assert.deepEqual(problems('[review]\ntrace_model = ""\n'), [
+      `line 2: 'review.trace_model': must be "review_model" (the lenses' model) or a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "opus" or "opus[1m]"`,
+    ])
+  })
+
+  it('refuses a trace that is not a switch, a model that is not a plain name, a key nobody reads and a table of the wrong shape', () => {
+    assert.deepEqual(problems('[review]\ntrace = "yes"\n'), [
+      "line 2: 'review.trace': must be true or false (without quotes)",
+    ])
+    assert.equal(problems('[review]\ntrace_model = "a b"\n').length, 1)
+    assert.deepEqual(problems('[review]\ndepth = 3\n'), ["line 2: 'review.depth': unknown setting"])
+    assert.deepEqual(problems('review = 5\n'), ["line 1: 'review': 'review' must be a table"])
   })
 })
 

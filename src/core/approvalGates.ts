@@ -25,7 +25,7 @@ export const APPROVED_HEADLINE = 'Approved by PRowlet: no blocking findings.'
 /** The label that keeps a pull request from being approved. */
 export const NO_APPROVE_LABEL = 'no-ai-approve'
 
-/** Every reason an otherwise clean review was not approved, in the order the gates run (the policy adds `dropped`, the publisher `not_logged`). */
+/** Every reason an otherwise clean review was not approved, in the order the gates run (the policy adds `dropped` and `lowered`, the publisher `not_logged`). */
 export const NOT_APPROVED_WHY = [
   'switch_off',
   'owner_switch_off',
@@ -44,6 +44,7 @@ export const NOT_APPROVED_WHY = [
   'stale_rule',
   'state',
   'dropped',
+  'lowered',
   'not_logged',
   'approval_failed',
   'unspecified',
@@ -72,6 +73,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
     'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
   state: "the pull request's state is not ready for an approval",
   dropped: 'the verifier dropped a finding it could not confirm, which PRowlet leaves to you',
+  lowered: 'the verifier lowered a finding to a nit, which PRowlet leaves to you',
   not_logged: 'PRowlet could not record the approval before posting it',
   approval_failed: 'the approval could not be posted',
   unspecified: 'PRowlet leaves approving this pull request to you',
@@ -101,6 +103,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   not_requested: 'settings',
   stale_rule: 'settings',
   dropped: 'left_to_reviewer',
+  lowered: 'left_to_reviewer',
   unspecified: 'left_to_reviewer',
   label: 'author',
   lens: 'left_to_reviewer',

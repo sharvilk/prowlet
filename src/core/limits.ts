@@ -8,7 +8,7 @@
 // A key says what it holds back:
 //
 //   max_diff_chars               a diff longer than this is not reviewed: it ends as "too big" and asks the owner
-//   max_verified_findings        more findings than this skip the verifier; they stay blocking and unverified, and are published the usual way
+//   max_verified_findings        the verifier checks at most this many findings above a nit, the most severe first; the rest stay blocking, unverified
 //   max_commits                  a pull request with more commits than this is not reviewed ("too big")
 //   prompt_body_chars            the description is cut to this many characters in the intent lens's prompt
 //   prompt_commit_chars          each commit message is cut to this many characters in the prompt

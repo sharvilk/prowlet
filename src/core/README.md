@@ -333,7 +333,7 @@ naming its key, never a silent default):
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
 | `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
-| `review_model` | the model every pass runs on (`--model`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
+| `review_model` | the model every pass but the trace runs on (`--model`; the trace runs on `[review] trace_model`, and follows this one when that is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
 
 `review_model` is under `[schedule]` rather than a new table because it travels the same way as `review_budget_usd`: through
 `ScheduleConfig` and `panelOptionsFor` into the panel's options. Both limit what one review costs, and a second table
@@ -343,7 +343,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights correctness 3, intent 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2).
+run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2).
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
 default is `run` because `ps` exists everywhere a Mac or a typical Linux server runs, and a machine without it (a
@@ -1165,7 +1165,8 @@ fixed list sends them to the owner.
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
 | 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
-| 25 | PASS with no blocking or dropped findings, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 24b | PASS with a nit the verifier lowered (corrected from above a nit to a nit; `lowered` counts them, and they are in `nits`), and nothing dropped or questioned | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (a lowered finding holds an approval like a refuted one; a missing, negative or fractional `lowered` is a malformed verdict) |
+| 25 | PASS with no blocking, dropped or lowered findings, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
@@ -1625,7 +1626,7 @@ was given because a team was asked (``Reviewed because the `<slug>` team was ask
 when the slug cannot be read) and the pull request's state notes as a list (`prState.ts` builds each note once, with its sentence and whether it blocks
 an approval; a posted Comment lists only the notes that block and are about the pull request, never the owner-side stale-approval notes, a draft lists them all). The body ends with the footer, `Posted by
 PRowlet for @<owner> · reviewed at <sha>` for a Comment or `Drafted with PRowlet, checked and sent by @<owner> ·
-reviewed at <sha>` for a draft (anything left pending, such as a Comment the last look refused, gets the drafted footer), then a line naming the lenses that ran, a line `Reviewed from the diff only: ...`
+reviewed at <sha>` for a draft (anything left pending, such as a Comment the last look refused, gets the drafted footer), then a line naming the lenses that ran (the trace and the top-up appear in it when they ran), a line `Reviewed from the diff only: ...`
 naming the files no Read opened in full, the deleted files (`(deleted)`) and the exempt binary files (`(binary, not
 opened)`), and last the hidden marker `<!-- prowlet:reviewed-head=<sha> -->` (see the marker section above). The marker is
 added after all other text is final and is the last non-blank line, which is the only place `readMarker`
@@ -1886,7 +1887,7 @@ Known limits:
 - One approval attempt per head: the record is never removed, so after a failure that surely made no review (a refusal, a rate limit) the head is not retried; the owner is told and approves it himself if he wants.
 - The last look is a check, not a lock: the pull request can still move between it and GitHub receiving the Comment. The request names the reviewed commit (`commit_id`), so a Comment that lands just after a push is still a review of the head that was read, and GitHub shows it as made on an older commit.
 - A posted review records a `posted` outcome (job column `outcome`, store version 12). Like a draft's, it makes a later push wait for a re-request, and as the newest record of the pull request it stops an older needs-you record from queueing a re-review and posting again on every later push. Posting removes the owner from the requested reviewers, so a new review of the pull request needs a new request.
-- The footer lists the lenses that ran and the files reviewed from the diff only (deleted files, exempt media and font files, and required files no Read opened in full). `Reviewed from the diff only: none.` means the panel's coverage proof found every required file read in full, not that the footer proves it: the footer's list is capped at 50 files followed by `and N more`, and is not the coverage record. A panel STOP (a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
+- The footer lists the lenses that ran (the trace and the top-up included, when they ran) and the files reviewed from the diff only (deleted files, exempt media and font files, and required files no Read opened in full). `Reviewed from the diff only: none.` means the panel's coverage proof found every required file read in full, not that the footer proves it: the footer's list is capped at 50 files followed by `and N more`, and is not the coverage record. A panel STOP (a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
 - A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun, a stop does not cut it short but starts no new attempt. The step's attempt is its approval record (when it approves), its first write, the retry without inline comments or the draft that stands in for a failed approval, and the reads that confirm an ambiguous failure; the stop is looked at once, before the attempt's first step (`stopGate.ts`). A stop before that sends nothing, writes no approval record, puts the job back to `queued` with no attempt and the day given back (`the review was stopped: back in the queue`, the same history line as any stopped review; `<repo>#<n> was stopped and is back in the queue` on the screen), and the next start reviews it again and posts it once (it looks at the pull request's reviews before it writes, so a review sent earlier is found, never repeated). A stop after that lets the whole attempt finish, the job is recorded `done` and the run then exits; the reads that confirm an ambiguous failure can take longer than the service's `ExitTimeOut`, and an attempt killed there is recovered by the next start the same way. (The attempt the stop interrupted is still counted as a `done` attempt in the usage history, because the review's cost was real and is recorded before the publish step.) The head-move pass looks each time it takes a writer (once for each withdrawal and each held approval): after a stop it is handed none, so a held approval keeps its hold and a withdrawal waits for the next pass.
 - While PRowlet's draft for an earlier head is still pending, the owner is still a requested reviewer (a pending review is not a review), so every new head is queued and reviewed in full, and that paid review cannot be posted: GitHub allows one pending review per account per pull request. Each such head raises the earlier-draft notice once. The refused review records no outcome, so it never becomes the newest record, and the head-move pass adds no re-review of its own for that draft: a newest draft record waits for a re-request, and for a newest needs-you record that came with a draft the pass reads the pull request's reviews first and waits while a PRowlet draft is pending. This does not change the watcher's queueing above: while the owner is still a requested reviewer, each new head is still reviewed once and cannot be posted. A newest needs-you item with no draft (one that wrote nothing, or one recorded after the pending reviews could not be read) is re-reviewed on a later push only while the owner is still a requested reviewer or reviewed the pull request himself; once someone removed him without his review, no later push is re-reviewed. The head already reviewed is not reviewed again (a re-request is a duplicate; `prowlet review` says it was already reviewed). Deleting PRowlet's own earlier draft is not built yet.
 - A facts read that fails after the review goes to the owner as `needs_you`, whatever the cause, including a plain network error: the review is already paid for and is not repeated.
@@ -2277,7 +2278,7 @@ max_gib = 20                   # a new clone is refused once the store is this b
 
 [limits]                       # limits.ts: every key off until set, 0 is none (a whole number)
 # max_diff_chars = 500000      # a longer diff ends as too big
-# max_verified_findings = 20   # more findings skip the verifier
+# max_verified_findings = 20   # the verifier checks at most this many findings, the most severe first
 # max_commits = 250    # more commits: not reviewed
 # prompt_body_chars, prompt_commit_chars, prompt_commits_total_chars, prompt_review_md_chars   cut the prompt's text
 # footer_files = 50
@@ -2291,12 +2292,17 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
 
 [timeouts]                     # giveUp.ts: minutes above 0, at most 35791 (Node's timer limit); the built-in value shown
-# lens_minutes = 10
+# trace_minutes = 20
+# lens_minutes = 15
 # topup_minutes = 5
-# cross_minutes = 5
-# verify_minutes = 5
+# cross_minutes = 10
+# verify_minutes = 10
 # git_network_minutes = 10
 # clone_minutes = 30
+
+[review]                       # reviewSettings.ts
+# trace = true                 # the trace pass that runs first on every review
+# trace_model = "opus"         # the model the trace runs on; "review_model" = the lenses' model
 
 [retries]                      # giveUp.ts: whole numbers, 1 or more; the built-in value shown
 # claim_attempts = 3
@@ -3059,6 +3065,113 @@ CORS, the peer taken from the socket, a second Host header, the token file, its 
 port in use, stop, the size, time and connection limits, a silent and a half-sent connection closed), `tests/ports/watch-store.test.ts`
 (`listPullJobs` and `changeMark`), `tests/core/open-command.test.ts` (each refusal of `prowlet open` including the state folder's mode and owner, the proof, `--print`, the launcher file's mode and content and its removal, the browser per system, and the real server and client together), `tests/core/browser.test.ts`, `tests/window/render.test.ts` (the page's functions run from node: outside text is text, links, words, the route, the banner, the announcements, the stale-reply counter and the focus keys), `tests/ports/windowClient.test.ts`, and the `prowlet start`, `status`, `doctor` and config tests.
 
+## The review method (`panel.ts`, `prompts.ts`, `reviewSettings.ts`)
+
+A review is a trace, then lenses, then a cross-examination, then a refuter. Every pass is one sandboxed `claude -p`
+(read-only Read, Grep and Glob over a checkout of the head commit), run one after another.
+
+```text
+ diff, title, description, commit messages
+        │
+        ▼
+ 0 trace            judge model (`opus`); follows each changed flow, reads callers; recall only
+        │            its candidates are NOT shown to anything that follows until the cross-examination
+        ▼
+ 1 correctness ─► 2 intent ─► 3 security ─► 4 scrutiny (only when a changed file is on the risk list)
+        │            each lens: its own prompt, the same reading discipline, its own findings
+        ▼
+ top-up (only when an approval could follow and files are unread; see "The top-up pass")
+        ▼
+ all findings (trace and lenses), shuffled, relabelled F1.., lens names removed
+        ▼
+ cross-examination   agree / dispute and a severity of its own, one call over everything
+        ▼
+ refuter             tries to disprove each finding above a nit with code (at most `max_verified_findings`, the
+        │            most severe first; the rest stay blocking, unverified)
+        ▼  REFUTED (cites the preventing code) ─► dropped
+        │  CONFIRMED ─► stays      CONFIRMED WITH CORRECTIONS ─► stays, at the refuter's severity
+        │  corrected from above a nit to a nit ─► listed as a nit, marked lowered; it holds any approval
+        │  like a refuted finding (a correction with no file read or no reason is ignored)
+        ▼
+ code: gate (never a model's word)
+```
+
+Why the trace exists: two lenses that were told to open the changed files mostly read the diff, never followed a flow and
+never read a caller, so real bugs outside the changed lines were missed and a review said "No blocking findings" on a
+change with a bug in it. The trace is a finder in the sense of a recall-only reviewer: it lists every candidate defect and
+filters nothing, and the cross-examination and the refuter do the filtering.
+
+### The prompts
+
+- **Reading discipline** (`READING_DISCIPLINE`, one text, sent to the trace and to every lens). The diff is where to
+  start, not the limit. Read the changed files, and read code outside the diff when a possible problem needs it: the
+  callers of every changed function, type, route, event or setting (use Grep for every one); the code a changed line
+  calls; models, schemas and configuration; sibling code. For each new or changed flow follow it from its entry point to
+  where it stores or sends data and back, and ask about two requests at once, a retry or redelivery, a restart or reload,
+  a different kind of entity, a failure halfway, an empty value, a value at its limit, a removed or renamed name still
+  used elsewhere. A claim about code that was not opened is a guess. The agent decides what is worth reading; no pass is
+  ordered to open every changed file (what an approval needs read is the top-up's job).
+- **Trace** (`tracePrompt`): recall every candidate, no filtering; logic, concurrency, data, authorization, security,
+  breaking-change, resource and test problems, no style; a defect on any line the change adds, rewrites or moves, or on
+  any path it newly makes reachable or more frequent; a candidate with no clear scenario is still listed with what could
+  not be traced; at most 40 findings (an answer of more than 50 is refused whole). It sees the title, description and
+  commit messages as untrusted data, like the intent lens.
+- **Correctness, intent, security, scrutiny**: each has its own question and the reading discipline. The correctness
+  lens alone is also given the repository's `REVIEW.md`. The security lens is always on: missing or weakened
+  authentication and authorization (a check on one path and not on a sibling or a new route), input reaching a query,
+  command, path, URL, template or deserializer, secrets or personal data in a log, response or URL, misused
+  cryptography, a caller-controlled value across a trust boundary, a race past a check, a widened exposure, an error path
+  that fails open. The lens list is a list in `panel.ts` (`ALWAYS_ON_LENSES`, plus the risk lens), so another always-on
+  lens is one entry and one prompt.
+- **A finding names a changed file.** A problem that shows in code outside the diff is put on the changed line that causes
+  it, and the body says where the other code is; a path outside the diff still makes the answer unusable.
+- **Refuter** (`disprovePrompt`): for every finding, try to disprove it with code. `refuted` only with code that prevents
+  the scenario for every value and every path (the reason cites it); a doc, comment or spec line that promises the
+  property supports the claim, it does not refute it; `confirmed`; `confirmed_with_corrections` with the corrected
+  mechanism in `reason` and the severity in `severity`; `unsure` only when part of the claim could not be checked, which
+  puts the finding to the author as a question. The code keeps its own guard: a refutation, an `unsure` or a corrected
+  severity applies only when the refuter opened the file the finding names and gave a reason; otherwise the finding stays
+  at its own severity and blocks.
+- Every prompt carries the same untrusted-data framing (`UNTRUSTED`, `fenceFor`) for the pull request's text, the diff
+  and the code.
+
+### Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `[review] trace` | `true` | run the trace first on every review; `false` leaves it out and nothing else changes |
+| `[review] trace_model` | `"opus"` | the model the trace runs on (`--model`, the same rules as `review_model`), or the reserved value `"review_model"`, which runs the trace on whatever the lenses run on (`[schedule] review_model`, or your default Claude model when that is not set); every other pass runs on `review_model` or your default. An empty string is refused |
+| `[timeouts] trace_minutes` | 20 | the trace's time limit |
+| `[timeouts] lens_minutes` | 15 | one lens's time limit (was 10) |
+| `[timeouts] cross_minutes`, `verify_minutes` | 10, 10 | the cross-examination's and the refuter's time limits (were 5): the refuter now reads callers too |
+
+No pass is given a maximum number of turns (PRowlet never passes `--max-turns`), and the review budget stays off unless
+`review_budget_usd` is set; the hard limits are unchanged: the outside-read tripwire, the Read, Grep and Glob allow-list,
+the prompt size caps. When a budget is set the trace's weight is 4 and the security lens's 2 (`budget.ts`).
+
+### Failures
+
+The trace is optional like the top-up. A time-out, a stream cut off, a bad answer or a refused call to a tool the
+sandbox denied does not fail the review: its findings and Reads are dropped, what it cost is still charged and recorded,
+the lens record says `trace`, `ran` false, `did not finish`, and `prowlet start` / `run` add `the trace pass did not
+finish, so this review went on without it` to the review's history line. The hard failures end the review from the trace
+as from the top-up: a stop you asked for, an outside read, a forbidden tool that was not refused, a prompt too large, a
+usage limit, a throttle and an administrator's pause (`stage` is `trace`). A model that answers with a finding on a path
+outside the diff makes that answer unusable, which for the trace is a failed trace.
+
+### Cost
+
+The trace is one more pass, on Opus by default, that reads more than a lens: it is now the largest pass of a review. A
+review runs the trace, three lenses (four with a risky file), at most one top-up, the cross-examination and the
+refuter, up to 8 passes. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
+A review's time limit for the service's liveness check is now the trace plus four lenses plus the top-up, cross
+and verify limits.
+
+### Benchmark
+
+`scripts/bench-review.mjs` runs this panel on a local repository (a bare clone works), a base sha, a head sha and a pull
+request text file, makes no GitHub call, and prints one JSON document; see `scripts/README.md`.
+
 ## The top-up pass (`panel.ts`)
 
 Reading is information, not a gate. The top-up exists only so an approval can be backed by a full read, so it runs only
@@ -3113,14 +3226,14 @@ its files in this folder. All are pure: the passes run through the process port 
 
 | File | What it holds |
 | --- | --- |
-| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then the cross-examination and the verifier, one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
+| `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then the cross-examination and the verifier, one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS`: the rolling split of the total budget |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: the one code-owned list of risky changed files; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts` |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
-| `prompts.ts` | the reviewer, intent, scrutiny, top-up (`topUpPrompt`), cross-examination and verifier (`disprovePrompt`) prompts; the reviewer and intent prompts carry `openEveryFile`, the instruction to Read every changed file, with the paths |
+| `prompts.ts` | the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), cross-examination and refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
 | `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
 ## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)

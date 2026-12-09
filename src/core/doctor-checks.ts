@@ -296,8 +296,20 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
             'review.model',
             'ok',
             model === null
-              ? 'Reviews run on your default Claude model (`review_model` is not set).'
-              : `Reviews run on the model \`${model}\` (\`review_model\` in \`config.toml\`).`,
+              ? 'The lenses, the cross-examination and the verifier run on your default Claude model (`review_model` is not set).'
+              : `The lenses, the cross-examination and the verifier run on the model \`${model}\` (\`review_model\` in \`config.toml\`).`,
+          ),
+        )
+        const { trace, traceModel } = resolved.config.review
+        out.push(
+          result(
+            'review.trace',
+            'ok',
+            !trace
+              ? 'The trace pass is off (`[review] trace = false`): reviews start with the lenses.'
+              : traceModel === null
+                ? 'The trace pass runs first, on the same model as the lenses (`[review] trace_model = "review_model"`).'
+                : `The trace pass runs first, on the model \`${traceModel}\` (\`[review] trace_model\`). If your Claude plan cannot use it, each review goes on without the trace and its line in \`prowlet log\` says so; \`trace_model = "review_model"\` runs it on the lenses' model.`,
           ),
         )
         const link = describeLinks(resolved.config)

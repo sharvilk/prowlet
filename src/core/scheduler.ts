@@ -20,6 +20,8 @@ import { DEFAULT_REVIEW_OPTIONS } from './runner.js'
 import type { InteractiveState } from './interactive.js'
 import type { Timeouts } from './giveUp.js'
 import type { Limits } from './limits.js'
+import { DEFAULT_REVIEW_SETTINGS } from './reviewSettings.js'
+import type { ReviewSettings } from './reviewSettings.js'
 import { REVIEW_MODEL } from './usage.js'
 import type { UsagePause } from './usageLimit.js'
 import { formatLocal, isValidTimeZone, minuteOfDay, nextLocalTime } from './zonedTime.js'
@@ -179,7 +181,9 @@ export function reviewOptionsFor(
 export function panelOptionsFor(
   config: Pick<ScheduleConfig, 'reviewBudgetUsd'> & Partial<Pick<ScheduleConfig, 'reviewModel'>>,
   limits: Pick<Limits, 'maxVerifiedFindings'>,
-  timeouts: Pick<Timeouts, 'lensMs' | 'topupMs' | 'crossMs' | 'verifyMs'>,
+  timeouts: Pick<Timeouts, 'lensMs' | 'topupMs' | 'crossMs' | 'verifyMs'> &
+    Partial<Pick<Timeouts, 'traceMs'>>,
+  review: ReviewSettings = DEFAULT_REVIEW_SETTINGS,
   base: PanelOptions = DEFAULT_PANEL_OPTIONS,
 ): PanelOptions {
   const budget = config.reviewBudgetUsd
@@ -188,6 +192,9 @@ export function panelOptionsFor(
     totalBudgetUsd: budget,
     model: config.reviewModel ?? null,
     maxVerifiedFindings: limits.maxVerifiedFindings,
+    trace: review.trace,
+    traceModel: review.traceModel,
+    ...(timeouts.traceMs === undefined ? {} : { traceTimeoutMs: timeouts.traceMs }),
     lensTimeoutMs: timeouts.lensMs,
     topupTimeoutMs: timeouts.topupMs,
     crossTimeoutMs: timeouts.crossMs,

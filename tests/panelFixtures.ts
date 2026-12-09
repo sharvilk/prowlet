@@ -26,6 +26,8 @@ export type PanelRun = { panel: PanelResult; diff: string }
 export type PanelRunSpec = {
   /** Findings that stand; one above a nit blocks, a nit is a nit. */
   kept?: Finding[]
+  /** Findings the verifier corrected from above a nit to a nit: listed with the nits, marked lowered. */
+  lowered?: Finding[]
   /** Findings above a nit the verifier refuted. */
   dropped?: Finding[]
   /** Findings above a nit the examiner disputed and the verifier was unsure about: posted as questions. */
@@ -65,6 +67,7 @@ const asPanelFinding = (
   verdict,
   verifierReason: '',
   split: false,
+  lowered: false,
 })
 
 export function panelRun(spec: PanelRunSpec = {}): PanelRun {
@@ -110,9 +113,16 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
     blocking: kept
       .filter((f) => isAboveNit(f.severity))
       .map((f) => asPanelFinding(f, 'confirmed', 'correctness')),
-    nits: kept
-      .filter((f) => !isAboveNit(f.severity))
-      .map((f) => asPanelFinding(f, 'unverified', 'correctness')),
+    nits: [
+      ...kept
+        .filter((f) => !isAboveNit(f.severity))
+        .map((f) => asPanelFinding(f, 'unverified', 'correctness')),
+      ...(spec.lowered ?? []).map((f) => ({
+        ...asPanelFinding({ ...f, severity: 'nit' }, 'confirmed', 'correctness'),
+        lensSeverity: f.severity,
+        lowered: true,
+      })),
+    ],
     dropped: [
       ...(spec.dropped ?? []).map((f) => asPanelFinding(f, 'refuted', 'correctness')),
       ...(spec.disputed ?? []).map((f) => asPanelFinding(f, 'unsure', 'correctness', 'dispute')),

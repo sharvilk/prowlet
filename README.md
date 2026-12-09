@@ -122,7 +122,7 @@ account = "octo-owner"
 - One private pending draft review per pull request. Only you can see it until you edit it and send it.
 - On a repository where you set `publish = "post"` in `config.toml`, a Comment review submitted in your name instead: findings above a nit (inline where they anchor), questions for findings it could not settle, or a short "No blocking findings" Comment. Nothing is posted anywhere you have not named, and a needs-you pull request (a fork, a workflow change, hidden text, and the rest) still gets only a private draft and a notice.
 - A short footer on the review: whether PRowlet posted it for you or drafted it for you to send, which review passes ran, and which files were reviewed from the diff only. The body also says what the pull request's state is (conflicts, checks, whether it is behind).
-- It approves only on repositories you opt in with `approve = true` and `publish = "post"`, behind every gate, and it never requests changes. Approving is switched on in the program, and `prowlet approvals off` stops it at once. It approves only on a repository whose exact entry in `config.toml` (a wildcard entry is refused) says `approve = true` and `publish = "post"`, with the repository's id recorded, only a review with nothing above a nit and every required changed file read in full (unless the repository sets `approve_requires_full_read = false`), only a pull request with no conflict, passing checks (or none required) and a base branch that does not need it brought up to date, only where the base branch dismisses an approval when new commits are pushed (or you accept that with `accept_stale_approval = true` in the entry; the key is per repository and defaults to false), never with a `no-ai-approve` label, and only while `prowlet approvals` is on. Where you accept a base branch that keeps approvals after a push (`accept_stale_approval = true`), an approval can stand on commits nobody reviewed until PRowlet takes it back, and that is not instant: the head-move pass checks for a moved head about every 5 minutes, it does not run while a watch pass is failing, and it does not run while PRowlet is stopped or the machine is asleep. A request that came only through one of your teams can be approved like a direct one. A short "No blocking findings" Comment says what stood in the way: a reason about the pull request is stated exactly, while one on your side (your settings, or PRowlet's own workings) is worded neutrally there, and the exact reason goes to your notification. It takes its own approval back when the pull request gets new commits, when you tell it to stop (the label, a skip, or `approve` removed), and when the pull request is closed without merging.
+- It approves only on repositories you opt in with `approve = true` and `publish = "post"`, behind every gate, and it never requests changes. Approving is switched on in the program, and `prowlet approvals off` stops it at once. It approves only on a repository whose exact entry in `config.toml` (a wildcard entry is refused) says `approve = true` and `publish = "post"`, with the repository's id recorded, only a review with nothing above a nit, no finding the verifier refuted, left as a question or lowered to a nit, and every required changed file read in full (unless the repository sets `approve_requires_full_read = false`), only a pull request with no conflict, passing checks (or none required) and a base branch that does not need it brought up to date, only where the base branch dismisses an approval when new commits are pushed (or you accept that with `accept_stale_approval = true` in the entry; the key is per repository and defaults to false), never with a `no-ai-approve` label, and only while `prowlet approvals` is on. Where you accept a base branch that keeps approvals after a push (`accept_stale_approval = true`), an approval can stand on commits nobody reviewed until PRowlet takes it back, and that is not instant: the head-move pass checks for a moved head about every 5 minutes, it does not run while a watch pass is failing, and it does not run while PRowlet is stopped or the machine is asleep. A request that came only through one of your teams can be approved like a direct one. A short "No blocking findings" Comment says what stood in the way: a reason about the pull request is stated exactly, while one on your side (your settings, or PRowlet's own workings) is worded neutrally there, and the exact reason goes to your notification. It takes its own approval back when the pull request gets new commits, when you tell it to stop (the label, a skip, or `approve` removed), and when the pull request is closed without merging.
 - Your own pull requests are skipped.
 
 What leaves your machine: each review sends the pull request's code to Anthropic through your own `claude`.
@@ -132,9 +132,13 @@ default).
 
 ## What it costs
 
-Each review runs up to 6 `claude -p` passes on your own Claude seat (2 to 3 lenses, a top-up when some files were left
-unopened, the cross-examination and the verifier). The correctness and intent lenses are told to open each changed file
-and the scrutiny lens its risky ones; if some files or changed lines are still unopened after the lenses, one extra
+Each review runs up to 8 `claude -p` passes on your own Claude seat: a trace pass first (on Opus by default; it follows
+each changed flow and reads the callers of what changed), then 3 to 4 lenses (correctness, intent, security, and
+scrutiny for risky files), a top-up when some files were left unopened, the cross-examination and the refuter (which
+tries to disprove each finding above a nit with code). The trace's candidates are not shown to the lenses; they join the lenses'
+findings afterwards. Every pass decides for itself what to read, and is driven to read what matters: the callers, the
+code a changed line calls, the models and the sibling code. The trace is the biggest pass; `[review] trace = false`
+leaves it out and `trace_model` picks its model. If some files or changed lines are still unopened after the lenses, one extra
 short top-up pass opens just those (never more than one per review). What the reviewer opened never sends a review to
 you: the footer says which files were reviewed from the diff only, and only an approval needs every required file read in
 full (`approve_requires_full_read`, default `true`; otherwise the review posts as a Comment with one line saying why it
@@ -161,7 +165,7 @@ refused.
 | Table | Key | What it does |
 | --- | --- | --- |
 | `[limits]` | `max_diff_chars` | a longer diff is not reviewed; it ends as too big and asks you |
-| | `max_verified_findings` | more findings above a nit than this skip the verifier |
+| | `max_verified_findings` | the verifier checks at most this many findings above a nit, the most severe first; the rest stay blocking, unverified |
 | | `max_commits` | a pull request with more commits is not reviewed |
 | | `prompt_body_chars`, `prompt_commit_chars`, `prompt_commits_total_chars`, `prompt_review_md_chars` | cut the description, each commit message, all of them, and the repository's `REVIEW.md` in the prompt (the pre-trust scan still reads them whole) |
 | | `footer_files` | files named in a review's footer before "and N more" |
@@ -173,7 +177,8 @@ refused.
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
 | (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
 | `[window]` | `enabled` (true), `port` (47615) | `enabled = false` switches the window off: `prowlet start` starts no local API and opens no port. `port` is the port of the local API on 127.0.0.1, from 1024 to 65535. Both are settings, not limits, and take effect at the next start (`prowlet service install` restarts the service) |
-| `[timeouts]` | `lens_minutes` (10), `topup_minutes` (5), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
+| `[review]` | `trace` (`true`), `trace_model` (`"opus"`) | run the trace pass first on every review, and the model it runs on (`"review_model"` runs it on the same model as the lenses: `[schedule] review_model`, or your default Claude model) |
+| `[timeouts]` | `trace_minutes` (20), `lens_minutes` (15), `topup_minutes` (5), `cross_minutes` (10), `verify_minutes` (10), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
 | `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). For now records are kept and not removed: removal after a pull request closes arrives with a background sweep in a later change, and until then this setting is read but has no effect |
 
@@ -224,8 +229,9 @@ the service; a `prowlet run --once` you type is not held.
 
 Reviews run on your default Claude model, which can be an expensive one. To choose another, set `review_model` under
 `[schedule]` in `config.toml`, to an alias such as `sonnet` or `opus[1m]`, or a full model name (up to 100 letters,
-digits and `. _ : - [ ]`, not starting with `-`); PRowlet runs every pass on it, and `prowlet doctor` shows the model
-in use. It sits beside `review_budget_usd` because both are limits on what one review may spend.
+digits and `. _ : - [ ]`, not starting with `-`); PRowlet runs every pass on it except the trace, which runs on
+`trace_model` under `[review]` (`opus` by default; `"review_model"` makes it follow `review_model` too), and
+`prowlet doctor` shows the models in use. It sits beside `review_budget_usd` because both are limits on what one review may spend.
 
 PRowlet records what every review used, including attempts that failed (they still spend your Claude) and every pass
 that ran: a pass cut off before `claude` reported has no figures, shown as `-`. `prowlet usage` lists each attempt with
