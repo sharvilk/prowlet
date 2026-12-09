@@ -445,13 +445,21 @@ async function unitState(
 const isLoaded = async (ports: ServicePorts, kind: ServiceKind): Promise<boolean> =>
   (await unitState(ports, kind)).loaded
 
-/** Waits (by the injected clock and sleeper) until launchd no longer knows the job; false if it still does at the bound. */
+/** `launchctl print` exits 113 when the label is not in the domain; any other failure says nothing about the job. */
+const PRINT_NOT_FOUND = 'exit 113'
+
+/**
+ * Waits (by the injected clock and sleeper) until launchd says it no longer knows the job. Only launchctl's own "not
+ * found" answer counts as gone; a print that timed out or failed some other way is unknown and keeps the wait going, so
+ * at the bound unknown is treated like still loaded and false is returned.
+ */
 async function waitUntilUnloaded(ports: ServicePorts): Promise<boolean> {
-  const { clock, sleeper } = ports
+  const { clock, sleeper, setup } = ports
   const never = new AbortController().signal
   const deadline = clock.now() + UNLOAD_WAIT_MS
   for (;;) {
-    if (!(await isLoaded(ports, 'launchd'))) return true
+    const shown = await runTool(ports, LAUNCHCTL, ['print', `${domain(setup)}/${SERVICE_LABEL}`])
+    if (!shown.ok && shown.short === PRINT_NOT_FOUND) return true
     if (clock.now() >= deadline) return false
     await sleeper.sleep(UNLOAD_POLL_MS, never)
   }
@@ -459,7 +467,7 @@ async function waitUntilUnloaded(ports: ServicePorts): Promise<boolean> {
 
 /**
  * `launchctl bootstrap`, tried once more after exit 5 (launchd's refusal while the previous job is still going away):
- * the retry happens only once the job is gone, and a job that stays loaded keeps the first refusal.
+ * the retry happens after a pause and only once the job is gone, and a job that stays loaded keeps the first refusal.
  */
 async function bootstrapAgent(
   ports: ServicePorts,
@@ -468,6 +476,8 @@ async function bootstrapAgent(
   const args = ['bootstrap', domain(ports.setup), file]
   const first = await runTool(ports, LAUNCHCTL, args)
   if (first.ok || first.short !== BOOTSTRAP_BUSY) return first
+  // launchd can still be tearing the job down after print stops listing it, so pause once whatever print says.
+  await ports.sleeper.sleep(UNLOAD_POLL_MS, new AbortController().signal)
   if (!(await waitUntilUnloaded(ports))) return first
   return runTool(ports, LAUNCHCTL, args)
 }
