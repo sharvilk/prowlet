@@ -1469,7 +1469,7 @@ configuration and the request (`readLook`) onto both, and merging them would put
 
 The state blockers are the blocking notes of the state reader (see "The pull request state reader"): the pull request is
 closed or a draft; a conflict that is `conflicting`, `computing` or `unknown`; checks that are `failing`, `pending`,
-`unreadable` or `unknown`; a merge gate; and a branch that is behind (or whose position is unknown) on a base that needs
+`not_reported`, `unreadable` or `unknown`; a merge gate; and a branch that is behind (or whose position is unknown) on a base that needs
 an up-to-date branch (or whose rule is unknown). `behind` is a note only where the base does not need an up-to-date branch,
 and an unknown requirement matters only while the branch may be behind. Each blocking note carries a short clause
 (`because`) that a short Comment uses, so it names the real blocker: `Not approved because: the checks have not passed.`
@@ -1480,7 +1480,7 @@ A `state` reason is also split by who can act on each blocking note. Every note 
 note must choose: true for what PRowlet could not read or does not recognise (`STATE_UNREAD_NOTE`, an unknown merge
 conflict, checks that are `unreadable` or `unknown`, the merge-gate note, an unknown `behind`, an unknown up-to-date
 requirement, an unreadable stale-approval rule), false for a condition of the pull request itself (closed, draft,
-conflicting, `computing`, failing or pending checks, behind, a required up-to-date branch). A posted Comment keeps the
+conflicting, `computing`, failing, pending or `not_reported` checks, behind, a required up-to-date branch). A posted Comment keeps the
 exact clause and text of the second kind. For the first kind it says `approving is left to the reviewer` and nothing
 else:
 
@@ -3375,7 +3375,7 @@ reported as `computing` and the caller reads it again later.
 | `conflicts` | `clean`, `conflicting`, `computing`, `unknown` | `mergeable_state` outside GitHub's known words (`clean`, `dirty`, `blocked`, `behind`, `unstable`, `has_hooks`, `draft`, `unknown`), or a `mergeable` that is not true, false or null: `unknown`. Then `dirty` or `mergeable` false: `conflicting`; `mergeable` null, or `mergeable_state` `unknown` (GitHub's word while it is still working it out): `computing`; else `clean`. `blocked`, `unstable` and `draft` never make a conflict-free pull request conflicting or unknown: `blocked` usually means only that a required review is missing |
 | `behind` | true, false, `unknown` | true when `mergeable_state` is `behind`, or when the compare read (`behind_by`) is above 0; false when it is 0; `unknown` when that read failed or is not a whole number. `mergeable_state` alone is not used to say false: `blocked` hides it. A note when `requiresUpToDate` is `no` |
 | `requiresUpToDate` | `yes`, `no`, `unknown` | `yes` when a rule's `strict_required_status_checks_policy` or classic protection's `strict` is true. `no` only when the rules and classic protection were both read and each flag is a boolean and false. Otherwise `unknown`: classic protection unreadable (and not shown to be not enabled), the rules unreadable, or a strict flag that is missing or not a boolean |
-| `checks` | `passing`, `failing`, `pending`, `none_required`, `unreadable`, `unknown` | below |
+| `checks` | `passing`, `failing`, `pending`, `not_reported`, `none_required`, `unreadable`, `unknown` | below |
 | `mergeGates` | true, false | the rules hold a type that gates a merge without naming a check: `workflows`, `code_scanning` or `required_deployments`. A merge queue is not one: it runs its checks on the merge group after approval, so nothing on the head is hidden |
 | `staleApprovalRule` | `on`, `off`, `unreadable` | below |
 | `draft` | true, false | the pull's `draft` (a missing or non-boolean value is a malformed pull, a `bad_response`) |
@@ -3397,20 +3397,30 @@ the same app, so the same job name in two workflows, or in a push run and a pull
 count: any failure fails. A run with no suite id is never merged with another (a re-run of it can stay failing; that
 fails closed). An entry with a missing or malformed id is `unknown` and is never merged away. The order:
 
-1. any check run or status that failed, required or optional: `failing` (failure, timed_out, cancelled, action_required
-   for runs; failure and error for statuses). Skipped and neutral are not failures. A failure already seen wins even
-   when a read was cut short;
+1. any check run or status that failed, required or optional: `failing` (failure, timed_out, cancelled, action_required,
+   startup_failure and stale for runs; failure and error for statuses). `stale` is a check run GitHub marked
+   stale after it stayed unfinished for more than 14 days; `startup_failure` is documented by GitHub as a check-suite
+   conclusion and is classed here for completeness, since PRowlet reads check runs. The author fixes the workflow or
+   re-runs, as for a failure. Skipped
+   and neutral are not failures. A failure already seen wins even when a read was cut short;
 2. a check or status read that failed or was cut short (see below): `unreadable`;
-3. a conclusion or state outside the known words (`stale`, `startup_failure`, a word never seen before), a check run status
+3. a conclusion or state outside the known words (every conclusion GitHub documents is classed above or passes; a
+   word never seen before is not), a check run status
    outside `completed` and the running words, or an entry that is not an object or has no name: `unknown`;
 4. the required list unreadable or malformed, which includes a `required_status_checks` rule entry with no context or a bad
    app id, classic `contexts` that are not strings, a classic `required_status_checks` that is not an object, and rules
    that could not be read: `unreadable`;
 5. a rule type in `mergeGates` is present: `unknown`;
-6. a required check that stands `unknown` (above): `unknown`; one that is missing, or whose run or status is still running
+6. a required check that stands `unknown` (above): `unknown`; one whose run or status is still running
    (`queued`, `in_progress`, `pending`, `waiting` or `requested` for runs, `pending` for statuses): `pending`. An optional
    run or status still running also gives `pending`, because a later failure could land after an approval; the one
-   exception is an optional run whose status is `waiting` (a deployment waiting for a person), which does not block;
+   exception is an optional run whose status is `waiting` (a deployment waiting for a person), which does not block.
+   Otherwise a required check with no run and no status of its name at all, or one pinned to an app where the only run
+   of that name comes from another app (none read as running, so none is called running), is `not_reported`: the posted reason is "a required check has not reported" and the note reads "Not
+   approvable: a required check has not reported.", which the author or the repository's maintainers can act on
+   (a misnamed requirement, or a path-filtered or disabled workflow, is the maintainers' to fix). Running wins over
+   missing: when a required check is missing and another required check, or an optional run, is running, the answer is
+   `pending`, since something may still report and an optional run could still fail;
 7. classic protection and the branch endpoint both unreadable, so classic's required checks are not known:
    `unreadable`, in place of `passing` or `none_required`;
 8. no required check: `none_required`; else `passing`.
@@ -3457,9 +3467,9 @@ name, branch name or other text from GitHub is ever put in a sentence.
 | closed | `Not approvable: this pull request is closed.` |
 | draft | `Not approvable until the pull request is ready for review.` |
 | `conflicting` / `computing` / `unknown` | `Not approvable until the merge conflict is fixed.` / `GitHub is still working out whether there is a merge conflict; approval waits for it.` / `Not approvable: whether there is a merge conflict could not be read.` |
-| `failing` / `pending` / `unreadable` / `unknown` | `Not approvable until the checks pass.` / `Checks are still running; approval waits for them.` / `Not approvable: the checks could not be read.` / `Not approvable: a check result was not one PRowlet recognises.` |
+| `failing` / `pending` / `not_reported` / `unreadable` / `unknown` | `Not approvable until the checks pass.` / `Checks are still running; approval waits for them.` / `Not approvable: a required check has not reported.` / `Not approvable: the checks could not be read.` / `Not approvable: a check result was not one PRowlet recognises.` |
 | `checks` unknown with `mergeGates` | `Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.`, after the unrecognised-result sentence when `checkUnclassified` is also set |
-| behind | `The branch is behind its base.`, then `The base requires an up-to-date branch; approval waits for it.` when required |
+| behind | `The branch is behind its base.`, then `The base requires an up-to-date branch; approval waits for it.` when required (the reason clause for the first is only `the branch is behind its base`; the requirement is claimed only by the second, and an unread requirement is the `requiresUpToDate` unknown note below) |
 | `behind` unknown, unless `requiresUpToDate` is `no` | `Whether the branch is behind its base could not be read.` |
 | `requiresUpToDate` unknown | `Whether the base requires an up-to-date branch could not be read.` |
 | `staleApprovalRule` `off` / `unreadable` | `The base branch does not dismiss approvals when new commits are pushed.` / `Whether the base branch dismisses approvals on new commits could not be read.` |

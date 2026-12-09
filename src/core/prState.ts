@@ -19,7 +19,7 @@ import type { ReviewOpinion } from './prStateReviews.js'
 
 export type Conflicts = 'clean' | 'conflicting' | 'computing' | 'unknown'
 export type ChecksState =
-  'passing' | 'failing' | 'pending' | 'none_required' | 'unreadable' | 'unknown'
+  'passing' | 'failing' | 'pending' | 'not_reported' | 'none_required' | 'unreadable' | 'unknown'
 export type StaleApprovalRule = 'on' | 'off' | 'unreadable'
 export type RequiresUpToDate = 'yes' | 'no' | 'unknown'
 
@@ -139,9 +139,11 @@ function evaluateChecks(inputs: PrStateInputs): {
     return done('unreadable')
   if (rules.mergeGates) return done('unknown')
   if (stands.includes('unknown')) return done('unknown')
-  if (stands.includes('missing') || stands.includes('running')) return done('pending')
   // an optional check still running could fail after an approval; a deployment waiting for a person is left out
-  if (seen.some((e) => e.outcome === 'running' && !e.waiting)) return done('pending')
+  if (stands.includes('running') || seen.some((e) => e.outcome === 'running' && !e.waiting))
+    return done('pending')
+  // a required check with no run and no status at all: nothing was read as running, so it is not called running
+  if (stands.includes('missing')) return done('not_reported')
   // classic protection and the branch endpoint both unreadable: classic's required checks are not known
   if (classicRequired === null) return done('unreadable')
   return done(required.length === 0 ? 'none_required' : 'passing')
@@ -284,6 +286,10 @@ const CHECK_NOTES: Readonly<Record<Exclude<ChecksState, 'passing' | 'none_requir
       'Checks are still running; approval waits for them.',
       'the checks are still running',
     ),
+    not_reported: note(
+      'Not approvable: a required check has not reported.',
+      'a required check has not reported',
+    ),
     unreadable: limitNote(
       'Not approvable: the checks could not be read.',
       'the checks could not be read',
@@ -321,11 +327,12 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
     notes.push(CHECK_NOTES[state.checks])
   }
   if (state.behind === true) {
-    // behind a base that does not require an up-to-date branch is only a note
+    // behind a base that does not require an up-to-date branch is only a note; the clause says only
+    // that the branch is behind, because the requirement has its own note (stated, or unread)
     notes.push(
       note(
         'The branch is behind its base.',
-        'the branch is behind its base, which needs it up to date',
+        'the branch is behind its base',
         state.requiresUpToDate !== 'no',
       ),
     )

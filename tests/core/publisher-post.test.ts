@@ -803,16 +803,12 @@ describe('a posted Comment words PRowlet reading limits neutrally and tells the 
       behind: true,
       requiresUpToDate: 'yes',
     })
-    assert.ok(
-      body.includes(
-        'Not approved because: the branch is behind its base, which needs it up to date.',
-      ),
-    )
+    assert.ok(body.includes('Not approved because: the branch is behind its base.'))
     assert.ok(body.includes('- The branch is behind its base.'))
     assert.equal(body.split('- Approving is left to the reviewer.').length, 2)
     assert.ok(!body.includes('the checks could not be read'))
     assert.ok(owner.startsWith('the checks could not be read'), owner)
-    assert.ok(owner.includes('the branch is behind its base, which needs it up to date'), owner)
+    assert.ok(owner.includes('the branch is behind its base'), owner)
   })
 
   it('two limits together: the owner has both clauses joined, none twice, and the body says it once', async () => {

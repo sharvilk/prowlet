@@ -191,7 +191,7 @@ describe('checks', () => {
     [
       'a required context that is missing',
       { status: statusesOf(...requiredStatuses().slice(1)) },
-      'pending',
+      'not_reported',
     ],
     [
       'a required status that is pending',
@@ -200,6 +200,24 @@ describe('checks', () => {
           ...requiredStatuses().slice(1),
           status(REQUIRED[0] as string, 'pending', 99),
         ),
+      },
+      'pending',
+    ],
+    [
+      'one required check missing while another is running is pending, not not_reported',
+      {
+        status: statusesOf(
+          ...requiredStatuses().slice(2),
+          status(REQUIRED[1] as string, 'pending', 99),
+        ),
+      },
+      'pending',
+    ],
+    [
+      'a required check missing while an optional run is queued is pending, not not_reported',
+      {
+        status: statusesOf(...requiredStatuses().slice(1)),
+        runs: runsOf(run('optional / slow', 'queued', null, 1)),
       },
       'pending',
     ],
@@ -290,8 +308,8 @@ describe('checks', () => {
       'unknown',
     ],
     [
-      'stale and startup_failure conclusions are not in the set',
-      { runs: runsOf(run('optional / x', 'completed', 'stale', 1)) },
+      'a conclusion GitHub may add later',
+      { runs: runsOf(run('optional / x', 'completed', 'startup_failure_v2', 1)) },
       'unknown',
     ],
   ]
@@ -301,10 +319,24 @@ describe('checks', () => {
     })
   }
 
-  for (const conclusion of ['failure', 'timed_out', 'cancelled', 'action_required']) {
+  for (const conclusion of [
+    'failure',
+    'timed_out',
+    'cancelled',
+    'action_required',
+    'startup_failure',
+    'stale',
+  ]) {
     it(`a run that ${conclusion} is failing`, async () => {
       const over = { runs: runsOf(run('optional / x', 'completed', conclusion, 1)) }
       assert.equal((await read(scenario(over))).checks, 'failing')
+    })
+  }
+
+  for (const conclusion of ['success', 'skipped', 'neutral']) {
+    it(`a run that is ${conclusion} passes`, async () => {
+      const over = { runs: runsOf(run('optional / x', 'completed', conclusion, 1)) }
+      assert.equal((await read(scenario(over))).checks, 'passing')
     })
   }
 
@@ -529,6 +561,11 @@ describe('the summary lines', () => {
     ['failing', { checks: 'failing' }, ['Not approvable until the checks pass.']],
     ['pending', { checks: 'pending' }, ['Checks are still running; approval waits for them.']],
     [
+      'a required check that has not reported',
+      { checks: 'not_reported' },
+      ['Not approvable: a required check has not reported.'],
+    ],
+    [
       'unreadable checks',
       { checks: 'unreadable' },
       ['Not approvable: the checks could not be read.'],
@@ -610,6 +647,7 @@ describe('the notes that stop an approval', () => {
   const rows: [string, Partial<PrState>, boolean][] = [
     ['a clear state', {}, false],
     ['a failing check', { checks: 'failing' }, true],
+    ['a required check that has not reported', { checks: 'not_reported' }, true],
     ['a merge conflict', { conflicts: 'conflicting' }, true],
     ['a closed pull request', { state: 'closed' }, true],
     ['a draft', { draft: true }, true],
@@ -650,4 +688,34 @@ describe('the notes that stop an approval', () => {
       )
     })
   }
+
+  describe('the clauses for a branch that is behind', () => {
+    const clauses = (change: Partial<PrState>) =>
+      stateNotes({ ...clear, behind: true, ...change })
+        .filter((n) => n.blocks)
+        .map((n) => ({ because: n.because, ownLimit: n.ownLimit }))
+
+    it('says only that the branch is behind when the requirement is not read', () => {
+      assert.deepEqual(clauses({ requiresUpToDate: 'unknown' }), [
+        { because: 'the branch is behind its base', ownLimit: false },
+        {
+          because: 'whether the base requires an up-to-date branch could not be read',
+          ownLimit: true,
+        },
+      ])
+    })
+
+    it('adds the requirement as its own clause when the base requires it', () => {
+      assert.deepEqual(clauses({ requiresUpToDate: 'yes' }), [
+        { because: 'the branch is behind its base', ownLimit: false },
+        { because: 'the base requires an up-to-date branch', ownLimit: false },
+      ])
+    })
+
+    it('does not block, and claims no requirement, when the base does not require it', () => {
+      assert.deepEqual(clauses({ requiresUpToDate: 'no' }), [])
+      const text = stateNotes({ ...clear, behind: true }).map((n) => n.because ?? '')
+      assert.ok(!text.some((t) => t.includes('needs it up to date')))
+    })
+  })
 })
