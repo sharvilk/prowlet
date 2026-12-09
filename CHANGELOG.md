@@ -30,6 +30,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- The state database moves to schema 14 (an `unread` flag on held approvals, for `approve_requires_full_read`); an older
+  PRowlet refuses a database that has been opened by this version.
 - A review no longer comes to you just because the reviewer did not open every changed file; it posts and says how much was
   read. The gate reasons `no_read_call` and `coverage_gap` are gone: what the reviewer opened is reported in the footer
   (the files reviewed from the diff only), and only an approval needs every file read. Still sent to you:

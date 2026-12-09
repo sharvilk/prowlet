@@ -1212,7 +1212,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         repositoryId: r['repository_id'] as string,
         heldAt: r['held_at'] as number,
         nextCheckAt: r['next_check_at'] as number,
-        unread: r['unread'] === 1,
+        unread: r['unread'] !== 0,
         reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
       }))
     },
