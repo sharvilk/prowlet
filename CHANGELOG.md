@@ -19,6 +19,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `"always"`, `"never"`) says when the extra pass that opens unread files runs: by default only when the review could
   otherwise approve (no finding above a nit, approvals on, `approve = true`, `publish = "post"`, the guard on), which saves
   its tokens everywhere else.
+- `[window] enabled = false` in `config.toml` switches the window off. `prowlet start` then starts no local API and opens no
+  port, and no window token file is made (one left by an earlier start is removed). `prowlet open` says in one sentence that the
+  window is switched off and how to switch it on; `prowlet status` and `prowlet doctor` show `window off`, and `doctor` does not
+  count it as a problem. The setting is read when the service starts, so a change takes effect at the next start
+  (`prowlet service install`); `status` says so while the running service and `config.toml` disagree. On by default.
 - `open_links_with` in `config.toml` chooses where PRowlet opens a pull request's link: your default browser (the default), a
   Chrome profile (`"chrome-profile:Profile 2"`), Chrome incognito (`"chrome-incognito"`), or your own command with `{url}`
   in it (`"command:open -a Firefox {url}"`, started directly, never through a shell). `o` in `prowlet ui` now opens the link
@@ -30,16 +35,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
-- The state database moves to schema 14 (an `unread` flag on held approvals, for `approve_requires_full_read`); an older
+- The state database moves to schema 15 (an `unread` flag on held approvals, for `approve_requires_full_read`); an older
   PRowlet refuses a database that has been opened by this version.
 - A review no longer comes to you just because the reviewer did not open every changed file; it posts and says how much was
   read. The gate reasons `no_read_call` and `coverage_gap` are gone: what the reviewer opened is reported in the footer
   (the files reviewed from the diff only), and only an approval needs every file read. Still sent to you:
   no lens answered, the outside-read tripwire, a forbidden tool, a refused prompt-injection or pre-trust hit, a change with
   nothing to read, a severity split, and every other reason that is not about what was read.
+- PRowlet now keeps a record of each finished review (its findings, coverage and the review it wrote, with secrets, hidden characters and home-folder paths removed), the base for asking about a review. For now the records are kept and not removed; removing them 7 days after the pull request closes comes with a background sweep in a later change. `keep_review_days` under `[rereview]` in `config.toml` (7 by default, `0` for ever) is read and checked now and has no effect until then. Reviews and what they post are unchanged.
 
 ### Fixed
 
+- The window said PRowlet was stopped while it was running (and showed the reason it was paused only in the terminal). It now says Running, or Paused with the reason. The status strip also no longer says "The service stopped while a review was running" during every live review, and shows the request-reserve hold it never showed. The window no longer draws a focus outline around the page heading when it first opens.
 - Stopping the service no longer cuts a GitHub write short. macOS now waits up to 180 seconds (`ExitTimeOut`, up from
   launchd's default 20; a service that is not writing exits at once) between asking PRowlet to stop and ending it, enough for a publish attempt that has begun (its write, and
   the retry or draft that follows a failed one) to finish. And once a stop is asked for (logout, a restart, a reload,

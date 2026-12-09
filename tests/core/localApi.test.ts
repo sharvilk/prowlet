@@ -3,7 +3,11 @@
 // once-a-minute refusal log.
 
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import { resolveConfig } from '../../src/core/config.js'
 import type { ProwletConfig } from '../../src/core/config.js'
@@ -51,6 +55,10 @@ import {
   settingsDocument,
   usageView,
 } from '../../src/core/views.js'
+import { formatLock } from '../../src/core/lockfile.js'
+import type { LockPort } from '../../src/core/lockfile.js'
+import type { ProcessPort, Ran } from '../../src/core/ports.js'
+import { fileLock } from '../../src/ports/lockfile.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { FAKE_PAGES, fixedClock, recordingActions } from '../fakes.js'
 
@@ -100,7 +108,7 @@ type Rig = {
 }
 
 /** A handler over the test store; unless `login` is false, the first session (`SID`) is already open. */
-function rig(options: { login?: boolean; pages?: PageFiles | null } = {}): Rig {
+function rig(options: { login?: boolean; pages?: PageFiles | null; lock?: LockPort } = {}): Rig {
   const pagesFor = options.pages
   let codesMade = 0
   const refusals: RefusalKind[] = []
@@ -139,7 +147,7 @@ function rig(options: { login?: boolean; pages?: PageFiles | null } = {}): Rig {
     hmac: hmacOf,
     pages: pagesFor === undefined ? FAKE_PAGES : pagesFor,
     read: () => ({ config: settings, store: counted }),
-    lock: {
+    lock: options.lock ?? {
       inspect: () => Promise.resolve(LOCK),
       acquire: () => Promise.reject(new Error('the API never takes the lock')),
     },
@@ -1268,6 +1276,28 @@ describe('the refusal log', () => {
   })
 })
 
+describe('windowSentence off', () => {
+  it('says off, and names the restart when config.toml disagrees with the running service', () => {
+    assert.equal(
+      windowSentence({ port: 47615, error: 'off', pid: 5 }, 5, false),
+      'window off ([window] enabled = false)',
+    )
+    assert.match(
+      windowSentence({ port: 47615, error: 'off', pid: 5 }, 5, true) ?? '',
+      /restart with `prowlet service install` to apply$/,
+    )
+    assert.match(
+      windowSentence({ port: 47615, error: null, pid: 5 }, 5, false) ?? '',
+      /^local API on 127\.0\.0\.1:47615; config\.toml now has \[window\] enabled = false: restart/,
+    )
+    assert.match(
+      windowSentence({ port: 47615, error: 'in_use', pid: 5 }, 5, false) ?? '',
+      /in use; set window\.port; config\.toml now has \[window\] enabled = false: restart/,
+    )
+    assert.equal(windowSentence({ port: 47615, error: 'off', pid: 5 }, 6, false), null)
+  })
+})
+
 describe('windowSentence', () => {
   it('words each state', () => {
     assert.equal(windowSentence(null, 5), null)
@@ -1660,5 +1690,80 @@ describe('the actions', () => {
     await r.handle(act('/api/pause'))
     await r.handle(request({ target: '/api/inbox' }))
     assert.ok(r.reads.filter((n) => n === 'listInboxCandidates').length > before)
+  })
+})
+
+// The API runs inside the process that holds the single-instance lock, and asks the real lock (real `lockHolder`
+// logic, a fake process table) whether PRowlet is running. The lock must not call its own holder a leftover.
+describe('the API served by the lock holder', () => {
+  const SELF = 500
+  const STARTED = 'Tue Nov 25 10:00:00 2026'
+  const done = (stdout: string): Ran => ({
+    exit: { code: 0, signal: null },
+    stdout,
+    stderr: '',
+    timedOut: false,
+    aborted: false,
+    killed: false,
+    truncated: false,
+  })
+  const processes: ProcessPort = {
+    run: () => Promise.resolve(done(`${STARTED} /usr/local/bin/node\n`)),
+  }
+  type Node = { tag: string; children: (Node | string)[] }
+  type Window = {
+    statusBarView(health: unknown): Node[]
+    homeView(inbox: unknown, now: number): Node[]
+  }
+  const words = (nodes: (Node | string)[]): string =>
+    nodes.map((n) => (typeof n === 'string' ? n : words(n.children))).join('|')
+  let dir = ''
+  let page: Window
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'prowlet-api-lock-'))
+    const url = pathToFileURL(
+      join(import.meta.dirname, '..', '..', '..', 'src', 'window', 'render.js'),
+    ).href
+    page = (await import(url)) as Window
+  })
+  afterEach(() => rm(dir, { recursive: true, force: true }))
+
+  it('answers running with its own pid on health and inbox, and the window says Running or Paused', async () => {
+    const lock = fileLock({ path: join(dir, 'prowlet.lock'), processes, selfPid: SELF })
+    const got = await lock.acquire()
+    assert.ok(got.ok)
+    const r = rig({ lock })
+    const health = parse(await r.handle(request({ target: '/api/health' }))) as {
+      service: { running: boolean; pid: number }
+    }
+    assert.deepEqual(health.service, { running: true, pid: SELF })
+    const inbox = parse(await r.handle(request({ target: '/api/inbox' }))) as {
+      health: { service: { running: boolean; pid: number }; paused: unknown }
+    }
+    assert.deepEqual(inbox.health.service, { running: true, pid: SELF })
+    const running = words(page.statusBarView(inbox.health))
+    assert.match(running, /Running/)
+    assert.doesNotMatch(running, /Stopped/)
+
+    store.patchState({ paused: true, pausedAt: T0 - HOUR })
+    r.clock.set(T0 + HOUR) // past the inbox cache
+    const paused = parse(await r.handle(request({ target: '/api/inbox' }))) as {
+      health: { service: { running: boolean }; paused: unknown }
+    }
+    assert.equal(paused.health.service.running, true)
+    const home = words(page.homeView(paused, T0 + HOUR))
+    assert.match(home, /Paused/)
+    assert.match(home, /You paused reviewing\./)
+    assert.doesNotMatch(home, /Stopped/)
+    await got.release()
+  })
+
+  it('a lock that was never taken by this process is not running', async () => {
+    await writeFile(join(dir, 'prowlet.lock'), formatLock({ pid: SELF, started: STARTED }))
+    const lock = fileLock({ path: join(dir, 'prowlet.lock'), processes, selfPid: SELF })
+    const health = parse(await rig({ lock }).handle(request({ target: '/api/health' }))) as {
+      service: { running: boolean; pid: number | null }
+    }
+    assert.equal(health.service.running, false)
   })
 })

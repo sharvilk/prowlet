@@ -198,8 +198,24 @@ max_gib = 5
     assert.equal(load('[clones]\nmax_gib = 500000\n').clones.maxGib, 500000, 'no ceiling')
   })
 
+  it('[window] enabled is on unless it is false, and takes only true or false', () => {
+    assert.equal(load('').window.enabled, true)
+    assert.equal(load('[window]\nport = 5000\n').window.enabled, true)
+    assert.equal(load('[window]\nenabled = true\n').window.enabled, true)
+    assert.deepEqual(load('[window]\nenabled = false\nport = 5000\n').window, {
+      enabled: false,
+      port: 5000,
+    })
+    for (const bad of ['"no"', '0', '1', '"false"']) {
+      assert.match(
+        problems(`[window]\nenabled = ${bad}\n`).join(),
+        /line 2: 'window.enabled': must be true or false/,
+      )
+    }
+  })
+
   it('has a default local API port, and [window] port sets it from 1024 to 65535', () => {
-    assert.deepEqual(load('').window, { port: DEFAULT_WINDOW_PORT })
+    assert.deepEqual(load('').window, { enabled: true, port: DEFAULT_WINDOW_PORT })
     assert.equal(DEFAULT_WINDOW_PORT, 47615)
     assert.equal(load('[window]\nport = 5000\n').window.port, 5000)
     assert.equal(load('[window]\nport = 1024\n').window.port, 1024)
@@ -456,5 +472,31 @@ describe('the [timeouts] and [retries] tables', () => {
       "line 2: 'retries.breaker': unknown setting",
     ])
     assert.deepEqual(problems('timeouts = 5\n'), ["line 1: 'timeouts': 'timeouts' must be a table"])
+  })
+})
+
+describe('the [rereview] table', () => {
+  it('keeps closed pull requests’ records for 7 days unless told otherwise', () => {
+    assert.deepEqual(load('').rereview, { keepReviewDays: 7 })
+    assert.deepEqual(load('[rereview]\n').rereview, { keepReviewDays: 7 })
+  })
+
+  it('reads keep_review_days as whole days, and 0 as for ever', () => {
+    assert.equal(load('[rereview]\nkeep_review_days = 30\n').rereview.keepReviewDays, 30)
+    assert.equal(load('[rereview]\nkeep_review_days = 1\n').rereview.keepReviewDays, 1)
+    assert.equal(load('[rereview]\nkeep_review_days = 0\n').rereview.keepReviewDays, 0)
+    assert.equal(load('[rereview]\nkeep_review_days = 36500\n').rereview.keepReviewDays, 36500)
+  })
+
+  it('refuses a value that is not a whole number of days, a key it does not know and a table of the wrong shape', () => {
+    for (const bad of ['-1', '1.5', '"7"', 'true', '36501']) {
+      assert.deepEqual(problems(`[rereview]\nkeep_review_days = ${bad}\n`), [
+        "line 2: 'rereview.keep_review_days': must be a whole number of days from 0 to 36500, or 0 to keep them for ever",
+      ])
+    }
+    assert.deepEqual(problems('[rereview]\nkeep_days = 7\n'), [
+      "line 2: 'rereview.keep_days': unknown setting",
+    ])
+    assert.deepEqual(problems('rereview = 7\n'), ["line 1: 'rereview': 'rereview' must be a table"])
   })
 })

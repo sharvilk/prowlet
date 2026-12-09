@@ -1,0 +1,138 @@
+// What PRowlet keeps of a finished review: one record per reviewed job, built from the panel's result and what the
+// publish step did, for answering questions about the review later.
+//
+//   PanelResult ──┐
+//   PublishStep ──┼─► buildReviewRecord ─► NewReviewRecord ─► store.saveReviewRecord
+//   usage totals ─┘
+//
+// Every text goes through the cleaners again here (hidden characters, then secrets, then home paths), whatever
+// cleaning it had before, so nothing raw can reach the database. A record is a note about the review: building or
+// saving one never changes what the review decided or did.
+
+import { stripHidden } from './markup.js'
+import { redactHomePaths, redactSecrets } from './redact.js'
+import type { PanelFinding, PanelResult } from './panelResult.js'
+import type { RunUsage } from './usage.js'
+import { sumUsage } from './usage.js'
+import type {
+  KeptCoverage,
+  KeptFinding,
+  KeptLens,
+  NewOutcome,
+  NewReviewRecord,
+  PostedKind,
+} from './watch-ports.js'
+import type { ReviewJob } from './watch-types.js'
+
+/** Text as it may be stored: invisible characters removed, then secrets, then paths into a home folder. */
+export function cleanForRecord(text: string): string {
+  return redactHomePaths(redactSecrets(stripHidden(text).text).text).text
+}
+
+function keptFinding(finding: PanelFinding, kept: boolean): KeptFinding {
+  return {
+    id: cleanForRecord(finding.id),
+    severity: finding.severity,
+    category: finding.category,
+    file: cleanForRecord(finding.path),
+    line: finding.line,
+    endLine: finding.endLine,
+    text: cleanForRecord(`${finding.title}\n${finding.body}`),
+    kept,
+    lens: finding.lens,
+    verdict: finding.verdict,
+  }
+}
+
+function findingsOf(panel: PanelResult): KeptFinding[] {
+  return [
+    ...panel.blocking.map((f) => keptFinding(f, true)),
+    ...panel.nits.map((f) => keptFinding(f, true)),
+    ...panel.dropped.map((f) => keptFinding(f, false)),
+  ]
+}
+
+function textOf(findings: readonly KeptFinding[]): string {
+  return findings
+    .map((f) => {
+      const where = f.line === null ? f.file : `${f.file}:${f.line}`
+      const note = f.kept ? '' : ' (refuted by the verifier)'
+      return `[${f.severity}] ${where}${note}\n${f.text}`
+    })
+    .join('\n\n')
+}
+
+function coverageOf(panel: PanelResult): KeptCoverage {
+  const { coverage } = panel
+  const paths = (list: readonly string[]): string[] => [...new Set(list.map(cleanForRecord))]
+  return {
+    readInFull: paths(coverage.filesCovered),
+    diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead]),
+    deleted: paths(coverage.notOpened.filter((f) => f.reason === 'deleted').map((f) => f.path)),
+    binary: paths(coverage.notOpened.filter((f) => f.reason === 'binary').map((f) => f.path)),
+  }
+}
+
+function lensesOf(panel: PanelResult): KeptLens[] {
+  return panel.lenses.map((l) =>
+    l.ran
+      ? { lens: l.lens, ran: true, findings: l.findings, why: null }
+      : { lens: l.lens, ran: false, findings: null, why: l.why },
+  )
+}
+
+const KIND_OF_OUTCOME: Record<NewOutcome['kind'], PostedKind> = {
+  approved: 'approval',
+  posted: 'comment',
+  draft: 'draft',
+  needs_you: 'draft',
+}
+
+function postedKindOf(outcome: NewOutcome | undefined, wroteBody: boolean): PostedKind {
+  if (outcome === undefined) return wroteBody ? 'draft' : 'nothing'
+  // A needs-you outcome carries a review id only when a private draft was left.
+  if (outcome.kind === 'needs_you' && outcome.reviewId === null) return 'nothing'
+  return KIND_OF_OUTCOME[outcome.kind]
+}
+
+export type BuildRecordInput = {
+  job: ReviewJob
+  panel: PanelResult
+  /** The runs the review used, in order (`PanelReviewResult.passUsage`). */
+  passUsage: readonly { usage: RunUsage }[]
+  /** What the publish step did: its outcome row and the review body it wrote, if any. */
+  step: { outcome?: NewOutcome; draftText?: string }
+  now: number
+}
+
+export function buildReviewRecord(input: BuildRecordInput): NewReviewRecord {
+  const { job, panel, step } = input
+  const findings = findingsOf(panel)
+  const totals = sumUsage(input.passUsage.map((p) => p.usage))
+  return {
+    jobId: job.jobId,
+    repo: `${job.repo.owner}/${job.repo.name}`.toLowerCase(),
+    number: job.number,
+    headSha: job.headSha,
+    baseSha: job.baseSha,
+    gate: panel.gate,
+    reasons: [...panel.reasons],
+    findingsText: textOf(findings),
+    findings,
+    draftText: step.draftText === undefined ? null : cleanForRecord(step.draftText),
+    coverage: coverageOf(panel),
+    lenses: lensesOf(panel),
+    postedKind: postedKindOf(step.outcome, step.draftText !== undefined),
+    reviewId: step.outcome?.reviewId ?? null,
+    model: totals.models.length === 0 ? null : totals.models.join(', '),
+    costUsd: totals.costUsd,
+    // A figure that some pass did not report is a partial sum, marked as `prowlet usage` marks it.
+    costPartial:
+      totals.costUsd !== null && (totals.unreportedPasses > 0 || totals.partialPasses > 0),
+    inputTokens: totals.inputTokens,
+    outputTokens: totals.outputTokens,
+    cacheReadTokens: totals.cacheReadTokens,
+    cacheWriteTokens: totals.cacheWriteTokens,
+    createdAt: input.now,
+  }
+}
