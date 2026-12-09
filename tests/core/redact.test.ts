@@ -197,6 +197,10 @@ describe('redactSecrets', () => {
       'password: "<hunter2>"',
       'password: "123456"',
       'auth_pin: "482193"',
+      'api_key: "4815162342"',
+      'token: "12345678"',
+      'password_hint: "123456"',
+      'secret_key: "20481516"',
       'api_token: "fake token here"',
       'token: "fake-REDACTED-secret"',
     ]) {
@@ -210,12 +214,15 @@ describe('redactSecrets', () => {
     assert.ok(!redactSecrets('password: "fake-Pa55w0rd-9xK"').text.includes('Pa55w0rd'))
   })
 
-  it('a template variable name is left and a number under a non-password name is left', () => {
+  it('a template variable name is left and a number is left only under a name that says it is a quantity', () => {
     for (const text of [
       'password: "{{ vault_password }}"',
       'token: "{{api.token}}"',
       'api_key: "<your-token>"',
       'retry_token_count: "5"',
+      'token_ttl: "3600"',
+      'authTimeoutMs: "30000"',
+      'config.auth.port: "8443"',
     ]) {
       assert.equal(redactSecrets(text).count, 0, text)
     }

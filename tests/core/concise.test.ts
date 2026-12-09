@@ -298,7 +298,7 @@ describe('a posted nit and diagram', () => {
         }),
       )
     const call = await post(
-      { nitDetail: 'short' },
+      { nitDetail: 'short', redacted: true },
       { ...make(), nits: [nit('n', 20), nit('m', null)] },
     )
     assert.ok(!/REDACTED-[a-z]/.test(call.body), call.body)
