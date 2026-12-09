@@ -664,6 +664,7 @@ export async function claimAndReview(
       diff: record.diff,
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
       footerFiles: config.limits.footerFiles,
+      foldDuplicates: config.publishing.foldDuplicates,
       dry,
       state: watcherState(store, deps.account),
       publish: resolveRepo(deps.config, target.repo).settings.publish,

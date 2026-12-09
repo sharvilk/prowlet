@@ -12,6 +12,19 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- Findings that are the same problem are posted once. When two lenses (or the trace pass and a lens) reported on
+  overlapping lines of one file, the review used to list each report. Now, when the cross-examiner said that findings of
+  one group report the same problem, the review lists the highest-ranked one (by section, then severity, then an inline
+  line, then its number), with its own wording, and when the others point at other lines its text ends with one sentence,
+  such as "The same problem also shows at `src/a.ts:40` and `src/a.ts:77`." (three places are named, then "and N more
+  places"; never a lens or pass name). Findings are folded only when the cross-examiner said they report the same
+  problem; distinct issues on overlapping lines are posted separately, and a review of nits only (no cross-examination)
+  folds nothing. A member only folds into an equal or higher section, and a refuted member is folded silently. A folded
+  member's own wording (a nit's suggestion, a question's lead) is not posted; PRowlet's own record has it. The summary's
+  count line, the title-only notice, the inline comments and the notification counts count each entry once. What PRowlet
+  decides does not change: the gate, every hold and every approval check read every finding, and PRowlet's own record of
+  the review keeps each one with its group and its `sameAs`. Setting: `[publishing] fold_duplicates` (`true`; `false`
+  posts every finding separately). `prowlet status` and `doctor` show it only when it is `false`.
 - A tie-break pass settles findings the lenses rated on both sides of the nit line. Until now a nit from one lens next to
   a minor from another on the same lines, or a finding its lens called a nit and the cross-examiner did not, stopped the
   review and sent it to you; with the trace pass that became the usual case. Now one judge pass (Opus by default) reads

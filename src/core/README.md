@@ -1576,7 +1576,7 @@ writes (the outcome columns of store version 8). Nothing is posted for a dry job
 `publish` starts with one check that tests every field of its input against its declared type, so a field of
 the wrong type is `bad_input` by construction and nothing else runs first: no reader call, no write, no throw.
 The check reads each field of its input exactly once (the decision's `kind`, `reason`, `summary`, `draftAllowed`
-and `noFindingsDue`, the job's `repo`, `number` and `head`, each of the findings' three lists, and every other top-level
+and `noFindingsDue`, the job's `repo`, `number` and `head`, each of the findings' four lists and its `folded` map, and every other top-level
 field), inside one `try` (a read that throws is `bad_input`), into a private copy with a copy of each list, and uses
 only that copy afterwards, so an input whose getters answer differently on a later read cannot change what is checked or
 posted. What it requires: the decision an object whose `kind` is `silent`, `needs-you`, `draft` or `approve`, with
@@ -1757,6 +1757,84 @@ retry and the cap, the pending review, two tests through the real writer over do
 property test over many finding shapes that every body ends with the footer and exactly one marker and no
 line starts like a bot command).
 
+### Folding duplicates (`foldDuplicates.ts`, `panelVerdict.ts`, `publisher.ts`)
+
+The panel puts findings of different lenses on the same path with overlapping lines into one `FindingGroup` (each
+member's `group`). Overlapping lines do not make two findings the same problem: two lenses can report different bugs in
+one range. So a group is not folded as a whole. Findings are folded only when the cross-examiner said they report the
+same problem; distinct issues on overlapping lines are posted separately. With `[publishing] fold_duplicates` on (the
+default), the four lists `panelVerdict` hands the publisher (`blocking`, `questions`, `dropped`, `nits`) carry one
+entry per linked set.
+
+```
+  PanelResult ─► clean every finding ─► counts (blocking, questions, dropped, nits, lowered: from ALL findings)
+       │                 │
+       │                 └─► foldDuplicates(lists, panel.groups, sameAs pairs) ─► shorter lists + `folded`
+       │                                                                           { keptId: [absorbed members] }
+       └─► each finding's examiner.sameAs ─► pairs [finding, other]
+                                                          │
+  publisher: readInput checks `folded` ─► the entry's text ends with "The same problem also shows at ..."
+             (the count line, the title-only notice and the notification counts count the shorter lists)
+```
+
+**What links two findings.** The cross-examiner is shown every finding and may give a finding a `sameAs`: the id of
+another finding that reports the same problem. Two posted findings fold when both are members of the same `panel.groups`
+entry and one's `sameAs` is the other's id (either direction). Links join transitively inside a group, so a chain A-B-C
+with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
+refuted join sets: a refuted finding linked to two confirmed ones never merges them (both are posted); it folds silently
+into the set of its first link by F-number. A `sameAs` that points outside the finding's group,
+across paths or at an id that is not listed is ignored. When no cross-examination ran (a panel of nits only), no finding
+has an examiner and nothing folds. Whether the examiner links reliably is not measured yet, so folding can only err
+towards posting more.
+
+**Which one stays.** Within a linked set the entry that ranks first stays: its section (blocking, then questions, then
+nits, then refuted), its severity (highest first), an inline anchor with a line over a general one, then the lowest
+F-number. So a member only ever folds into an equal or higher section: a question linked to a blocking finding is
+absorbed (the problem is confirmed, so the question is moot) and a nit into a blocking finding or a question. The
+kept entry is posted exactly as it is. A folded member's own wording (a nit's suggestion, a question's lead) is not
+posted; the kept record has it. A refuted member is folded silently and never named, in a draft too; a set that is all
+refuted is one refuted entry (a draft lists it, with no sentence). Unlinked refuted members stay under the refuted
+findings in a draft and never appear in a Comment.
+
+**The sentence.** `foldDuplicates` returns, beside the lists, `folded`: for each kept id, the absorbed members that are
+not refuted. The publisher writes the sentence, after cleaning, from `place()`, the same helper that shows a finding's
+location in the list, so a path is always one plain code span (a backtick in a path becomes `'`, `<` becomes `&lt;`, a
+path of more than 200 characters is cut and ends in `...`). It is not stored in a finding's body, because a code span
+would not survive the body's cleaning. It is added after a blank line to the entry's text, in the review body and in its
+inline comment; an entry shown by title only shows neither the text nor the sentence. `readInput` refuses a `folded` map
+that is not a record, that has a key which is not a listed entry, or whose members are empty or not vouched by the
+cleaning guard (the review is then `bad_input` and nothing is written).
+
+The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by line then end
+line, written `path:line` or `path:line-end` (a member that partly overlaps the kept lines is named by its whole range):
+
+| places | sentence |
+|---|---|
+| 1 | ``The same problem also shows at `src/a.ts:40`.`` |
+| 2 | ``The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.`` |
+| 3 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:77` and `src/a.ts:90`.`` |
+| 5 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places.`` (``and 1 more place`` for four) |
+
+A real inline comment (the kept entry covers `src/a.ts:11-15`; two other findings were linked to it, and an unlinked
+finding at line 13 stayed a separate comment):
+
+```
+**major: Total is off by one**
+
+The loop stops one item early.
+
+The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.
+```
+
+What does not fold: a finding the examiner did not link; a finding in no group; the verdict (every count, the gate,
+every hold and every approval check read the unfolded counts, so the decision is the same with folding on or off, which
+a test proves over many generated panels); the kept review record (`keptReview.ts`), which keeps every finding with its
+`group` and its `sameAs`, so it shows why a finding was not posted. Because a count and a list length can then differ,
+nothing compares a verdict count with a posted list's length: the publisher counts only the lists it is given, and the
+folded lists are all empty only when the unfolded ones are. The footer counts no findings.
+
+A draft folds the same way as a Comment.
+
 ## Publishing a review (`publishStep.ts`)
 
 This is where `prowlet run --once` and `prowlet start` meet the publisher. After a review ends well,
@@ -1784,6 +1862,7 @@ it yet.
  panelVerdict(panel)             gate: the chair's PASS, REVISE or STOP, as the panel decided it; a result that contradicts itself (a PASS with a blocking finding, a blocking nit, fewer than two passes) gives no verdict; unread files are not a contradiction, they are counted in the verdict's `unreadFiles`
         │                         reasons: the panel's own reasons without `surviving_finding` (that is the blocking count); a refused tool call is `forbidden_tool_attempt`, so the policy sends the pull request to its owner (steered_tool_call) and writes no draft
         │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about, dropped = the refuted ones the verifier dropped after reading the file
+        │                         (every count is made from every finding; with `[publishing] fold_duplicates` on, only the lists in `findings` fold the findings the examiner linked to one entry, see "Folding duplicates")
         │                         lenses: the lenses that ran   notOpened: deleted and exempt media files, plus required files no Read opened in full
         │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths removed from the model's text
         ▼
@@ -2306,6 +2385,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
+| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`; an unknown key is an unknown setting); `describePublishing` shows it in `status` and `doctor` only when it is `false`. `publishStep` hands it to `panelVerdict`. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
@@ -2394,6 +2474,9 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # claim_attempts = 3
 # read_attempts = 3
 # usage_limit_repeats = 5
+
+[publishing]                   # publishingSettings.ts
+# fold_duplicates = true       # findings the cross-examiner called the same problem are one entry; false posts every finding
 
 [rereview]                     # retention.ts: days a closed pull request's review record is kept
 # keep_review_days = 7         # a whole number of days; 0 keeps them for ever

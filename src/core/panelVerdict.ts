@@ -15,6 +15,9 @@
 //                   question is a dropped finding whose verdict is `unsure`, whatever the examiner said or
 //                   whether it examined the finding: it is posted as a question. A refuted finding stays
 //                   `dropped`: a draft lists it, a Comment never does
+//                   findings    with `fold_duplicates` (on by default) findings the cross-examiner called the same
+//                               problem, inside one group, are one entry in these lists (the others are named by
+//                               the publisher); the counts above are still made from every finding
 //                   redactions  secrets and home paths the cleaning removed from the model's text
 //                   tooBig      false: a diff too big for a review ends before the panel runs
 //
@@ -22,6 +25,8 @@
 // gives no verdict. So does a finding whose text would change under the cleaning again. The findings
 // leave as plain `CleanedFinding`s: the lens, the examiner and the verifier's remarks stay behind.
 
+import { foldDuplicates } from './foldDuplicates.js'
+import type { SamePair } from './foldDuplicates.js'
 import { asCleanedFinding } from './publisher.js'
 import type { CleanedFinding, PublishFindings } from './publisher.js'
 import type { Finding } from './findings.js'
@@ -88,7 +93,25 @@ function notOpenedOf(panel: PanelResult): string[] {
 
 const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
 
-export function panelVerdict(panel: PanelResult): PanelVerdict {
+/** Every "this is the same problem as that" the cross-examiner gave, as pairs of finding ids. */
+function samePairs(panel: PanelResult): SamePair[] {
+  const pairs: SamePair[] = []
+  for (const finding of [...panel.blocking, ...panel.nits, ...panel.dropped]) {
+    const other = finding.examiner?.sameAs
+    if (typeof other === 'string') pairs.push([finding.id, other])
+  }
+  return pairs
+}
+
+/**
+ * `foldDuplicates` (on unless a caller says otherwise) posts findings the examiner linked as one problem, inside
+ * one group, as one entry: only the lists in `findings` get shorter. Every count in `verdict` is taken from all of
+ * them either way.
+ */
+export function panelVerdict(
+  panel: PanelResult,
+  options: { foldDuplicates?: boolean } = {},
+): PanelVerdict {
   if (inconsistencies(panel).length > 0) return { ok: false }
   const blocking = cleaned(panel.blocking)
   const questions = cleaned(panel.dropped.filter(isQuestion))
@@ -102,9 +125,17 @@ export function panelVerdict(panel: PanelResult): PanelVerdict {
     reasons.push(FORBIDDEN_TOOL_REASON)
   }
   const { secrets, homePaths } = panel.signals
+  const all: PublishFindings = { blocking, questions, dropped, nits }
+  const folded =
+    options.foldDuplicates === false ? null : foldDuplicates(all, panel.groups, samePairs(panel))
   return {
     ok: true,
-    findings: { blocking, questions, dropped, nits },
+    findings:
+      folded === null
+        ? all
+        : Object.keys(folded.folded).length === 0
+          ? folded.lists
+          : { ...folded.lists, folded: folded.folded },
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
     deleted: unique(
       panel.coverage.notOpened.filter((file) => file.reason === 'deleted').map((file) => file.path),

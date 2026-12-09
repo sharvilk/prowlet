@@ -19,6 +19,7 @@
 //   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
 //   [review]     trace, trace_model, tiebreak_model: the trace pass and the tie-break pass (reviewSettings.ts)
 //   [needs_you]  lenses_disagree: a tie-break pass or a stop when the lenses split on the nit line (reviewSettings.ts)
+//   [publishing] fold_duplicates (post findings the examiner called the same problem as one entry; true) (publishingSettings.ts)
 //   [rereview]   keep_review_days (days a closed pull request's review record is kept; 7, or 0 for ever) (retention.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:
@@ -61,6 +62,8 @@ import {
   resolveReview,
 } from './reviewSettings.js'
 import type { ReviewSettings } from './reviewSettings.js'
+import { PUBLISHING_KEYS, describePublishing, resolvePublishing } from './publishingSettings.js'
+import type { PublishingSettings } from './publishingSettings.js'
 import { REREVIEW_KEYS, describeRereview, resolveRereview } from './retention.js'
 import type { RereviewSettings } from './retention.js'
 import { resolveScheduleConfig } from './scheduler.js'
@@ -85,6 +88,8 @@ export type ProwletConfig = {
   timeouts: Timeouts
   retries: Retries
   review: ReviewSettings
+  /** What a posted review lists (`[publishing]`). */
+  publishing: PublishingSettings
   /** How long a closed pull request's review record is kept (`[rereview] keep_review_days`). */
   rereview: RereviewSettings
 }
@@ -134,6 +139,7 @@ const TOP_LEVEL = [
   'retries',
   'review',
   'needs_you',
+  'publishing',
   'rereview',
 ]
 /** The keys a syntax error may name: text from the file is never put in a message otherwise. */
@@ -159,6 +165,7 @@ const KNOWN_KEYS = new Set([
   ...Object.values(RETRY_KEYS).map((key) => `retries.${key}`),
   ...REVIEW_KEYS.map((key) => `review.${key}`),
   ...NEEDS_YOU_KEYS.map((key) => `needs_you.${key}`),
+  ...Object.values(PUBLISHING_KEYS).map((key) => `publishing.${key}`),
   ...Object.values(REREVIEW_KEYS).map((key) => `rereview.${key}`),
 ])
 const NOTIFY_KEYS = ['macos', 'webhook']
@@ -354,6 +361,7 @@ export function resolveUnpinnedConfig(
   const retries = resolveTable(root, 'retries', resolveRetries, add)
   const lensesDisagree = resolveTable(root, 'needs_you', resolveNeedsYou, add)
   const review = { ...resolveTable(root, 'review', resolveReview, add), lensesDisagree }
+  const publishing = resolveTable(root, 'publishing', resolvePublishing, add)
   const rereview = resolveTable(root, 'rereview', resolveRereview, add)
 
   if (issues.length > 0 || schedule === undefined) {
@@ -374,6 +382,7 @@ export function resolveUnpinnedConfig(
       timeouts,
       retries,
       review,
+      publishing,
       rereview,
     },
   }
@@ -390,6 +399,7 @@ export function describeSettings(config: ProwletConfig): string[] {
     ...describeLimits(config.limits),
     ...describeGiveUp(config.timeouts, config.retries),
     ...describeReview(config.review),
+    ...describePublishing(config.publishing),
     ...describeRereview(config.rereview),
   ]
 }
