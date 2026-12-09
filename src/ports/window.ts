@@ -30,6 +30,7 @@ import {
   REQUEST_TIMEOUT_MS,
   TOKEN_SHAPE,
   WINDOW_TOKEN_NAME,
+  privateFolderSentence,
 } from '../core/localApi.js'
 import type {
   LocalApiHandle,
@@ -89,16 +90,18 @@ export async function issueToken(folder: string, files: FilePort): Promise<strin
 export const randomId = (): string => randomBytes(32).toString('base64url')
 
 /**
- * The token file as it is now. The state folder must be the owner's and not writable by group or others; the file is
- * opened once without following a link and judged from that handle (a regular file, the owner's, no group or other
+ * The token file as it is now. The state folder must be the owner's with no group or other permission bit; the file is
+ * opened once without following a link (and without waiting on a pipe) and judged from that handle (a regular file, the owner's, no group or other
  * permission bit, shaped like a token) and read from the same handle, so nothing can change between the check and the
  * read. Anything else about the file or folder is `invalid`; an I/O error that says nothing about them is `unreadable`.
- * `uid` is the owner's id (the process's own unless a test says otherwise; undefined where there are no user ids).
+ * `uid` is the owner's id (the process's own unless a test says otherwise; undefined where there are no user ids);
+ * `opener` is `fs.open` unless a test stands in for it.
  */
 export async function keptToken(
   folder: string,
   files: FilePort,
   uid: number | undefined = process.getuid?.(),
+  opener: typeof open = open,
 ): Promise<TokenRead> {
   const real = await files.realpath(folder).catch(() => undefined)
   const info = real === undefined ? undefined : await files.stat(real).catch(() => undefined)
@@ -107,13 +110,16 @@ export async function keptToken(
     info === undefined ||
     info.kind !== 'dir' ||
     (uid !== undefined && info.uid !== uid) ||
-    (info.mode & 0o022) !== 0
+    (info.mode & 0o077) !== 0
   ) {
     return { state: 'invalid', cause: 'folder' }
   }
   let handle: FileHandle
   try {
-    handle = await open(join(real, WINDOW_TOKEN_NAME), constants.O_RDONLY | constants.O_NOFOLLOW)
+    handle = await opener(
+      join(real, WINDOW_TOKEN_NAME),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    )
   } catch (error) {
     return INVALID_WHEN_OPENING.has((error as NodeJS.ErrnoException).code ?? '')
       ? { state: 'invalid', cause: 'file' }
@@ -253,7 +259,7 @@ export function nodeWindow(deps: {
         kept.cause === 'folder' &&
         (await deps.files.exists(deps.folder))
       ) {
-        throw new Error('the state folder must belong to you and not be writable by others')
+        throw new Error(privateFolderSentence(deps.folder))
       }
       const token = kept.state === 'ok' ? kept.token : await issueToken(deps.folder, deps.files)
       // A new start has no live codes, so any launcher file left by an earlier run is spent.

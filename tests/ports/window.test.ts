@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import type { open as fsOpen } from 'node:fs/promises'
 import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
@@ -26,6 +27,7 @@ import {
 import type { LocalApiHandle, LocalApiRequest } from '../../src/core/localApi.js'
 import type { WindowServer } from '../../src/core/ports.js'
 import { nodeFiles } from '../../src/ports/files.js'
+import { nodeProcesses } from '../../src/ports/process.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import {
   WINDOW_TOKEN_NAME,
@@ -767,9 +769,44 @@ describe('reading the token file', () => {
     }
   })
 
-  it("rejects a state folder that others can write or that is not the owner's, and a missing one", async () => {
+  it('answers unreadable when opening fails for a reason that says nothing about the file', async () => {
     await writeFile(file(), good, { mode: 0o600 })
-    for (const mode of [0o770, 0o707, 0o777]) {
+    for (const code of ['EIO', 'EMFILE']) {
+      const failing = (() =>
+        Promise.reject(Object.assign(new Error('fails'), { code }))) as unknown as typeof fsOpen
+      assert.deepEqual(
+        await keptToken(dir, nodeFiles, process.getuid?.(), failing),
+        { state: 'unreadable' },
+        code,
+      )
+    }
+  })
+
+  it('refuses to start on a 0755 folder, and says how to fix that folder', async () => {
+    await chmod(dir, 0o755)
+    await assert.rejects(
+      nodeWindow({ folder: dir, files: nodeFiles }).token(),
+      new RegExp(`must belong to you with no access for others; run .chmod 700 ${dir}.`),
+    )
+    await chmod(dir, 0o700)
+    await writeFile(file(), good, { mode: 0o600 })
+    assert.equal(await nodeWindow({ folder: dir, files: nodeFiles }).token(), good)
+  })
+
+  it('does not wait on a pipe in place of the token file', { timeout: 5000 }, async (t) => {
+    const made = await nodeProcesses
+      .run('mkfifo', [file()], { cwd: dir, env: { PATH: process.env.PATH }, timeoutMs: 5000 })
+      .catch(() => undefined)
+    if (made === undefined || made.exit.code !== 0) {
+      t.skip('mkfifo is not available')
+      return
+    }
+    assert.deepEqual(await keptToken(dir, nodeFiles), invalidFile)
+  })
+
+  it("rejects a state folder that others can see into, can write, or that is not the owner's, and a missing one or that is not the owner's, and a missing one", async () => {
+    await writeFile(file(), good, { mode: 0o600 })
+    for (const mode of [0o770, 0o707, 0o777, 0o755, 0o750, 0o705]) {
       await chmod(dir, mode)
       assert.deepEqual(await keptToken(dir, nodeFiles), invalidFolder, mode.toString(8))
     }

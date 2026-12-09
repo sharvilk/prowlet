@@ -64,11 +64,11 @@ request that PRowlet refuses with a clear message.
 that comes next. Its threat model:
 
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
-  `~/.prowlet/window-token` (mode 0600), kept across restarts (it signs the window's session cookie), replaced by `prowlet window sign-out`, and replaced by the service itself when the file goes missing or stops being the owner's private regular file (the service refuses a symlink and reads the file without following links, and keeps no window session while `~/.prowlet` is not the owner's or can be written by others). It never goes to a browser. `prowlet open`
+  `~/.prowlet/window-token` (mode 0600), kept across restarts (it signs the window's session cookie), replaced by `prowlet window sign-out`, and replaced by the service itself when the file goes missing or stops being the owner's private regular file (the service refuses a symlink and reads the file without following links, and keeps no window session while `~/.prowlet` does not belong to the owner with no access for others (`chmod 700 ~/.prowlet`)). It never goes to a browser. `prowlet open`
   reads it and gets a **one-time code** from the service (32 random bytes, valid 60 seconds, usable once, at most 4 waiting,
   kept in memory). It writes a **launcher file** (`window-open-<id>.html`, mode 0600, the id an HMAC of the code keyed by the token, so the file name, which another account can see on the browser's command line, reveals nothing about the code) into the state folder, which it
-  first checks is owned by the user and mode 0700 (if the state folder is a symlink it follows it and checks the folder the
-  link leads to; it also checks the token file is the user's and private, and refuses with
+  first checks belongs to the user with no group or other permission bit (if the state folder is a symlink it follows it and checks the folder the
+  link leads to; it reads the token with the service's own reader, which opens the file once without following links or waiting on a pipe, and refuses with
   a sentence otherwise), and starts the browser at that file. The file holds a form that posts the code to `POST /open`;
   the service spends the code and answers `303` to `/` with a signed session (`v1.<issue time>.<HMAC-SHA256 of the issue time keyed by the token>`, kept
   nowhere, valid 12 hours, renewed while the window is in use) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie.

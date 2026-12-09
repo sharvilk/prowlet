@@ -621,8 +621,8 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
 
 - The code is kept off the browser's command line on purpose: on a Mac another user account can read the arguments of
   your processes, so an address with the code in it could be used by them first. `prowlet open` checks, before it writes
-  anything, that the state folder is yours and closed to other users (mode 0700) and that the token file is yours and
-  private, and refuses with one sentence if not (a state folder that is a symlink is followed, and the folder it leads to is the
+  anything, that the state folder must belong to you with no access for others (`chmod 700 ~/.prowlet`) and that the service's own
+  reader accepts the token file (yours, private, not a link, exactly 43 characters), and refuses with one sentence if not (a state folder that is a symlink is followed, and the folder it leads to is the
   one checked). The command returns as soon as the service has spent the code, which removes the launcher file, and
   waits 10 seconds at most; if the browser takes longer than that to read the file it shows a missing-file page, so run
   `prowlet open` again. Every launch has its own file name, so Chrome may not remember the window's size and position

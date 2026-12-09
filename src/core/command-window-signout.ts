@@ -4,10 +4,10 @@
 //                                  mode 0600)──►  every session cookie, which is signed with the old token, is refused
 //
 // The command writes a token whether or not there was one, so it always ends the sessions of a service that still
-// holds an older token. The running service looks in the token file again at most once a second, so a window that refreshes within about a
-// second still gets in on its old cookie and every one after that gets the "needs a new link" page. `prowlet open`
-// then works with the new token. Nothing is sent to the service, and the command works the same when the service is
-// stopped: the next start keeps the new token.
+// holds an older token. The running service looks in the token file again at most once a second, so a window that
+// refreshes within about a second may still get in on its old cookie, and every request after that gets the "needs a
+// new link" page. `prowlet open` then works with the new token. Nothing is sent to the service, and the command works
+// the same when the service is stopped: the next start keeps the new token.
 
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, usage } from './command-common.js'
