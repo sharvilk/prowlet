@@ -31,7 +31,9 @@ import {
   WINDOW_TOKEN_NAME,
   hmacHex,
   issueToken,
-  newSessionId,
+  hmacBase64Url,
+  keptToken,
+  randomId,
   nodeWindow,
   requestListener,
   safeEqual,
@@ -100,6 +102,7 @@ function call(
 async function serve(
   limitMs?: number,
   pageFolder: string = PAGE_FOLDER,
+  now: () => number = () => Date.parse('2026-11-25T21:00:00Z'),
 ): Promise<{ port: number; token: string }> {
   const files = nodeFiles
   const window = nodeWindow({
@@ -115,7 +118,8 @@ async function serve(
   const handle = createLocalApi({
     token,
     safeEqual: window.safeEqual,
-    newSessionId: window.newSessionId,
+    sessionMac: window.sessionMac,
+    readToken: window.readToken,
     randomId: window.randomId,
     hmac: window.hmac,
     pages: await window.pages(),
@@ -124,7 +128,7 @@ async function serve(
       inspect: () => Promise.resolve({ held: true, pid: 1 }),
       acquire: () => Promise.reject(new Error('no')),
     },
-    clock: { now: () => Date.parse('2026-11-25T21:00:00Z') },
+    clock: { now },
     actions: NO_ACTIONS,
     refused: () => undefined,
   })
@@ -195,10 +199,10 @@ describe('the server on the wire', () => {
     assert.match(
       setCookie,
       new RegExp(
-        `^${SESSION_COOKIE}=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}$`,
+        `^${SESSION_COOKIE}=v1\\.[0-9]{13}\\.[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}$`,
       ),
     )
-    assert.equal(setCookie.includes(token), false, 'the cookie is a session id, not the token')
+    assert.equal(setCookie.includes(token), false, 'the cookie is a signed session, not the token')
     const cookie = setCookie.split(';')[0] as string
 
     const answers: Answer[] = []
@@ -591,8 +595,8 @@ describe('the peer address', () => {
     const real = createLocalApi({
       token: 'T'.repeat(43),
       safeEqual,
-      newSessionId,
-      randomId: newSessionId,
+      sessionMac: hmacBase64Url,
+      randomId,
       hmac: hmacHex,
       pages: null,
       read: () => {
@@ -629,7 +633,26 @@ describe('the token file', () => {
     assert.equal((await readFile(path(), 'utf8')).trim(), token)
   })
 
-  it('is new at every start: the old token is replaced in the file, mode still 0600', async () => {
+  it('is kept by a start when it is a private, token-shaped file, and made new when it is not', async () => {
+    const folder = join(dir, 'state')
+    const first = await nodeWindow({ folder, files: nodeFiles }).token()
+    assert.equal(await nodeWindow({ folder, files: nodeFiles }).token(), first)
+    assert.equal((await stat(path())).mode & 0o777, 0o600)
+    // open to others: not kept, replaced with a private one
+    await chmod(path(), 0o644)
+    const second = await nodeWindow({ folder, files: nodeFiles }).token()
+    assert.notEqual(second, first)
+    assert.equal((await stat(path())).mode & 0o777, 0o600)
+    assert.equal((await readFile(path(), 'utf8')).trim(), second)
+    // not shaped like a token: replaced
+    await writeFile(path(), 'short', { mode: 0o600 })
+    const third = await nodeWindow({ folder, files: nodeFiles }).token()
+    assert.match(third, /^[A-Za-z0-9_-]{43}$/)
+    assert.notEqual(third, second)
+    assert.equal(await keptToken(join(dir, 'nowhere'), nodeFiles), null)
+  })
+
+  it('is replaced by issueToken: the old token is gone from the file, mode still 0600', async () => {
     const folder = join(dir, 'state')
     const first = await issueToken(folder, nodeFiles)
     await chmod(path(), 0o644)
@@ -637,10 +660,6 @@ describe('the token file', () => {
     assert.notEqual(second, first)
     assert.equal((await stat(path())).mode & 0o777, 0o600)
     assert.equal((await readFile(path(), 'utf8')).trim(), second)
-    await writeFile(path(), 'short', { mode: 0o600 })
-    const third = await issueToken(folder, nodeFiles)
-    assert.match(third, /^[A-Za-z0-9_-]{43}$/)
-    assert.notEqual(third, second)
   })
 
   it('removes the launcher files an earlier run left when the service starts, and nothing else', async () => {
@@ -660,28 +679,41 @@ describe('the token file', () => {
     assert.notEqual(a, b)
   })
 
-  it("two starts give two tokens, and the first start's token is refused by the second", async () => {
-    const first = await serve()
-    const second = await serve()
-    assert.notEqual(first.token, second.token)
-    assert.equal((await readFile(join(dir, WINDOW_TOKEN_NAME), 'utf8')).trim(), second.token)
-    const mint = (port: number, token: string): Promise<Answer> =>
-      call(port, {
-        method: 'POST',
-        path: '/api/code',
-        headers: { Authorization: `Bearer ${token}` },
-        body: '{}',
-      })
-    assert.equal((await mint(second.port, first.token)).status, 403)
-    assert.equal((await mint(second.port, second.token)).status, 200)
+  it('a second start keeps the token, so a cookie from before the restart is still accepted; a replaced file ends it', async () => {
+    let now = Date.parse('2026-11-25T21:00:00Z')
+    const clock = (): number => now
+    const first = await serve(undefined, PAGE_FOLDER, clock)
+    const posted = await redeem(first.port, first.token)
+    const cookie = (posted.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
+    const second = await serve(undefined, PAGE_FOLDER, clock)
+    assert.equal(second.token, first.token)
+    const read = (port: number): Promise<Answer> =>
+      call(port, { method: 'GET', path: '/api/health', headers: { Cookie: cookie } })
+    assert.equal((await read(second.port)).status, 200)
+    // `prowlet window sign-out` replaces the file; the running service picks it up within a second
+    const replaced = randomId()
+    await nodeFiles.writeAtomic(join(dir, WINDOW_TOKEN_NAME), replaced, 0o600)
+    now += 1000
+    assert.equal((await read(second.port)).status, 403)
+    assert.equal((await codeFor(second.port, replaced)).length > 0, true)
   })
 })
 
-describe('session ids', () => {
+describe('random ids', () => {
   it('are 43 base64url characters of 32 random bytes, a new one every time', () => {
-    const ids = new Set(Array.from({ length: 50 }, () => newSessionId()))
+    const ids = new Set(Array.from({ length: 50 }, () => randomId()))
     assert.equal(ids.size, 50)
     for (const id of ids) assert.match(id, /^[A-Za-z0-9_-]{43}$/)
+  })
+})
+
+describe('the session MAC', () => {
+  it('is HMAC-SHA256 as 43 base64url characters, different for another key or text', () => {
+    const mac = hmacBase64Url('key', 'text')
+    assert.match(mac, /^[A-Za-z0-9_-]{43}$/)
+    assert.equal(mac, hmacBase64Url('key', 'text'))
+    assert.notEqual(mac, hmacBase64Url('key2', 'text'))
+    assert.notEqual(mac, hmacBase64Url('key', 'text2'))
   })
 })
 

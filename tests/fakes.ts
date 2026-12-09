@@ -169,8 +169,6 @@ export type FakeWindow = WindowPort & {
   result: WindowListen | undefined
   /** Makes `token` reject. */
   tokenFails: boolean
-  /** How many session ids were handed out. */
-  sessions: number
   /** How many one-time codes or nonces were handed out. */
   ids: number
   /** Makes `pages` reject. */
@@ -222,8 +220,8 @@ export function fakeWindow(token = 'fake-token'): FakeWindow {
     result: undefined,
     tokenFails: false,
     pid: 4242,
-    newSessionId: () => `session-${++fake.sessions}`,
-    sessions: 0,
+    sessionMac: (key, text) => createHmac('sha256', key).update(text).digest('base64url'),
+    readToken: () => Promise.resolve(token),
     ids: 0,
     pagesFail: false,
     randomId: () => `id-${++fake.ids}-0123456789abcdef`,

@@ -353,6 +353,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet inbox` | what needs you, what finished lately, and whether PRowlet is healthy (`--json` for programs) |
 | `prowlet queue` | the pull requests by state: reviewing, queued, backlog, failed |
 | `prowlet tui` | the whole of PRowlet in a full-screen terminal: inbox, one pull request, activity, and the actions below (`--plain` for no colour) |
+| `prowlet window sign-out` | signs every open PRowlet window out at once (see [The window](#the-window)) |
 | `prowlet open` | opens the PRowlet window (see [The window](#the-window)); `--print` prints its one-use address instead. `prowlet ui` is another name for it |
 | `prowlet restart` | restarts the background service, whatever version it is (after an update, or a change to `config.toml`); it says so when no service is installed |
 | `prowlet dismiss <owner/repo#N \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
@@ -631,6 +632,11 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
   only on a Mac where nobody else is signed in, or when you paste it into your own browser at once: anyone who sees the
   address first can use it. When you paste it, the page removes the code from the address and sends it to the service
   itself, also when you paste it into a tab that already shows "Open PRowlet again".
+- **A window stays open across a restart.** Its sign-in is a cookie signed with a token that stays in `~/.prowlet`
+  (mode 0600), so `prowlet restart` or an upgrade does not end it: the window shows "Could not reach PRowlet" while the
+  service is down and carries on by itself when it is back. The cookie slides forward while the window is open and ends
+  after 12 hours of disuse; it stays HttpOnly, same-site and loopback only. `prowlet window sign-out` replaces the token and
+  ends every window's sign-in at once; each then shows "needs a new link" until you run `prowlet open`.
 - If the service is not running, or the window could not start (the port is in use, or its page files are missing from
   the install), `prowlet open` says so in one sentence and opens nothing; `prowlet status` shows the same. If another program is answering on the port, it says that and sends it nothing.
 - **What the window never does:** it never changes a setting, the approvals switch or a repository's publish or approve,
@@ -690,9 +696,9 @@ This is what the window (above) reads, and what the menu-bar icon described unde
  PRowlet service ──reads──► its state database      (never GitHub, never your GitHub token)
 ```
 
-- **The token** is made fresh at every start and kept in `~/.prowlet/window-token` (readable by you only, mode 0600).
+- **The token** is made once and kept across restarts in `~/.prowlet/window-token` (readable by you only, mode 0600).
   Only a program that can read that file can ask for a one-time code, and a code is traded once for a session cookie that
-  holds a random session id, not the token, and that ends after 12 hours or when the service restarts. Without a live
+  holds a time and a MAC made with the token, never the token, and that ends after 12 hours without use or when `prowlet window sign-out` replaces the token. Without a valid
   cookie, every `/api` request is refused. `/api/settings` shows the settings read only, never a token, a path or the
   address of a webhook.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.

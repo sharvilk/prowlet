@@ -731,7 +731,8 @@ describe('prowlet open against the real server and client', () => {
     const handle = createLocalApi({
       token,
       safeEqual: window.safeEqual,
-      newSessionId: window.newSessionId,
+      sessionMac: window.sessionMac,
+      readToken: window.readToken,
       randomId: window.randomId,
       hmac: window.hmac,
       pages: await window.pages(),

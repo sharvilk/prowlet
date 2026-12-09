@@ -37,13 +37,12 @@ import {
 } from './launcher.js'
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, usage, withState } from './command-common.js'
-import { WINDOW_RESTART, WINDOW_TOKEN_NAME, windowProof } from './localApi.js'
+import { TOKEN_SHAPE, WINDOW_RESTART, WINDOW_TOKEN_NAME, windowProof } from './localApi.js'
 import type { State } from './command-common.js'
 import type { WatchState } from './watch-types.js'
 
 const SYNOPSIS = 'open [--print]'
 const CODE = /^[A-Za-z0-9_-]{16,128}$/
-const TOKEN = /^[A-Za-z0-9_-]{20,128}$/
 
 const UNREADABLE_FOLDER =
   'the state folder can be read by other users; run `chmod 700` on it, then try again'
@@ -149,7 +148,7 @@ async function open({ config, store, context }: State, print: boolean): Promise<
     )
   }
   const token = ((await setup.files.read(tokenPath)) ?? '').trim()
-  if (!TOKEN.test(token)) {
+  if (!TOKEN_SHAPE.test(token)) {
     return fail(
       context,
       'the window token file is not a token; run `prowlet restart` to make a new one',

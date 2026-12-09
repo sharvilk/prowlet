@@ -64,15 +64,16 @@ request that PRowlet refuses with a clear message.
 that comes next. Its threat model:
 
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
-  `~/.prowlet/window-token` (mode 0600), replaced by a new one at every `start`. It never goes to a browser. `prowlet open`
+  `~/.prowlet/window-token` (mode 0600), kept across restarts (it signs the window's session cookie) and replaced by `prowlet window sign-out`. It never goes to a browser. `prowlet open`
   reads it and gets a **one-time code** from the service (32 random bytes, valid 60 seconds, usable once, at most 4 waiting,
   kept in memory). It writes a **launcher file** (`window-open-<id>.html`, mode 0600, the id an HMAC of the code keyed by the token, so the file name, which another account can see on the browser's command line, reveals nothing about the code) into the state folder, which it
   first checks is owned by the user and mode 0700 (if the state folder is a symlink it follows it and checks the folder the
   link leads to; it also checks the token file is the user's and private, and refuses with
   a sentence otherwise), and starts the browser at that file. The file holds a form that posts the code to `POST /open`;
-  the service spends the code and answers `303` to `/` with a random session id (32 random bytes, kept in memory, valid 12
-  hours, at most 16 alive, the oldest dropped first) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie. Every `/api`
-  request needs a live session id, compared in constant time. A restart ends every session and every code. The old swap
+  the service spends the code and answers `303` to `/` with a signed session (`v1.<issue time>.<HMAC-SHA256 of the issue time keyed by the token>`, kept
+  nowhere, valid 12 hours, renewed while the window is in use) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie.
+  Every `/api` request needs a session whose MAC matches, compared in constant time. A restart ends every code but no
+  session; `prowlet window sign-out` replaces the token and ends every session. The old swap
   of the token itself for a session was removed: nothing needs it any more.
 - **`POST /open` is a top-level form navigation only.** It accepts a request only when `Sec-Fetch-Mode` is `navigate`,
   `Sec-Fetch-Dest` is `document`, `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own

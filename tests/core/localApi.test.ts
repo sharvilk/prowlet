@@ -17,7 +17,6 @@ import {
   PULL_EVENT_ROWS,
   PULL_NOTIFICATION_ROWS,
   MAX_RESPONSE_CHARS,
-  MAX_SESSIONS,
   MAX_SESSION_BODY_BYTES,
   CODE_TTL_MS,
   MAX_CODES,
@@ -27,7 +26,11 @@ import {
   REFUSAL_LINES,
   REFUSAL_LOG_EVERY_MS,
   SESSION_COOKIE,
+  SESSION_LABEL,
+  SESSION_SKEW_MS,
+  SESSION_SLIDE_MS,
   SESSION_TTL_MS,
+  TOKEN_RECHECK_MS,
   USAGE_ATTEMPTS_SHOWN,
   createLocalApi,
   createRefusalLog,
@@ -35,6 +38,7 @@ import {
   windowSentence,
 } from '../../src/core/localApi.js'
 import type {
+  LocalApiDeps,
   LocalApiHandle,
   LocalApiRequest,
   LocalApiResponse,
@@ -59,6 +63,7 @@ import { formatLock } from '../../src/core/lockfile.js'
 import type { LockPort } from '../../src/core/lockfile.js'
 import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import { fileLock } from '../../src/ports/lockfile.js'
+import { hmacBase64Url, safeEqual } from '../../src/ports/window.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { FAKE_PAGES, fixedClock, recordingActions } from '../fakes.js'
 
@@ -69,8 +74,11 @@ const TOKEN = 'T'.repeat(43)
 const FAKE_GITHUB_TOKEN = 'ghp_0123456789abcdefghijklmnopqrstuvwxyzAB'
 const PORT = 4321
 const LOCK = { held: true as const, pid: 4123 }
-/** The first session id the rig hands out: the one the default request carries. */
-const SID = 'sid-1'
+/** The session cookie value for `token`, issued at `at` milliseconds. */
+const signed = (token: string, at: number): string =>
+  `v1.${at}.${hmacBase64Url(token, `${SESSION_LABEL}${at}`)}`
+/** The session the default request carries: signed with the rig's token at the start of the test clock. */
+const SID = signed(TOKEN, T0)
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
 
 let store: WatchStore
@@ -116,7 +124,6 @@ function rig(options: { login?: boolean; pages?: PageFiles | null; lock?: LockPo
   const reads: string[] = []
   let settings = config()
   const clock = fixedClock(T0)
-  let minted = 0
   let actionResult = { exit: 0, message: 'done' }
   const recorded = recordingActions()
   const actions = {
@@ -141,8 +148,8 @@ function rig(options: { login?: boolean; pages?: PageFiles | null; lock?: LockPo
   let counted = count(store)
   const raw = createLocalApi({
     token: TOKEN,
-    safeEqual: (a, b) => a === b,
-    newSessionId: () => `sid-${++minted}`,
+    safeEqual,
+    sessionMac: hmacBase64Url,
     randomId: () => `code-${++codesMade}-abcdefghijklmnop`,
     hmac: hmacOf,
     pages: pagesFor === undefined ? FAKE_PAGES : pagesFor,
@@ -354,7 +361,7 @@ describe('the guards', () => {
     assert.deepEqual(r.refusals, ['code'])
   })
 
-  it('answers a redeem with 303 to / and a session id in an HttpOnly, SameSite=Strict, Path=/ cookie with a 12 hour life', async () => {
+  it('answers a redeem with 303 to / and a signed session in an HttpOnly, SameSite=Strict, Path=/ cookie with a 12 hour life', async () => {
     const r = rig({ login: false })
     const answer = await r.handle(session(await r.mint()))
     assert.equal(answer.status, 303)
@@ -362,8 +369,9 @@ describe('the guards', () => {
     assert.deepEqual(answer.headers, { Location: '/' })
     assert.equal(
       answer.setCookie,
-      `${SESSION_COOKIE}=${SID}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`,
+      `${SESSION_COOKIE}=${signed(TOKEN, T0)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`,
     )
+    assert.match(signed(TOKEN, T0), /^v1\.\d{13}\.[A-Za-z0-9_-]{43}$/)
     assert.equal(SESSION_TTL_MS, 12 * HOUR)
     assert.equal(answer.setCookie?.includes(TOKEN), false, 'the cookie never carries the token')
     assert.equal((await r.handle(request())).status, 200)
@@ -385,17 +393,156 @@ describe('the guards', () => {
     assert.equal((await r.handle(request())).status, 403)
   })
 
-  it('keeps at most 16 sessions: minting one more drops the oldest', async () => {
-    const r = rig()
-    for (let n = 2; n <= MAX_SESSIONS + 1; n++) {
-      const answer = await r.handle(session(await r.mint()))
-      assert.match(answer.setCookie ?? '', new RegExp(`^${SESSION_COOKIE}=sid-${n};`))
+  it('keeps no session in memory: a cookie one handler signed is accepted by a new handler with the same token (a restart)', async () => {
+    const before = bare()
+    const code = (await before.mint()) as string
+    const redeemed = await before.handle(session(code))
+    const cookie = (redeemed.setCookie ?? '').split(';')[0] as string
+    assert.match(cookie, new RegExp(`^${SESSION_COOKIE}=v1\\.`))
+    const after = bare()
+    assert.equal((await after.handle(request({ cookie }))).status, 200)
+    const other = bare({ token: 'O'.repeat(43) })
+    assert.equal((await other.handle(request({ cookie }))).status, 403)
+  })
+
+  it('compares the MAC in constant time, and only a cookie of the right shape reaches the comparison', async () => {
+    const compared: string[][] = []
+    const spy = bare({
+      safeEqual: (a, b) => {
+        compared.push([a, b])
+        return safeEqual(a, b)
+      },
+    })
+    const good = signed(TOKEN, T0)
+    assert.equal((await spy.handle(request({ cookie: `${SESSION_COOKIE}=${good}` }))).status, 200)
+    assert.equal(compared.length, 1)
+    const [given, expected] = compared[0] as string[]
+    assert.equal(given, expected)
+    assert.equal(given?.length, 43)
+    compared.length = 0
+    for (const junk of ['v1.1.x', `${good}.x`, `${good}AA`, '', 'v1..abc']) {
+      assert.equal(
+        (await spy.handle(request({ cookie: `${SESSION_COOKIE}=${junk}` }))).status,
+        403,
+        junk,
+      )
     }
-    assert.equal(MAX_SESSIONS, 16)
-    const cookie = (n: number): string => `${SESSION_COOKIE}=sid-${n}`
-    assert.equal((await r.handle(request({ cookie: cookie(1) }))).status, 403, 'the oldest is gone')
-    assert.equal((await r.handle(request({ cookie: cookie(2) }))).status, 200)
-    assert.equal((await r.handle(request({ cookie: cookie(MAX_SESSIONS + 1) }))).status, 200)
+    assert.deepEqual(compared, [], 'a malformed value is refused before any comparison')
+  })
+
+  it('refuses a cookie that was tampered with: another time, another MAC, another version, extra parts, a long MAC', async () => {
+    const r = bare()
+    const [version, time, mac] = signed(TOKEN, T0).split('.') as [string, string, string]
+    const flipped = `${mac.slice(0, -1)}${mac.endsWith('A') ? 'B' : 'A'}`
+    const tampered = [
+      `${version}.${Number(time) + 1}.${mac}`,
+      `${version}.${Number(time) - 1}.${mac}`,
+      `${version}.${time}.${flipped}`,
+      `v2.${time}.${mac}`,
+      `V1.${time}.${mac}`,
+      `${version}.${time}.${mac}.extra`,
+      `${version}.${time}.${mac}.`,
+      `${version}.${time}.${mac}A`,
+      `${version}.${time}.${mac.slice(1)}`,
+      `${version}.${time}.${'A'.repeat(300)}`,
+      `${version}.${'9'.repeat(30)}.${mac}`,
+      `${version}.-5.${mac}`,
+      `${version}.1e3.${mac}`,
+      `${version}.${time}`,
+      `${version}.${time}.${mac}.${mac}`,
+      mac,
+    ]
+    for (const cookie of tampered) {
+      assert.equal(
+        (await r.handle(request({ cookie: `${SESSION_COOKIE}=${cookie}` }))).status,
+        403,
+        cookie,
+      )
+    }
+    assert.equal(
+      (await r.handle(request({ cookie: `${SESSION_COOKIE}=${signed(TOKEN, T0)}` }))).status,
+      200,
+    )
+    assert.deepEqual(new Set(r.refusals), new Set(['cookie']))
+  })
+
+  it('refuses a session 12 hours after its last use, and not before', async () => {
+    const r = bare()
+    const cookie = `${SESSION_COOKIE}=${signed(TOKEN, T0)}`
+    r.clock.set(T0 + SESSION_TTL_MS - 1)
+    assert.equal((await r.handle(request({ cookie }))).status, 200)
+    r.clock.set(T0 + SESSION_TTL_MS)
+    assert.equal((await r.handle(request({ cookie }))).status, 403)
+    r.clock.set(T0 + SESSION_TTL_MS + 5 * HOUR)
+    assert.equal((await r.handle(request({ cookie }))).status, 403)
+  })
+
+  it('slides forward: an answer to a cookie older than 10 minutes carries a fresh one, a younger one does not', async () => {
+    const r = bare()
+    const old = `${SESSION_COOKIE}=${signed(TOKEN, T0)}`
+    assert.equal(SESSION_SLIDE_MS, 10 * MIN)
+    r.clock.set(T0 + SESSION_SLIDE_MS)
+    assert.equal((await r.handle(request({ cookie: old }))).setCookie, undefined)
+    r.clock.set(T0 + SESSION_SLIDE_MS + 1)
+    const slid = await r.handle(request({ cookie: old }))
+    assert.equal(slid.status, 200)
+    assert.equal(
+      slid.setCookie,
+      `${SESSION_COOKIE}=${signed(TOKEN, T0 + SESSION_SLIDE_MS + 1)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`,
+    )
+    // the fresh cookie outlives the old one by the time between them
+    const fresh = (slid.setCookie ?? '').split(';')[0] as string
+    r.clock.set(T0 + SESSION_TTL_MS + 5 * MIN)
+    assert.equal((await r.handle(request({ cookie: old }))).status, 403)
+    assert.equal((await r.handle(request({ cookie: fresh }))).status, 200)
+    // an answer that is not a 200 renews it too; a refusal never does
+    r.clock.set(T0 + SESSION_TTL_MS + 8 * MIN)
+    const missing = await r.handle(request({ cookie: fresh, target: '/api/nothing' }))
+    assert.equal(missing.status, 404)
+    assert.ok(missing.setCookie?.startsWith(`${SESSION_COOKIE}=v1.`))
+    const refused = await r.handle(request({ cookie: old }))
+    assert.equal(refused.status, 403)
+    assert.equal(refused.setCookie, undefined)
+  })
+
+  it('refuses a cookie issued more than a minute in the future, and accepts one within the skew', async () => {
+    const r = bare()
+    assert.equal(SESSION_SKEW_MS, 60_000)
+    const at = (ms: number): string => `${SESSION_COOKIE}=${signed(TOKEN, T0 + ms)}`
+    assert.equal((await r.handle(request({ cookie: at(SESSION_SKEW_MS) }))).status, 200)
+    assert.equal((await r.handle(request({ cookie: at(SESSION_SKEW_MS + 1) }))).status, 403)
+    assert.equal((await r.handle(request({ cookie: at(HOUR) }))).status, 403)
+  })
+
+  it('ends every session when the token is replaced in the file, within a second, and keeps the old token when the file cannot be read', async () => {
+    let file: string | null = TOKEN
+    const r = bare({ readToken: () => Promise.resolve(file) })
+    const old = `${SESSION_COOKIE}=${signed(TOKEN, T0)}`
+    assert.equal((await r.handle(request({ cookie: old }))).status, 200)
+    file = 'N'.repeat(43)
+    r.clock.set(T0 + TOKEN_RECHECK_MS - 1)
+    assert.equal(
+      (await r.handle(request({ cookie: old }))).status,
+      200,
+      'looked at once a second at most',
+    )
+    r.clock.set(T0 + TOKEN_RECHECK_MS)
+    assert.equal((await r.handle(request({ cookie: old }))).status, 403)
+    assert.equal(
+      (await r.handle(request({ cookie: `${SESSION_COOKIE}=${signed(file, T0)}` }))).status,
+      200,
+    )
+    // the new token also opens the code path, and the old one no longer does
+    assert.equal((await r.mintAnswer(file)).status, 200)
+    assert.equal((await r.mintAnswer(TOKEN)).status, 403)
+    // a file that cannot be read leaves the token in force
+    file = null
+    r.clock.set(T0 + 10 * TOKEN_RECHECK_MS)
+    assert.equal(
+      (await r.handle(request({ cookie: `${SESSION_COOKIE}=${signed('N'.repeat(43), T0)}` })))
+        .status,
+      200,
+    )
   })
 
   it('answers a redeem body that is not exactly one code with 400, a wrong content type with 400, and a large one with 413', async () => {
@@ -1645,8 +1792,8 @@ describe('the actions', () => {
     // a rig whose first action waits: build a second handler over the same store
     const raw = createLocalApi({
       token: TOKEN,
-      safeEqual: (a, b) => a === b,
-      newSessionId: () => SID,
+      safeEqual,
+      sessionMac: hmacBase64Url,
       randomId: () => 'code-abcdefghijklmnop',
       hmac: hmacOf,
       pages: FAKE_PAGES,
@@ -1789,3 +1936,49 @@ describe('the API served by the lock holder', () => {
     assert.equal(health.service.running, false)
   })
 })
+
+/** A handler with no pre-made session over the test store, for the tests of the signed cookie; `over` replaces any dependency. */
+function bare(over: Partial<LocalApiDeps> = {}): {
+  handle: LocalApiHandle
+  clock: ReturnType<typeof fixedClock>
+  refusals: RefusalKind[]
+  mint(): Promise<string>
+  mintAnswer(token: string): Promise<LocalApiResponse>
+} {
+  const clock = fixedClock(T0)
+  const refusals: RefusalKind[] = []
+  const handle = createLocalApi({
+    token: TOKEN,
+    safeEqual,
+    sessionMac: hmacBase64Url,
+    randomId: () => 'code-abcdefghijklmnop',
+    hmac: hmacOf,
+    pages: FAKE_PAGES,
+    read: () => ({ config: config(), store }),
+    lock: {
+      inspect: () => Promise.resolve(LOCK),
+      acquire: () => Promise.reject(new Error('the API never takes the lock')),
+    },
+    actions: recordingActions().actions,
+    clock,
+    refused: (kind) => refusals.push(kind),
+    ...over,
+  })
+  const mintAnswer = (token: string): Promise<LocalApiResponse> =>
+    handle(
+      request({
+        method: 'POST',
+        target: '/api/code',
+        cookie: undefined,
+        authorization: `Bearer ${token}`,
+      }),
+    )
+  return {
+    handle,
+    clock,
+    refusals,
+    mintAnswer,
+    mint: async () =>
+      (JSON.parse((await mintAnswer(over.token ?? TOKEN)).body) as { code: string }).code,
+  }
+}

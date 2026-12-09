@@ -10,6 +10,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet window sign-out` ends every open PRowlet window's sign-in at once: it replaces the window token and says
+  "Signed every PRowlet window out; run prowlet open to open one again."
+
+### Changed
+
+- An open PRowlet window keeps working across a restart or an upgrade. Its sign-in is now a cookie signed with the
+  window token, which a restart keeps, instead of a session held in the service's memory; it slides forward while the
+  window is open and ends after 12 hours of disuse. It stays HttpOnly, same-site and loopback only.
+
 ## [0.1.0-beta.9] - 2026-12-09
 
 ### Changed

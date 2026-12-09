@@ -601,17 +601,20 @@ its guards and every endpoint are in [../core/README.md](../core/README.md#the-l
 `network` on purpose).
 
 ```text
- start ─► window.token() ─► issueToken: <state folder>/window-token  (a new token each start: 43 base64url characters, mode 0600)
+ start ─► window.token() ─► issueToken: <state folder>/window-token  (kept across starts when private and token-shaped, else new: 43 base64url characters, mode 0600)
        └► window.listen({ port, handle }) ─► node:http server on 127.0.0.1, exclusive
               socket ─► requestListener ─► handle(request) ─► status + fixed headers + JSON
               (peer = socket.remoteAddress, port = socket.localPort: facts of the connection, never of a header)
 ```
 
 - **Launcher files:** `token()` also removes every `window-open-<id>.html` that an earlier `prowlet open` left in the state folder (`sweepLaunchers`, `core/launcher.ts`, age 0): a new start has no live codes, so any such file is spent. Only names of exactly that shape are touched; a failure to list or remove is ignored.
-- **Token:** every start (`issueToken`) writes a new token (`crypto.randomBytes(32)`) through `files.writeAtomic` (a
-  temporary file renamed into place) with mode 0600, making the folder 0700 if it is new, whatever the file held before
-  (an old token, a link, other content). The old token, and every session made with it, stops working at the restart.
-- **Session ids, codes and nonces:** `newSessionId` and `randomId` are each 32 random bytes as 43 base64url characters; the handler keeps sessions and one-time codes in memory. `hmac` is HMAC-SHA256 as hex (the server proof).
+- **Token:** a start keeps the token already in the file when it is a regular file, owned by this user, with no group or
+  other bit and shaped like a token (`keptToken`), so the session cookies it signed still work after a restart or an
+  upgrade. Otherwise (no file, an open mode, a link, other content) `issueToken` writes a new token
+  (`crypto.randomBytes(32)`) through `files.writeAtomic` (a temporary file renamed into place) with mode 0600, making the
+  folder 0700 if it is new, and the sessions of the old one end. `prowlet window sign-out` replaces the file the same way;
+  `readToken` (the same check) lets the running handler pick the new token up within a second.
+- **Codes, nonces and the session MAC:** `randomId` is 32 random bytes as 43 base64url characters; the handler keeps the one-time codes in memory and no session. `hmac` is HMAC-SHA256 as hex (the server proof); `sessionMac` is HMAC-SHA256 as base64url (the session cookie's MAC).
 - **The page:** `pages()` reads the five files named in `PAGE_FILES` (`core/localApi.ts`) from `pageFolder` (`DEFAULT_PAGE_FOLDER`: `dist/window` beside `dist/ports`, where `scripts/copy-window.mjs` puts the page's source from `src/window`) once, when the service starts, and rejects if any is missing; the handler serves them from memory, so no request reads a file. `readPageFiles(folder)` is exported for the smoke test, which loads the built folder.
 - **`pid`:** the id of the serving process (`process.pid`); `command-window.ts` records it in `windowStatus`.
 - **`safeEqual`:** SHA-256 of both texts, then `crypto.timingSafeEqual`, so the compare time does not depend on the

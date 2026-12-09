@@ -134,7 +134,8 @@ export async function openWindow(args: {
   const handle = createLocalApi({
     token,
     safeEqual: window.safeEqual,
-    newSessionId: window.newSessionId,
+    sessionMac: window.sessionMac,
+    readToken: window.readToken,
     randomId: window.randomId,
     hmac: window.hmac,
     pages,
@@ -144,8 +145,8 @@ export async function openWindow(args: {
     clock,
     refused: createRefusalLog({ clock, say }),
     // The launcher file of a spent code holds nothing live any more; remove it so `prowlet open` can return.
-    codeSpent: (code) => {
-      const name = launcherName(window.hmac, token, code)
+    codeSpent: (code, current) => {
+      const name = launcherName(window.hmac, current, code)
       void context.ports.setup.files.remove(`${app.paths.folder}/${name}`).catch(() => undefined)
     },
   })

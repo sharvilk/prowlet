@@ -269,10 +269,12 @@ export type WindowListen =
 export type WindowPort = {
   /** The id of the process serving the API; `status` and `doctor` show the window only while that process holds the lock. */
   pid: number
-  /** A new token (32 random bytes as base64url), written to the state folder, readable by the owner only, replacing the old one; also removes the launcher files an earlier run left. Rejects when the token file cannot be written. */
+  /** The token in the state folder when it is a private, token-shaped file (so a restart keeps the sessions it signed), else a new one (32 random bytes as base64url) written there readable by the owner only; also removes the launcher files an earlier run left. Rejects when the token file cannot be written. */
   token(): Promise<string>
-  /** A new random session id (32 random bytes as base64url). */
-  newSessionId(): string
+  /** The token file's content now; null when it is missing, not private to the owner or not shaped like a token. */
+  readToken(): Promise<string | null>
+  /** HMAC-SHA256 of `text` keyed by `key`, as base64url (the session cookie's MAC). */
+  sessionMac(key: string, text: string): string
   /** Whether the two texts are equal, in time that does not depend on where they differ. */
   safeEqual(a: string, b: string): boolean
   /** A new random one-time code or nonce (32 random bytes as base64url). */

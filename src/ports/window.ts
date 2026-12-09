@@ -1,7 +1,8 @@
 // The local API's HTTP side: an `node:http` server on 127.0.0.1 that gives each request to the pure handler
 // (core/localApi.ts), the install's token file, and the limits that keep a request from holding the service.
 //
-//   <state folder>/window-token   43 characters (32 random bytes, base64url), mode 0600, a new one at every start
+//   <state folder>/window-token   43 characters (32 random bytes, base64url), mode 0600; made when there is none, kept
+//                                 across restarts (it signs the session cookie), replaced by `prowlet window sign-out`
 //
 //   socket (127.0.0.1 only, at most 32 open) ─► requestListener ─► handle(request) ─► status, headers, JSON body
 //     │ idle 5 s (nothing, or half a header), else destroyed      │ 5 s from arrival to answer, else 503 and the socket is dropped
@@ -24,6 +25,7 @@ import {
   MAX_SESSION_BODY_BYTES,
   PAGE_FILES,
   REQUEST_TIMEOUT_MS,
+  TOKEN_SHAPE,
   WINDOW_TOKEN_NAME,
 } from '../core/localApi.js'
 import type {
@@ -59,9 +61,9 @@ export function safeEqual(a: string, b: string): boolean {
 }
 
 /**
- * A new token for this start, written to the state folder: whole, with mode 0600, through a temporary file renamed
- * into place, in a folder made 0700 when it did not exist. Whatever was there (an older token, a link, a file with
- * other content) is replaced, and the old token stops working.
+ * A new token, written to the state folder: whole, with mode 0600, through a temporary file renamed into place, in a
+ * folder made 0700 when it did not exist. Whatever was there (an older token, a link, a file with other content) is
+ * replaced, and the old token stops working. A start uses it only when `keptToken` finds none.
  */
 export async function issueToken(folder: string, files: FilePort): Promise<string> {
   const token = randomBytes(32).toString('base64url')
@@ -69,12 +71,30 @@ export async function issueToken(folder: string, files: FilePort): Promise<strin
   return token
 }
 
-/** A new random session id. */
-export const newSessionId = (): string => randomBytes(32).toString('base64url')
+/** A new random id: 32 random bytes as base64url (one-time codes and nonces). */
+export const randomId = (): string => randomBytes(32).toString('base64url')
+
+/**
+ * The token already in the state folder, when there is one worth keeping: a regular file, private to the owner, that
+ * is shaped like a token. Null otherwise, and then the caller makes a new one.
+ */
+export async function keptToken(folder: string, files: FilePort): Promise<string | null> {
+  const path = join(folder, WINDOW_TOKEN_NAME)
+  const info = await files.stat(path)
+  if (info === undefined || info.kind !== 'file' || (info.mode & 0o077) !== 0) return null
+  const uid = process.getuid?.()
+  if (uid !== undefined && info.uid !== uid) return null
+  const text = ((await files.read(path)) ?? '').trim()
+  return TOKEN_SHAPE.test(text) ? text : null
+}
 
 /** HMAC-SHA256 as hex. */
 export const hmacHex = (key: string, text: string): string =>
   createHmac('sha256', key).update(text).digest('hex')
+
+/** HMAC-SHA256 as base64url: the session cookie's MAC. */
+export const hmacBase64Url = (key: string, text: string): string =>
+  createHmac('sha256', key).update(text).digest('base64url')
 
 function send(response: ServerResponse, answer: LocalApiResponse): void {
   if (response.headersSent) return
@@ -175,14 +195,16 @@ export function nodeWindow(deps: {
   return {
     pid: deps.pid ?? process.pid,
     token: async () => {
-      const token = await issueToken(deps.folder, deps.files)
+      const token =
+        (await keptToken(deps.folder, deps.files)) ?? (await issueToken(deps.folder, deps.files))
       // A new start has no live codes, so any launcher file left by an earlier run is spent.
       await sweepLaunchers(deps.folder, deps.files, 0, Date.now()).catch(() => undefined)
       return token
     },
-    newSessionId,
-    randomId: newSessionId,
+    randomId,
     hmac: hmacHex,
+    sessionMac: hmacBase64Url,
+    readToken: () => keptToken(deps.folder, deps.files).catch(() => null),
     pages: () => readPageFiles(deps.pageFolder ?? DEFAULT_PAGE_FOLDER),
     safeEqual,
     listen({ port, handle }) {

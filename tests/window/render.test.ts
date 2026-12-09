@@ -864,6 +864,23 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     assert.equal(pressed.say.length, 1)
   })
 
+  it('recovers by itself after a refused connection: the service restarting is "could not reach", never "needs a new link"', () => {
+    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    // only a 403 answer stops the window; a fetch that rejects (connection refused) goes to the failed-refresh path
+    assert.equal((script.match(/new NeedsOpen\(\)/g) ?? []).length, 1)
+    assert.match(script, /if \(reply\.status === 403\) throw new NeedsOpen\(\)/)
+    assert.match(
+      script,
+      /if \(error instanceof NeedsOpen\) return stop\(NEEDS_OPEN\)\n\s+const result = refreshFailed\(/,
+    )
+    let state = render.newRefreshState()
+    for (const at of [T, T + 10_000, T + 20_000]) state = render.refreshFailed(state, at).state
+    assert.equal(render.bannerText(state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    const back = render.refreshSucceeded(state, route, home(0), T + 30_000)
+    assert.equal(render.bannerText(back.state), null)
+    assert.deepEqual(back.say, ['PRowlet is reachable again.'])
+  })
+
   it('says once that contact is back', () => {
     const lost = render.refreshFailed(render.newRefreshState(), T).state
     const back = render.refreshSucceeded(lost, route, home(0), T + 10_000)

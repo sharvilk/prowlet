@@ -5079,7 +5079,6 @@ describe('the request reserve', () => {
 })
 
 describe('the local API beside the loop', () => {
-  const COOKIE = 'prowlet_session=session-1'
   const requestFor = (port: number, over: Partial<LocalApiRequest> = {}): LocalApiRequest => ({
     method: 'GET',
     target: '/api/health',
@@ -5087,7 +5086,7 @@ describe('the local API beside the loop', () => {
     port,
     host: `127.0.0.1:${port}`,
     origin: undefined,
-    cookie: COOKIE,
+    cookie: undefined,
     secFetchSite: undefined,
     fetchMetadata: false,
     authorization: undefined,
@@ -5129,13 +5128,14 @@ describe('the local API beside the loop', () => {
         }),
       )
       assert.equal(opened?.status, 303)
+      const cookie = (opened?.setCookie ?? '').split(';')[0]
       await new Promise((resolve) => setImmediate(resolve))
       assert.equal(
         await r.setup.files.exists(launcher),
         false,
         'spending the code removed its launcher file',
       )
-      const answer = await handle?.(requestFor(DEFAULT_WINDOW_PORT))
+      const answer = await handle?.(requestFor(DEFAULT_WINDOW_PORT, { cookie }))
       seen = JSON.parse(answer?.body ?? 'null')
       r.send('SIGTERM')
     }
