@@ -59,9 +59,11 @@ export const HOLD_LATER_EVERY_MS = 30 * 60_000
 /** An unconfirmed approval nobody finds is given up on after this long. */
 export const UNCONFIRMED_GIVE_UP_MS = 24 * 60 * 60_000
 
-const APPROVED_LINE =
+/** The history line when a held approval is approved after what held it back cleared. */
+export const APPROVED_LINE =
   'what held the approval back has cleared: PRowlet approved the reviewed commit'
-const FOUND_LINE = 'PRowlet found the approval it wrote before it stopped and recorded it'
+/** The history line when an approval written before a stop is found and recorded. */
+export const FOUND_LINE = 'PRowlet found the approval it wrote before it stopped and recorded it'
 const SETTLED_LINES = {
   gone: 'the held approval ended: the pull request closed, moved or no longer asks for you',
   base: 'the held approval ended: the pull request now targets another base branch',
