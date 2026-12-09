@@ -33,6 +33,7 @@ const base = (): PolicyInput => ({
     reviewedHead: HEAD,
     blocking: 0,
     dropped: 0,
+    refutedTrace: 0,
     questions: 0,
     nits: 0,
     lowered: 0,
@@ -268,6 +269,77 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     assert.deepEqual(on(withVerdict({ nits: 3, dropped: 1 })), {
       kind: 'draft',
       reason: 'dropped_findings',
+    })
+  })
+
+  describe('a finding the verifier refuted: which ones hold an approval', () => {
+    const refuted = (
+      over: Partial<PolicyInput['verdict']>,
+      setting?: 'lens' | 'all',
+      publish: PolicyInput['publish'] = 'post',
+    ): PolicyInput => {
+      const input = withVerdict(over, { publish })
+      return {
+        ...input,
+        approval: {
+          ...input.approval,
+          ...(setting === undefined ? {} : { refutedHoldsApproval: setting }),
+        },
+      }
+    }
+    const APPROVED = { kind: 'approve', reason: 'clean_pass_opted_in' }
+    const HELD = { kind: 'comment', reason: 'no_blocking', notApproved: 'dropped' }
+
+    it('by default a refuted trace candidate holds nothing: the review approves', () => {
+      assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 })), APPROVED)
+      assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 }, 'lens')), APPROVED)
+    })
+
+    it('with "all", the same refuted trace candidate holds the approval', () => {
+      assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 }, 'all')), HELD)
+    })
+
+    it('control: a refuted lens finding holds under "lens" and under "all"', () => {
+      for (const setting of [undefined, 'lens', 'all'] as const) {
+        assert.deepEqual(
+          on(refuted({ dropped: 1, refutedTrace: 0 }, setting)),
+          HELD,
+          String(setting),
+        )
+      }
+    })
+
+    it('a refuted lens finding beside a refuted trace candidate still holds under "lens"', () => {
+      assert.deepEqual(on(refuted({ dropped: 2, refutedTrace: 1 })), HELD)
+    })
+
+    it('an unsure trace finding is a question and holds under both values', () => {
+      for (const setting of ['lens', 'all'] as const) {
+        const d = on(refuted({ questions: 1, dropped: 0, refutedTrace: 0 }, setting))
+        assert.deepEqual(d, { kind: 'comment', reason: 'findings' }, setting)
+      }
+    })
+
+    it('a repository that does not post still gets the draft that lists the refuted trace candidate', () => {
+      for (const setting of ['lens', 'all'] as const) {
+        assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 }, setting, 'draft')), {
+          kind: 'draft',
+          reason: 'dropped_findings',
+        })
+      }
+    })
+
+    it('another gate still holds the approval beside a refuted trace candidate', () => {
+      const unread = refuted({ dropped: 1, refutedTrace: 1, unreadFiles: 2 })
+      assert.equal(on(unread).kind, 'comment')
+    })
+
+    it('is malformed when the count is missing, negative, fractional or above the dropped count', () => {
+      for (const bad of [undefined, -1, 0.5, Number.NaN]) {
+        const input = withVerdict({ refutedTrace: bad as unknown as number })
+        assert.equal(reasonOf(on(input)), 'malformed_verdict', String(bad))
+      }
+      assert.equal(reasonOf(on(withVerdict({ dropped: 1, refutedTrace: 2 }))), 'malformed_verdict')
     })
   })
 
@@ -874,6 +946,7 @@ describe('property: approve only when every precondition holds', () => {
         reviewedHead: pick([HEAD, HEAD, HEAD, 'z']),
         blocking: pick([0, 0, 0, 1, -1]),
         dropped: pick([0, 0, 0, 2]),
+        refutedTrace: pick([0, 0, 0, 1, 2, 3]),
         questions: pick([0, 0, 0, 1]),
         lowered: pick([0, 0, 0, 1]),
         nits: pick([0, 0, 0, 4]),
@@ -937,6 +1010,7 @@ describe('property: approve only when every precondition holds', () => {
         acceptStaleApproval: pick([false, true]),
         holdForOthers: pickReview([true, false, false]),
         loweredHoldsApproval: pick([false, false, true]),
+        refutedHoldsApproval: pick(['lens', 'lens', 'all']),
         ownerSwitch: pick([true, true, true, false]),
         reviewedBaseRef: 'main',
       },
@@ -962,6 +1036,7 @@ describe('property: approve only when every precondition holds', () => {
         reviewedHead: m(g.verdict.reviewedHead, r.verdict.reviewedHead),
         blocking: m(g.verdict.blocking, r.verdict.blocking),
         dropped: m(g.verdict.dropped, r.verdict.dropped),
+        refutedTrace: m(g.verdict.refutedTrace, r.verdict.refutedTrace, 6),
         questions: m(g.verdict.questions, r.verdict.questions),
         lowered: m(g.verdict.lowered, r.verdict.lowered),
         nits: m(g.verdict.nits, r.verdict.nits),
@@ -994,6 +1069,11 @@ describe('property: approve only when every precondition holds', () => {
         state: m(g.approval.state, r.approval.state, 6),
         acceptStaleApproval: m(g.approval.acceptStaleApproval, r.approval.acceptStaleApproval),
         holdForOthers: m(g.approval.holdForOthers, r.approval.holdForOthers),
+        refutedHoldsApproval: m(
+          g.approval.refutedHoldsApproval ?? 'lens',
+          r.approval.refutedHoldsApproval ?? 'lens',
+          4,
+        ),
         loweredHoldsApproval: m(
           g.approval.loweredHoldsApproval ?? false,
           r.approval.loweredHoldsApproval ?? false,
@@ -1010,7 +1090,20 @@ describe('property: approve only when every precondition holds', () => {
     ['gate PASS', (i) => i.verdict.gate === 'PASS'],
     ['no gate reasons', (i) => i.verdict.reasons.length === 0],
     ['no blocking findings', (i) => i.verdict.blocking === 0],
-    ['no dropped findings', (i) => i.verdict.dropped === 0],
+    [
+      'refuted trace count is whole and within the dropped count',
+      (i) =>
+        Number.isInteger(i.verdict.refutedTrace) &&
+        i.verdict.refutedTrace >= 0 &&
+        i.verdict.refutedTrace <= i.verdict.dropped,
+    ],
+    [
+      'no dropped finding that the repository holds an approval for',
+      (i) =>
+        i.verdict.dropped -
+          (i.approval.refutedHoldsApproval === 'all' ? 0 : i.verdict.refutedTrace) ===
+        0,
+    ],
     [
       'no lowered finding that the repository holds an approval for',
       (i) =>

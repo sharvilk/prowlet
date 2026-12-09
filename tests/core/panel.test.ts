@@ -3127,6 +3127,52 @@ describe('runPanel: the trace pass', () => {
     assert.equal(panel.gate, 'REVISE')
   })
 
+  describe('a refuted finding and the approval', () => {
+    const refutes = built(
+      '{"verdicts":[{"id":"F1","verdict":"refuted","reason":"src/a.ts:9 guards it"}]}',
+      0.1,
+      ['src/a.ts'],
+    )
+    it('a refuted trace candidate is counted apart and holds only with refuted_holds_approval = "all"', async () => {
+      const { deps } = setup([major, normal, normal, agree, refutes])
+      const panel = panelOf(await runPanel(deps, request, withTrace))
+      assert.equal(panel.dropped[0]?.lens, 'trace')
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      assert.deepEqual([verdict.verdict.dropped, verdict.verdict.refutedTrace], [1, 1])
+      assert.equal(decisionOf(panel).kind, 'approve')
+      assert.equal(decisionOf(panel, false, 'all').kind, 'comment')
+    })
+
+    it('control: a refuted lens finding is not counted as a trace one and holds by default', async () => {
+      const { deps } = setup([major, normal, agree, refutes])
+      const panel = panelOf(await runPanel(deps, request))
+      assert.equal(panel.dropped[0]?.lens, 'correctness')
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      assert.deepEqual([verdict.verdict.dropped, verdict.verdict.refutedTrace], [1, 0])
+      assert.equal(decisionOf(panel).kind, 'comment')
+    })
+
+    it('an unsure trace candidate is a question, not a refuted one, and holds under both values', async () => {
+      const unsureAnswer = built(
+        '{"verdicts":[{"id":"F1","verdict":"unsure","reason":"the other side"}]}',
+        0.1,
+        ['src/a.ts'],
+      )
+      const { deps } = setup([major, normal, normal, agree, unsureAnswer])
+      const panel = panelOf(await runPanel(deps, request, withTrace))
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      assert.deepEqual(
+        [verdict.verdict.questions, verdict.verdict.dropped, verdict.verdict.refutedTrace],
+        [1, 0, 0],
+      )
+      assert.notEqual(decisionOf(panel).kind, 'approve')
+      assert.notEqual(decisionOf(panel, false, 'all').kind, 'approve')
+    })
+  })
+
   it('does not fail the review when it fails, and the lens record says it did not finish', async () => {
     const { deps, calls } = setup(['{"type":"sys', normal, normal])
     const result = await runPanel(deps, request, withTrace)
@@ -3470,7 +3516,11 @@ describe('runPanel: the refuter’s verdicts', () => {
 })
 
 /** What the publication policy decides for this panel on a repository that posts and approves, every approval gate open. */
-function decisionOf(panel: PanelResult, loweredHolds = false): Decision {
+function decisionOf(
+  panel: PanelResult,
+  loweredHolds = false,
+  refutedHolds: 'lens' | 'all' = 'lens',
+): Decision {
   const verdict = panelVerdict(panel)
   assert.ok(verdict.ok)
   if (!verdict.ok) throw new Error('unreachable')
@@ -3494,7 +3544,11 @@ function decisionOf(panel: PanelResult, loweredHolds = false): Decision {
       files: [{ path: 'src/a.ts', oldPath: null, changedLines: ['+const a = 1'] }],
       preTrust: { hit: false, signals: [] },
       publish: 'post',
-      approval: { ...openApproval(head), loweredHoldsApproval: loweredHolds },
+      approval: {
+        ...openApproval(head),
+        loweredHoldsApproval: loweredHolds,
+        refutedHoldsApproval: refutedHolds,
+      },
     },
     true,
   )

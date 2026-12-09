@@ -74,7 +74,7 @@ import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter } from './review-writer-types.js'
 import type { GithubHttp, NewOutcome } from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
-import type { PostSettings, PublishMode } from './watch-scope.js'
+import type { PostSettings, PublishMode, RefutedHolds } from './watch-scope.js'
 
 /** What an approval needs that a Comment does not, grouped. The first four are as of the start of the turn; the rest are asked right before an approval is written. */
 export type ApprovalStepInput = {
@@ -89,6 +89,8 @@ export type ApprovalStepInput = {
   requireFullRead?: boolean
   /** The repository's `lowered_holds_approval`; absent counts as false. */
   loweredHoldsApproval?: boolean
+  /** The repository's `refuted_holds_approval`; absent counts as `lens`. */
+  refutedHoldsApproval?: RefutedHolds
   /** The owner's `prowlet approvals` switch: false when turned off, or when it could not be read. */
   ownerSwitch: boolean
   /** The repository's pinned id right now, read again at the last look; it throws when the database cannot be read, which holds the approval back. */
@@ -348,6 +350,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       ...(input.approval.loweredHoldsApproval === undefined
         ? {}
         : { loweredHoldsApproval: input.approval.loweredHoldsApproval }),
+      ...(input.approval.refutedHoldsApproval === undefined
+        ? {}
+        : { refutedHoldsApproval: input.approval.refutedHoldsApproval }),
     },
   }
   const decided = decideWithSwitch(policyInput, codeSwitch(input.approval.switchOverride))

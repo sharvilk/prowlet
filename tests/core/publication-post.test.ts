@@ -18,6 +18,7 @@ const base = (publish: 'post' | 'draft' = 'draft'): PolicyInput => ({
     reviewedHead: HEAD,
     blocking: 0,
     dropped: 0,
+    refutedTrace: 0,
     questions: 0,
     nits: 0,
     lowered: 0,

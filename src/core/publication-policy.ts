@@ -162,6 +162,8 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !isObject(v) ||
     !count(v.blocking) ||
     !count(v.dropped) ||
+    !count(v.refutedTrace) ||
+    v.refutedTrace > v.dropped ||
     !count(v.questions) ||
     !count(v.nits) ||
     !count(v.lowered) ||
@@ -295,6 +297,10 @@ function gatesOf(
   })
 }
 
+/** The approval facts when they are an object; anything else reads as the defaults. */
+const approvalOf = (input: PolicyInput): PolicyInput['approval'] | null =>
+  isObject(input.approval) ? input.approval : null
+
 /** Every rule after the author, fork and team checks; the input is already known to be well-formed. */
 function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision {
   const { verdict } = input
@@ -322,8 +328,13 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (verdict.gate === 'REVISE') {
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
-  if (verdict.dropped > 0 || verdict.questions > 0) {
-    // Nothing is approved beside a finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
+  // Under `refuted_holds_approval = "lens"` (the default) a refuted trace candidate holds nothing; "all" holds on every one.
+  const holdingDropped =
+    approvalOf(input)?.refutedHoldsApproval === 'all'
+      ? verdict.dropped
+      : verdict.dropped - verdict.refutedTrace
+  if (holdingDropped > 0 || verdict.questions > 0) {
+    // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
     return posting
       ? {
           ...comment(),
@@ -331,7 +342,10 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
         }
       : { kind: 'draft', reason: 'dropped_findings' }
   }
-  if (verdict.lowered > 0 && input.approval.loweredHoldsApproval === true) {
+  // Only refuted trace candidates are left: no approval is held for them, and a repository that does not post still
+  // gets the draft that lists them as refuted.
+  if (verdict.dropped > 0 && !posting) return { kind: 'draft', reason: 'dropped_findings' }
+  if (verdict.lowered > 0 && approvalOf(input)?.loweredHoldsApproval === true) {
     // With the repository's `lowered_holds_approval = true`, a finding the verifier corrected down to a nit, or the
     // tie-break settled as one, holds the approval exactly like a dropped one. Otherwise it is one more nit.
     return posting

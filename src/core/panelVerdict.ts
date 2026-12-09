@@ -149,6 +149,10 @@ export function panelVerdict(
       reviewedHead: panel.head,
       blocking: blocking.length,
       dropped: dropped.length,
+      refutedTrace: panel.dropped.filter(
+        (finding) =>
+          !isQuestion(finding) && finding.lens === 'trace' && finding.verdict === 'refuted',
+      ).length,
       questions: questions.length,
       nits: nits.length,
       lowered: panel.nits.filter((finding) => finding.lowered).length,

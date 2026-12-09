@@ -23,6 +23,8 @@ export type ReviewVerdict = {
    * in a draft, never posted in a Comment.
    */
   dropped: number
+  /** Of `dropped`, the ones the trace pass reported (always at most `dropped`): with `refuted_holds_approval = "lens"` they do not hold an approval. */
+  refutedTrace: number
   /**
    * Findings above a nit that the verifier could not disprove (an unsure verdict, whatever the
    * cross-examination said): posted as questions, and counted so a later approval can block on them.
@@ -94,6 +96,8 @@ export type ApprovalInput = {
   requireFullRead?: boolean
   /** The repository's `lowered_holds_approval`; absent counts as false. */
   loweredHoldsApproval?: boolean
+  /** The repository's `refuted_holds_approval`; absent counts as `lens`. */
+  refutedHoldsApproval?: 'lens' | 'all'
 }
 
 export type PolicyInput = {

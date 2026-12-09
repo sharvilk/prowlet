@@ -8,6 +8,9 @@ import type { RepoKey } from './watch-types.js'
 /** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
 export type PublishMode = 'post' | 'draft'
 
+/** Which refuted findings hold an approval: only those a lens reported (the default), or every one. */
+export type RefutedHolds = 'lens' | 'all'
+
 /** When the one top-up pass (which opens the changed files the lenses left unread) runs. */
 export type TopupMode = 'for_approval' | 'always' | 'never'
 
@@ -35,6 +38,11 @@ export type RepoSettings = {
    * default) the nit is listed and the review may approve.
    */
   loweredHoldsApproval: boolean
+  /**
+   * Which findings the verifier refuted keep an approval back: `lens` (the default) only those a lens reported,
+   * `all` also the trace pass's candidates. A finding the verifier was unsure of always holds.
+   */
+  refutedHoldsApproval: RefutedHolds
   /**
    * `for_approval` runs the top-up pass only when the review could otherwise approve; `always` runs it whenever
    * a file is unread; `never` skips it.
@@ -65,6 +73,7 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   publish: 'draft',
   approveRequiresFullRead: true,
   loweredHoldsApproval: false,
+  refutedHoldsApproval: 'lens',
   topup: 'for_approval',
 }
 
@@ -99,6 +108,7 @@ const KNOWN = {
     'hold_for_others',
     'approve_requires_full_read',
     'lowered_holds_approval',
+    'refuted_holds_approval',
     'publish',
     'topup',
   ],
@@ -212,6 +222,14 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
           return fail(`'repos.${pattern}.publish' must be "post" or "draft"`)
         }
         settings.publish = publish
+      }
+      const refuted = value['refuted_holds_approval']
+      if (refuted !== undefined) {
+        // Like lowered_holds_approval: "lens" is the default and "all" the stricter value, so both are allowed on a pattern.
+        if (refuted !== 'lens' && refuted !== 'all') {
+          return fail(`'repos.${pattern}.refuted_holds_approval' must be "lens" or "all"`)
+        }
+        settings.refutedHoldsApproval = refuted
       }
       const topup = value['topup']
       if (topup !== undefined) {

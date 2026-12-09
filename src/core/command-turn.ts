@@ -415,6 +415,7 @@ function approvalStepInput(
     holdForOthers: settings.holdForOthers,
     requireFullRead: settings.approveRequiresFullRead,
     loweredHoldsApproval: settings.loweredHoldsApproval,
+    refutedHoldsApproval: settings.refutedHoldsApproval,
     ownerSwitch: approvalsOnAtStart(store),
     pinNow: () => store.getPin(repo),
     ownerSwitchNow: () => approvalsOn(store.getState()),

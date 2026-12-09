@@ -83,6 +83,15 @@ function loweredHoldsResult(repo: string): CheckResult {
   )
 }
 
+/** The repository's `refuted_holds_approval`, shown only when `all` (the default is `lens`). */
+function refutedHoldsResult(repo: string): CheckResult {
+  return result(
+    `approval.refuted.${repo}`,
+    'ok',
+    `${repo}: refuted_holds_approval is all; a finding the trace pass reported and the verifier refuted keeps PRowlet from approving, like one a lens reported.`,
+  )
+}
+
 export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]> {
   const { app } = ports
   let file: ConfigFile
@@ -113,6 +122,7 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
     out.push(staleApprovalResult(pattern, rule, acknowledged))
     out.push(holdForOthersResult(pattern, settings.holdForOthers !== false))
     if (settings.loweredHoldsApproval === true) out.push(loweredHoldsResult(pattern))
+    if (settings.refutedHoldsApproval === 'all') out.push(refutedHoldsResult(pattern))
   }
   return out
 }

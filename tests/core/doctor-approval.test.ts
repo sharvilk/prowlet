@@ -190,6 +190,19 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     assert.ok(lowered('acme/web')?.message.includes('lowered_holds_approval is on'))
   })
 
+  it('shows refuted_holds_approval only for a repository that sets it to all', async () => {
+    const config = `${ONE}[repos."acme/web"]\napprove = true\nrefuted_holds_approval = "all"\n`
+    const gh = github('acme/api', ok(dismiss), notProtected).on(
+      '/repos/acme/web$',
+      ok({ default_branch: 'main' }),
+    )
+    const out = await checks(config, gh)
+    const refuted = (repo: string): CheckResult | undefined =>
+      out.find((c) => c.id === `approval.refuted.${repo}`)
+    assert.equal(refuted('acme/api'), undefined)
+    assert.ok(refuted('acme/web')?.message.includes('refuted_holds_approval is all'))
+  })
+
   it('is unreadable, with no request, for a repository name that is not a repository', async () => {
     for (const name of ['acme/..', 'acme/.']) {
       const gh = new FakeGithub()

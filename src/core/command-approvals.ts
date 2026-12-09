@@ -42,7 +42,11 @@ function status({ config, store, context }: State): void {
       settings.loweredHoldsApproval === true
         ? '; lowered_holds_approval on: a finding lowered to a nit holds the approval'
         : ''
-    lines.push(`repository ${pattern}: ${posts}; ${stale}; ${hold}${lowered}`)
+    const refuted =
+      settings.refutedHoldsApproval === 'all'
+        ? '; refuted_holds_approval all: a finding the trace pass reported and the verifier refuted holds the approval too'
+        : ''
+    lines.push(`repository ${pattern}: ${posts}; ${stale}; ${hold}${lowered}${refuted}`)
   }
   context.io.out(`prowlet approvals\n${lines.map((l) => `  ${l}\n`).join('')}`)
 }

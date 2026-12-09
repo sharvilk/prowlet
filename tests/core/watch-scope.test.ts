@@ -62,6 +62,7 @@ describe('the allow-list', () => {
       publish: 'draft',
       approveRequiresFullRead: true,
       loweredHoldsApproval: false,
+      refutedHoldsApproval: 'lens',
       topup: 'for_approval',
     })
     assert.deepEqual(resolveRepo(config, 'acme/web').settings, {
@@ -72,6 +73,7 @@ describe('the allow-list', () => {
       publish: 'draft',
       approveRequiresFullRead: true,
       loweredHoldsApproval: false,
+      refutedHoldsApproval: 'lens',
       topup: 'for_approval',
     })
     assert.equal(DEFAULT_REPO_SETTINGS.approve, false)
@@ -275,6 +277,28 @@ describe('the allow-list', () => {
       assert.match(
         error({ repos: { 'acme/api': { lowered_holds_approval: bad } } }),
         /repos\.acme\/api\.lowered_holds_approval' must be true or false/,
+        String(bad),
+      )
+    }
+  })
+
+  it('reads refuted_holds_approval per repository, "lens" by default, and allows both values on an owner wildcard', () => {
+    const config = ok({
+      repos: {
+        'acme/api': { refuted_holds_approval: 'all' },
+        'acme/web': { refuted_holds_approval: 'lens' },
+        'acme/*': { refuted_holds_approval: 'all' },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/api').settings.refutedHoldsApproval, 'all')
+    assert.equal(resolveRepo(config, 'acme/web').settings.refutedHoldsApproval, 'lens')
+    assert.equal(resolveRepo(config, 'acme/other').settings.refutedHoldsApproval, 'all')
+    assert.equal(resolveRepo(ok({}), 'acme/api').settings.refutedHoldsApproval, 'lens')
+    assert.equal(DEFAULT_REPO_SETTINGS.refutedHoldsApproval, 'lens')
+    for (const bad of ['trace', 'All', '', true, false, 1, null]) {
+      assert.match(
+        error({ repos: { 'acme/api': { refuted_holds_approval: bad } } }),
+        /repos\.acme\/api\.refuted_holds_approval' must be "lens" or "all"/,
         String(bad),
       )
     }
