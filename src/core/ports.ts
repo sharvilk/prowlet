@@ -205,7 +205,7 @@ export type Terminal = {
   ask(question: string): Promise<string | null>
 }
 
-/** The full-screen terminal the `ui` command draws on. */
+/** The full-screen terminal the `tui` command draws on. */
 export type Screen = {
   /** True when both standard input and standard output are a terminal. */
   interactive: boolean
@@ -327,7 +327,7 @@ export type Ports = {
   /** The notifier for the `[notify]` settings. */
   notifier(settings: NotifySettings): NotifierPort
   processes: ProcessPort
-  /** The full-screen terminal for `prowlet ui`. */
+  /** The full-screen terminal for `prowlet tui`. */
   screen: Screen
   signals: SignalSource
   app: AppPorts

@@ -14,7 +14,7 @@ import { queueCommand } from './command-queue.js'
 import { reviewCommand } from './command-review.js'
 import { runCommand } from './command-run.js'
 import { startCommand } from './command-start.js'
-import { serviceCommand } from './command-service.js'
+import { restartCommand, serviceCommand } from './command-service.js'
 import { statusCommand } from './command-status.js'
 import { uiCommand } from './command-ui.js'
 import { usageCommand } from './command-usage.js'
@@ -79,6 +79,13 @@ export const COMMANDS: readonly Command[] = [
     handler: serviceCommand,
   },
   {
+    name: 'restart',
+    synopsis: 'restart',
+    summary:
+      'restart the background service, whatever version it is (after an update or a change to config.toml)',
+    handler: restartCommand,
+  },
+  {
     name: 'run',
     synopsis: 'run --once',
     summary: 'one check-and-review pass, then exit (cron, CI, a quick test)',
@@ -111,8 +118,8 @@ export const COMMANDS: readonly Command[] = [
     handler: dismissCommand,
   },
   {
-    name: 'ui',
-    synopsis: 'ui',
+    name: 'tui',
+    synopsis: 'tui',
     summary:
       'the whole of PRowlet in a full-screen terminal: inbox, pull requests, activity and the actions',
     options: {
@@ -125,6 +132,16 @@ export const COMMANDS: readonly Command[] = [
     name: 'open',
     synopsis: 'open',
     summary: 'open the PRowlet window: what needs you, pull requests, activity and usage',
+    options: {
+      synopsis: '--print',
+      summary: 'print the address instead of opening it (it works once, for 60 seconds)',
+    },
+    handler: openCommand,
+  },
+  {
+    name: 'ui',
+    synopsis: 'ui',
+    summary: 'another name for open: the PRowlet window',
     options: {
       synopsis: '--print',
       summary: 'print the address instead of opening it (it works once, for 60 seconds)',

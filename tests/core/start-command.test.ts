@@ -4614,13 +4614,13 @@ describe('the local API beside the loop', () => {
     r.state.config = CONFIG
     assert.match(
       (await r.run('status')).out,
-      /window off \(switched off when the service started\); restart with `prowlet service install` to apply\n/,
+      /window off \(switched off when the service started\); restart with `prowlet restart` to apply\n/,
     )
     store.patchState({ windowStatus: { port: 47615, error: null, pid: 77 } })
     r.state.config = `${CONFIG}[window]\nenabled = false\n`
     assert.match(
       (await r.run('status')).out,
-      /local API on 127\.0\.0\.1:47615; config\.toml now has \[window\] enabled = false: restart with `prowlet service install` to apply\n/,
+      /local API on 127\.0\.0\.1:47615; config\.toml now has \[window\] enabled = false: restart with `prowlet restart` to apply\n/,
     )
   })
 

@@ -43,9 +43,12 @@ prowlet --version
 ```
 
 Always name the `beta` tag when you install or update. To update, run the same install
-again, then `prowlet service install` once so the background service restarts on the new code.
+again, then `prowlet restart` once so the background service restarts on the new code (it also rewrites the startup file when the new
+release writes a different one, so it is the only command to run; `prowlet service install` does the same and also sets up a
+service that is not there yet). Like `service install`, `restart` takes the folders of `claude`, `gh` and `git` and the config
+locations from the shell you run it in; if one is not found there it restarts the service as it is and says so. On a Mac, a changed startup file is loaded only from a screen session (Terminal on the Mac itself): over SSH, from cron or under `sudo -u` the service is restarted as it is, the file is left alone, and one line says to run `prowlet restart` at the screen.
 
-When macOS stops the service (logout, a restart or a reload by `prowlet service install`), launchd waits up to 180 seconds
+When macOS stops the service (logout, a restart, `prowlet restart` or a reload by `prowlet service install`), launchd waits up to 180 seconds
 before it ends the process (a service that is not writing exits at once), so a publish attempt that has begun (its GitHub write, and the retry or draft that follows a
 failed one) can finish; on Linux, systemd's own 90-second stop wait applies. PRowlet starts no new attempt after the
 stop is asked for: the review it was about to post is reviewed again at the next start and posted once. An agent file
@@ -235,8 +238,9 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet status` | running? last check, queue, reviews today, what is next |
 | `prowlet inbox` | what needs you, what finished lately, and whether PRowlet is healthy (`--json` for programs) |
 | `prowlet queue` | the pull requests by state: reviewing, queued, backlog, failed |
-| `prowlet ui` | the whole of PRowlet in a full-screen terminal: inbox, one pull request, activity, and the actions below (`--plain` for no colour) |
-| `prowlet open` | opens the PRowlet window (see [The window](#the-window)); `--print` prints its one-use address instead |
+| `prowlet tui` | the whole of PRowlet in a full-screen terminal: inbox, one pull request, activity, and the actions below (`--plain` for no colour) |
+| `prowlet open` | opens the PRowlet window (see [The window](#the-window)); `--print` prints its one-use address instead. `prowlet ui` is another name for it |
+| `prowlet restart` | restarts the background service, whatever version it is (after an update, or a change to `config.toml`); it says so when no service is installed |
 | `prowlet dismiss <owner/repo#N \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
 | `prowlet log` | what it did, in order |
@@ -381,7 +385,7 @@ answering as another account) cannot be dismissed: it clears when the condition 
 
 ## The terminal UI
 
-`prowlet ui` is everything the other commands show, in one full-screen terminal you can move around in. It needs a real
+`prowlet tui` is everything the other commands show, in one full-screen terminal you can move around in. It needs a real
 terminal on both input and output; in a pipe or a script it prints one line, points you to `prowlet inbox` and exits 2.
 
 ```text
@@ -433,7 +437,7 @@ say it has true colour gets the nearest 256-colour palette. Posting a draft from
 `prowlet open` opens the PRowlet window: a page that your own PRowlet service serves on your Mac, in Chrome or Microsoft
 Edge as an app window (no tabs, no address bar) when one is installed, else in your default browser. It is a
 near-black page in phosphor greens, laid out like an editor, and shows what the terminal's `prowlet inbox`,
-`prowlet ui` and `prowlet usage` show. Tabs run along the top (Home, and the screen that is open), a sidebar on the left
+`prowlet tui` and `prowlet usage` show. Tabs run along the top (Home, and the screen that is open), a sidebar on the left
 holds the screens (Home, Activity, Usage, Settings) and two lists, **Needs you** and **Recent** (each recent pull request
 with how it ended: Approved, Comment posted, Review failed), and a status bar along the bottom shows whether PRowlet is
 running, the queue and today's cost at API prices. The tabs, the sidebar and the status bar stay in place: the sidebar
@@ -527,12 +531,12 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
 
 ## How links open
 
-`open_links_with` in `config.toml` chooses where PRowlet itself opens a pull request's link (the `o` key of `prowlet ui`)
+`open_links_with` in `config.toml` chooses where PRowlet itself opens a pull request's link (the `o` key of `prowlet tui`)
 and which context `prowlet open` starts its window in. Why it exists: if your GitHub sign-in lives in Chrome incognito
 or in one Chrome profile, a link opened the system's default way lands signed out.
 
 ```text
- open_links_with        o in prowlet ui                          window started by prowlet open
+ open_links_with        o in prowlet tui                         window started by prowlet open
  "default"              the system opener, with the link         Chrome or Edge as an app window, else the default browser
  "chrome-incognito"     Chrome in incognito, with the link       Chrome as an app window, in incognito
  "chrome-profile:NAME"  Chrome with profile NAME, with the link  Chrome as an app window, with profile NAME
@@ -547,7 +551,7 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
   or control character; spaces around it are dropped.
 - A `command:` value is refused while `config.toml` or its folder can be written by the group or others, because the command
   would run for them; the sentence names the fix (`chmod 600` on the file, `chmod 700` on the folder). The other choices are unaffected.
-- Chrome is looked for where `prowlet open` looks for it. If it is not installed, `o` in `prowlet ui` opens the link in your
+- Chrome is looked for where `prowlet open` looks for it. If it is not installed, `o` in `prowlet tui` opens the link in your
   default browser and says so in one sentence; `prowlet open` says so too and starts its window in Edge if that is installed, else in your default
   browser, without the incognito or profile setting.
 - **In the window**, **Open in GitHub** is an ordinary link in the page, so it opens in the browser the window runs in. With
@@ -587,8 +591,8 @@ This is what the window (above) reads, and what the menu-bar icon described unde
   local API and opens no port, makes no `window-token` file (and removes one an earlier start left), `prowlet open` says in one
   sentence that the window is switched off and how to switch it on, and `prowlet status` and `prowlet doctor` show
   `window off`, which `doctor` reports as ok, not as a problem. The service reads this setting only when it starts: change it
-  while the service runs and the running service does not change until you run `prowlet service install` to restart it; until
-  then `status` and `doctor` show the difference ("restart with `prowlet service install` to apply"). `prowlet open` follows
+  while the service runs and the running service does not change until you run `prowlet restart`; until
+  then `status` and `doctor` show the difference ("restart with `prowlet restart` to apply"). `prowlet open` follows
   config.toml at once: with the setting off it refuses even while the old service still serves the window, and says so. To switch it on again, write `enabled = true` (or remove
   the line) and restart the service.
 - **The port:** `[window] port` in `config.toml`, a whole number from 1024 to 65535, `47615` unless set (above the

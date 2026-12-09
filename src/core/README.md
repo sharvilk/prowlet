@@ -2190,9 +2190,9 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
- command-ui.ts       `prowlet ui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
+ command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
  localApi.ts         the local API (reads, plus the window's four actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
- command-open.ts     `prowlet open [--print]`: the proof, a one-time code and the browser (below); browser.ts picks the program
+ command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
@@ -2319,7 +2319,7 @@ not text (`must be "default", ... , in quotes`), any other text (`must be "defau
 (`the Chrome profile name must be 1 to 64 characters, with no slash, backslash or control character`), a command that is empty, has a quote
 that is never closed, holds a control character, starts with anything but an absolute path or a plain name, puts `{url}` in the program, or has
 no `{url}` in an argument (`the command must contain {url}, which PRowlet replaces with the link`). `describeLinks` gives it
-(`open_links_with = "chrome-incognito"`; a command shows only its program's name and `…`, never its arguments, which may hold a secret) only when it is not the default: `prowlet status` shows it as its own `links` row, `prowlet doctor` as the `links.set` line, and the window's Settings screen lists it ahead of the limits; `describeSettings` (the `limits` row and `limits.set`) never includes it. A profile name is trimmed. A `command:` value is refused (`COMMAND_IN_OPEN_FILE`: names `chmod 600` and `chmod 700`) when `readConfig` reports `writableByOthers` (the file's or its folder's mode has a group or other write bit; never on Windows); `loadConfig` (so `status`, `open`, `ui`) and `doctor` pass the flag, while `start` and the running service do not read links and ignore it. `isPullPageUrl` is the one check of a link before it is opened: exactly `https://github.com/<owner>/<repo>/pull/<number>`.
+(`open_links_with = "chrome-incognito"`; a command shows only its program's name and `…`, never its arguments, which may hold a secret) only when it is not the default: `prowlet status` shows it as its own `links` row, `prowlet doctor` as the `links.set` line, and the window's Settings screen lists it ahead of the limits; `describeSettings` (the `limits` row and `limits.set`) never includes it. A profile name is trimmed. A `command:` value is refused (`COMMAND_IN_OPEN_FILE`: names `chmod 600` and `chmod 700`) when `readConfig` reports `writableByOthers` (the file's or its folder's mode has a group or other write bit; never on Windows); `loadConfig` (so `status`, `open`, `tui`) and `doctor` pass the flag, while `start` and the running service do not read links and ignore it. `isPullPageUrl` is the one check of a link before it is opened: exactly `https://github.com/<owner>/<repo>/pull/<number>`.
 `prowlet init` neither asks about it nor writes it. `prowlet open` hands the setting to `chooseBrowser` (`browser.ts`), which adds
 `--incognito` or `--profile-directory=<name>` beside `--app=<launcher file>` when Chrome is installed, and otherwise chooses as before
 with one stderr sentence (`Google Chrome is not installed, so PRowlet used another browser`). Tests: `tests/core/openLinks.test.ts`.
@@ -2428,7 +2428,9 @@ configuration or an unopenable database prints the same lines as every stateful 
 kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
 kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
 
-## `prowlet ui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
+## `prowlet tui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
+
+`prowlet ui` is not this: it is another name for `prowlet open` (the window), with the same flags, and takes `--print`, not `--plain`.
 
 The terminal UI shows what `prowlet inbox`, `status` and `log` show, from the same views, and lets a few keys act. It
 reads PRowlet's records and writes nothing except through the actions: each refresh opens the store the way `prowlet
@@ -2520,7 +2522,7 @@ drawing.
 ### The terminal
 
 ```text
- prowlet ui ─ no TTY on input and output? ─► stderr: "prowlet: the terminal UI needs a terminal ..."   exit 2
+ prowlet tui ─ no TTY on input and output? ─► stderr: "prowlet: the terminal UI needs a terminal ..."   exit 2
             ─ unreadable configuration / unopenable store? ─► the usual stderr line, exit 1 (before the screen is taken)
             ─ else: ENTER_SCREEN (alternate screen, cursor hidden) ─► screen.open (raw mode) ─► draw ─► keys, timer, resize
                     ─ q                ─► exit 0
@@ -2549,7 +2551,7 @@ the fixed ones in `tui-sequences.ts` and the palette's colour codes.
 | Cause | What is shown |
 | --- | --- |
 | no terminal | `prowlet: the terminal UI needs a terminal (a TTY on both input and output); `prowlet inbox` shows the same facts anywhere`, exit 2 |
-| an argument other than `--plain` | `prowlet: usage: prowlet ui [--plain]`, exit 2 |
+| an argument other than `--plain` | `prowlet: usage: prowlet tui [--plain]`, exit 2 |
 | bad configuration, store cannot be opened (at the start) | the same lines as every stateful command, exit 1, the terminal never taken |
 | a refresh fails later | the notice shows the command's usual line (`failed unexpectedly (EIO)`), after the answer of the action that asked for the refresh when there was one; the screen keeps the last data and tries again on the next refresh |
 | raw mode cannot be turned on, or anything throws | the terminal is restored, `prowlet: the terminal UI stopped unexpectedly (<code>)`, exit 1 |
@@ -2574,8 +2576,8 @@ service started with and what config.toml says now:
 | Service started | config.toml now | `status` (`windowSentence`) | `doctor` `service.window` (always ok for these) | `prowlet open` |
 | --- | --- | --- | --- | --- |
 | on | on | `local API on 127.0.0.1:N` | listens | opens |
-| on | off | `local API on …:N; config.toml now has [window] enabled = false: restart with `prowlet service install` to apply` (the same note follows any `window unavailable` sentence) | listens, but config.toml has it off: run `prowlet service install` | `the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet service install` to apply, or set `[window] enabled = true` to keep it`, nothing opened |
-| off | off | `window off ([window] enabled = false)` | switched off, a choice not a problem | `the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet service install`)` |
+| on | off | `local API on …:N; config.toml now has [window] enabled = false: restart with `prowlet restart` to apply` (the same note follows any `window unavailable` sentence) | listens, but config.toml has it off: run `prowlet service install` | `the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet restart` to apply, or set `[window] enabled = true` to keep it`, nothing opened |
+| off | off | `window off ([window] enabled = false)` | switched off, a choice not a problem | `the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet restart`)` |
 | off | on | `window off (switched off when the service started); restart with ...` | off since the start; run `prowlet service install` | `the window was switched off when the service started; restart with ...` |
 | off | unreadable | not affected | off since the start; `config.toml` cannot be read, so whether it is on now is not known | follows `loadConfig`'s own error |
 
@@ -2975,18 +2977,18 @@ beyond the point of failure:
 
 | Check | What the owner sees |
 | --- | --- |
-| `[window] enabled` in config.toml is not false (checked first, whether or not a service runs) | `prowlet: the window is switched off; set ...` when no service serves it, or `the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet service install` to apply, or set `[window] enabled = true` to keep it` when the lock holder's status says it listens (table above) |
+| `[window] enabled` in config.toml is not false (checked first, whether or not a service runs) | `prowlet: the window is switched off; set ...` when no service serves it, or `the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet restart` to apply, or set `[window] enabled = true` to keep it` when the lock holder's status says it listens (table above) |
 | The lock is held (a service is running) | `prowlet: PRowlet is not running, so there is no window to open; run `prowlet start`, or see `prowlet status`` |
 | `windowStatus` exists and was written by the process that holds the lock | `prowlet: the running PRowlet is not serving the window (it may still be starting, or it was started by an older version); see `prowlet status`` |
-| `windowStatus.error` is null | `the window was switched off when the service started; restart with `prowlet service install` to apply` (error `off`: config.toml has the window on now, the running service does not), `the window is unavailable: port N is in use; set window.port in config.toml and restart the service`, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and restart the service`, or `… could not start on port N; the service log says why` |
+| `windowStatus.error` is null | `the window was switched off when the service started; restart with `prowlet restart` to apply` (error `off`: config.toml has the window on now, the running service does not), `the window is unavailable: port N is in use; set window.port in config.toml and run `prowlet restart``, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and run `prowlet restart``, or `… could not start on port N; the service log says why` |
 | the state folder (a symlink is followed: `realpath`, and everything after uses the folder it leads to) exists, is a folder, belongs to this user (where the system has user ids) and has no group or other bit | `the state folder is missing; run `prowlet init` or `prowlet start``, `the state folder belongs to another user`, or `the state folder can be read by other users; run `chmod 700` on it, then try again` |
-| `<state folder>/window-token` is a file | `the window token is missing from the state folder; restart the service to make a new one` |
+| `<state folder>/window-token` is a file | `the window token is missing from the state folder; run `prowlet restart` to make a new one` |
 | it belongs to this user | `the window token file belongs to another user` |
-| its mode has no group or other bit | `the window token file can be read by other users; restart the service to replace it with a private one` |
-| it holds a token (20 to 128 URL-safe characters) | `the window token file is not a token; restart the service to make a new one` |
+| its mode has no group or other bit | `the window token file can be read by other users; run `prowlet restart` to replace it with a private one` |
+| it holds a token (20 to 128 URL-safe characters) | `the window token file is not a token; run `prowlet restart` to make a new one` |
 | `/api/proof` answers | `nothing answered on port N; the window is not reachable (see `prowlet status`)` |
-| the proof equals `windowProof(token, nonce)` (compared in constant time) | `another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and restart the service` |
-| `/api/code` gives a code | `429`: `four one-time codes are already waiting; use one, or try again in a minute`; no answer: `the service on port N stopped answering`; anything else: `the service did not give a code; the token file may be from an older start, so restart the service` |
+| the proof equals `windowProof(token, nonce)` (compared in constant time) | `another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and run `prowlet restart`` |
+| `/api/code` gives a code | `429`: `four one-time codes are already waiting; use one, or try again in a minute`; no answer: `the service on port N stopped answering`; anything else: `the service did not give a code; the token file may be from an older start, so run `prowlet restart`` |
 | the launcher file is written (not with `--print`) | `the launcher file could not be written to the state folder; run `prowlet open --print` and paste the address into a browser` |
 | a browser starts (not with `--print`) | `no browser could be started; run `prowlet open --print` and paste the address into one` (the launcher file is removed first) |
 
@@ -3012,7 +3014,7 @@ read. It sends `Host`, `Content-Type`, `Content-Length` and the headers the call
 
 ### The port, and when it is taken
 
-`[window] port` is read once, when `prowlet start` begins (a change needs a restart: `prowlet service install` restarts
+`[window] port` is read once, when `prowlet start` begins (a change needs a restart: `prowlet restart` restarts
 the service). `listen` is `{ host: '127.0.0.1', port, exclusive: true }`.
 
 | Outcome | What is recorded | What the owner sees |
