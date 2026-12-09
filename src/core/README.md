@@ -129,6 +129,8 @@ hold_for_others = true               # false: approve even while another reviewe
 approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
 lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve; true: it holds the approval (allowed on owner/*)
 refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval; "all": a refuted trace candidate holds it too (allowed on owner/*)
+sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets or infrastructure is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
+unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": handed to the owner when the review has findings (allowed on owner/*)
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow), "always", "never"
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
@@ -145,7 +147,7 @@ only adjust settings.
 
 `publish` is `"post"` or `"draft"`; anything else (a boolean, another word, a different case) is refused with a line
 naming the setting. Absent means `"draft"`, so an upgrade never starts posting under the owner's name on its own, and
-there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true`, `accept_stale_approval` and `hold_for_others = false` are refused on an `owner/*` entry at parse time (`hold_for_others = true` is harmless there) (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams`, `publish` and `topup` stay allowed on a wildcard. `approve_requires_full_read = true` is allowed there too, but `approve_requires_full_read = false` is refused on a wildcard for the same reason: loosening the approval guard is a choice for one named repository. `lowered_holds_approval` (default false; true makes a finding lowered to a nit hold an approval) and `refuted_holds_approval` (default `"lens"`; `"all"` also holds for refuted trace candidates) are allowed on a wildcard in both values, because the non-default value is the stricter one and the default is the looser one PRowlet already ships with. `refuted_holds_approval` takes `"lens"` or `"all"`; anything else is refused with a line naming the setting. `approve_requires_full_read` takes true or false and `topup` one of `"for_approval"`, `"always"` or `"never"`; anything else is refused with a line naming the setting. The exact
+there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true`, `accept_stale_approval` and `hold_for_others = false` are refused on an `owner/*` entry at parse time (`hold_for_others = true` is harmless there) (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams`, `publish` and `topup` stay allowed on a wildcard. `approve_requires_full_read = true` is allowed there too, but `approve_requires_full_read = false` is refused on a wildcard for the same reason: loosening the approval guard is a choice for one named repository. `lowered_holds_approval` (default false; true makes a finding lowered to a nit hold an approval) and `refuted_holds_approval` (default `"lens"`; `"all"` also holds for refuted trace candidates) are allowed on a wildcard in both values, because the non-default value is the stricter one and the default is the looser one PRowlet already ships with. `refuted_holds_approval` takes `"lens"` or `"all"`; anything else is refused with a line naming the setting. `sensitive_files` and `unusual_files` (default `"post"` both; `"hold"` is the stricter value, the old hand-over to the owner) are allowed on a wildcard in both values and take `"post"` or `"hold"`; anything else in `config.toml` is refused with a line naming the setting, and the policy, handed any other value, takes `"hold"`. `prowlet approvals` and `prowlet doctor` show them only for an approving repository that sets `"hold"`. `approve_requires_full_read` takes true or false and `topup` one of `"for_approval"`, `"always"` or `"never"`; anything else is refused with a line naming the setting. The exact
 entry wins over the wildcard as a whole entry, like `teams`: an exact entry replaces the wildcard entirely, so it must
 repeat `publish = "post"` to post, and one that does not name `publish` reads `"draft"`, the default. Two entries that
 differ only in case name one repository and are refused.
@@ -1139,7 +1141,7 @@ sensitive file does (those rows allow a draft for a trusted requester too). File
 use the findings rule too. Row 24 is settled: a dropped finding leaves a draft whether or not approval is turned on. Where the repository posts, a refuted finding is never posted (every finding the verifier could not disprove is, as a question).
 Migrations, secrets and infrastructure on the fixed list still matter, and for exactly this reason: written as
 ordinary code (`app/migrations/0002_auto.py`, `src/secrets.ts`, `infra/app.ts`) they pass the allow-list, so only the
-fixed list sends them to the owner.
+fixed list marks them: under `sensitive_files = "hold"` it sends them to the owner, and under the default it keeps them from ever being approved.
 
 | # | Condition | Decision | Reason code | Draft |
 | --- | --- | --- | --- | --- |
@@ -1164,14 +1166,15 @@ fixed list sends them to the owner.
 | 19 | The gate gave any other reason (`nothing_to_read` or `severity_split`; `no_read_call` and `coverage_gap` no longer exist: what the reviewer opened is reported, and holds an approval back, but does not stop a review) | needs-you | `gate_reasons` | yes |
 | 20 | The gate is PASS but a blocking finding is counted | needs-you | `inconsistent_verdict` | no |
 | 21 | The gate is STOP | needs-you | `gate_stop` | yes |
-| 22 | A changed file is on the fixed list (below) | needs-you | `sensitive_files` | yes |
-| 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
+| 22 | A changed file is on the fixed list (below) and the repository's `sensitive_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `sensitive_files` | yes |
+| 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not, and the repository's `unusual_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
 | 24 | PASS with a question above a nit, or a dropped (refuted) finding that holds: `dropped - refutedTrace` is above zero, or `dropped` itself when the repository's `refuted_holds_approval` is `all` (an unrecognised value reads as `all`; `config.toml` refuses any other value) | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
 | 24a | PASS whose only dropped findings are refuted trace candidates (`dropped` equals `refutedTrace`, `refuted_holds_approval` is `lens` or absent (any other value holds like `all`; `config.toml` refuses any other value), no question) | a repository that does not post: draft (`dropped_findings`, the draft lists them as refuted); a posting one: the review goes on to the rows below as one with nits, so it can approve, and a Comment lists no refuted finding | `dropped_findings` | - |
 | 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`; absent or `false` is the default and the row does not apply; any other value holds): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), no question, no dropped finding that holds (row 24) and, on a repository that does not post, no dropped finding at all (row 24a); `config.toml` refuses any other value, and the policy reads one as `true` | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
 | 25 | PASS with no blocking finding, no holding dropped one (row 24), no lowered one when `lowered_holds_approval` is true, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
+| 22b | A changed file is on the fixed list and `sensitive_files` is `post` (the default) | not a row of its own: the review goes on through rows 23 to 27 like any other pull request, except that it can never reach row 25: the approval gate `sensitive_files` (below) holds whatever the settings say, so a pull request that would approve is the short Comment (`no_blocking`) with `notApproved` `sensitive_files`. A file that is neither source nor docs, under `unusual_files = "post"`, is no exception: it may approve when nothing else holds | comment, draft or silent as the row it reaches | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
 | 27 | Any other clean PASS | silent, and a "no findings" notice is due | `clean_pass_not_approved` | - |
@@ -1224,8 +1227,8 @@ No text from the model or from the pull request is ever in a decision.
 | `gate_reasons` | The review could not cover everything, so it needs your own review. |
 | `inconsistent_verdict` | The review passed but also reported blocking findings, so it needs your own review. |
 | `gate_stop` | The review stopped with a serious concern, so it needs your own review. |
-| `sensitive_files` | The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure). |
-| `files_not_ordinary` | The change touches files outside ordinary source, tests and docs, so it needs your own review. |
+| `sensitive_files` | (only with `sensitive_files = "hold"`) The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure). |
+| `files_not_ordinary` | (only with `unusual_files = "hold"`) The change touches files outside ordinary source, tests and docs, so it needs your own review. |
 | `steered_tool_call` | The review tried a tool call it was not allowed, which can mean the pull request steered it, so it needs your own review. |
 | `redactions` | The review text had to be redacted, so it needs your own review. |
 | `malformed_facts` | The pull request details could not be read, so it needs your own review. |
@@ -1267,9 +1270,9 @@ and the stateful commands"). A fourth, the stale-approval rule, is a gate of its
 `sensitiveKind(file)` names the kind of file a change touches that always goes to the owner, or `null`. Paths are
 compared with the name folding the sanitizer uses (case and look-alike letters such as the long s, so `AGENTſ.md` is `AGENTS.md`), with backslashes turned into slashes and leading `./` and `/` removed; `.ignore` and `.rgignore` are deliberately not on the list; a rename counts when
 either side is on the list. The list is deliberately wide, because a miss lets an approval through and a hit only
-costs a notice. It is a block-list, so it stays first to name the more specific reason; a file kind it does not name is caught
+costs an approval. It is a block-list, so it stays first to name the more specific reason; a file kind it does not name is caught
 by the allow-list below (row 22a) unless its name is ordinary. Binaries (`.jar`, `.so`, `.dll`, `.exe`, `.wasm`,
-`.class`) are not ordinary, so the allow-list sends them to the owner whatever `notOpened` says; `notOpened` is still
+`.class`) are not ordinary, so under `unusual_files = "hold"` the allow-list sends them to the owner whatever `notOpened` says; `notOpened` is still
 not read by the policy.
 
 | Kind | Examples |
@@ -1286,7 +1289,7 @@ not read by the policy.
 The first five kinds are the fixed list the owner decided on; migrations, secrets and infrastructure are kept as
 well, and they still matter: a migration, secrets file or infrastructure definition written as ordinary code
 (`db/migrate/20260101_add_users.rb`, `src/secrets.ts`, `infra/app.ts`) is ordinary to the allow-list, and only this
-list sends it to the owner (a test runs each of these through both). Other broad hits are cautious
+list keeps it from an approval, or hands it to the owner under `sensitive_files = "hold"` (a test runs each of these through both). Other broad hits are cautious
 too and still get a draft: `src/secrets.ts`, `src/auth/credentials.ts`, `docs/migration/*.md`, `docs/kubernetes/*`, `src/infrastructure/`,
 `internal/k8s/`, `pkg/kubernetes/`, `.env.example`, `*.key` and `*.asc` files all count as sensitive.
 
@@ -1382,8 +1385,10 @@ nothing is posted for a dry job: `publish` has no dry flag, and the step never c
    row 27: ─► silent, "no findings" notice due (or, where the repository posts, the short Comment);
            where every gate holds, row 25 approves instead
 
- The same input with a change to .github/workflows/ci.yml stops at row 22: needs-you, `sensitive_files`, a draft allowed.
- The same input with a change to config/app.yml stops at row 22a: needs-you, `files_not_ordinary`, no draft (no findings).
+ The same input with a change to .github/workflows/ci.yml, `sensitive_files` set to "hold", stops at row 22: needs-you, `sensitive_files`, a draft allowed.
+ Under the default it goes on to row 25a: the short Comment, `notApproved` `sensitive_files`.
+ The same input with a change to config/app.yml, `unusual_files` set to "hold", stops at row 22a: needs-you, `files_not_ordinary`, no draft (no findings).
+ Under the default it goes on to row 25 and may approve.
  The same input from a fork stops at row 10: needs-you, `fork`; with no findings the draft flag is false, and with a nit
  it is true, because rows 13 onward would draft for a trusted requester.
  The same input with the author's login equal to the signed-in login stops at row 2: silent, no notice.
@@ -1430,6 +1435,9 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
    8    no `no-ai-approve` label      label                     the pull request has the no-ai-approve label           (same)
    9    `intent` lens ran             lens                      approving is left to the reviewer                      the intent check did not run
   9a    full read, or the guard off   unread                    `N changed files were reviewed from the diff only`     (same; the count is the footer's unread list)
+  9b    no sensitive file changed     sensitive_files           approving is left to the reviewer                      the change touches files that always need your own approval (workflows,
+                                                                                                                       dependencies, ownership and settings, review instructions, migrations, secrets or
+                                                                                                                       infrastructure); the notice adds which kind: "(this change touches a dependency manifest)"
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
   12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
@@ -1454,7 +1462,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
 `author`, so a new reason fails to compile until someone decides who reads it. Only reasons about the pull request
 itself (`author`) keep their exact sentence, so its author can act; reasons about the owner's settings (`settings`) and
 about PRowlet's own workings the author cannot act on (`left_to_reviewer`: `dropped`, `unspecified`, `lens`,
-`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`) post one fixed clause that names no setting and never says "you". The
+`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`, `sensitive_files`) post one fixed clause that names no setting and never says "you". The
 owner still gets the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact
 sentence>.` as its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A
 `posted` notification for a Comment that was found already posted carries no summary, because the reason is not known on
@@ -1464,6 +1472,8 @@ back `state` was blocked by the pull request's state alone. That and another rev
 (`others_changes_requested`, just before it) are the two blocks that can lift by themselves, so only a Comment with one
 of those two reasons leaves a hold for the head-move pass. The base branch is compared with the state's own `baseRef` against
 the branch the review was made against (the job's `baseRef`); a hold whose base moved ends.
+
+**A sensitive file never approves.** Gate `sensitive_files` (9b) reads the kind of sensitive file the changed files touch (`firstSensitiveKind`, the same fixed list as row 22) and fails whenever there is one, under either `sensitive_files` value and whatever else is set: `approvalBlock` is the one function every approval path runs, so the policy (row 25), the publisher's last look (`approvalLook`, which reads the kind from the plan, made from the same diff) and the head-move pass all refuse through it. The head-move pass has no file list, so it relies on a second rule: a Comment whose reason is `sensitive_files` never leaves an approval hold (`posted` in `publishStep.ts` records one only when the change has no sensitive file), and the gate sits before `state` and `others_changes_requested`, the only reasons that make a hold, so a sensitive change never reaches that pass. Under `sensitive_files = "hold"` the policy hands the pull request over before any approval gate runs. The property test (`tests/core/approval-property.test.ts`) asserts that no sensitive change is ever approved, under both settings.
 
 There are two reason unions: these gates' (`NotApprovedWhy`) and the Comment's last-look reasons (`NotPostedWhy`: paused,
 the setting changed, skipped, not requested, unreadable). They overlap in meaning but not in use: one says why a Comment is
@@ -1939,7 +1949,7 @@ What each decision does (live run). The notification and the outcome row are wri
 | comment, the last look said no (paused, the repository stopped posting, a skip label or author, the check could not be made) | `createPendingReview` once; the review is a private draft | `needs_you` with the review id and a fixed sentence saying the Comment was not posted and the review is a private draft for the owner to send | `needs_you`, the review id |
 | comment, a pending review of this head's own is already there | none: PRowlet looks before it writes and does not post beside it; the pending draft is recorded | `needs_you` with the review id and a sentence saying the Comment was not posted | `needs_you`, the review id |
 | comment, an earlier head's draft, or the owner's own review in progress, is already pending | none | `needs_you`, no review id: the earlier-draft or the not-made-by-PRowlet sentence | none for an earlier head's draft (the earlier draft stays the newest record), `needs_you` for the owner's own review |
-| needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files`, and, when the review has findings, `files_not_ordinary`, and the three who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
+| needs-you, a draft allowed (`gate_reasons`, `gate_stop`, `sensitive_files` (only with `sensitive_files = "hold"`), and, when the review has findings, `files_not_ordinary` (only with `unusual_files = "hold"`), and the three who-asked reasons too when the same pull request from a trusted requester would itself get a draft) and something to post | `createPendingReview` once | `needs_you` with the review id and the policy's sentence | `needs_you`, the review id |
 | needs-you, a draft allowed but no finding to post | none: the notice stands in for the draft | `needs_you`, no review id | `needs_you`, no review id |
 | needs-you, no draft allowed (every other reason, and those five without findings, or the three who-asked reasons when a trusted requester's pull request would not itself get a draft) | none | `needs_you`, no review id | `needs_you`, no review id |
 | approve, posted | `createApprovalReview` once, after the approval record | `approved` ("Approved") with the review id and the counts | `approved`, the review id, the reviewed head, the repository id: a later push dismisses it |
@@ -2467,6 +2477,8 @@ hold_for_others = true         # false lets PRowlet approve over another reviewe
 approve_requires_full_read = true  # an approval needs every required changed file read in full (default true)
 lowered_holds_approval = false  # true: a finding lowered to a nit holds the approval back (default false)
 refuted_holds_approval = "lens"  # "all": a refuted trace candidate holds the approval back too (default "lens")
+sensitive_files = "post"       # "hold": a change to sensitive files goes to you instead of being posted (default "post": posted, never approved)
+unusual_files = "post"         # "hold": a change to a file that is neither source nor docs goes to you when it has findings (default "post")
 topup = "for_approval"         # the pass that opens unread files: "for_approval" (default), "always" or "never"
 publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 

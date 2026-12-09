@@ -88,6 +88,12 @@ const on = (i: PolicyInput): Decision => decideWithSwitch(i, true)
 /** Approving needs a repository that posts: the same decision with `publish = "post"`. */
 const approving = (i: PolicyInput): Decision => on({ ...i, publish: 'post' })
 const reasonOf = (d: Decision): string => d.reason
+/** The same decision for a repository that hands such pull requests to its owner (`sensitive_files` and `unusual_files` set to "hold"). */
+const holding = (i: PolicyInput): PolicyInput => ({
+  ...i,
+  approval: { ...i.approval, sensitiveFiles: 'hold', unusualFiles: 'hold' },
+})
+const onHold = (i: PolicyInput): Decision => on(holding(i))
 
 describe('the approval switch', () => {
   it('is on', () => {
@@ -244,7 +250,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
   })
 
   it('files that always need him: needs-you', () => {
-    const d = on({ ...base(), files: [file('.github/workflows/ci.yml')] })
+    const d = onHold({ ...base(), files: [file('.github/workflows/ci.yml')] })
     assert.equal(reasonOf(d), 'sensitive_files')
   })
 
@@ -528,12 +534,12 @@ describe('ordering when two conditions hold at once', () => {
   })
 
   it('a sensitive file beats a clean pass, an opt-in and the switch', () => {
-    assert.equal(on({ ...base(), files: [file('package.json')] }).kind, 'needs-you')
+    assert.equal(onHold({ ...base(), files: [file('package.json')] }).kind, 'needs-you')
   })
 
   it('a sensitive file sends REVISE to needs-you, not a draft', () => {
     assert.equal(
-      on(withVerdict({ gate: 'REVISE' }, { files: [file('CODEOWNERS')] })).kind,
+      onHold(withVerdict({ gate: 'REVISE' }, { files: [file('CODEOWNERS')] })).kind,
       'needs-you',
     )
   })
@@ -1358,7 +1364,7 @@ describe('property: approve only when every precondition holds', () => {
 
 describe('whether a needs-you decision may carry a draft', () => {
   const flag = (i: PolicyInput): boolean | null => {
-    const d = on(i)
+    const d = onHold(i)
     return d.kind === 'needs-you' ? d.draftAllowed : null
   }
   const hit = { hit: true, signals: [] }
@@ -1400,6 +1406,160 @@ describe('whether a needs-you decision may carry a draft', () => {
   it('redactions beat a sensitive file or a STOP, so a redacted review is never drafted', () => {
     assert.equal(flag(withVerdict({ gate: 'STOP', redactions: 1 })), false)
     assert.equal(flag(withVerdict({ redactions: 1 }, { files: [file('package.json')] })), false)
+  })
+})
+
+describe('sensitive_files and unusual_files', () => {
+  const sensitiveFiles = [
+    file('package.json'),
+    file('.github/workflows/ci.yml'),
+    file('CODEOWNERS'),
+  ]
+  const withSetting = (i: PolicyInput, sensitive: unknown, unusual?: unknown): PolicyInput => ({
+    ...i,
+    approval: {
+      ...i.approval,
+      ...(sensitive === 'absent' ? {} : { sensitiveFiles: sensitive as 'post' }),
+      ...(unusual === undefined ? {} : { unusualFiles: unusual as 'post' }),
+    },
+  })
+
+  it('under the default a sensitive change that would approve is a short Comment that says why, never an approval', () => {
+    for (const f of sensitiveFiles) {
+      const i = { ...base(), files: [f], publish: 'post' as const }
+      assert.deepEqual(on(i), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'sensitive_files',
+      })
+      assert.deepEqual(on(withSetting(i, 'post')), on(i))
+    }
+  })
+
+  it('a sensitive change with findings is posted with them, as for any pull request', () => {
+    const files = [file('package.json')]
+    const post = { publish: 'post' as const, files }
+    assert.deepEqual(on(withVerdict({ gate: 'REVISE', blocking: 1 }, post)), {
+      kind: 'comment',
+      reason: 'findings',
+    })
+    assert.deepEqual(on(withVerdict({ questions: 1 }, post)), {
+      kind: 'comment',
+      reason: 'findings',
+    })
+    assert.deepEqual(on(withVerdict({ dropped: 1 }, post)), {
+      kind: 'comment',
+      reason: 'no_blocking',
+      notApproved: 'dropped',
+    })
+  })
+
+  it('on a repository that does not post it is no hand-over: a draft with findings, else silent', () => {
+    const files = [file('package.json')]
+    assert.equal(on(withVerdict({ gate: 'REVISE', blocking: 1 }, { files })).kind, 'draft')
+    assert.deepEqual(on({ ...base(), files }), {
+      kind: 'silent',
+      reason: 'clean_pass_not_approved',
+      noFindingsDue: true,
+    })
+  })
+
+  it('every row above it still wins', () => {
+    const files = [file('package.json')]
+    const post = { publish: 'post' as const, files }
+    assert.equal(reasonOf(on(withVerdict({ gate: 'STOP' }, post))), 'gate_stop')
+    assert.equal(reasonOf(on(withVerdict({ tooBig: true }, post))), 'too_big')
+    assert.equal(reasonOf(on(withVerdict({ redactions: 1 }, post))), 'redactions')
+    assert.equal(
+      reasonOf(on(withVerdict({}, { ...post, currentHead: 'b'.repeat(40) }))),
+      'head_moved',
+    )
+    assert.equal(reasonOf(on(withVerdict({ reasons: ['coverage'] }, post))), 'gate_reasons')
+  })
+
+  it('"hold", and any value that is not "post", is the old hand-over', () => {
+    for (const setting of ['hold', 'HOLD', '', 'draft', true, null, 0, ['post'], {}]) {
+      for (const f of sensitiveFiles) {
+        const d = on(withSetting({ ...base(), files: [f], publish: 'post' }, setting))
+        assert.equal(reasonOf(d), 'sensitive_files', String(setting))
+        assert.equal(d.kind, 'needs-you')
+      }
+    }
+  })
+
+  it('a sensitive file is never approved: every setting, every verdict, every switch and gate open', () => {
+    const settings = ['absent', 'post', 'hold', 'junk', null]
+    const verdicts: Partial<PolicyInput['verdict']>[] = [
+      {},
+      { nits: 2 },
+      { lowered: 1 },
+      { dropped: 1, refutedTrace: 1 },
+      { questions: 1 },
+      { gate: 'REVISE' },
+      { unreadFiles: 2 },
+    ]
+    for (const setting of settings) {
+      for (const v of verdicts) {
+        for (const extra of [
+          {},
+          {
+            approval: {
+              ...openApproval(HEAD),
+              loweredHoldsApproval: false,
+              refutedHoldsApproval: 'lens' as const,
+              requireFullRead: false,
+            },
+          },
+        ]) {
+          for (const f of [...sensitiveFiles, file('src/app.ts', { oldPath: 'package.json' })]) {
+            const i = withSetting(
+              withVerdict(v, { files: [file('src/a.ts'), f], publish: 'post', ...extra }),
+              setting,
+            )
+            assert.notEqual(on(i).kind, 'approve', `${String(setting)} ${JSON.stringify(v)}`)
+          }
+        }
+      }
+    }
+    assert.equal(approving({ ...base() }).kind, 'approve')
+  })
+
+  it('an unusual file is posted under the default: it approves when nothing else holds, and is a Comment with findings', () => {
+    const files = [file('config/app.yml')]
+    assert.deepEqual(approving({ ...base(), files }), {
+      kind: 'approve',
+      reason: 'clean_pass_opted_in',
+    })
+    assert.deepEqual(approving(withVerdict({ gate: 'REVISE', blocking: 1 }, { files })), {
+      kind: 'comment',
+      reason: 'findings',
+    })
+    assert.equal(on(withVerdict({ gate: 'REVISE', nits: 1 }, { files })).kind, 'draft')
+  })
+
+  it('under unusual_files = "hold", or any other value, it goes to the owner, with a draft only when there are findings', () => {
+    const files = [file('config/app.yml')]
+    for (const setting of ['hold', 'junk', null, false]) {
+      const clean = on(withSetting({ ...base(), files }, 'absent', setting))
+      assert.equal(reasonOf(clean), 'files_not_ordinary')
+      assert.equal(clean.kind === 'needs-you' && clean.draftAllowed, false)
+      const found = on(
+        withSetting(withVerdict({ gate: 'REVISE', blocking: 1 }, { files }), 'absent', setting),
+      )
+      assert.equal(reasonOf(found), 'files_not_ordinary')
+      assert.equal(found.kind === 'needs-you' && found.draftAllowed, true)
+    }
+  })
+
+  it('the two settings are independent', () => {
+    const both = {
+      ...base(),
+      files: [file('package.json'), file('config/app.yml')],
+      publish: 'post' as const,
+    }
+    assert.equal(on(withSetting(both, 'post', 'hold')).kind, 'needs-you')
+    assert.equal(reasonOf(on(withSetting(both, 'hold', 'post'))), 'sensitive_files')
+    assert.equal(on(withSetting(both, 'post', 'post')).kind, 'comment')
   })
 })
 
@@ -1638,7 +1798,7 @@ describe('agent-config and install-time files, and the other additions', () => {
       '.github/instructions/ts.instructions.md',
     ]) {
       assert.equal(kind(p), 'review-instructions', p)
-      const d = on({ ...base(), files: [file(p)] })
+      const d = onHold({ ...base(), files: [file(p)] })
       assert.equal(reasonOf(d), 'sensitive_files', p)
       assert.equal(d.kind === 'needs-you' && d.draftAllowed, true, p)
     }
@@ -1689,7 +1849,7 @@ describe('third-round additions', () => {
   const kind = (path: string) => sensitiveKind(file(path))
   const needsHim = (p: string, expected: string) => {
     assert.equal(kind(p), expected, p)
-    const d = on({ ...base(), files: [file('src/app.ts'), file(p)] })
+    const d = onHold({ ...base(), files: [file('src/app.ts'), file(p)] })
     assert.equal(reasonOf(d), 'sensitive_files', p)
     assert.equal(d.kind === 'needs-you' && d.draftAllowed, true, p)
   }
@@ -1844,9 +2004,9 @@ describe('third-round additions', () => {
   it('a reason that is not text is malformed_verdict', () => {
     for (const r of [null, '', '  ', 7]) {
       const i = withVerdict({ reasons: [r] as unknown as string[] })
-      assert.equal(reasonOf(on(i)), 'malformed_verdict')
+      assert.equal(reasonOf(onHold(i)), 'malformed_verdict')
     }
-    assert.equal(reasonOf(on(withVerdict({ reasons: ['coverage'] }))), 'gate_reasons')
+    assert.equal(reasonOf(onHold(withVerdict({ reasons: ['coverage'] }))), 'gate_reasons')
   })
 })
 
@@ -2291,7 +2451,7 @@ describe('the allow-list: only ordinary source, test and documentation files are
     for (const [p, kind] of cases) {
       assert.equal(ordinary(p), true, p)
       assert.equal(sensitiveKind(file(p)), kind, p)
-      assert.equal(reasonOf(on({ ...base(), files: [file(p)] })), 'sensitive_files', p)
+      assert.equal(reasonOf(onHold({ ...base(), files: [file(p)] })), 'sensitive_files', p)
     }
   })
 
@@ -2333,12 +2493,12 @@ describe('the policy with the allow-list', () => {
 
   it('one non-ordinary, non-sensitive file goes to the owner; the draft needs findings', () => {
     for (const odd of ['config/app.yml', 'logo.png', 'run.sh', 'vite.config.ts', 'foo.bar']) {
-      const d = on(withFiles([file('src/a.ts'), file(odd)]))
+      const d = onHold(withFiles([file('src/a.ts'), file(odd)]))
       assert.equal(d.kind, 'needs-you', odd)
       assert.equal(reasonOf(d), 'files_not_ordinary', odd)
       assert.equal(d.kind === 'needs-you' && d.draftAllowed, false, odd)
       for (const findings of [{ blocking: 1, gate: 'REVISE' }, { dropped: 1 }, { nits: 1 }]) {
-        const w = on(withFiles([file('src/a.ts'), file(odd)], findings))
+        const w = onHold(withFiles([file('src/a.ts'), file(odd)], findings))
         assert.equal(reasonOf(w), 'files_not_ordinary', odd)
         assert.equal(
           w.kind === 'needs-you' && w.draftAllowed,
@@ -2351,17 +2511,17 @@ describe('the policy with the allow-list', () => {
   })
 
   it('a sensitive file still names the more specific reason', () => {
-    const d = on(withFiles([file('src/a.ts'), file('config/app.yml'), file('package.json')]))
+    const d = onHold(withFiles([file('src/a.ts'), file('config/app.yml'), file('package.json')]))
     assert.equal(reasonOf(d), 'sensitive_files')
   })
 
   it('a REVISE with a non-ordinary file is a needs-you, not a draft', () => {
-    const d = on(withFiles([file('config/app.yml')], { gate: 'REVISE' }))
+    const d = onHold(withFiles([file('config/app.yml')], { gate: 'REVISE' }))
     assert.equal(reasonOf(d), 'files_not_ordinary')
   })
 
   it('the allow-list sits below the review checks: a moved head still says head_moved', () => {
-    const d = on({ ...withFiles([file('config/app.yml')]), currentHead: 'b'.repeat(40) })
+    const d = onHold({ ...withFiles([file('config/app.yml')]), currentHead: 'b'.repeat(40) })
     assert.equal(reasonOf(d), 'head_moved')
   })
 })

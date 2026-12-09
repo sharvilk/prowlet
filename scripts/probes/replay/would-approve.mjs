@@ -13,7 +13,7 @@
 //
 // Both rows were re-derived from decideAfterWho in src/core/publication-policy.ts: every row before them
 // (repository mismatch, moved head, pre-trust hit, too big, redactions, forbidden tool, gate reasons,
-// inconsistent PASS, STOP, sensitive or non-ordinary files, REVISE, dropped findings, findings the verifier lowered to a
+// inconsistent PASS, STOP, sensitive files (the measure passes `sensitiveFiles: 'hold'`, so they never count), REVISE, dropped findings, findings the verifier lowered to a
 // nit) returns first, and
 // after the approval-gates test only the nits row and the clean-PASS row are left.
 // Nothing here imports or calls `decideWithSwitch`, and there is no switch override anywhere.
@@ -62,6 +62,8 @@ export function wouldApproveOf(core, { panel, preTrust, files }) {
     paused: false,
     files: files ?? ORDINARY_STUB,
     preTrust,
+    // a sensitive file is never approved: with "hold" it is not one of the two approval rows below
+    approval: { sensitiveFiles: 'hold' },
   })
   if (decision.kind === 'approve') {
     // The measure's input carries no publish setting or approval facts, so the policy cannot approve it; if it does,

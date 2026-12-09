@@ -297,6 +297,18 @@ export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): Sen
   return now ?? before
 }
 
+/** How the owner is told which kind of sensitive file a change touched. */
+export const SENSITIVE_KIND_NAMES: Readonly<Record<SensitiveKind, string>> = {
+  'ci-workflow': 'a CI workflow',
+  'dependency-manifest': 'a dependency manifest',
+  lockfile: 'a lockfile',
+  'repository-settings': 'a CODEOWNERS or repository settings file',
+  'review-instructions': 'AI review instructions',
+  migration: 'a migration',
+  secrets: 'a secrets file',
+  infrastructure: 'an infrastructure file',
+}
+
 /** The first sensitive kind among the changed files, or null. */
 export function firstSensitiveKind(files: ChangedFile[]): SensitiveKind | null {
   const chartRoots = chartRootsOf(files)

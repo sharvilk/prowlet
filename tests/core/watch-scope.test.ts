@@ -63,6 +63,8 @@ describe('the allow-list', () => {
       approveRequiresFullRead: true,
       loweredHoldsApproval: false,
       refutedHoldsApproval: 'lens',
+      sensitiveFiles: 'post',
+      unusualFiles: 'post',
       topup: 'for_approval',
     })
     assert.deepEqual(resolveRepo(config, 'acme/web').settings, {
@@ -74,6 +76,8 @@ describe('the allow-list', () => {
       approveRequiresFullRead: true,
       loweredHoldsApproval: false,
       refutedHoldsApproval: 'lens',
+      sensitiveFiles: 'post',
+      unusualFiles: 'post',
       topup: 'for_approval',
     })
     assert.equal(DEFAULT_REPO_SETTINGS.approve, false)
@@ -301,6 +305,33 @@ describe('the allow-list', () => {
         /repos\.acme\/api\.refuted_holds_approval' must be "lens" or "all"/,
         String(bad),
       )
+    }
+  })
+
+  it('reads sensitive_files and unusual_files per repository, "post" by default, and allows both values on an owner wildcard', () => {
+    const config = ok({
+      repos: {
+        'acme/api': { sensitive_files: 'hold', unusual_files: 'post' },
+        'acme/web': { unusual_files: 'hold' },
+        'acme/*': { sensitive_files: 'hold' },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/api').settings.sensitiveFiles, 'hold')
+    assert.equal(resolveRepo(config, 'acme/api').settings.unusualFiles, 'post')
+    assert.equal(resolveRepo(config, 'acme/web').settings.sensitiveFiles, 'post')
+    assert.equal(resolveRepo(config, 'acme/web').settings.unusualFiles, 'hold')
+    assert.equal(resolveRepo(config, 'acme/other').settings.sensitiveFiles, 'hold')
+    assert.equal(resolveRepo(ok({}), 'acme/api').settings.sensitiveFiles, 'post')
+    assert.equal(DEFAULT_REPO_SETTINGS.sensitiveFiles, 'post')
+    assert.equal(DEFAULT_REPO_SETTINGS.unusualFiles, 'post')
+    for (const key of ['sensitive_files', 'unusual_files']) {
+      for (const bad of ['Hold', 'draft', '', true, false, 1, null, ['hold']]) {
+        assert.match(
+          error({ repos: { 'acme/api': { [key]: bad } } }),
+          new RegExp(`repos\\.acme/api\\.${key}' must be "post" or "hold"`),
+          String(bad),
+        )
+      }
     }
   })
 

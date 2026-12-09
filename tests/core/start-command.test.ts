@@ -3570,8 +3570,9 @@ describe('the review panel in the run loop', () => {
     })
   }
 
-  it('a changed binary file still goes to the owner, as a file outside the ordinary set (not as unread coverage)', async () => {
+  it('with unusual_files = "hold" a changed binary file goes to the owner, as a file outside the ordinary set (not as unread coverage)', async () => {
     const r = rig()
+    r.state.config = `${CONFIG}[repos."acme/api"]\nunusual_files = "hold"\n`
     enqueue(1)
     withPanel(r, {
       diff: BINARY_DIFF,
@@ -3587,6 +3588,26 @@ describe('the review panel in the run loop', () => {
     assert.equal(code, 0)
     assert.match(out, /needs you, no draft \(files_not_ordinary\)/)
     assert.deepEqual(summaries(), [NEEDS_YOU_SUMMARIES.files_not_ordinary])
+    assert.deepEqual(r.writerDouble.calls, [])
+  })
+
+  it('by default a changed binary file is no reason to hand the pull request over', async () => {
+    const r = rig()
+    enqueue(1)
+    withPanel(r, {
+      diff: BINARY_DIFF,
+      coverage: computeCoverage({
+        changedPaths: ['logo.bin'],
+        diff: parseDiff(BINARY_DIFF),
+        toolCalls: [{ tool: 'Read', path: '/r/logo.bin', offset: null, limit: null, ok: true }],
+        root: '/r',
+        regularFiles: new Set(['logo.bin']),
+      }),
+    })
+    const { code, out } = await r.run('run', '--once')
+    assert.equal(code, 0)
+    assert.doesNotMatch(out, /files_not_ordinary/)
+    assert.ok(!summaries().includes(NEEDS_YOU_SUMMARIES.files_not_ordinary))
     assert.deepEqual(r.writerDouble.calls, [])
   })
 

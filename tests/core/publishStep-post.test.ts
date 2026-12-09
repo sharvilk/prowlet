@@ -224,7 +224,10 @@ describe('a repository that posts', () => {
   })
 
   const holds: [string, Setup][] = [
-    ['a workflow file', { outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }) }],
+    [
+      'a workflow file under sensitive_files = "hold"',
+      { sensitiveFiles: 'hold', outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }) },
+    ],
     [
       'a fork',
       { pull: { head: HEAD, headRepo: 'fork' }, outcome: outcomeOf({ kept: [blocker()] }) },

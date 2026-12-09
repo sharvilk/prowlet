@@ -11,6 +11,9 @@ export type PublishMode = 'post' | 'draft'
 /** Which refuted findings hold an approval: only those a lens reported (the default), or every one. */
 export type RefutedHolds = 'lens' | 'all'
 
+/** What a pull request that changes sensitive files, or files that are neither source nor docs, gets: a posted review (the default) or a hand-over to the owner. */
+export type FilesHandling = 'post' | 'hold'
+
 /** When the one top-up pass (which opens the changed files the lenses left unread) runs. */
 export type TopupMode = 'for_approval' | 'always' | 'never'
 
@@ -44,6 +47,17 @@ export type RepoSettings = {
    */
   refutedHoldsApproval: RefutedHolds
   /**
+   * A pull request that changes sensitive files (workflows, dependencies, ownership and settings, review
+   * instructions, migrations, secrets, infrastructure): `post` (the default) reviews and posts it like any other but
+   * never approves it, `hold` hands it to the owner instead.
+   */
+  sensitiveFiles: FilesHandling
+  /**
+   * A pull request that changes a file that is neither source nor docs: `post` (the default) reviews and posts it like
+   * any other, `hold` hands it to the owner when the review has findings.
+   */
+  unusualFiles: FilesHandling
+  /**
    * `for_approval` runs the top-up pass only when the review could otherwise approve; `always` runs it whenever
    * a file is unread; `never` skips it.
    */
@@ -74,6 +88,8 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   approveRequiresFullRead: true,
   loweredHoldsApproval: false,
   refutedHoldsApproval: 'lens',
+  sensitiveFiles: 'post',
+  unusualFiles: 'post',
   topup: 'for_approval',
 }
 
@@ -109,6 +125,8 @@ const KNOWN = {
     'approve_requires_full_read',
     'lowered_holds_approval',
     'refuted_holds_approval',
+    'sensitive_files',
+    'unusual_files',
     'publish',
     'topup',
   ],
@@ -230,6 +248,18 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
           return fail(`'repos.${pattern}.refuted_holds_approval' must be "lens" or "all"`)
         }
         settings.refutedHoldsApproval = refuted
+      }
+      for (const [key, field] of [
+        ['sensitive_files', 'sensitiveFiles'],
+        ['unusual_files', 'unusualFiles'],
+      ] as const) {
+        const handling = value[key]
+        if (handling === undefined) continue
+        // "hold" is the stricter value, so both are allowed on a pattern.
+        if (handling !== 'post' && handling !== 'hold') {
+          return fail(`'repos.${pattern}.${key}' must be "post" or "hold"`)
+        }
+        settings[field] = handling
       }
       const topup = value['topup']
       if (topup !== undefined) {

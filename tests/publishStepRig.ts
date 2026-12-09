@@ -33,6 +33,19 @@ export const WORKFLOW_DIFF = [
   '',
 ].join('\n')
 
+/** A change to a file outside the ordinary source, test and documentation files. */
+export const NOT_ORDINARY_DIFF = [
+  'diff --git a/config/app.yml b/config/app.yml',
+  'index 111..222 100644',
+  '--- a/config/app.yml',
+  '+++ b/config/app.yml',
+  '@@ -1,2 +1,3 @@',
+  ' name: app',
+  '+mode: fast',
+  ' end: true',
+  '',
+].join('\n')
+
 export const JOB: ReviewJob = {
   jobId: 1,
   repo: { owner: 'acme', name: 'api' },
@@ -113,6 +126,9 @@ export type Setup = {
   requireFullReadLater?: boolean
   /** The repository's `lowered_holds_approval` when the review was decided (absent counts as false). */
   loweredHoldsApproval?: boolean
+  /** The repository's `sensitive_files` and `unusual_files` when the review was decided (absent counts as "post"). */
+  sensitiveFiles?: 'post' | 'hold'
+  unusualFiles?: 'post' | 'hold'
   /** The owner's `prowlet approvals` switch at the start of the turn (default on), and right before writing. */
   ownerSwitch?: boolean
   ownerSwitchLater?: boolean | 'throws'
@@ -233,6 +249,8 @@ export function build(over: Setup = {}) {
       ...(over.loweredHoldsApproval === undefined
         ? {}
         : { loweredHoldsApproval: over.loweredHoldsApproval }),
+      ...(over.sensitiveFiles === undefined ? {} : { sensitiveFiles: over.sensitiveFiles }),
+      ...(over.unusualFiles === undefined ? {} : { unusualFiles: over.unusualFiles }),
       ownerSwitch: over.ownerSwitch ?? true,
       pinNow: () => {
         if (over.pinLater === 'throws') throw new Error('the state cannot be read')

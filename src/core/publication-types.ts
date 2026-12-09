@@ -98,6 +98,10 @@ export type ApprovalInput = {
   loweredHoldsApproval?: boolean
   /** The repository's `refuted_holds_approval`; absent counts as `lens`. */
   refutedHoldsApproval?: 'lens' | 'all'
+  /** The repository's `sensitive_files`: `post` (absent counts as `post`) posts the review but never approves; any other value hands it to the owner. */
+  sensitiveFiles?: 'post' | 'hold'
+  /** The repository's `unusual_files`: `post` (absent counts as `post`) posts the review as for any pull request; any other value hands it to the owner when it has findings. */
+  unusualFiles?: 'post' | 'hold'
 }
 
 export type PolicyInput = {

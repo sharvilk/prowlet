@@ -86,12 +86,11 @@ describe('the would-approve measure', () => {
     assert.equal(r.why, 'verdict_not_trusted')
   })
 
-  it('changed files outside the ordinary set are reported by the policy when real files are given', () => {
+  it('a sensitive file is never counted as an approval when real files are given', () => {
     const { panel } = panelRun({})
     const files = [{ path: '.github/workflows/ci.yml', oldPath: null, changedLines: ['+x'] }]
     const r = mod.wouldApproveOf(CORE, { panel, preTrust: clear, files })
     assert.equal(r.wouldApprove, false)
-    assert.equal(r.decision?.kind, 'needs-you')
   })
 
   it('flipping one gate to PASS moves the count by exactly one', () => {

@@ -416,6 +416,8 @@ function approvalStepInput(
     requireFullRead: settings.approveRequiresFullRead,
     loweredHoldsApproval: settings.loweredHoldsApproval,
     refutedHoldsApproval: settings.refutedHoldsApproval,
+    sensitiveFiles: settings.sensitiveFiles,
+    unusualFiles: settings.unusualFiles,
     ownerSwitch: approvalsOnAtStart(store),
     pinNow: () => store.getPin(repo),
     ownerSwitchNow: () => approvalsOn(store.getState()),

@@ -58,6 +58,10 @@ const facts =
 const files =
   (list: PolicyInput['files']): Change =>
   (i) => ({ ...i, files: list })
+const holdFiles: Change = (i) => ({
+  ...i,
+  approval: { ...i.approval, sensitiveFiles: 'hold', unusualFiles: 'hold' },
+})
 const both =
   (...changes: Change[]): Change =>
   (i) =>
@@ -209,15 +213,20 @@ describe('every needs-you reason still holds the same decision where the reposit
     ['no lens', both(found, verdict({ lensesRan: [] }))],
     ['no files', both(found, files([]))],
     [
-      'a workflow file',
+      'a workflow file where sensitive_files is hold',
       both(
         found,
+        holdFiles,
         files([{ path: '.github/workflows/ci.yml', oldPath: null, changedLines: ['+x'] }]),
       ),
     ],
     [
-      'a file outside ordinary source',
-      both(found, files([{ path: 'assets/blob.bin', oldPath: null, changedLines: ['+x'] }])),
+      'a file outside ordinary source where unusual_files is hold',
+      both(
+        found,
+        holdFiles,
+        files([{ path: 'assets/blob.bin', oldPath: null, changedLines: ['+x'] }]),
+      ),
     ],
     ['an unknown author', both(found, facts({ authorLogin: null }))],
     [
@@ -239,6 +248,13 @@ describe('every needs-you reason still holds the same decision where the reposit
       assert.deepEqual(decide(change, 'post'), drafts)
     })
   }
+
+  it('by default a workflow file or a file outside ordinary source is posted like any other pull request', () => {
+    for (const path of ['.github/workflows/ci.yml', 'assets/blob.bin']) {
+      const d = decide(both(found, files([{ path, oldPath: null, changedLines: ['+x'] }])), 'post')
+      assert.deepEqual(d, { kind: 'comment', reason: 'findings' }, path)
+    }
+  })
 
   it('a fork with findings keeps its draft beside the notice when the rest would have been posted', () => {
     const d = decide(both(verdict({ gate: 'REVISE', blocking: 1 }), facts({ fork: true })), 'post')

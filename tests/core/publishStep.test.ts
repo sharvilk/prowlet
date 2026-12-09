@@ -412,7 +412,10 @@ describe('publishing a review: each decision row', () => {
   })
 
   it('a change to a workflow file: a private draft and a needs-you notice that points at it', async () => {
-    const t = build({ outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }) })
+    const t = build({
+      sensitiveFiles: 'hold',
+      outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }),
+    })
     const step = await t.step()
     assert.equal(t.w.created().length, 1)
     assert.equal(step.notification?.kind, 'needs_you')
@@ -505,7 +508,7 @@ describe('publishing a review: each decision row', () => {
   })
 
   it('a needs-you reason that allows a draft but has no finding to post writes nothing; the notice stands in', async () => {
-    const t = build({ outcome: outcomeOf({ diff: WORKFLOW_DIFF }) })
+    const t = build({ sensitiveFiles: 'hold', outcome: outcomeOf({ diff: WORKFLOW_DIFF }) })
     const step = await t.step()
     assert.equal(t.w.calls.length, 0)
     assert.equal(t.built.writers, 0)
@@ -547,7 +550,10 @@ describe('publishing a review: a dry run', () => {
     const note = async (s: Setup): Promise<string> => (await build({ ...s, dry: true }).step()).note
     assert.equal(await note({}), 'would tell you there were no findings (clean_pass_not_approved)')
     assert.equal(
-      await note({ outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }) }),
+      await note({
+        sensitiveFiles: 'hold',
+        outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }),
+      }),
       'would leave a private draft and tell you it needs you (sensitive_files)',
     )
     assert.equal(
@@ -913,6 +919,7 @@ describe('publishing a review: a crash left a pending review behind', () => {
   it('takes over a needs-you draft as a needs-you notice with the id', async () => {
     const t = build({
       reviews: [pending()],
+      sensitiveFiles: 'hold',
       outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }),
     })
     rejected(t)

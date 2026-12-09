@@ -41,6 +41,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
   posted Comment still lists none. Set `refuted_holds_approval = "all"` in a repository's entry to keep the old rule for
   every refuted finding. `config.toml` refuses any other value of either setting (the policy also holds on one, as defence in depth). Both values are allowed on an `owner/*` entry. `prowlet approvals status` and `prowlet doctor`
   show it when it is `all`.
+- A pull request that changes sensitive files (CI workflows, dependency manifests and lockfiles, CODEOWNERS and
+  repository settings, AI review instructions, migrations, secrets, infrastructure) is now reviewed and posted like any
+  other, and is never approved. Where it would have approved, the short "No blocking findings" Comment says approving is
+  left to the reviewer, and the notification tells you which kind of file it touched; before, it went to you as a
+  needs-you item and was never posted. A pull request that changes a file that is neither source nor docs is posted too
+  and may be approved when nothing else holds; before, it went to you when the review had findings. Set
+  `sensitive_files = "hold"` or `unusual_files = "hold"` in a repository's entry to keep the old hand-over (both are
+  allowed on an `owner/*` entry, and `config.toml` refuses any other value). `prowlet approvals status` and `prowlet doctor`
+  show either one when it is `"hold"`.
 
 ## [0.1.0-beta.8] - 2026-12-09
 

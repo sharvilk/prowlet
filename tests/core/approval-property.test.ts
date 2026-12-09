@@ -11,7 +11,16 @@ import type { NotApprovedWhy } from '../../src/core/approvalGates.js'
 import { STATE_UNREAD_NOTE, stateBlocks } from '../../src/core/prState.js'
 import type { PrState, StateNote } from '../../src/core/prState.js'
 import { clearState } from '../approvalFixtures.js'
-import { HEAD, WORKFLOW_DIFF, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
+import {
+  HEAD,
+  NOT_ORDINARY_DIFF,
+  WORKFLOW_DIFF,
+  blocker,
+  build,
+  major,
+  nit,
+  outcomeOf,
+} from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE } from '../fixtures/github.js'
 import type { PullOptions } from '../fixtures/github.js'
@@ -73,19 +82,6 @@ const LIMIT_TEXTS = [
 
 const OTHER_HEAD = 'd'.repeat(40)
 
-/** A change to a file outside the ordinary source, test and documentation files. */
-const NOT_ORDINARY_DIFF = [
-  'diff --git a/config/app.yml b/config/app.yml',
-  'index 111..222 100644',
-  '--- a/config/app.yml',
-  '+++ b/config/app.yml',
-  '@@ -1,2 +1,3 @@',
-  ' name: app',
-  '+mode: fast',
-  ' end: true',
-  '',
-].join('\n')
-
 /** Whether a state allows an approval, restated field by field. */
 function stateAllows(state: PrState | 'throws' | undefined, accepted: boolean): boolean {
   if (state === 'throws') return false
@@ -135,6 +131,8 @@ describe('property: an approval is written exactly when every gate holds, at bot
     let comments = 0
     let limitOnly = 0
     let bulleted = 0
+    let sensitiveSeen = 0
+    let sensitivePosted = 0
 
     for (let n = 0; n < 4000; n++) {
       const publish = mostly('post' as const, ['draft'] as const)
@@ -158,6 +156,8 @@ describe('property: an approval is written exactly when every gate holds, at bot
       // what the review itself and the pull request's text and files were
       const lensRan = mostly(true, [false])
       const diffKind = mostly('ordinary' as const, ['workflow', 'not_ordinary'] as const)
+      const sensitiveFiles = pick([undefined, 'post', 'hold'] as const)
+      const unusualFiles = pick([undefined, 'post', 'hold'] as const)
       const diff =
         diffKind === 'ordinary'
           ? undefined
@@ -167,6 +167,10 @@ describe('property: an approval is written exactly when every gate holds, at bot
       const spec = {
         ...(lensRan ? {} : { lenses: ['correctness', 'scrutiny'] as const }),
         ...(diff === undefined ? {} : { diff }),
+      }
+      const filesSettings = {
+        ...(sensitiveFiles === undefined ? {} : { sensitiveFiles }),
+        ...(unusualFiles === undefined ? {} : { unusualFiles }),
       }
       const outcome =
         outcomeKind === 'clean'
@@ -210,6 +214,7 @@ describe('property: an approval is written exactly when every gate holds, at bot
         paused,
         pin,
         outcome,
+        ...filesSettings,
         pull: {
           head: HEAD,
           labels,
@@ -249,7 +254,7 @@ describe('property: an approval is written exactly when every gate holds, at bot
         !labelBlocks(labels) &&
         noBlocker &&
         lensRan &&
-        diffKind === 'ordinary' &&
+        (diffKind === 'ordinary' || (diffKind === 'not_ordinary' && unusualFiles !== 'hold')) &&
         ['MEMBER', 'OWNER', 'COLLABORATOR'].includes(association) &&
         !fork &&
         !injected &&
@@ -270,6 +275,11 @@ describe('property: an approval is written exactly when every gate holds, at bot
       const expected = decisionOk && lookOk
 
       const approved = t.w.approved().length
+      if (diffKind === 'workflow') {
+        assert.equal(approved, 0, 'a sensitive file never approves, under either setting')
+        sensitiveSeen++
+        sensitivePosted += t.w.commented().length > 0 ? 1 : 0
+      }
       assert.equal(approved, expected ? 1 : 0, JSON.stringify(setup))
       if (switchOn === false)
         assert.equal(approved, 0, 'the switch in code overridden off is never an approval')
@@ -315,7 +325,12 @@ describe('property: an approval is written exactly when every gate holds, at bot
         if (said === undefined) continue
         const summary = step.notification?.summary ?? ''
         const exact = (Object.keys(NOT_APPROVED_VOICE) as NotApprovedWhy[]).filter(
-          (why) => summary === `Not approved because: ${NOT_APPROVED_SENTENCES[why]}.`,
+          (why) =>
+            summary === `Not approved because: ${NOT_APPROVED_SENTENCES[why]}.` ||
+            (why === 'sensitive_files' &&
+              summary.startsWith(
+                `Not approved because: ${NOT_APPROVED_SENTENCES[why]} (this change touches `,
+              )),
         )
         const neutral = NOT_APPROVED_VOICE_CLAUSES.includes(said)
         // A state hold made only of PRowlet's own reading limits is neutral in public and, for the owner, exactly
@@ -370,6 +385,8 @@ describe('property: an approval is written exactly when every gate holds, at bot
     assert.ok(approvals > 100, `only ${approvals} approvals were generated`)
     assert.ok(limitOnly > 20, `only ${limitOnly} limit-only holds were generated`)
     assert.ok(bulleted > 20, `only ${bulleted} state holds with bullets were generated`)
+    assert.ok(sensitiveSeen > 50, `only ${sensitiveSeen} sensitive pull requests were generated`)
+    assert.ok(sensitivePosted > 0, 'no sensitive pull request was posted')
     assert.ok(comments > 100, `only ${comments} Comments were generated`)
   })
 

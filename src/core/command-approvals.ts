@@ -46,7 +46,15 @@ function status({ config, store, context }: State): void {
       settings.refutedHoldsApproval === 'all'
         ? '; refuted_holds_approval all: a finding the trace pass reported and the verifier refuted holds the approval too'
         : ''
-    lines.push(`repository ${pattern}: ${posts}; ${stale}; ${hold}${lowered}${refuted}`)
+    const files = [
+      settings.sensitiveFiles === 'hold'
+        ? '; sensitive_files hold: a change to sensitive files is handed to you, not posted'
+        : '',
+      settings.unusualFiles === 'hold'
+        ? '; unusual_files hold: a change to a file that is neither source nor docs is handed to you'
+        : '',
+    ].join('')
+    lines.push(`repository ${pattern}: ${posts}; ${stale}; ${hold}${lowered}${refuted}${files}`)
   }
   context.io.out(`prowlet approvals\n${lines.map((l) => `  ${l}\n`).join('')}`)
 }

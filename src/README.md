@@ -542,7 +542,7 @@ webhook (up to about 22 s) never delays a pass or a review. What is sent, and wh
 | a review finds nothing | a clean pull request, so no draft is made, when the policy has no other reason to need you | `no_findings` |
 | a private draft was left | the publish step wrote one pending review (a finding, a question or a nit) | `draft_ready` with the review id |
 | a review was posted | the publish step submitted a Comment review (only where `publish = "post"`) | `posted` ("Review posted") with the review id |
-| a pull request needs the owner | the policy says so (a sensitive file, an outside author, a fork, hidden text, a redaction, and the rest): with the draft's review id when a draft was left, with none when not | `needs_you` |
+| a pull request needs the owner | the policy says so (an outside author, a fork, hidden text, a redaction, a sensitive file under `sensitive_files = "hold"`, a file that is neither source nor docs under `unusual_files = "hold"`, and the rest): with the draft's review id when a draft was left, with none when not | `needs_you` |
 | a Comment was not posted | right before posting, PRowlet was paused, the repository stopped posting, the pull request or its author got on a skip list, the owner was removed from the requested reviewers, or the check could not be made: the review is left a private draft | `needs_you`, with the review id |
 | the draft could not be written | GitHub refused or could not be reached when the draft was written | `needs_you`, no review id |
 | a review's diff is too big for one review | the turn ends the job at once, with no retry | `needs_you`, no review id |

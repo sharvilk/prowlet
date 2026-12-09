@@ -294,6 +294,7 @@ function gatesOf(
     intentRan: verdict.lensesRan.includes(INTENT_LENS),
     state: approvalInput?.state ?? null,
     unreadHolds: approvalInput?.requireFullRead !== false && verdict.unreadFiles > 0,
+    sensitiveKind: firstSensitiveKind(input.files),
   })
 }
 
@@ -313,9 +314,23 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (verdict.reasons.length > 0) return needsYou('gate_reasons')
   if (verdict.gate === 'PASS' && verdict.blocking > 0) return needsYou('inconsistent_verdict')
   if (verdict.gate === 'STOP') return needsYou('gate_stop')
-  if (firstSensitiveKind(input.files) !== null) return needsYou('sensitive_files')
-  if (firstNotOrdinary(input.files) !== null)
+  // `sensitive_files` and `unusual_files`: "post" (the default) lets the review go on through the rows below, where a
+  // sensitive change is posted but never approved (the approval gates see to that); any other value hands it over.
+  const approvalSettings = approvalOf(input)
+  const sensitiveSetting: unknown = approvalSettings?.sensitiveFiles
+  if (
+    firstSensitiveKind(input.files) !== null &&
+    !(sensitiveSetting === undefined || sensitiveSetting === 'post')
+  ) {
+    return needsYou('sensitive_files')
+  }
+  const unusualSetting: unknown = approvalSettings?.unusualFiles
+  if (
+    firstNotOrdinary(input.files) !== null &&
+    !(unusualSetting === undefined || unusualSetting === 'post')
+  ) {
     return needsYou('files_not_ordinary', hasFindings(verdict))
+  }
 
   // A paused queue still drafts: it does not post.
   const posting = input.publish === 'post' && input.paused === false

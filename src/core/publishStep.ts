@@ -49,7 +49,13 @@ import { approvalBlock, approvalFactsNow, onSkipList } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import { NEEDS_YOU_SUMMARIES, decideWithSwitch } from './publication-policy.js'
-import type { Decision, PolicyInput, PullFacts as PolicyFacts } from './publication-types.js'
+import { SENSITIVE_KIND_NAMES, firstSensitiveKind } from './publication-files.js'
+import type {
+  Decision,
+  PolicyInput,
+  PullFacts as PolicyFacts,
+  SensitiveKind,
+} from './publication-types.js'
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, publish } from './publisher.js'
@@ -75,7 +81,7 @@ import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter } from './review-writer-types.js'
 import type { GithubHttp, NewOutcome } from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
-import type { PostSettings, PublishMode, RefutedHolds } from './watch-scope.js'
+import type { FilesHandling, PostSettings, PublishMode, RefutedHolds } from './watch-scope.js'
 
 /** What an approval needs that a Comment does not, grouped. The first four are as of the start of the turn; the rest are asked right before an approval is written. */
 export type ApprovalStepInput = {
@@ -92,6 +98,10 @@ export type ApprovalStepInput = {
   loweredHoldsApproval?: boolean
   /** The repository's `refuted_holds_approval`; absent counts as `lens`. */
   refutedHoldsApproval?: RefutedHolds
+  /** The repository's `sensitive_files`; absent counts as `post`. */
+  sensitiveFiles?: FilesHandling
+  /** The repository's `unusual_files`; absent counts as `post`. */
+  unusualFiles?: FilesHandling
   /** The owner's `prowlet approvals` switch: false when turned off, or when it could not be read. */
   ownerSwitch: boolean
   /** The repository's pinned id right now, read again at the last look; it throws when the database cannot be read, which holds the approval back. */
@@ -218,6 +228,8 @@ type Plan = {
   binary: readonly string[]
   /** Set when the request reached the owner only through a team. */
   team: { slug: string | null } | undefined
+  /** The kind of sensitive file the change touches, or null: it is never approved, and no approval hold is made for it. */
+  sensitiveKind: SensitiveKind | null
   /** The base repository's id, null when the pull request could not be read. */
   repositoryId: string | null
   viewer: string | null
@@ -261,6 +273,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       team: undefined,
       repositoryId: null,
       viewer: null,
+      sensitiveKind: null,
     }
   }
   const read = await readPullDetails(http, repo, job.number, input.sleep)
@@ -278,6 +291,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       team: undefined,
       repositoryId: null,
       viewer: null,
+      sensitiveKind: null,
     }
   }
   const details = read.details
@@ -358,6 +372,12 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       ...(input.approval.refutedHoldsApproval === undefined
         ? {}
         : { refutedHoldsApproval: input.approval.refutedHoldsApproval }),
+      ...(input.approval.sensitiveFiles === undefined
+        ? {}
+        : { sensitiveFiles: input.approval.sensitiveFiles }),
+      ...(input.approval.unusualFiles === undefined
+        ? {}
+        : { unusualFiles: input.approval.unusualFiles }),
     },
   }
   const decided = decideWithSwitch(policyInput, codeSwitch(input.approval.switchOverride))
@@ -381,6 +401,7 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
     repositoryId: details.approval.baseRepositoryId,
     viewer: state.login,
+    sensitiveKind: firstSensitiveKind(policyInput.files),
     ...(prState === undefined ? {} : { state: prState }),
   }
 }
@@ -538,6 +559,12 @@ function recorded(
   }
 }
 
+/** For a sensitive change, which kind of file it touched, appended to the owner's reason. */
+const sensitiveNote = (why: NotApprovedWhy | undefined, p: Plan): string =>
+  why === 'sensitive_files' && p.sensitiveKind !== null
+    ? ` (this change touches ${SENSITIVE_KIND_NAMES[p.sensitiveKind]})`
+    : ''
+
 const reasonOf = (decision: Decision): string => decision.reason
 
 /** Whether the reason can stop holding without the pull request's head moving. */
@@ -641,6 +668,7 @@ async function approvalLook(
       intentRan: true,
       // the setting is read again, so a guard switched on after the decision still holds the approval back
       unreadHolds: look.settings.approveRequiresFullRead && p.notOpened.length > 0,
+      sensitiveKind: p.sensitiveKind,
       reviewedHead: input.job.headSha,
       reviewedBaseRef: input.job.baseRef,
       state,
@@ -664,15 +692,19 @@ function posted(
   // A Comment held back from approval by the pull request's state alone, or by another reviewer's standing
   // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
   const decision = p.decision
+  // A change with a sensitive file never gets one: the head-move pass could not tell, and must never approve it.
   const holds =
-    liftsByItself(notApprovedWhy) ||
-    (decision.kind === 'comment' && liftsByItself(decision.notApproved))
+    p.sensitiveKind === null &&
+    (liftsByItself(notApprovedWhy) ||
+      (decision.kind === 'comment' && liftsByItself(decision.notApproved)))
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
       counts: countsOf(p.findings, true),
       // The Comment words this reason neutrally for the author; the owner is told the exact one.
-      ...(notApprovedText === undefined ? {} : { summary: `${REASON_PREFIX}${notApprovedText}.` }),
+      ...(notApprovedText === undefined
+        ? {}
+        : { summary: `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.` }),
     }),
     ...outcomeFor(
       input,
