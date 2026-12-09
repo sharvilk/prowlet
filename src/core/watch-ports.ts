@@ -66,6 +66,8 @@ export type NewJob = Omit<
 > & {
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" only. Absent means false. */
   rereview?: boolean
+  /** The owner's ask carried over from an earlier head's job that never ran: the new job starts with this many asks. Absent means 0. */
+  asked?: number
 }
 
 export type SaveResult = {
@@ -355,6 +357,8 @@ export type WatchStore = NotificationStore & {
   listPins(): RepoPin[]
   /** How many re-review jobs the head-move pass queued for each pull request (any state), by repository and number. */
   listRereviews(): { repo: string; number: number; count: number }[]
+  /** How many times the owner asked for a review again (`prowlet review` on a finished review), by pull request, over the jobs that were asked. */
+  listAskedAgain(): { repo: string; number: number; count: number }[]
   /**
    * Keeps the record of a finished review and, in the same transaction, makes the pull request's `pull_retention` row
    * if it has none (its `closed_at` stays empty). One record per job: a second record for the same job, or an invalid
@@ -441,15 +445,24 @@ export type WatchStore = NotificationStore & {
    * run published nothing (`queued`). A job `done` in a live run is queued again for the same head
    * (`again`, attempts at 0, asked-for, past the requested-reviewer gate, its ask count up by one so the review posts
    * its own Comment) unless the head is approved (an `approved` outcome: `done`) or an approval may be live (an approval
-   * record, or an unsettled unconfirmed hold: `approval-may-be-live`); both change nothing. A Comment whose approval
-   * was only held back by the pull request's state does not block it. The earlier outcome stays until the new
+   * record, or an unsettled unconfirmed hold: `approval-may-be-live`) or a PRowlet draft is pending at the head (a `draft`
+   * outcome: `draft-pending`); all three change nothing. A Comment whose approval was only held back by the pull
+   * request's state does not block it: the requeue settles that hold, so the new review decides afresh. The earlier outcome stays until the new
    * review's own replaces it. `none` means no job exists for it.
    */
   requestReview(
     repo: string,
     number: number,
     now: number,
-  ): 'queued' | 'again' | 'moved-up' | 'reviewing' | 'done' | 'approval-may-be-live' | 'none'
+  ):
+    | 'queued'
+    | 'again'
+    | 'moved-up'
+    | 'reviewing'
+    | 'done'
+    | 'approval-may-be-live'
+    | 'draft-pending'
+    | 'none'
   /**
    * Keeps what each claude run of one review attempt used, under the job, the next attempt number (1 more than the
    * job's highest so far, whether the earlier attempts ended or failed) and the pass name, in one transaction. A

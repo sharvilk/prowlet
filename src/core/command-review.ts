@@ -13,11 +13,14 @@
 //   done with an approval        ──► nothing changes                "already has an approval ... or one
 //     written or unconfirmed                                          may be live"
 //     (a held-back one is not)
+//   done with a PRowlet draft    ──► nothing changes                "has a PRowlet draft waiting on GitHub ...;
+//     pending at the head                                             submit or delete it there, then ask again."
 //   no job for it                ──► exit 1                         "no review request seen"
 //   repository not allow-listed  ──► exit 2
 //
 // A job that was asked for and whose head moves before it is claimed stays asked for: the job for
-// the new head is queued, not left in the backlog.
+// the new head is queued, not left in the backlog. An ask for a review again at a head that moves before the
+// claim is carried to the new head's job, which posts the "Reviewed again" Comment there.
 
 import type { CommandContext } from './commands.js'
 import { shortSha } from './history.js'
@@ -101,6 +104,11 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
       case 'approval-may-be-live':
         context.io.out(
           `${label} already has an approval from PRowlet at its current head${sha === null ? '' : ` (${shortSha(sha)})`}, or one may be live; a new commit queues it again\n`,
+        )
+        return EXIT_OK
+      case 'draft-pending':
+        context.io.out(
+          `${label} has a PRowlet draft waiting on GitHub at its current head${sha === null ? '' : ` (${shortSha(sha)})`}; submit or delete it there, then ask again.\n`,
         )
         return EXIT_OK
       case 'none':

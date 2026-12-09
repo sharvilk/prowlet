@@ -2397,6 +2397,8 @@ there. The window's and the terminal UI's Review again run this command.
   done (live), outcome `approved`     ──► nothing changes                      "already reviewed ... and approved"
   done (live), approval written or    ──► nothing changes                      "already has an approval from PRowlet ...,
     unconfirmed                                                                   or one may be live; a new commit queues it again"
+  done (live), outcome `draft`        ──► nothing changes                      "has a PRowlet draft waiting on GitHub at its
+                                                                               current head; submit or delete it there, then ask again."
   no job                              ──► exit 1        repository not allow-listed ──► exit 2
 ```
 
@@ -2411,9 +2413,25 @@ review record of a job is replaced by the new one.
 An approval stays the last word on its head, but only a real one. The requeue is refused when the job's outcome is
 `approved` (the sentence says it is approved), when the head has a row in the approval log (an approval was written or
 may have been: the sentence says it already has an approval from PRowlet, or one may be live), or when the job has an
-unsettled `unconfirmed` approval hold (an approval may be live: the same sentence). A `held` hold (the pull request's
-state blocked the approval; nothing was approved), a settled hold and a Comment that never reached an approval do not
-block it, so such a head can be reviewed again. The publisher's approval record still refuses a second approval.
+unsettled `unconfirmed` approval hold (an approval may be live: the same sentence). An `approved` head answers `done`
+even after its approval was dismissed on GitHub: that is conservative on purpose, and a new commit queues the head
+again. A `held` hold (the pull request's state blocked the approval; nothing was approved), a settled hold and a
+Comment that never reached an approval do not block it, so such a head can be reviewed again; the requeue settles the
+job's open `held` hold in the same transaction, so the hold pass can never approve the head on the earlier review's
+word while the new review is queued, running or has found blockers (an asked-again review can never approve itself: the
+approval gate refuses it as `not_requested`). The publisher's approval record still refuses a second approval.
+
+A job whose outcome is `draft` has a PRowlet pending review waiting on GitHub at that head. A new review would only find
+that draft and record it again, discarding its own findings, so the ask is refused (`draft-pending`) and nothing is
+queued: the owner submits or deletes the draft on GitHub, then asks again. The window and the terminal UI show the same
+sentence, since they run the same command.
+
+When the head moves before the asked-again job is claimed, the claim retires that job as superseded and carries the ask
+to the new head: the new head's job is made (or, if it exists and has not run, updated) with `rereview` and `asked` set
+to 1, asked-for, so it passes the `not_requested` gate and posts "Reviewed again at your request." at the new head. A new
+head whose job already ran is left alone. The history says "the head moved before the review you asked for again ran:
+queued for the new head". `prowlet status` shows asked-again pull requests in an `asked again` row, apart from the
+`re-reviews` row, which counts only head-move re-reviews.
 
 What the new review does at a head PRowlet already wrote on:
 

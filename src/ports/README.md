@@ -304,6 +304,7 @@ whatever cleaning it had earlier. The store takes the record as it is given and 
                                          ▼
                        saveReviewRecord (one transaction)
                          INSERT review_records            a second record for the same job throws, writing nothing
+                                          (a job reviewed again, asked > 0 or rereview = 1, replaces its record)
                          INSERT OR IGNORE pull_retention  closed_at and checked_at stay empty
 ```
 
@@ -387,7 +388,7 @@ the job row actually changed (the job was still `reviewing`), with `outcome_at =
 reviewed gets neither. Callers that pass no outcome are unchanged. An outcome is accepted only with the `done` state and
 not for a dry run (a dry run publishes nothing, so there is nothing to record); the outcome is an object, and `now` must
 be a non-negative integer. A later `finish` never clears an outcome: it records a write that is still on GitHub, so an
-approval stays recorded until `forgetOutcomes` hides it. A `done` job from a live run is queued again only by `requestReview` (the owner asked for a review again), and never when the head is approved or an approval may be live: an `approved` outcome answers `done`, and an `approval_log` row for the head or an unsettled `unconfirmed` `approval_holds` row answers `approval-may-be-live`; both change nothing, so a real approval cannot be left behind by a requeue. A `held` hold (the pull request's state blocked the approval; nothing was approved) and a settled hold do not block it. For any other done job it answers `again`: the same job goes back to `queued` (attempts 0, `failure` and `last_failed_at` cleared, `promoted` set, `rereview` set so the claim-time gate lets it past `not_requested` after GitHub dropped the owner, `asked` up by one), because (repo, number, head) is unique and there can be no second job for the head; the outcome of the earlier review stays until the new review's `finish` replaces it, and `saveReviewRecord` replaces the job's record. A job `done` in a dry run has no outcome, and `requestReview` and `requeueDryReviews` queue it again. A
+approval stays recorded until `forgetOutcomes` hides it. A `done` job from a live run is queued again only by `requestReview` (the owner asked for a review again), and never when the head is approved or an approval may be live: an `approved` outcome answers `done`, and an `approval_log` row for the head or an unsettled `unconfirmed` `approval_holds` row answers `approval-may-be-live`; both change nothing, so a real approval cannot be left behind by a requeue. A `held` hold (the pull request's state blocked the approval; nothing was approved) and a settled hold do not block it, and a requeue settles the job's open hold (`settled_at` set, in the same transaction), so the hold pass cannot approve the head on the earlier review afterwards. A job whose outcome is `draft` (a PRowlet pending review is waiting on GitHub at the head) answers `draft-pending` and changes nothing. An `approved` head answers `done` even after its approval was dismissed: conservative on purpose, a new commit queues it again. For any other done job it answers `again`: the same job goes back to `queued` (attempts 0, `failure` and `last_failed_at` cleared, `promoted` set, `rereview` set so the claim-time gate lets it past `not_requested` after GitHub dropped the owner, `asked` up by one), because (repo, number, head) is unique and there can be no second job for the head; the outcome of the earlier review stays until the new review's `finish` replaces it, and `saveReviewRecord` replaces the job's record. A job `done` in a dry run has no outcome, and `requestReview` and `requeueDryReviews` queue it again. A
 `needs_you` outcome may carry a review id, though it wrote nothing on GitHub (null is also allowed).
 
 ```text
@@ -566,8 +567,8 @@ loop and the service manager restarts the process.
 version 9 keeps every row and reads `rereview = 0` for each (the store reads any value other than 1 as false). The
 head-move pass queues a job with it set to 1 (`saveCheck` with `rereview: true` in the job). `saveCheck` writes the flag
 when it inserts the job, and sets it again from the request when it revives a superseded or dropped job for the same head,
-so an ordinary request clears a flag a revived job had. `listRereviews()` counts the flagged jobs of each pull request,
-in any state, for `prowlet status` (`SELECT repo, number, COUNT(*) ... WHERE rereview = 1 GROUP BY repo, number`); the
+so an ordinary request clears a flag a revived job had. `listRereviews()` counts the flagged jobs of each pull request that were not asked for again,
+in any state, for `prowlet status` (`SELECT repo, number, COUNT(*) ... WHERE rereview = 1 AND asked = 0 GROUP BY repo, number`); `listAskedAgain()` sums the asks of each pull request (`asked > 0`) for the `asked again` row. `saveCheck` takes an `asked` count in the job: the claim uses it to carry an ask to the new head's job when the head moved before the review ran (a job of that head that is waiting takes it; one that already ran is a duplicate and unchanged); the
 read-only reader (`openStateReadOnly`) does not offer it. The claim-time gate's handling of the flag is in
 [../core/README.md](../core/README.md#the-gate).
 

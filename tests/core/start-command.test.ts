@@ -1005,8 +1005,27 @@ describe('a dry run does not count as a review once the owner goes live', () => 
     await r.run('run', '--once')
     await r.run('run', '--once')
     const live = await r.run('review', 'acme/api#1')
+    assert.match(
+      live.out,
+      /^acme\/api#1 has a PRowlet draft waiting on GitHub at its current head \([0-9a-f]{7}\); submit or delete it there, then ask again\.\n$/,
+    )
+    assert.equal(
+      store.listJobs().find((j) => j.number === 1)?.state,
+      'done',
+      'a pending draft is not reviewed over',
+    )
+  })
+
+  it('prowlet review queues a job done live and posted again for the same head', async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[repos."acme/api"]\npublish = "post"\n`
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(ok(1))
+    await r.run('run', '--once')
+    assert.equal(store.listJobs()[0]?.state, 'done')
+    const live = await r.run('review', 'acme/api#1')
     assert.match(live.out, /^queued acme\/api#1 \(head [0-9a-f]{7}\) to be reviewed again/)
-    assert.equal(store.listJobs().find((j) => j.number === 1)?.state, 'queued')
+    assert.equal(store.listJobs()[0]?.state, 'queued')
   })
 })
 
@@ -3545,6 +3564,43 @@ describe('the review panel in the run loop', () => {
       assert.ok(second?.endsWith(`${markerFor(sha(0xa1), 1)}`), second)
       assert.deepEqual(posted(), [['posted', 5002]])
       assert.equal(store.listRecent(1)[0]?.kind, 'posted')
+    })
+
+    it('an ask whose head moved before the review ran follows the pull request: the new head gets its own Comment, once', async () => {
+      const r = rig()
+      r.state.config = POST
+      asGithub(r)
+      enqueue(1)
+      withPanel(r, { kept: [finding('f1')] })
+      await r.run('run', '--once')
+      await r.run('review', 'acme/api#1')
+      r.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(200, pullJson({ number: 1, head: sha(0xb1), users: [] })),
+      )
+      await r.run('run', '--once')
+      const bodies = r.writerDouble.commented().map((c) => c.body)
+      assert.equal(bodies.length, 2, 'one Comment for the first head, one for the new head')
+      assert.ok(bodies[1]?.startsWith('Reviewed again at your request.\n'), bodies[1])
+      assert.ok(bodies[1]?.endsWith(`${markerFor(sha(0xb1), 1)}`), bodies[1])
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.headSha, j.state, j.asked]),
+        [
+          [sha(0xa1), 'superseded', 1],
+          [sha(0xb1), 'done', 1],
+        ],
+      )
+      assert.ok(
+        store
+          .listEvents(50)
+          .some(
+            (e) =>
+              e.kind === 'requested' &&
+              e.headSha === sha(0xb1) &&
+              /head moved before the review you asked for again ran/.test(e.detail),
+          ),
+      )
+      await r.run('run', '--once')
+      assert.equal(r.writerDouble.commented().length, 2, 'nothing more is posted')
     })
 
     it('a crash after the second Comment went out finds that Comment and posts no third', async () => {

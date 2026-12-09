@@ -465,6 +465,21 @@ describe('prowlet status', () => {
     assert.doesNotMatch(older.out, /re-reviews/)
   })
 
+  it('shows the pull requests asked to be reviewed again in their own row, apart from the head-move re-reviews', async () => {
+    const h = harness()
+    assert.doesNotMatch((await h.run('status')).out, /asked again/)
+    store.listAskedAgain = () => [{ repo: 'acme/api', number: 7, count: 2 }]
+    const out = (await h.run('status')).out
+    assert.match(out, /\n {2}asked again {2}acme\/api#7 {2}2\n/)
+    assert.doesNotMatch(out, /re-reviews/)
+    store.listAskedAgain = () => {
+      throw new Error('no such column: asked')
+    }
+    const older = await h.run('status')
+    assert.equal(older.code, 0)
+    assert.doesNotMatch(older.out, /asked again/)
+  })
+
   it('a review records the repository id it read, and status does not show it', async () => {
     const h = harness()
     enqueue(1)

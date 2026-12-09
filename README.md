@@ -560,7 +560,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
 | **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the page's own sentence ("Paused. No review starts until you resume; ...", "Already paused ...", "Not paused") |
-| **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ..." (also "queued ... to be reviewed again" for a head that was already reviewed), or "being reviewed now", or "already reviewed at its current head ... and approved"; the card and the pull request screen then show "Queued for review · place N" and, once it starts, "Reviewing now" |
+| **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ..." (also "queued ... to be reviewed again" for a head that was already reviewed), or "being reviewed now", or "already reviewed at its current head ... and approved", or "has a PRowlet draft waiting on GitHub at its current head; submit or delete it there, then ask again." when a PRowlet draft is still pending there; the card and the pull request screen then show "Queued for review · place N" and, once it starts, "Reviewing now" |
 | **Dismiss** | each card on Home (everything there waits on you), and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
 
 **Copy link** and the two tabs are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub

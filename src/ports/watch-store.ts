@@ -1023,12 +1023,27 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           return { job: 'none', dropped }
         }
         const now = check.checkedAt
+        const carried = job.asked !== undefined && job.asked > 0 ? job.asked : 0
         const existing = get(
           'SELECT id, state FROM jobs WHERE repo = ? AND number = ? AND head_sha = ?',
           job.repo,
           job.number,
           job.headSha,
         )
+        if (
+          existing !== undefined &&
+          carried > 0 &&
+          (existing['state'] === 'queued' || existing['state'] === 'backlog')
+        ) {
+          // The head's job has not run: the owner's ask rides on it.
+          run(
+            `UPDATE jobs SET state = 'queued', promoted = 1, rereview = 1, asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
+            carried,
+            now,
+            existing['id'] as number,
+          )
+          return { job: 'inserted', dropped: 0 }
+        }
         if (
           existing !== undefined &&
           existing['state'] !== 'superseded' &&
@@ -1045,9 +1060,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           job.headSha,
         )
         const asked =
-          earlier !== undefined &&
-          earlier['promoted'] === 1 &&
-          ['queued', 'backlog', 'superseded'].includes(earlier['state'] as string)
+          carried > 0 ||
+          (earlier !== undefined &&
+            earlier['promoted'] === 1 &&
+            ['queued', 'backlog', 'superseded'].includes(earlier['state'] as string))
         const state = asked && job.state === 'backlog' ? 'queued' : job.state
         const promoted = asked ? 1 : 0
         // A new head makes the pull request's older job that is still waiting out of date.
@@ -1063,18 +1079,19 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           // The head came back (a force-push undone) or a refusal was lifted (a label removed): its
           // old, superseded or dropped row is waiting again.
           run(
-            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
             state,
             promoted,
             job.rereview === true ? 1 : 0,
+            carried,
             now,
             existing['id'] as number,
           )
           return { job: 'inserted', dropped: 0 }
         }
         run(
-          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, asked, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           job.repo,
           job.number,
           job.headSha,
@@ -1087,6 +1104,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           job.source,
           promoted,
           job.rereview === true ? 1 : 0,
+          carried,
           now,
           now,
         )
@@ -1479,7 +1497,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     listRereviews() {
       return all(
-        `SELECT repo, number, COUNT(*) AS n FROM jobs WHERE rereview = 1 GROUP BY repo, number ORDER BY repo, number`,
+        `SELECT repo, number, COUNT(*) AS n FROM jobs WHERE rereview = 1 AND asked = 0 GROUP BY repo, number ORDER BY repo, number`,
+      ).map((r) => ({
+        repo: r['repo'] as string,
+        number: r['number'] as number,
+        count: Number(r['n']),
+      }))
+    },
+
+    listAskedAgain() {
+      return all(
+        `SELECT repo, number, SUM(asked) AS n FROM jobs WHERE asked > 0 GROUP BY repo, number ORDER BY repo, number`,
       ).map((r) => ({
         repo: r['repo'] as string,
         number: r['number'] as number,
@@ -1490,8 +1518,14 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     saveReviewRecord(record) {
       checkReviewRecord(record)
       transaction(() => {
+        // A job reviewed again keeps one record, the newest; for any other job a second record is refused.
+        const reviewedAgain =
+          get(
+            'SELECT 1 AS found FROM jobs WHERE id = ? AND (asked > 0 OR rereview = 1)',
+            record.jobId,
+          ) !== undefined
         run(
-          `INSERT OR REPLACE INTO review_records
+          `INSERT ${reviewedAgain ? 'OR REPLACE ' : ''}INTO review_records
              (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses,
               posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1695,6 +1729,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             id,
           )
           if (approved !== undefined) return 'done'
+          // A pending review PRowlet wrote at this head is waiting on GitHub: a new review would only find it and
+          // record it again, so the owner submits or deletes it first.
+          const draft = get(`SELECT 1 AS found FROM jobs WHERE id = ? AND outcome = 'draft'`, id)
+          if (draft !== undefined) return 'draft-pending'
           const mayBeLive = get(
             `SELECT 1 AS found FROM jobs j
              WHERE j.id = ? AND (
@@ -1703,6 +1741,13 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             id,
           )
           if (mayBeLive !== undefined) return 'approval-may-be-live'
+          // The new review decides afresh: a hold left by the earlier review must not approve the head on the old
+          // review's word while the new one is still running or has found blockers.
+          run(
+            `UPDATE approval_holds SET settled_at = ? WHERE job_id = ? AND settled_at IS NULL`,
+            now,
+            id,
+          )
           // GitHub has dropped the owner from the requested reviewers by now, so the job passes the gate like a
           // head-move re-review, and its Comment is its own (the count goes in the marker).
           run(
