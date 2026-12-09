@@ -73,7 +73,7 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
     'the base branch does not dismiss approvals on new commits and this repository has not accepted that',
   state: "the pull request's state is not ready for an approval",
   dropped: 'the verifier dropped a finding it could not confirm, which PRowlet leaves to you',
-  lowered: 'the verifier lowered a finding to a nit, which PRowlet leaves to you',
+  lowered: 'the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you',
   not_logged: 'PRowlet could not record the approval before posting it',
   approval_failed: 'the approval could not be posted',
   unspecified: 'PRowlet leaves approving this pull request to you',

@@ -3371,6 +3371,9 @@ describe('the review panel in the run loop', () => {
       trace: true,
       traceModel: 'opus',
       traceTimeoutMs: 20 * MIN,
+      tiebreakModel: 'opus',
+      lensesDisagree: 'tiebreak',
+      tiebreakTimeoutMs: 10 * MIN,
     } as const
     assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, ...repo, model: 'sonnet' })
     assert.deepEqual(seen[5], seen[4])

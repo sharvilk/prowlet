@@ -419,13 +419,14 @@ describe('the [limits] table', () => {
 })
 
 describe('the [timeouts] and [retries] tables', () => {
-  it('keep the built-in values: 20 minutes for the trace, 15 for a lens, 5 for the top-up, 10 each for the cross-examination and the refuter, 10 and 30 for git, 3, 3 and 5 tries', () => {
+  it('keep the built-in values: 20 minutes for the trace, 15 for a lens, 5 for the top-up, 10 each for the cross-examination, the refuter and the tie-break, 10 and 30 for git, 3, 3 and 5 tries', () => {
     assert.deepEqual(DEFAULT_TIMEOUTS, {
       traceMs: 20 * 60_000,
       lensMs: 15 * 60_000,
       topupMs: 5 * 60_000,
       crossMs: 10 * 60_000,
       verifyMs: 10 * 60_000,
+      tiebreakMs: 10 * 60_000,
       gitNetworkMs: 10 * 60_000,
       cloneMs: 30 * 60_000,
     })
@@ -477,16 +478,23 @@ describe('the [timeouts] and [retries] tables', () => {
   })
 })
 
+const DEFAULT_REVIEW = {
+  trace: true,
+  traceModel: 'opus',
+  tiebreakModel: 'opus',
+  lensesDisagree: 'tiebreak',
+}
+
 describe('the [review] table', () => {
   it('runs the trace on opus unless told otherwise, and lists nothing while the settings are the defaults', () => {
-    assert.deepEqual(load('').review, { trace: true, traceModel: 'opus' })
-    assert.deepEqual(load('[review]\n').review, { trace: true, traceModel: 'opus' })
+    assert.deepEqual(load('').review, DEFAULT_REVIEW)
+    assert.deepEqual(load('[review]\n').review, DEFAULT_REVIEW)
     assert.deepEqual(describeSettings(load('[review]\n')), [])
   })
 
   it('reads trace and trace_model, and shows only what differs', () => {
     const config = load('[review]\ntrace = false\ntrace_model = "opus[1m]"\n')
-    assert.deepEqual(config.review, { trace: false, traceModel: 'opus[1m]' })
+    assert.deepEqual(config.review, { ...DEFAULT_REVIEW, trace: false, traceModel: 'opus[1m]' })
     assert.deepEqual(describeSettings(config), [
       'review.trace = false',
       'review.trace_model = "opus[1m]"',
@@ -495,7 +503,7 @@ describe('the [review] table', () => {
 
   it('reads trace_model = "review_model" as following the lenses, and describes it', () => {
     const config = load('[review]\ntrace_model = "review_model"\n')
-    assert.deepEqual(config.review, { trace: true, traceModel: null })
+    assert.deepEqual(config.review, { ...DEFAULT_REVIEW, traceModel: null })
     assert.deepEqual(describeSettings(config), ['review.trace_model = "review_model"'])
   })
 
@@ -512,6 +520,60 @@ describe('the [review] table', () => {
     assert.equal(problems('[review]\ntrace_model = "a b"\n').length, 1)
     assert.deepEqual(problems('[review]\ndepth = 3\n'), ["line 2: 'review.depth': unknown setting"])
     assert.deepEqual(problems('review = 5\n'), ["line 1: 'review': 'review' must be a table"])
+  })
+})
+
+describe('the tie-break settings', () => {
+  it('settle split findings on opus unless told otherwise, and list nothing while they are the defaults', () => {
+    const config = load('')
+    assert.equal(config.review.tiebreakModel, 'opus')
+    assert.equal(config.review.lensesDisagree, 'tiebreak')
+    assert.deepEqual(describeSettings(load('[needs_you]\n[review]\n')), [])
+  })
+
+  it('reads tiebreak_model and lenses_disagree, and shows only what differs', () => {
+    const config = load(
+      '[review]\ntiebreak_model = "sonnet"\n[needs_you]\nlenses_disagree = "hold"\n',
+    )
+    assert.deepEqual(config.review, {
+      ...DEFAULT_REVIEW,
+      tiebreakModel: 'sonnet',
+      lensesDisagree: 'hold',
+    })
+    assert.deepEqual(describeSettings(config), [
+      'review.tiebreak_model = "sonnet"',
+      'needs_you.lenses_disagree = "hold"',
+    ])
+    assert.deepEqual(describeSettings(load('[needs_you]\nlenses_disagree = "tiebreak"\n')), [])
+  })
+
+  it('reads tiebreak_model = "review_model" as following the lenses, and describes it', () => {
+    const config = load('[review]\ntiebreak_model = "review_model"\n')
+    assert.equal(config.review.tiebreakModel, null)
+    assert.deepEqual(describeSettings(config), ['review.tiebreak_model = "review_model"'])
+  })
+
+  it('reads tiebreak_minutes like the other time limits', () => {
+    assert.equal(load('[timeouts]\ntiebreak_minutes = 3\n').timeouts.tiebreakMs, 3 * 60_000)
+    assert.deepEqual(problems('[timeouts]\ntiebreak_minutes = 0\n'), [
+      "line 2: 'timeouts.tiebreak_minutes': must be a number of minutes above 0",
+    ])
+  })
+
+  it('refuses a bad model with the trace_model message, and a bad lenses_disagree, a key nobody reads and a table of the wrong shape', () => {
+    assert.deepEqual(problems('[review]\ntiebreak_model = ""\n'), [
+      `line 2: 'review.tiebreak_model': must be "review_model" (the lenses' model) or a model alias or name of up to 100 letters, digits, dots, dashes, underscores, colons and square brackets, such as "opus" or "opus[1m]"`,
+    ])
+    assert.deepEqual(problems('[needs_you]\nlenses_disagree = "ask"\n'), [
+      `line 2: 'needs_you.lenses_disagree': must be "tiebreak" (a judge pass settles them) or "hold" (the review stops and comes to you)`,
+    ])
+    assert.equal(problems('[needs_you]\nlenses_disagree = true\n').length, 1)
+    assert.deepEqual(problems('[needs_you]\nsplit = "x"\n'), [
+      "line 2: 'needs_you.split': unknown setting",
+    ])
+    assert.deepEqual(problems('needs_you = 5\n'), [
+      "line 1: 'needs_you': 'needs_you' must be a table",
+    ])
   })
 })
 

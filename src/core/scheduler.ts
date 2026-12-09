@@ -182,7 +182,7 @@ export function panelOptionsFor(
   config: Pick<ScheduleConfig, 'reviewBudgetUsd'> & Partial<Pick<ScheduleConfig, 'reviewModel'>>,
   limits: Pick<Limits, 'maxVerifiedFindings'>,
   timeouts: Pick<Timeouts, 'lensMs' | 'topupMs' | 'crossMs' | 'verifyMs'> &
-    Partial<Pick<Timeouts, 'traceMs'>>,
+    Partial<Pick<Timeouts, 'traceMs' | 'tiebreakMs'>>,
   review: ReviewSettings = DEFAULT_REVIEW_SETTINGS,
   base: PanelOptions = DEFAULT_PANEL_OPTIONS,
 ): PanelOptions {
@@ -194,7 +194,10 @@ export function panelOptionsFor(
     maxVerifiedFindings: limits.maxVerifiedFindings,
     trace: review.trace,
     traceModel: review.traceModel,
+    tiebreakModel: review.tiebreakModel,
+    lensesDisagree: review.lensesDisagree,
     ...(timeouts.traceMs === undefined ? {} : { traceTimeoutMs: timeouts.traceMs }),
+    ...(timeouts.tiebreakMs === undefined ? {} : { tiebreakTimeoutMs: timeouts.tiebreakMs }),
     lensTimeoutMs: timeouts.lensMs,
     topupTimeoutMs: timeouts.topupMs,
     crossTimeoutMs: timeouts.crossMs,

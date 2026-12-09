@@ -11,7 +11,15 @@
 // total is a target, not a hard ceiling.
 
 export type PassName =
-  'trace' | 'correctness' | 'intent' | 'security' | 'scrutiny' | 'top-up' | 'cross' | 'verifier'
+  | 'trace'
+  | 'correctness'
+  | 'intent'
+  | 'security'
+  | 'scrutiny'
+  | 'top-up'
+  | 'cross'
+  | 'verifier'
+  | 'tiebreak'
 
 export const PASS_WEIGHTS: Readonly<Record<PassName, number>> = {
   trace: 4,
@@ -22,6 +30,7 @@ export const PASS_WEIGHTS: Readonly<Record<PassName, number>> = {
   'top-up': 1,
   cross: 1.5,
   verifier: 2,
+  tiebreak: 2,
 }
 
 /** The least a pass is given, in US dollars. */

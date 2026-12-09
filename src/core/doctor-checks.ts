@@ -312,6 +312,18 @@ export async function fileChecks(ports: DoctorPorts): Promise<CheckResult[]> {
                 : `The trace pass runs first, on the model \`${traceModel}\` (\`[review] trace_model\`). If your Claude plan cannot use it, each review goes on without the trace and its line in \`prowlet log\` says so; \`trace_model = "review_model"\` runs it on the lenses' model.`,
           ),
         )
+        const { tiebreakModel, lensesDisagree } = resolved.config.review
+        out.push(
+          result(
+            'review.tiebreak',
+            'ok',
+            lensesDisagree === 'hold'
+              ? 'Findings the lenses rate on both sides of the nit line stop the review and come to you (`[needs_you] lenses_disagree = "hold"`).'
+              : tiebreakModel === null
+                ? 'The tie-break pass settles findings the lenses rated on both sides of the nit line, on the same model as the lenses (`[review] tiebreak_model = "review_model"`). A finding it settles as a nit is posted as a nit and never approved.'
+                : `The tie-break pass settles findings the lenses rated on both sides of the nit line, on the model \`${tiebreakModel}\` (\`[review] tiebreak_model\`). A finding it settles as a nit is posted as a nit and never approved. If your Claude plan cannot use that model, the split findings stop the review and come to you; \`tiebreak_model = "review_model"\` runs it on the lenses' model.`,
+          ),
+        )
         const link = describeLinks(resolved.config)
         if (link !== null) {
           out.push(

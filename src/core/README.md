@@ -333,7 +333,7 @@ naming its key, never a silent default):
 | `wait_for_interactive` | hold reviews while a Claude Code session is open; `false` (the default) does not look (see below) | false |
 | `interactive_unknown` | `run` or `wait`, when open sessions cannot be detected | `run` |
 | `review_budget_usd` | what one review may spend across all its passes, any amount above 0 | none |
-| `review_model` | the model every pass but the trace runs on (`--model`; the trace runs on `[review] trace_model`, and follows this one when that is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
+| `review_model` | the model every pass but the trace and the tie-break runs on (`--model`; the trace runs on `[review] trace_model` and the tie-break on `[review] tiebreak_model`, and each follows this one when its setting is `"review_model"`): an alias such as `sonnet` or a full name; 1 to 100 of letters, digits, `.`, `_`, `:`, `-`, `[`, `]` (such as `opus[1m]`), not starting with `-` | the owner's default model |
 
 `review_model` is under `[schedule]` rather than a new table because it travels the same way as `review_budget_usd`: through
 `ScheduleConfig` and `panelOptionsFor` into the panel's options. Both limit what one review costs, and a second table
@@ -343,7 +343,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2).
+run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2, tie-break 2).
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
 default is `run` because `ps` exists everywhere a Mac or a typical Linux server runs, and a machine without it (a
@@ -1165,7 +1165,7 @@ fixed list sends them to the owner.
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
 | 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
-| 24b | PASS with a nit the verifier lowered (corrected from above a nit to a nit; `lowered` counts them, and they are in `nits`), and nothing dropped or questioned | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (a lowered finding holds an approval like a refuted one; a missing, negative or fractional `lowered` is a malformed verdict) |
+| 24b | PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), and nothing dropped or questioned | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (a lowered finding holds an approval like a refuted one; a missing, negative or fractional `lowered` is a malformed verdict) |
 | 25 | PASS with no blocking, dropped or lowered findings, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
@@ -2297,12 +2297,17 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # topup_minutes = 5
 # cross_minutes = 10
 # verify_minutes = 10
+# tiebreak_minutes = 10
 # git_network_minutes = 10
 # clone_minutes = 30
 
 [review]                       # reviewSettings.ts
 # trace = true                 # the trace pass that runs first on every review
 # trace_model = "opus"         # the model the trace runs on; "review_model" = the lenses' model
+# tiebreak_model = "opus"      # the model the tie-break pass runs on; "review_model" = the lenses' model
+
+[needs_you]                    # reviewSettings.ts
+# lenses_disagree = "tiebreak" # "tiebreak": a judge pass settles findings the lenses rated on both sides of the nit line; "hold": the review stops
 
 [retries]                      # giveUp.ts: whole numbers, 1 or more; the built-in value shown
 # claim_attempts = 3
@@ -3067,7 +3072,7 @@ port in use, stop, the size, time and connection limits, a silent and a half-sen
 
 ## The review method (`panel.ts`, `prompts.ts`, `reviewSettings.ts`)
 
-A review is a trace, then lenses, then a cross-examination, then a refuter. Every pass is one sandboxed `claude -p`
+A review is a trace, then lenses, then a cross-examination, then a refuter, then (only when the lenses disagree about a finding) a tie-break. Every pass is one sandboxed `claude -p`
 (read-only Read, Grep and Glob over a checkout of the head commit), run one after another.
 
 ```text
@@ -3092,6 +3097,15 @@ A review is a trace, then lenses, then a cross-examination, then a refuter. Ever
         │  CONFIRMED ─► stays      CONFIRMED WITH CORRECTIONS ─► stays, at the refuter's severity
         │  corrected from above a nit to a nit ─► listed as a nit, marked lowered; it holds any approval
         │  like a refuted finding (a correction with no file read or no reason is ignored)
+        ▼
+ code: group findings; any group (or finding whose lens and examiner differ) on both sides of the nit line?
+        │   and `lenses_disagree = "tiebreak"`
+        ▼ yes
+ tie-break           one call over every such unit, `tiebreak_model` (`opus`); one severity and a reason per unit
+        │            counted only when it opened the unit's file and gave a reason
+        ▼  settled above a nit ─► every member takes that severity and blocks (REVISE)
+        │  settled as a nit ─► members become nits, marked lowered: a Comment, never an approval
+        │  not settled / the pass failed ─► the unit stays split ─► STOP `severity_split`
         ▼
  code: gate (never a model's word)
 ```
@@ -3144,6 +3158,9 @@ filters nothing, and the cross-examination and the refuter do the filtering.
 | `[timeouts] trace_minutes` | 20 | the trace's time limit |
 | `[timeouts] lens_minutes` | 15 | one lens's time limit (was 10) |
 | `[timeouts] cross_minutes`, `verify_minutes` | 10, 10 | the cross-examination's and the refuter's time limits (were 5): the refuter now reads callers too |
+| `[review] tiebreak_model` | `"opus"` | the model the tie-break pass runs on, with the same rules and message as `trace_model` (`"review_model"` runs it on the lenses' model) |
+| `[needs_you] lenses_disagree` | `"tiebreak"` | `"tiebreak"`: a judge pass settles findings the lenses rated on both sides of the nit line; `"hold"`: no pass, every such split stops the review and comes to you, as it did before. It is carried in the same settings object as `[review]` (`ReviewSettings.lensesDisagree`) so it reaches the panel by the same path |
+| `[timeouts] tiebreak_minutes` | 10 | the tie-break's time limit |
 
 No pass is given a maximum number of turns (PRowlet never passes `--max-turns`), and the review budget stays off unless
 `review_budget_usd` is set; the hard limits are unchanged: the outside-read tripwire, the Read, Grep and Glob allow-list,
@@ -3163,14 +3180,61 @@ outside the diff makes that answer unusable, which for the trace is a failed tra
 
 The trace is one more pass, on Opus by default, that reads more than a lens: it is now the largest pass of a review. A
 review runs the trace, three lenses (four with a risky file), at most one top-up, the cross-examination and the
-refuter, up to 8 passes. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
-A review's time limit for the service's liveness check is now the trace plus four lenses plus the top-up, cross
-and verify limits.
+refuter, and a tie-break when the lenses disagree, up to 9 passes. To spend less: `[review] trace = false`, or `trace_model = "sonnet"` (or `"review_model"`, the lenses' model), or set `review_budget_usd`.
+A review's time limit for the service's liveness check is the trace plus four lenses plus the top-up, cross,
+verify and tie-break limits.
 
 ### Benchmark
 
 `scripts/bench-review.mjs` runs this panel on a local repository (a bare clone works), a base sha, a head sha and a pull
 request text file, makes no GitHub call, and prints one JSON document; see `scripts/README.md`.
+
+## The tie-break pass (`panel.ts`)
+
+A finding that two lenses rate on both sides of the nit line (a nit from one lens, a minor or worse from another on
+the same lines), or that its lens rates a nit and the cross-examiner above one, used to stop the review at once:
+`severity_split`, STOP, the review goes to the owner. After the trace pass added candidates that overlap the lenses'
+findings this became the normal case, so a judge pass now decides them.
+
+```text
+ after the refuter: group findings; units = every split group + every kept finding whose own lens and examiner split
+        │
+        │  no unit, or `lenses_disagree = "hold"` ─► nothing runs, the gate is as it always was
+        ▼
+ ONE tie-break call over all units (`tiebreak_model`, Read/Grep/Glob only, same sandbox, tripwire and allow-list)
+   given: each unit's id (G1.. for a group, F3.. for a lone finding) and path; each member's id, lens, lens severity,
+   the examiner's severity, the refuter's verdict and reason, place, title and body; the diff, the changed files and
+   the pull request text, all as untrusted data
+        │
+        ▼  answer: { "units": [ { "id", "severity", "reason" } ] }
+ per unit, counted only when the pass Read the unit's file (a worked Read whose path is the unit's) and gave a reason
+        │
+        ├─ settled above a nit ─► every member takes that severity, the unit is no longer split; blocking (REVISE)
+        ├─ settled as a nit ────► members become nits, marked `lowered`; the review posts a Comment and never
+        │                         approves (a draft when the repository does not post)
+        └─ left out / file not opened / empty reason ─► the unit stays split ─► STOP `severity_split`
+```
+
+- A member the refuter dropped stays dropped: the tie-break never revives it, and a nit raised above a nit by it
+  blocks unverified, as any finding the refuter was not asked about does.
+- It reuses the `lowered` flag and count rather than adding a flag: the hold on an approval is the same rule, and
+  the not-approved reason `lowered` says "the verifier or the tie-break lowered a finding to a nit, which PRowlet
+  leaves to you". An approval never comes easier than before: a split used to stop the review, so nothing was approved.
+- It runs once per review, only when a unit exists, so a review with no split pays nothing. Its budget weight is 2 and
+  its time limit `[timeouts] tiebreak_minutes` (10); `reviewLimitMs` adds it.
+- Its Reads do not join the coverage (like the refuter's).
+- An answer is unusable (a soft failure) when it holds an id it was not given, a word that is not a severity, two
+  answers for one unit, a reason over 2,000 characters or text that is not JSON (`bad-verdicts`).
+
+### Failures
+
+It is optional like the trace and the top-up. A time-out, a stream cut off, an unusable answer or a refused call to a
+forbidden tool does not fail the review: every unit stays split (STOP, as with `"hold"`), what it cost is charged
+and recorded, the lens record says `tiebreak`, `ran` false, `did not finish`, and `prowlet start` / `run` add `the
+tie-break pass did not finish, so the findings the lenses rated differently stayed split` to the history line. The hard
+failures end the review as for the trace (`stage` is `tiebreak`): a stop you asked for, an outside read, a forbidden
+tool that was not refused, a prompt too large, a usage limit, a throttle and an administrator's pause. The posted
+footer's "Lenses that ran" lists `tiebreak` when it ran.
 
 ## The top-up pass (`panel.ts`)
 
@@ -3229,11 +3293,11 @@ its files in this folder. All are pure: the passes run through the process port 
 | `panel.ts` | `runPanel(deps, request, options)`: checks the diff's completeness against git's file list, and stops with no pass when git lists no changed file at all (the result is `nothing_to_read`; the scrutiny trigger also looks at the old path of a renamed file), runs the lens passes, then, when some required file or hunk is still unread, one top-up pass, then the cross-examination and the verifier, one after another through `runPass` (`runner.ts`), relabels every finding (nothing is merged; findings of different lenses on overlapping lines are grouped for display after the verdicts), shows the verifier the lens severity only, asks the verifier about the `max_verified_findings` most severe findings above a nit when that is set, and drops a verifier-refuted finding only when the verifier's own pass read its file and gave a reason (otherwise it stays blocking and `verifierUnread` counts it), counts a pass with an unusable `total_cost_usd` as having spent its whole share, and returns `PanelResult` or a typed failure naming the pass. `PanelOptions` (`totalBudgetUsd`, timeouts from `[timeouts]` (defaults taken from `DEFAULT_TIMEOUTS`, one source), `maxVerifiedFindings` from `max_verified_findings`, default none), `PanelRequest`, `PanelDeps` (the review deps plus an `Rng`). The run loop calls it through `ports/reviewRunner.ts`. |
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
-| `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS`: the rolling split of the total budget |
+| `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2): the rolling split of the total budget |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: the one code-owned list of risky changed files; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts` |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
-| `prompts.ts` | the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), cross-examination and refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
+| `prompts.ts` | the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
 | `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
 ## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)

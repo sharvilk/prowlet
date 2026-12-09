@@ -227,7 +227,7 @@ describe('what a posted Comment says in public', () => {
     assert.ok(voiced('left_to_reviewer').includes('lowered'))
     assert.equal(
       NOT_APPROVED_SENTENCES.lowered,
-      'the verifier lowered a finding to a nit, which PRowlet leaves to you',
+      'the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you',
     )
     assert.equal(publicNotApprovedSentence('lowered', []), 'approving is left to the reviewer')
     assert.ok(voiced('left_to_reviewer').includes('unspecified'))

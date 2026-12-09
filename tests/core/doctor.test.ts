@@ -994,6 +994,28 @@ describe('doctor: config.toml and the state folder', () => {
     )
   })
 
+  it('says whether split findings go to the tie-break pass or stop the review', async () => {
+    const check = async (toml: string) => {
+      const m = await machine({ files: { [CONFIG]: `${PINNED}${toml}` } })
+      m.files.files.get(CONFIG)!.mode = 0o600
+      return (await m.checks()).by('review.tiebreak')
+    }
+    const standard = await check('')
+    assert.equal(standard.status, 'ok')
+    assert.equal(
+      standard.message,
+      'The tie-break pass settles findings the lenses rated on both sides of the nit line, on the model `opus` (`[review] tiebreak_model`). A finding it settles as a nit is posted as a nit and never approved. If your Claude plan cannot use that model, the split findings stop the review and come to you; `tiebreak_model = "review_model"` runs it on the lenses\' model.',
+    )
+    assert.equal(
+      (await check('[review]\ntiebreak_model = "review_model"\n')).message,
+      'The tie-break pass settles findings the lenses rated on both sides of the nit line, on the same model as the lenses (`[review] tiebreak_model = "review_model"`). A finding it settles as a nit is posted as a nit and never approved.',
+    )
+    assert.equal(
+      (await check('[needs_you]\nlenses_disagree = "hold"\n')).message,
+      'Findings the lenses rate on both sides of the nit line stop the review and come to you (`[needs_you] lenses_disagree = "hold"`).',
+    )
+  })
+
   it('reports where links open on its own line, apart from the limits', async () => {
     const text = `open_links_with = "chrome-profile:Profile 2"\n${PINNED}[limits]\nmax_diff_chars = 900000\n`
     const m = await machine({ files: { [CONFIG]: text } })

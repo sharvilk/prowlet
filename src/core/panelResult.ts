@@ -21,7 +21,8 @@ import type { FileKind, RiskFile } from './fileKinds.js'
 import { isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 
-export type LensName = 'trace' | 'correctness' | 'intent' | 'security' | 'scrutiny' | 'top-up'
+export type LensName =
+  'trace' | 'correctness' | 'intent' | 'security' | 'scrutiny' | 'top-up' | 'tiebreak'
 export type Gate = 'PASS' | 'REVISE' | 'STOP'
 
 /** Why the gate is not PASS. Closed list. */
@@ -68,7 +69,7 @@ export type PanelFinding = Finding & {
    * member of a group whose lenses disagree on which side of the nit line it falls.
    */
   split: boolean
-  /** The verifier corrected it from above a nit to a nit: it is listed with the nits and, like a refuted finding, holds any approval. */
+  /** The verifier corrected it from above a nit to a nit, or the tie-break settled it as one: it is listed with the nits and, like a refuted finding, holds any approval. */
   lowered: boolean
 }
 

@@ -360,6 +360,62 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
   }
 }
 
+/** What the tie-break settled one unit as. */
+export type TiebreakAnswer = { severity: Severity; reason: string }
+
+/** The tie-break's answers by unit id, and what was removed from the reasons it gave. */
+export type ParsedTiebreak = { byId: Map<string, TiebreakAnswer>; signals: TextSignals }
+
+/**
+ * The tie-break's answer: one severity and reason per unit it was given. An id it was not given, a word that is not a
+ * severity, two answers for one unit or a reason over the limit make the whole answer unusable; a unit left out is
+ * not an error, it just stays unsettled.
+ */
+export function parseTiebreak(text: string, unitIds: readonly string[]): Result<ParsedTiebreak> {
+  const json = readJson(text, hasList('units'))
+  if (!json.ok) {
+    return fail(
+      'bad-verdicts',
+      json.ambiguous ? ambiguousDetail('tie-break') : 'the tie-break answer is not JSON',
+    )
+  }
+  if (!isRecord(json.value) || !Array.isArray(json.value.units)) {
+    return fail('bad-verdicts', 'the tie-break answer has no "units" list')
+  }
+  const byId = new Map<string, TiebreakAnswer>()
+  let signals = NO_SIGNALS
+  for (const [index, item] of (json.value.units as unknown[]).entries()) {
+    const position = `unit ${index + 1}`
+    if (!isRecord(item) || typeof item.id !== 'string') {
+      return fail('bad-verdicts', `${position} has no id`)
+    }
+    if (!unitIds.includes(item.id))
+      return fail('bad-verdicts', `${position} is not a unit it was given`)
+    if (byId.has(item.id)) return fail('bad-verdicts', `${position}: its unit has two answers`)
+    if (
+      typeof item.severity !== 'string' ||
+      !(SEVERITIES as readonly string[]).includes(item.severity)
+    ) {
+      return fail('bad-verdicts', `${position}: "severity" is not one of ${SEVERITIES.join(', ')}`)
+    }
+    const rawReason = typeof item.reason === 'string' ? item.reason : ''
+    if (rawReason.length > REASON_LIMIT) {
+      return fail('bad-verdicts', `${position}: its reason is over ${REASON_LIMIT} characters`)
+    }
+    const reason = scrubText(rawReason, 'prose')
+    if (reason === null) return fail('bad-verdicts', `${position}: its reason would not settle`)
+    if (reason.text.length > REASON_LIMIT) {
+      return fail(
+        'bad-verdicts',
+        `${position}: its reason is over ${REASON_LIMIT} characters once cleaned`,
+      )
+    }
+    signals = addSignals(signals, reason.signals)
+    byId.set(item.id, { severity: item.severity as Severity, reason: reason.text })
+  }
+  return { ok: true, value: { byId, signals } }
+}
+
 /** Only an explicit "confirmed" keeps a finding. */
 export function isKept(verdict: Verdict): boolean {
   return verdict === 'confirmed'

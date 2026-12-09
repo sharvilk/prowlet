@@ -132,10 +132,14 @@ default).
 
 ## What it costs
 
-Each review runs up to 8 `claude -p` passes on your own Claude seat: a trace pass first (on Opus by default; it follows
+Each review runs up to 9 `claude -p` passes on your own Claude seat: a trace pass first (on Opus by default; it follows
 each changed flow and reads the callers of what changed), then 3 to 4 lenses (correctness, intent, security, and
 scrutiny for risky files), a top-up when some files were left unopened, the cross-examination and the refuter (which
-tries to disprove each finding above a nit with code). The trace's candidates are not shown to the lenses; they join the lenses'
+tries to disprove each finding above a nit with code), and a tie-break pass only when the lenses rated a finding on both
+sides of the nit line (a nit from one lens, a minor from another on the same lines): a judge pass on Opus by default reads
+the code and settles one severity for it. A split it settles above a nit goes on as a finding; one it settles as a nit is
+posted as a nit and the review is never approved; one it cannot settle stops the review and comes to you. A review with no
+split pays nothing extra, and `[needs_you] lenses_disagree = "hold"` skips the pass and stops on every split, as before. The trace's candidates are not shown to the lenses; they join the lenses'
 findings afterwards. Every pass decides for itself what to read, and is driven to read what matters: the callers, the
 code a changed line calls, the models and the sibling code. The trace is the biggest pass; `[review] trace = false`
 leaves it out and `trace_model` picks its model. If some files or changed lines are still unopened after the lenses, one extra
@@ -177,8 +181,9 @@ refused.
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
 | (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
 | `[window]` | `enabled` (true), `port` (47615) | `enabled = false` switches the window off: `prowlet start` starts no local API and opens no port. `port` is the port of the local API on 127.0.0.1, from 1024 to 65535. Both are settings, not limits, and take effect at the next start (`prowlet service install` restarts the service) |
-| `[review]` | `trace` (`true`), `trace_model` (`"opus"`) | run the trace pass first on every review, and the model it runs on (`"review_model"` runs it on the same model as the lenses: `[schedule] review_model`, or your default Claude model) |
-| `[timeouts]` | `trace_minutes` (20), `lens_minutes` (15), `topup_minutes` (5), `cross_minutes` (10), `verify_minutes` (10), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
+| `[review]` | `trace` (`true`), `trace_model` (`"opus"`), `tiebreak_model` (`"opus"`) | run the trace pass first on every review, the model it runs on, and the model the tie-break pass runs on (`"review_model"` runs either on the same model as the lenses: `[schedule] review_model`, or your default Claude model) |
+| `[needs_you]` | `lenses_disagree` (`"tiebreak"`) | what happens to a finding the lenses rated on both sides of the nit line: `"tiebreak"` has a judge pass settle it, `"hold"` stops the review and sends it to you |
+| `[timeouts]` | `trace_minutes` (20), `lens_minutes` (15), `topup_minutes` (5), `cross_minutes` (10), `verify_minutes` (10), `tiebreak_minutes` (10), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
 | `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). For now records are kept and not removed: removal after a pull request closes arrives with a background sweep in a later change, and until then this setting is read but has no effect |
 
@@ -229,8 +234,8 @@ the service; a `prowlet run --once` you type is not held.
 
 Reviews run on your default Claude model, which can be an expensive one. To choose another, set `review_model` under
 `[schedule]` in `config.toml`, to an alias such as `sonnet` or `opus[1m]`, or a full model name (up to 100 letters,
-digits and `. _ : - [ ]`, not starting with `-`); PRowlet runs every pass on it except the trace, which runs on
-`trace_model` under `[review]` (`opus` by default; `"review_model"` makes it follow `review_model` too), and
+digits and `. _ : - [ ]`, not starting with `-`); PRowlet runs every pass on it except the trace and the tie-break, which run on
+`trace_model` and `tiebreak_model` under `[review]` (`opus` by default; `"review_model"` makes either follow `review_model` too), and
 `prowlet doctor` shows the models in use. It sits beside `review_budget_usd` because both are limits on what one review may spend.
 
 PRowlet records what every review used, including attempts that failed (they still spend your Claude) and every pass

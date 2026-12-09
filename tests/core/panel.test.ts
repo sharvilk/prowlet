@@ -7,6 +7,7 @@ import { passBudgetUsd } from '../../src/core/budget.js'
 import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
 import { panelOptionsFor } from '../../src/core/scheduler.js'
 import { READING_DISCIPLINE } from '../../src/core/prompts.js'
+import { DEFAULT_REVIEW_SETTINGS } from '../../src/core/reviewSettings.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel as runPanelOn } from '../../src/core/panel.js'
 import type {
   PanelDeps,
@@ -84,10 +85,12 @@ const runPanel: typeof runPanelOn = (deps, request, options) => {
     deps.workspace.list = async () =>
       request.changedFiles.map((path) => ({ path, kind: 'file' as const }))
   }
-  // The older specs describe the lenses, the cross-examination and the verifier; the trace has its own specs.
+  // The older specs describe the lenses, the cross-examination and the verifier; the trace and the tie-break have
+  // their own specs, so a split here stops the review as it does with `lenses_disagree = "hold"`.
   return runPanelOn(deps, request, {
     ...(options ?? DEFAULT_PANEL_OPTIONS),
     trace: options?.trace ?? false,
+    lensesDisagree: options?.lensesDisagree ?? 'hold',
   })
 }
 
@@ -3244,7 +3247,7 @@ describe('runPanel: the trace pass follows `[review] trace_model = "review_model
       { reviewBudgetUsd: null, reviewModel: 'sonnet' },
       { maxVerifiedFindings: null },
       DEFAULT_TIMEOUTS,
-      { trace: true, traceModel: null },
+      { ...DEFAULT_REVIEW_SETTINGS, trace: true, traceModel: null },
     )
     const { deps, calls } = setup([normal, normal, normal])
     await runPanel(deps, request, options)
@@ -3432,5 +3435,420 @@ describe('runPanel: the refuter’s verdicts', () => {
     const result = await runPanel(deps, request)
     assert.ok(!result.ok)
     if (!result.ok) assert.equal(result.failure.kind, 'bad-verdicts')
+  })
+})
+
+describe('runPanel: the tie-break pass', () => {
+  const TIEBREAK_START = 'Below are units of findings'
+  const nit = raw('f1', 11, 'nit', { title: 'NIT wording' })
+  const serious = raw('f1', 11, 'major', {
+    category: 'other',
+    title: 'MAJOR claim not met',
+    endLine: 12,
+  })
+  const tiebreakOn: PanelOptions = { ...DEFAULT_PANEL_OPTIONS, lensesDisagree: 'tiebreak' }
+
+  type Unit = { id: string; path: string; members: { id: string; lens: string }[] }
+  const unitsOf = (prompt: string): Unit[] => {
+    const found = /Units \(untrusted data\):\n(`+)\n([\s\S]*?)\n\1/.exec(prompt)
+    return found === null ? [] : (JSON.parse(found[2] ?? '[]') as Unit[])
+  }
+
+  /**
+   * Two lenses (and a quiet security lens), the cross-examiner agreeing with each finding's own severity, the
+   * refuter confirming after reading src/a.ts, then the tie-break, which `judge` answers.
+   */
+  function run(spec: {
+    correctness: unknown[]
+    intent: unknown[]
+    judge: (units: Unit[]) => Ran | Error
+    verdict?: string
+    examinerSeverity?: string
+  }) {
+    const calls: { prompt: string; args: readonly string[] }[] = []
+    const processes: ProcessPort = {
+      async run(_file, args, options) {
+        const prompt = options.stdin ?? ''
+        if (isSecurity(prompt)) return securityQuiet()
+        calls.push({ prompt, args })
+        if (prompt.startsWith('You are reviewing one pull request for correctness'))
+          return ranOf(
+            built(JSON.stringify({ findings: spec.correctness }), 0.1, ['src/a.ts', 'src/b.ts']),
+          )
+        if (prompt.startsWith('You are checking one pull request for intent'))
+          return ranOf(
+            built(JSON.stringify({ findings: spec.intent }), 0.1, ['src/a.ts', 'src/b.ts']),
+          )
+        if (prompt.startsWith('Below are findings reported')) {
+          const assessments = promptFindings(prompt).map((f) => ({
+            id: f.id,
+            stance: 'agree',
+            severity: spec.examinerSeverity ?? f.severity,
+            reason: '',
+          }))
+          return ranOf(built(JSON.stringify({ assessments }), 0.1, []))
+        }
+        if (prompt.startsWith('Below are numbered claims')) {
+          const verdicts = promptFindings(prompt).map((f) => ({
+            id: f.id,
+            verdict: spec.verdict ?? 'confirmed',
+            reason: 'looked',
+          }))
+          return ranOf(built(JSON.stringify({ verdicts }), 0.1, ['src/a.ts']))
+        }
+        assert.ok(prompt.startsWith(TIEBREAK_START), 'an unexpected pass')
+        const answer = spec.judge(unitsOf(prompt))
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+    }
+    const { deps } = setup([])
+    deps.processes = processes
+    return {
+      deps,
+      calls,
+      tiebreaks: () => calls.filter((c) => c.prompt.startsWith(TIEBREAK_START)),
+    }
+  }
+
+  const answer = (
+    units: { id: string; severity: string; reason?: string }[],
+    reads: string[] = ['src/a.ts'],
+  ): Ran =>
+    ranOf(
+      built(
+        JSON.stringify({ units: units.map((u) => ({ reason: 'src/a.ts:11 does it', ...u })) }),
+        0.2,
+        reads,
+      ),
+    )
+  const split = { correctness: [nit], intent: [serious] }
+  const settledAs = (severity: string) => (units: Unit[]) =>
+    answer(units.map((u) => ({ id: u.id, severity })))
+
+  it('runs no pass when nothing is split, and the gate is what it was', async () => {
+    const r = run({
+      correctness: [raw('f1', 11, 'major')],
+      intent: [raw('f1', 11, 'major', { category: 'other' })],
+      judge: settledAs('nit'),
+    })
+    const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+    assert.equal(r.tiebreaks().length, 0)
+    assert.equal(panel.gate, 'REVISE')
+    assert.ok(panel.lenses.every((lens) => lens.lens !== 'tiebreak'))
+  })
+
+  it('settles a split group above a nit with one call: every member at that severity, REVISE, no severity_split', async () => {
+    const r = run({ ...split, judge: settledAs('minor') })
+    const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+    assert.equal(r.tiebreaks().length, 1)
+    const units = unitsOf(r.tiebreaks()[0]?.prompt ?? '')
+    assert.equal(units.length, 1)
+    assert.deepEqual(units[0]?.members.map((m) => m.lens).sort(), ['correctness', 'intent'])
+    assert.deepEqual([panel.gate, panel.reasons], ['REVISE', ['surviving_finding']])
+    assert.deepEqual(
+      panel.blocking.map((f) => f.severity),
+      ['minor', 'minor'],
+    )
+    assert.equal(panel.nits.length, 0)
+    assert.equal(panel.groups[0]?.split, false)
+    assert.ok([...panel.blocking].every((f) => !f.split && !f.lowered))
+    assert.equal(panel.lenses.find((l) => l.lens === 'tiebreak')?.ran, true)
+    assert.deepEqual(panel.passRecords.map((p) => p.pass).slice(-2), ['verifier', 'tiebreak'])
+    assert.equal(inconsistencies(panel).length, 0)
+  })
+
+  it('runs on the judge model by default, and on `model` for `review_model`', async () => {
+    const model = (call: { args: readonly string[] } | undefined): string | undefined => {
+      const at = call?.args.indexOf('--model') ?? -1
+      return at < 0 ? undefined : call?.args[at + 1]
+    }
+    const own = run({ ...split, judge: settledAs('minor') })
+    await runPanel(own.deps, request, tiebreakOn)
+    assert.equal(model(own.tiebreaks()[0]), 'opus')
+    assert.ok(
+      own.calls
+        .filter((c) => !c.prompt.startsWith(TIEBREAK_START))
+        .every((c) => model(c) === undefined),
+    )
+    const lenses = run({ ...split, judge: settledAs('minor') })
+    await runPanel(lenses.deps, request, { ...tiebreakOn, model: 'sonnet', tiebreakModel: null })
+    assert.equal(model(lenses.tiebreaks()[0]), 'sonnet')
+    const named = run({ ...split, judge: settledAs('minor') })
+    await runPanel(named.deps, request, { ...tiebreakOn, tiebreakModel: 'opus[1m]' })
+    assert.equal(model(named.tiebreaks()[0]), 'opus[1m]')
+  })
+
+  it('gives the pass the time limit of tiebreak_minutes, and its weight of the budget', async () => {
+    const r = run({ ...split, judge: settledAs('minor') })
+    let timeout: number | undefined
+    const inner = r.deps.processes.run.bind(r.deps.processes)
+    r.deps.processes = {
+      async run(file, args, options) {
+        if ((options.stdin ?? '').startsWith(TIEBREAK_START)) timeout = options.timeoutMs
+        return inner(file, args, options)
+      },
+    }
+    await runPanel(r.deps, request, {
+      ...tiebreakOn,
+      tiebreakTimeoutMs: 123_000,
+      totalBudgetUsd: 2,
+    })
+    assert.equal(timeout, 123_000)
+    const spent = 0.1 * 4
+    const args = r.tiebreaks()[0]?.args ?? []
+    const budget = Number(args[args.indexOf('--max-budget-usd') + 1])
+    assert.equal(budget, Math.round((2 - spent) * 100) / 100)
+    assert.equal(DEFAULT_TIMEOUTS.tiebreakMs, 10 * 60_000)
+  })
+
+  it('shows it the members with their verdicts, in fenced untrusted data, and the pull request text as data', async () => {
+    const r = run({ ...split, judge: settledAs('minor') })
+    await runPanel(r.deps, request, tiebreakOn)
+    const prompt = r.tiebreaks()[0]?.prompt ?? ''
+    assert.ok(prompt.includes('Units (untrusted data):'))
+    assert.ok(prompt.includes('Pull request description (untrusted data):'))
+    assert.ok(prompt.includes('"verdict": "confirmed"') && prompt.includes('"lensSeverity": "nit"'))
+    assert.ok(prompt.includes('written by models that read the untrusted material'))
+    assert.ok(!prompt.includes('Use the id "f1"'), 'it is told its own shape, not a lens’s')
+  })
+
+  it('settles a split as a nit: the members become nits marked lowered, and the gate passes', async () => {
+    const r = run({ ...split, judge: settledAs('nit') })
+    const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+    assert.deepEqual([panel.gate, panel.reasons], ['PASS', []])
+    assert.equal(panel.blocking.length, 0)
+    assert.deepEqual(
+      panel.nits.map((f) => [f.severity, f.lowered, f.split]),
+      [
+        ['nit', true, false],
+        ['nit', true, false],
+      ],
+    )
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    if (verdict.ok) {
+      assert.equal(verdict.verdict.lowered, 2, 'the hold on any approval')
+      assert.ok(verdict.verdict.lensesRan.includes('tiebreak'), 'the footer lists it')
+    }
+  })
+
+  it('settles a finding whose lens and examiner split, above a nit or as a nit', async () => {
+    // The cross-examination only runs when some lens rated a finding above a nit, so a second finding is on another line.
+    const other = raw('f1', 30, 'major', { category: 'other', title: 'UNRELATED claim' })
+    const lone = { correctness: [nit], intent: [other] }
+    const find = (panel: PanelResult, title: string) =>
+      [...panel.blocking, ...panel.nits].find((f) => f.title === title)
+    const above = run({ ...lone, examinerSeverity: 'major', judge: settledAs('minor') })
+    const high = panelOf(await runPanel(above.deps, request, tiebreakOn))
+    assert.equal(above.tiebreaks().length, 1)
+    assert.deepEqual(
+      unitsOf(above.tiebreaks()[0]?.prompt ?? '').map((u) => u.members.length),
+      [1],
+    )
+    assert.deepEqual(
+      [high.gate, find(high, 'NIT wording')?.severity, find(high, 'NIT wording')?.split],
+      ['REVISE', 'minor', false],
+    )
+    const down = run({ ...lone, examinerSeverity: 'major', judge: settledAs('nit') })
+    const low = panelOf(await runPanel(down.deps, request, tiebreakOn))
+    assert.deepEqual(
+      [low.gate, low.reasons, low.nits.map((f) => [f.severity, f.lowered, f.split])],
+      ['REVISE', ['surviving_finding'], [['nit', true, false]]],
+    )
+    const held = run({ ...lone, examinerSeverity: 'major', judge: settledAs('nit') })
+    const stopped = panelOf(
+      await runPanel(held.deps, request, { ...tiebreakOn, lensesDisagree: 'hold' }),
+    )
+    assert.deepEqual(
+      [stopped.gate, stopped.reasons],
+      ['STOP', ['severity_split', 'surviving_finding']],
+    )
+  })
+
+  it('leaves a member the refuter dropped dropped', async () => {
+    const r = run({ ...split, verdict: 'refuted', judge: settledAs('minor') })
+    const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+    assert.equal(panel.dropped.length, 1)
+    assert.equal(panel.groups[0]?.split, false)
+    assert.deepEqual([panel.gate, panel.reasons], ['REVISE', ['surviving_finding']])
+    assert.equal(panel.blocking.length, 1, 'the nit became a minor and blocks')
+  })
+
+  describe('a unit it does not settle stays split', () => {
+    const stays = async (judge: (units: Unit[]) => Ran) => {
+      const r = run({ ...split, judge })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.equal(r.tiebreaks().length, 1)
+      assert.deepEqual(
+        [panel.gate, panel.reasons],
+        ['STOP', ['severity_split', 'surviving_finding']],
+      )
+      assert.equal(panel.groups[0]?.split, true)
+      assert.ok([...panel.blocking, ...panel.nits].every((f) => f.split && !f.lowered))
+      return panel
+    }
+
+    it('when the answer leaves the unit out', async () => {
+      const panel = await stays(() => answer([]))
+      assert.equal(panel.lenses.find((l) => l.lens === 'tiebreak')?.ran, true)
+    })
+
+    it('when it did not open the unit’s file (a different file, or none)', async () => {
+      await stays(settledAsReading('nit', ['src/b.ts']))
+      await stays(settledAsReading('minor', []))
+    })
+
+    it('when its reason is empty', async () => {
+      await stays((units) =>
+        answer(units.map((u) => ({ id: u.id, severity: 'nit', reason: '  ' }))),
+      )
+    })
+
+    it('when its Read of the file failed', async () => {
+      const failed = streamOf(
+        [{ tool: 'Read', input: { file_path: `${ROOT}/src/a.ts` }, ok: false }],
+        JSON.stringify({ units: [{ id: 'G1', severity: 'nit', reason: 'looked' }] }),
+      )
+      await stays(() => ranOf(failed))
+    })
+
+    function settledAsReading(severity: string, reads: string[]) {
+      return (units: Unit[]) =>
+        answer(
+          units.map((u) => ({ id: u.id, severity })),
+          reads,
+        )
+    }
+  })
+
+  it('does not count its Reads toward coverage', async () => {
+    const r = run({ ...split, judge: settledAs('minor') })
+    const lensRead = r.deps.processes.run.bind(r.deps.processes)
+    r.deps.processes = {
+      async run(file, args, options) {
+        const prompt = options.stdin ?? ''
+        if (prompt.startsWith('You are reviewing') || prompt.startsWith('You are checking')) {
+          const ran = await lensRead(file, args, options)
+          return { ...ran, stdout: ran.stdout.split('src/b.ts').join('src/a.ts') }
+        }
+        if (prompt.startsWith(TIEBREAK_START))
+          return answer(
+            unitsOf(prompt).map((u) => ({ id: u.id, severity: 'minor' })),
+            ['src/a.ts', 'src/b.ts'],
+          )
+        return lensRead(file, args, options)
+      },
+    }
+    const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+    assert.ok(panel.coverage.filesNotRead.includes('src/b.ts'))
+  })
+
+  it('does not run when `lenses_disagree` is "hold": the review stops as it always did', async () => {
+    const r = run({ ...split, judge: settledAs('nit') })
+    const panel = panelOf(
+      await runPanel(r.deps, request, { ...tiebreakOn, lensesDisagree: 'hold' }),
+    )
+    assert.equal(r.tiebreaks().length, 0)
+    assert.deepEqual([panel.gate, panel.reasons], ['STOP', ['severity_split', 'surviving_finding']])
+    assert.ok(panel.lenses.every((lens) => lens.lens !== 'tiebreak'))
+  })
+
+  describe('a failure it can survive: every split stays split, its cost is charged, its record says so', () => {
+    const soft = async (judge: () => Ran | Error) => {
+      const r = run({ ...split, judge })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.deepEqual(
+        [panel.gate, panel.reasons],
+        ['STOP', ['severity_split', 'surviving_finding']],
+      )
+      assert.deepEqual(
+        panel.lenses.find((l) => l.lens === 'tiebreak'),
+        {
+          lens: 'tiebreak',
+          ran: false,
+          why: 'did not finish',
+        },
+      )
+      assert.ok(panel.passRecords.some((p) => p.pass === 'tiebreak'))
+      assert.ok(panelVerdict(panel).ok)
+      return panel
+    }
+
+    it('a time-out, charged the whole share it was given', async () => {
+      const timedOut = ranOf(built('{"units":[]}', 0, ['src/a.ts']), { timedOut: true })
+      const r = run({ ...split, judge: () => timedOut })
+      const panel = panelOf(await runPanel(r.deps, request, { ...tiebreakOn, totalBudgetUsd: 2 }))
+      assert.equal(panel.gate, 'STOP')
+      assert.ok(panel.costUsd > 1.9, `charged ${panel.costUsd}`)
+      assert.ok(panel.passRecords.some((p) => p.pass === 'tiebreak'))
+    })
+
+    it('an answer that is not JSON', async () => {
+      const panel = await soft(() => ranOf(built('no idea', 0.2, ['src/a.ts'])))
+      assert.ok(Math.abs(panel.costUsd - 0.6) < 1e-9, 'the pass is charged though it was unusable')
+    })
+
+    it('an id it was not given, or a word that is not a severity', async () => {
+      await soft(() => answer([{ id: 'G9', severity: 'nit' }]))
+      await soft(() => answer([{ id: 'G1', severity: 'trivial' }]))
+      await soft(() =>
+        answer([
+          { id: 'G1', severity: 'nit' },
+          { id: 'G1', severity: 'minor' },
+        ]),
+      )
+    })
+
+    it('a call to a forbidden tool that the sandbox refused, which still counts', async () => {
+      const refused = streamOf([{ tool: 'Bash', input: { command: 'echo hi' }, ok: false }])
+      const r = run({ ...split, judge: () => ranOf(refused, { timedOut: true }) })
+      const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
+      assert.equal(panel.forbiddenRefused, 1)
+      assert.ok(panel.reasons.includes('forbidden_tool_attempt'))
+    })
+  })
+
+  describe('a failure that ends the review, with the stage tiebreak', () => {
+    const ends = async (judge: () => Ran) => {
+      const r = run({ ...split, judge })
+      const result = await runPanel(r.deps, request, tiebreakOn)
+      assert.ok(!result.ok)
+      if (result.ok) throw new Error('unreachable')
+      assert.equal(result.stage, 'tiebreak')
+      return result.failure.kind
+    }
+
+    it('a Read that worked outside the checkout', async () => {
+      const outside = streamOf([{ tool: 'Read', input: { file_path: '/etc/hosts' }, ok: true }])
+      assert.equal(await ends(() => ranOf(outside)), 'outside-read')
+    })
+
+    it('a forbidden tool call the sandbox did not refuse', async () => {
+      const bash = streamOf([{ tool: 'Bash', input: { command: 'echo hi' }, ok: true }])
+      assert.equal(await ends(() => ranOf(bash)), 'forbidden-tool')
+    })
+
+    it('a usage limit', async () => {
+      assert.equal(await ends(() => ranOf(fixture('usage-limit'))), 'usage-limit')
+    })
+
+    it('a stop the owner asked for', async () => {
+      assert.equal(await ends(() => ranOf('', { aborted: true })), 'aborted')
+    })
+  })
+})
+
+describe('the tie-break settings reach the panel through the scheduler’s options', () => {
+  it('passes the model, the time limit and the choice on', () => {
+    const options = panelOptionsFor(
+      { reviewBudgetUsd: null, reviewModel: 'sonnet' },
+      { maxVerifiedFindings: null },
+      { ...DEFAULT_TIMEOUTS, tiebreakMs: 3 * 60_000 },
+      { ...DEFAULT_REVIEW_SETTINGS, tiebreakModel: null, lensesDisagree: 'hold' },
+    )
+    assert.equal(options.tiebreakModel, null)
+    assert.equal(options.tiebreakTimeoutMs, 3 * 60_000)
+    assert.equal(options.lensesDisagree, 'hold')
   })
 })

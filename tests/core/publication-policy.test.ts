@@ -271,7 +271,7 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     })
   })
 
-  describe('a finding the verifier lowered to a nit', () => {
+  describe('a finding the verifier or the tie-break lowered to a nit', () => {
     const lowered = (rest: Partial<PolicyInput> = {}): PolicyInput =>
       withVerdict({ nits: 1, lowered: 1 }, { publish: 'post', ...rest })
 
