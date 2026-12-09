@@ -343,7 +343,7 @@ effective model.
 With no budget set (the default), no pass gets `--max-budget-usd`; each pass still has its time limit, and the seat's own
 usage limit still pauses the queue. When a budget is set it is the review's total, and every pass gets `--max-budget-usd`
 with its share of what is left (`budget.ts`: the pool left times the pass's weight over the weights of the passes still to
-run, in whole cents, at least one cent; weights correctness 3, intent 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2).
+run, in whole cents, at least one cent; weights trace 4, correctness 3, intent 2, security 2, scrutiny 2, top-up 1, cross-examination 1.5, verifier 2).
 `panelOptionsFor` makes the panel's options from the setting: `null` when none is set, else the configured amount, and the
 timeouts stay as they are. The unknown-detection
 default is `run` because `ps` exists everywhere a Mac or a typical Linux server runs, and a machine without it (a
@@ -2276,12 +2276,17 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # reserve_requests = 500       # stop the background passes when fewer GitHub requests than this remain
 
 [timeouts]                     # giveUp.ts: minutes above 0, at most 35791 (Node's timer limit); the built-in value shown
-# lens_minutes = 10
+# trace_minutes = 20
+# lens_minutes = 15
 # topup_minutes = 5
-# cross_minutes = 5
-# verify_minutes = 5
+# cross_minutes = 10
+# verify_minutes = 10
 # git_network_minutes = 10
 # clone_minutes = 30
+
+[review]                       # reviewSettings.ts
+# trace = true                 # the trace pass that runs first on every review
+# trace_model = "opus"         # the model the trace runs on
 
 [retries]                      # giveUp.ts: whole numbers, 1 or more; the built-in value shown
 # claim_attempts = 3
@@ -3022,6 +3027,110 @@ scanned out of every body), `tests/ports/window.test.ts` (the same on a real ser
 CORS, the peer taken from the socket, a second Host header, the token file, its mode and its rotation at every start, the
 port in use, stop, the size, time and connection limits, a silent and a half-sent connection closed), `tests/ports/watch-store.test.ts`
 (`listPullJobs` and `changeMark`), `tests/core/open-command.test.ts` (each refusal of `prowlet open` including the state folder's mode and owner, the proof, `--print`, the launcher file's mode and content and its removal, the browser per system, and the real server and client together), `tests/core/browser.test.ts`, `tests/window/render.test.ts` (the page's functions run from node: outside text is text, links, words, the route, the banner, the announcements, the stale-reply counter and the focus keys), `tests/ports/windowClient.test.ts`, and the `prowlet start`, `status`, `doctor` and config tests.
+
+## The review method (`panel.ts`, `prompts.ts`, `reviewSettings.ts`)
+
+A review is a trace, then lenses, then a cross-examination, then a refuter. Every pass is one sandboxed `claude -p`
+(read-only Read, Grep and Glob over a checkout of the head commit), run one after another.
+
+```text
+ diff, title, description, commit messages
+        │
+        ▼
+ 0 trace            judge model (`opus`); follows each changed flow, reads callers; recall only
+        │            its candidates are NOT shown to anything that follows until the cross-examination
+        ▼
+ 1 correctness ─► 2 intent ─► 3 security ─► 4 scrutiny (only when a changed file is on the risk list)
+        │            each lens: its own prompt, the same reading discipline, its own findings
+        ▼
+ top-up (only when an approval could follow and files are unread; see "The top-up pass")
+        ▼
+ all findings (trace and lenses), shuffled, relabelled F1.., lens names removed
+        ▼
+ cross-examination   agree / dispute and a severity of its own, one call over everything
+        ▼
+ refuter             tries to disprove each finding above a nit with code
+        ▼  REFUTED (cites the preventing code) ─► dropped
+        │  CONFIRMED ─► stays      CONFIRMED WITH CORRECTIONS ─► stays, at the refuter's severity
+        ▼
+ code: gate (never a model's word)
+```
+
+Why the trace exists: two lenses that were told to open the changed files mostly read the diff, never followed a flow and
+never read a caller, so real bugs outside the changed lines were missed and a review said "No blocking findings" on a
+change with a bug in it. The trace is a finder in the sense of a recall-only reviewer: it lists every candidate defect and
+filters nothing, and the cross-examination and the refuter do the filtering.
+
+### The prompts
+
+- **Reading discipline** (`READING_DISCIPLINE`, one text, sent to the trace and to every lens). The diff is where to
+  start, not the limit. Read the changed files, and read code outside the diff when a possible problem needs it: the
+  callers of every changed function, type, route, event or setting (use Grep for every one); the code a changed line
+  calls; models, schemas and configuration; sibling code. For each new or changed flow follow it from its entry point to
+  where it stores or sends data and back, and ask about two requests at once, a retry or redelivery, a restart or reload,
+  a different kind of entity, a failure halfway, an empty value, a value at its limit, a removed or renamed name still
+  used elsewhere. A claim about code that was not opened is a guess. The agent decides what is worth reading; no pass is
+  ordered to open every changed file (what an approval needs read is the top-up's job).
+- **Trace** (`tracePrompt`): recall every candidate, no filtering; logic, concurrency, data, authorization, security,
+  breaking-change, resource and test problems, no style; a defect on any line the change adds, rewrites or moves, or on
+  any path it newly makes reachable or more frequent; a candidate with no clear scenario is still listed with what could
+  not be traced; at most 40 findings (an answer of more than 50 is refused whole). It sees the title, description and
+  commit messages as untrusted data, like the intent lens.
+- **Correctness, intent, security, scrutiny**: each has its own question and the reading discipline. The correctness
+  lens alone is also given the repository's `REVIEW.md`. The security lens is always on: missing or weakened
+  authentication and authorization (a check on one path and not on a sibling or a new route), input reaching a query,
+  command, path, URL, template or deserializer, secrets or personal data in a log, response or URL, misused
+  cryptography, a caller-controlled value across a trust boundary, a race past a check, a widened exposure, an error path
+  that fails open. The lens list is a list in `panel.ts` (`ALWAYS_ON_LENSES`, plus the risk lens), so another always-on
+  lens is one entry and one prompt.
+- **A finding names a changed file.** A problem that shows in code outside the diff is put on the changed line that causes
+  it, and the body says where the other code is; a path outside the diff still makes the answer unusable.
+- **Refuter** (`disprovePrompt`): for every finding, try to disprove it with code. `refuted` only with code that prevents
+  the scenario for every value and every path (the reason cites it); a doc, comment or spec line that promises the
+  property supports the claim, it does not refute it; `confirmed`; `confirmed_with_corrections` with the corrected
+  mechanism in `reason` and the severity in `severity`; `unsure` only when part of the claim could not be checked, which
+  puts the finding to the author as a question. The code keeps its own guard: a refutation, an `unsure` or a corrected
+  severity applies only when the refuter opened the file the finding names and gave a reason; otherwise the finding stays
+  at its own severity and blocks.
+- Every prompt carries the same untrusted-data framing (`UNTRUSTED`, `fenceFor`) for the pull request's text, the diff
+  and the code.
+
+### Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `[review] trace` | `true` | run the trace first on every review; `false` leaves it out and nothing else changes |
+| `[review] trace_model` | `"opus"` | the model the trace runs on (`--model`, the same rules as `review_model`); every other pass runs on `review_model` or your default |
+| `[timeouts] trace_minutes` | 20 | the trace's time limit |
+| `[timeouts] lens_minutes` | 15 | one lens's time limit (was 10) |
+| `[timeouts] cross_minutes`, `verify_minutes` | 10, 10 | the cross-examination's and the refuter's time limits (were 5): the refuter now reads callers too |
+
+No pass is given a maximum number of turns (PRowlet never passes `--max-turns`), and the review budget stays off unless
+`review_budget_usd` is set; the hard limits are unchanged: the outside-read tripwire, the Read, Grep and Glob allow-list,
+the prompt size caps. When a budget is set the trace's weight is 4 and the security lens's 2 (`budget.ts`).
+
+### Failures
+
+The trace is optional like the top-up. A time-out, a stream cut off, a bad answer or a refused call to a tool the
+sandbox denied does not fail the review: its findings and Reads are dropped, what it cost is still charged and recorded,
+the lens record says `trace`, `ran` false, `did not finish`, and `prowlet start` / `run` add `the trace pass did not
+finish, so this review went on without it` to the review's history line. The hard failures end the review from the trace
+as from the top-up: a stop you asked for, an outside read, a forbidden tool that was not refused, a prompt too large, a
+usage limit, a throttle and an administrator's pause (`stage` is `trace`). A model that answers with a finding on a path
+outside the diff makes that answer unusable, which for the trace is a failed trace.
+
+### Cost
+
+The trace is one more pass, on Opus by default, that reads more than a lens: it is now the largest pass of a review. A
+review runs the trace, three lenses (four with a risky file), at most one top-up, the cross-examination and the
+refuter, up to 8 passes. To spend less: `[review] trace = false`, or `trace_model = "sonnet"`, or set `review_budget_usd`.
+A review's time limit for the service's liveness check is now the trace plus four lenses plus the top-up, cross
+and verify limits.
+
+### Benchmark
+
+`scripts/bench-review.mjs` runs this panel on a local repository (a bare clone works), a base sha, a head sha and a pull
+request text file, makes no GitHub call, and prints one JSON document; see `scripts/README.md`.
 
 ## The top-up pass (`panel.ts`)
 

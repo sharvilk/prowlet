@@ -620,7 +620,10 @@ export async function claimAndReview(
     finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt, notified)
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
     const dryNote = dry ? ` (${DRY_NOTE})` : ''
-    const note = step.note === '' ? '' : `; ${step.note}`
+    const traceFailed = record.panel.lenses.some((lens) => lens.lens === 'trace' && !lens.ran)
+    const note =
+      (step.note === '' ? '' : `; ${step.note}`) +
+      (traceFailed ? '; the trace pass did not finish, so this review went on without it' : '')
     settle(() => {
       scheduling.recordSuccess()
       store.patchState({ lastReview: { at: doneAt, dry } })

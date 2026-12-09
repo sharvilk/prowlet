@@ -128,9 +128,13 @@ default).
 
 ## What it costs
 
-Each review runs up to 6 `claude -p` passes on your own Claude seat (2 to 3 lenses, a top-up when some files were left
-unopened, the cross-examination and the verifier). The correctness and intent lenses are told to open each changed file
-and the scrutiny lens its risky ones; if some files or changed lines are still unopened after the lenses, one extra
+Each review runs up to 8 `claude -p` passes on your own Claude seat: a trace pass first (on Opus by default; it follows
+each changed flow and reads the callers of what changed), then 3 to 4 lenses (correctness, intent, security, and
+scrutiny for risky files), a top-up when some files were left unopened, the cross-examination and the refuter (which
+tries to disprove every finding with code). The trace's candidates are not shown to the lenses; they join the lenses'
+findings afterwards. Every pass decides for itself what to read, and is driven to read what matters: the callers, the
+code a changed line calls, the models and the sibling code. The trace is the biggest pass; `[review] trace = false`
+leaves it out and `trace_model` picks its model. If some files or changed lines are still unopened after the lenses, one extra
 short top-up pass opens just those (never more than one per review). What the reviewer opened never sends a review to
 you: the footer says which files were reviewed from the diff only, and only an approval needs every required file read in
 full (`approve_requires_full_read`, default `true`; otherwise the review posts as a Comment with one line saying why it
@@ -169,7 +173,8 @@ refused.
 | `[clones]` | `max_gib` | a new clone is refused once the clone store is this big |
 | (top level) | `open_links_with` (`"default"`) | where PRowlet opens a pull request's link: `"default"` (your default browser), `"chrome-incognito"`, `"chrome-profile:<profile folder name>"` (for example `"chrome-profile:Profile 2"`) or `"command:<program> <arguments, one with {url}>"` (for example `"command:open -a Firefox {url}"`; started directly, never through a shell). A top-level key: write it above the first `[table]`. A setting only: `prowlet init` does not ask. See [How links open](#how-links-open) |
 | `[window]` | `port` (47615) | the port of the local API on 127.0.0.1, from 1024 to 65535; it is a setting, not a limit, and takes effect at the next start |
-| `[timeouts]` | `lens_minutes` (10), `topup_minutes` (5), `cross_minutes` (5), `verify_minutes` (5), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
+| `[review]` | `trace` (`true`), `trace_model` (`"opus"`) | run the trace pass first on every review, and the model it runs on |
+| `[timeouts]` | `trace_minutes` (20), `lens_minutes` (15), `topup_minutes` (5), `cross_minutes` (10), `verify_minutes` (10), `git_network_minutes` (10), `clone_minutes` (30) | how long a step may take before it is ended; the built-in value is in brackets |
 | `[retries]` | `claim_attempts` (3), `read_attempts` (3), `usage_limit_repeats` (5) | tries before a job is failed, a pull request is settled as unreadable, or PRowlet pauses itself after the usage limit keeps coming back |
 
 ### What stays fixed

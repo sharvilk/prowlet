@@ -33,6 +33,7 @@ import type { Clock, Rng } from './ports.js'
 import type { EngineFailure } from './engineTypes.js'
 import type { InteractiveState } from './interactive.js'
 import type { Limits } from './limits.js'
+import type { ReviewSettings } from './reviewSettings.js'
 import type { PanelOptions } from './panel.js'
 import type { ClearCheck } from './runner.js'
 import { engineReason } from './history.js'
@@ -144,6 +145,8 @@ export function createScheduling(deps: {
   limits: Limits
   /** How long each panel pass may run. */
   timeouts: Timeouts
+  /** The owner's `[review]`; absent means the built-in settings. */
+  review?: ReviewSettings
   /** When a job or a usage-limit pause is given up on. */
   retries: Pick<Retries, 'claimAttempts' | 'usageLimitRepeats'>
   /** Draws the random part of the wait after a stated reset. */
@@ -366,7 +369,7 @@ export function createScheduling(deps: {
     },
 
     panelOptions() {
-      return panelOptionsFor(config, deps.limits, deps.timeouts)
+      return panelOptionsFor(config, deps.limits, deps.timeouts, deps.review)
     },
   }
 }

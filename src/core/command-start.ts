@@ -118,6 +118,7 @@ async function start(first: State, stop: AbortSignal, dry: boolean): Promise<num
       config: state.config.schedule,
       limits: state.config.limits,
       timeouts: state.config.timeouts,
+      review: state.config.review,
       retries: state.config.retries,
       rng,
       // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, and the review model.

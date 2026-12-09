@@ -6,8 +6,14 @@
 import type { ParsedDiff } from './diffParse.js'
 import { fail } from './engineTypes.js'
 import type { FindingVerdict, Result, Verdict } from './engineTypes.js'
-import { NO_SIGNALS, addSignals, scrubText, validateFindings } from './findings.js'
-import type { Finding, FindingSource, TextSignals, ValidatedFindings } from './findings.js'
+import { NO_SIGNALS, SEVERITIES, addSignals, scrubText, validateFindings } from './findings.js'
+import type {
+  Finding,
+  FindingSource,
+  Severity,
+  TextSignals,
+  ValidatedFindings,
+} from './findings.js'
 import { isRecord } from './jsonShape.js'
 
 /** The most failed `{` starts tried while looking for the answer, and the number of latest starts tried when that runs out. */
@@ -275,7 +281,9 @@ export function parseFindings(
 /** The longest verdict reason kept, before and after cleaning; a longer one rejects the answer. */
 export const REASON_LIMIT = 2000
 
-const VERDICTS: readonly string[] = ['confirmed', 'refuted', 'unsure']
+/** The refuter's `confirmed_with_corrections` is a confirmation that also names the corrected severity. */
+export const CORRECTED = 'confirmed_with_corrections'
+const VERDICTS: readonly string[] = ['confirmed', CORRECTED, 'refuted', 'unsure']
 
 /** The verdicts, and what was removed from the reasons the model gave. */
 export type ParsedVerdicts = { verdicts: FindingVerdict[]; signals: TextSignals }
@@ -291,7 +299,7 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
   if (!isRecord(json.value) || !Array.isArray(json.value.verdicts)) {
     return fail('bad-verdicts', 'the disprove answer has no "verdicts" list')
   }
-  const byId = new Map<string, { verdict: Verdict; reason: string }>()
+  const byId = new Map<string, { verdict: Verdict; reason: string; severity?: Severity }>()
   let signals = NO_SIGNALS
   // A rejection names a position, never what the model wrote: its words could carry a link or a secret.
   for (const [index, item] of (json.value.verdicts as unknown[]).entries()) {
@@ -300,7 +308,10 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
       return fail('bad-verdicts', `${position} has no id or no verdict word`)
     }
     if (!VERDICTS.includes(item.verdict)) {
-      return fail('bad-verdicts', `${position}: "verdict" is not confirmed, refuted or unsure`)
+      return fail(
+        'bad-verdicts',
+        `${position}: "verdict" is not confirmed, ${CORRECTED}, refuted or unsure`,
+      )
     }
     if (byId.has(item.id)) return fail('bad-verdicts', `${position}: its finding has two verdicts`)
     const rawReason = typeof item.reason === 'string' ? item.reason : ''
@@ -316,7 +327,24 @@ export function parseVerdicts(text: string, findings: readonly Finding[]): Resul
       )
     }
     signals = addSignals(signals, reason.signals)
-    byId.set(item.id, { verdict: item.verdict as Verdict, reason: reason.text })
+    const corrected = item.verdict === CORRECTED
+    if (
+      corrected &&
+      item.severity !== undefined &&
+      !(
+        typeof item.severity === 'string' &&
+        (SEVERITIES as readonly string[]).includes(item.severity)
+      )
+    ) {
+      return fail('bad-verdicts', `${position}: "severity" is not one of ${SEVERITIES.join(', ')}`)
+    }
+    byId.set(item.id, {
+      verdict: corrected ? 'confirmed' : (item.verdict as Verdict),
+      reason: reason.text,
+      ...(corrected && typeof item.severity === 'string'
+        ? { severity: item.severity as Severity }
+        : {}),
+    })
   }
   return {
     ok: true,

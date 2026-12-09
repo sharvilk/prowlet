@@ -21,7 +21,7 @@ import type { FileKind, RiskFile } from './fileKinds.js'
 import { isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 
-export type LensName = 'correctness' | 'intent' | 'scrutiny' | 'top-up'
+export type LensName = 'trace' | 'correctness' | 'intent' | 'security' | 'scrutiny' | 'top-up'
 export type Gate = 'PASS' | 'REVISE' | 'STOP'
 
 /** Why the gate is not PASS. Closed list. */

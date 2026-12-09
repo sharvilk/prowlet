@@ -5,7 +5,7 @@ import { describe, it } from 'node:test'
 
 import { computeCoverage } from '../../src/core/coverage.js'
 import { parseDiff } from '../../src/core/diffParse.js'
-import { runPanel } from '../../src/core/panel.js'
+import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
 import type { PanelDeps, PanelRequest } from '../../src/core/panel.js'
 import type { ProcessPort, Ran } from '../../src/core/ports.js'
 import type { WorkspacePort } from '../../src/core/runner.js'

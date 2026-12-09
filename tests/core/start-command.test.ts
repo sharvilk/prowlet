@@ -10,7 +10,8 @@ import { computeCoverage } from '../../src/core/coverage.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
 import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
-import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
+import { DEFAULT_PANEL_OPTIONS } from '../../src/core/panel.js'
+import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
 import type { PanelOptions } from '../../src/core/panel.js'
 import { failedNotification } from '../../src/core/notifications.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
@@ -723,7 +724,7 @@ describe('prowlet start re-reads config.toml every turn', () => {
       const r = await changeDuring('[timeouts]\nlens_minutes = 3\n')
       assert.deepEqual(
         r.optionsSeen.map((options) => options.lensTimeoutMs),
-        [10 * MIN, 3 * MIN],
+        [15 * MIN, 3 * MIN],
       )
     })
     it('rebuilds scheduling when only [retries] changes: the new usage_limit_repeats pauses PRowlet itself', async () => {
@@ -3364,7 +3365,13 @@ describe('the review panel in the run loop', () => {
     await run(`${CONFIG}review_model = "sonnet"\n`, 'run')
     await run(`${CONFIG}review_model = "sonnet"\n`, 'start')
     // the repository's own settings ride along: no approval is possible on a repository that has not opted in
-    const repo = { topup: 'for_approval', approvalPossible: false } as const
+    const repo = {
+      topup: 'for_approval',
+      approvalPossible: false,
+      trace: true,
+      traceModel: 'opus',
+      traceTimeoutMs: 20 * MIN,
+    } as const
     assert.deepEqual(seen[4], { ...DEFAULT_PANEL_OPTIONS, ...repo, model: 'sonnet' })
     assert.deepEqual(seen[5], seen[4])
     assert.deepEqual(seen[0], { ...DEFAULT_PANEL_OPTIONS, ...repo })

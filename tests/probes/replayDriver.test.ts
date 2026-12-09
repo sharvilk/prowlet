@@ -22,6 +22,7 @@ import type { WorkspacePort } from '../../src/core/runner.js'
 import { scanPreTrust } from '../../src/core/pretrust.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { plainFile } from '../fakes.js'
+import { SECURITY_PROMPT_START, quietSecurity } from '../legacyPanel.js'
 import { LIMIT_RUNS, ranWith } from '../fixtures/usageLimit.js'
 import { CORE, loadReplay } from './replayModules.js'
 import type { Args, DriverModule, HostileModule, ManifestEntry } from './replayModules.js'
@@ -96,6 +97,7 @@ function fakes(over: { onClaude?: (n: number) => Ran | undefined; git?: ProcessP
   const processes: ProcessPort = {
     async run(file, args, options) {
       seen.push({ file, args, stdin: options.stdin, env: options.env })
+      if ((options.stdin ?? '').startsWith(SECURITY_PROMPT_START)) return quietSecurity()
       if (basename(file) === 'git') return (over.git ?? nodeProcesses).run(file, args, options)
       if (basename(file) !== 'claude') throw new Error(`unexpected program ${file}`)
       const n = claudeCalls++
@@ -125,7 +127,7 @@ function fakes(over: { onClaude?: (n: number) => Ran | undefined; git?: ProcessP
     runPanel: (...a: Parameters<typeof CORE.runPanel>) => {
       workspace.list = async () =>
         a[1].changedFiles.map((path) => ({ path, kind: 'file' as const }))
-      return CORE.runPanel(...a)
+      return CORE.runPanel(a[0], a[1], { ...(a[2] ?? CORE.DEFAULT_PANEL_OPTIONS), trace: false })
     },
   }
   const ports = {
@@ -229,7 +231,7 @@ describe('the replay driver', () => {
     const text = JSON.stringify(line)
     assert.equal(text.includes('/h"'), false)
     assert.match(String(line.diffSha256), /^[0-9a-f]{64}$/)
-    assert.equal((line.claudeCalls as unknown[]).length, 2)
+    assert.equal((line.claudeCalls as unknown[]).length, 3)
   })
 
   it('uses no program but git and claude and constructs no GitHub port', async () => {
@@ -416,7 +418,7 @@ describe('the replay driver: claude arguments', () => {
     const f = fakes()
     await run(f, work, entries, { noSessionPersistence: true })
     const claude = claudeArgs(f)
-    assert.equal(claude.length, 4)
+    assert.equal(claude.length, 6)
     assert.ok(claude.every((a) => a.includes('--no-session-persistence')))
     // prepare's git calls bypass the wrapper, so send one git call through it to make the other half able to fail
     const inner: Seen[] = []

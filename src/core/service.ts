@@ -790,7 +790,8 @@ export const RECENT_PASS_MS = 10 * 60_000
 export function reviewLimitMs(timeouts: Timeouts): number {
   return (
     checkoutLimitMs(timeouts) +
-    3 * timeouts.lensMs +
+    timeouts.traceMs +
+    4 * timeouts.lensMs +
     timeouts.topupMs +
     timeouts.crossMs +
     timeouts.verifyMs +

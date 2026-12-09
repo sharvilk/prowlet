@@ -953,6 +953,7 @@ describe('a long review is still life', () => {
       DEFAULT_TIMEOUTS,
       { ...DEFAULT_TIMEOUTS, lensMs: 60 * 60_000, cloneMs: 90 * 60_000 },
       {
+        traceMs: 60_000,
         lensMs: 60_000,
         topupMs: 60_000,
         crossMs: 60_000,
@@ -964,14 +965,15 @@ describe('a long review is still life', () => {
     for (const timeouts of rows) {
       const needed =
         checkoutLimitMs(timeouts) +
-        3 * timeouts.lensMs +
+        timeouts.traceMs +
+        4 * timeouts.lensMs +
         timeouts.topupMs +
         timeouts.crossMs +
         timeouts.verifyMs
       assert.ok(reviewLimitMs(timeouts) > needed)
       assert.equal(reviewLimitMs(timeouts), needed + 10 * 60_000)
     }
-    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 105 * 60_000)
+    assert.equal(reviewLimitMs(DEFAULT_TIMEOUTS), 165 * 60_000)
   })
 
   const claimedMinutesAgo = async (minutes: number, config: string | null) => {

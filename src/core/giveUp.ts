@@ -5,10 +5,11 @@
 //   [timeouts]  *_minutes   how long a step may take before it is ended    a number above 0
 //   [retries]   *           how many tries before PRowlet gives up         a whole number above 0
 //
-//   lens_minutes            one lens pass (correctness, intent, risk)           10
+//   trace_minutes           the trace pass that runs first                       20
+//   lens_minutes            one lens pass (correctness, intent, security, risk)  15
 //   topup_minutes           the top-up pass that opens files the lenses left unread  5
-//   cross_minutes           the cross-examination pass                           5
-//   verify_minutes          the verifier pass                                    5
+//   cross_minutes           the cross-examination pass                           10
+//   verify_minutes          the refuter pass                                     10
 //   git_network_minutes     one git fetch                                       10
 //   clone_minutes           a first clone                                       30
 //   claim_attempts          tries at a job's own failures before it is failed    3
@@ -25,6 +26,7 @@ import { rejectUnknownKeys } from './limits.js'
 import type { Say } from './limits.js'
 
 export type Timeouts = {
+  traceMs: number
   lensMs: number
   topupMs: number
   crossMs: number
@@ -45,10 +47,11 @@ const MINUTE = 60_000
 export const MAX_TIMEOUT_MINUTES = Math.floor(2_147_483_647 / MINUTE)
 
 export const DEFAULT_TIMEOUTS: Timeouts = {
-  lensMs: 10 * MINUTE,
+  traceMs: 20 * MINUTE,
+  lensMs: 15 * MINUTE,
   topupMs: 5 * MINUTE,
-  crossMs: 5 * MINUTE,
-  verifyMs: 5 * MINUTE,
+  crossMs: 10 * MINUTE,
+  verifyMs: 10 * MINUTE,
   gitNetworkMs: 10 * MINUTE,
   cloneMs: 30 * MINUTE,
 }
@@ -60,6 +63,7 @@ export const DEFAULT_RETRIES: Retries = {
 }
 
 export const TIMEOUT_KEYS: Readonly<Record<keyof Timeouts, string>> = {
+  traceMs: 'trace_minutes',
   lensMs: 'lens_minutes',
   topupMs: 'topup_minutes',
   crossMs: 'cross_minutes',

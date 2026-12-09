@@ -104,6 +104,7 @@ async function once(state: State, stop: AbortSignal, dry: boolean): Promise<numb
     config: config.schedule,
     limits: config.limits,
     timeouts: config.timeouts,
+    review: config.review,
     retries: config.retries,
     rng: context.ports.rng,
     // The clear check gets 2/3 of a set budget (the old single reviewer pass's share), null with none, and the review model.

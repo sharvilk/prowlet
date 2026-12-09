@@ -218,6 +218,7 @@ async function report({ config, store, context }: State): Promise<number> {
     config: config.schedule,
     limits: config.limits,
     timeouts: config.timeouts,
+    review: config.review,
     retries: config.retries,
     rng: context.ports.rng,
     ignoreSavedReserve: !held.held,
