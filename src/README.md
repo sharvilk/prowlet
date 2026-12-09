@@ -767,7 +767,7 @@ started with no file, or one without the account, does not start: the command re
 
 `prowlet restart` restarts a live installed service of any version: after `npm i -g`, after a change to `config.toml`, or to
 give the window a new token. It never sets up a service from nothing. When the startup file differs from the one this
-PRowlet would write (a new setting such as `ExitTimeOut`, another node or `prowlet` path) it rewrites it first; otherwise it
+PRowlet would write (a new setting such as `ExitTimeOut`, another node or `prowlet` path) it rewrites it first (on a Mac only from a screen session; elsewhere it restarts the service as it is and says to run `prowlet restart` at the screen); otherwise it
 writes nothing. Like `service install`, that comparison builds the file from the shell it runs in: the folders of `claude`,
 `gh` and `git` on its `PATH`, and `USER`, `LOGNAME`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR` and `PROWLET_HOME` as that
 shell has them. When a tool is not found there, the file is left as it is, the service is restarted on it, and one line says the
@@ -787,15 +787,19 @@ restart.
                    ─► `Restarted the background service (<file>)`
                  ─ the file differs
                        Linux: `service install`'s steps (daemon-reload, enable --now, restart) ─► `Updated the startup file and restarted ...`
-                       macOS over SSH (SSH_CONNECTION or SSH_TTY set): no bootout; the file is written, the loaded job gets `launchctl kill SIGTERM`
-                             ─► `Restarted ... Its new startup file takes effect at your next login at the screen, or when you run `prowlet restart` there`
-                       macOS otherwise: `launchctl bootout`, write the file, `launchctl bootstrap`
+                       macOS without a screen session (`launchctl managername` is not exactly `Aqua`, or fails, or SSH_CONNECTION / SSH_TTY is set:
+                             SSH, cron, `sudo -u`, a launchd job): no bootout and the file is not written; the loaded job gets `launchctl kill SIGTERM`
+                             ─► `Restarted ... as it was. The startup file has changed, so run `prowlet restart` at the screen (not over SSH or from a script) to load it`
+                             (the restart at the screen sees the difference and reloads)
+                       macOS in a screen session: `launchctl bootout`, write the file, `launchctl bootstrap`
                              ─► `Updated the startup file and restarted ...`
                              ─ bootout did not stop it ─► stderr: the running service did not stop (<why>); ... Run `prowlet restart` again in a minute   exit 1
                              ─ bootstrap refused ─► the previous file is written back and bootstrapped:
-                                   ok     ─► stderr: <refusal>. The previous startup file is back in place and loaded, so the service runs as before   exit 1
+                                   ok     ─► stderr: <refusal>. The new startup file was not loaded; the previous one is back in place and the service is running as before. ...   exit 1
+                                   write failed ─► stderr: <refusal>. The service is not loaded and the previous startup file could not be put back: run `prowlet service install`   exit 1
                                    failed ─► stderr: <refusal>. The service is not loaded (<why>): run `prowlet service install`, or sign out and in at the screen   exit 1
                  ─► then the heartbeat wait:  `PRowlet is running; its first check is done` | `... it is busy with a review`   exit 0
+                                              | `its first check failed (<why>); PRowlet keeps retrying. Check `prowlet status` and <log>`   exit 1
                                               | `restarted, but it has not finished a check or claimed a review yet; check `prowlet status` and <log>`   exit 1
 ```
 

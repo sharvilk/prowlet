@@ -587,11 +587,23 @@ export async function restartService(ports: ServicePorts): Promise<RestartOutcom
 }
 
 /**
- * Puts a changed macOS agent file in place without ever leaving the service down. Over SSH
- * nothing is booted out (the new file could not be bootstrapped without a screen session): the
- * file is written and the loaded job is restarted, and the new file takes effect at the next login
- * at the screen. Elsewhere the job is booted out and the new file bootstrapped; when that is
- * refused the previous file is put back and bootstrapped, so the service is as it was.
+ * Whether launchd can load an agent from this shell: only a screen login session (`launchctl
+ * managername` prints exactly `Aqua`) can. SSH, cron, `sudo -u` and launchd jobs print something
+ * else, and a failure to ask counts as no screen. The SSH variables are an extra hint.
+ */
+async function hasScreenSession(ports: ServicePorts): Promise<boolean> {
+  if (overSsh(ports.setup)) return false
+  const asked = await runTool(ports, LAUNCHCTL, ['managername'])
+  return asked.ok && asked.stdout.trim() === 'Aqua'
+}
+
+/**
+ * Puts a changed macOS agent file in place without ever leaving the service down. Without a
+ * screen session nothing is booted out or written (a new definition could not be loaded from
+ * here): the loaded job is restarted as it is and one sentence says to run `prowlet restart` at
+ * the screen, which then sees the difference. In a screen session the job is booted out and the
+ * new file bootstrapped; when that is refused the previous file is put back and bootstrapped, so
+ * the service is as it was.
  */
 async function rewriteLaunchd(
   ports: ServicePorts,
@@ -608,14 +620,12 @@ async function rewriteLaunchd(
       return `${file} could not be written (${errorCodeOf(error)})`
     }
   }
-  if (overSsh(setup)) {
-    const failure = await write(contents)
-    if (failure !== null) return { ok: false, reason: failure }
+  if (!(await hasScreenSession(ports))) {
     const ran = await restartLaunchd(ports)
     if (!ran.ok) return { ok: false, reason: `${ran.what} failed (${ran.why})` }
     return {
       ok: true,
-      message: `Restarted the background service (${file}). Its new startup file takes effect at your next login at the screen, or when you run \`prowlet restart\` there (a session over SSH has no screen to load it into)`,
+      message: `Restarted the background service (${file}) as it was. The startup file has changed, so run \`prowlet restart\` at the screen (not over SSH or from a script) to load it`,
       kind: 'launchd',
     }
   }
@@ -649,9 +659,16 @@ async function rewriteLaunchd(
   return {
     ok: false,
     reason: back.ok
-      ? `${refusal}. The previous startup file is back in place and loaded, so the service runs as before`
+      ? `${refusal}. The new startup file was not loaded; the previous one is back in place and the service is running as before. Run \`prowlet restart\` again once the cause is fixed`
       : `${refusal}. The service is not loaded (${back.why}): run \`prowlet service install\`, or sign out and in at the screen`,
   }
+}
+
+/** Whether this shell is an SSH session: there is no screen session for launchd to load an agent into. */
+function overSsh(setup: SetupPorts): boolean {
+  return [setup.env['SSH_CONNECTION'], setup.env['SSH_TTY']].some(
+    (value) => value !== undefined && value !== '',
+  )
 }
 
 /**
@@ -661,13 +678,6 @@ async function rewriteLaunchd(
  * another cause (the agent turned off under Login Items, an invalid file), so nothing is
  * promised.
  */
-/** Whether this shell is an SSH session: there is no screen session for launchd to load an agent into. */
-function overSsh(setup: SetupPorts): boolean {
-  return [setup.env['SSH_CONNECTION'], setup.env['SSH_TTY']].some(
-    (value) => value !== undefined && value !== '',
-  )
-}
-
 function bootstrapRefused(setup: SetupPorts, file: string, short: string): string {
   const noScreen = overSsh(setup)
   const head = `\`launchctl bootstrap\` failed (${short}); the agent file is in place at ${file}`

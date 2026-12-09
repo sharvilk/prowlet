@@ -45,7 +45,7 @@ Always name the `beta` tag when you install or update. To update, run the same i
 again, then `prowlet restart` once so the background service restarts on the new code (it also rewrites the startup file when the new
 release writes a different one, so it is the only command to run; `prowlet service install` does the same and also sets up a
 service that is not there yet). Like `service install`, `restart` takes the folders of `claude`, `gh` and `git` and the config
-locations from the shell you run it in; if one is not found there it restarts the service as it is and says so. Over SSH on a Mac a changed startup file is written but loads at your next login at the screen, and the service keeps running meanwhile.
+locations from the shell you run it in; if one is not found there it restarts the service as it is and says so. On a Mac, a changed startup file is loaded only from a screen session (Terminal on the Mac itself): over SSH, from cron or under `sudo -u` the service is restarted as it is, the file is left alone, and one line says to run `prowlet restart` at the screen.
 
 When macOS stops the service (logout, a restart, `prowlet restart` or a reload by `prowlet service install`), launchd waits up to 180 seconds
 before it ends the process (a service that is not writing exits at once), so a publish attempt that has begun (its GitHub write, and the retry or draft that follows a

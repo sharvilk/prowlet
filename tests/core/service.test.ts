@@ -1110,25 +1110,63 @@ describe('prowlet restart', () => {
     const old = GOLDEN_PLIST.replace(/\s*<key>ExitTimeOut<\/key>\s*<integer>180<\/integer>/, '')
     const stale = { files: { [PLIST]: old }, loaded: true, servicePid: 900 }
 
-    it('over SSH never boots out: it writes the file, kills the loaded job and says when the file loads', async () => {
-      const r = await rig({
-        ...stale,
-        env: { SSH_CONNECTION: '10.0.0.1 1 10.0.0.2 22' },
-        passOnSleep: 1,
-      })
+    const noScreen = async (over: Parameters<typeof rig>[0]): Promise<void> => {
+      const r = await rig({ ...stale, passOnSleep: 1, ...over })
       const { code, out, err } = await r.prowlet('restart')
       assert.equal(code, 0, err)
       assert.ok(!r.calls.some((c) => c.includes('bootout') || c.startsWith('launchctl bootstrap')))
       assert.ok(r.calls.includes('launchctl kill SIGTERM gui/501/dev.prowlet.service'))
+      assert.equal(r.files.files.get(PLIST)?.text, old, 'the file is not written')
+      assert.equal(r.files.writes.length, 0)
+      assert.ok(
+        out.includes('The startup file has changed, so run `prowlet restart` at the screen'),
+        out,
+      )
+    }
+
+    it('over SSH it restarts the loaded job as it is and writes nothing', async () => {
+      await noScreen({ env: { SSH_CONNECTION: '10.0.0.1 1 10.0.0.2 22' } })
+    })
+
+    it('a session that is not Aqua (cron, sudo -u, a launchd job) takes the same path', async () => {
+      await noScreen({ session: 'Background' })
+    })
+
+    it('a managername that cannot be read counts as no screen session', async () => {
+      await noScreen({ session: 'fail' })
+    })
+
+    it('in an Aqua session the file is rewritten and loaded', async () => {
+      const r = await rig({ ...stale, passOnSleep: 1 })
+      const { code } = await r.prowlet('restart')
+      assert.equal(code, 0)
+      assert.ok(r.calls.includes('launchctl managername'))
       assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)
-      assert.ok(out.includes('takes effect at your next login at the screen'), out)
+    })
+
+    it('a restore write that fails says the service is not loaded', async () => {
+      const r = await rig({ ...stale, bootstrapResults: [ran(5)] })
+      const real = r.files.writeAtomic.bind(r.files)
+      let writes = 0
+      r.files.writeAtomic = (path, text, mode, privateFolder) => {
+        writes += 1
+        if (writes === 2) return Promise.reject(Object.assign(new Error('x'), { code: 'EIO' }))
+        return real(path, text, mode, privateFolder)
+      }
+      const { code, err } = await r.prowlet('restart')
+      assert.equal(code, 1)
+      assert.ok(err.includes('previous startup file could not be put back'), err)
+      assert.ok(err.includes('`prowlet service install`'), err)
     })
 
     it('a refused bootstrap puts the previous file back and loads it', async () => {
       const r = await rig({ ...stale, bootstrapResults: [ran(5)], passOnSleep: 1 })
       const { code, err } = await r.prowlet('restart')
       assert.equal(code, 1)
-      assert.ok(err.includes('previous startup file is back in place and loaded'), err)
+      assert.ok(
+        err.includes('previous one is back in place and the service is running as before'),
+        err,
+      )
       assert.equal(r.files.files.get(PLIST)?.text, old)
       assert.equal(r.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 2)
     })
