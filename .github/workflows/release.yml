@@ -7,6 +7,8 @@ name: Release
 #   tag vX.Y.Z-or-vX.Y.Z-beta.N
 #     |
 #     v
+#   ci-gate          the tagged commit has passing CI checks, macOS included
+#   checks: read
 #   release-gate     verify                      publish                          github-release
 #   contents: read   contents: read              environment: release             contents: write
 #   checks the       no id-token, no environment id-token: write, contents: read  needs publish
@@ -14,7 +16,12 @@ name: Release
 #   environment        |                         npm publish                        artifact
 #     |                +--- artifact: tarball, SHA256SUMS, notes (7 days)
 #     |                         |
-#     +------------+------------+--> publish needs both
+#     +------------+------------+--> publish needs all three (ci-gate, release-gate, verify)
+#
+# `ci-gate` reads the check runs of the tagged commit and fails unless the latest run of each of the four CI checks
+# (Node 22 and 24 on Linux, macOS, the leak scan) succeeded: macOS is not a required check for a merge, so this is
+# where a release insists on it. When macOS was starved of a runner, re-run that job on the commit's CI run and
+# re-run the failed release job. It uses no checkout and no dependency.
 #
 # `release-gate` reads the `release` environment's settings and fails unless it has the owner as its only required
 # reviewer (with self-review allowed), no admin bypass and one tag policy, `v*.*.*`: a workflow that names an environment proves nothing when
@@ -41,7 +48,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Runs beside verify; publish needs both. No dependency is installed and no repository secret is used; the token only reads.
+  # Runs beside verify and release-gate; publish needs all three. Only the check runs of the tagged commit are read.
+  ci-gate:
+    name: CI passed on the tagged commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+      contents: read
+    steps:
+      - name: Require the latest run of each CI check to be a success
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" > "$RUNNER_TEMP/checks.json"
+          for name in "build & test (node 22)" "build & test (node 24)" "build & test (macOS)" "leak scan (tracked files)"; do
+            conclusion="$(jq -r --arg n "$name" '[.check_runs[] | select(.name == $n and .status == "completed")] | sort_by(.completed_at) | last | .conclusion // "missing"' "$RUNNER_TEMP/checks.json")"
+            if [ "$conclusion" != success ]; then
+              echo "::error::the check \"$name\" is $conclusion on $SHA, not success: fix or re-run it on that commit's CI run, then re-run this job"
+              exit 1
+            fi
+            echo "$name: success"
+          done
+
+  # Runs beside verify and ci-gate; publish needs all three. No dependency is installed and no repository secret is used; the token only reads.
   release-gate:
     name: release environment is configured
     runs-on: ubuntu-latest
@@ -142,7 +174,7 @@ jobs:
 
   publish:
     name: publish (tokenless, provenance)
-    needs: [verify, release-gate]
+    needs: [verify, release-gate, ci-gate]
     runs-on: ubuntu-latest # provenance needs the identity of a GitHub-hosted runner
     timeout-minutes: 360 # the job waits on the environment's required reviewer first; too short kills a release half-done
     environment: release

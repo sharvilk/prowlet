@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { runPanel } from '../../src/core/panel.js'
+import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
 import type { ToolCall } from '../../src/core/streamRun.js'
 import { OUTSIDE_READ_DETAIL, outsideTouches } from '../../src/core/tripwire.js'
 import {
@@ -353,6 +353,7 @@ describe('the tripwire in a review: every kind of pass, a fixed reason, no retry
       [
         ['correctness', 1],
         ['intent', 0],
+        ['security', 0],
       ],
     )
   })
@@ -362,4 +363,31 @@ describe('the tripwire in a review: every kind of pass, a fixed reason, no retry
     const result = await runPanel(deps, request)
     assert.ok(result.ok, JSON.stringify(result))
   })
+})
+
+describe('a checkout reached through a link', () => {
+  const linked = '/var/folders/x/T/prowlet-workspaces/run-1/tree'
+  const real = '/private/var/folders/x/T/prowlet-workspaces/run-1/tree'
+  const readsBoth = (dir: string) =>
+    streamOf([readOf(`${dir}/src/a.ts`), readOf(`${dir}/src/b.ts`)])
+
+  for (const [name, dir] of [
+    ['real', real],
+    ['linked', linked],
+  ] as const) {
+    it(`counts the files a pass opened by the ${name} path, and stops for no reason`, async () => {
+      const { deps } = scriptedPanel(
+        [readsBoth(dir), readsBoth(dir)],
+        {},
+        { root: linked, realRoot: real },
+      )
+      const result = await runPanel(deps, request)
+      assert.ok(result.ok)
+      if (!result.ok) return
+      assert.equal(result.panel.gate, 'PASS')
+      assert.deepEqual(result.panel.reasons, [])
+      assert.deepEqual(result.panel.coverage.filesCovered, ['src/a.ts', 'src/b.ts'])
+      assert.equal(result.panel.coverage.readsOutsideRoot, 0)
+    })
+  }
 })

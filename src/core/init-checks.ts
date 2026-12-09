@@ -8,9 +8,10 @@
 // these exact programs first), the user name (Claude Code finds a subscription login in the macOS
 // Keychain under it) and the configuration-location variables the service file carries.
 // A GitHub login that exists only as GH_TOKEN or GITHUB_TOKEN is the one exception: it is tried
-// last, passes (a foreground PRowlet can use it), and is flagged `tokenOnly`, because a service
-// file never holds a token.
+// last and is flagged `tokenOnly`: PRowlet cannot use it, because it reads its token from `gh` by the
+// pinned login and a service file never holds a token.
 
+import { GH_TOO_OLD_SENTENCE, sameLogin } from './account.js'
 import { USER_LOGIN } from './github-parse.js'
 import type { Ports } from './ports.js'
 import { TOKEN_ENV_NAMES, serviceEnvironment, serviceRuntime } from './service.js'
@@ -22,8 +23,8 @@ const EMAIL = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,255}$/
 export type Checks = {
   passed: string[]
   failed: string[]
-  /** The GitHub login was seen only through a token in the environment, which the service cannot use. */
-  tokenOnly: boolean
+  /** The GitHub login PRowlet would be pinned to (the account `gh` has active); null when it could not be told, or the sign-in is only a token in the environment. */
+  account: string | null
 }
 
 export type Ran = { ok: boolean; text: string; timedOut: boolean }
@@ -54,7 +55,43 @@ export async function ask(
 }
 
 /** One sign-in check: the line `init` and `doctor` show, whether it passed, and the tool's status text. */
-export type SignIn = { ok: boolean; line: string; text: string; tokenOnly: boolean }
+export type SignIn = {
+  ok: boolean
+  line: string
+  text: string
+  tokenOnly: boolean
+  /** The checked account's login: the asked-for one, else the active one; null when `gh`'s answer named none that passes the login check. */
+  login?: string | null
+}
+
+type GhAccount = {
+  login: string
+  active: boolean | null
+  scopes: string | undefined
+  /** The account's own lines of the status text (its scopes and expiry). */
+  block: string
+}
+
+/**
+ * The accounts `gh auth status` lists for the host: each block starts at "Logged in to github.com account <login>"
+ * and may say "Active account: true|false" (older `gh` versions, which hold one account, do not).
+ */
+export function parseGhAccounts(text: string): GhAccount[] {
+  const parts = text.split(/Logged in to github\.com account\s+/).slice(1)
+  return parts.flatMap((part) => {
+    const login = /^(\S+)/.exec(part)?.[1]
+    if (login === undefined || !USER_LOGIN.test(login)) return []
+    const active = /Active account:\s*(true|false)/i.exec(part)?.[1]?.toLowerCase()
+    return [
+      {
+        login,
+        active: active === undefined ? null : active === 'true',
+        scopes: /Token scopes:\s*(.*)/.exec(part)?.[1],
+        block: part,
+      },
+    ]
+  })
+}
 
 /** The programs the checks run and the environment they run in (the background service's). */
 export type CheckContext = {
@@ -87,6 +124,8 @@ export async function checkContext(
 export async function checkGitHub(
   ports: Pick<Ports, 'processes' | 'setup'>,
   context?: CheckContext,
+  /** Check this login's sign-in instead of the active account's. */
+  pinned?: string,
 ): Promise<SignIn> {
   const { setup } = ports
   const { gh, serviceEnv } = context ?? (await checkContext(ports))
@@ -118,18 +157,35 @@ export async function checkGitHub(
     }
   }
   const fail = (line: string): SignIn => ({ ok: false, text: status.text, tokenOnly, line })
-  const scopes = /Token scopes:\s*(.*)/.exec(status.text)?.[1]
   if (status.timedOut) return fail(timedOutLine('GitHub'))
   if (!status.ok) return fail('GitHub: not signed in; run `gh auth login`')
+  const accounts = parseGhAccounts(status.text)
+  if (pinned !== undefined && accounts.length === 0) {
+    // An old `gh` prints "Logged in to github.com as <login>": it holds one account and cannot pick one.
+    return fail(`GitHub: ${GH_TOO_OLD_SENTENCE}`)
+  }
+  const chosen =
+    pinned !== undefined
+      ? accounts.find((a) => sameLogin(a.login, pinned))
+      : (accounts.find((a) => a.active === true) ?? accounts[0])
+  if (pinned !== undefined && chosen === undefined) {
+    return fail(
+      `GitHub: \`gh\` has no sign-in for @${pinned}; run \`gh auth login\` and sign in as that account`,
+    )
+  }
+  const scopes =
+    chosen === undefined ? /Token scopes:\s*(.*)/.exec(status.text)?.[1] : chosen.scopes
   if (scopes !== undefined && !/(^|[\s,'"])repo([\s,'"]|$)/.test(scopes)) {
     return fail('GitHub: the token has no `repo` scope; run `gh auth refresh --scopes repo`')
   }
-  const login = /account\s+(\S+)/.exec(status.text)?.[1]
+  const login = chosen?.login ?? /account\s+(\S+)/.exec(status.text)?.[1]
+  const named = login !== undefined && USER_LOGIN.test(login) ? login : null
   return {
     ok: true,
-    text: status.text,
+    text: chosen?.block ?? status.text,
     tokenOnly,
-    line: `GitHub: signed in${login !== undefined && USER_LOGIN.test(login) ? ` as @${login}` : ''}${tokenOnly ? ' (through a token in the environment)' : ''}`,
+    login: named,
+    line: `GitHub: signed in${named === null ? '' : ` as @${named}`}${tokenOnly ? ' (through a token in the environment)' : ''}`,
   }
 }
 
@@ -186,5 +242,13 @@ export async function runChecks(ports: Pick<Ports, 'processes' | 'setup'>): Prom
   const github = await checkGitHub(ports, context)
   const claude = await checkClaude(ports, context)
   for (const check of [github, claude]) (check.ok ? passed : failed).push(check.line)
-  return { passed, failed, tokenOnly: github.tokenOnly }
+  const account =
+    github.ok &&
+    !github.tokenOnly &&
+    github.login !== undefined &&
+    github.login !== null &&
+    USER_LOGIN.test(github.login)
+      ? github.login
+      : null
+  return { passed, failed, account }
 }

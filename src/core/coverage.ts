@@ -101,8 +101,8 @@ export type CoverageInput = {
   diff: ParsedDiff
   /** The calls of every pass whose reading counts. */
   toolCalls: readonly ToolCall[]
-  /** The checkout the passes ran in. */
-  root: string
+  /** The checkout the passes ran in: its path, or every spelling of it (the linked path and the real one). */
+  root: string | readonly string[]
   /**
    * The regular files of the checkout, as comparable paths. When given, a required changed path missing
    * from it (a link the sanitizer removed, an instruction file it renamed, a submodule's empty folder) is
@@ -127,9 +127,21 @@ export type Placement = { at: 'outside' } | { at: 'root' } | { at: 'inside'; rel
 /**
  * Resolves `file` (absolute, or relative to the checkout) against `root`, taking `.` and `..` apart
  * the way a file system would for a path with no links in it. The checkout has none: the sanitizer
- * removes every link, and the model's tools cannot make one.
+ * removes every link, and the model's tools cannot make one. The checkout's own folder may be reached
+ * through a link (macOS temp folders are), and Claude Code reports paths by the real one, so `root` may
+ * list both spellings; a path inside either is inside.
  */
-export function placeInRoot(file: string, root: string): Placement {
+export function placeInRoot(file: string, root: string | readonly string[]): Placement {
+  if (typeof root !== 'string') {
+    if (!file.startsWith('/'))
+      return root.length === 0 ? { at: 'outside' } : placeInRoot(file, root[0] ?? '')
+    let placed: Placement = { at: 'outside' }
+    for (const spelling of root) {
+      placed = placeInRoot(file, spelling)
+      if (placed.at !== 'outside') break
+    }
+    return placed
+  }
   const base = root.replace(/\/+$/, '')
   let relative = file
   if (file.startsWith('/')) {
@@ -150,7 +162,7 @@ export function placeInRoot(file: string, root: string): Placement {
 }
 
 /** The path of `file` inside `root` with `.` and `..` resolved, or null when it leaves the root. */
-function insideRoot(file: string, root: string): string | null {
+function insideRoot(file: string, root: string | readonly string[]): string | null {
   const placed = placeInRoot(file, root)
   return placed.at === 'inside' ? placed.rel : null
 }
@@ -183,7 +195,10 @@ function merge(spans: Span[]): Span[] {
  * The files (comparable paths inside the checkout) that some Read opened successfully: the call
  * worked and its window was usable. Which lines the window covered is not asked.
  */
-export function filesRead(toolCalls: readonly ToolCall[], root: string): Set<string> {
+export function filesRead(
+  toolCalls: readonly ToolCall[],
+  root: string | readonly string[],
+): Set<string> {
   const files = new Set<string>()
   for (const call of toolCalls) {
     if (call.tool !== 'Read' || call.path === null || call.path.endsWith('/')) continue

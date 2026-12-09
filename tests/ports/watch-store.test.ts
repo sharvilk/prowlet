@@ -8,13 +8,19 @@ import { noFindingsNotification, publisherNotification } from '../../src/core/no
 import { failedNotification } from '../../src/core/notifications.js'
 import type { NewNotification } from '../../src/core/notifications.js'
 import type { RunUsage } from '../../src/core/usage.js'
-import type { NewJob, NewOutcome, OutcomeKind } from '../../src/core/watch-ports.js'
+import type {
+  NewJob,
+  NewOutcome,
+  NewReviewRecord,
+  OutcomeKind,
+} from '../../src/core/watch-ports.js'
 import type { PendingInput, StoredCheck } from '../../src/core/watch-types.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import { stateFolder } from '../../src/ports/app.js'
 import {
   FORGET_OUTCOMES_SQL,
   LIST_OUTCOMES_SQL,
+  LIST_PULL_JOBS_SQL,
   MIGRATIONS,
   STATE_DB_NAME,
   StoreError,
@@ -1330,6 +1336,26 @@ describe('the notification outbox', () => {
     store.close()
   })
 
+  it('raises no reminder for an item touched since it was sent, though it was due', async () => {
+    const store = await openWatchStore(':memory:')
+    const id = store.raiseNotification(note({ kind: 'draft_ready', episode: 'x' }))
+    assert.ok(id)
+    store.markSent(id, 200)
+    const row = store.listRecent(5).find((n) => n.id === id)
+    assert.ok(row)
+    store.markTouched(id, 250)
+    assert.equal(
+      store.raiseReminder(id, { ...row, kind: 'reminder', episode: 'r', createdAt: 300 }),
+      false,
+    )
+    assert.equal(
+      store.listRecent(10).filter((n) => n.kind === 'reminder').length,
+      0,
+      'no reminder row written',
+    )
+    store.close()
+  })
+
   it('lists inbox candidates newest first up to the limit, reminded rows included, dry and touched out', async () => {
     const store = await openWatchStore(':memory:')
     const raise = (over: Partial<NewNotification>): number => {
@@ -1537,20 +1563,20 @@ describe('the outcome columns', () => {
     assert.deepEqual(row, before)
   })
 
-  it('reaches version 13 on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 13)
+  it('reaches the current version on a fresh file, and a file from a newer version is still refused', async () => {
+    assert.equal(MIGRATIONS.length, 15)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      13,
+      15,
     )
     raw.close()
-    const newer = join(dir, 'newer14.db')
+    const newer = join(dir, 'newer16.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 14')
+    other.exec('PRAGMA user_version = 16')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -1581,7 +1607,7 @@ describe('the outcome columns', () => {
     const after = new DatabaseSync(path)
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      13,
+      MIGRATIONS.length,
     )
     after.close()
     // opening again is a no-op and keeps the row
@@ -1638,7 +1664,7 @@ describe('the outcome columns', () => {
     )
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      13,
+      MIGRATIONS.length,
     )
     assert.equal(
       after.prepare(`SELECT name FROM sqlite_master WHERE name = 'notifications_unsent'`).all()
@@ -2435,6 +2461,89 @@ describe('the outcome columns', () => {
   })
 })
 
+describe('listPullJobs', () => {
+  const head = (n: number): string => String(n).repeat(40).slice(0, 40)
+
+  it("lists one pull request's jobs newest first, cut to the limit, and never another one's", async () => {
+    const store = await openWatchStore(':memory:')
+    const add = (number: number, n: number): void => {
+      store.saveCheck(check({ number }), job({ number, headSha: head(n) }))
+    }
+    add(1, 1)
+    add(2, 2)
+    add(1, 3)
+    add(3, 4)
+    add(1, 5)
+    const ids = (number: number, limit: number): number[] =>
+      store.listPullJobs('acme/api', number, limit).map((j) => j.id)
+    const all = ids(1, 100)
+    assert.equal(all.length, 3)
+    assert.deepEqual(
+      all,
+      [...all].sort((a, b) => b - a),
+      'newest first',
+    )
+    assert.deepEqual(
+      store.listPullJobs('acme/api', 1, 100).map((j) => j.headSha),
+      [head(5), head(3), head(1)],
+    )
+    assert.deepEqual(ids(1, 2), all.slice(0, 2), 'cut to the limit, keeping the newest')
+    assert.deepEqual(ids(1, 1), all.slice(0, 1))
+    assert.equal(ids(2, 100).length, 1)
+    assert.equal(ids(3, 100).length, 1)
+    for (const number of [1, 2, 3]) {
+      assert.ok(store.listPullJobs('acme/api', number, 100).every((j) => j.number === number))
+    }
+    assert.deepEqual(ids(4, 100), [])
+    assert.deepEqual(store.listPullJobs('other/api', 1, 100), [])
+    store.close()
+  })
+
+  it('answers nothing for a limit of 0 or less, and rounds a fraction down', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check(), job({ headSha: head(1) }))
+    store.saveCheck(check(), job({ headSha: head(2) }))
+    assert.deepEqual(store.listPullJobs('acme/api', 1, 0), [])
+    assert.deepEqual(store.listPullJobs('acme/api', 1, -5), [])
+    assert.equal(store.listPullJobs('acme/api', 1, 1.9).length, 1)
+    store.close()
+  })
+
+  it('seeks through an index on (repo, number) instead of scanning the table', async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    store.close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const plan = JSON.stringify(
+      raw.prepare(`EXPLAIN QUERY PLAN ${LIST_PULL_JOBS_SQL}`).all('a', 1, 100),
+    )
+    raw.close()
+    assert.match(plan, /USING (COVERING )?INDEX \w+ \(repo=\? AND number=\?/)
+    assert.doesNotMatch(plan, /SCAN jobs/)
+  })
+})
+
+describe('changeMark', () => {
+  it("changes with this connection's writes and another process's, and holds still when nothing is written", async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    const other = await openWatchStore(path)
+    const first = store.changeMark()
+    assert.equal(store.changeMark(), first, 'reading changes nothing')
+    store.saveCheck(check(), job())
+    const afterOwn = store.changeMark()
+    assert.notEqual(afterOwn, first, "this connection's own write")
+    assert.equal(store.changeMark(), afterOwn)
+    other.saveCheck(check({ number: 2 }), job({ number: 2 }))
+    const afterOther = store.changeMark()
+    assert.notEqual(afterOther, afterOwn, "another connection's write")
+    assert.equal(store.changeMark(), afterOther)
+    store.close()
+    other.close()
+  })
+})
+
 describe('the repository pins', () => {
   it('upgrades a version 8 database with its data intact and no pins', async () => {
     const path = join(dir, 'v8.db')
@@ -2654,11 +2763,13 @@ describe('the approval record and the holds', () => {
     return claimed.id
   }
 
-  it('is its own migration 13: migration 12 is as it was', async () => {
+  it('is its own migration 13: migration 12 is as it was, and 15 only adds the unread column', async () => {
     const store = await openWatchStore(':memory:')
-    assert.equal(MIGRATIONS.length, 13)
+    assert.equal(MIGRATIONS.length, 15)
     assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
     assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
+    assert.ok((MIGRATIONS[14] ?? '').includes('ADD COLUMN unread'))
+    assert.ok(!(MIGRATIONS[13] ?? '').includes('unread'), 'the unread column is not in 14')
     store.close()
   })
 
@@ -2716,9 +2827,27 @@ describe('the approval record and the holds', () => {
         repositoryId: '5001',
         heldAt: 200,
         nextCheckAt: 200,
+        unread: false,
         reviewId: 4242,
       },
     ])
+    store.close()
+  })
+
+  it('remembers that a held review left files unread', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1 }), job({ number: 1, headSha: HEAD }))
+    const claimed = store.claimNext(100)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', 200, 0, false, undefined, {
+      kind: 'posted',
+      reviewId: 4242,
+      postedHead: HEAD,
+      repositoryId: '5001',
+      holdsApproval: true,
+      heldUnread: true,
+    })
+    assert.equal(store.listApprovalHolds(null, 1000)[0]?.unread, true)
     store.close()
   })
 
@@ -2867,7 +2996,7 @@ describe('the approval record and the holds', () => {
     assert.deepEqual(row, before[0])
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      13,
+      MIGRATIONS.length,
     )
     after.close()
   })
@@ -2999,6 +3128,200 @@ describe('the approval record and the holds', () => {
     assert.equal(store.getState().approvalsOff, true)
     store.patchState({ approvalsOff: false })
     assert.equal(store.getState().approvalsOff, false)
+    store.close()
+  })
+})
+
+describe('review records, questions and retention rows (migration 14)', () => {
+  const HEAD14 = 'a'.repeat(40)
+  const record = (over: Partial<NewReviewRecord> = {}): NewReviewRecord => ({
+    jobId: 1,
+    repo: 'acme/api',
+    number: 7,
+    headSha: HEAD14,
+    baseSha: 'b'.repeat(40),
+    gate: 'REVISE',
+    reasons: ['surviving_finding'],
+    findingsText: '[major] src/a.ts:11\ntitle f0\nbody f0',
+    findings: [
+      {
+        id: 'f0',
+        severity: 'major',
+        category: 'correctness',
+        file: 'src/a.ts',
+        line: 11,
+        endLine: null,
+        text: 'title f0\nbody f0',
+        kept: true,
+        lens: 'correctness',
+        verdict: 'confirmed',
+      },
+    ],
+    draftText: 'the draft',
+    coverage: { readInFull: ['src/a.ts'], diffOnly: ['src/b.ts'], deleted: [], binary: [] },
+    lenses: [{ lens: 'correctness', ran: true, findings: 1, why: null }],
+    postedKind: 'draft',
+    reviewId: 4242,
+    model: 'claude-opus-5-5',
+    costUsd: 0.5,
+    costPartial: true,
+    inputTokens: 3,
+    outputTokens: 4,
+    cacheReadTokens: 5,
+    cacheWriteTokens: 6,
+    createdAt: 1000,
+    ...over,
+  })
+  const tableNames = (raw: { prepare(sql: string): { all(): unknown[] } }): string[] =>
+    (raw.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as { name: string }[])
+      .map((r) => r.name)
+      .sort()
+
+  it('is migration 14 and the three tables are in it alone', () => {
+    assert.equal(MIGRATIONS.length, 15)
+    for (const name of ['review_records', 'chat_turns', 'pull_retention']) {
+      assert.ok((MIGRATIONS[13] ?? '').includes(`CREATE TABLE ${name}`))
+      assert.ok(!MIGRATIONS.slice(0, 13).join('\n').includes(name))
+      assert.ok(!MIGRATIONS.slice(14).join('\n').includes(name))
+    }
+  })
+
+  it('upgrades a version 13 database to the current version, keeping its rows, with the three tables empty and indexed', async () => {
+    const path = join(dir, 'v13.db')
+    const { DatabaseSync } = await loadSqlite()
+    const old = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 13)) old.exec(migration)
+    old.exec('PRAGMA user_version = 13')
+    old.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, attempts, findings, dry, created_at, updated_at)
+              VALUES ('acme/api', 2, '${'a'.repeat(40)}', '${'b'.repeat(40)}', 'main', 't', 'sam', 'user', 'done', 'search', 1, 3, 0, 5, 6)`)
+    assert.ok(!tableNames(old).includes('review_records'))
+    old.close()
+
+    const store = await openWatchStore(path)
+    assert.equal(store.listJobs()[0]?.findings, 3)
+    assert.equal(store.listReviewRecords('acme/api', 2).length, 0)
+    assert.deepEqual(store.listPullRetention(), [])
+    store.close()
+
+    const raw = new DatabaseSync(path)
+    assert.equal(
+      (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      MIGRATIONS.length,
+    )
+    assert.ok(
+      ['chat_turns', 'pull_retention', 'review_records'].every((t) => tableNames(raw).includes(t)),
+    )
+    const indexes = (
+      raw.prepare(`SELECT name FROM sqlite_master WHERE type = 'index'`).all() as { name: string }[]
+    ).map((r) => r.name)
+    for (const name of ['review_records_by_pull', 'chat_turns_by_pull', 'chat_turns_by_state']) {
+      assert.ok(indexes.includes(name), name)
+    }
+    assert.deepEqual(
+      (raw.prepare('SELECT COUNT(*) AS n FROM chat_turns').get() as { n: number }).n,
+      0,
+    )
+    raw.close()
+    ;(await openWatchStore(path)).close() // a second open runs nothing and does not fail
+    const again = new DatabaseSync(path)
+    assert.equal(
+      (again.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+      MIGRATIONS.length,
+    )
+    again.close()
+  })
+
+  it('chat_turns holds only the five states, and the (state, id) read uses its index', async () => {
+    const path = join(dir, 'turns.db')
+    ;(await openWatchStore(path)).close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const insert = (state: string): void =>
+      raw.exec(`INSERT INTO chat_turns (repo, number, head_sha, state, question, asked_at, asked_from)
+                VALUES ('acme/api', 1, '${HEAD14}', '${state}', 'q', 1, 'command')`)
+    for (const state of ['asked', 'running', 'answered', 'failed', 'cancelled']) insert(state)
+    assert.throws(() => insert('lost'))
+    const plan = (
+      raw
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT id FROM chat_turns WHERE state = 'asked' ORDER BY id LIMIT 1`,
+        )
+        .all() as {
+        detail: string
+      }[]
+    )
+      .map((r) => r.detail)
+      .join(' ')
+    assert.match(plan, /chat_turns_by_state/)
+    raw.close()
+  })
+
+  it('saves a record and its retention row in one step, and reads every field back', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveReviewRecord(record())
+    assert.deepEqual(store.getLatestReviewRecord('acme/api', 7), record())
+    assert.deepEqual(store.listPullRetention(), [
+      { repo: 'acme/api', number: 7, closedAt: null, checkedAt: null },
+    ])
+    store.close()
+  })
+
+  it('keeps one retention row per pull request, and a second record does not reset it', async () => {
+    const path = join(dir, 'retention.db')
+    const store = await openWatchStore(path)
+    store.saveReviewRecord(record({ jobId: 1 }))
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec(
+      `UPDATE pull_retention SET closed_at = 50, checked_at = 60 WHERE repo = 'acme/api' AND number = 7`,
+    )
+    store.saveReviewRecord(record({ jobId: 2, createdAt: 2000 }))
+    assert.deepEqual(store.listPullRetention(), [
+      { repo: 'acme/api', number: 7, closedAt: 50, checkedAt: 60 },
+    ])
+    raw.close()
+    store.close()
+  })
+
+  it('returns the newest record, lists newest first, and keeps pull requests apart', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveReviewRecord(record({ jobId: 1, createdAt: 1000, headSha: 'a'.repeat(40) }))
+    store.saveReviewRecord(record({ jobId: 2, createdAt: 3000, headSha: 'c'.repeat(40) }))
+    store.saveReviewRecord(record({ jobId: 3, createdAt: 2000, headSha: 'd'.repeat(40) }))
+    store.saveReviewRecord(record({ jobId: 4, number: 8, createdAt: 9000 }))
+    assert.equal(store.getLatestReviewRecord('acme/api', 7)?.jobId, 2)
+    assert.deepEqual(
+      store.listReviewRecords('acme/api', 7).map((r) => r.jobId),
+      [2, 3, 1],
+    )
+    assert.equal(store.getLatestReviewRecord('acme/api', 99), null)
+    assert.deepEqual(store.listReviewRecords('acme/web', 7), [])
+    store.close()
+  })
+
+  it('writes nothing for a second record of one job or for an invalid one', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveReviewRecord(record())
+    assert.throws(() => store.saveReviewRecord(record({ draftText: 'other' })))
+    assert.equal(store.listReviewRecords('acme/api', 7).length, 1)
+    assert.equal(store.getLatestReviewRecord('acme/api', 7)?.draftText, 'the draft')
+    assert.throws(() => store.saveReviewRecord(record({ jobId: 5, headSha: 'abc' })))
+    assert.throws(() => store.saveReviewRecord(record({ jobId: 6, gate: 'MAYBE' as 'PASS' })))
+    assert.throws(() => store.saveReviewRecord(record({ jobId: 7, number: 0 })))
+    assert.equal(store.listReviewRecords('acme/api', 7).length, 1)
+    assert.equal(store.listPullRetention().length, 1)
+    store.close()
+  })
+
+  it('writes the record and the retention row together: when the second fails the first is not kept', async () => {
+    const path = join(dir, 'atomic.db')
+    const store = await openWatchStore(path)
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec('DROP TABLE pull_retention')
+    assert.throws(() => store.saveReviewRecord(record()))
+    assert.deepEqual(store.listReviewRecords('acme/api', 7), [])
+    raw.close()
     store.close()
   })
 })

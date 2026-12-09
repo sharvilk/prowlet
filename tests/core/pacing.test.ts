@@ -51,6 +51,8 @@ describe('the wait before the next pass', () => {
   it('waits longer for a problem a person must fix', () => {
     assert.equal(delay(1, failure('auth')), 300_000)
     assert.equal(delay(30, failure('token_unavailable')), 3_600_000)
+    assert.equal(delay(1, failure('account_unavailable')), 300_000)
+    assert.equal(delay(30, failure('account_mismatch')), 3_600_000)
   })
 
   it('never waits less than GitHub asked, and only adds to it', () => {

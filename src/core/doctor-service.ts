@@ -12,11 +12,12 @@
 
 import { STATE_UNREADABLE, result } from './doctor-types.js'
 import type { CheckResult } from './doctor-types.js'
-import { watchFailureSentence } from './history.js'
+import { watchFailureDetail } from './history.js'
 import type { Ports } from './ports.js'
 import {
   configuredTimeouts,
   reviewLimitMs,
+  EXIT_TIMEOUT_SECONDS,
   detectManager,
   isOurs,
   serviceFacts,
@@ -44,6 +45,12 @@ const unxml = (text: string): string =>
 
 const unquote = (text: string): string =>
   text.replaceAll('%%', '%').replaceAll('\\"', '"').replaceAll('\\\\', '\\')
+
+/** Whether a LaunchAgent file gives launchd at least `EXIT_TIMEOUT_SECONDS` between SIGTERM and SIGKILL. */
+function hasExitTimeOut(text: string): boolean {
+  const found = /<key>ExitTimeOut<\/key>\s*<integer>(\d+)<\/integer>/.exec(text)
+  return found !== null && Number(found[1]) >= EXIT_TIMEOUT_SECONDS
+}
 
 type FileFacts = { nodePath: string; cliPath: string; path: string }
 
@@ -99,7 +106,7 @@ async function versionCheck(
           'service.version',
           'warn',
           'The service is running an older PRowlet than this one.',
-          'Run `prowlet service install` to restart it.',
+          'Run `prowlet restart`.',
         ),
   ]
 }
@@ -114,6 +121,8 @@ export async function serviceChecks(
   ports: Pick<Ports, 'processes' | 'setup' | 'app' | 'clock' | 'sleeper'>,
   store: StateView | null,
   openFailure: string | null = null,
+  /** `[window] enabled` as config.toml says now; null when the file cannot be read. */
+  windowEnabled: boolean | null = true,
 ): Promise<CheckResult[]> {
   const { setup } = ports
   const manager = await detectManager(setup)
@@ -185,6 +194,16 @@ export async function serviceChecks(
             REINSTALL,
           ),
     )
+    if (manager.kind === 'launchd' && !hasExitTimeOut(text ?? '')) {
+      out.push(
+        result(
+          'service.stop_wait',
+          'warn',
+          `The service's startup file does not give macOS ${EXIT_TIMEOUT_SECONDS} seconds to finish a GitHub write when it stops the service, so a logout or restart can cut one short.`,
+          REINSTALL,
+        ),
+      )
+    }
     const here = setup.env['PATH'] ?? ''
     const differ: string[] = []
     const compared: string[] = []
@@ -300,7 +319,7 @@ export async function serviceChecks(
       result(
         'service.heartbeat',
         'fail',
-        `The service's last watch pass failed: ${watchFailureSentence(state.lastFailure.kind)}.`,
+        `The service's last watch pass failed: ${watchFailureDetail(state.lastFailure)}.`,
         'Fix that, then wait a few minutes and run `prowlet doctor` again; the service log has more.',
       ),
     )
@@ -311,6 +330,47 @@ export async function serviceChecks(
         'ok',
         'The service finished a watch pass in the last 15 minutes.',
       ),
+    )
+  }
+  const window = state?.windowStatus
+  // The window line is a courtesy: with no status recorded the lock is not read, and a lock that cannot be read
+  // leaves the line out instead of failing the whole check.
+  const holder = window == null ? undefined : await ports.app.lock.inspect().catch(() => undefined)
+  if (window != null && holder?.held === true && window.pid === holder.pid) {
+    out.push(
+      window.error === 'off'
+        ? result(
+            'service.window',
+            'ok',
+            windowEnabled === null
+              ? 'The window was switched off when the service started; `config.toml` cannot be read, so whether it is on now is not known.'
+              : windowEnabled
+                ? `The window is off: it was switched off when the service started, and config.toml has it on now. Run \`prowlet restart\` to apply it.`
+                : 'The window is switched off (`[window] enabled = false`); that is a choice, not a problem.',
+          )
+        : window.error === null
+          ? result(
+              'service.window',
+              'ok',
+              windowEnabled === false
+                ? `The window's local API listens on 127.0.0.1:${window.port}, but config.toml now has the window switched off. Run \`prowlet restart\` to apply it.`
+                : `The window's local API listens on 127.0.0.1:${window.port}.`,
+            )
+          : window.error === 'no_page'
+            ? result(
+                'service.window',
+                'warn',
+                'The window is unavailable: its page files are missing from this install.',
+                'Reinstall PRowlet, then run `prowlet restart`.',
+              )
+            : result(
+                'service.window',
+                'warn',
+                window.error === 'in_use'
+                  ? `The window is unavailable: port ${window.port} is in use by another program.`
+                  : `The window is unavailable: the service could not listen on port ${window.port}.`,
+                'Set window.port in config.toml to a free port (1024 to 65535), then run `prowlet restart`.',
+              ),
     )
   }
   return out

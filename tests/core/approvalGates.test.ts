@@ -31,6 +31,7 @@ const open = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts => ({
   requested: true,
   labelBlocks: false,
   intentRan: true,
+  unreadHolds: false,
   closed: false,
   reviewedBaseRef: 'main',
   reviewedHead: HEAD,
@@ -61,6 +62,7 @@ describe('the approval gates', () => {
     ['the owner is no longer asked', { requested: false }, 'not_requested'],
     ['the no-approve label', { labelBlocks: true }, 'label'],
     ['the intent lens did not run', { intentRan: false }, 'lens'],
+    ['the full-read guard holds and files were not read in full', { unreadHolds: true }, 'unread'],
     ['the pull request is closed', { closed: true }, 'closed'],
     [
       'the pull request targets another base now',
@@ -183,6 +185,7 @@ describe('the approval gates', () => {
       requested: false,
       labelBlocks: true,
       intentRan: false,
+      unreadHolds: true,
       closed: true,
       currentHead: 'b'.repeat(40),
       state: null,
@@ -196,7 +199,8 @@ describe('the approval gates', () => {
       [{ skipped: false }, 'not_requested'],
       [{ requested: true }, 'label'],
       [{ labelBlocks: false }, 'lens'],
-      [{ intentRan: true }, 'closed'],
+      [{ intentRan: true }, 'unread'],
+      [{ unreadHolds: false }, 'closed'],
       [{ closed: false }, 'head_moved'],
       [{ currentHead: HEAD }, 'unreadable'],
     ]
@@ -206,6 +210,12 @@ describe('the approval gates', () => {
       facts = { ...facts, ...fix }
       assert.equal(approvalBlock(facts), next)
     }
+  })
+
+  it('unread comes before state, so a partly read review with pending checks is never held for later', () => {
+    const pending = clearState(HEAD, { checks: 'pending' })
+    assert.equal(approvalBlock(open({ state: pending, unreadHolds: true })), 'unread')
+    assert.equal(approvalBlock(open({ state: pending })), 'state')
   })
 
   it('the state comes last: a state block is only reported when everything else holds', () => {
@@ -240,6 +250,12 @@ describe('what a posted Comment says in public', () => {
       assert.equal(publicNotApprovedSentence(why, []), 'approving is left to the reviewer')
     }
     assert.ok(voiced('left_to_reviewer').includes('dropped'))
+    assert.ok(voiced('left_to_reviewer').includes('lowered'))
+    assert.equal(
+      NOT_APPROVED_SENTENCES.lowered,
+      'the verifier lowered a finding to a nit, which PRowlet leaves to you',
+    )
+    assert.equal(publicNotApprovedSentence('lowered', []), 'approving is left to the reviewer')
     assert.ok(voiced('left_to_reviewer').includes('unspecified'))
   })
 

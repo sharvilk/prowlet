@@ -15,6 +15,10 @@ import type { StateNote } from '../../src/core/prState.js'
 import { finding } from '../findingFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 
+/** An outcome without the review body the publisher also returns; the body has its own tests. */
+const noBody = (outcome: object): object =>
+  Object.fromEntries(Object.entries(outcome).filter(([key]) => key !== 'body'))
+
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const OWNER = 'owl-owner'
 const REPO = 'octo/hello-world'
@@ -125,7 +129,7 @@ describe('an approval', () => {
     for (const why of holds) {
       const { input, w, order } = approval({ beforeApprove: () => Promise.resolve({ why }) })
       const r = await publish(input)
-      assert.deepEqual(r, {
+      assert.deepEqual(noBody(r), {
         kind: 'posted',
         reviewId: 4242,
         inline: 1,
@@ -204,7 +208,7 @@ describe('an approval', () => {
     })
     lost.w.approveWith(() => ({ ok: false, kind: 'network', message: 'x' }))
     const found = await publish(lost.input)
-    assert.deepEqual(found, {
+    assert.deepEqual(noBody(found), {
       kind: 'approved',
       reviewId: 77,
       inline: null,
@@ -305,7 +309,7 @@ describe('a held approval, once the state allows it', () => {
   it('is one approval pinned to the reviewed commit with no inline comments and the head’s marker last', async () => {
     const w = fakeWriter()
     const r = await postHeldApproval(held(w))
-    assert.deepEqual(r, { ok: true, reviewId: 4242 })
+    assert.deepEqual(noBody(r), { ok: true, reviewId: 4242 })
     assert.equal(w.approved().length, 1)
     const sent = w.approved()[0]
     assert.deepEqual(

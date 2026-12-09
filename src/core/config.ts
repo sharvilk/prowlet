@@ -6,19 +6,26 @@
 //                                            └─ every problem is an issue: the key, its line, a fixed sentence
 //
 //   [watch]      allow, safety_net_search_minutes     (watch-scope.ts)
-//   [repos."o/n"] teams, approve, accept_stale_approval, hold_for_others, publish   (watch-scope.ts)
+//   [repos."o/n"] teams, approve, accept_stale_approval, hold_for_others, approve_requires_full_read, publish, topup   (watch-scope.ts)
 //   [skip]       labels, authors                      (watch-scope.ts)
 //   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
 //                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)
 //   [notify]     macos (true or false), webhook ("" or an address)
+//   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; required)
+//   open_links_with  where a pull request's link opens: a top-level key (openLinks.ts)
+//   [window]     enabled (true unless false: false starts no local API), port (the local API the window and the menu bar read; 127.0.0.1 only)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
 //   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
+//   [review]     trace, trace_model: the trace pass that runs first on every review (reviewSettings.ts)
+//   [rereview]   keep_review_days (days a closed pull request's review record is kept; 7, or 0 for ever) (retention.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:
-// all errors. Nothing here repeats a value in a message. An empty file (or none) gives the defaults:
-// nothing is watched.
+// all errors. Nothing here repeats a value in a message. `[github] account` is required: a file without
+// it (an empty one included) is refused with one fixed sentence; only `init` reads such a file, to pin it.
 
+import { NO_ACCOUNT_SENTENCE } from './account.js'
+import { USER_LOGIN } from './github-parse.js'
 import { parseToml } from './toml.js'
 import type { TomlTable, TomlValue } from './toml.js'
 import {
@@ -38,6 +45,17 @@ import {
 } from './limits.js'
 import type { Say } from './limits.js'
 import type { Limits } from './limits.js'
+import {
+  COMMAND_IN_OPEN_FILE,
+  DEFAULT_OPEN_LINKS_WITH,
+  describeOpenLinksWith,
+  parseOpenLinksWith,
+} from './openLinks.js'
+import type { OpenLinksWith } from './openLinks.js'
+import { REVIEW_KEYS, describeReview, resolveReview } from './reviewSettings.js'
+import type { ReviewSettings } from './reviewSettings.js'
+import { REREVIEW_KEYS, describeRereview, resolveRereview } from './retention.js'
+import type { RereviewSettings } from './retention.js'
 import { resolveScheduleConfig } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
 import { checkWebhookUrl } from './webhookPayload.js'
@@ -51,14 +69,32 @@ export type ProwletConfig = {
   watch: WatchConfig
   schedule: ScheduleConfig
   notify: NotifySettings
+  github: GithubSettings
   clones: CloneSettings
+  window: WindowSettings
+  /** Where a pull request's link opens (`open_links_with`). */
+  openLinksWith: OpenLinksWith
   limits: Limits
   timeouts: Timeouts
   retries: Retries
+  review: ReviewSettings
+  /** How long a closed pull request's review record is kept (`[rereview] keep_review_days`). */
+  rereview: RereviewSettings
 }
+
+/** The GitHub account PRowlet is pinned to. */
+export type GithubSettings = { account: string }
 
 /** PRowlet's own clone store: a new clone is refused once the store is this large; null for no limit. */
 export type CloneSettings = { maxGib: number | null }
+
+/** The local API's port on 127.0.0.1. */
+export type WindowSettings = { enabled: boolean; port: number }
+
+/** The port when `[window] port` is not set: above the well-known ports, below macOS's dynamic range (49152 and up), and not a usual development-server port. */
+export const DEFAULT_WINDOW_PORT = 47615
+const MIN_WINDOW_PORT = 1024
+const MAX_WINDOW_PORT = 65535
 
 export type ConfigIssue = {
   /** The dotted key; null for a problem with the file as a whole. */
@@ -71,16 +107,26 @@ export type ConfigIssue = {
 export type ConfigResult =
   { ok: true; config: ProwletConfig } | { ok: false; issues: ConfigIssue[] }
 
+/** The settings of a file that may not name an account yet: only `init` reads one, to pin it. */
+export type UnpinnedConfig = Omit<ProwletConfig, 'github'> & { github: { account: string | null } }
+export type UnpinnedConfigResult =
+  { ok: true; config: UnpinnedConfig } | { ok: false; issues: ConfigIssue[] }
+
 const TOP_LEVEL = [
+  'open_links_with',
   'watch',
   'repos',
   'skip',
   'schedule',
   'notify',
+  'github',
   'clones',
+  'window',
   'limits',
   'timeouts',
   'retries',
+  'review',
+  'rereview',
 ]
 /** The keys a syntax error may name: text from the file is never put in a message otherwise. */
 const KNOWN_KEYS = new Set([
@@ -96,10 +142,15 @@ const KNOWN_KEYS = new Set([
   'schedule.review_model',
   'notify.macos',
   'notify.webhook',
+  'github.account',
   'clones.max_gib',
+  'window.enabled',
+  'window.port',
   ...Object.values(LIMIT_KEYS).map((key) => `limits.${key}`),
   ...Object.values(TIMEOUT_KEYS).map((key) => `timeouts.${key}`),
   ...Object.values(RETRY_KEYS).map((key) => `retries.${key}`),
+  ...REVIEW_KEYS.map((key) => `review.${key}`),
+  ...Object.values(REREVIEW_KEYS).map((key) => `rereview.${key}`),
 ])
 const NOTIFY_KEYS = ['macos', 'webhook']
 export const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
@@ -131,7 +182,25 @@ function asPlain(value: TomlValue | undefined): unknown {
   return value
 }
 
-export function resolveConfig(text: string, systemTimeZone: string): ConfigResult {
+/** The settings, or the issues; a file with no `[github] account` is one (PRowlet never runs unpinned). */
+export function resolveConfig(
+  text: string,
+  systemTimeZone: string,
+  file: { writableByOthers?: boolean } = {},
+): ConfigResult {
+  const resolved = resolveUnpinnedConfig(text, systemTimeZone, file)
+  if (!resolved.ok) return resolved
+  const { account } = resolved.config.github
+  if (account === null) return { ok: false, issues: [{ key: null, message: NO_ACCOUNT_SENTENCE }] }
+  return { ok: true, config: { ...resolved.config, github: { account } } }
+}
+
+/** Like `resolveConfig`, but a file with no `[github] account` is read, with a null account. */
+export function resolveUnpinnedConfig(
+  text: string,
+  systemTimeZone: string,
+  file: { writableByOthers?: boolean } = {},
+): UnpinnedConfigResult {
   const read = parseToml(text)
   if (!read.ok) {
     const { line, key, message } = read.error
@@ -211,6 +280,23 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
     }
   }
 
+  let github: UnpinnedConfig['github'] = { account: null }
+  const githubTable = root['github']
+  if (githubTable !== undefined && !isTable(githubTable)) add('github', "'github' must be a table")
+  else {
+    const table = githubTable ?? {}
+    rejectUnknownKeys(table, ['account'], 'github', add)
+    const account = table['account']
+    if (account !== undefined) {
+      if (typeof account === 'string' && USER_LOGIN.test(account)) github = { account }
+      else
+        add(
+          'github.account',
+          'must be a GitHub login in quotes: 1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore',
+        )
+    }
+  }
+
   let clones: CloneSettings = { maxGib: null }
   const clonesTable = root['clones']
   if (clonesTable !== undefined && !isTable(clonesTable)) add('clones', "'clones' must be a table")
@@ -220,15 +306,67 @@ export function resolveConfig(text: string, systemTimeZone: string): ConfigResul
     if (maxGib !== undefined) clones = { maxGib }
   }
 
+  let windowSettings: WindowSettings = { enabled: true, port: DEFAULT_WINDOW_PORT }
+  const windowTable = root['window']
+  if (windowTable !== undefined && !isTable(windowTable)) add('window', "'window' must be a table")
+  else if (windowTable !== undefined) {
+    rejectUnknownKeys(windowTable, ['enabled', 'port'], 'window', add)
+    const enabled = windowTable['enabled']
+    if (enabled !== undefined) {
+      if (typeof enabled === 'boolean') windowSettings = { ...windowSettings, enabled }
+      else add('window.enabled', 'must be true or false')
+    }
+    const port = windowTable['port']
+    if (port !== undefined) {
+      if (
+        typeof port === 'number' &&
+        Number.isSafeInteger(port) &&
+        port >= MIN_WINDOW_PORT &&
+        port <= MAX_WINDOW_PORT
+      )
+        windowSettings = { ...windowSettings, port }
+      else
+        add('window.port', `must be a whole number from ${MIN_WINDOW_PORT} to ${MAX_WINDOW_PORT}`)
+    }
+  }
+
+  let openLinksWith = DEFAULT_OPEN_LINKS_WITH
+  const openLinks = root['open_links_with']
+  if (openLinks !== undefined) {
+    const parsed = parseOpenLinksWith(openLinks)
+    if (parsed.ok && parsed.value.kind === 'command' && file.writableByOthers === true)
+      add('open_links_with', COMMAND_IN_OPEN_FILE)
+    else if (parsed.ok) openLinksWith = parsed.value
+    else add('open_links_with', parsed.message)
+  }
+
   const limits = resolveTable(root, 'limits', resolveLimits, add)
   const timeouts = resolveTable(root, 'timeouts', resolveTimeouts, add)
   const retries = resolveTable(root, 'retries', resolveRetries, add)
+  const review = resolveTable(root, 'review', resolveReview, add)
+  const rereview = resolveTable(root, 'rereview', resolveRereview, add)
 
   if (issues.length > 0 || schedule === undefined) {
     issues.sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity))
     return { ok: false, issues }
   }
-  return { ok: true, config: { watch, schedule, notify, clones, limits, timeouts, retries } }
+  return {
+    ok: true,
+    config: {
+      watch,
+      schedule,
+      notify,
+      github,
+      clones,
+      window: windowSettings,
+      openLinksWith,
+      limits,
+      timeouts,
+      retries,
+      review,
+      rereview,
+    },
+  }
 }
 
 /**
@@ -241,7 +379,16 @@ export function describeSettings(config: ProwletConfig): string[] {
     ...clones,
     ...describeLimits(config.limits),
     ...describeGiveUp(config.timeouts, config.retries),
+    ...describeReview(config.review),
+    ...describeRereview(config.rereview),
   ]
+}
+
+/** The `links` line of `status` and `doctor` (`open_links_with = "chrome-incognito"`); null while the setting is the default. */
+export function describeLinks(config: ProwletConfig): string | null {
+  return config.openLinksWith.kind === 'default'
+    ? null
+    : describeOpenLinksWith(config.openLinksWith)
 }
 
 /** One line per issue, in fixed wording: `line 12: 'notify.macos': must be true or false`. */

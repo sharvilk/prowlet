@@ -189,3 +189,32 @@ export const nodeProcesses: ProcessPort = {
     })
   },
 }
+
+/**
+ * Starts a program that is meant to outlive this command (a browser) without waiting for it: its own session, no
+ * input or output, never a shell. Resolves true once it has started, false when it could not be.
+ */
+export function launchDetached(
+  file: string,
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(file, [...args], {
+        env: definedOnly(env),
+        shell: false,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      })
+      child.once('error', () => resolve(false))
+      child.once('spawn', () => {
+        child.unref()
+        resolve(true)
+      })
+    } catch {
+      resolve(false)
+    }
+  })
+}

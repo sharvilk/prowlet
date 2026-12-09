@@ -565,6 +565,13 @@ describe('the staged package', () => {
       { cwd: ROOT, env: { PATH: process.env.PATH }, timeoutMs: 180_000 },
     )
     assert.equal(built.exit.code, 0, built.stdout + built.stderr)
+    // `pnpm build` copies the window's page beside the compiled code; the staged package must carry it.
+    const copied = await nodeProcesses.run(
+      process.execPath,
+      [join(ROOT, 'scripts', 'copy-window.mjs'), '--out', dist],
+      { cwd: ROOT, env: { PATH: process.env.PATH }, timeoutMs: 60_000 },
+    )
+    assert.equal(copied.exit.code, 0, copied.stdout + copied.stderr)
   })
   after(() => rmSync(scratch, { recursive: true, force: true }))
 
@@ -618,6 +625,10 @@ describe('the staged package', () => {
     assert.deepEqual(gate.packedFiles(out), expected)
     assert.ok(expected.includes('bin/prowlet.mjs') && expected.includes('bin/node-version.mjs'))
     assert.ok(expected.some((f) => f.startsWith('dist/core/')))
+    // The window's page ships: each file the service reads, in the folder it reads from.
+    for (const file of ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']) {
+      assert.ok(expected.includes(`dist/window/${file}`), `dist/window/${file} is packed`)
+    }
   })
 
   it('fails when a planning id, a source map or a stray file is planted in what would ship', () => {

@@ -9,7 +9,7 @@ import { describe, it } from 'node:test'
 
 import { buildClaudeArgs } from '../../src/core/engineArgs.js'
 import { parseEnvelope } from '../../src/core/envelope.js'
-import { runPanel } from '../../src/core/panel.js'
+import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
 import type { Ran } from '../../src/core/ports.js'
 import { resolveConfig } from '../../src/core/config.js'
 import { parseStream } from '../../src/core/streamRun.js'
@@ -29,6 +29,7 @@ import {
 import { normal, request, scriptedPanel } from '../tripwireFixtures.js'
 
 // The fixture is kept pretty-printed for the formatter; the stream is one line, as claude prints it.
+const PIN = '[github]\naccount = "octo-owner"\n'
 const REAL = JSON.stringify(
   JSON.parse(
     readFileSync(join(process.cwd(), 'tests/fixtures/stream/result-line-real.json'), 'utf8'),
@@ -404,10 +405,10 @@ describe('the review model setting', () => {
   })
 
   it('goes through the strict config reader: [schedule] review_model, a bad value is an issue naming the key', () => {
-    const good = resolveConfig('[schedule]\nreview_model = "sonnet"\n', 'America/Los_Angeles')
+    const good = resolveConfig(`${PIN}[schedule]\nreview_model = "sonnet"\n`, 'America/Los_Angeles')
     assert.ok(good.ok)
     if (good.ok) assert.equal(good.config.schedule.reviewModel, 'sonnet')
-    const unset = resolveConfig('', 'America/Los_Angeles')
+    const unset = resolveConfig(PIN, 'America/Los_Angeles')
     assert.ok(unset.ok)
     if (unset.ok) assert.equal(unset.config.schedule.reviewModel, null)
     for (const text of [
@@ -452,6 +453,7 @@ describe('the panel and usage', () => {
       [
         ['correctness', 200],
         ['intent', 50],
+        ['security', null],
       ],
     )
   })
