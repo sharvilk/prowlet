@@ -2784,16 +2784,35 @@ describe('runPanel: the top-up pass', () => {
     })
 
     it('is skipped for a lens major or blocker, whatever the settings', async () => {
+      const settings: Partial<PanelOptions>[] = [
+        {},
+        { loweredHoldsApproval: true },
+        { refutedHoldsApproval: 'all' },
+        { loweredHoldsApproval: true, refutedHoldsApproval: 'all' },
+      ]
       for (const severity of ['major', 'blocker'] as const) {
-        const found = JSON.stringify({ findings: [raw('f1', 11, severity)] })
-        const { deps, calls } = setup([onlyA(), onlyA(found), onlyA(), agree, confirmed])
-        const panel = panelOf(await runPanel(deps, request, traceOpts()))
-        assert.equal(calls.length, 5, severity)
-        assert.ok(
-          panel.passRecords.every((record) => record.pass !== 'top-up'),
-          severity,
-        )
+        for (const over of settings) {
+          const label = `${severity} ${JSON.stringify(over)}`
+          const found = JSON.stringify({ findings: [raw('f1', 11, severity)] })
+          const { deps, calls } = setup([onlyA(), onlyA(found), onlyA(), agree, confirmed])
+          const panel = panelOf(await runPanel(deps, request, traceOpts(over)))
+          assert.equal(calls.length, 5, label)
+          assert.ok(
+            panel.passRecords.every((record) => record.pass !== 'top-up'),
+            label,
+          )
+        }
       }
+    })
+
+    it('runs for a trace candidate under lowered_holds_approval = true: that setting is about lens findings', async () => {
+      const { deps, calls } = setup([traceMinor, onlyA(), onlyA(), onlyB(), agree, confirmed])
+      const panel = panelOf(
+        await runPanel(deps, request, traceOpts({ loweredHoldsApproval: true })),
+      )
+      assert.equal(calls.length, 6)
+      assert.ok(panel.passRecords.some((record) => record.pass === 'top-up'))
+      assert.deepEqual(panel.coverage.filesNotRead, [])
     })
   })
 

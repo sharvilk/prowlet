@@ -225,26 +225,32 @@ Each review runs up to 9 `claude -p` passes on your own Claude seat: a trace pas
 each changed flow and reads the callers of what changed), then 3 to 4 lenses (correctness, intent, security, and
 scrutiny for risky files), a top-up when some files were left unopened, the cross-examination and the refuter (which
 tries to disprove each finding above a nit with code), and a tie-break pass only when the lenses rated a finding on both
-sides of the nit line (a nit from one lens, a minor from another on the same lines): a judge pass on Opus by default reads
-the code and settles one severity for it. Settled above a nit, the findings the refuter kept take that severity and block; a nit beside them stays a nit, and a finding the refuter dropped stays dropped, so a split whose serious findings the refuter all dropped still stops the review and comes to you if the tie-break rates it above a nit. A split it settles as a nit is
-posted as a nit, and the review can still be approved unless the repository sets `lowered_holds_approval = true`; one it cannot settle stops the review and comes to you. Its reason is kept with the review's record for you and never posted. A review with no
-split pays nothing extra (with `review_budget_usd` set, each earlier pass's share is a little smaller, because the tie-break's share is set aside in case it runs), and `[needs_you] lenses_disagree = "hold"` skips the pass and stops on every split, as before. The trace's candidates are not shown to the lenses; they join the lenses'
-findings afterwards. Every pass decides for itself what to read, and is driven to read what matters: the callers, the
-code a changed line calls, the models and the sibling code. The trace is the biggest pass; `[review] trace = false`
-leaves it out and `trace_model` picks its model. If some files or changed lines are still unopened after the lenses, one extra
-short top-up pass opens just those (never more than one per review). What the reviewer opened never sends a review to
-you: the footer says which files were reviewed from the diff only, and only an approval needs every required file read in
-full (`approve_requires_full_read`, default `true`; otherwise the review posts as a Comment with one line saying why it
-was not approved). The top-up pass runs only where an approval could follow (`topup = "for_approval"`, the default;
-`"always"` and `"never"` are the other values); since it decides before the verifier, only a lens's major or blocker
-stops it under the default settings, because a minor may still be lowered to a nit. A top-up that failed in an ordinary way (a time-out, an unusable answer)
-costs only that coverage; a top-up that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
-throttle (the first three in a row) put the job back in the queue without counting an attempt; an administrator's switch-off and a tool the sandbox
-does not allow count an attempt and go through the circuit breaker; a read outside the checkout and a prompt too large
-for the model end the job and tell you, and are not retried. A pull request that gets new commits can be
-reviewed again, so a busy repository costs more. There is no spending cap by default. In `config.toml`, under
-`[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and `max_reviews_per_day` caps the
-reviews in a day. `prowlet pause` stops starting reviews at any time.
+sides of the nit line (a nit from one lens, a minor from another on the same lines): a judge pass on Opus by default
+reads the code and settles one severity for it. Settled above a nit, the findings the refuter kept take that severity
+and block; a nit beside them stays a nit, and a finding the refuter dropped stays dropped, so a split whose serious
+findings the refuter all dropped still stops the review and comes to you if the tie-break rates it above a nit. A split
+it settles as a nit is posted as a nit, and the review can still be approved unless the repository sets
+`lowered_holds_approval = true`; one it cannot settle stops the review and comes to you. Its reason is kept with the
+review's record for you and never posted. A review with no split pays nothing extra (with `review_budget_usd` set, each
+earlier pass's share is a little smaller, because the tie-break's share is set aside in case it runs), and `[needs_you]
+lenses_disagree = "hold"` skips the pass and stops on every split, as before. The trace's candidates are not shown to
+the lenses; they join the lenses' findings afterwards. Every pass decides for itself what to read, and is driven to read
+what matters: the callers, the code a changed line calls, the models and the sibling code. The trace is the biggest
+pass; `[review] trace = false` leaves it out and `trace_model` picks its model. If some files or changed lines are still
+unopened after the lenses, one extra short top-up pass opens just those (never more than one per review). What the
+reviewer opened never sends a review to you: the footer says which files were reviewed from the diff only, and only an
+approval needs every required file read in full (`approve_requires_full_read`, default `true`; otherwise the review
+posts as a Comment with one line saying why it was not approved). The top-up pass runs only where an approval could
+follow (`topup = "for_approval"`, the default; `"always"` and `"never"` are the other values); since it decides before
+the verifier, only a lens's major or blocker stops it under the default settings, because a minor may still be lowered
+to a nit. A top-up that failed in an ordinary way (a time-out, an unusable answer) costs only that coverage; a top-up
+that hit a hard failure fails the attempt. A stop you asked for, a usage limit with a reset time PRowlet can read, and a
+throttle (the first three in a row) put the job back in the queue without counting an attempt; an administrator's
+switch-off and a tool the sandbox does not allow count an attempt and go through the circuit breaker; a read outside the
+checkout and a prompt too large for the model end the job and tell you, and are not retried. A pull request that gets
+new commits can be reviewed again, so a busy repository costs more. There is no spending cap by default. In
+`config.toml`, under `[schedule]`, `review_budget_usd` (any number of dollars above 0) caps one review and
+`max_reviews_per_day` caps the reviews in a day. `prowlet pause` stops starting reviews at any time.
 
 ## Limits, timeouts and tries
 
