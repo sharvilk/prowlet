@@ -154,7 +154,7 @@ async function read(port, repo, args, env) {
     outputCap: 256 * 1024 * 1024,
   })
   if (ran.exit.code !== 0)
-    throw new Refused(`git ${args[0]} failed: ${ran.stderr.trim().split('\n')[0] ?? ''}`)
+    throw new Error(`git ${args[0]} failed: ${ran.stderr.trim().split('\n')[0] ?? ''}`)
   return ran.stdout
 }
 
@@ -239,6 +239,7 @@ export function report({ base, result, calls, seconds }) {
       body: finding.body,
       verdict: finding.verdict,
       verifierReason: finding.verifierReason,
+      lowered: finding.lowered,
       examiner: finding.examiner === null ? null : finding.examiner.stance,
     })),
     passes: panel.passRecords.map((record, index) => ({

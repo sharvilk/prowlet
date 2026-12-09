@@ -52,6 +52,7 @@ const PANEL_ONLY = [
   'verdict',
   'verifierReason',
   'split',
+  'lowered',
 ] as const
 
 function plain(finding: PanelFinding): Finding {
@@ -118,6 +119,7 @@ export function panelVerdict(panel: PanelResult): PanelVerdict {
       dropped: dropped.length,
       questions: questions.length,
       nits: nits.length,
+      lowered: panel.nits.filter((finding) => finding.lowered).length,
       notOpened: notOpenedOf(panel),
       unreadFiles: panel.coverage.required.filter((file) => !file.covered).length,
       riskFiles: panel.riskFiles.map((file) => file.path),

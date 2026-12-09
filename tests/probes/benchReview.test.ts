@@ -326,4 +326,26 @@ describe('bench-review: a bare clone, end to end, with a stand-in claude', () =>
     assert.equal(findings[0]?.verdict, 'confirmed')
     assert.ok(calls.length >= 6)
   })
+
+  it('ends with a plain error, not a refusal, when git cannot read the repository or a commit', async () => {
+    const failing: ProcessPort = {
+      async run() {
+        return { ...OK, exit: { code: 128, signal: null }, stderr: 'fatal: bad object\n' } as Ran
+      },
+    }
+    await assert.rejects(
+      lib.buildRequest(
+        failing,
+        { repo: '/nowhere', base: 'abcdef1', head: 'abcdef2' },
+        { title: 'Poll', body: '' },
+        {},
+      ),
+      (error: unknown) => {
+        assert.ok(error instanceof Error)
+        assert.notEqual(error.constructor, lib.Refused)
+        assert.match(error.message, /git rev-parse failed/)
+        return true
+      },
+    )
+  })
 })

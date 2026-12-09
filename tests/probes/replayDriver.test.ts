@@ -376,7 +376,7 @@ describe('the replay driver: stopping', () => {
   })
 
   it('without --max-calls the cap is six calls per allowed review', async () => {
-    assert.equal(driver.PASSES_PER_REVIEW, 6)
+    assert.equal(driver.PASSES_PER_REVIEW, 8)
     const f = fakes()
     const { port, state } = driver.guarded(f.ports.processes, {
       noSessionPersistence: false,

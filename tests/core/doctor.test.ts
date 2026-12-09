@@ -960,6 +960,40 @@ describe('doctor: config.toml and the state folder', () => {
     )
   })
 
+  it('says on which models the trace pass and the other passes run', async () => {
+    const check = async (toml: string) => {
+      const m = await machine({ files: { [CONFIG]: `${PINNED}${toml}` } })
+      m.files.files.get(CONFIG)!.mode = 0o600
+      const checks = await m.checks()
+      return [checks.by('review.model'), checks.by('review.trace')] as const
+    }
+    const [defaultModel, defaultTrace] = await check('')
+    assert.equal(
+      defaultModel.message,
+      'The lenses, the cross-examination and the verifier run on your default Claude model (`review_model` is not set).',
+    )
+    assert.equal(defaultTrace.status, 'ok')
+    assert.equal(
+      defaultTrace.message,
+      'The trace pass runs first, on the model `opus` (`[review] trace_model`). If your Claude plan cannot use it, each review goes on without the trace and its line in `prowlet log` says so; `trace_model = "review_model"` runs it on the lenses\' model.',
+    )
+    const [namedModel] = await check('[schedule]\nreview_model = "sonnet"\n')
+    assert.equal(
+      namedModel.message,
+      'The lenses, the cross-examination and the verifier run on the model `sonnet` (`review_model` in `config.toml`).',
+    )
+    const [, off] = await check('[review]\ntrace = false\n')
+    assert.equal(
+      off.message,
+      'The trace pass is off (`[review] trace = false`): reviews start with the lenses.',
+    )
+    const [, follows] = await check('[review]\ntrace_model = "review_model"\n')
+    assert.equal(
+      follows.message,
+      'The trace pass runs first, on the same model as the lenses (`[review] trace_model = "review_model"`).',
+    )
+  })
+
   it('reports where links open on its own line, apart from the limits', async () => {
     const text = `open_links_with = "chrome-profile:Profile 2"\n${PINNED}[limits]\nmax_diff_chars = 900000\n`
     const m = await machine({ files: { [CONFIG]: text } })

@@ -35,6 +35,7 @@ const base = (): PolicyInput => ({
     dropped: 0,
     questions: 0,
     nits: 0,
+    lowered: 0,
     notOpened: [],
     riskFiles: [],
     lensesRan: ['correctness', 'intent'],
@@ -267,6 +268,60 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     assert.deepEqual(on(withVerdict({ nits: 3, dropped: 1 })), {
       kind: 'draft',
       reason: 'dropped_findings',
+    })
+  })
+
+  describe('a finding the verifier lowered to a nit', () => {
+    const lowered = (rest: Partial<PolicyInput> = {}): PolicyInput =>
+      withVerdict({ nits: 1, lowered: 1 }, { publish: 'post', ...rest })
+
+    it('holds the approval: a Comment that says so, where the review would approve', () => {
+      assert.deepEqual(on(lowered()), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'lowered',
+      })
+    })
+
+    it('says the switch is off while approving is off in code', () => {
+      assert.deepEqual(decideWithSwitch(lowered(), false), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'switch_off',
+      })
+    })
+
+    it('is a draft when the repository does not post', () => {
+      assert.deepEqual(on(lowered({ publish: 'draft' })), {
+        kind: 'draft',
+        reason: 'lowered_findings',
+      })
+    })
+
+    it('control: the same review with nothing lowered is approved', () => {
+      assert.deepEqual(on(withVerdict({ nits: 1, lowered: 0 }, { publish: 'post' })), {
+        kind: 'approve',
+        reason: 'clean_pass_opted_in',
+      })
+    })
+
+    it('is named after a dropped finding when both are there', () => {
+      assert.deepEqual(on(withVerdict({ nits: 1, lowered: 1, dropped: 1 }, { publish: 'draft' })), {
+        kind: 'draft',
+        reason: 'dropped_findings',
+      })
+      assert.deepEqual(on(withVerdict({ nits: 1, lowered: 1, dropped: 1 }, { publish: 'post' })), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'dropped',
+      })
+    })
+
+    it('is malformed when missing, negative or fractional', () => {
+      for (const bad of [undefined, -1, 0.5, Number.NaN]) {
+        const input = withVerdict({ lowered: bad as unknown as number })
+        assert.equal(reasonOf(on(input)), 'malformed_verdict', String(bad))
+      }
     })
   })
 

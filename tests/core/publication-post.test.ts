@@ -20,6 +20,7 @@ const base = (publish: 'post' | 'draft' = 'draft'): PolicyInput => ({
     dropped: 0,
     questions: 0,
     nits: 0,
+    lowered: 0,
     notOpened: [],
     riskFiles: [],
     lensesRan: ['correctness', 'intent'],

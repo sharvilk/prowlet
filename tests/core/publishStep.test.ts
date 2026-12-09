@@ -111,6 +111,15 @@ describe('the panel verdict', () => {
     }
   })
 
+  it('counts the nits the verifier lowered, apart from the other nits', () => {
+    const { verdict, findings } = verdictFor({ kept: [nit()], lowered: [major()] })
+    assert.equal(verdict.gate, 'PASS')
+    assert.equal(verdict.nits, 2)
+    assert.equal(verdict.lowered, 1)
+    assert.equal(findings.nits.length, 2)
+    assert.equal(verdictFor({ kept: [nit()] }).verdict.lowered, 0)
+  })
+
   it('does not list the surviving finding as a reason: it is the blocking count', () => {
     const { verdict } = verdictFor({ kept: [blocker()] })
     assert.equal(verdict.gate, 'REVISE')
@@ -189,6 +198,7 @@ describe('the panel verdict', () => {
         'verdict',
         'verifierReason',
         'split',
+        'lowered',
       ]) {
         assert.equal(key in f, false, key)
       }

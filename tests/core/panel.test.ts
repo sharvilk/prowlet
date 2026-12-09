@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import { passBudgetUsd } from '../../src/core/budget.js'
+import { DEFAULT_TIMEOUTS } from '../../src/core/giveUp.js'
+import { panelOptionsFor } from '../../src/core/scheduler.js'
 import { READING_DISCIPLINE } from '../../src/core/prompts.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel as runPanelOn } from '../../src/core/panel.js'
 import type {
@@ -167,6 +169,8 @@ function twoLensRun(spec: {
   verdict: (title: string) => string
   /** What the cross-examiner says every finding's severity is; each finding's own when left out. */
   examinerSeverity?: string
+  /** The refuter answers every finding "confirmed_with_corrections" at this severity, after reading src/a.ts. */
+  correctTo?: string
 }) {
   const prompts: string[] = []
   const reads = ['src/a.ts', 'src/b.ts']
@@ -191,7 +195,9 @@ function twoLensRun(spec: {
       }
       const verdicts = shown.map((f) => ({
         id: f.id,
-        verdict: spec.verdict(f.title),
+        verdict:
+          spec.correctTo === undefined ? spec.verdict(f.title) : 'confirmed_with_corrections',
+        ...(spec.correctTo === undefined ? {} : { severity: spec.correctTo }),
         reason: 'looked',
       }))
       return ranOf(built(JSON.stringify({ verdicts }), 0.1, ['src/a.ts']))
@@ -465,7 +471,7 @@ describe('runPanel: the gate', () => {
       assert.equal(panel.groups[0]?.status, 'dropped')
     })
 
-    it('counts each member against the verifier cap of 20', async () => {
+    it('counts each member against the verifier cap of 20, and leaves the 21st blocking', async () => {
       const { deps } = setup([])
       const many = (n: number) =>
         Array.from({ length: n }, (_, i) => raw(`f${i}`, 11, 'major', { title: `T${i}` }))
@@ -476,9 +482,10 @@ describe('runPanel: the gate', () => {
       })
       deps.processes = run.processes
       const panel = panelOf(await runPanel(deps, request, CAPPED))
-      assert.equal(run.verifierPrompt(), '')
+      assert.equal(promptFindings(run.verifierPrompt()).length, 20)
       assert.equal(panel.gate, 'REVISE')
-      assert.equal(panel.blocking.length, 21)
+      assert.equal(panel.dropped.length, 20)
+      assert.equal(panel.blocking.length, 1)
     })
   })
 
@@ -1182,23 +1189,56 @@ describe('runPanel: the finding cap', () => {
       ['src/a.ts'],
     )
 
-  it('skips the verifier above max_verified_findings and the gate is REVISE with the findings unverified', async () => {
+  it('asks the verifier about the 20 findings it is allowed, and the 21st stays blocking, unverified', async () => {
     const { deps, calls, left } = setup([
       built(many(21), 0.2, ['src/a.ts', 'src/b.ts']),
       normal,
       crossAll(21),
+      verdictsAll(20),
     ])
     const panel = panelOf(await runPanel(deps, request, CAPPED))
-    assert.equal(calls.length, 3)
+    assert.equal(calls.length, 4)
     assert.equal(left(), 0)
+    assert.equal(promptFindings(stdinOf(calls[3])).length, 20)
     assert.equal(panel.gate, 'REVISE')
     assert.deepEqual(panel.reasons, ['surviving_finding'])
-    assert.equal(panel.blocking.length, 21)
-    assert.ok(panel.blocking.every((f) => f.verdict === 'unverified'))
+    assert.equal(panel.dropped.length, 20)
+    assert.equal(panel.blocking.length, 1)
+    assert.equal(panel.blocking[0]?.verdict, 'unverified')
     assert.deepEqual(
       panel.passRecords.map((p) => p.pass),
-      ['correctness', 'intent', 'security', 'cross'],
+      ['correctness', 'intent', 'security', 'cross', 'verifier'],
     )
+  })
+
+  it('puts the most severe findings to the verifier first when the cap is smaller than the list', async () => {
+    const { deps } = setup([])
+    const rig = twoLensRun({
+      correctness: [
+        raw('a', 5, 'minor'),
+        raw('d', 35, 'minor'),
+        raw('e', 40, 'minor'),
+        raw('b', 15, 'blocker'),
+        raw('c', 25, 'major'),
+        raw('f', 45, 'minor'),
+      ],
+      intent: [],
+      verdict: () => 'confirmed',
+    })
+    deps.processes = rig.processes
+    const panel = panelOf(
+      await runPanel(deps, request, { ...DEFAULT_PANEL_OPTIONS, maxVerifiedFindings: 2 }),
+    )
+    assert.deepEqual(
+      promptFindings(rig.verifierPrompt())
+        .map((f) => f.title)
+        .sort(),
+      ['title b', 'title c'],
+    )
+    const minor = panel.blocking.find((f) => f.title === 'title a')
+    assert.equal(minor?.verdict, 'unverified')
+    assert.equal(panel.blocking.length, 6)
+    assert.equal(panel.gate, 'REVISE')
   })
 
   it('sends every finding to the verifier when max_verified_findings is not set', async () => {
@@ -1965,7 +2005,7 @@ describe('runPanel: properties', () => {
 
   type Outcome = 'blocking' | 'dropped' | 'nit'
 
-  function oracle(draw: Draw) {
+  function oracle(draw: Draw, verified: ReadonlySet<number>) {
     const shape = SHAPES[draw.kind]
     const crossRuns = draw.specs.some((spec) => spec.severity !== 'nit')
     const settled = draw.specs.map((spec, i) => {
@@ -1975,7 +2015,18 @@ describe('runPanel: properties', () => {
     const above = draw.specs.flatMap((_, i) =>
       (settled[i]?.settled ?? 'nit') !== 'nit' ? [i] : [],
     )
-    const verifierRuns = above.length > 0 && above.length <= 20
+    const verifierRuns = above.length > 0
+    // The refuter is shown the 20 most severe findings above a nit (which of equal severity depends on the shuffle).
+    assert.equal(
+      verified.size,
+      Math.min(20, above.length),
+      'the refuter is shown min(20, N) findings',
+    )
+    const rank = (i: number): number => ORDER.indexOf(settled[i]?.settled ?? 'nit')
+    for (const i of verified) assert.ok(above.includes(i), 'only findings above a nit are verified')
+    for (const i of above.filter((j) => !verified.has(j))) {
+      for (const j of verified) assert.ok(rank(j) >= rank(i), 'a more severe finding was left out')
+    }
     const outcome = new Map<number, Outcome>()
     const blocking = new Set<number>()
     const split = new Set<number>()
@@ -1989,7 +2040,7 @@ describe('runPanel: properties', () => {
         return
       }
       let founded = false
-      if (verifierRuns) {
+      if (verifierRuns && verified.has(i)) {
         const given = draw.verdict.get(i) ?? null
         founded =
           given !== null &&
@@ -2097,6 +2148,7 @@ describe('runPanel: properties', () => {
     promptFindings(prompt).map((f) => ({ id: f.id, spec: Number(f.title.slice(1)) }))
 
   async function exercise(draw: Draw, rngValue: number) {
+    const verified = new Set<number>()
     const shape = SHAPES[draw.kind]
     const lensOrder: LensKey[] = shape.scrutiny
       ? ['correctness', 'intent', 'scrutiny']
@@ -2139,6 +2191,7 @@ describe('runPanel: properties', () => {
           )
         }
         const seen = shown(prompt)
+        if (!prompt.includes('"assessments"')) for (const f of seen) verified.add(f.spec)
         if (prompt.includes('"assessments"')) {
           return ranOf(
             stream(
@@ -2169,11 +2222,12 @@ describe('runPanel: properties', () => {
         )
       },
     }
-    return runPanel(
+    const result = await runPanel(
       deps,
       { ...request, diff: `${shape.diff}\n`, changedFiles: shape.changed },
       CAPPED,
     )
+    return { result, verified }
   }
 
   function drawOne(next: (n: number) => number): Draw {
@@ -2246,8 +2300,9 @@ describe('runPanel: properties', () => {
   }
 
   const check = async (draw: Draw, rng: number, label: string) => {
-    const expected = oracle(draw)
-    const result = await exercise(draw, rng)
+    const ran = await exercise(draw, rng)
+    const result = ran.result
+    const expected = oracle(draw, ran.verified)
     assert.ok(result.ok, `${label} ${JSON.stringify(result)}`)
     const panel = result.panel
     assert.equal(panel.gate, expected.gate, label)
@@ -3118,6 +3173,87 @@ describe('runPanel: the trace pass', () => {
   })
 })
 
+describe('runPanel: the trace pass is sandboxed, gated and counted like a lens', () => {
+  const withTrace: PanelOptions = { ...DEFAULT_PANEL_OPTIONS, trace: true }
+  const empty = '{"findings":[]}'
+  const bash = (ok: boolean) => ({ tool: 'Bash', input: { command: 'echo hi' }, ok })
+
+  it('ends the review, before any lens, when a Read of the trace worked outside the checkout', async () => {
+    const outside = streamOf([{ tool: 'Read', input: { file_path: '/etc/hosts' }, ok: true }])
+    const { deps, calls, security } = setup([outside, normal, normal])
+    const result = await runPanel(deps, request, withTrace)
+    assert.ok(!result.ok)
+    if (result.ok) return
+    assert.deepEqual([result.stage, result.failure.kind], ['trace', 'outside-read'])
+    assert.equal(calls.length, 1)
+    assert.equal(security.length, 0)
+  })
+
+  it('ends the review, before any lens, on a forbidden tool call the sandbox did not refuse', async () => {
+    const { deps, calls, security } = setup([streamOf([bash(true)]), normal, normal])
+    const result = await runPanel(deps, request, withTrace)
+    assert.ok(!result.ok)
+    if (result.ok) return
+    assert.deepEqual([result.stage, result.failure.kind], ['trace', 'forbidden-tool'])
+    assert.equal(calls.length, 1)
+    assert.equal(security.length, 0)
+  })
+
+  it('goes on after a trace that timed out having made one refused forbidden call, as STOP, with no top-up', async () => {
+    const refused = { stdout: streamOf([bash(false)]), over: { timedOut: true } }
+    const onlyA = built(empty, 0.1, ['src/a.ts'])
+    const { deps, calls } = setup([refused, onlyA, onlyA])
+    const panel = panelOf(await runPanel(deps, request, { ...withTrace, topup: 'always' }))
+    assert.equal(panel.gate, 'STOP')
+    assert.ok(panel.reasons.includes('forbidden_tool_attempt'))
+    assert.deepEqual(panel.lenses[0], { lens: 'trace', ran: false, why: 'did not finish' })
+    const trace = panel.passRecords.find((record) => record.pass === 'trace')
+    assert.equal(trace?.forbiddenRefused, 1)
+    assert.equal(calls.length, 3, 'the trace and the two lenses, and no top-up')
+    assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
+  })
+
+  describe('what the trace read', () => {
+    const onlyA = built(empty, 0.1, ['src/a.ts'])
+
+    it('covers a file a usable trace answer read in full, so no top-up runs', async () => {
+      const trace = built(empty, 0.1, ['src/b.ts'])
+      const { deps, calls } = setup([trace, onlyA, onlyA])
+      const panel = panelOf(await runPanel(deps, request, withTrace))
+      assert.equal(calls.length, 3)
+      assert.deepEqual(panel.coverage.filesNotRead, [])
+      assert.ok(panel.coverage.filesCovered.includes('src/b.ts'))
+      assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
+    })
+
+    it('leaves the file unread when the trace answer was unusable, and the top-up runs', async () => {
+      const trace = built('not json at all', 0.1, ['src/b.ts'])
+      const { deps, calls } = setup([trace, onlyA, onlyA, onlyA])
+      const panel = panelOf(await runPanel(deps, request, withTrace))
+      assert.equal(calls.length, 4)
+      assert.match(stdinOf(calls[3]), /You are finishing the review/)
+      assert.ok(stdinOf(calls[3]).includes('src/b.ts'))
+      assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+    })
+  })
+})
+
+describe('runPanel: the trace pass follows `[review] trace_model = "review_model"`', () => {
+  it('runs on the model the lenses run on, through the scheduler’s options', async () => {
+    const options = panelOptionsFor(
+      { reviewBudgetUsd: null, reviewModel: 'sonnet' },
+      { maxVerifiedFindings: null },
+      DEFAULT_TIMEOUTS,
+      { trace: true, traceModel: null },
+    )
+    const { deps, calls } = setup([normal, normal, normal])
+    await runPanel(deps, request, options)
+    for (const call of calls.slice(0, 2)) {
+      assert.equal(call.args[call.args.indexOf('--model') + 1], 'sonnet')
+    }
+  })
+})
+
 describe('runPanel: the lenses’ reading discipline and the security lens', () => {
   it('gives the trace and every lens the same reading discipline, and orders no one to open every file', async () => {
     const { deps, calls, security } = setup([normal, normal, normal], 0, true)
@@ -3184,7 +3320,7 @@ describe('runPanel: the refuter’s verdicts', () => {
     assert.equal(panel.dropped.length, 1)
   })
 
-  it('applies the corrected severity of "confirmed_with_corrections"', async () => {
+  it('lists a finding corrected from above a nit to a nit with the nits, marked lowered', async () => {
     const { deps } = majorFirst(
       built(
         '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","severity":"nit","reason":"only a log line"}]}',
@@ -3194,9 +3330,70 @@ describe('runPanel: the refuter’s verdicts', () => {
     )
     const panel = panelOf(await runPanel(deps, request))
     assert.equal(panel.blocking.length, 0)
+    assert.equal(panel.dropped.length, 0)
     assert.equal(panel.nits[0]?.severity, 'nit')
     assert.equal(panel.nits[0]?.verdict, 'confirmed')
+    assert.equal(panel.nits[0]?.lowered, true)
     assert.equal(panel.gate, 'PASS')
+  })
+
+  it('keeps a finding blocking, not lowered, when the correction stays above a nit', async () => {
+    const { deps } = majorFirst(
+      built(
+        '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","severity":"minor","reason":"small"}]}',
+        0.1,
+        ['src/a.ts'],
+      ),
+    )
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(panel.blocking[0]?.severity, 'minor')
+    assert.equal(panel.blocking[0]?.lowered, false)
+    assert.equal(panel.nits.length, 0)
+    assert.equal(panel.gate, 'REVISE')
+  })
+
+  it('marks a nit the examiner raised and the refuter then corrected back to a nit as lowered', async () => {
+    const { deps } = setup([])
+    deps.processes = twoLensRun({
+      correctness: [raw('a', 5, 'nit')],
+      intent: [raw('b', 30, 'major')],
+      examinerSeverity: 'major',
+      verdict: () => 'confirmed',
+      correctTo: 'nit',
+    }).processes
+    const panel = panelOf(await runPanel(deps, request))
+    const fromNit = panel.nits.find((finding) => finding.lensSeverity === 'nit')
+    assert.equal(fromNit?.severity, 'nit')
+    assert.equal(fromNit?.lowered, true)
+    assert.equal(panel.blocking.length, 0)
+  })
+
+  it('ignores a correction to a nit that has no reason: blocking at its own severity, not lowered', async () => {
+    const { deps } = majorFirst(
+      built(
+        '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","severity":"nit","reason":""}]}',
+        0.1,
+        ['src/a.ts'],
+      ),
+    )
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(panel.blocking[0]?.severity, 'major')
+    assert.equal(panel.blocking[0]?.verdict, 'confirmed')
+    assert.equal(panel.blocking[0]?.lowered, false)
+    assert.equal(panel.nits.length, 0)
+  })
+
+  it('leaves a "confirmed_with_corrections" with no severity as it was', async () => {
+    const { deps } = majorFirst(
+      built(
+        '{"verdicts":[{"id":"F1","verdict":"confirmed_with_corrections","reason":"looks right"}]}',
+        0.1,
+        ['src/a.ts'],
+      ),
+    )
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(panel.blocking[0]?.severity, 'major')
+    assert.equal(panel.blocking[0]?.lowered, false)
   })
 
   it('raises a finding to the corrected severity too, and keeps it blocking', async () => {

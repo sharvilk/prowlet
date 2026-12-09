@@ -164,6 +164,7 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !count(v.dropped) ||
     !count(v.questions) ||
     !count(v.nits) ||
+    !count(v.lowered) ||
     !count(v.unreadFiles) ||
     !count(v.redactions) ||
     !Array.isArray(v.reasons) ||
@@ -326,6 +327,16 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
           ...(standing ? {} : { notApproved: approvalEnabled ? 'dropped' : 'switch_off' }),
         }
       : { kind: 'draft', reason: 'dropped_findings' }
+  }
+  if (verdict.lowered > 0) {
+    // A finding the verifier corrected down to a nit holds the approval exactly like a dropped one.
+    return posting
+      ? {
+          kind: 'comment',
+          reason: 'no_blocking',
+          notApproved: approvalEnabled ? 'lowered' : 'switch_off',
+        }
+      : { kind: 'draft', reason: 'lowered_findings' }
   }
 
   const why = approvalWhy(input, approvalEnabled)

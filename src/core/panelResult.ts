@@ -10,7 +10,7 @@
 //           (no pass ran, so nothing below is looked at), or: files changed but none is readable
 //           (every changed file is deleted or an exempt media or font file), a severity split (a finding's lens and its
 //           examiner, or two lenses on overlapping lines, on both sides of the nit line), a forbidden-tool attempt
-//   REVISE  a finding above a nit survived the verifier (or was never put to it: more than `max_verified_findings`, when set, or the
+//   REVISE  a finding above a nit survived the verifier (or was never put to it: past the `max_verified_findings` most severe, when set, or the
 //           verifier would have dropped it without reading the file it names or without a reason)
 //   PASS    anything else
 
@@ -68,6 +68,8 @@ export type PanelFinding = Finding & {
    * member of a group whose lenses disagree on which side of the nit line it falls.
    */
   split: boolean
+  /** The verifier corrected it from above a nit to a nit: it is listed with the nits and, like a refuted finding, holds any approval. */
+  lowered: boolean
 }
 
 /**

@@ -15,7 +15,7 @@
 //        │   any finding above a nit?  no ─► skip 4 and 5
 //        ▼
 //   cross-examination: one call over all findings, anonymous ─► agree / dispute, own severity
-//   refuter: one call over the findings above a nit (all of them, unless `max_verified_findings` is set), shown the lens's
+//   refuter: one call over the findings above a nit (at most `max_verified_findings` of them when that is set, the most severe first), shown the lens's
 //     severity, never the examiner's; it tries to disprove each with code ─► confirmed (with a corrected severity,
 //     or not) / refuted / unsure
 //        ▼
@@ -96,7 +96,7 @@ export type PanelOptions = {
   crossTimeoutMs: number
   verifyTimeoutMs: number
   graceMs?: number
-  /** More findings above a nit than this skip the verifier and the gate is REVISE (no approval was possible anyway); null sends them all. */
+  /** The verifier is asked about at most this many findings above a nit, the most severe first; the rest stay blocking, unverified (REVISE). Null asks about them all. */
   maxVerifiedFindings: number | null
   /** The model every pass runs on (`--model`), an alias or a full name; null for the owner's own default. */
   model?: string | null
@@ -212,6 +212,10 @@ function highest(a: Severity, b: Severity): Severity {
   return SEVERITIES.indexOf(a) >= SEVERITIES.indexOf(b) ? a : b
 }
 
+function idNumber(id: string): number {
+  return Number(id.slice(1))
+}
+
 function shuffled<T>(items: readonly T[], rng: Rng): T[] {
   const out = [...items]
   for (let i = out.length - 1; i > 0; i--) {
@@ -241,6 +245,7 @@ function itemsOf(found: readonly { lens: LensName; findings: Finding[] }[]): Wor
         verdict: 'unverified' as const,
         verifierReason: '',
         split: false,
+        lowered: false,
       },
     })),
   )
@@ -756,11 +761,19 @@ async function runPasses(
     }
   }
 
-  const toVerify = work.filter((item) => isAboveNit(item.finding.severity))
-  if (
-    toVerify.length > 0 &&
-    (options.maxVerifiedFindings === null || toVerify.length <= options.maxVerifiedFindings)
-  ) {
+  const aboveNitItems = work.filter((item) => isAboveNit(item.finding.severity))
+  // With a cap, the refuter is asked about the most severe findings (ties by id); the rest stay blocking, unverified.
+  const toVerify =
+    options.maxVerifiedFindings === null
+      ? aboveNitItems
+      : [...aboveNitItems]
+          .sort(
+            (a, b) =>
+              SEVERITIES.indexOf(b.finding.severity) - SEVERITIES.indexOf(a.finding.severity) ||
+              idNumber(a.finding.id) - idNumber(b.finding.id),
+          )
+          .slice(0, options.maxVerifiedFindings)
+  if (toVerify.length > 0) {
     const findings = toVerify.map((item) => item.finding)
     // The refuter is shown each lens's own severity, never the examiner's opinion.
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
@@ -805,7 +818,12 @@ async function runPasses(
         finding.verdict = verdict.verdict
         finding.verifierReason = verdict.reason
         // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
-        if (verdict.severity !== undefined) finding.severity = verdict.severity
+        // A correction from above a nit to a nit lists the finding with the nits, marked lowered; like a
+        // refutation it holds any approval.
+        if (verdict.severity !== undefined) {
+          if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
+          finding.severity = verdict.severity
+        }
       } else if (verdict.verdict === 'confirmed') {
         // A confirmation stands whatever it read; only its correction is left out.
         finding.verdict = 'confirmed'
@@ -822,7 +840,7 @@ async function runPasses(
   const aboveNit = all.filter((finding) => isAboveNit(finding.severity))
   // A confirmed verdict keeps a finding; "unsure" and a missing verdict leave `blocking`, but only
   // when the verifier's word was founded (see above). A finding the verifier was never asked about (more
-  // than `max_verified_findings`, when that is set) stays, since it was not refuted.
+  // than `max_verified_findings`, when that is set: the least severe ones) stays, since it was not refuted.
   const blocking = aboveNit.filter(
     (finding) => finding.verdict === 'confirmed' || finding.verdict === 'unverified',
   )
