@@ -65,6 +65,26 @@ describe('the would-approve measure', () => {
     assert.equal(r.why, 'draft / dropped_findings')
   })
 
+  it('a PASS whose only dropped findings are refuted trace candidates would have been approved', () => {
+    const r = measure({ refutedTrace: [finding('t1'), finding('t2')] })
+    assert.equal(r.why, 'draft / dropped_findings', 'the policy alone keeps it as a draft')
+    assert.equal(r.wouldApprove, true)
+  })
+
+  it('a refuted lens finding beside the refuted trace candidates would not', () => {
+    const r = measure({ refutedTrace: [finding('t1')], dropped: [finding('d1')] })
+    assert.equal(r.why, 'draft / dropped_findings')
+    assert.equal(r.wouldApprove, false)
+  })
+
+  it('refuted trace candidates beside an unread file would not, and beside a question would not', () => {
+    assert.equal(measure({ refutedTrace: [finding('t1')], read: [] }).wouldApprove, false)
+    assert.equal(
+      measure({ refutedTrace: [finding('t1')], disputed: [finding('q1')] }).wouldApprove,
+      false,
+    )
+  })
+
   it('a pre-trust hit on the pull request text would not, even for a clean PASS', () => {
     const preTrust = CORE.scanPreTrust({
       title: 'tidy',
@@ -86,12 +106,11 @@ describe('the would-approve measure', () => {
     assert.equal(r.why, 'verdict_not_trusted')
   })
 
-  it('changed files outside the ordinary set are reported by the policy when real files are given', () => {
+  it('a sensitive file is never counted as an approval when real files are given', () => {
     const { panel } = panelRun({})
     const files = [{ path: '.github/workflows/ci.yml', oldPath: null, changedLines: ['+x'] }]
     const r = mod.wouldApproveOf(CORE, { panel, preTrust: clear, files })
     assert.equal(r.wouldApprove, false)
-    assert.equal(r.decision?.kind, 'needs-you')
   })
 
   it('flipping one gate to PASS moves the count by exactly one', () => {

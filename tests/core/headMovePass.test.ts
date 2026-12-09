@@ -551,10 +551,10 @@ describe("the head-move pass: PRowlet's earlier draft is still pending", () => {
     assert.equal(rereviewJobs().length, 1)
   })
 
-  it('a pending review that carries no PRowlet marker (his own) does not hold it back', async () => {
+  it('a pending review that carries no PRowlet marker (their own) does not hold it back', async () => {
     const r = rig(
       { 52: { head: sha(0xee) } },
-      { 52: [pendingDraft(sha(0xa0), { body: 'his own draft' })] },
+      { 52: [pendingDraft(sha(0xa0), { body: 'their own draft' })] },
     )
     speak(52, 'needs_you', sha(0xa0 + 52), { withDraft: true })
     await headMovePass(r.deps)
@@ -573,7 +573,7 @@ describe("the head-move pass: PRowlet's earlier draft is still pending", () => {
     ])
   })
 
-  it('a needs-you record with no review id, while he is still requested, queues and reads no reviews', async () => {
+  it('a needs-you record with no review id, while they are still requested, queues and reads no reviews', async () => {
     const r = rig({ 54: { head: sha(0xee) } }, { 54: [pendingDraft(sha(0xa0 + 54))] })
     speak(54, 'needs_you', sha(0xa0 + 54))
     await headMovePass(r.deps)
@@ -582,7 +582,7 @@ describe("the head-move pass: PRowlet's earlier draft is still pending", () => {
   })
 })
 
-describe('the head-move pass: after a needs-you, only while the owner is still asked or reviewed it himself', () => {
+describe('the head-move pass: after a needs-you, only while the owner is still asked or reviewed it themselves', () => {
   const REMOVED =
     'the head moved after a needs-you, but you are no longer a requested reviewer and did not review it: no re-review is queued'
   const reviewsRead = (r: ReturnType<typeof rig>, n: number): number =>
@@ -623,14 +623,14 @@ describe('the head-move pass: after a needs-you, only while the owner is still a
     assert.deepEqual([report.queued, rereviewJobs().length, reviewsRead(r, 62)], [1, 1, 0])
   })
 
-  it('asked through a team he belongs to counts as still requested', async () => {
+  it('asked through a team they belong to counts as still requested', async () => {
     const r = rig({ 63: { head: sha(0xee), users: [], teams: [TEAM_CORE] } })
     store.patchState({ teamIds: [TEAM_CORE] })
     speak(63, 'needs_you', sha(0xa0 + 63))
     assert.equal((await headMovePass(r.deps)).queued, 1)
   })
 
-  it('a team request that cannot be matched because his teams are unreadable counts as still asked', async () => {
+  it('a team request that cannot be matched because their teams are unreadable counts as still asked', async () => {
     const r = rig({ 70: { head: sha(0xee), users: [], teams: [TEAM_CORE] } })
     store.patchState({ teamIds: null })
     speak(70, 'needs_you', sha(0xa0 + 70))
@@ -639,7 +639,7 @@ describe('the head-move pass: after a needs-you, only while the owner is still a
     assert.ok(!lines().includes(REMOVED))
   })
 
-  it('left the list by reviewing it himself: re-reviews', async () => {
+  it('left the list by reviewing it themselves: re-reviews', async () => {
     const mine = { id: 9, state: 'COMMENTED', user: { login: OWNER }, body: 'looks fine' }
     const r = rig({ 64: { head: sha(0xee), users: [] } }, { 64: [mine] })
     speak(64, 'needs_you', sha(0xa0 + 64))
@@ -647,7 +647,7 @@ describe('the head-move pass: after a needs-you, only while the owner is still a
     assert.deepEqual([report.queued, rereviewJobs().length, reviewsRead(r, 64)], [1, 1, 1])
   })
 
-  it("someone else's review does not count as his own", async () => {
+  it("someone else's review does not count as their own", async () => {
     const theirs = { id: 9, state: 'APPROVED', user: { login: 'sam-author' }, body: 'lgtm' }
     const r = rig({ 65: { head: sha(0xee), users: [] } }, { 65: [theirs] })
     speak(65, 'needs_you', sha(0xa0 + 65))
@@ -676,7 +676,7 @@ describe('the head-move pass: after a needs-you, only while the owner is still a
     assert.ok(!lines().includes(REMOVED))
   })
 
-  it('a dry run predicts the stop: nothing would be queued for a pull request he was removed from', async () => {
+  it('a dry run predicts the stop: nothing would be queued for a pull request they were removed from', async () => {
     const r = rig({ 69: { head: sha(0xee), users: [] } })
     speak(69, 'needs_you', sha(0xa0 + 69))
     const report = await headMovePass({ ...r.deps, dry: true })
@@ -716,7 +716,7 @@ describe('a re-review job at claim', () => {
     )
     await headMovePass(r.deps)
     assert.equal(rereviewJobs().length, 1)
-    // GitHub drops the owner from the requested reviewers once he has reviewed: by the claim he is off the list
+    // GitHub drops the owner from the requested reviewers once they have reviewed: by the claim they are off the list
     r.gh.on(
       '/repos/acme/api/pulls/30',
       json(200, pullJson({ number: 30, head: sha(0xee), users: [], ...over })),

@@ -2730,6 +2730,92 @@ describe('runPanel: the top-up pass', () => {
     })
   })
 
+  describe('a trace candidate and the decision to run it', () => {
+    const minor = JSON.stringify({ findings: [raw('f1', 11, 'minor')] })
+    const traceMinor = onlyA(minor)
+    const traceOpts = (over: Partial<PanelOptions> = {}): PanelOptions => ({
+      ...DEFAULT_PANEL_OPTIONS,
+      trace: true,
+      topup: 'for_approval',
+      approvalPossible: true,
+      ...over,
+    })
+
+    it('runs when only the trace reported a finding above a nit, and what it reads counts', async () => {
+      const { deps, calls, left } = setup([traceMinor, onlyA(), onlyA(), onlyB(), agree, confirmed])
+      const panel = panelOf(await runPanel(deps, request, traceOpts()))
+      assert.equal(calls.length, 6)
+      assert.equal(left(), 0)
+      assert.ok(panel.passRecords.some((record) => record.pass === 'top-up'))
+      assert.deepEqual(panel.coverage.filesNotRead, [])
+    })
+
+    it('is skipped under refuted_holds_approval = "all": the trace candidate may hold the approval', async () => {
+      const { deps, calls } = setup([traceMinor, onlyA(), onlyA(), agree, confirmed])
+      const panel = panelOf(
+        await runPanel(deps, request, traceOpts({ refutedHoldsApproval: 'all' })),
+      )
+      assert.equal(calls.length, 5)
+      assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
+      assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+    })
+
+    it('runs for a lens minor by default: the verifier may lower it to a nit, which holds nothing', async () => {
+      for (const refutedHoldsApproval of ['lens', 'all'] as const) {
+        const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), onlyB(), agree, confirmed])
+        const panel = panelOf(await runPanel(deps, request, traceOpts({ refutedHoldsApproval })))
+        assert.equal(calls.length, 6, refutedHoldsApproval)
+        assert.ok(
+          panel.passRecords.some((record) => record.pass === 'top-up'),
+          refutedHoldsApproval,
+        )
+        assert.deepEqual(panel.coverage.filesNotRead, [], refutedHoldsApproval)
+      }
+    })
+
+    it('is skipped for a lens minor under lowered_holds_approval = true: a lowered nit would still hold', async () => {
+      const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), agree, confirmed])
+      const panel = panelOf(
+        await runPanel(deps, request, traceOpts({ loweredHoldsApproval: true })),
+      )
+      assert.equal(calls.length, 5)
+      assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
+      assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+    })
+
+    it('is skipped for a lens major or blocker, whatever the settings', async () => {
+      const settings: Partial<PanelOptions>[] = [
+        {},
+        { loweredHoldsApproval: true },
+        { refutedHoldsApproval: 'all' },
+        { loweredHoldsApproval: true, refutedHoldsApproval: 'all' },
+      ]
+      for (const severity of ['major', 'blocker'] as const) {
+        for (const over of settings) {
+          const label = `${severity} ${JSON.stringify(over)}`
+          const found = JSON.stringify({ findings: [raw('f1', 11, severity)] })
+          const { deps, calls } = setup([onlyA(), onlyA(found), onlyA(), agree, confirmed])
+          const panel = panelOf(await runPanel(deps, request, traceOpts(over)))
+          assert.equal(calls.length, 5, label)
+          assert.ok(
+            panel.passRecords.every((record) => record.pass !== 'top-up'),
+            label,
+          )
+        }
+      }
+    })
+
+    it('runs for a trace candidate under lowered_holds_approval = true: that setting is about lens findings', async () => {
+      const { deps, calls } = setup([traceMinor, onlyA(), onlyA(), onlyB(), agree, confirmed])
+      const panel = panelOf(
+        await runPanel(deps, request, traceOpts({ loweredHoldsApproval: true })),
+      )
+      assert.equal(calls.length, 6)
+      assert.ok(panel.passRecords.some((record) => record.pass === 'top-up'))
+      assert.deepEqual(panel.coverage.filesNotRead, [])
+    })
+  })
+
   describe('a top-up that does not finish', () => {
     const nit = JSON.stringify({ findings: [raw('f1', 11, 'nit', { title: 'LENS nit' })] })
     const lensesWithNit = () => [onlyA(nit), onlyA()]
@@ -3127,6 +3213,52 @@ describe('runPanel: the trace pass', () => {
     assert.equal(panel.gate, 'REVISE')
   })
 
+  describe('a refuted finding and the approval', () => {
+    const refutes = built(
+      '{"verdicts":[{"id":"F1","verdict":"refuted","reason":"src/a.ts:9 guards it"}]}',
+      0.1,
+      ['src/a.ts'],
+    )
+    it('a refuted trace candidate is counted apart and holds only with refuted_holds_approval = "all"', async () => {
+      const { deps } = setup([major, normal, normal, agree, refutes])
+      const panel = panelOf(await runPanel(deps, request, withTrace))
+      assert.equal(panel.dropped[0]?.lens, 'trace')
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      assert.deepEqual([verdict.verdict.dropped, verdict.verdict.refutedTrace], [1, 1])
+      assert.equal(decisionOf(panel).kind, 'approve')
+      assert.equal(decisionOf(panel, false, 'all').kind, 'comment')
+    })
+
+    it('control: a refuted lens finding is not counted as a trace one and holds by default', async () => {
+      const { deps } = setup([major, normal, agree, refutes])
+      const panel = panelOf(await runPanel(deps, request))
+      assert.equal(panel.dropped[0]?.lens, 'correctness')
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      assert.deepEqual([verdict.verdict.dropped, verdict.verdict.refutedTrace], [1, 0])
+      assert.equal(decisionOf(panel).kind, 'comment')
+    })
+
+    it('an unsure trace candidate is a question, not a refuted one, and holds under both values', async () => {
+      const unsureAnswer = built(
+        '{"verdicts":[{"id":"F1","verdict":"unsure","reason":"the other side"}]}',
+        0.1,
+        ['src/a.ts'],
+      )
+      const { deps } = setup([major, normal, normal, agree, unsureAnswer])
+      const panel = panelOf(await runPanel(deps, request, withTrace))
+      const verdict = panelVerdict(panel)
+      assert.ok(verdict.ok)
+      assert.deepEqual(
+        [verdict.verdict.questions, verdict.verdict.dropped, verdict.verdict.refutedTrace],
+        [1, 0, 0],
+      )
+      assert.notEqual(decisionOf(panel).kind, 'approve')
+      assert.notEqual(decisionOf(panel, false, 'all').kind, 'approve')
+    })
+  })
+
   it('does not fail the review when it fails, and the lens record says it did not finish', async () => {
     const { deps, calls } = setup(['{"type":"sys', normal, normal])
     const result = await runPanel(deps, request, withTrace)
@@ -3326,6 +3458,34 @@ describe('runPanel: the refuter’s verdicts', () => {
     assert.equal(panel.dropped.length, 1)
   })
 
+  it('a claim about code outside the repository is refuted, not left as a question', async () => {
+    const reason = 'depends only on code outside the repository'
+    const { deps } = majorFirst(
+      built(`{"verdicts":[{"id":"F1","verdict":"refuted","reason":"${reason}"}]}`, 0.1, [
+        'src/a.ts',
+      ]),
+    )
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(panel.dropped[0]?.verdict, 'refuted')
+    assert.equal(panel.dropped[0]?.verifierReason, reason)
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.questions, 0)
+  })
+
+  it('control: the same claim answered unsure is a question', async () => {
+    const { deps } = majorFirst(
+      built('{"verdicts":[{"id":"F1","verdict":"unsure","reason":"the other service"}]}', 0.1, [
+        'src/a.ts',
+      ]),
+    )
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(panel.dropped[0]?.verdict, 'unsure')
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.questions, 1)
+  })
+
   it('lists a finding corrected from above a nit to a nit with the nits, marked lowered', async () => {
     const { deps } = majorFirst(
       built(
@@ -3442,7 +3602,11 @@ describe('runPanel: the refuter’s verdicts', () => {
 })
 
 /** What the publication policy decides for this panel on a repository that posts and approves, every approval gate open. */
-function decisionOf(panel: PanelResult): Decision {
+function decisionOf(
+  panel: PanelResult,
+  loweredHolds = false,
+  refutedHolds: 'lens' | 'all' = 'lens',
+): Decision {
   const verdict = panelVerdict(panel)
   assert.ok(verdict.ok)
   if (!verdict.ok) throw new Error('unreachable')
@@ -3466,7 +3630,11 @@ function decisionOf(panel: PanelResult): Decision {
       files: [{ path: 'src/a.ts', oldPath: null, changedLines: ['+const a = 1'] }],
       preTrust: { hit: false, signals: [] },
       publish: 'post',
-      approval: openApproval(head),
+      approval: {
+        ...openApproval(head),
+        loweredHoldsApproval: loweredHolds,
+        refutedHoldsApproval: refutedHolds,
+      },
     },
     true,
   )
@@ -4016,7 +4184,7 @@ describe('runPanel: the tie-break pass', () => {
     })
   })
 
-  describe('a finding the tie-break settled as a nit is never approved by the policy', () => {
+  describe('a finding the tie-break settled as a nit is not approved with lowered_holds_approval on', () => {
     const noApproval = (decision: Decision) => assert.notEqual(decision.kind, 'approve')
     const lone = {
       correctness: [raw('f1', 11, 'major')],
@@ -4028,28 +4196,46 @@ describe('runPanel: the tie-break pass', () => {
       const r = run({ ...lone, judge: settledAs('nit') })
       const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
       assert.deepEqual([panel.gate, panel.nits.map((f) => f.lowered)], ['PASS', [true]])
-      noApproval(decisionOf(panel))
+      noApproval(decisionOf(panel, true))
+    })
+
+    it('by default a lowered nit is approved beside, a dropped finding still is not', async () => {
+      const lowered = panelOf(
+        await runPanel(run({ ...lone, judge: settledAs('nit') }).deps, request, tiebreakOn),
+      )
+      assert.deepEqual([lowered.gate, lowered.nits.map((f) => f.lowered)], ['PASS', [true]])
+      assert.equal(decisionOf(lowered).kind, 'approve')
+      assert.equal(decisionOf(lowered, true).kind, 'comment')
+      const dropped = panelOf(
+        await runPanel(
+          run({ ...split, verdict: 'refuted', judge: settledAs('nit') }).deps,
+          request,
+          tiebreakOn,
+        ),
+      )
+      assert.equal(dropped.dropped.length, 1)
+      assert.notEqual(decisionOf(dropped).kind, 'approve')
     })
 
     it('a group whose serious member the refuter let stand', async () => {
       const r = run({ ...split, judge: settledAs('nit') })
       const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
       assert.equal(panel.gate, 'PASS')
-      noApproval(decisionOf(panel))
+      noApproval(decisionOf(panel, true))
     })
 
     it('a group with a member the refuter dropped', async () => {
       const r = run({ ...split, verdict: 'refuted', judge: settledAs('nit') })
       const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
       assert.equal(panel.dropped.length, 1)
-      noApproval(decisionOf(panel))
+      noApproval(decisionOf(panel, true))
     })
 
     it('a group with a member the refuter corrected down to a nit', async () => {
       const r = run({ ...split, correction: 'nit', judge: settledAs('nit') })
       const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
       assert.ok(panel.nits.every((f) => f.lowered))
-      noApproval(decisionOf(panel))
+      noApproval(decisionOf(panel, true))
     })
 
     it('control: a review with nothing lowered is approved by the same input', async () => {

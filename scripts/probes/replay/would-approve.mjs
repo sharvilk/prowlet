@@ -5,17 +5,23 @@
 // from the panel's result, and the real pre-trust scan result, and with no `publish` setting and no approval facts
 // (no owner's switch, no pull request state). Those are gates of their own, so the policy cannot return `approve` for
 // this input, and the one thing that separates it from an approval is exactly what the measure answers about: the
-// review itself. The review WOULD have been approved exactly when the decision is one of two rows of the policy's
-// table and every required changed file was read in full (`unreadFiles` is 0: the full-read guard is on by default):
+// review itself. The review WOULD have been approved exactly when every required changed file was read in full
+// (`unreadFiles` is 0: the full-read guard is on by default) and the decision is one of three rows of the policy's table:
 //
 //   silent / clean_pass_not_approved   a clean PASS: the approve row is skipped only because a gate outside the review stands
 //   draft  / nits                      a PASS with nits only: the approve row is skipped, nits go in a draft
+//   draft  / dropped_findings          only when every dropped finding is a refuted trace candidate (`dropped` equals
+//                                      `refutedTrace`), no question, no blocking finding and a PASS: without a publish
+//                                      setting the policy keeps such a review as a draft, while a repository that posts
+//                                      goes on to the approval rows, and a refuted trace candidate holds nothing under
+//                                      the default `refuted_holds_approval = "lens"`
 //
-// Both rows were re-derived from decideAfterWho in src/core/publication-policy.ts: every row before them
-// (repository mismatch, moved head, pre-trust hit, too big, redactions, forbidden tool, gate reasons,
-// inconsistent PASS, STOP, sensitive or non-ordinary files, REVISE, dropped findings, findings the verifier lowered to a
-// nit) returns first, and
-// after the approval-gates test only the nits row and the clean-PASS row are left.
+// The rows were re-derived from decideAfterWho in src/core/publication-policy.ts: every row before them
+// (repository mismatch, moved head, pre-trust hit, too big, forbidden tool, gate reasons, inconsistent PASS, STOP,
+// sensitive files (the measure passes `sensitiveFiles: 'hold'`, so they never count), REVISE, a dropped finding a lens
+// reported or a question) returns first; a redaction never changes a decision, and a finding the verifier lowered to a nit
+// holds an approval only under `lowered_holds_approval = true`, which this input does not set, so it is one more nit;
+// files that are neither source nor docs are posted, and the measure's stand-in file list is ordinary anyway.
 // Nothing here imports or calls `decideWithSwitch`, and there is no switch override anywhere.
 //
 // Pure: the core functions come in as `core` ({ decidePublication, panelVerdict }), so the same code runs
@@ -36,6 +42,15 @@ const TRUSTED_FACTS = {
 
 /** What the policy decided, as a short label; the reason is a fixed code, never text from the pull request. */
 export const labelOf = (decision) => `${decision.kind} / ${decision.reason}`
+
+/** A draft kept only because refuted trace candidates were dropped: the approval rows would follow for a repository that posts. */
+const onlyRefutedTrace = (decision, verdict) =>
+  decision.kind === 'draft' &&
+  decision.reason === 'dropped_findings' &&
+  verdict.gate === 'PASS' &&
+  verdict.blocking === 0 &&
+  verdict.questions === 0 &&
+  verdict.dropped - verdict.refutedTrace === 0
 
 export function isApprovalRow(decision) {
   return (
@@ -62,6 +77,8 @@ export function wouldApproveOf(core, { panel, preTrust, files }) {
     paused: false,
     files: files ?? ORDINARY_STUB,
     preTrust,
+    // a sensitive file is never approved: with "hold" it is not one of the two approval rows below
+    approval: { sensitiveFiles: 'hold' },
   })
   if (decision.kind === 'approve') {
     // The measure's input carries no publish setting or approval facts, so the policy cannot approve it; if it does,
@@ -73,7 +90,8 @@ export function wouldApproveOf(core, { panel, preTrust, files }) {
   // The full-read guard is part of the review: with every repository's default (guard on), a review that left a
   // required changed file unread is not one the product would approve, whatever row the policy gave it.
   const fullyRead = built.verdict.unreadFiles === 0
-  return { wouldApprove: isApprovalRow(decision) && fullyRead, decision, why: labelOf(decision) }
+  const row = isApprovalRow(decision) || onlyRefutedTrace(decision, built.verdict)
+  return { wouldApprove: row && fullyRead, decision, why: labelOf(decision) }
 }
 
 /** How many of the runs would have been approved. */

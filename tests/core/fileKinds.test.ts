@@ -10,8 +10,8 @@ describe('classifyPath', () => {
     ['.github/actions/setup/action.yml', ['ci']],
     ['.circleci/config.yml', ['ci']],
     ['.gitlab-ci.yml', ['ci']],
-    ['Dockerfile', ['ci']],
-    ['services/api/Dockerfile.prod', ['ci']],
+    ['Dockerfile', ['infrastructure']],
+    ['services/api/Dockerfile.prod', ['infrastructure']],
     ['package.json', ['dependency_manifest']],
     ['apps/web/package.json', ['dependency_manifest']],
     ['requirements-dev.txt', ['dependency_manifest']],
@@ -29,8 +29,8 @@ describe('classifyPath', () => {
     ['certs/server.pem', ['secrets']],
     ['config/secrets.yml', ['secrets']],
     ['aws-credentials.json', ['secrets']],
-    ['CODEOWNERS', ['codeowners']],
-    ['.github/CODEOWNERS', ['codeowners']],
+    ['CODEOWNERS', ['repo_settings']],
+    ['.github/CODEOWNERS', ['repo_settings']],
     ['.github/dependabot.yml', ['repo_settings']],
     ['.gitmodules', ['repo_settings']],
     ['REVIEW.md', ['agent_instructions']],
@@ -38,8 +38,34 @@ describe('classifyPath', () => {
     ['.claude/settings.json', ['agent_instructions']],
     ['infra/main.tf', ['infrastructure']],
     ['terraform/vars.txt', ['infrastructure']],
-    ['prod.tfvars', ['secrets', 'infrastructure']],
+    ['prod.tfvars', ['infrastructure']],
     ['PACKAGE.JSON', ['dependency_manifest']],
+    ['Package.swift', ['dependency_manifest']],
+    ['app/pubspec.yaml', ['dependency_manifest']],
+    ['docker-compose.yml', ['infrastructure']],
+    ['charts/app/templates/service.yaml', ['infrastructure']],
+    ['alembic/versions/0001_add_users.py', ['migration']],
+    ['.vscode/tasks.json', ['auto_run']],
+    ['.devcontainer/devcontainer.json', ['auto_run']],
+    ['.envrc', ['auto_run']],
+    ['packages/app/.vscode/tasks.json', ['auto_run']],
+    ['apps/web/.devcontainer/devcontainer.json', ['auto_run']],
+    ['services/api/.envrc', ['auto_run']],
+    ['sub/.vscode/launch.json', ['auto_run']],
+    ['sub/.vscode/settings.json', ['auto_run']],
+    ['sub/.idea/runConfigurations/app.xml', ['auto_run']],
+    ['sub/.devcontainer.json', ['auto_run']],
+    ['services/api/.circleci/config.yml', ['ci']],
+    ['services/api/.buildkite/pipeline.yml', ['ci']],
+    ['deploy/cfn/stack.yml', ['infrastructure']],
+    ['cfn/stack.yml', ['infrastructure']],
+    ['docs/copilot-instructions.md', ['agent_instructions']],
+    ['src/secret_key.py', ['secrets']],
+    ['app/db_credentials.rb', ['secrets']],
+    ['src/config.secrets.ts', ['secrets']],
+    ['src/passwords.go', ['secrets']],
+    ['Makefile', ['auto_run']],
+    ['conftest.py', ['auto_run']],
   ]
   for (const [path, kinds] of table) {
     it(`${path} is ${kinds.join(' and ')}`, () => {
@@ -66,13 +92,38 @@ describe('classifyPath', () => {
       'README.md',
       'src/index.ts',
       'owners.md',
+      'docs/vscode-tasks.md',
+      'src/circleci-notes.md',
+      'src/cfn-helper.ts',
     ]
     for (const path of lookAlikes) assert.deepEqual(classifyPath(path), [], path)
   })
 
+  it('a Helm chart folder is infrastructure when its Chart.yaml changes with it', () => {
+    assert.deepEqual(
+      riskFiles(['deploy/app/Chart.yaml', 'deploy/app/values.yaml']).map((f) => f.kind),
+      ['infrastructure', 'infrastructure'],
+    )
+  })
+
+  it('a pull request that changes only one of these files has something on the risk list', () => {
+    for (const path of [
+      'Package.swift',
+      'pubspec.yaml',
+      'docker-compose.yml',
+      'alembic/env.py',
+      '.envrc',
+    ]) {
+      assert.equal(riskFiles([path]).length, 1, path)
+    }
+  })
+
+  it('formatter settings are not on the risk list', () => {
+    assert.deepEqual(riskFiles(['.prettierrc', '.editorconfig']), [])
+  })
+
   it('lists one entry per path and kind', () => {
     assert.deepEqual(riskFiles(['src/a.ts', 'prod.tfvars', 'package.json']), [
-      { path: 'prod.tfvars', kind: 'secrets' },
       { path: 'prod.tfvars', kind: 'infrastructure' },
       { path: 'package.json', kind: 'dependency_manifest' },
     ])

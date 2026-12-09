@@ -138,7 +138,123 @@ describe('redactSecrets', () => {
     const once = redactSecrets(chain)
     assert.equal(once.count, 3)
     assert.ok(!once.text.includes(secrets.awsSecret.slice(0, 20)))
-    assert.deepEqual(redactSecrets(once.text), { text: once.text, count: 0 })
+    assert.deepEqual(redactSecrets(once.text), { text: once.text, count: 0, kinds: {} })
+  })
+
+  it('counts every hit by kind, never by value', () => {
+    const r = redactSecrets(`${secrets.github} ${secrets.awsKey} password: "hunter2hunter2"`)
+    assert.deepEqual(r.kinds, { 'github-token': 1, 'aws-access-key': 1, secret: 1 })
+    assert.equal(
+      Object.values(r.kinds).reduce((a, b) => a + b, 0),
+      r.count,
+    )
+    assert.equal(redactHomePaths('see /Users/jo/app and ~/x/y').count, 2)
+    assert.deepEqual(redactHomePaths('see /Users/jo/app and ~/x/y').kinds, { 'home-path': 2 })
+    assert.deepEqual(redactSecrets('nothing here').kinds, {})
+  })
+
+  it('leaves a quoted value that is plainly not a secret, and still redacts the real ones', () => {
+    for (const text of [
+      "FAKE_API_TOKEN = 'fake-token-for-tests'",
+      'api_key: "your-key-here"',
+      'password: "changeme"',
+      'api_key: "placeholder"',
+      'auth: "${AUTH_TOKEN}"',
+      'password: "{{ vault.password }}"',
+      'api_key: "<your api key>"',
+      'password: "$DB_PASSWORD"',
+      'password: "%DB_PASSWORD%"',
+      '"credential_expires_at": "2026-12-09T10:00:00Z"',
+      'token_expires: "2026-12-09"',
+      'secret_version: "20251209"',
+      'auth_timeout: "30.5"',
+      'api_token: "fake-token-for-tests"',
+      'api_key: "<your-api-key>"',
+      'token: "${API_TOKEN}"',
+      'timeout_secret_ms: "3000"',
+    ]) {
+      assert.equal(redactSecrets(text).count, 0, text)
+    }
+    for (const text of [
+      'password: "hunter2hunter2"',
+      `STRIPE_TEST_API_KEY = '${'sk_' + 'test_'}${rnd(ALNUM, 24, 17)}'`,
+      "API_TOKEN = 'test-9f8e7d6c5b4a'",
+      'secret: "Example-Value-1234"',
+      'token = "dummy_value_12345"',
+      'mock_secret: "mock-9f8e7d6c5b4a3"',
+      'sample_api_key: "sample-9f8e7d6c5b4a3"',
+    ]) {
+      assert.equal(redactSecrets(text).count, 1, text)
+    }
+  })
+
+  it('a value is left unmasked only when it is plainly a placeholder', () => {
+    for (const text of [
+      'secret: "{password: hunter2xx, host: example.com}"',
+      'password: "fake-Pa55w0rd-9xK"',
+      'password: "myexample#2024Zq"',
+      'redis_password: "redis://:Pa55w0rd@example.com:6379"',
+      'password: "<hunter2>"',
+      'password: "123456"',
+      'auth_pin: "482193"',
+      'api_key: "4815162342"',
+      'token: "12345678"',
+      'password_hint: "123456"',
+      'secret_key: "20481516"',
+      'api_token: "fake token here"',
+      'token: "fake-REDACTED-secret"',
+    ]) {
+      const r = redactSecrets(text)
+      assert.ok(r.count >= 1, text)
+      assert.ok(r.text.includes('REDACTED-'), r.text)
+    }
+    assert.ok(
+      !redactSecrets('secret: "{password: hunter2xx, host: example.com}"').text.includes('hunter2'),
+    )
+    assert.ok(!redactSecrets('password: "fake-Pa55w0rd-9xK"').text.includes('Pa55w0rd'))
+  })
+
+  it('a template variable name is left and a number is left only under a name that says it is a quantity', () => {
+    for (const text of [
+      'password: "{{ vault_password }}"',
+      'token: "{{api.token}}"',
+      'api_key: "<your-token>"',
+      'retry_token_count: "5"',
+      'token_ttl: "3600"',
+      'authTimeoutMs: "30000"',
+      'config.auth.port: "8443"',
+    ]) {
+      assert.equal(redactSecrets(text).count, 0, text)
+    }
+  })
+
+  it('a template reference is an upper-case environment name only', () => {
+    assert.equal(redactSecrets('password: "$unshine2024"').count, 1)
+    assert.equal(redactSecrets('password: "%Passw0rd%"').count, 1)
+    assert.equal(redactSecrets('token: "${api_token}"').count, 1)
+    assert.equal(redactSecrets('token: "${API_TOKEN}"').count, 0)
+    assert.equal(redactSecrets('token: "$API_TOKEN"').count, 0)
+  })
+
+  it('a quoted value that a rule partly masked is not skipped whole', () => {
+    const conn = `connection_secret: "Server=prod;Password=Pa55w0rd!;ApiKey=${secrets.openai}"`
+    const r = redactSecrets(conn)
+    assert.ok(!r.text.includes('Pa55w0rd'), r.text)
+    assert.ok(!r.text.includes(secrets.openai), r.text)
+    const tail = redactSecrets(`token: "${secrets.github}:tail"`)
+    assert.equal(tail.text, 'token: "REDACTED-secret"')
+    const named = redactSecrets('db_password_url: "Server=db.example-corp.net;Password=Pa55w0rd!"')
+    assert.ok(!named.text.includes('Pa55w0rd'), named.text)
+  })
+
+  it('the specific token rules redact whatever words the value holds', () => {
+    for (const text of [
+      `fake_token = '${secrets.github}'`,
+      `example: ${secrets.github}`,
+      `dummy ${secrets.awsKey}`,
+    ]) {
+      assert.ok(redactSecrets(text).count >= 1, text)
+    }
   })
 
   it('counts every hit', () => {

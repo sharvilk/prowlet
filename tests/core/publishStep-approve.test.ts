@@ -9,11 +9,21 @@ import {
   NOT_APPROVED_SENTENCES,
   publicNotApprovedSentence,
 } from '../../src/core/approvalGates.js'
+import { NEEDS_YOU_SUMMARIES } from '../../src/core/publication-policy.js'
 import { markerFor } from '../../src/core/marker.js'
 import { NOT_POSTED_SUMMARIES } from '../../src/core/publisher.js'
 import type { PublishStepResult } from '../../src/core/publishStep.js'
 import { clearState } from '../approvalFixtures.js'
-import { HEAD, blocker, build, major, nit, outcomeOf } from '../publishStepRig.js'
+import {
+  HEAD,
+  NOT_ORDINARY_DIFF,
+  WORKFLOW_DIFF,
+  blocker,
+  build,
+  major,
+  nit,
+  outcomeOf,
+} from '../publishStepRig.js'
 import type { Setup } from '../publishStepRig.js'
 import { OWNER, TEAM_CORE } from '../fixtures/github.js'
 import { parseWatchConfig, resolveRepo } from '../../src/core/watch-scope.js'
@@ -417,13 +427,117 @@ describe('the decision: each gate on its own, the Comment says which', () => {
     )
   })
 
-  it('a pull request that needs the owner is not approved: a workflow file', async () => {
-    const t = build({
+  describe('a change with a sensitive file', () => {
+    const sensitive = (over: Setup = {}): Setup => ({
       ...APPROVE,
-      outcome: { ...outcomeOf(), diff: (await import('../publishStepRig.js')).WORKFLOW_DIFF },
+      outcome: { ...outcomeOf(), diff: WORKFLOW_DIFF },
+      ...over,
     })
-    await t.step()
-    assert.deepEqual(t.w.approved(), [])
+
+    it('is posted as the short Comment and never approved, the author told neutrally and the owner which kind', async () => {
+      const t = build(sensitive())
+      const step = await t.step()
+      assert.deepEqual(t.w.approved(), [])
+      assert.deepEqual(t.w.created(), [])
+      assert.equal(t.w.commented().length, 1)
+      const body = t.w.commented()[0]?.body ?? ''
+      assert.ok(
+        body.includes(`Not approved because: ${publicNotApprovedSentence('sensitive_files', [])}.`),
+        body,
+      )
+      assert.ok(body.includes('approving is left to the reviewer'), body)
+      assert.ok(!body.includes('always need your own approval'), body)
+      assert.equal(step.notification?.kind, 'posted')
+      assert.equal(
+        step.notification?.summary,
+        `Not approved because: ${NOT_APPROVED_SENTENCES.sensitive_files} (this change touches a CI workflow).`,
+      )
+      assert.equal(step.outcome?.kind, 'posted')
+    })
+
+    it('names the kind of file it touched: a dependency manifest', async () => {
+      const diff = WORKFLOW_DIFF.replaceAll('.github/workflows/ci.yml', 'package.json')
+      const step = await build(sensitive({ outcome: { ...outcomeOf(), diff } })).step()
+      assert.match(
+        step.notification?.summary ?? '',
+        /\(this change touches a dependency manifest\)\.$/,
+      )
+    })
+
+    it('with findings posts the Comment with its findings', async () => {
+      const t = build(sensitive({ outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }) }))
+      const step = await t.step()
+      assert.deepEqual(t.w.approved(), [])
+      assert.equal(t.w.commented().length, 1)
+      assert.equal(step.notification?.kind, 'posted')
+      assert.ok(!(t.w.commented()[0]?.body ?? '').includes('No blocking findings'))
+    })
+
+    it('leaves no approval hold, even where the state alone would have held an approval', async () => {
+      const t = build(sensitive({ prState: clearState(HEAD, { checks: 'pending' }) }))
+      const step = await t.step()
+      assert.deepEqual(t.w.approved(), [])
+      assert.equal(step.outcome?.holdsApproval, undefined)
+    })
+
+    it('never approves with every gate open, whatever the other settings say', async () => {
+      for (const setting of [undefined, 'post', 'hold'] as const) {
+        for (const lowered of [undefined, false, true]) {
+          const t = build(
+            sensitive({
+              ...(setting === undefined ? {} : { sensitiveFiles: setting }),
+              ...(lowered === undefined ? {} : { loweredHoldsApproval: lowered }),
+              acceptStale: true,
+              holdForOthers: false,
+              requireFullRead: false,
+            }),
+          )
+          await t.step()
+          assert.deepEqual(t.w.approved(), [], `${setting} ${lowered}`)
+          assert.equal(t.logs.length, 0)
+        }
+      }
+    })
+
+    it('under sensitive_files = "hold" goes to the owner as before: a private notice, nothing posted', async () => {
+      const t = build(sensitive({ sensitiveFiles: 'hold' }))
+      const step = await t.step()
+      assert.deepEqual([t.w.approved(), t.w.commented()], [[], []])
+      assert.equal(step.notification?.kind, 'needs_you')
+      assert.equal(step.notification?.summary, NEEDS_YOU_SUMMARIES.sensitive_files)
+    })
+  })
+
+  describe('a change to a file that is neither source nor docs', () => {
+    const unusual = (over: Setup = {}): Setup => ({
+      ...APPROVE,
+      outcome: { ...outcomeOf(), diff: NOT_ORDINARY_DIFF },
+      ...over,
+    })
+
+    it('is approved when nothing else holds', async () => {
+      const t = build(unusual())
+      await t.step()
+      assert.equal(t.w.approved().length, 1)
+    })
+
+    it('with findings is posted as a Comment', async () => {
+      const t = build(
+        unusual({ outcome: outcomeOf({ kept: [blocker()], diff: NOT_ORDINARY_DIFF }) }),
+      )
+      const step = await t.step()
+      assert.deepEqual(t.w.approved(), [])
+      assert.equal(t.w.commented().length, 1)
+      assert.equal(step.notification?.kind, 'posted')
+    })
+
+    it('under unusual_files = "hold" is not approved and goes to the owner', async () => {
+      const t = build(unusual({ unusualFiles: 'hold' }))
+      const step = await t.step()
+      assert.deepEqual([t.w.approved(), t.w.commented()], [[], []])
+      assert.equal(step.notification?.kind, 'needs_you')
+      assert.equal(step.notification?.summary, NEEDS_YOU_SUMMARIES.files_not_ordinary)
+    })
   })
 
   it('a Comment held back by the state alone leaves a hold for the head-move pass; any other reason does not', async () => {
@@ -517,6 +631,16 @@ describe('between the decision and the write, every gate is read again', () => {
     const back = build({ ...APPROVE, requireFullRead: false, outcome: unread })
     await assertCommentInstead(back, '1 changed file was reviewed from the diff only')
     assert.equal(back.logs.length, 0, 'no record of an approval that was never written')
+  })
+
+  it('a lowered nit approves by default, and holds the approval with lowered_holds_approval on', async () => {
+    const lowered = outcomeOf({ lowered: [major()] })
+    const byDefault = build({ ...APPROVE, outcome: lowered })
+    await byDefault.step()
+    assert.equal(byDefault.w.approved().length, 1)
+    const holding = build({ ...APPROVE, loweredHoldsApproval: true, outcome: lowered })
+    await assertCommentInstead(holding, 'approving is left to the reviewer')
+    assert.equal(holding.logs.length, 0)
   })
 
   it('where the Comment’s own look still allows it, the Comment is posted and says why it is not an approval', async () => {

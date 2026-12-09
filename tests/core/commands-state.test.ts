@@ -1367,7 +1367,7 @@ describe('prowlet pause and resume', () => {
 })
 
 describe('prowlet approvals', () => {
-  const CONFIG_WITH = `${WATCH_ALL}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n[repos."acme/web"]\napprove = true\nhold_for_others = false\n[repos."acme/docs"]\npublish = "post"\n`
+  const CONFIG_WITH = `${WATCH_ALL}[repos."acme/api"]\napprove = true\npublish = "post"\naccept_stale_approval = true\n[repos."acme/web"]\napprove = true\nhold_for_others = false\nlowered_holds_approval = true\nrefuted_holds_approval = "all"\nsensitive_files = "hold"\nunusual_files = "hold"\n[repos."acme/docs"]\npublish = "post"\n`
 
   it('turns the switch off and on in the database, says so once, and records both changes', async () => {
     const h = harness()
@@ -1425,6 +1425,13 @@ describe('prowlet approvals', () => {
       on.out,
       /repository acme\/web: .*hold_for_others off: approves over another reviewer/,
     )
+    assert.match(on.out, /repository acme\/web: .*lowered_holds_approval on/)
+    assert.match(on.out, /repository acme\/web: .*refuted_holds_approval all/)
+    assert.match(on.out, /repository acme\/web: .*sensitive_files hold/)
+    assert.match(on.out, /repository acme\/web: .*unusual_files hold/)
+    assert.doesNotMatch(on.out, /repository acme\/api: .*(sensitive|unusual)_files/)
+    assert.doesNotMatch(on.out, /repository acme\/api: .*refuted_holds_approval/)
+    assert.doesNotMatch(on.out, /repository acme\/api: .*lowered_holds_approval/)
     assert.doesNotMatch(
       on.out,
       /acme\/docs/,

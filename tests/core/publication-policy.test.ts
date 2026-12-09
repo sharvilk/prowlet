@@ -33,6 +33,7 @@ const base = (): PolicyInput => ({
     reviewedHead: HEAD,
     blocking: 0,
     dropped: 0,
+    refutedTrace: 0,
     questions: 0,
     nits: 0,
     lowered: 0,
@@ -87,6 +88,12 @@ const on = (i: PolicyInput): Decision => decideWithSwitch(i, true)
 /** Approving needs a repository that posts: the same decision with `publish = "post"`. */
 const approving = (i: PolicyInput): Decision => on({ ...i, publish: 'post' })
 const reasonOf = (d: Decision): string => d.reason
+/** The same decision for a repository that hands such pull requests to its owner (`sensitive_files` and `unusual_files` set to "hold"). */
+const holding = (i: PolicyInput): PolicyInput => ({
+  ...i,
+  approval: { ...i.approval, sensitiveFiles: 'hold', unusualFiles: 'hold' },
+})
+const onHold = (i: PolicyInput): Decision => on(holding(i))
 
 describe('the approval switch', () => {
   it('is on', () => {
@@ -242,13 +249,14 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     assert.equal(reasonOf(on(withVerdict({ gate: 'STOP' }))), 'gate_stop')
   })
 
-  it('files that always need him: needs-you', () => {
-    const d = on({ ...base(), files: [file('.github/workflows/ci.yml')] })
+  it('files that always need the owner: needs-you', () => {
+    const d = onHold({ ...base(), files: [file('.github/workflows/ci.yml')] })
     assert.equal(reasonOf(d), 'sensitive_files')
   })
 
-  it('redactions: needs-you', () => {
-    assert.equal(reasonOf(on(withVerdict({ redactions: 1 }))), 'redactions')
+  it('redactions: no row of their own, a redacted review is decided like any other', () => {
+    assert.deepEqual(on(withVerdict({ redactions: 1 })), on(withVerdict({ redactions: 0 })))
+    assert.equal(approving(withVerdict({ redactions: 2 })).kind, 'approve')
   })
 
   it('REVISE: draft', () => {
@@ -271,31 +279,157 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     })
   })
 
+  describe('a finding the verifier refuted: which ones hold an approval', () => {
+    const refuted = (
+      over: Partial<PolicyInput['verdict']>,
+      setting?: 'lens' | 'all',
+      publish: PolicyInput['publish'] = 'post',
+    ): PolicyInput => {
+      const input = withVerdict(over, { publish })
+      return {
+        ...input,
+        approval: {
+          ...input.approval,
+          ...(setting === undefined ? {} : { refutedHoldsApproval: setting }),
+        },
+      }
+    }
+    const APPROVED = { kind: 'approve', reason: 'clean_pass_opted_in' }
+    const HELD = { kind: 'comment', reason: 'no_blocking', notApproved: 'dropped' }
+
+    it('by default a refuted trace candidate holds nothing: the review approves', () => {
+      assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 })), APPROVED)
+      assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 }, 'lens')), APPROVED)
+    })
+
+    it('with "all", the same refuted trace candidate holds the approval', () => {
+      assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 }, 'all')), HELD)
+    })
+
+    it('a value the policy does not recognise takes the stricter rule: the refuted trace candidate holds', () => {
+      for (const junk of ['ALL', 'true', null, 1, '']) {
+        const input = refuted({ dropped: 1, refutedTrace: 1 })
+        const odd = {
+          ...input,
+          approval: { ...input.approval, refutedHoldsApproval: junk as unknown as 'all' },
+        }
+        assert.deepEqual(on(odd), HELD, String(junk))
+      }
+    })
+
+    it('control: absent is the default, and the refuted trace candidate holds nothing', () => {
+      assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 }, undefined)), APPROVED)
+    })
+
+    it('control: a refuted lens finding holds under "lens" and under "all"', () => {
+      for (const setting of [undefined, 'lens', 'all'] as const) {
+        assert.deepEqual(
+          on(refuted({ dropped: 1, refutedTrace: 0 }, setting)),
+          HELD,
+          String(setting),
+        )
+      }
+    })
+
+    it('a refuted lens finding beside a refuted trace candidate still holds under "lens"', () => {
+      assert.deepEqual(on(refuted({ dropped: 2, refutedTrace: 1 })), HELD)
+    })
+
+    it('an unsure trace finding is a question and holds under both values', () => {
+      for (const setting of ['lens', 'all'] as const) {
+        const d = on(refuted({ questions: 1, dropped: 0, refutedTrace: 0 }, setting))
+        assert.deepEqual(d, { kind: 'comment', reason: 'findings' }, setting)
+      }
+    })
+
+    it('a repository that does not post still gets the draft that lists the refuted trace candidate', () => {
+      for (const setting of ['lens', 'all'] as const) {
+        assert.deepEqual(on(refuted({ dropped: 1, refutedTrace: 1 }, setting, 'draft')), {
+          kind: 'draft',
+          reason: 'dropped_findings',
+        })
+      }
+    })
+
+    it('another gate still holds the approval beside a refuted trace candidate', () => {
+      const unread = refuted({ dropped: 1, refutedTrace: 1, unreadFiles: 2 })
+      assert.equal(on(unread).kind, 'comment')
+    })
+
+    it('is malformed when the count is missing, negative, fractional or above the dropped count', () => {
+      for (const bad of [undefined, -1, 0.5, Number.NaN]) {
+        const input = withVerdict({ refutedTrace: bad as unknown as number })
+        assert.equal(reasonOf(on(input)), 'malformed_verdict', String(bad))
+      }
+      assert.equal(reasonOf(on(withVerdict({ dropped: 1, refutedTrace: 2 }))), 'malformed_verdict')
+    })
+  })
+
   describe('a finding the verifier or the tie-break lowered to a nit', () => {
     const lowered = (rest: Partial<PolicyInput> = {}): PolicyInput =>
       withVerdict({ nits: 1, lowered: 1 }, { publish: 'post', ...rest })
 
-    it('holds the approval: a Comment that says so, where the review would approve', () => {
-      assert.deepEqual(on(lowered()), {
+    const holding = (rest: Partial<PolicyInput> = {}): PolicyInput => {
+      const input = lowered(rest)
+      return { ...input, approval: { ...input.approval, loweredHoldsApproval: true } }
+    }
+
+    it('by default is one more nit: the review is approved, every other gate being open', () => {
+      assert.deepEqual(on(lowered()), { kind: 'approve', reason: 'clean_pass_opted_in' })
+      const off = lowered()
+      assert.deepEqual(on({ ...off, approval: { ...off.approval, loweredHoldsApproval: false } }), {
+        kind: 'approve',
+        reason: 'clean_pass_opted_in',
+      })
+    })
+
+    it('a value the policy does not recognise takes the stricter rule: the lowered nit holds', () => {
+      for (const junk of ['false', 0, null, 'true', '']) {
+        const input = lowered()
+        const odd = {
+          ...input,
+          approval: { ...input.approval, loweredHoldsApproval: junk as unknown as boolean },
+        }
+        assert.deepEqual(
+          on(odd),
+          { kind: 'comment', reason: 'no_blocking', notApproved: 'lowered' },
+          String(junk),
+        )
+      }
+    })
+
+    it('with lowered_holds_approval on, holds the approval: a Comment that says so', () => {
+      assert.deepEqual(on(holding()), {
         kind: 'comment',
         reason: 'no_blocking',
         notApproved: 'lowered',
       })
     })
 
-    it('says the switch is off while approving is off in code', () => {
-      assert.deepEqual(decideWithSwitch(lowered(), false), {
+    it('with the setting on, says the switch is off while approving is off in code', () => {
+      assert.deepEqual(decideWithSwitch(holding(), false), {
         kind: 'comment',
         reason: 'no_blocking',
         notApproved: 'switch_off',
       })
     })
 
-    it('is a draft when the repository does not post', () => {
-      assert.deepEqual(on(lowered({ publish: 'draft' })), {
+    it('with the setting on, is a draft when the repository does not post', () => {
+      assert.deepEqual(on(holding({ publish: 'draft' })), {
         kind: 'draft',
         reason: 'lowered_findings',
       })
+    })
+
+    it('by default, a draft repository leaves the lowered nit as a plain nits draft', () => {
+      assert.deepEqual(on(lowered({ publish: 'draft' })), { kind: 'draft', reason: 'nits' })
+    })
+
+    it('by default, another gate still holds the approval beside a lowered nit', () => {
+      const input = lowered()
+      const unread = { ...input, verdict: { ...input.verdict, unreadFiles: 2 } }
+      assert.equal(on(unread).kind, 'comment')
+      assert.equal(on({ ...unread, paused: true }).kind, 'draft')
     })
 
     it('control: the same review with nothing lowered is approved', () => {
@@ -401,12 +535,12 @@ describe('ordering when two conditions hold at once', () => {
   })
 
   it('a sensitive file beats a clean pass, an opt-in and the switch', () => {
-    assert.equal(on({ ...base(), files: [file('package.json')] }).kind, 'needs-you')
+    assert.equal(onHold({ ...base(), files: [file('package.json')] }).kind, 'needs-you')
   })
 
   it('a sensitive file sends REVISE to needs-you, not a draft', () => {
     assert.equal(
-      on(withVerdict({ gate: 'REVISE' }, { files: [file('CODEOWNERS')] })).kind,
+      onHold(withVerdict({ gate: 'REVISE' }, { files: [file('CODEOWNERS')] })).kind,
       'needs-you',
     )
   })
@@ -591,6 +725,44 @@ describe('the fixed list of files, one test per kind, both ways', () => {
     }
     assert.equal(kind('src/secret-santa.ts'), null)
     assert.equal(kind('docs/environment.md'), null)
+  })
+
+  it('files that run code by themselves', () => {
+    for (const p of [
+      '.vscode/tasks.json',
+      '.vscode/launch.json',
+      '.vscode/settings.json',
+      '.idea/runConfigurations/app.xml',
+      '.devcontainer/devcontainer.json',
+      'sub/.devcontainer/Dockerfile',
+      '.devcontainer.json',
+      '.envrc',
+      'app/.envrc',
+      'packages/app/.vscode/tasks.json',
+      'apps/web/.devcontainer/devcontainer.json',
+      'services/api/.envrc',
+      'Makefile',
+      'GNUmakefile',
+      'mk/common.mk',
+      'Rakefile',
+      'Justfile',
+      'Taskfile.yml',
+      'crate/build.rs',
+      'tests/conftest.py',
+      'noxfile.py',
+    ]) {
+      assert.equal(kind(p), 'auto-run', p)
+    }
+    for (const p of [
+      '.prettierrc',
+      '.editorconfig',
+      '.vscode/extensions.json',
+      'src/make.ts',
+      'docs/Makefile.md',
+      'docs/vscode-tasks.md',
+    ]) {
+      assert.equal(kind(p), null, p)
+    }
   })
 
   it('infrastructure', () => {
@@ -823,6 +995,9 @@ describe('property: approve only when every precondition holds', () => {
   const next = mulberry32(12345)
   const rnd = (n: number): number => Math.floor(next() * n)
   const pick = <T>(xs: T[]): T => xs[rnd(xs.length)]!
+  // An absent setting is a missing key, not a key holding undefined.
+  const present = (key: string, value: unknown): Record<string, unknown> =>
+    value === undefined ? {} : { [key]: value }
   // the review-hold choices draw from their own stream
   const nextReview = mulberry32(777)
   const pickReview = <T>(xs: T[]): T => xs[Math.floor(nextReview() * xs.length)]!
@@ -849,6 +1024,7 @@ describe('property: approve only when every precondition holds', () => {
         reviewedHead: pick([HEAD, HEAD, HEAD, 'z']),
         blocking: pick([0, 0, 0, 1, -1]),
         dropped: pick([0, 0, 0, 2]),
+        refutedTrace: pick([0, 0, 0, 1, 2, 3]),
         questions: pick([0, 0, 0, 1]),
         lowered: pick([0, 0, 0, 1]),
         nits: pick([0, 0, 0, 4]),
@@ -911,6 +1087,15 @@ describe('property: approve only when every precondition holds', () => {
         ),
         acceptStaleApproval: pick([false, true]),
         holdForOthers: pickReview([true, false, false]),
+        // absent, the exact default, the other exact value, and values the policy does not recognise
+        ...present(
+          'loweredHoldsApproval',
+          pick<unknown>([undefined, false, false, true, 'false', 0, null]),
+        ),
+        ...present(
+          'refutedHoldsApproval',
+          pick<unknown>([undefined, 'lens', 'lens', 'all', 'ALL', 'true', null, 1]),
+        ),
         ownerSwitch: pick([true, true, true, false]),
         reviewedBaseRef: 'main',
       },
@@ -936,6 +1121,7 @@ describe('property: approve only when every precondition holds', () => {
         reviewedHead: m(g.verdict.reviewedHead, r.verdict.reviewedHead),
         blocking: m(g.verdict.blocking, r.verdict.blocking),
         dropped: m(g.verdict.dropped, r.verdict.dropped),
+        refutedTrace: m(g.verdict.refutedTrace, r.verdict.refutedTrace, 6),
         questions: m(g.verdict.questions, r.verdict.questions),
         lowered: m(g.verdict.lowered, r.verdict.lowered),
         nits: m(g.verdict.nits, r.verdict.nits),
@@ -968,6 +1154,14 @@ describe('property: approve only when every precondition holds', () => {
         state: m(g.approval.state, r.approval.state, 6),
         acceptStaleApproval: m(g.approval.acceptStaleApproval, r.approval.acceptStaleApproval),
         holdForOthers: m(g.approval.holdForOthers, r.approval.holdForOthers),
+        ...present(
+          'refutedHoldsApproval',
+          m(g.approval.refutedHoldsApproval, r.approval.refutedHoldsApproval, 4),
+        ),
+        ...present(
+          'loweredHoldsApproval',
+          m(g.approval.loweredHoldsApproval, r.approval.loweredHoldsApproval, 4),
+        ),
         ownerSwitch: m(g.approval.ownerSwitch, r.approval.ownerSwitch),
       },
     }
@@ -979,14 +1173,37 @@ describe('property: approve only when every precondition holds', () => {
     ['gate PASS', (i) => i.verdict.gate === 'PASS'],
     ['no gate reasons', (i) => i.verdict.reasons.length === 0],
     ['no blocking findings', (i) => i.verdict.blocking === 0],
-    ['no dropped findings', (i) => i.verdict.dropped === 0],
-    ['no lowered findings', (i) => i.verdict.lowered === 0],
+    [
+      'refuted trace count is whole and within the dropped count',
+      (i) =>
+        Number.isInteger(i.verdict.refutedTrace) &&
+        i.verdict.refutedTrace >= 0 &&
+        i.verdict.refutedTrace <= i.verdict.dropped,
+    ],
+    [
+      'no dropped finding that the repository holds an approval for',
+      (i) =>
+        i.verdict.dropped -
+          (i.approval.refutedHoldsApproval === undefined ||
+          i.approval.refutedHoldsApproval === 'lens'
+            ? i.verdict.refutedTrace
+            : 0) ===
+        0,
+    ],
+    [
+      'no lowered finding that the repository holds an approval for',
+      (i) =>
+        Number.isInteger(i.verdict.lowered) &&
+        i.verdict.lowered >= 0 &&
+        (i.verdict.lowered === 0 ||
+          i.approval.loweredHoldsApproval === undefined ||
+          i.approval.loweredHoldsApproval === false),
+    ],
     ['no open question', (i) => i.verdict.questions === 0],
     [
       'nit count is a whole number from 0',
       (i) => Number.isInteger(i.verdict.nits) && i.verdict.nits >= 0,
     ],
-    ['no redactions', (i) => i.verdict.redactions === 0],
     ['not too big', (i) => !i.verdict.tooBig],
     ['head unchanged', (i) => i.verdict.reviewedHead === i.currentHead],
     ['author known', (i) => i.facts.authorLogin !== null],
@@ -1132,6 +1349,20 @@ describe('property: approve only when every precondition holds', () => {
     assert.deepEqual(thin, [], 'preconditions that were the only failure in fewer than 25 inputs')
   })
 
+  it('a redaction count above zero never changes the decision', () => {
+    let approvals = 0
+    for (let n = 0; n < 20000; n++) {
+      const drawn = mix(n)
+      const i = n % 4 === 0 || n % 16 === 1 ? mangle(drawn) : drawn
+      const clean = structuredClone({ ...i, verdict: { ...i.verdict, redactions: 0 } })
+      const redacted = structuredClone({ ...i, verdict: { ...i.verdict, redactions: 1 + rnd(5) } })
+      const decided = on(clean)
+      assert.deepEqual(on(redacted), decided, JSON.stringify(i))
+      if (decided.kind === 'approve') approvals++
+    }
+    assert.ok(approvals > 100, `only ${approvals} approvals were generated`)
+  })
+
   it('a mangled input never approves and never throws', () => {
     let mangleOnly = 0
     for (let n = 0; n < 5000; n++) {
@@ -1185,7 +1416,7 @@ describe('property: approve only when every precondition holds', () => {
 
 describe('whether a needs-you decision may carry a draft', () => {
   const flag = (i: PolicyInput): boolean | null => {
-    const d = on(i)
+    const d = onHold(i)
     return d.kind === 'needs-you' ? d.draftAllowed : null
   }
   const hit = { hit: true, signals: [] }
@@ -1211,7 +1442,6 @@ describe('whether a needs-you decision may carry a draft', () => {
       ['head_moved', { ...base(), currentHead: 'b'.repeat(40) }],
       ['pretrust_hit', { ...base(), preTrust: hit }],
       ['too_big', withVerdict({ tooBig: true })],
-      ['redactions', withVerdict({ redactions: 2 })],
       ['inconsistent_verdict', withVerdict({ blocking: 1 })],
       ['no_lenses', withVerdict({ lensesRan: [] })],
       ['files_unknown', { ...base(), files: [] }],
@@ -1224,9 +1454,162 @@ describe('whether a needs-you decision may carry a draft', () => {
     }
   })
 
-  it('redactions beat a sensitive file or a STOP, so a redacted review is never drafted', () => {
-    assert.equal(flag(withVerdict({ gate: 'STOP', redactions: 1 })), false)
-    assert.equal(flag(withVerdict({ redactions: 1 }, { files: [file('package.json')] })), false)
+  it('a redacted review keeps the draft its other reasons allow', () => {
+    assert.equal(flag(withVerdict({ gate: 'STOP', redactions: 1 })), true)
+    assert.equal(flag(withVerdict({ redactions: 1 }, { files: [file('package.json')] })), true)
+  })
+})
+
+describe('sensitive_files and unusual_files', () => {
+  const sensitiveFiles = [
+    file('package.json'),
+    file('.github/workflows/ci.yml'),
+    file('CODEOWNERS'),
+  ]
+  const withSetting = (i: PolicyInput, sensitive: unknown, unusual?: unknown): PolicyInput => ({
+    ...i,
+    approval: {
+      ...i.approval,
+      ...(sensitive === 'absent' ? {} : { sensitiveFiles: sensitive as 'post' }),
+      ...(unusual === undefined ? {} : { unusualFiles: unusual as 'post' }),
+    },
+  })
+
+  it('under the default a sensitive change that would approve is a short Comment that says why, never an approval', () => {
+    for (const f of sensitiveFiles) {
+      const i = { ...base(), files: [f], publish: 'post' as const }
+      assert.deepEqual(on(i), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'sensitive_files',
+      })
+      assert.deepEqual(on(withSetting(i, 'post')), on(i))
+    }
+  })
+
+  it('a sensitive change with findings is posted with them, as for any pull request', () => {
+    const files = [file('package.json')]
+    const post = { publish: 'post' as const, files }
+    assert.deepEqual(on(withVerdict({ gate: 'REVISE', blocking: 1 }, post)), {
+      kind: 'comment',
+      reason: 'findings',
+    })
+    assert.deepEqual(on(withVerdict({ questions: 1 }, post)), {
+      kind: 'comment',
+      reason: 'findings',
+    })
+    assert.deepEqual(on(withVerdict({ dropped: 1 }, post)), {
+      kind: 'comment',
+      reason: 'no_blocking',
+      notApproved: 'dropped',
+    })
+  })
+
+  it('on a repository that does not post it is no hand-over: a draft with findings, else silent', () => {
+    const files = [file('package.json')]
+    assert.equal(on(withVerdict({ gate: 'REVISE', blocking: 1 }, { files })).kind, 'draft')
+    assert.deepEqual(on({ ...base(), files }), {
+      kind: 'silent',
+      reason: 'clean_pass_not_approved',
+      noFindingsDue: true,
+    })
+  })
+
+  it('every row above it still wins', () => {
+    const files = [file('package.json')]
+    const post = { publish: 'post' as const, files }
+    assert.equal(reasonOf(on(withVerdict({ gate: 'STOP' }, post))), 'gate_stop')
+    assert.equal(reasonOf(on(withVerdict({ tooBig: true }, post))), 'too_big')
+    assert.equal(
+      reasonOf(on(withVerdict({}, { ...post, currentHead: 'b'.repeat(40) }))),
+      'head_moved',
+    )
+    assert.equal(reasonOf(on(withVerdict({ reasons: ['coverage'] }, post))), 'gate_reasons')
+  })
+
+  it('"hold", and any value that is not "post", is the old hand-over', () => {
+    for (const setting of ['hold', 'HOLD', '', 'draft', true, null, 0, ['post'], {}]) {
+      for (const f of sensitiveFiles) {
+        const d = on(withSetting({ ...base(), files: [f], publish: 'post' }, setting))
+        assert.equal(reasonOf(d), 'sensitive_files', String(setting))
+        assert.equal(d.kind, 'needs-you')
+      }
+    }
+  })
+
+  it('a sensitive file is never approved: every setting, every verdict, every switch and gate open', () => {
+    const settings = ['absent', 'post', 'hold', 'junk', null]
+    const verdicts: Partial<PolicyInput['verdict']>[] = [
+      {},
+      { nits: 2 },
+      { lowered: 1 },
+      { dropped: 1, refutedTrace: 1 },
+      { questions: 1 },
+      { gate: 'REVISE' },
+      { unreadFiles: 2 },
+    ]
+    for (const setting of settings) {
+      for (const v of verdicts) {
+        for (const extra of [
+          {},
+          {
+            approval: {
+              ...openApproval(HEAD),
+              loweredHoldsApproval: false,
+              refutedHoldsApproval: 'lens' as const,
+              requireFullRead: false,
+            },
+          },
+        ]) {
+          for (const f of [...sensitiveFiles, file('src/app.ts', { oldPath: 'package.json' })]) {
+            const i = withSetting(
+              withVerdict(v, { files: [file('src/a.ts'), f], publish: 'post', ...extra }),
+              setting,
+            )
+            assert.notEqual(on(i).kind, 'approve', `${String(setting)} ${JSON.stringify(v)}`)
+          }
+        }
+      }
+    }
+    assert.equal(approving({ ...base() }).kind, 'approve')
+  })
+
+  it('an unusual file is posted under the default: it approves when nothing else holds, and is a Comment with findings', () => {
+    const files = [file('config/app.yml')]
+    assert.deepEqual(approving({ ...base(), files }), {
+      kind: 'approve',
+      reason: 'clean_pass_opted_in',
+    })
+    assert.deepEqual(approving(withVerdict({ gate: 'REVISE', blocking: 1 }, { files })), {
+      kind: 'comment',
+      reason: 'findings',
+    })
+    assert.equal(on(withVerdict({ gate: 'REVISE', nits: 1 }, { files })).kind, 'draft')
+  })
+
+  it('under unusual_files = "hold", or any other value, it goes to the owner, with a draft only when there are findings', () => {
+    const files = [file('config/app.yml')]
+    for (const setting of ['hold', 'junk', null, false]) {
+      const clean = on(withSetting({ ...base(), files }, 'absent', setting))
+      assert.equal(reasonOf(clean), 'files_not_ordinary')
+      assert.equal(clean.kind === 'needs-you' && clean.draftAllowed, false)
+      const found = on(
+        withSetting(withVerdict({ gate: 'REVISE', blocking: 1 }, { files }), 'absent', setting),
+      )
+      assert.equal(reasonOf(found), 'files_not_ordinary')
+      assert.equal(found.kind === 'needs-you' && found.draftAllowed, true)
+    }
+  })
+
+  it('the two settings are independent', () => {
+    const both = {
+      ...base(),
+      files: [file('package.json'), file('config/app.yml')],
+      publish: 'post' as const,
+    }
+    assert.equal(on(withSetting(both, 'post', 'hold')).kind, 'needs-you')
+    assert.equal(reasonOf(on(withSetting(both, 'hold', 'post'))), 'sensitive_files')
+    assert.equal(on(withSetting(both, 'post', 'post')).kind, 'comment')
   })
 })
 
@@ -1380,8 +1763,9 @@ describe('the wider file list', () => {
     assert.equal(kind('docs/gitattributes.md'), null)
   })
 
-  it('Makefile, justfile and scripts/ stay off the list', () => {
-    for (const p of ['Makefile', 'justfile', 'scripts/build.sh']) assert.equal(kind(p), null, p)
+  it('a Makefile and a justfile run code by themselves; a plain script does not', () => {
+    for (const p of ['Makefile', 'justfile']) assert.equal(kind(p), 'auto-run', p)
+    assert.equal(kind('scripts/build.sh'), null)
   })
 
   it('the workflow, actions and circleci paths match exactly, as a symlink would be', () => {
@@ -1465,7 +1849,7 @@ describe('agent-config and install-time files, and the other additions', () => {
       '.github/instructions/ts.instructions.md',
     ]) {
       assert.equal(kind(p), 'review-instructions', p)
-      const d = on({ ...base(), files: [file(p)] })
+      const d = onHold({ ...base(), files: [file(p)] })
       assert.equal(reasonOf(d), 'sensitive_files', p)
       assert.equal(d.kind === 'needs-you' && d.draftAllowed, true, p)
     }
@@ -1516,7 +1900,7 @@ describe('third-round additions', () => {
   const kind = (path: string) => sensitiveKind(file(path))
   const needsHim = (p: string, expected: string) => {
     assert.equal(kind(p), expected, p)
-    const d = on({ ...base(), files: [file('src/app.ts'), file(p)] })
+    const d = onHold({ ...base(), files: [file('src/app.ts'), file(p)] })
     assert.equal(reasonOf(d), 'sensitive_files', p)
     assert.equal(d.kind === 'needs-you' && d.draftAllowed, true, p)
   }
@@ -1612,7 +1996,6 @@ describe('third-round additions', () => {
       needsHim(p, 'review-instructions')
     }
     for (const p of [
-      '.vscode/settings.json',
       'docs/windsurf/x.md',
       'src/gemini/x.ts',
       '.github/prompt/x.md',
@@ -1671,9 +2054,9 @@ describe('third-round additions', () => {
   it('a reason that is not text is malformed_verdict', () => {
     for (const r of [null, '', '  ', 7]) {
       const i = withVerdict({ reasons: [r] as unknown as string[] })
-      assert.equal(reasonOf(on(i)), 'malformed_verdict')
+      assert.equal(reasonOf(onHold(i)), 'malformed_verdict')
     }
-    assert.equal(reasonOf(on(withVerdict({ reasons: ['coverage'] }))), 'gate_reasons')
+    assert.equal(reasonOf(onHold(withVerdict({ reasons: ['coverage'] }))), 'gate_reasons')
   })
 })
 
@@ -2118,7 +2501,7 @@ describe('the allow-list: only ordinary source, test and documentation files are
     for (const [p, kind] of cases) {
       assert.equal(ordinary(p), true, p)
       assert.equal(sensitiveKind(file(p)), kind, p)
-      assert.equal(reasonOf(on({ ...base(), files: [file(p)] })), 'sensitive_files', p)
+      assert.equal(reasonOf(onHold({ ...base(), files: [file(p)] })), 'sensitive_files', p)
     }
   })
 
@@ -2160,12 +2543,12 @@ describe('the policy with the allow-list', () => {
 
   it('one non-ordinary, non-sensitive file goes to the owner; the draft needs findings', () => {
     for (const odd of ['config/app.yml', 'logo.png', 'run.sh', 'vite.config.ts', 'foo.bar']) {
-      const d = on(withFiles([file('src/a.ts'), file(odd)]))
+      const d = onHold(withFiles([file('src/a.ts'), file(odd)]))
       assert.equal(d.kind, 'needs-you', odd)
       assert.equal(reasonOf(d), 'files_not_ordinary', odd)
       assert.equal(d.kind === 'needs-you' && d.draftAllowed, false, odd)
       for (const findings of [{ blocking: 1, gate: 'REVISE' }, { dropped: 1 }, { nits: 1 }]) {
-        const w = on(withFiles([file('src/a.ts'), file(odd)], findings))
+        const w = onHold(withFiles([file('src/a.ts'), file(odd)], findings))
         assert.equal(reasonOf(w), 'files_not_ordinary', odd)
         assert.equal(
           w.kind === 'needs-you' && w.draftAllowed,
@@ -2178,17 +2561,17 @@ describe('the policy with the allow-list', () => {
   })
 
   it('a sensitive file still names the more specific reason', () => {
-    const d = on(withFiles([file('src/a.ts'), file('config/app.yml'), file('package.json')]))
+    const d = onHold(withFiles([file('src/a.ts'), file('config/app.yml'), file('package.json')]))
     assert.equal(reasonOf(d), 'sensitive_files')
   })
 
   it('a REVISE with a non-ordinary file is a needs-you, not a draft', () => {
-    const d = on(withFiles([file('config/app.yml')], { gate: 'REVISE' }))
+    const d = onHold(withFiles([file('config/app.yml')], { gate: 'REVISE' }))
     assert.equal(reasonOf(d), 'files_not_ordinary')
   })
 
   it('the allow-list sits below the review checks: a moved head still says head_moved', () => {
-    const d = on({ ...withFiles([file('config/app.yml')]), currentHead: 'b'.repeat(40) })
+    const d = onHold({ ...withFiles([file('config/app.yml')]), currentHead: 'b'.repeat(40) })
     assert.equal(reasonOf(d), 'head_moved')
   })
 })
@@ -2232,10 +2615,9 @@ describe('needs-you for who asked or wrote carries a draft only when the review 
     assert.equal(flag(i), false)
   })
 
-  it('pretrust_hit, redactions and steered_tool_call stay false whatever the findings', () => {
+  it('pretrust_hit and steered_tool_call stay false whatever the findings', () => {
     const findings = { blocking: 2, dropped: 1, nits: 3 }
     assert.equal(flag(withVerdict(findings, { preTrust: { hit: true, signals: [] } })), false)
-    assert.equal(flag(withVerdict({ ...findings, redactions: 1 })), false)
     assert.equal(flag(withVerdict({ ...findings, reasons: ['forbidden_tool_attempt'] })), false)
   })
 })
@@ -2266,7 +2648,6 @@ describe('a who-reason draft needs the review to be sound', () => {
       },
     ],
     ['tooBig', withVerdict({ nits: 1, tooBig: true })],
-    ['redactions', withVerdict({ nits: 1, redactions: 1 })],
     ['forbidden tool', withVerdict({ nits: 1, reasons: ['forbidden_tool_attempt'] })],
     ['another gate reason', withVerdict({ nits: 1, reasons: ['coverage'] })],
     ['head moved', { ...base(), currentHead: 'b'.repeat(40) }],

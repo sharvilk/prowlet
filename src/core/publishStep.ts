@@ -49,10 +49,18 @@ import { approvalBlock, approvalFactsNow, onSkipList } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import { NEEDS_YOU_SUMMARIES, decideWithSwitch } from './publication-policy.js'
-import type { Decision, PolicyInput, PullFacts as PolicyFacts } from './publication-types.js'
+import { SENSITIVE_KIND_NAMES, firstSensitiveKind } from './publication-files.js'
+import type {
+  Decision,
+  PolicyInput,
+  PullFacts as PolicyFacts,
+  SensitiveKind,
+} from './publication-types.js'
 import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, publish } from './publisher.js'
+import type { NitDetail } from './publishingSettings.js'
+import type { RedactionKinds } from './redact.js'
 import type {
   ApprovalHold,
   LivePull,
@@ -74,7 +82,7 @@ import { AMBIGUOUS } from './review-writer-types.js'
 import type { ApprovalWriter } from './review-writer-types.js'
 import type { GithubHttp, NewOutcome } from './watch-ports.js'
 import type { HistoryEvent, ReviewJob, WatchState } from './watch-types.js'
-import type { PostSettings, PublishMode } from './watch-scope.js'
+import type { FilesHandling, PostSettings, PublishMode, RefutedHolds } from './watch-scope.js'
 
 /** What an approval needs that a Comment does not, grouped. The first four are as of the start of the turn; the rest are asked right before an approval is written. */
 export type ApprovalStepInput = {
@@ -87,6 +95,14 @@ export type ApprovalStepInput = {
   holdForOthers: boolean
   /** The repository's `approve_requires_full_read`; absent counts as true. */
   requireFullRead?: boolean
+  /** The repository's `lowered_holds_approval`; absent counts as false. */
+  loweredHoldsApproval?: boolean
+  /** The repository's `refuted_holds_approval`; absent counts as `lens`. */
+  refutedHoldsApproval?: RefutedHolds
+  /** The repository's `sensitive_files`; absent counts as `post`. */
+  sensitiveFiles?: FilesHandling
+  /** The repository's `unusual_files`; absent counts as `post`. */
+  unusualFiles?: FilesHandling
   /** The owner's `prowlet approvals` switch: false when turned off, or when it could not be read. */
   ownerSwitch: boolean
   /** The repository's pinned id right now, read again at the last look; it throws when the database cannot be read, which holds the approval back. */
@@ -113,6 +129,10 @@ export type PublishStepInput = {
   footerFiles: number | null
   /** `[publishing] fold_duplicates`: post findings the cross-examiner called the same problem, inside one group, as one entry. */
   foldDuplicates: boolean
+  /** `[publishing] nit_detail`: what a posted nit shows. */
+  nitDetail: NitDetail
+  /** `[publishing] diagrams`: whether a posted finding carries its diagram. */
+  diagrams: boolean
   dry: boolean
   /** The watcher's state: the signed-in login, the owner's teams, the pause switch. */
   state: Pick<WatchState, 'login' | 'teamIds' | 'paused'>
@@ -190,6 +210,34 @@ const ADOPTED_DRAFT_SUMMARY =
 /** Said when a Comment was sent, GitHub's answer was lost twice over and the review was not found. */
 export const MAYBE_POSTED_SUMMARY =
   'The Comment may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.'
+/**
+ * The owner's one clause about a review whose text had values replaced with markers: how many, and which kinds
+ * (never the values). A count with no kinds belongs to a review recorded before kinds were kept.
+ */
+export function redactionClause(redactions: number, kinds: RedactionKinds): string {
+  if (redactions <= 0) return ''
+  const named = Object.entries(kinds)
+    .filter(([, n]) => n > 0)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const list =
+    named.length === 0 ? 'kinds unknown' : named.map(([kind, n]) => `${kind} ×${n}`).join(', ')
+  const paths = kinds['home-path'] ?? 0
+  const what =
+    paths === redactions
+      ? `${redactions} ${redactions === 1 ? 'local path was' : 'local paths were'}`
+      : paths === 0
+        ? `${redactions} ${redactions === 1 ? 'value that looked like a secret was' : 'values that looked like secrets were'}`
+        : `${redactions} values that looked like secrets or local paths were`
+  return `${what} replaced with markers (${list}).`
+}
+
+/** The summary with the redaction clause after it, when the review had one. */
+const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined => {
+  const clause = redactionClause(p.redactions, p.redactionKinds)
+  if (clause === '') return summary
+  return summary === undefined ? clause : `${summary} ${clause}`
+}
+
 const needsYou = (
   reason: 'malformed_facts' | 'malformed_verdict',
   summary: string = NEEDS_YOU_SUMMARIES[reason],
@@ -211,6 +259,11 @@ type Plan = {
   binary: readonly string[]
   /** Set when the request reached the owner only through a team. */
   team: { slug: string | null } | undefined
+  /** The kind of sensitive file the change touches, or null: it is never approved, and no approval hold is made for it. */
+  sensitiveKind: SensitiveKind | null
+  /** How many values the review's text had replaced with markers, and the same by kind (the owner is told; the decision never reads it). */
+  redactions: number
+  redactionKinds: RedactionKinds
   /** The base repository's id, null when the pull request could not be read. */
   repositoryId: string | null
   viewer: string | null
@@ -252,8 +305,11 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       deleted: [],
       binary: [],
       team: undefined,
+      redactions: 0,
+      redactionKinds: {},
       repositoryId: null,
       viewer: null,
+      sensitiveKind: null,
     }
   }
   const read = await readPullDetails(http, repo, job.number, input.sleep)
@@ -269,8 +325,11 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       deleted: verdict.deleted,
       binary: verdict.binary,
       team: undefined,
+      redactions: verdict.verdict.redactions,
+      redactionKinds: verdict.verdict.redactionKinds ?? {},
       repositoryId: null,
       viewer: null,
+      sensitiveKind: null,
     }
   }
   const details = read.details
@@ -345,6 +404,18 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       ...(input.approval.requireFullRead === undefined
         ? {}
         : { requireFullRead: input.approval.requireFullRead }),
+      ...(input.approval.loweredHoldsApproval === undefined
+        ? {}
+        : { loweredHoldsApproval: input.approval.loweredHoldsApproval }),
+      ...(input.approval.refutedHoldsApproval === undefined
+        ? {}
+        : { refutedHoldsApproval: input.approval.refutedHoldsApproval }),
+      ...(input.approval.sensitiveFiles === undefined
+        ? {}
+        : { sensitiveFiles: input.approval.sensitiveFiles }),
+      ...(input.approval.unusualFiles === undefined
+        ? {}
+        : { unusualFiles: input.approval.unusualFiles }),
     },
   }
   const decided = decideWithSwitch(policyInput, codeSwitch(input.approval.switchOverride))
@@ -366,8 +437,11 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     binary: verdict.binary,
     team:
       job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
+    redactions: verdict.verdict.redactions,
+    redactionKinds: verdict.verdict.redactionKinds ?? {},
     repositoryId: details.approval.baseRepositoryId,
     viewer: state.login,
+    sensitiveKind: firstSensitiveKind(policyInput.files),
     ...(prState === undefined ? {} : { state: prState }),
   }
 }
@@ -512,11 +586,12 @@ function recorded(
           : NOT_POSTED_SUMMARIES[why]
         : undefined
   const heldForOwner = summary !== undefined
+  const told = heldForOwner ? summary : withRedactionClause(undefined, p)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: heldForOwner ? 'needs_you' : 'draft_ready',
       counts,
-      ...(summary === undefined ? {} : { summary }),
+      ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(input, p, heldForOwner ? 'needs_you' : 'draft', reviewId),
     note: `${note} as review ${reviewId}`,
@@ -524,6 +599,12 @@ function recorded(
     reviewId,
   }
 }
+
+/** For a sensitive change, which kind of file it touched, appended to the owner's reason. */
+const sensitiveNote = (why: NotApprovedWhy | undefined, p: Plan): string =>
+  why === 'sensitive_files' && p.sensitiveKind !== null
+    ? ` (this change touches ${SENSITIVE_KIND_NAMES[p.sensitiveKind]})`
+    : ''
 
 const reasonOf = (decision: Decision): string => decision.reason
 
@@ -633,6 +714,7 @@ async function approvalLook(
       intentRan: true,
       // the setting is read again, so a guard switched on after the decision still holds the approval back
       unreadHolds: look.settings.approveRequiresFullRead && p.notOpened.length > 0,
+      sensitiveKind: p.sensitiveKind,
       reviewedHead: input.job.headSha,
       reviewedBaseRef: input.job.baseRef,
       state,
@@ -656,16 +738,25 @@ function posted(
   // A Comment held back from approval by the pull request's state alone, or by another reviewer's standing
   // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
   const decision = p.decision
+  // A change with a sensitive file never gets one (the head-move pass could not tell, and must never approve it), and
+  // neither does a review the owner asked for again, which never approves.
   const holds =
+    p.sensitiveKind === null &&
     input.job.asked === 0 &&
     (liftsByItself(notApprovedWhy) ||
       (decision.kind === 'comment' && liftsByItself(decision.notApproved)))
+  // The Comment words this reason neutrally for the author; the owner is told the exact one.
+  const told = withRedactionClause(
+    notApprovedText === undefined
+      ? undefined
+      : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
+    p,
+  )
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
       counts: countsOf(p.findings, true),
-      // The Comment words this reason neutrally for the author; the owner is told the exact one.
-      ...(notApprovedText === undefined ? {} : { summary: `${REASON_PREFIX}${notApprovedText}.` }),
+      ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(
       input,
@@ -687,10 +778,12 @@ function approved(
   reviewId: number,
   note = 'posted an approval',
 ): PublishStepResult {
+  const told = withRedactionClause(undefined, p)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'approved',
       counts: countsOf(p.findings, true),
+      ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(input, p, 'approved', reviewId),
     note: `${note} as review ${reviewId}`,
@@ -807,6 +900,9 @@ async function liveEffect(
     deleted: p.deleted,
     binary: p.binary,
     footerFiles: input.footerFiles,
+    nitDetail: input.nitDetail,
+    diagrams: input.diagrams,
+    redacted: p.redactions > 0,
     ...(p.team === undefined ? {} : { team: p.team }),
     stateNotes: await stateNotesOf(input, repo, p),
     ownerLogin: p.viewer,

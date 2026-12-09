@@ -74,6 +74,42 @@ function holdForOthersResult(repo: string, on: boolean): CheckResult {
       )
 }
 
+/** The repository's `lowered_holds_approval`, shown only when on (the default is off). */
+function loweredHoldsResult(repo: string): CheckResult {
+  return result(
+    `approval.lowered.${repo}`,
+    'ok',
+    `${repo}: lowered_holds_approval is on; a finding the verifier or the tie-break lowered to a nit keeps PRowlet from approving.`,
+  )
+}
+
+/** The repository's `refuted_holds_approval`, shown only when `all` (the default is `lens`). */
+function refutedHoldsResult(repo: string): CheckResult {
+  return result(
+    `approval.refuted.${repo}`,
+    'ok',
+    `${repo}: refuted_holds_approval is all; a finding the trace pass reported and the verifier refuted keeps PRowlet from approving, like one a lens reported.`,
+  )
+}
+
+/** The repository's `sensitive_files`, shown only when `hold` (the default is `post`). */
+function sensitiveHoldResult(repo: string): CheckResult {
+  return result(
+    `approval.sensitive.${repo}`,
+    'ok',
+    `${repo}: sensitive_files is hold; a pull request that changes workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure or files that run code by themselves is handed to you instead of being posted (the default, post, posts it and never approves it).`,
+  )
+}
+
+/** The repository's `unusual_files`, shown only when `hold` (the default is `post`). */
+function unusualHoldResult(repo: string): CheckResult {
+  return result(
+    `approval.unusual.${repo}`,
+    'ok',
+    `${repo}: unusual_files is hold; a pull request that changes a file that is neither source nor docs is handed to you, with a draft when its review has findings (the default, post, posts it).`,
+  )
+}
+
 export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]> {
   const { app } = ports
   let file: ConfigFile
@@ -103,6 +139,10 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
           )
     out.push(staleApprovalResult(pattern, rule, acknowledged))
     out.push(holdForOthersResult(pattern, settings.holdForOthers !== false))
+    if (settings.loweredHoldsApproval === true) out.push(loweredHoldsResult(pattern))
+    if (settings.refutedHoldsApproval === 'all') out.push(refutedHoldsResult(pattern))
+    if (settings.sensitiveFiles === 'hold') out.push(sensitiveHoldResult(pattern))
+    if (settings.unusualFiles === 'hold') out.push(unusualHoldResult(pattern))
   }
   return out
 }

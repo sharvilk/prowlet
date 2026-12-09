@@ -226,9 +226,13 @@ describe('the panel verdict', () => {
       ['nothing', {}, 'clean_pass_not_approved'],
       ['a refused tool call', { outcome: outcomeOf({ forbiddenRefused: 1 }) }, 'steered_tool_call'],
       [
-        'a redaction',
-        { outcome: outcomeOf({ signals: { ...NO_SIGNALS, secrets: 1 } }) },
-        'redactions',
+        'a redaction (decided like any other review)',
+        {
+          outcome: outcomeOf({
+            signals: { ...NO_SIGNALS, secrets: 1, redactionKinds: { secret: 1 } },
+          }),
+        },
+        'clean_pass_not_approved',
       ],
       [
         'an unread file (information only)',
@@ -412,7 +416,10 @@ describe('publishing a review: each decision row', () => {
   })
 
   it('a change to a workflow file: a private draft and a needs-you notice that points at it', async () => {
-    const t = build({ outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }) })
+    const t = build({
+      sensitiveFiles: 'hold',
+      outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }),
+    })
     const step = await t.step()
     assert.equal(t.w.created().length, 1)
     assert.equal(step.notification?.kind, 'needs_you')
@@ -465,11 +472,6 @@ describe('publishing a review: each decision row', () => {
       ['a fork', { pull: { head: HEAD, headRepo: 'fork' } }, 'fork'],
       ['teams that cannot be listed', { teamIds: null }, 'teams_not_listable'],
       [
-        'a redaction',
-        { outcome: outcomeOf({ kept: [blocker()], signals: { ...NO_SIGNALS, secrets: 1 } }) },
-        'redactions',
-      ],
-      [
         'no known viewer',
         { login: null, outcome: outcomeOf({ kept: [blocker()] }) },
         'unknown_viewer',
@@ -505,7 +507,7 @@ describe('publishing a review: each decision row', () => {
   })
 
   it('a needs-you reason that allows a draft but has no finding to post writes nothing; the notice stands in', async () => {
-    const t = build({ outcome: outcomeOf({ diff: WORKFLOW_DIFF }) })
+    const t = build({ sensitiveFiles: 'hold', outcome: outcomeOf({ diff: WORKFLOW_DIFF }) })
     const step = await t.step()
     assert.equal(t.w.calls.length, 0)
     assert.equal(t.built.writers, 0)
@@ -547,7 +549,10 @@ describe('publishing a review: a dry run', () => {
     const note = async (s: Setup): Promise<string> => (await build({ ...s, dry: true }).step()).note
     assert.equal(await note({}), 'would tell you there were no findings (clean_pass_not_approved)')
     assert.equal(
-      await note({ outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }) }),
+      await note({
+        sensitiveFiles: 'hold',
+        outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }),
+      }),
       'would leave a private draft and tell you it needs you (sensitive_files)',
     )
     assert.equal(
@@ -913,6 +918,7 @@ describe('publishing a review: a crash left a pending review behind', () => {
   it('takes over a needs-you draft as a needs-you notice with the id', async () => {
     const t = build({
       reviews: [pending()],
+      sensitiveFiles: 'hold',
       outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }),
     })
     rejected(t)
@@ -940,13 +946,13 @@ describe('publishing a review: a crash left a pending review behind', () => {
         [pending({ body: `${MARKER}\n\nand then some more text` })],
         NOT_OURS,
       ],
-      ['no marker', [pending({ body: 'a draft of his own' })], NOT_OURS],
+      ['no marker', [pending({ body: 'a draft of their own' })], NOT_OURS],
       ['two markers', [pending({ body: `${MARKER}\n${MARKER}` })], NOT_OURS],
       ['no id', [pending({ id: 'nine' })], NONE],
       [
         'an earlier draft and one without a marker',
         [
-          pending({ body: 'his own' }),
+          pending({ body: 'their own' }),
           pending({ id: 5, body: `x\n\n<!-- prowlet:reviewed-head=${sha(0xc3)} -->` }),
         ],
         EARLIER,

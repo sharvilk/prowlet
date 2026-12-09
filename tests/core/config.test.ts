@@ -92,7 +92,11 @@ describe('the configuration file', () => {
       DEFAULT_RETRIES,
       'the give-up tries keep their built-in values',
     )
-    assert.equal(config.schedule.waitForInteractive, false, 'reviews do not wait for his sessions')
+    assert.equal(
+      config.schedule.waitForInteractive,
+      false,
+      'reviews do not wait for their sessions',
+    )
   })
 
   it('reads a whole file into the settings the watcher, the scheduler and the notifier take', () => {
@@ -604,13 +608,43 @@ describe('the [rereview] table', () => {
 })
 
 describe('the [publishing] table', () => {
-  it('folds duplicates unless told otherwise, and shows only a changed setting', () => {
-    assert.deepEqual(load('').publishing, { foldDuplicates: true })
-    assert.deepEqual(load('[publishing]\n').publishing, { foldDuplicates: true })
-    assert.deepEqual(describeSettings(load('[publishing]\nfold_duplicates = true\n')), [])
+  const DEFAULTS = { foldDuplicates: true, nitDetail: 'short', diagrams: true }
+
+  it('folds duplicates, shows nits short and keeps diagrams unless told otherwise, and shows only a changed setting', () => {
+    assert.deepEqual(load('').publishing, DEFAULTS)
+    assert.deepEqual(load('[publishing]\n').publishing, DEFAULTS)
+    assert.deepEqual(
+      describeSettings(
+        load('[publishing]\nfold_duplicates = true\nnit_detail = "short"\ndiagrams = true\n'),
+      ),
+      [],
+    )
     const off = load('[publishing]\nfold_duplicates = false\n')
-    assert.deepEqual(off.publishing, { foldDuplicates: false })
+    assert.deepEqual(off.publishing, { ...DEFAULTS, foldDuplicates: false })
     assert.deepEqual(describeSettings(off), ['publishing.fold_duplicates = false'])
+    const changed = load('[publishing]\nnit_detail = "full"\ndiagrams = false\n')
+    assert.deepEqual(changed.publishing, { ...DEFAULTS, nitDetail: 'full', diagrams: false })
+    assert.deepEqual(describeSettings(changed), [
+      'publishing.nit_detail = "full"',
+      'publishing.diagrams = false',
+    ])
+    assert.deepEqual(load('[publishing]\nnit_detail = "title"\n').publishing, {
+      ...DEFAULTS,
+      nitDetail: 'title',
+    })
+  })
+
+  it('refuses a nit_detail that is not "short", "title" or "full", and a diagrams value that is not true or false', () => {
+    for (const bad of ['"brief"', 'true', '1', '"TITLE"']) {
+      assert.deepEqual(problems(`[publishing]\nnit_detail = ${bad}\n`), [
+        `line 2: 'publishing.nit_detail': must be "short", "title" or "full"`,
+      ])
+    }
+    for (const bad of ['"yes"', '1']) {
+      assert.deepEqual(problems(`[publishing]\ndiagrams = ${bad}\n`), [
+        "line 2: 'publishing.diagrams': must be true or false (without quotes)",
+      ])
+    }
   })
 
   it('refuses a value that is not true or false, an unknown key and a table of the wrong shape', () => {

@@ -354,6 +354,10 @@ async function reconcile(
 /**
  * One due hold, over the pull request the pass already read (`live`, null when it could not be read). The caller has
  * checked `holdNeedsRead`; an unreadable pull request leaves the hold for the next pass.
+ *
+ * It has no file list to check for sensitive files: the only guard is that a hold is never recorded for a pull
+ * request that touches one (the publish step, tested in publishStep-approve.test.ts, "leaves no approval hold,
+ * even where the state alone would have held an approval").
  */
 export async function reDecideHold(
   env: HoldEnv,
@@ -406,7 +410,7 @@ export async function reDecideHold(
   }
   if (!asked) {
     // GitHub takes the owner off the requested reviewers once PRowlet's Comment is posted, so that alone does not end
-    // the hold: it ends when the owner's latest review is not PRowlet's Comment, or one of his own came after it.
+    // the hold: it ends when the owner's latest review is not PRowlet's Comment, or one of their own came after it.
     const seen = await readHistory()
     if (seen.kind === 'unreadable') {
       defer()

@@ -1,5 +1,5 @@
 // The one place PRowlet writes to GitHub: review calls over the owner's token. A review is
-// created pending (no `event`), so it is a draft until he submits it, or, through `createCommentReview`
+// created pending (no `event`), so it is a draft until they submit it, or, through `createCommentReview`
 // or `createApprovalReview`, created and submitted in the one request with the event fixed to COMMENT or
 // APPROVE. No call takes an event from its caller and none can request changes. Each operation returns a
 // result and never throws (an unexpected error becomes the `internal` failure); every failure is

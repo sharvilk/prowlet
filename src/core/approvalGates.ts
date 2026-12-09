@@ -20,6 +20,7 @@ import { asciiLower } from './marker.js'
 import { stateBlocks } from './prState.js'
 import { othersRequestChanges } from './prStateReviews.js'
 import type { PrState, StateNote } from './prState.js'
+import type { SensitiveKind } from './publication-types.js'
 import type { PostSettings } from './watch-scope.js'
 
 /** The first line of an approval's body; an `APPROVED` review without it is not claimed as PRowlet's approval. */
@@ -40,6 +41,7 @@ export const NOT_APPROVED_WHY = [
   'label',
   'lens',
   'unread',
+  'sensitive_files',
   'closed',
   'base_moved',
   'head_moved',
@@ -68,6 +70,8 @@ export const NOT_APPROVED_SENTENCES: Readonly<Record<NotApprovedWhy, string>> = 
   label: `the pull request has the ${NO_APPROVE_LABEL} label`,
   lens: 'the intent check did not run',
   unread: 'some changed files were reviewed from the diff only',
+  sensitive_files:
+    'the change touches files that always need your own approval (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure)',
   closed: 'the pull request is closed',
   base_moved:
     'the pull request now targets another base branch than the one it was reviewed against',
@@ -117,6 +121,7 @@ export const NOT_APPROVED_VOICE: Readonly<
   label: 'author',
   lens: 'left_to_reviewer',
   unread: 'author',
+  sensitive_files: 'left_to_reviewer',
   closed: 'author',
   base_moved: 'author',
   head_moved: 'author',
@@ -146,6 +151,8 @@ export type ApprovalGateFacts = {
   intentRan: boolean
   /** The repository requires every changed file to be read in full for an approval, and some were not. */
   unreadHolds: boolean
+  /** The kind of sensitive file the change touches, or null: such a change is never approved, whatever any setting says. */
+  sensitiveKind: SensitiveKind | null
   /** The pull request is closed or merged. */
   closed: boolean
   /** The branch the review was made against. */
@@ -188,6 +195,7 @@ export function approvalBlock(f: ApprovalGateFacts): NotApprovedWhy | null {
   if (f.labelBlocks) return 'label'
   if (!f.intentRan) return 'lens'
   if (f.unreadHolds) return 'unread'
+  if (f.sensitiveKind !== null) return 'sensitive_files'
   if (f.closed) return 'closed'
   if (f.state !== null && f.state.baseRef !== f.reviewedBaseRef) return 'base_moved'
   if (f.currentHead !== f.reviewedHead) return 'head_moved'
@@ -241,6 +249,11 @@ export type ApprovalFactsInput = {
   intentRan: boolean
   /** The full-read guard holds the approval back; absent means it does not (the decision already looked). */
   unreadHolds?: boolean
+  /**
+   * The kind of sensitive file the change touches. Absent means none is known, which only the head-move pass says: it
+   * re-decides a hold, and a hold is never recorded for a change with a sensitive file.
+   */
+  sensitiveKind?: SensitiveKind | null
   state: PrState | null
 }
 
@@ -257,6 +270,7 @@ export function approvalFactsNow(i: ApprovalFactsInput): ApprovalGateFacts {
     labelBlocks: hasLabel(i.pull.labels, [NO_APPROVE_LABEL]),
     intentRan: i.intentRan,
     unreadHolds: i.unreadHolds === true,
+    sensitiveKind: i.sensitiveKind ?? null,
     closed: i.pull.closed,
     reviewedBaseRef: i.reviewedBaseRef,
     reviewedHead: i.reviewedHead,

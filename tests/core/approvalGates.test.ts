@@ -32,6 +32,7 @@ const open = (over: Partial<ApprovalGateFacts> = {}): ApprovalGateFacts => ({
   labelBlocks: false,
   intentRan: true,
   unreadHolds: false,
+  sensitiveKind: null,
   closed: false,
   reviewedBaseRef: 'main',
   reviewedHead: HEAD,
@@ -63,6 +64,7 @@ describe('the approval gates', () => {
     ['the no-approve label', { labelBlocks: true }, 'label'],
     ['the intent lens did not run', { intentRan: false }, 'lens'],
     ['the full-read guard holds and files were not read in full', { unreadHolds: true }, 'unread'],
+    ['a sensitive file is changed', { sensitiveKind: 'ci-workflow' }, 'sensitive_files'],
     ['the pull request is closed', { closed: true }, 'closed'],
     [
       'the pull request targets another base now',

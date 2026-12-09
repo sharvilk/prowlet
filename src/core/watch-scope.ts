@@ -8,6 +8,12 @@ import type { RepoKey } from './watch-types.js'
 /** What PRowlet does with a finished review: leave a private draft, or post a Comment review. */
 export type PublishMode = 'post' | 'draft'
 
+/** Which refuted findings hold an approval: only those a lens reported (the default), or every one. */
+export type RefutedHolds = 'lens' | 'all'
+
+/** What a pull request that changes sensitive files, or files that are neither source nor docs, gets: a posted review (the default) or a hand-over to the owner. */
+export type FilesHandling = 'post' | 'hold'
+
 /** When the one top-up pass (which opens the changed files the lenses left unread) runs. */
 export type TopupMode = 'for_approval' | 'always' | 'never'
 
@@ -30,6 +36,27 @@ export type RepoSettings = {
    * whatever it opened. The default is true.
    */
   approveRequiresFullRead: boolean
+  /**
+   * A finding the verifier or the tie-break lowered to a nit holds an approval back when true. When false (the
+   * default) the nit is listed and the review may approve.
+   */
+  loweredHoldsApproval: boolean
+  /**
+   * Which findings the verifier refuted keep an approval back: `lens` (the default) only those a lens reported,
+   * `all` also the trace pass's candidates. A finding the verifier was unsure of always holds.
+   */
+  refutedHoldsApproval: RefutedHolds
+  /**
+   * A pull request that changes sensitive files (workflows, dependencies, ownership and settings, review
+   * instructions, migrations, secrets, infrastructure, files that run code by themselves): `post` (the default) reviews and posts it like any other but
+   * never approves it, `hold` hands it to the owner instead.
+   */
+  sensitiveFiles: FilesHandling
+  /**
+   * A pull request that changes a file that is neither source nor docs: `post` (the default) reviews and posts it like
+   * any other, `hold` always hands it to the owner (with a draft when the review has findings).
+   */
+  unusualFiles: FilesHandling
   /**
    * `for_approval` runs the top-up pass only when the review could otherwise approve; `always` runs it whenever
    * a file is unread; `never` skips it.
@@ -59,6 +86,10 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   holdForOthers: true,
   publish: 'draft',
   approveRequiresFullRead: true,
+  loweredHoldsApproval: false,
+  refutedHoldsApproval: 'lens',
+  sensitiveFiles: 'post',
+  unusualFiles: 'post',
   topup: 'for_approval',
 }
 
@@ -92,6 +123,10 @@ const KNOWN = {
     'accept_stale_approval',
     'hold_for_others',
     'approve_requires_full_read',
+    'lowered_holds_approval',
+    'refuted_holds_approval',
+    'sensitive_files',
+    'unusual_files',
     'publish',
     'topup',
   ],
@@ -178,11 +213,13 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         ['accept_stale_approval', 'acceptStaleApproval'],
         ['hold_for_others', 'holdForOthers'],
         ['approve_requires_full_read', 'approveRequiresFullRead'],
+        ['lowered_holds_approval', 'loweredHoldsApproval'],
       ] as const
       for (const [key, field] of switches) {
         const v = value[key]
         if (v === undefined) continue
-        // Approval is an explicit choice for one repository, never for everything an owner has.
+        // Approval is an explicit choice for one repository, never for everything an owner has. Only a looser
+        // value is refused on a pattern: lowered_holds_approval = true is the stricter one.
         if (
           pattern.endsWith('/*') &&
           (key === 'accept_stale_approval' ||
@@ -203,6 +240,26 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
           return fail(`'repos.${pattern}.publish' must be "post" or "draft"`)
         }
         settings.publish = publish
+      }
+      const refuted = value['refuted_holds_approval']
+      if (refuted !== undefined) {
+        // Like lowered_holds_approval: "lens" is the default and "all" the stricter value, so both are allowed on a pattern.
+        if (refuted !== 'lens' && refuted !== 'all') {
+          return fail(`'repos.${pattern}.refuted_holds_approval' must be "lens" or "all"`)
+        }
+        settings.refutedHoldsApproval = refuted
+      }
+      for (const [key, field] of [
+        ['sensitive_files', 'sensitiveFiles'],
+        ['unusual_files', 'unusualFiles'],
+      ] as const) {
+        const handling = value[key]
+        if (handling === undefined) continue
+        // "hold" is the stricter value, so both are allowed on a pattern.
+        if (handling !== 'post' && handling !== 'hold') {
+          return fail(`'repos.${pattern}.${key}' must be "post" or "hold"`)
+        }
+        settings[field] = handling
       }
       const topup = value['topup']
       if (topup !== undefined) {

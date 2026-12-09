@@ -3,6 +3,7 @@
 import type { NotApprovedWhy } from './approvalGates.js'
 import type { PrState } from './prState.js'
 import type { PreTrustResult } from './pretrust.js'
+import type { RedactionKinds } from './redact.js'
 import type { PublishMode } from './watch-scope.js'
 
 export type ReviewVerdict = {
@@ -23,6 +24,8 @@ export type ReviewVerdict = {
    * in a draft, never posted in a Comment.
    */
   dropped: number
+  /** Of `dropped`, the ones the trace pass reported (always at most `dropped`): with `refuted_holds_approval = "lens"` they do not hold an approval. */
+  refutedTrace: number
   /**
    * Findings above a nit that the verifier could not disprove (an unsure verdict, whatever the
    * cross-examination said): posted as questions, and counted so a later approval can block on them.
@@ -37,8 +40,13 @@ export type ReviewVerdict = {
   unreadFiles: number
   riskFiles: string[]
   lensesRan: string[]
-  /** Secrets or paths the redaction step removed from the review's own text. */
+  /**
+   * Secrets or paths the redaction step replaced with markers in the review's own text. It never changes a decision: the
+   * review goes on with its markers, and the owner is told.
+   */
   redactions: number
+  /** The same replacements by kind (the marker's suffix); the counts add up to `redactions`. Absent on a verdict built without them. */
+  redactionKinds?: RedactionKinds
   /** The diff was too big for the prompt. */
   tooBig: boolean
 }
@@ -92,6 +100,14 @@ export type ApprovalInput = {
   reviewedBaseRef: string
   /** The repository's `approve_requires_full_read`; absent counts as true. */
   requireFullRead?: boolean
+  /** The repository's `lowered_holds_approval`; absent counts as false. */
+  loweredHoldsApproval?: boolean
+  /** The repository's `refuted_holds_approval`; absent counts as `lens`. */
+  refutedHoldsApproval?: 'lens' | 'all'
+  /** The repository's `sensitive_files`: `post` (absent counts as `post`) posts the review but never approves; any other value hands it to the owner. */
+  sensitiveFiles?: 'post' | 'hold'
+  /** The repository's `unusual_files`: `post` (absent counts as `post`) posts the review as for any pull request; any other value hands it to the owner (with a draft when the review has findings). */
+  unusualFiles?: 'post' | 'hold'
 }
 
 export type PolicyInput = {
@@ -132,7 +148,6 @@ export type NeedsYouReason =
   | 'steered_tool_call'
   | 'sensitive_files'
   | 'files_not_ordinary'
-  | 'redactions'
 
 export type DraftReason = 'gate_revise' | 'dropped_findings' | 'lowered_findings' | 'nits'
 
@@ -171,3 +186,4 @@ export type SensitiveKind =
   | 'migration'
   | 'secrets'
   | 'infrastructure'
+  | 'auto-run'

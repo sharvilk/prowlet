@@ -61,6 +61,10 @@ describe('the allow-list', () => {
       holdForOthers: true,
       publish: 'draft',
       approveRequiresFullRead: true,
+      loweredHoldsApproval: false,
+      refutedHoldsApproval: 'lens',
+      sensitiveFiles: 'post',
+      unusualFiles: 'post',
       topup: 'for_approval',
     })
     assert.deepEqual(resolveRepo(config, 'acme/web').settings, {
@@ -70,6 +74,10 @@ describe('the allow-list', () => {
       holdForOthers: true,
       publish: 'draft',
       approveRequiresFullRead: true,
+      loweredHoldsApproval: false,
+      refutedHoldsApproval: 'lens',
+      sensitiveFiles: 'post',
+      unusualFiles: 'post',
       topup: 'for_approval',
     })
     assert.equal(DEFAULT_REPO_SETTINGS.approve, false)
@@ -254,6 +262,77 @@ describe('the allow-list', () => {
     assert.deepEqual([other.approveRequiresFullRead, other.topup], [true, 'for_approval'])
     assert.equal(DEFAULT_REPO_SETTINGS.approveRequiresFullRead, true)
     assert.equal(DEFAULT_REPO_SETTINGS.topup, 'for_approval')
+  })
+
+  it('reads lowered_holds_approval per repository, false by default, and allows it on an owner wildcard', () => {
+    const config = ok({
+      repos: {
+        'acme/api': { lowered_holds_approval: true },
+        'acme/web': { lowered_holds_approval: false },
+        'acme/*': { lowered_holds_approval: true },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/api').settings.loweredHoldsApproval, true)
+    assert.equal(resolveRepo(config, 'acme/web').settings.loweredHoldsApproval, false)
+    assert.equal(resolveRepo(config, 'acme/other').settings.loweredHoldsApproval, true)
+    assert.equal(resolveRepo(ok({}), 'acme/api').settings.loweredHoldsApproval, false)
+    assert.equal(DEFAULT_REPO_SETTINGS.loweredHoldsApproval, false)
+    for (const bad of ['yes', 'true', 1, 0, null]) {
+      assert.match(
+        error({ repos: { 'acme/api': { lowered_holds_approval: bad } } }),
+        /repos\.acme\/api\.lowered_holds_approval' must be true or false/,
+        String(bad),
+      )
+    }
+  })
+
+  it('reads refuted_holds_approval per repository, "lens" by default, and allows both values on an owner wildcard', () => {
+    const config = ok({
+      repos: {
+        'acme/api': { refuted_holds_approval: 'all' },
+        'acme/web': { refuted_holds_approval: 'lens' },
+        'acme/*': { refuted_holds_approval: 'all' },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/api').settings.refutedHoldsApproval, 'all')
+    assert.equal(resolveRepo(config, 'acme/web').settings.refutedHoldsApproval, 'lens')
+    assert.equal(resolveRepo(config, 'acme/other').settings.refutedHoldsApproval, 'all')
+    assert.equal(resolveRepo(ok({}), 'acme/api').settings.refutedHoldsApproval, 'lens')
+    assert.equal(DEFAULT_REPO_SETTINGS.refutedHoldsApproval, 'lens')
+    for (const bad of ['trace', 'All', '', true, false, 1, null]) {
+      assert.match(
+        error({ repos: { 'acme/api': { refuted_holds_approval: bad } } }),
+        /repos\.acme\/api\.refuted_holds_approval' must be "lens" or "all"/,
+        String(bad),
+      )
+    }
+  })
+
+  it('reads sensitive_files and unusual_files per repository, "post" by default, and allows both values on an owner wildcard', () => {
+    const config = ok({
+      repos: {
+        'acme/api': { sensitive_files: 'hold', unusual_files: 'post' },
+        'acme/web': { unusual_files: 'hold' },
+        'acme/*': { sensitive_files: 'hold' },
+      },
+    })
+    assert.equal(resolveRepo(config, 'acme/api').settings.sensitiveFiles, 'hold')
+    assert.equal(resolveRepo(config, 'acme/api').settings.unusualFiles, 'post')
+    assert.equal(resolveRepo(config, 'acme/web').settings.sensitiveFiles, 'post')
+    assert.equal(resolveRepo(config, 'acme/web').settings.unusualFiles, 'hold')
+    assert.equal(resolveRepo(config, 'acme/other').settings.sensitiveFiles, 'hold')
+    assert.equal(resolveRepo(ok({}), 'acme/api').settings.sensitiveFiles, 'post')
+    assert.equal(DEFAULT_REPO_SETTINGS.sensitiveFiles, 'post')
+    assert.equal(DEFAULT_REPO_SETTINGS.unusualFiles, 'post')
+    for (const key of ['sensitive_files', 'unusual_files']) {
+      for (const bad of ['Hold', 'draft', '', true, false, 1, null, ['hold']]) {
+        assert.match(
+          error({ repos: { 'acme/api': { [key]: bad } } }),
+          new RegExp(`repos\\.acme/api\\.${key}' must be "post" or "hold"`),
+          String(bad),
+        )
+      }
+    }
   })
 
   it('rejects a bad approve_requires_full_read or topup, and a loosened guard on an owner wildcard', () => {

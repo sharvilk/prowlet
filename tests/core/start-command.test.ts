@@ -3325,7 +3325,7 @@ describe('the head-move pass in the loop', () => {
     assert.deepEqual(r.gh.paths('/repos/acme/api/pulls/1'), [])
   })
 
-  it('a moved head is not re-reviewed after someone removed him from the pull request without his review', async () => {
+  it('a moved head is not re-reviewed after someone removed them from the pull request without their review', async () => {
     const r = rig()
     speak(7, sha(0xc7))
     r.gh.on(
@@ -3345,7 +3345,7 @@ describe('the head-move pass in the loop', () => {
     )
   })
 
-  it('a moved head is re-reviewed end to end after the owner reviewed it himself and GitHub dropped him from the requested reviewers', async () => {
+  it('a moved head is re-reviewed end to end after the owner reviewed it themselves and GitHub dropped them from the requested reviewers', async () => {
     const r = rig()
     speak(7, sha(0xc7))
     r.gh.on(
@@ -3406,6 +3406,8 @@ describe('the review panel in the run loop', () => {
     // the repository's own settings ride along: no approval is possible on a repository that has not opted in
     const repo = {
       topup: 'for_approval',
+      refutedHoldsApproval: 'lens',
+      loweredHoldsApproval: false,
       approvalPossible: false,
       trace: true,
       traceModel: 'opus',
@@ -3421,6 +3423,32 @@ describe('the review panel in the run loop', () => {
     assert.deepEqual(seen[1], { ...DEFAULT_PANEL_OPTIONS, ...repo, totalBudgetUsd: 3 })
     assert.deepEqual(seen[2], seen[0])
     assert.deepEqual(seen[3], seen[1])
+  })
+
+  it("hands the panel the repository's refuted_holds_approval", async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[repos."acme/api"]\nrefuted_holds_approval = "all"\n`
+    enqueue(1)
+    const seen: PanelOptions[] = []
+    r.state.reviewer = (_job, options) => {
+      seen.push(options)
+      return Promise.resolve(panelReview())
+    }
+    await r.run('run', '--once')
+    assert.equal(seen[0]?.refutedHoldsApproval, 'all')
+  })
+
+  it("hands the panel the repository's lowered_holds_approval", async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[repos."acme/api"]\nlowered_holds_approval = true\n`
+    enqueue(1)
+    const seen: PanelOptions[] = []
+    r.state.reviewer = (_job, options) => {
+      seen.push(options)
+      return Promise.resolve(panelReview())
+    }
+    await r.run('run', '--once')
+    assert.equal(seen[0]?.loweredHoldsApproval, true)
   })
 
   it('a PASS with every file read is the no-findings notice: no draft, no approval', async () => {
@@ -3917,8 +3945,9 @@ describe('the review panel in the run loop', () => {
     })
   }
 
-  it('a changed binary file still goes to the owner, as a file outside the ordinary set (not as unread coverage)', async () => {
+  it('with unusual_files = "hold" a changed binary file goes to the owner, as a file outside the ordinary set (not as unread coverage)', async () => {
     const r = rig()
+    r.state.config = `${CONFIG}[repos."acme/api"]\nunusual_files = "hold"\n`
     enqueue(1)
     withPanel(r, {
       diff: BINARY_DIFF,
@@ -3934,6 +3963,26 @@ describe('the review panel in the run loop', () => {
     assert.equal(code, 0)
     assert.match(out, /needs you, no draft \(files_not_ordinary\)/)
     assert.deepEqual(summaries(), [NEEDS_YOU_SUMMARIES.files_not_ordinary])
+    assert.deepEqual(r.writerDouble.calls, [])
+  })
+
+  it('by default a changed binary file is no reason to hand the pull request over', async () => {
+    const r = rig()
+    enqueue(1)
+    withPanel(r, {
+      diff: BINARY_DIFF,
+      coverage: computeCoverage({
+        changedPaths: ['logo.bin'],
+        diff: parseDiff(BINARY_DIFF),
+        toolCalls: [{ tool: 'Read', path: '/r/logo.bin', offset: null, limit: null, ok: true }],
+        root: '/r',
+        regularFiles: new Set(['logo.bin']),
+      }),
+    })
+    const { code, out } = await r.run('run', '--once')
+    assert.equal(code, 0)
+    assert.doesNotMatch(out, /files_not_ordinary/)
+    assert.ok(!summaries().includes(NEEDS_YOU_SUMMARIES.files_not_ordinary))
     assert.deepEqual(r.writerDouble.calls, [])
   })
 
@@ -4046,7 +4095,7 @@ describe('approval through the real run loop', () => {
 
   /** The pull request and the reads behind its state, answering "nothing in the way" (or a conflict). */
   const approvable = (r: Rig, flags: { conflict: boolean } = { conflict: false }): typeof flags => {
-    // as on GitHub: once the owner's review (PRowlet's Comment) is posted, he is no longer a requested reviewer
+    // as on GitHub: once the owner's review (PRowlet's Comment) is posted, they are no longer a requested reviewer
     const commented = (): boolean => r.writerDouble.commented().length > 0
     const pull = (): unknown => ({
       ...(pullJson({ number: 1, head: HEAD1, users: commented() ? [] : [OWNER] }) as object),
@@ -4158,6 +4207,26 @@ describe('approval through the real run loop', () => {
     await r.run('run', '--once')
     assert.equal(r.writerDouble.approved().length, 1)
     assert.deepEqual(kinds(), ['approved'])
+  })
+
+  it('a review with a lowered nit is approved by default', async () => {
+    const { r } = setup()
+    r.state.reviewer = () => Promise.resolve(panelReview({ lowered: [finding('l1')] }))
+    await r.run('run', '--once')
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.deepEqual(kinds(), ['approved'])
+  })
+
+  it('with lowered_holds_approval = true the same review posts a Comment and does not approve', async () => {
+    const r = rig()
+    r.state.config = `${APPROVE_CONFIG}lowered_holds_approval = true\n`
+    store.pinRepository('acme/api', '5001', T0)
+    approvable(r)
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(panelReview({ lowered: [finding('l1')] }))
+    await r.run('run', '--once')
+    assert.equal(r.writerDouble.approved().length, 0)
+    assert.deepEqual(kinds(), ['posted'])
   })
 
   it('tells the reviewer to run its top-up only where an approval is possible, from the repository settings', async () => {

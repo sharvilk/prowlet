@@ -1287,12 +1287,12 @@ describe('the owner’s own review and the pull request’s other changes stop a
     assert.equal(r.w.approved().length, 1)
   })
 
-  it('with the owner off the requested list and no PRowlet Comment as his latest review, the hold ends with no approval', async () => {
+  it('with the owner off the requested list and no PRowlet Comment as their latest review, the hold ends with no approval', async () => {
     const cases: [string, unknown[]][] = [
-      ['no review of his at all', []],
+      ['no review of their at all', []],
       ['only someone else’s review', [{ ...prowletComment(), user: { login: 'someone-else' } }]],
       [
-        'his own review came after the Comment',
+        'their own review came after the Comment',
         [
           prowletComment(T0 - 30_000),
           {
@@ -1355,7 +1355,7 @@ describe('the owner’s own review and the pull request’s other changes stop a
     }
   })
 
-  it('a request that came through a team counts as the owner’s only when his teams can be listed', async () => {
+  it('a request that came through a team counts as the owner’s only when their teams can be listed', async () => {
     const asked = rig()
     hold(60)
     store.patchState({ teamIds: [TEAM] })

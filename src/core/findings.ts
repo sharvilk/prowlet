@@ -28,18 +28,19 @@ import {
   unwrapGenerated,
   renderProse,
 } from './markup.js'
+import type { RedactionKinds } from './redact.js'
 import {
   HOME_EVIDENCE_REMOVED,
   SECRET_EVIDENCE_REMOVED,
   hasHomePath,
+  addKinds,
   redactHomePaths,
   redactSecrets,
 } from './redact.js'
 
 /**
- * By consequence. blocker: breaks production, loses or exposes data, a security hole. major: wrong
- * behaviour in a real path. minor: an edge case, missing tests for new logic, a maintainability cost
- * that is real. nit: style and naming. Anything above a nit counts against approving.
+ * By consequence, from least to most: nit, minor, major, blocker. The definitions every pass is given are
+ * `SEVERITY_DEFINITIONS` in prompts.ts. Anything above a nit counts against approving.
  */
 export const SEVERITIES = ['nit', 'minor', 'major', 'blocker'] as const
 export type Severity = (typeof SEVERITIES)[number]
@@ -71,20 +72,36 @@ export type TextSignals = {
    * dropped). Not a sign of a leak by itself: a route such as `/users/42` reads as one.
    */
   homePaths: number
+  /**
+   * How many values each kind of marker replaced (`secret`, `github-token`, `home-path`, ...), never the values.
+   * The counts add up to `secrets + homePaths`.
+   */
+  redactionKinds: RedactionKinds
   /** Bare addresses (URLs, `//host`, `www.`, mail addresses) removed from prose. */
   linksRemoved: number
   /** Invisible and bidirectional characters removed. */
   hiddenChars: number
+  /** Diagrams left out of a finding because they broke a rule (too long, too wide, not plain ASCII, or holding a secret or home path). The finding is kept. */
+  diagramsDropped: number
 }
 
-export const NO_SIGNALS: TextSignals = { secrets: 0, homePaths: 0, linksRemoved: 0, hiddenChars: 0 }
+export const NO_SIGNALS: TextSignals = {
+  secrets: 0,
+  homePaths: 0,
+  redactionKinds: {},
+  linksRemoved: 0,
+  hiddenChars: 0,
+  diagramsDropped: 0,
+}
 
 export function addSignals(a: TextSignals, b: TextSignals): TextSignals {
   return {
     secrets: a.secrets + b.secrets,
     homePaths: a.homePaths + b.homePaths,
+    redactionKinds: addKinds(a.redactionKinds, b.redactionKinds),
     linksRemoved: a.linksRemoved + b.linksRemoved,
     hiddenChars: a.hiddenChars + b.hiddenChars,
+    diagramsDropped: a.diagramsDropped + b.diagramsDropped,
   }
 }
 
@@ -108,6 +125,8 @@ export type Finding = {
   evidence: string | null
   /** Replacement code, as the model wrote it. */
   suggestion: string | null
+  /** A small plain-text picture of a flow, an ordering, a race or a state change; null for most findings. */
+  diagram?: string | null
   /**
    * inline: the line (or range) is shown by one hunk of the diff, so a review comment can sit there.
    * general: it cannot be anchored (no line, a line outside the hunks, a deleted, renamed-away or
@@ -155,6 +174,11 @@ export const LIMITS = {
   body: 6000,
   evidence: 4000,
   suggestion: 4000,
+  /** A diagram: at most this many lines, each at most this many characters. */
+  diagramLines: 12,
+  diagramWidth: 100,
+  /** A diagram as the model wrote it, before any cleaning: longer than this is dropped unread. */
+  diagramRaw: 4000,
 } as const
 
 const MAX_LINE = 10_000_000
@@ -167,7 +191,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 type Scrubbed = { text: string; signals: TextSignals }
 
 /** Whether a text is shown as prose, as a single line of prose (a title), or as code. */
-export type TextKind = 'prose' | 'line' | 'code'
+export type TextKind = 'prose' | 'line' | 'code' | 'diagram'
 
 /** What the text still holds that one cleaning round would remove: a secret, a home path, an address. */
 function remaining(text: string): number {
@@ -212,6 +236,7 @@ function cleanProse(input: string, singleLine: boolean): Scrubbed | null {
     const done = cleanOnce(text)
     signals.secrets += done.secrets
     signals.homePaths += done.homePaths
+    signals.redactionKinds = addKinds(signals.redactionKinds, done.kinds)
     signals.linksRemoved += done.linksRemoved
     const next = tidy(done.text)
     const settled = next === text
@@ -222,7 +247,13 @@ function cleanProse(input: string, singleLine: boolean): Scrubbed | null {
   return leaks(written) ? null : { text: written, signals }
 }
 
-type Round = { text: string; secrets: number; homePaths: number; linksRemoved: number }
+type Round = {
+  text: string
+  secrets: number
+  homePaths: number
+  kinds: RedactionKinds
+  linksRemoved: number
+}
 
 function cleanOnce(input: string): Round {
   const text = removeSuggestionFences(input)
@@ -233,6 +264,7 @@ function cleanOnce(input: string): Round {
     text: addresses.text,
     secrets: secrets.count,
     homePaths: paths.count,
+    kinds: addKinds(secrets.kinds, paths.kinds),
     linksRemoved: addresses.count,
   }
 }
@@ -242,22 +274,39 @@ function cleanOnce(input: string): Round {
 // secret is replaced where it stands. Replacing inside the raw text can cut a character reference in
 // half and leave the rest of a token without its prefix, so when the decoded view shows a secret and
 // the field holds any reference or escape at all, the field is dropped whole instead.
-function cleanCode(input: string): Scrubbed {
+function cleanCode(input: string, keepIndent = false): Scrubbed {
   const stripped = stripHidden(input)
   const hidden = { ...stripped, text: removeSuggestionFences(stripped.text) }
   const signals = { ...NO_SIGNALS, hiddenChars: hidden.count }
   const decoded = stripHidden(decodeProse(hidden.text))
   if (hasHomePath(hidden.text) || hasHomePath(decoded.text)) {
-    return { text: HOME_EVIDENCE_REMOVED, signals: { ...signals, homePaths: 1 } }
+    return {
+      text: HOME_EVIDENCE_REMOVED,
+      signals: { ...signals, homePaths: 1, redactionKinds: { 'home-path': 1 } },
+    }
   }
   if (decoded.text !== hidden.text) {
     const seen = redactSecrets(decoded.text)
     if (seen.count > 0) {
-      return { text: SECRET_EVIDENCE_REMOVED, signals: { ...signals, secrets: seen.count } }
+      return {
+        text: SECRET_EVIDENCE_REMOVED,
+        signals: { ...signals, secrets: seen.count, redactionKinds: seen.kinds },
+      }
     }
   }
   const plain = redactSecrets(hidden.text)
-  return { text: plain.text.trim(), signals: { ...signals, secrets: plain.count } }
+  const text = keepIndent ? trimDiagram(plain.text) : plain.text.trim()
+  return { text, signals: { ...signals, secrets: plain.count, redactionKinds: plain.kinds } }
+}
+
+/** A diagram's lines with trailing space removed and blank lines at its start and end dropped; indentation stays. */
+function trimDiagram(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => line.trimEnd())
+    .join('\n')
+    .replace(/^(?:[ \t]*\n)+/, '')
+    .replace(/(?:\n[ \t]*)+$/, '')
 }
 
 /** Why a text was not kept: it would change if cleaned again, or it still held something that must not be posted. */
@@ -281,7 +330,9 @@ export function scrubTextWhy(
   kind: TextKind,
 ): { ok: true; value: Scrubbed } | { ok: false; why: ScrubFailure } {
   const clean = (text: string): Scrubbed | null =>
-    kind === 'code' ? cleanCode(text) : cleanProse(text, kind === 'line')
+    kind === 'code' || kind === 'diagram'
+      ? cleanCode(text, kind === 'diagram')
+      : cleanProse(text, kind === 'line')
   const once = clean(input)
   if (once === null) return { ok: false, why: 'unsafe' }
   const again = clean(once.text)
@@ -321,6 +372,41 @@ function readText(
     return reject('text-too-long', `${position}: "${field}" is over ${LIMITS[field]} characters`)
   }
   return { ok: true, value }
+}
+
+/** Printable ASCII only: a diagram is a picture made of plain characters. */
+const DIAGRAM_LINE = /^[\x20-\x7e]*$/
+
+/** Whether a diagram is within the line and width caps, plain ASCII, and holds no HTML comment opening or closing. */
+export function diagramFits(text: string): boolean {
+  if (text.includes('<!--') || text.includes('-->')) return false
+  const lines = text.split('\n')
+  return (
+    lines.length <= LIMITS.diagramLines &&
+    lines.every((line) => line.length <= LIMITS.diagramWidth && DIAGRAM_LINE.test(line))
+  )
+}
+
+/**
+ * The diagram of a finding as it may be kept: cleaned like code, within the line and width caps, plain ASCII. A
+ * diagram that breaks a rule (a comment marker among them, which could pass for PRowlet's own) is left out and the finding stays; `dropped` counts it. A secret or a home path in one
+ * counts too, so the answer is not trusted any more than if it had been in another field.
+ */
+function readDiagram(value: unknown): { text: string | null; signals: TextSignals } {
+  const none = { text: null, signals: NO_SIGNALS }
+  if (value === undefined || value === null) return none
+  const dropped = (signals: TextSignals = NO_SIGNALS) => ({
+    text: null,
+    signals: { ...signals, diagramsDropped: 1 },
+  })
+  if (typeof value !== 'string' || value.length > LIMITS.diagramRaw) return dropped()
+  const flat = value.replace(/\r\n?/g, '\n').replace(/\t/g, '  ')
+  const done = scrubTextWhy(flat, 'diagram')
+  if (!done.ok) return dropped()
+  const { text, signals } = done.value
+  if (signals.secrets > 0 || signals.homePaths > 0) return dropped(signals)
+  if (text === '') return { text: null, signals }
+  return diagramFits(text) ? { text, signals } : dropped(signals)
 }
 
 function readLine(
@@ -427,6 +513,8 @@ export function validateFindings(
     const suggestion = readText(item, 'suggestion', position, false)
     if (!suggestion.ok) return suggestion
 
+    const diagram = readDiagram(item.diagram)
+
     const where = anchorOf(diff, path, line.value, endLine.value)
     if (where === null) {
       return reject('path-not-in-diff', `${position}: its "path" is not a file in the diff`)
@@ -483,7 +571,7 @@ export function validateFindings(
     }
     const signals = [cleanTitle, cleanBody, cleanEvidence, cleanSuggestion].reduce<TextSignals>(
       (sum, part) => (part === null ? sum : addSignals(sum, part.signals)),
-      NO_SIGNALS,
+      diagram.signals,
     )
     total = addSignals(total, signals)
     findings.push({
@@ -498,6 +586,7 @@ export function validateFindings(
       evidence: cleanEvidence === null || cleanEvidence.text === '' ? null : cleanEvidence.text,
       suggestion:
         cleanSuggestion === null || cleanSuggestion.text === '' ? null : cleanSuggestion.text,
+      diagram: diagram.text,
       anchor: where.anchor,
       source,
       signals,

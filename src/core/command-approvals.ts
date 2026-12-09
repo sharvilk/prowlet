@@ -38,7 +38,23 @@ function status({ config, store, context }: State): void {
       settings.holdForOthers === false
         ? "hold_for_others off: approves over another reviewer's standing request for changes"
         : "hold_for_others on: another reviewer's standing request for changes holds the approval (hold_for_others = false in this entry turns that off)"
-    lines.push(`repository ${pattern}: ${posts}; ${stale}; ${hold}`)
+    const lowered =
+      settings.loweredHoldsApproval === true
+        ? '; lowered_holds_approval on: a finding lowered to a nit holds the approval'
+        : ''
+    const refuted =
+      settings.refutedHoldsApproval === 'all'
+        ? '; refuted_holds_approval all: a finding the trace pass reported and the verifier refuted holds the approval too'
+        : ''
+    const files = [
+      settings.sensitiveFiles === 'hold'
+        ? '; sensitive_files hold: a change to sensitive files is handed to you, not posted'
+        : '',
+      settings.unusualFiles === 'hold'
+        ? '; unusual_files hold: a change to a file that is neither source nor docs is handed to you'
+        : '',
+    ].join('')
+    lines.push(`repository ${pattern}: ${posts}; ${stale}; ${hold}${lowered}${refuted}${files}`)
   }
   context.io.out(`prowlet approvals\n${lines.map((l) => `  ${l}\n`).join('')}`)
 }

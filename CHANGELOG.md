@@ -10,8 +10,69 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A review whose text had a secret or a home path replaced by a `REDACTED` marker is no longer handed over with nothing
+  to read. It posts with the markers (under `publish = "post"`), writes its private draft otherwise, and may be approved
+  when every other gate passes. The Comment gets one neutral closing line, only when a marker shows in the text it posts; the line
+  itself names no kind and no count, while each marker in the text shows its own kind (`REDACTED-github-token`). Your
+  notice says how many values and which kinds (`secret ×2`, `home-path ×1`) were replaced over every pass, never the
+  values. The kept record stores the kinds.
+- Findings are concise. Every finder is told to give a title of one line (about 90 characters) and a body of at most
+  three short sentences (what breaks, the concrete case, what to do; one sentence for a nit), and the verifier,
+  cross-examination and tie-break reasons are one or two sentences. A posted nit shows its place, its title and the first
+  sentence of its body (at most 200 characters), and the places a folded nit also shows at; `[publishing] nit_detail =
+  "title"` posts the place and title only, `"full"` the whole body as before. A private draft
+  and the kept record keep every body.
+- A finding can carry a small plain-text `diagram` (at most 12 lines of 100 ASCII characters) when a flow, an ordering,
+  a race or a state change is clearer as a picture. It is cleaned like code, one that breaks a rule is dropped and the
+  finding kept, and a posted Comment shows it in a fenced `text` block no line of it can close. Set
+  `[publishing] diagrams = false` to leave diagrams out of posted Comments. `status` and `doctor` show either setting when
+  it differs from its default.
+- Severity is calibrated. Every pass that rates a severity (the trace, each lens, the top-up, the cross-examination, the
+  verifier and the tie-break) now gets the same definitions: a missing or weak test is a nit unless it hides a real
+  defect the change introduces (then the defect is the finding, at its own severity); style, naming and structure with
+  no behavioural effect are nits; and a compatibility, maintainability or performance concern with no visible effect because
+  of the change is a nit. Whether an attacker could reach a weakness is decided from code the pass can read: a statement
+  in the diff, a comment, a document or the pull request's text that another system blocks the attacker is a promise, and
+  never lowers a severity. A concern that depends only on code outside the checkout (another service, an API's server side)
+  is not a finding unless the diff itself shows the risk (a statement that another system handles it does not make a claim outside-only), and the verifier refutes such a claim instead of leaving it as a
+  question for the author; a claim with any mechanism in the repository is checked as before.
+- A finding lowered to a nit no longer holds an approval by default. When the verifier corrected a finding down to a nit,
+  or the tie-break settled it as one (each after reading the file and giving a reason), the nit is listed and the review
+  can approve like any review with nits. Set `lowered_holds_approval = true` in a repository's entry to keep the old hold.
+  `prowlet approvals status` and `prowlet doctor` show it when it is on.
+- A finding the trace pass reported and the verifier refuted no longer holds an approval by default. A refuted finding that
+  a lens reported (correctness, intent, security, scrutiny, top-up) still holds it, and a finding the verifier was unsure
+  of is still a question that holds, whichever pass found it. A draft still lists every refuted finding as refuted, and a
+  posted Comment still lists none. Set `refuted_holds_approval = "all"` in a repository's entry to keep the old rule for
+  every refuted finding. `config.toml` refuses any other value of either setting (the policy also holds on one, as defence in depth). Both values are allowed on an `owner/*` entry. `prowlet approvals status` and `prowlet doctor`
+  show it when it is `all`.
+- A pull request that changes sensitive files (CI workflows, dependency manifests and lockfiles, CODEOWNERS and
+  repository settings, AI review instructions, migrations, secrets, infrastructure, and files that run code by
+  themselves: editor tasks, dev containers, direnv and build scripts) is now reviewed and posted like any
+  other, and is never approved. Where it would have approved, the short "No blocking findings" Comment says approving is
+  left to the reviewer, and the notification tells you which kind of file it touched; before, it went to you as a
+  needs-you item and was never posted. A pull request that changes a file that is neither source nor docs is posted too
+  and may be approved when nothing else holds; before, it went to you when the review had findings. Set
+  `sensitive_files = "hold"` or `unusual_files = "hold"` in a repository's entry to keep the old hand-over (the pull request
+  always comes to you, with a draft when the review has findings; both are
+  allowed on an `owner/*` entry, and `config.toml` refuses any other value). `prowlet approvals status` and `prowlet doctor`
+  show either one when it is `"hold"`.
+
 ### Fixed
 
+- The top-up pass (which reads the changed files the review left unread, so an approval can follow) is no longer
+  skipped because of a finding the verifier can still take back. It decides before the verifier runs, so it now counts
+  only a lens's major or blocker: a minor may be lowered to a nit, which holds no approval, and a trace candidate may be
+  refuted. A review whose concerns all end as nits or refuted trace candidates now reads every changed file and can
+  approve. `lowered_holds_approval = true` makes any lens finding above a nit skip it again, and
+  `refuted_holds_approval = "all"` does the same for trace candidates.
+- Quoted fake values no longer count as secrets: a quoted value next to a secret-like name that holds `fake`, `dummy`,
+  `example`, `placeholder`, `changeme` or `your-key`, is only a template reference (`${X}`, `{{x}}`, `<x>`, `$X`, `%X%`,
+  environment names in upper case only), or is an ISO date or a plain number is left alone. A value that holds an inner
+  `=` or `;` or an earlier marker is never skipped, so a connection string with a password is still masked. Real token
+  shapes and other quoted values are still replaced.
 - Review again now reviews a pull request again at the same head. Pressing **Review again** in the window or `R` in the
   terminal UI, or running `prowlet review <owner/repo#N>`, on a pull request whose current head was already reviewed
   used to answer "already reviewed at its current head" and queue nothing, so an item that needs you could never be

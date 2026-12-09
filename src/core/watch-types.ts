@@ -65,7 +65,7 @@ export const UNDECIDED_SKIPS: ReadonlySet<SkipReason> = new Set<SkipReason>([
   'forbidden',
 ])
 
-/** The only gate refusals a re-review job gets past, at claim and when the watcher records a skip: GitHub drops the owner from the requested reviewers once he has reviewed. */
+/** The only gate refusals a re-review job gets past, at claim and when the watcher records a skip: GitHub drops the owner from the requested reviewers once they have reviewed. */
 export const REREVIEW_PASSES: ReadonlySet<SkipReason> = new Set<SkipReason>([
   'not_requested',
   'teams_unreadable',

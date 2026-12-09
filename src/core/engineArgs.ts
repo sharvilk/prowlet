@@ -52,6 +52,55 @@ export const HOME_READ_DENY: readonly HomeDeny[] = [
     why: 'Linux keyring files (the keychain analogue)',
   },
   { path: '~/Library/Keychains/', kind: 'folder', why: 'the macOS keychain files' },
+  { path: '~/.m2/settings.xml', kind: 'file', why: 'Maven repository logins' },
+  {
+    path: '~/.m2/settings-security.xml',
+    kind: 'file',
+    why: 'the Maven master password for those logins',
+  },
+  {
+    path: '~/.gradle/gradle.properties',
+    kind: 'file',
+    why: 'Gradle publishing and repository credentials',
+  },
+  { path: '~/.nuget/NuGet/NuGet.Config', kind: 'file', why: 'NuGet feed logins' },
+  {
+    path: '~/.config/NuGet/NuGet.Config',
+    kind: 'file',
+    why: 'NuGet feed logins in their XDG location',
+  },
+  { path: '~/.composer/auth.json', kind: 'file', why: 'Composer registry tokens' },
+  {
+    path: '~/.config/composer/auth.json',
+    kind: 'file',
+    why: 'Composer registry tokens in their XDG location',
+  },
+  { path: '~/.bundle/config', kind: 'file', why: 'Bundler credentials for private gem sources' },
+  { path: '~/.pip/pip.conf', kind: 'file', why: 'pip index URLs that can carry logins' },
+  {
+    path: '~/.config/pip/pip.conf',
+    kind: 'file',
+    why: 'pip index URLs that can carry logins, in their XDG location',
+  },
+  { path: '~/.yarnrc.yml', kind: 'file', why: 'Yarn registry tokens' },
+  { path: '~/.yarnrc', kind: 'file', why: 'Yarn registry tokens' },
+  { path: '~/.zsh_history', kind: 'file', why: 'shell history, which often holds typed secrets' },
+  { path: '~/.bash_history', kind: 'file', why: 'shell history, which often holds typed secrets' },
+  {
+    path: '~/.local/share/fish/fish_history',
+    kind: 'file',
+    why: 'shell history, which often holds typed secrets',
+  },
+  {
+    path: '~/.python_history',
+    kind: 'file',
+    why: 'interpreter history, which can hold typed secrets',
+  },
+  {
+    path: '~/.node_repl_history',
+    kind: 'file',
+    why: 'interpreter history, which can hold typed secrets',
+  },
   {
     path: '~/.claude/',
     kind: 'folder',
@@ -60,7 +109,7 @@ export const HOME_READ_DENY: readonly HomeDeny[] = [
     // saved under this folder's tool-results (the model keeps a short preview and must search narrower), which would
     // otherwise be a successful read outside the checkout and trip the review, and (2) closes the task and team
     // folders of other sessions, which the permission mode would otherwise let a pass read.
-    why: "Claude Code's own folder: the owner's transcripts of every session, his settings, and other sessions' task lists",
+    why: "Claude Code's own folder: the owner's transcripts of every session, their settings, and other sessions' task lists",
   },
 ]
 
@@ -127,7 +176,7 @@ export function settingsJson(readDeny: readonly string[]): string {
 
 /**
  * Print mode, nothing loaded from the project (only the user's own settings), one inline settings
- * argument that denies reads of his credential folders, no MCP servers, only the three read-only tools,
+ * argument that denies reads of their credential folders, no MCP servers, only the three read-only tools,
  * anything else denied instead of asked, a spending cap only when there is a budget, and a `--model` only when the
  * owner set one. Output is a stream of JSON lines on standard output (`--verbose` is what `-p` needs to stream): the
  * tool calls as they happen, then the final result line.

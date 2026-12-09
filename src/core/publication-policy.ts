@@ -11,6 +11,8 @@
 // never text from the model or the pull request.
 // A repository whose `publish` is "post" gets a `comment` (a submitted Comment review) where the same
 // review would otherwise be a draft or silent; every needs-you reason still holds a private draft.
+// A review whose text was redacted is decided like any other: the markers stand in the text, and the
+// redaction count never changes the decision (the owner is told which kinds were replaced).
 
 import { approvalBlock, approvalFactsNow } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
@@ -63,7 +65,6 @@ export const NEEDS_YOU_SUMMARIES: Record<NeedsYouReason, string> = {
     'The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure).',
   files_not_ordinary:
     'The change touches files outside ordinary source, tests and docs, so it needs your own review.',
-  redactions: 'The review text had to be redacted, so it needs your own review.',
 }
 
 /**
@@ -88,7 +89,6 @@ export const DRAFT_ALLOWED: Record<NeedsYouReason, boolean> = {
   head_moved: false,
   pretrust_hit: false,
   too_big: false,
-  redactions: false,
   inconsistent_verdict: false,
   gate_reasons: true,
   gate_stop: true,
@@ -162,6 +162,8 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !isObject(v) ||
     !count(v.blocking) ||
     !count(v.dropped) ||
+    !count(v.refutedTrace) ||
+    v.refutedTrace > v.dropped ||
     !count(v.questions) ||
     !count(v.nits) ||
     !count(v.lowered) ||
@@ -292,8 +294,13 @@ function gatesOf(
     intentRan: verdict.lensesRan.includes(INTENT_LENS),
     state: approvalInput?.state ?? null,
     unreadHolds: approvalInput?.requireFullRead !== false && verdict.unreadFiles > 0,
+    sensitiveKind: firstSensitiveKind(input.files),
   })
 }
+
+/** The approval facts when they are an object; anything else reads as the defaults. */
+const approvalOf = (input: PolicyInput): PolicyInput['approval'] | null =>
+  isObject(input.approval) ? input.approval : null
 
 /** Every rule after the author, fork and team checks; the input is already known to be well-formed. */
 function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision {
@@ -302,14 +309,27 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (input.currentHead !== verdict.reviewedHead) return needsYou('head_moved')
   if (input.preTrust.hit || input.preTrust.signals.length > 0) return needsYou('pretrust_hit')
   if (verdict.tooBig) return needsYou('too_big')
-  if (verdict.redactions > 0) return needsYou('redactions')
   if (verdict.reasons.includes(FORBIDDEN_TOOL_REASON)) return needsYou('steered_tool_call')
   if (verdict.reasons.length > 0) return needsYou('gate_reasons')
   if (verdict.gate === 'PASS' && verdict.blocking > 0) return needsYou('inconsistent_verdict')
   if (verdict.gate === 'STOP') return needsYou('gate_stop')
-  if (firstSensitiveKind(input.files) !== null) return needsYou('sensitive_files')
-  if (firstNotOrdinary(input.files) !== null)
+  // `sensitive_files` and `unusual_files`: "post" (the default) lets the review go on through the rows below, where a
+  // sensitive change is posted but never approved (the approval gates see to that); any other value hands it over.
+  const approval = approvalOf(input)
+  const sensitiveSetting: unknown = approval?.sensitiveFiles
+  if (
+    firstSensitiveKind(input.files) !== null &&
+    !(sensitiveSetting === undefined || sensitiveSetting === 'post')
+  ) {
+    return needsYou('sensitive_files')
+  }
+  const unusualSetting: unknown = approval?.unusualFiles
+  if (
+    firstNotOrdinary(input.files) !== null &&
+    !(unusualSetting === undefined || unusualSetting === 'post')
+  ) {
     return needsYou('files_not_ordinary', hasFindings(verdict))
+  }
 
   // A paused queue still drafts: it does not post.
   const posting = input.publish === 'post' && input.paused === false
@@ -322,8 +342,15 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (verdict.gate === 'REVISE') {
     return posting && standing ? comment() : { kind: 'draft', reason: 'gate_revise' }
   }
-  if (verdict.dropped > 0 || verdict.questions > 0) {
-    // Nothing is approved beside a finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
+  // Under `refuted_holds_approval = "lens"` (the default) a refuted trace candidate holds nothing; "all" holds on every one.
+  // Any other value than absent or "lens" is not recognised and takes the stricter rule.
+  const refuted: unknown = approval?.refutedHoldsApproval
+  const lensOnly = refuted === undefined || refuted === 'lens'
+  const holdingDropped = lensOnly ? verdict.dropped - verdict.refutedTrace : verdict.dropped
+  const lowered: unknown = approval?.loweredHoldsApproval
+  const loweredHolds = !(lowered === undefined || lowered === false)
+  if (holdingDropped > 0 || verdict.questions > 0) {
+    // Nothing is approved beside a held finding the verifier dropped or was unsure of; the short Comment says so (or that approving is off).
     return posting
       ? {
           ...comment(),
@@ -331,8 +358,12 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
         }
       : { kind: 'draft', reason: 'dropped_findings' }
   }
-  if (verdict.lowered > 0) {
-    // A finding the verifier corrected down to a nit, or the tie-break settled as one, holds the approval exactly like a dropped one.
+  // Only refuted trace candidates are left: no approval is held for them, and a repository that does not post still
+  // gets the draft that lists them as refuted.
+  if (verdict.dropped > 0 && !posting) return { kind: 'draft', reason: 'dropped_findings' }
+  if (verdict.lowered > 0 && loweredHolds) {
+    // With the repository's `lowered_holds_approval = true`, a finding the verifier corrected down to a nit, or the
+    // tie-break settled as one, holds the approval exactly like a dropped one. Otherwise it is one more nit.
     return posting
       ? {
           kind: 'comment',

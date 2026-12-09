@@ -177,6 +177,47 @@ describe('doctor: the stale-approval rule of approving repositories', () => {
     )
   })
 
+  it('shows lowered_holds_approval only for a repository that turns it on', async () => {
+    const config = `${ONE}[repos."acme/web"]\napprove = true\nlowered_holds_approval = true\n`
+    const gh = github('acme/api', ok(dismiss), notProtected).on(
+      '/repos/acme/web$',
+      ok({ default_branch: 'main' }),
+    )
+    const out = await checks(config, gh)
+    const lowered = (repo: string): CheckResult | undefined =>
+      out.find((c) => c.id === `approval.lowered.${repo}`)
+    assert.equal(lowered('acme/api'), undefined)
+    assert.ok(lowered('acme/web')?.message.includes('lowered_holds_approval is on'))
+  })
+
+  it('shows refuted_holds_approval only for a repository that sets it to all', async () => {
+    const config = `${ONE}[repos."acme/web"]\napprove = true\nrefuted_holds_approval = "all"\n`
+    const gh = github('acme/api', ok(dismiss), notProtected).on(
+      '/repos/acme/web$',
+      ok({ default_branch: 'main' }),
+    )
+    const out = await checks(config, gh)
+    const refuted = (repo: string): CheckResult | undefined =>
+      out.find((c) => c.id === `approval.refuted.${repo}`)
+    assert.equal(refuted('acme/api'), undefined)
+    assert.ok(refuted('acme/web')?.message.includes('refuted_holds_approval is all'))
+  })
+
+  it('shows sensitive_files and unusual_files only for a repository that sets them to hold', async () => {
+    const config = `${ONE}[repos."acme/web"]\napprove = true\nsensitive_files = "hold"\nunusual_files = "hold"\n`
+    const gh = github('acme/api', ok(dismiss), notProtected).on(
+      '/repos/acme/web$',
+      ok({ default_branch: 'main' }),
+    )
+    const out = await checks(config, gh)
+    const find = (kind: string, repo: string): CheckResult | undefined =>
+      out.find((c) => c.id === `approval.${kind}.${repo}`)
+    assert.equal(find('sensitive', 'acme/api'), undefined)
+    assert.equal(find('unusual', 'acme/api'), undefined)
+    assert.ok(find('sensitive', 'acme/web')?.message.includes('sensitive_files is hold'))
+    assert.ok(find('unusual', 'acme/web')?.message.includes('unusual_files is hold'))
+  })
+
   it('is unreadable, with no request, for a repository name that is not a repository', async () => {
     for (const name of ['acme/..', 'acme/.']) {
       const gh = new FakeGithub()

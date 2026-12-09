@@ -6,7 +6,7 @@
 //                                            └─ every problem is an issue: the key, its line, a fixed sentence
 //
 //   [watch]      allow, safety_net_search_minutes     (watch-scope.ts)
-//   [repos."o/n"] teams, approve, accept_stale_approval, hold_for_others, approve_requires_full_read, publish, topup   (watch-scope.ts)
+//   [repos."o/n"] teams, approve, accept_stale_approval, hold_for_others, approve_requires_full_read, publish, topup, lowered_holds_approval, refuted_holds_approval, sensitive_files, unusual_files   (watch-scope.ts)
 //   [skip]       labels, authors                      (watch-scope.ts)
 //   [schedule]   max_reviews_per_day, quiet_hours, time_zone, wait_for_interactive,
 //                interactive_unknown, review_budget_usd, review_model   (scheduler.ts)
@@ -20,6 +20,8 @@
 //   [review]     trace, trace_model, tiebreak_model: the trace pass and the tie-break pass (reviewSettings.ts)
 //   [needs_you]  lenses_disagree: a tie-break pass or a stop when the lenses split on the nit line (reviewSettings.ts)
 //   [publishing] fold_duplicates (post findings the examiner called the same problem as one entry; true) (publishingSettings.ts)
+//   [publishing] nit_detail ("short": place, title and first sentence; "title": place and title; "full": the body; default "short") (publishingSettings.ts)
+//   [publishing] diagrams (a posted finding carries its diagram, when it has one; true) (publishingSettings.ts)
 //   [rereview]   keep_review_days (days a closed pull request's review record is kept; 7, or 0 for ever) (retention.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:

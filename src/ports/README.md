@@ -49,7 +49,7 @@ Why a pending review: GitHub's REST documentation says a review created without 
 `PENDING` (verified in the documentation). That a pending review is visible only to its author is GitHub's behaviour
 as its help describes it for the web interface; the REST page does not say it, so it is not yet confirmed here and is to be
 confirmed by a live probe before the writer is used for real. PRowlet posts as its owner, so the draft is meant to sit
-in his own review box on the pull request, for him to submit. `createPendingReview` checks that GitHub's reply says
+in their own review box on the pull request, for them to submit. `createPendingReview` checks that GitHub's reply says
 `PENDING` and that its `commit_id` is the commit that was sent (compared in lower case; a reply without one counts as a
 mismatch); anything else is a `bad_response` that carries the review's id, so the caller knows something was posted: a
 pending one can be deleted; one that came back submitted cannot (an `APPROVED` one can be dismissed, a `COMMENTED` one
@@ -121,7 +121,7 @@ ignored when looking for `fetch`):
   may start any program through the process port, so `processes.run('git', [..., 'push'])`, `curl -X POST`, `ssh`,
   `node -e`, or `sh -c 'cd x && gh pr merge 1'` (`gh` not at the start of the string) pass this test. `git` runs in a
   clone with a credential helper that holds the pinned account's token for the command, so a `git push` added there
-  would be a real write with his rights. No code in `src` passes `push` to git today; that was checked by hand, not by
+  would be a real write with their rights. No code in `src` passes `push` to git today; that was checked by hand, not by
   this test. The fix, not built yet: an allow-list of the program names passed to `processes.run` and `programs.find`.
 - `github-http.ts` may name a `method` only as `method: 'GET',` and has no `body:` key.
 - `githubWriter.ts` has exactly the three review routes (create, dismiss, remove) in its `ROUTES` table (compared whole, whitespace and trailing
@@ -296,7 +296,7 @@ pull_retention repo, number (primary key), closed_at, checked_at
 When a review finishes, PRowlet keeps a record of it so that questions about the review can be answered later from what
 PRowlet found, not from a fresh guess. Only text PRowlet has cleaned is stored: every text goes through `stripHidden`,
 then `redactSecrets`, then `redactHomePaths` (`cleanForRecord` in `core/keptReview.ts`) before it reaches the store,
-whatever cleaning it had earlier. The store takes the record as it is given and checks only its numbers, commits and gate.
+whatever cleaning it had earlier. The `coverage` JSON also carries `redactionKinds` (the count of values replaced by marker kind, never the values; absent on a record made before kinds were kept, which reads as kinds unknown; no column was added). The store takes the record as it is given and checks only its numbers, commits and gate.
 
 ```text
  review finishes ok ─► publishStep ─► finish (job state, outcome, notification: one transaction)

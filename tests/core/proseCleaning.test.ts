@@ -79,8 +79,10 @@ describe('the reproductions of the review: nothing renders live', () => {
       assert.deepEqual(r.value.signals, {
         secrets: 1,
         homePaths: 1,
+        redactionKinds: { 'github-token': 1, 'home-path': 1 },
         linksRemoved: 0,
         hiddenChars: 0,
+        diagramsDropped: 0,
       })
     }
   })
