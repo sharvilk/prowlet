@@ -10,6 +10,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- `prowlet restart` (and `prowlet service install`) waits until macOS has finished stopping the old service before
+  loading the new one, and tries once more after an exit 5, instead of leaving the service unloaded with the previous
+  startup file.
+
 ## [0.1.0-beta.8] - 2026-12-09
 
 ### Added
