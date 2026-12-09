@@ -605,6 +605,7 @@ export async function claimAndReview(
     {
       ...scheduling.panelOptions(),
       topup: repoSettings.topup,
+      refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       approvalPossible:
         repoSettings.approve &&
         repoSettings.approveRequiresFullRead &&

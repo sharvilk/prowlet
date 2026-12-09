@@ -2730,6 +2730,49 @@ describe('runPanel: the top-up pass', () => {
     })
   })
 
+  describe('a trace candidate and the decision to run it', () => {
+    const minor = JSON.stringify({ findings: [raw('f1', 11, 'minor')] })
+    const traceMinor = onlyA(minor)
+    const traceOpts = (over: Partial<PanelOptions> = {}): PanelOptions => ({
+      ...DEFAULT_PANEL_OPTIONS,
+      trace: true,
+      topup: 'for_approval',
+      approvalPossible: true,
+      ...over,
+    })
+
+    it('runs when only the trace reported a finding above a nit, and what it reads counts', async () => {
+      const { deps, calls, left } = setup([traceMinor, onlyA(), onlyA(), onlyB(), agree, confirmed])
+      const panel = panelOf(await runPanel(deps, request, traceOpts()))
+      assert.equal(calls.length, 6)
+      assert.equal(left(), 0)
+      assert.ok(panel.passRecords.some((record) => record.pass === 'top-up'))
+      assert.deepEqual(panel.coverage.filesNotRead, [])
+    })
+
+    it('is skipped under refuted_holds_approval = "all": the trace candidate may hold the approval', async () => {
+      const { deps, calls } = setup([traceMinor, onlyA(), onlyA(), agree, confirmed])
+      const panel = panelOf(
+        await runPanel(deps, request, traceOpts({ refutedHoldsApproval: 'all' })),
+      )
+      assert.equal(calls.length, 5)
+      assert.ok(panel.passRecords.every((record) => record.pass !== 'top-up'))
+      assert.deepEqual(panel.coverage.filesNotRead, ['src/b.ts'])
+    })
+
+    it('is skipped for a lens finding above a nit, under either value', async () => {
+      for (const refutedHoldsApproval of ['lens', 'all'] as const) {
+        const { deps, calls } = setup([onlyA(), onlyA(minor), onlyA(), agree, confirmed])
+        const panel = panelOf(await runPanel(deps, request, traceOpts({ refutedHoldsApproval })))
+        assert.equal(calls.length, 5, refutedHoldsApproval)
+        assert.ok(
+          panel.passRecords.every((record) => record.pass !== 'top-up'),
+          refutedHoldsApproval,
+        )
+      }
+    })
+  })
+
   describe('a top-up that does not finish', () => {
     const nit = JSON.stringify({ findings: [raw('f1', 11, 'nit', { title: 'LENS nit' })] })
     const lensesWithNit = () => [onlyA(nit), onlyA()]

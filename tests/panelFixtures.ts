@@ -36,6 +36,8 @@ export type PanelRunSpec = {
   agreed?: Finding[]
   /** Findings above a nit the examiner never examined and the verifier was unsure about: posted as questions. */
   unexamined?: Finding[]
+  /** Findings above a nit the trace pass reported and the verifier refuted. */
+  refutedTrace?: Finding[]
   /** Findings above a nit the examiner agreed with and the verifier refuted: never posted. */
   refutedAgreed?: Finding[]
   /** Findings above a nit the examiner disputed and the verifier refuted: never posted. */
@@ -129,6 +131,7 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
       ...(spec.disputed ?? []).map((f) => asPanelFinding(f, 'unsure', 'correctness', 'dispute')),
       ...(spec.agreed ?? []).map((f) => asPanelFinding(f, 'unsure', 'correctness', 'agree')),
       ...(spec.unexamined ?? []).map((f) => asPanelFinding(f, 'unsure', 'correctness')),
+      ...(spec.refutedTrace ?? []).map((f) => asPanelFinding(f, 'refuted', 'trace')),
       ...(spec.refutedAgreed ?? []).map((f) =>
         asPanelFinding(f, 'refuted', 'correctness', 'agree'),
       ),

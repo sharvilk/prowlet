@@ -103,13 +103,16 @@ gate that reads it is an approval gate) and the decision is
 | --- | --- | --- |
 | `silent / clean_pass_not_approved` | a clean PASS reaches the approve test, which only a gate outside the review fails | yes |
 | `draft / nits` | a PASS with nits only reaches the same test; nits do not block approval | yes |
-| either row, with `unreadFiles` above 0 | the default guard would hold the approval back | no |
-| every other row | `needs-you` (any reason), `draft / gate_revise`, `draft / dropped_findings`, `silent / own_pull_request` all return before the approve test | no |
+| `draft / dropped_findings`, when `dropped` equals `refutedTrace`, with no question, no blocking finding and a PASS | without a `publish` setting the policy keeps a review whose only dropped findings are refuted trace candidates as a draft, while a repository that posts goes on to the approval rows; a refuted trace candidate holds nothing under the default `refuted_holds_approval = "lens"` | yes |
+| any of these rows, with `unreadFiles` above 0 | the default guard would hold the approval back | no |
+| every other row | `needs-you` (any reason), `draft / gate_revise`, `draft / dropped_findings` with a refuted lens finding or a question, `silent / own_pull_request` all return before the approve test | no |
 
-Both rows were re-derived from `decideAfterWho` in `src/core/publication-policy.ts`: each earlier rule returns first, and
-after the approval-gates test (`approvalWhy`) only the nits row and the clean-PASS row are left. A verdict the panel's
+The rows were re-derived from `decideAfterWho` in `src/core/publication-policy.ts`: each earlier rule returns first, and
+after the approval-gates test (`approvalWhy`) only the nits row and the clean-PASS row are left. A redaction never
+changes a decision, and a finding the verifier lowered to a nit holds an approval only under `lowered_holds_approval =
+true`, which this input does not set, so it is one more nit. A verdict the panel's
 own consistency check rejects (a forged PASS over a blocking finding) is not trusted and counts as false. If the policy
-ever returns `approve`, the measure throws instead of answering, because its input carries no publish setting or approval facts, so an approval means the gates changed and the two rows must be re-derived.
+ever returns `approve`, the measure throws instead of answering, because its input carries no publish setting or approval facts, so an approval means the gates changed and the rows must be re-derived.
 
 In a result line `wouldApprove` is the measure with an ordinary-file stand-in (content signals only); `policyWithRealFiles`
 is the decision with the entry's real changed files.

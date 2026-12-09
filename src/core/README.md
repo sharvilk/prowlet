@@ -128,10 +128,10 @@ accept_stale_approval = false        # true: approve even where a new push does 
 hold_for_others = true               # false: approve even while another reviewer's request for changes stands (default true)
 approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
 lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve; true: it holds the approval (allowed on owner/*)
-refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval; "all": a refuted trace candidate holds it too (allowed on owner/*)
+refuted_holds_approval = "lens"       # "lens" (default): only a refuted finding a lens reported holds an approval, and a trace candidate does not stop the top-up; "all": a refuted trace candidate holds it too, and counts for the top-up (allowed on owner/*)
 sensitive_files = "post"             # "post" (default): a change to workflows, dependencies, ownership or settings, review instructions, migrations, secrets, infrastructure or files that run code by themselves (editor tasks, dev containers, direnv, build scripts) is reviewed and posted but never approved; "hold": handed to the owner instead (allowed on owner/*)
 unusual_files = "post"               # "post" (default): a change to a file that is neither source nor docs is posted like any other; "hold": always handed to the owner, with a draft when the review has findings (allowed on owner/*)
-topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow), "always", "never"
+topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow; a trace candidate does not stop it unless refuted_holds_approval = "all"), "always", "never"
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
 
@@ -3571,7 +3571,8 @@ where an approval could follow.
                                           │ yes
                                           ▼
               topup = "never"? ─ yes ─► skip
-              topup = "for_approval" (default) and any of: a lens finding above a nit, approvals off,
+              topup = "for_approval" (default) and any of: a lens finding above a nit (a trace candidate
+              counts only under refuted_holds_approval = "all"), approvals off,
               `approve` not true, `publish` not "post", `approve_requires_full_read` false,
               an unreadable required file ─ yes ─► skip          (topup = "always" ignores these)
               a refused forbidden tool (a STOP of its own) ─ yes ─► skip, whatever `topup` says
@@ -3584,10 +3585,16 @@ where an approval could follow.
         findings join the panel           the pass's usage), findings and Reads dropped
 ```
 
-The caller (`claimAndReview`) passes the panel two options per job: `topup` (the repository's setting) and
+The caller (`claimAndReview`) passes the panel three options per job: `topup` (the repository's setting),
 `approvalPossible` (the repository's `approve = true`, `publish = "post"`, `approve_requires_full_read` and the owner's
-`prowlet approvals` switch all hold). The panel adds what only it knows: a finding above a nit, an unopenable file, a
-refused forbidden tool.
+`prowlet approvals` switch all hold) and `refutedHoldsApproval` (the repository's `refuted_holds_approval`; absent means
+`lens`). The panel adds what only it knows: a finding above a nit, an unopenable file, a refused forbidden tool.
+
+The trace pass's candidates are left out of the "finding above a nit" test under `lens`, because the verifier can refute
+them and a refuted trace candidate holds no approval; a lens finding (correctness, intent, security, scrutiny) always
+counts. A review whose only concern is a trace candidate therefore still gets its top-up and can read every changed
+file. If the verifier then confirms the candidate the review is blocked as before, and the cost was one extra read-only
+pass. Under `all` the trace's candidates count, as every refuted finding holds there.
 
 - It is told every unread file and its unread hunk ranges. A file with no hunks (a rename, a mode change) has an empty
   list, which means "open it once"; every other file lists its uncovered hunks, opened or not.

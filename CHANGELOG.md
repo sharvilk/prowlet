@@ -10,6 +10,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- A review whose only concerns were findings from the trace pass no longer skips the top-up. Those candidates can still
+  be refuted by the verifier, and a refuted one holds no approval, so they no longer count when PRowlet decides whether
+  an approval could follow. The top-up now reads every changed file and the review can approve. A lens finding above a
+  nit still skips it, and `refuted_holds_approval = "all"` keeps the old rule.
+
 ### Changed
 
 - A review whose text had a secret or a home path replaced by a `REDACTED` marker is no longer handed over with nothing

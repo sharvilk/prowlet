@@ -3367,6 +3367,7 @@ describe('the review panel in the run loop', () => {
     // the repository's own settings ride along: no approval is possible on a repository that has not opted in
     const repo = {
       topup: 'for_approval',
+      refutedHoldsApproval: 'lens',
       approvalPossible: false,
       trace: true,
       traceModel: 'opus',
@@ -3382,6 +3383,19 @@ describe('the review panel in the run loop', () => {
     assert.deepEqual(seen[1], { ...DEFAULT_PANEL_OPTIONS, ...repo, totalBudgetUsd: 3 })
     assert.deepEqual(seen[2], seen[0])
     assert.deepEqual(seen[3], seen[1])
+  })
+
+  it("hands the panel the repository's refuted_holds_approval", async () => {
+    const r = rig()
+    r.state.config = `${CONFIG}[repos."acme/api"]\nrefuted_holds_approval = "all"\n`
+    enqueue(1)
+    const seen: PanelOptions[] = []
+    r.state.reviewer = (_job, options) => {
+      seen.push(options)
+      return Promise.resolve(panelReview())
+    }
+    await r.run('run', '--once')
+    assert.equal(seen[0]?.refutedHoldsApproval, 'all')
   })
 
   it('a PASS with every file read is the no-findings notice: no draft, no approval', async () => {
