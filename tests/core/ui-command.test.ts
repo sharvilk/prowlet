@@ -1,4 +1,4 @@
-// `prowlet ui` end to end over a fake terminal and a real in-memory state database: what it draws, what each key
+// `prowlet tui` end to end over a fake terminal and a real in-memory state database: what it draws, what each key
 // does through the same commands the command line has, that the terminal is put back on every way out, and that
 // the token is never read.
 
@@ -274,12 +274,12 @@ const ran = (code: number): Ran => ({
 
 const opened = (rig: Rig): Promise<void> => waitFor(() => rig.screen.rawOn, 'the screen to open')
 
-describe('prowlet ui without a terminal', () => {
+describe('prowlet tui without a terminal', () => {
   it('prints one fixed line, points to prowlet inbox and exits 2, touching nothing', async () => {
     const out: string[] = []
     const err: string[] = []
     const ports = fakePorts() // its screen is not a terminal and it refuses to open the state or the config
-    const code = await main(['ui'], { out: (t) => out.push(t), err: (t) => err.push(t) }, ports, {
+    const code = await main(['tui'], { out: (t) => out.push(t), err: (t) => err.push(t) }, ports, {
       version: '0',
     })
     assert.equal(code, 2)
@@ -302,7 +302,7 @@ describe('prowlet ui without a terminal', () => {
   })
 })
 
-describe('prowlet ui arguments and start-up', () => {
+describe('prowlet tui arguments and start-up', () => {
   it('refuses an unknown argument with the usage line', async () => {
     const err: string[] = []
     const code = await uiCommand({
@@ -311,7 +311,7 @@ describe('prowlet ui arguments and start-up', () => {
       ports: fakePorts({ screen: fakeScreen() }),
     })
     assert.equal(code, 2)
-    assert.equal(err.join(''), 'prowlet: usage: prowlet ui [--plain]\n')
+    assert.equal(err.join(''), 'prowlet: usage: prowlet tui [--plain]\n')
   })
 
   it('stops on a bad configuration before it takes over the terminal', async () => {
@@ -323,7 +323,7 @@ describe('prowlet ui arguments and start-up', () => {
   })
 })
 
-describe('prowlet ui drawing and leaving', () => {
+describe('prowlet tui drawing and leaving', () => {
   it('takes the alternate screen, draws the inbox, and gives the terminal back on q', async () => {
     seed()
     seed({ kind: 'approved', number: 9, title: 'Bump it', summary: null, repo: 'acme/auth' })
@@ -470,7 +470,7 @@ describe('prowlet ui drawing and leaving', () => {
   })
 })
 
-describe('prowlet ui after the screen is given back', () => {
+describe('prowlet tui after the screen is given back', () => {
   /** A rig whose reads after the first stay pending until `release()`. */
   async function held(): Promise<{ rig: Rig; hold(): void; release(): void }> {
     let gate: Promise<void> | null = null
@@ -526,7 +526,7 @@ describe('prowlet ui after the screen is given back', () => {
   })
 })
 
-describe('prowlet ui and a pasted or typed-ahead answer', () => {
+describe('prowlet tui and a pasted or typed-ahead answer', () => {
   it('ignores y in the same chunk as d, keeps the question open and says what to press', async () => {
     seed()
     const rig = await start()
@@ -568,7 +568,7 @@ describe('prowlet ui and a pasted or typed-ahead answer', () => {
   })
 })
 
-describe('prowlet ui refreshing', () => {
+describe('prowlet tui refreshing', () => {
   it("keeps an action's own answer when the refresh after it fails", async () => {
     seed()
     const rig = await start()
@@ -631,7 +631,7 @@ describe('prowlet ui refreshing', () => {
   })
 })
 
-describe('prowlet ui keys that act, through the same commands', () => {
+describe('prowlet tui keys that act, through the same commands', () => {
   const needsYou = async (): Promise<number[]> => {
     const out: string[] = []
     const base = fakePorts({ clock: fixedClock(T0) })
@@ -785,7 +785,7 @@ describe('prowlet ui keys that act, through the same commands', () => {
   })
 })
 
-describe('prowlet ui links', () => {
+describe('prowlet tui links', () => {
   it('c copies the link with pbcopy on macOS', async () => {
     seed()
     const rig = await start()
@@ -867,7 +867,7 @@ describe('prowlet ui links', () => {
   })
 })
 
-describe('prowlet ui and outside text', () => {
+describe('prowlet tui and outside text', () => {
   const hostile = `${ESC}[2J${ESC}]0;pwned\u0007Fix‮ it\r\n${ESC}[31mGo\u009b31m`
 
   it('lets no control sequence of a title through, in colour or plain', async () => {
@@ -902,7 +902,7 @@ describe('prowlet ui and outside text', () => {
   })
 })
 
-describe('prowlet ui and the token', () => {
+describe('prowlet tui and the token', () => {
   it('never reads it, through start-up, refreshes and every action', async () => {
     seed()
     store.saveCheck(
@@ -969,7 +969,7 @@ describe('colour choice', () => {
   })
 })
 
-describe('prowlet ui scrolling past the end', () => {
+describe('prowlet tui scrolling past the end', () => {
   const screens: [string, string[], string][] = [
     ['detail', ['\r'], 'PRowlet pull request'],
     ['help', ['?'], 'PRowlet help'],
@@ -1002,7 +1002,7 @@ describe('prowlet ui scrolling past the end', () => {
   }
 })
 
-describe('prowlet ui and an answer typed before the question was drawn', () => {
+describe('prowlet tui and an answer typed before the question was drawn', () => {
   it('ignores a y that arrived while the question was still waiting to be drawn', async () => {
     seed()
     let release!: (r: Ran) => void

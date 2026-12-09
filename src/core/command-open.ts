@@ -49,7 +49,7 @@ const UNREADABLE_FOLDER =
   'the state folder can be read by other users; run `chmod 700` on it, then try again'
 
 const PORT_HELD =
-  'another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and restart the service'
+  'another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and run `prowlet restart`'
 
 export async function openCommand(context: CommandContext): Promise<number> {
   const { args } = context
@@ -65,7 +65,7 @@ function fail(context: CommandContext, sentence: string): number {
 
 /** What `prowlet open` says while config.toml has the window switched off. */
 const WINDOW_OFF =
-  'the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet service install`)'
+  'the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet restart`)'
 
 /** What `prowlet open` says when config.toml has the window off but the running service, started with it on, still serves it. */
 const WINDOW_OFF_PENDING = `the window is switched off in config.toml, but the running service still serves it until it restarts; ${WINDOW_RESTART}, or set \`[window] enabled = true\` to keep it`
@@ -93,13 +93,13 @@ function notServing(
   }
   if (window.error === 'in_use') {
     return {
-      sentence: `the window is unavailable: port ${window.port} is in use; set window.port in config.toml and restart the service`,
+      sentence: `the window is unavailable: port ${window.port} is in use; set window.port in config.toml and run \`prowlet restart\``,
     }
   }
   if (window.error === 'no_page') {
     return {
       sentence:
-        'the window is unavailable: its page files are missing from this install; reinstall PRowlet and restart the service',
+        'the window is unavailable: its page files are missing from this install; reinstall PRowlet and run `prowlet restart`',
     }
   }
   if (window.error !== null) {
@@ -138,21 +138,21 @@ async function open({ config, store, context }: State, print: boolean): Promise<
   if (info === undefined || info.kind !== 'file') {
     return fail(
       context,
-      'the window token is missing from the state folder; restart the service to make a new one',
+      'the window token is missing from the state folder; run `prowlet restart` to make a new one',
     )
   }
   if (!mine(info.uid)) return fail(context, 'the window token file belongs to another user')
   if ((info.mode & 0o077) !== 0) {
     return fail(
       context,
-      'the window token file can be read by other users; restart the service to replace it with a private one',
+      'the window token file can be read by other users; run `prowlet restart` to replace it with a private one',
     )
   }
   const token = ((await setup.files.read(tokenPath)) ?? '').trim()
   if (!TOKEN.test(token)) {
     return fail(
       context,
-      'the window token file is not a token; restart the service to make a new one',
+      'the window token file is not a token; run `prowlet restart` to make a new one',
     )
   }
 
@@ -204,7 +204,7 @@ async function open({ config, store, context }: State, print: boolean): Promise<
   if (minted.status !== 200 || typeof code !== 'string' || !CODE.test(code)) {
     return fail(
       context,
-      'the service did not give a code; the token file may be from an older start, so restart the service',
+      'the service did not give a code; the token file may be from an older start, so run `prowlet restart`',
     )
   }
 

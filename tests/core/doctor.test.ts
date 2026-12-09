@@ -648,7 +648,7 @@ describe('doctor: the service', () => {
     })
     const l = (await later.checks()).by('service.window')
     assert.equal(l.status, 'ok')
-    assert.match(l.message, /config\.toml has it on now\. Run `prowlet service install`/)
+    assert.match(l.message, /config\.toml has it on now\. Run `prowlet restart`/)
   })
 
   it('a window that listens while config.toml has it off: ok, with the restart; a broken config is not assumed on', async () => {
@@ -662,7 +662,7 @@ describe('doctor: the service', () => {
     assert.equal(w.status, 'ok')
     assert.equal(
       w.message,
-      "The window's local API listens on 127.0.0.1:47615, but config.toml now has the window switched off. Run `prowlet service install` to restart the service and apply it.",
+      "The window's local API listens on 127.0.0.1:47615, but config.toml now has the window switched off. Run `prowlet restart` to apply it.",
     )
     const broken = await machine({
       passAgo: 1000,
@@ -1789,7 +1789,7 @@ describe('doctor: the service agrees with the service commands', () => {
         const v = (await m.checks()).by('service.version')
         assert.equal(v.status, 'warn', started)
         assert.equal(v.message, 'The service is running an older PRowlet than this one.')
-        assert.equal(v.fix, 'Run `prowlet service install` to restart it.')
+        assert.equal(v.fix, 'Run `prowlet restart`.')
         assert.ok(
           !m.calls.some((c) =>
             /kickstart|restart|bootstrap|bootout|daemon-reload|\benable\b/.test(c),

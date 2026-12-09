@@ -763,6 +763,50 @@ keeps the last good settings, adds one history row (`config.toml no longer reads
 dropped as not on the allow-list. So is one that lost its `[github] account` (it no longer reads: PRowlet never runs unpinned). A service
 started with no file, or one without the account, does not start: the command refuses before opening the database.
 
+### restart
+
+`prowlet restart` restarts a live installed service of any version: after `npm i -g`, after a change to `config.toml`, or to
+give the window a new token. It never sets up a service from nothing. When the startup file differs from the one this
+PRowlet would write (a new setting such as `ExitTimeOut`, another node or `prowlet` path) it rewrites it first (on a Mac only from a screen session; elsewhere it restarts the service as it is and says to run `prowlet restart` at the screen); otherwise it
+writes nothing. Like `service install`, that comparison builds the file from the shell it runs in: the folders of `claude`,
+`gh` and `git` on its `PATH`, and `USER`, `LOGNAME`, `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR` and `PROWLET_HOME` as that
+shell has them. When a tool is not found there, the file is left as it is, the service is restarted on it, and one line says the
+startup file could not be refreshed and that `prowlet service install` does it once the tool is on `PATH`. `restartService`
+(`core/service.ts`) uses the same `restartLaunchd` and `restartSystemd` as `install`; systemd's restart is given 210 s, longer
+than its 90 s stop wait. The wait for the new process is the heartbeat wait alone, after the foreground check made before the
+restart.
+
+```text
+ prowlet restart ─ no manager (CI, container, no systemd) ─► stderr: why                                                       exit 1
+                 ─ no startup file of PRowlet's ─► stderr: no background service is installed; `prowlet service install` sets it up   exit 1
+                 ─ file there, manager says not running ─► stderr: the background service is installed but not running; `prowlet service install` loads it   exit 1
+                 ─ a foreground `prowlet start` holds the lock (not the service's own pid) ─► stdout: Another PRowlet is running in the foreground (process <n>); ... Nothing was restarted.   exit 0
+                 ─ the file is what this PRowlet writes (or a tool was not found: `... The startup file could not be refreshed (<why>); ...`)
+                       macOS: `launchctl kill SIGTERM gui/<uid>/dev.prowlet.service` (launchd starts it again), or a plain `launchctl kickstart` with no process
+                       Linux: `systemctl --user restart prowlet.service`
+                   ─► `Restarted the background service (<file>)`
+                 ─ the file differs
+                       Linux: `service install`'s steps (daemon-reload, enable --now, restart) ─► `Updated the startup file and restarted ...`
+                       macOS without a screen session (`launchctl managername` is not exactly `Aqua`, or fails, or SSH_CONNECTION / SSH_TTY is set:
+                             SSH, cron, `sudo -u`, a launchd job): no bootout and the file is not written; the loaded job gets `launchctl kill SIGTERM`
+                             ─► `Restarted ... as it was. The startup file has changed, so run `prowlet restart` at the screen (not over SSH or from a script) to load it`
+                             (the restart at the screen sees the difference and reloads)
+                       macOS in a screen session: `launchctl bootout`, write the file, `launchctl bootstrap`
+                             ─► `Updated the startup file and restarted ...`
+                             ─ bootout did not stop it ─► stderr: the running service did not stop (<why>); ... Run `prowlet restart` again in a minute   exit 1
+                             ─ bootstrap refused ─► the previous file is written back and bootstrapped:
+                                   ok     ─► stderr: <refusal>. The new startup file was not loaded; the previous one is back in place and the service is running as before. ...   exit 1
+                                   write failed ─► stderr: <refusal>. The service is not loaded and the previous startup file could not be put back: run `prowlet service install`   exit 1
+                                   failed ─► stderr: <refusal>. The service is not loaded (<why>): run `prowlet service install`, or sign out and in at the screen   exit 1
+                 ─► then the heartbeat wait:  `PRowlet is running; its first check is done` | `... it is busy with a review`   exit 0
+                                              | `its first check failed (<why>); PRowlet keeps retrying. Check `prowlet status` and <log>`   exit 1
+                                              | `restarted, but it has not finished a check or claimed a review yet; check `prowlet status` and <log>`   exit 1
+```
+
+An unreadable startup file is `prowlet: <file> could not be read (<code>)`, and one that cannot be written is `<file> could
+not be written (<code>)`; a startup file PRowlet did not write counts as no service. A refused restart is ``prowlet: `launchctl kill SIGTERM` failed (exit 1: <first line>)`` (or
+`kickstart`, `systemctl --user restart`), exit 1. An argument is a usage error: `prowlet: usage: prowlet restart`, exit 2.
+
 ### service install | remove
 
 `service install` puts the background service in place, or repairs it (Node moved, PRowlet updated): it writes the startup
@@ -901,7 +945,7 @@ The state database is probed once up front and read again by the service and ver
 | `service.path` | ``The service's PATH finds the same <the tools compared> as your shell.`` (a tool your own shell does not find is not compared; its own line fails) | ``Your shell's PATH finds none of `claude`, `gh` and `git`, so the service's PATH was not compared.`` | `The service's PATH finds <tools> differently from your shell.` |
 | `service.heartbeat` | `The service finished a watch pass in the last 15 minutes.` (an idle pass counts); `The service is busy with a review.` (a review claimed no longer ago than both engine time limits plus the checkout; an older claim is not life) | `The service has not finished a watch pass yet.`; `There is no state database yet, so the last watch pass cannot be checked.`; `The last watch pass cannot be checked because the state database does not read.`; `The last watch pass cannot be checked because the state database is from a newer PRowlet.`; `Could not open the state database (<code>), so the last watch pass cannot be checked.` | `The last watch pass was more than 15 minutes ago.` (the fix says the service is not running, or the machine was asleep); `The service's last watch pass failed: <the watch failure sentence, as init and status say it>.` (a pass that ran but failed, such as a revoked token or a rate limit, is not healthy) |
 | `service.stop_wait` (macOS only, and only when the startup file is PRowlet's) | no row is printed when the file gives launchd 180 seconds or more (`ExitTimeOut`) | `The service's startup file does not give macOS 180 seconds to finish a GitHub write when it stops the service, so a logout or restart can cut one short.` (fix `prowlet service install`) | |
-| `service.version` (only when the service is loaded, has a process and recorded how it started) | `The running service was started by this PRowlet.` | `The service is running an older PRowlet than this one.` (its version, node or `prowlet` command path differs from this install's; the fix is `prowlet service install`, which restarts it; doctor never does) | |
+| `service.version` (only when the service is loaded, has a process and recorded how it started) | `The running service was started by this PRowlet.` | `The service is running an older PRowlet than this one.` (its version, node or `prowlet` command path differs from this install's; the fix is `prowlet restart`, which also rewrites a startup file that differs from this install's; doctor never does) | |
 | `state.database` (only when it applies) | | | `The state database does not read.` (an empty file, random bytes or a damaged file; fix: move `state.db` aside and run `prowlet start` to make a new one; no SQLite text is printed); `The state database was written by a newer PRowlet.` (fix: update PRowlet) |
 | `config.mode` | `` `config.toml` is readable by you only.`` | | `` `config.toml` does not exist.``; `` `config.toml` is a link to something that is not there.``; `` `config.toml` can be read by other users, and it may hold the webhook address.`` (`chmod 600`; the mode checked is the link's target) |
 | `config.link` (only when it applies) | | `` `config.toml` is a link to a file outside the state folder (<path>); the permissions of that file's folder decide who can reach it.`` | |
@@ -999,7 +1043,7 @@ Give its entry in `core/commands.ts` a `handler`. The handler receives the argum
 | `ProcessPort` | `ports.processes.run(file, args, { cwd, env, timeoutMs })` | the file and argument vector go straight to the operating system, `shell: false`: an argument such as `; rm -rf ~` is only a string. The program gets exactly the environment given. Output is capped at 1 MiB per stream (or at `outputCap` bytes when the run names one: the review passes name 32 MiB), cut on a UTF-8 character boundary; `truncated` says it was cut, and nothing past the cap is buffered. Env entries that are `undefined` are left out. At the timeout the program is asked to end (SIGTERM); if it has not ended after the grace period (10 s, or `graceMs`), it is sent SIGKILL, its listeners are removed and its pipes destroyed, and `run` resolves with `killed: true` and `exit: { code: null, signal: 'SIGKILL' }`. Options: `endAtCap` (end the program the way the timeout does as soon as an output stream passes the cap; `Ran.stdoutTruncated` says whether it was the standard output); `stdoutCap` (bytes of standard output kept in place of `outputCap`; `Infinity` keeps all; only git's diff asks for it); `stdin` (text written to the program, then closed; a program that exits without reading it is not an error); `group: true` (the program leads its own process group, and the timeout, an abort and the program's own exit all signal the whole group, so grandchildren end with it); `signal` (an `AbortSignal`; aborting ends the program like the timeout does and sets `aborted: true`). `run` resolves when the program exits, not when its pipes close: a grandchild that keeps a pipe open delays the output by at most half a second |
 | `FilePort` | `ports.setup.files` | `init` and `service` only: `read` (missing is `undefined`), `writeAtomic(path, text, mode, privateFolder?)` (a temporary file beside the target, created exclusively with the mode, flushed, renamed over it, removed on any failure; missing folders made, 0700 when asked), `remove` (a missing file is not an error), `exists`, `stat` (kind, permission bits and owner's user id, without following a link) and `list` (a folder's names with their change times; empty for a missing folder) |
 | `Terminal` | `ports.setup.terminal` | `interactive` is true only when standard input and output are both a terminal; `ask(question)` reads one line, `null` when the input ended |
-| `Screen` | `ports.screen` | `prowlet ui` only: `interactive` (both standard input and output are a terminal), `size()`, `write(text)` (dropped once the terminal is gone), and `open({ onInput, onResize })`, which turns raw mode on a real terminal and returns the function that turns it off and removes the listeners (callable twice). A process that exits any other way, an uncaught exception included, still gets the restore sequence written by an exit handler |
+| `Screen` | `ports.screen` | `prowlet tui` only: `interactive` (both standard input and output are a terminal), `size()`, `write(text)` (dropped once the terminal is gone), and `open({ onInput, onResize })`, which turns raw mode on a real terminal and returns the function that turns it off and removes the listeners (callable twice). A process that exits any other way, an uncaught exception included, still gets the restore sequence written by an exit handler |
 | `SetupPorts` | `ports.setup` | the platform, user id and name, home, environment, the absolute path and the version of the Node that is running and the absolute path of the `prowlet` command file, `FilePort`, `ProgramFinder`, `Terminal` and the heartbeat wait (90 s, every 2 s). The service is started and stopped only through `ProcessPort` (`launchctl`, `systemctl`) |
 | `writeFileAtomic` | state files | writes `.name.<random>.tmp` beside the target (created `wx`, mode 0600), fsyncs, renames over the target, then fsyncs the folder (a platform that refuses a folder fsync with EPERM, EINVAL or EISDIR is tolerated; any other error is thrown); the reader sees the old file or the new one. Missing folders are created 0700; that mode applies only to folders the port creates, never to a folder that already exists |
 

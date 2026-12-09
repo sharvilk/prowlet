@@ -646,7 +646,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
 }
 
 /** What to run to make a changed `[window] enabled` take effect: the service reads that setting only when it starts. */
-export const WINDOW_RESTART = 'restart with `prowlet service install` to apply'
+export const WINDOW_RESTART = 'restart with `prowlet restart` to apply'
 
 /**
  * What `status` and `doctor` say of the window; null when there is nothing to report or the status is not the lock

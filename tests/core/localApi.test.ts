@@ -1284,7 +1284,7 @@ describe('windowSentence off', () => {
     )
     assert.match(
       windowSentence({ port: 47615, error: 'off', pid: 5 }, 5, true) ?? '',
-      /restart with `prowlet service install` to apply$/,
+      /restart with `prowlet restart` to apply$/,
     )
     assert.match(
       windowSentence({ port: 47615, error: null, pid: 5 }, 5, false) ?? '',

@@ -106,7 +106,7 @@ async function versionCheck(
           'service.version',
           'warn',
           'The service is running an older PRowlet than this one.',
-          'Run `prowlet service install` to restart it.',
+          'Run `prowlet restart`.',
         ),
   ]
 }
@@ -345,7 +345,7 @@ export async function serviceChecks(
             windowEnabled === null
               ? 'The window was switched off when the service started; `config.toml` cannot be read, so whether it is on now is not known.'
               : windowEnabled
-                ? `The window is off: it was switched off when the service started, and config.toml has it on now. Run \`prowlet service install\` to restart the service.`
+                ? `The window is off: it was switched off when the service started, and config.toml has it on now. Run \`prowlet restart\` to apply it.`
                 : 'The window is switched off (`[window] enabled = false`); that is a choice, not a problem.',
           )
         : window.error === null
@@ -353,7 +353,7 @@ export async function serviceChecks(
               'service.window',
               'ok',
               windowEnabled === false
-                ? `The window's local API listens on 127.0.0.1:${window.port}, but config.toml now has the window switched off. Run \`prowlet service install\` to restart the service and apply it.`
+                ? `The window's local API listens on 127.0.0.1:${window.port}, but config.toml now has the window switched off. Run \`prowlet restart\` to apply it.`
                 : `The window's local API listens on 127.0.0.1:${window.port}.`,
             )
           : window.error === 'no_page'
@@ -361,7 +361,7 @@ export async function serviceChecks(
                 'service.window',
                 'warn',
                 'The window is unavailable: its page files are missing from this install.',
-                'Reinstall PRowlet, then run `prowlet service install` to restart the service.',
+                'Reinstall PRowlet, then run `prowlet restart`.',
               )
             : result(
                 'service.window',
@@ -369,7 +369,7 @@ export async function serviceChecks(
                 window.error === 'in_use'
                   ? `The window is unavailable: port ${window.port} is in use by another program.`
                   : `The window is unavailable: the service could not listen on port ${window.port}.`,
-                'Set window.port in config.toml to a free port (1024 to 65535), then run `prowlet service install` to restart the service.',
+                'Set window.port in config.toml to a free port (1024 to 65535), then run `prowlet restart`.',
               ),
     )
   }

@@ -1,4 +1,4 @@
-// The full-screen terminal behind `prowlet ui`: raw mode on a real terminal only, keys in, text out, and a
+// The full-screen terminal behind `prowlet tui`: raw mode on a real terminal only, keys in, text out, and a
 // resize notice. Raw mode and the listeners are undone by the function `open` returns, and a process that exits
 // any other way (an uncaught exception, `process.exit`) still gets the terminal put back by an exit handler, so
 // the shell is never left in raw mode with a hidden cursor.
