@@ -134,6 +134,8 @@ const SENSITIVE_DIFFS = [
   '.envrc',
   'Makefile',
   'conftest.py',
+  'policies/prod/boundary/deploy-boundary.json',
+  'authz/rules.rego',
 ].map((path) => WORKFLOW_DIFF.replaceAll('.github/workflows/ci.yml', path))
 
 describe('property: an approval is written exactly when every gate holds, at both looks, with both switches on', () => {
