@@ -105,7 +105,7 @@ What the publisher raises: after it creates the pending review, the publish step
 kind: 'draft_ready', job: { jobId, repo, number, headSha, title }, reviewId, counts, summary, dry }` with the
 review id GitHub returned (1 to 15 digits; anything else makes `publisherNotification` throw a fixed-sentence error and write no row, and the publish step checks the id first and sends a needs-you notice instead, because a row
 without the id could never be seen as handled and would be reminded about for good; the summary is cut to 300
-characters); for a decision that needs the owner,
+characters, and a "Not approved because:" list of clauses loses whole trailing clauses and ends "; and more." rather than stopping mid-clause); for a decision that needs the owner,
 `kind: 'needs_you'` with a one-line `summary`; after it approves, `kind: 'approved'`. Pass `dry` from the review's own flag.
 
 ### Touched

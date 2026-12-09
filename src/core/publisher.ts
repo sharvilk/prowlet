@@ -16,6 +16,7 @@ import {
   NOT_APPROVED_WHY,
   notApprovedSentence,
   publicNotApprovedSentence,
+  publicStateLines,
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import type { Finding } from './findings.js'
@@ -510,11 +511,16 @@ function render(
   const lines: string[] = firstLines(input, sections, posted)
   if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
   if (input.team !== undefined) lines.push('', teamLine(input.team))
-  // A posted Comment lists only the notes that stop an approval and are about the pull request; the rest matter to the owner alone.
+  // A posted Comment lists only the notes that stop an approval and are about the pull request, and words PRowlet's own reading limits neutrally; the rest matter to the owner alone.
   const notes = posted
-    ? input.stateNotes.filter((note) => note.blocks && !note.ownerSide)
-    : input.stateNotes
-  if (notes.length > 0) lines.push('', ...notes.map((note) => `- ${note.text}`))
+    ? publicStateLines(
+        input.stateNotes,
+        input.headline === 'short'
+          ? publicNotApprovedSentence(input.notApproved, input.stateNotes)
+          : '',
+      )
+    : input.stateNotes.map((note) => note.text)
+  if (notes.length > 0) lines.push('', ...notes.map((text) => `- ${text}`))
   for (const { title, items, kind } of groups(sections)) {
     if (items.length === 0) continue
     lines.push('', `**${title}**`, '')
@@ -631,15 +637,16 @@ function readNotes(value: unknown): StateNote[] | null {
   const notes: StateNote[] = []
   for (const entry of value as unknown[]) {
     if (!isRecord(entry)) return null
-    const { text, blocks, because, ownerSide } = entry
+    const { text, blocks, because, ownerSide, ownLimit } = entry
     if (!isText(text) || typeof blocks !== 'boolean') return null
-    if (typeof ownerSide !== 'boolean') return null
+    if (typeof ownerSide !== 'boolean' || typeof ownLimit !== 'boolean') return null
     if (text.length > MAX_NOTE_CHARS) return null
     if (because !== undefined && (!isText(because) || because.length > MAX_NOTE_CHARS)) return null
     notes.push({
       text,
       blocks,
       ownerSide,
+      ownLimit,
       ...(because === undefined ? {} : { because }),
     })
   }

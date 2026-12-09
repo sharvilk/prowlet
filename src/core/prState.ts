@@ -234,17 +234,30 @@ export type StateNote = {
   ownerSide: boolean
   /** A short clause for "Not approved because: ..."; set on the notes that can block. */
   because?: string
+  /**
+   * The note is about what PRowlet could not read or does not recognise, which the pull request's author
+   * cannot act on: a posted Comment words it neutrally and only the owner's notification carries the exact
+   * clause. False for a note about the pull request itself.
+   */
+  ownLimit: boolean
 }
 
 const note = (text: string, because?: string, blocks = true, ownerSide = false): StateNote => ({
   text,
   blocks,
   ownerSide,
+  ownLimit: false,
   ...(because === undefined ? {} : { because }),
 })
 
+/** A note about PRowlet's own reading limit (see `StateNote.ownLimit`). */
+const limitNote = (text: string, because: string, blocks = true, ownerSide = false): StateNote => ({
+  ...note(text, because, blocks, ownerSide),
+  ownLimit: true,
+})
+
 /** What a review says when the state could not be read at all. */
-export const STATE_UNREAD_NOTE: StateNote = note(
+export const STATE_UNREAD_NOTE: StateNote = limitNote(
   "The pull request's state could not be read.",
   "the pull request's state could not be read",
 )
@@ -258,7 +271,7 @@ const CONFLICT_NOTES: Readonly<Record<Exclude<Conflicts, 'clean'>, StateNote>> =
     'GitHub is still working out whether there is a merge conflict; approval waits for it.',
     'GitHub is still working out whether there is a merge conflict',
   ),
-  unknown: note(
+  unknown: limitNote(
     'Not approvable: whether there is a merge conflict could not be read.',
     'whether the pull request has a merge conflict could not be read',
   ),
@@ -271,17 +284,17 @@ const CHECK_NOTES: Readonly<Record<Exclude<ChecksState, 'passing' | 'none_requir
       'Checks are still running; approval waits for them.',
       'the checks are still running',
     ),
-    unreadable: note(
+    unreadable: limitNote(
       'Not approvable: the checks could not be read.',
       'the checks could not be read',
     ),
-    unknown: note(
+    unknown: limitNote(
       'Not approvable: a check result was not one PRowlet recognises.',
       'a check result was not one PRowlet recognises',
     ),
   }
 
-const MERGE_GATE_NOTE = note(
+const MERGE_GATE_NOTE = limitNote(
   'Not approvable: the base branch has merge rules (workflows, code scanning or deployments) that PRowlet cannot check.',
   'the base branch has merge rules PRowlet cannot check',
 )
@@ -327,7 +340,7 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
   }
   if (state.behind === 'unknown' && state.requiresUpToDate !== 'no') {
     notes.push(
-      note(
+      limitNote(
         'Whether the branch is behind its base could not be read.',
         'whether the branch is behind its base could not be read',
       ),
@@ -336,7 +349,7 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
   if (state.requiresUpToDate === 'unknown') {
     // unknown only matters while the branch may be behind
     notes.push(
-      note(
+      limitNote(
         'Whether the base requires an up-to-date branch could not be read.',
         'whether the base requires an up-to-date branch could not be read',
         state.behind !== false,
@@ -356,7 +369,7 @@ export function stateNotes(state: PrState, staleAcknowledged?: boolean): StateNo
     )
   } else if (state.staleApprovalRule === 'unreadable') {
     notes.push(
-      note(
+      limitNote(
         'Whether the base branch dismisses approvals on new commits could not be read.',
         'whether the base branch dismisses approvals on new commits could not be read and this repository has not accepted that',
         staleBlocks,
