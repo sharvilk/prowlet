@@ -295,7 +295,7 @@ export const REDACTED_LINE =
   'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
 
 /** A marker a reader can see in posted text: `REDACTED-secret`, `REDACTED-github-token`. */
-const SHOWN_MARKER = /\bREDACTED-[a-z]/
+const SHOWN_MARKER = /REDACTED-[a-z]/
 
 export const SENTENCES = {
   drafted: 'a private draft review was left for the owner to check and send',

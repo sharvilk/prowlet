@@ -21,7 +21,7 @@ import {
   topUpPrompt,
   tracePrompt,
 } from '../../src/core/prompts.js'
-import { asCleanedFinding, publish } from '../../src/core/publisher.js'
+import { REDACTED_LINE, asCleanedFinding, publish } from '../../src/core/publisher.js'
 import type {
   CommentInput,
   DraftInput,
@@ -222,7 +222,7 @@ describe('a posted nit and diagram', () => {
     ],
   })
   const post = async (
-    settings: { nitDetail?: 'short' | 'title' | 'full'; diagrams?: boolean },
+    settings: { nitDetail?: 'short' | 'title' | 'full'; diagrams?: boolean; redacted?: boolean },
     f = make(),
   ) => {
     const w = fakeWriter()
@@ -285,6 +285,50 @@ describe('a posted nit and diagram', () => {
         call.body.includes(BLOCK_BODY) || call.comments.some((c) => c.body.includes(BLOCK_BODY)),
       )
     }
+  })
+
+  it('a nit cut to its first sentence takes a marker in a later sentence with it, so no closing line is posted', async () => {
+    const nit = (id: string, line: number | null) =>
+      clean(
+        finding(id, {
+          severity: 'nit',
+          line,
+          anchor: line === null ? 'general' : 'inline',
+          body: 'Rename it to match the file. The value is REDACTED-secret here.',
+        }),
+      )
+    const call = await post(
+      { nitDetail: 'short' },
+      { ...make(), nits: [nit('n', 20), nit('m', null)] },
+    )
+    assert.ok(!/REDACTED-[a-z]/.test(call.body), call.body)
+    assert.ok(!call.comments.some((c) => /REDACTED-[a-z]/.test(c.body)))
+    assert.ok(!call.body.includes(REDACTED_LINE), call.body)
+  })
+
+  it('a marker glued to a word still counts as shown', async () => {
+    const call = await post(
+      { redacted: true },
+      { ...make({ body: 'The key xREDACTED-github-token is in the log.' }), nits: [] },
+    )
+    assert.ok(call.body.includes(REDACTED_LINE), call.body)
+  })
+
+  it('a marker that shows only in the footer still posts the closing line', async () => {
+    const w = fakeWriter()
+    const input: CommentInput = {
+      ...shared(w),
+      notOpened: ['src/REDACTED-secret.ts'],
+      redacted: true,
+      findings: { ...make(), blocking: [], nits: [] },
+      decision: { kind: 'comment', reason: 'findings' },
+      beforeSubmit: () => Promise.resolve(null),
+      lookUpPosted: () => Promise.resolve(null),
+    }
+    assert.equal((await publish(input)).kind, 'posted')
+    const body = w.commented()[0]?.body ?? ''
+    assert.ok(body.includes('REDACTED-secret.ts'), body)
+    assert.ok(body.includes(REDACTED_LINE), body)
   })
 
   it('posts a nit with no folded places as its place, title and first sentence only', async () => {

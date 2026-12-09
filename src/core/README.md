@@ -1208,15 +1208,18 @@ otherwise, and may approve when every other gate passes), and nothing is lost bu
                                                        │                    (the policy reads neither)
         ┌──────────────────────────────────────────────┼─────────────────────────────────┐
         ▼                                              ▼                                 ▼
- the body: one closing line                the owner's notice: one clause          the kept record:
- "Some text that looked like a secret      "2 values that looked like secrets      coverage.redactionKinds
-  or a local path was replaced with a       were replaced with markers              (absent on older records:
-  REDACTED marker." (no kind, no count)     (secret ×2)." after any other reason    "kinds unknown")
+ the body: one closing line, only when    the owner's notice: one clause,        the kept record:
+ a marker shows in the text posted         always with the count and kinds        coverage.redactionKinds
+ "Some text that looked like a secret      "2 values that looked like secrets      (absent on older records:
+  or a local path was replaced with a       were replaced with markers              "kinds unknown")
+  REDACTED marker." (no kind, no count)     (secret ×2)." after any other reason
 ```
 
 The clause goes on the `posted`, `approved` and `draft_ready` notices (after the reason a Comment was not approved, when
 there is one); it names kinds and counts, never a value. A count with no kinds (a record from before kinds were kept)
-reads "(kinds unknown)". The body line is added to the Comment, the approval body and the private draft alike, once.
+reads "(kinds unknown)". The body line is added to the Comment, the approval body and the private draft alike, once, and only when a marker shows in the text posted (any `REDACTED-` followed by a letter, even glued to a word, in the summary, notes, finding list, inline comments or footer); a marker cut away with a nit's later sentences does not show, so it adds no line. The owner's notice carries the count and kinds whatever the body shows.
+
+In a `key = value` pair a quoted value is left unmasked only when it is plainly a placeholder: a lone word (letters, `-`, `_`, `.`, no digit) holding `fake`, `dummy`, `example`, `placeholder`, `changeme` or `your-key`, an upper-case environment reference, a template variable name or an angle placeholder of words, an ISO date, or a plain number under a name that does not end in `password`, `passwd`, `pwd`, `secret` or `pin`. A value with a digit, punctuation, a space or a marker beside such a word is masked: a false positive costs a marker in a quoted snippet, a miss posts a secret.
 
 Row 14 never approves a moved head. The publisher is expected to start a fresh review instead of posting
 anything for the old one. A redaction (formerly row 17) no longer stops a review: see "A redacted review". The pause (`prowlet pause`) is one of the things that stop approval, and only that: a paused

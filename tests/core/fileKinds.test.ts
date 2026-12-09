@@ -48,6 +48,22 @@ describe('classifyPath', () => {
     ['.vscode/tasks.json', ['auto_run']],
     ['.devcontainer/devcontainer.json', ['auto_run']],
     ['.envrc', ['auto_run']],
+    ['packages/app/.vscode/tasks.json', ['auto_run']],
+    ['apps/web/.devcontainer/devcontainer.json', ['auto_run']],
+    ['services/api/.envrc', ['auto_run']],
+    ['sub/.vscode/launch.json', ['auto_run']],
+    ['sub/.vscode/settings.json', ['auto_run']],
+    ['sub/.idea/runConfigurations/app.xml', ['auto_run']],
+    ['sub/.devcontainer.json', ['auto_run']],
+    ['services/api/.circleci/config.yml', ['ci']],
+    ['services/api/.buildkite/pipeline.yml', ['ci']],
+    ['deploy/cfn/stack.yml', ['infrastructure']],
+    ['cfn/stack.yml', ['infrastructure']],
+    ['docs/copilot-instructions.md', ['agent_instructions']],
+    ['src/secret_key.py', ['secrets']],
+    ['app/db_credentials.rb', ['secrets']],
+    ['src/config.secrets.ts', ['secrets']],
+    ['src/passwords.go', ['secrets']],
     ['Makefile', ['auto_run']],
     ['conftest.py', ['auto_run']],
   ]
@@ -76,6 +92,9 @@ describe('classifyPath', () => {
       'README.md',
       'src/index.ts',
       'owners.md',
+      'docs/vscode-tasks.md',
+      'src/circleci-notes.md',
+      'src/cfn-helper.ts',
     ]
     for (const path of lookAlikes) assert.deepEqual(classifyPath(path), [], path)
   })

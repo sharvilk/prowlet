@@ -158,8 +158,6 @@ describe('redactSecrets', () => {
       "FAKE_API_TOKEN = 'fake-token-for-tests'",
       'api_key: "your-key-here"',
       'password: "changeme"',
-      'secret: "Example-Value-1234"',
-      'token = "dummy_value_12345"',
       'api_key: "placeholder"',
       'auth: "${AUTH_TOKEN}"',
       'password: "{{ vault.password }}"',
@@ -170,6 +168,10 @@ describe('redactSecrets', () => {
       'token_expires: "2026-12-09"',
       'secret_version: "20251209"',
       'auth_timeout: "30.5"',
+      'api_token: "fake-token-for-tests"',
+      'api_key: "<your-api-key>"',
+      'token: "${API_TOKEN}"',
+      'timeout_secret_ms: "3000"',
     ]) {
       assert.equal(redactSecrets(text).count, 0, text)
     }
@@ -177,10 +179,45 @@ describe('redactSecrets', () => {
       'password: "hunter2hunter2"',
       `STRIPE_TEST_API_KEY = '${'sk_' + 'test_'}${rnd(ALNUM, 24, 17)}'`,
       "API_TOKEN = 'test-9f8e7d6c5b4a'",
+      'secret: "Example-Value-1234"',
+      'token = "dummy_value_12345"',
       'mock_secret: "mock-9f8e7d6c5b4a3"',
       'sample_api_key: "sample-9f8e7d6c5b4a3"',
     ]) {
       assert.equal(redactSecrets(text).count, 1, text)
+    }
+  })
+
+  it('a value is left unmasked only when it is plainly a placeholder', () => {
+    for (const text of [
+      'secret: "{password: hunter2xx, host: example.com}"',
+      'password: "fake-Pa55w0rd-9xK"',
+      'password: "myexample#2024Zq"',
+      'redis_password: "redis://:Pa55w0rd@example.com:6379"',
+      'password: "<hunter2>"',
+      'password: "123456"',
+      'auth_pin: "482193"',
+      'api_token: "fake token here"',
+      'token: "fake-REDACTED-secret"',
+    ]) {
+      const r = redactSecrets(text)
+      assert.ok(r.count >= 1, text)
+      assert.ok(r.text.includes('REDACTED-'), r.text)
+    }
+    assert.ok(
+      !redactSecrets('secret: "{password: hunter2xx, host: example.com}"').text.includes('hunter2'),
+    )
+    assert.ok(!redactSecrets('password: "fake-Pa55w0rd-9xK"').text.includes('Pa55w0rd'))
+  })
+
+  it('a template variable name is left and a number under a non-password name is left', () => {
+    for (const text of [
+      'password: "{{ vault_password }}"',
+      'token: "{{api.token}}"',
+      'api_key: "<your-token>"',
+      'retry_token_count: "5"',
+    ]) {
+      assert.equal(redactSecrets(text).count, 0, text)
     }
   })
 

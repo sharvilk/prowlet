@@ -738,6 +738,9 @@ describe('the fixed list of files, one test per kind, both ways', () => {
       '.devcontainer.json',
       '.envrc',
       'app/.envrc',
+      'packages/app/.vscode/tasks.json',
+      'apps/web/.devcontainer/devcontainer.json',
+      'services/api/.envrc',
       'Makefile',
       'GNUmakefile',
       'mk/common.mk',
@@ -756,6 +759,7 @@ describe('the fixed list of files, one test per kind, both ways', () => {
       '.vscode/extensions.json',
       'src/make.ts',
       'docs/Makefile.md',
+      'docs/vscode-tasks.md',
     ]) {
       assert.equal(kind(p), null, p)
     }

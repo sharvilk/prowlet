@@ -11,18 +11,22 @@
 // A marker holds no bracket, parenthesis or backtick, so it cannot help build a link or a code span.
 //
 // A hit does not stop a review: the text keeps its marker and the count per kind (never the value) is
-// recorded and shown to the owner. A quoted value in a key = value pair that is plainly not a secret (it
-// holds a word such as fake, dummy or example, is only a template reference, a date or a number) is left
-// alone; the name never excuses a value, and `test`, `mock` or `sample` alone do not either.
+// recorded and shown to the owner. A quoted value in a key = value pair is left alone only when it is plainly
+// a placeholder: a lone word (letters, `-`, `_`, `.`, no digit) holding fake, dummy, example, placeholder,
+// changeme or your-key, an environment reference, a template variable or angle placeholder of words only, a
+// date, or a number under a name that is not a password; anything with a digit, punctuation or a space next
+// to such a word is masked. The name never excuses a value, and `test`, `mock` or `sample` alone do not either.
 //
 // Known limits: a bare 40-character AWS secret with no `aws` word and no access key id near it passes
 // (matching every 40-character base64 string would hide ordinary hashes and ids); a raw `@` inside a
 // URL password ends it early; a generic `sk-` key directly after a letter or digit passes.
 //
-// It is a list of shapes, not a proof: a secret in a shape not listed here passes. A quoted value that
-// holds a placeholder word passes the key = value rule even when it is real, and so does one that is
-// only digits. A count above zero is a signal worth a look, because the model should rarely have a
-// secret to quote; it is recorded and shown to the owner, and the review goes on.
+// It is a list of shapes, not a proof: a secret in a shape not listed here passes. A real secret that is
+// only a placeholder word, or a number under a name that does not end in password, passwd, pwd, secret or
+// pin, passes the key = value rule. A secret inside JSON that is itself escaped inside a string
+// (`"{\\"password\\":\\"..."}"`) passes too, because the backslash before the closing quote keeps the
+// inner name from matching. A count above zero is a signal worth a look, because the model should rarely
+// have a secret to quote; it is recorded and shown to the owner, and the review goes on.
 
 /** How many values were replaced by each kind of marker (`secret`, `github-token`, `home-path`, ...). */
 export type RedactionKinds = Record<string, number>
@@ -123,22 +127,23 @@ const ASSIGNMENT =
   /\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
 const SHORT_QUOTED_NAME = /(?:password|passwd|secret)$/i
 
-// A quoted value that is plainly not a secret: it says so in a word, is a template reference, a date or a number.
+// A quoted value is left alone only when it is plainly not a secret. It must hold no marker, no `= ; : @ & , { } /`,
+// no backslash and no whitespace, and then be one of: a placeholder word (letters, `-`, `_`, `.`, no digit, with
+// fake, dummy, example, placeholder, changeme or your-key), an upper-case environment reference, an angle or
+// template placeholder made of words, an ISO date, or a plain number under a name that is not a password.
 const PLACEHOLDER_WORD =
-  /fake|dummy|example|placeholder|changeme|your[_-]?(?:key|token|secret|password)/i
+  /^(?=[A-Za-z_.-]*(?:fake|dummy|example|placeholder|changeme|your[_-]?(?:key|token|secret|password)))[A-Za-z_.-]+$/i
 const TEMPLATE_REFERENCE =
-  /^(?:\$\{[A-Z_][A-Z0-9_]*\}|\{\{[^}]*\}\}|<[^<>]*>|\$[A-Z_][A-Z0-9_]*|%[A-Z_][A-Z0-9_]*%)$/
+  /^(?:\$\{[A-Z_][A-Z0-9_]*\}|\{\{ *[A-Za-z0-9_.]+ *\}\}|<[A-Za-z_ -]+>|\$[A-Z_][A-Z0-9_]*|%[A-Z_][A-Z0-9_]*%)$/
 const ISO_DATE =
   /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$/
 const PLAIN_NUMBER = /^[+-]?\d+(?:\.\d+)?$/
-
-function plainlyNotASecret(value: string): boolean {
-  return (
-    PLACEHOLDER_WORD.test(value) ||
-    TEMPLATE_REFERENCE.test(value) ||
-    ISO_DATE.test(value) ||
-    PLAIN_NUMBER.test(value)
-  )
+const NUMBER_IS_A_SECRET = /(?:password|passwd|pwd|secret|pin)$/i
+function plainlyNotASecret(name: string, value: string): boolean {
+  if (value.includes('REDACTED-')) return false
+  if (PLACEHOLDER_WORD.test(value) || TEMPLATE_REFERENCE.test(value) || ISO_DATE.test(value))
+    return true
+  return PLAIN_NUMBER.test(value) && !NUMBER_IS_A_SECRET.test(name)
 }
 
 // Where the home folder is named. Each pattern takes the path to the end of its word; a name in
@@ -208,10 +213,7 @@ function redactSecretsOnce(input: string): Redacted {
       if (quote !== undefined && value.length < 6 && !SHORT_QUOTED_NAME.test(name)) return all
       // An unquoted value is only taken as a secret when it looks like one: it holds a digit.
       if (quote === undefined && !/\d/.test(value)) return all
-      // A value that holds a marker, an inner `=` or `;` is more than a placeholder: a rule may have masked
-      // one part of it and another part (a `Password=` pair) can still be a secret.
-      if (quote !== undefined && !/REDACTED-|[=;]/.test(value) && plainlyNotASecret(value))
-        return all
+      if (quote !== undefined && plainlyNotASecret(name, value)) return all
       count++
       kinds = addKinds(kinds, { secret: 1 })
       return `${name}${glue}${quote ?? ''}${mark('secret')}${quote ?? ''}`

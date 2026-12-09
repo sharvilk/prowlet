@@ -5,7 +5,8 @@
 //
 //   path ─► kindOfPath (publication-files.ts, the one list) ─► [] | [kind]
 //
-// The list is the same one that stops an approval, so the two cannot drift apart. Matching is on the
+// The list is the same one that stops an approval, so the two cannot drift apart; a few extra shapes
+// (nested CI folders, `cfn/`, a secret word in a file name) only widen the scrutiny pass. Matching is on the
 // path alone, case-insensitive, by whole folder or file names, so a name that only contains a word
 // (`docs/workflows.md`, `lockfile-notes.md`) does not match.
 
@@ -37,10 +38,22 @@ const KIND_NAMES: Readonly<Record<SensitiveKind, FileKind>> = {
   'auto-run': 'auto_run',
 }
 
+// Shapes that only widen where the scrutiny pass looks. They are not sensitive: whether a change stops an
+// approval is decided by `kindOfPath` alone.
+const SCRUTINY_ONLY: readonly (readonly [RegExp, FileKind])[] = [
+  [/(^|\/)\.(circleci|buildkite)\//, 'ci'],
+  [/(^|\/)cfn\//, 'infrastructure'],
+  [/(^|\/)copilot-instructions\.md$/, 'agent_instructions'],
+  [/(^|\/)([^/]*[^a-z/])?(secrets?|credentials?|passwords?|passwd)([^a-z/][^/]*)?$/, 'secrets'],
+]
+
 /** The kinds of risk a path carries; empty for an ordinary file. `chartRoots` are the folders of changed `Chart.yaml` files. */
 export function classifyPath(path: string, chartRoots: string[] = []): FileKind[] {
   const kind = kindOfPath(path, chartRoots)
-  return kind === null ? [] : [KIND_NAMES[kind]]
+  if (kind !== null) return [KIND_NAMES[kind]]
+  const p = path.replace(/\\/g, '/').toLowerCase()
+  const extra = SCRUTINY_ONLY.find(([pattern]) => pattern.test(p))
+  return extra === undefined ? [] : [extra[1]]
 }
 
 /** Every changed path with a kind, one entry per path, in the order given. */

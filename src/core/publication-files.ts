@@ -264,9 +264,7 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
     return 'secrets'
   }
   if (
-    p === '.vscode/tasks.json' ||
-    p === '.vscode/launch.json' ||
-    p === '.vscode/settings.json' ||
+    /(^|\/)\.vscode\/(tasks|launch|settings)\.json$/.test(p) ||
     /(^|\/)\.idea\/runconfigurations(\/|$)/.test(p) ||
     /(^|\/)\.devcontainer(\/|$)/.test(p) ||
     name === '.devcontainer.json' ||
