@@ -36,9 +36,11 @@ const ANSWER_MAX = 400
  * service moves its pin only in `turn()`, at the next watch pass after the account changes in config.toml, and clears
  * its stored login in the same step. An action must not move it: outside `turn()` the new account's token would
  * sit beside the old stored login until the next pass. So the context given to the handlers has a `pinAccount`
- * that does nothing. This is safe because none of the four commands reads a
- * token or calls GitHub; they only read the clock and write the state database. An action therefore still runs
- * when config.toml names another account than the one the service runs with.
+ * that does nothing. This is safe because pause, resume and dismiss only read the clock and write the state
+ * database, and review makes one read-only GitHub call (whether PRowlet's draft is still pending) with the
+ * service's own port and stored login, which change together in `turn()`. An action therefore still runs when
+ * config.toml names another account than the one the service runs with, and never pairs a new token with the old
+ * login.
  */
 export function windowActions(serviceContext: CommandContext): WindowActions {
   const context: CommandContext = {

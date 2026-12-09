@@ -13,6 +13,7 @@ import type { Ports, Ran, Screen, StopSignal } from '../../src/core/ports.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from '../../src/core/tui-sequences.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
+import { FakeGithub, json } from '../fake-github.js'
 import { fakeLinks, fakePorts, fakeSetup, fixedClock } from '../fakes.js'
 import { PALETTE_ESCAPE, escapesOf, hasControl, stripEscapes } from '../tuiFixtures.js'
 
@@ -189,6 +190,7 @@ async function start(
     copy?: (file: string, stdin: string | undefined) => Promise<Ran>
     config?: { kind: 'unreadable' } | { kind: 'text'; text: string }
     inspect?: () => Promise<{ held: true; pid: number }>
+    github?: FakeGithub
   } = {},
 ): Promise<Rig> {
   const base = fakePorts({ clock: fixedClock(T0) })
@@ -225,6 +227,7 @@ async function start(
       readConfig: () =>
         Promise.resolve(options.config ?? { kind: 'text' as const, text: WATCH_ALL }),
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
+      ...(options.github === undefined ? {} : { github: () => options.github as FakeGithub }),
       lock: {
         ...base.app.lock,
         inspect: options.inspect ?? (() => Promise.resolve({ held: true as const, pid: 4123 })),
@@ -748,7 +751,7 @@ describe('prowlet tui keys that act, through the same commands', () => {
     const rig = await start()
     await opened(rig)
     rig.screen.press('R')
-    await shows(rig, 'Review again acme/api#412? It says if already reviewed. (y/n)')
+    await shows(rig, 'Review again acme/api#412? It costs one review of the latest commit. (y/n)')
     rig.screen.press('n')
     await shows(rig, 'cancelled')
     assert.equal(store.listJobs()[0]?.state, 'backlog')
@@ -781,6 +784,45 @@ describe('prowlet tui keys that act, through the same commands', () => {
       rig,
       'acme/api#412 has not been seen asking for your review, so there is nothing to queue',
     )
+    await rig.stop()
+  })
+})
+
+describe('prowlet tui: review again at the same head', () => {
+  it('R queues a reviewed head again; the screen then shows it queued, and reviewing once it is claimed', async () => {
+    seed()
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 412,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: true,
+        checkedAt: T0 - HOUR,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job(412), state: 'queued' },
+    )
+    store.finish(store.claimNext(T0)!.id, 'done', T0, 1)
+    // the command asks GitHub whether a PRowlet draft is still pending: none is
+    store.patchState({ login: 'octo-owner' })
+    const github = new FakeGithub().on('/repos/acme/api/pulls/412/reviews', json(200, []))
+    const rig = await start({ github })
+    await opened(rig)
+    rig.screen.press('R')
+    await shows(rig, '(y/n)')
+    rig.screen.press('y')
+    await shows(
+      rig,
+      'queued acme/api#412 (head aaaaaaa) to be reviewed again: it is reviewed when the next review may start',
+    )
+    rig.screen.press('r')
+    await shows(rig, 'Queued for review · place 1')
+    store.claimNext(T0)
+    rig.screen.press('r')
+    await shows(rig, 'Reviewing now')
     await rig.stop()
   })
 })

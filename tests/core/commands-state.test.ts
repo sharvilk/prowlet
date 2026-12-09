@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { EXIT, main } from '../../src/core/cli.js'
+import { markerFor } from '../../src/core/marker.js'
 import { reviewOptionsFor } from '../../src/core/scheduler.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import type { EngineFailure } from '../../src/core/engineTypes.js'
@@ -463,6 +464,21 @@ describe('prowlet status', () => {
     const older = await h.run('status')
     assert.equal(older.code, 0)
     assert.doesNotMatch(older.out, /re-reviews/)
+  })
+
+  it('shows the pull requests asked to be reviewed again in their own row, apart from the head-move re-reviews', async () => {
+    const h = harness()
+    assert.doesNotMatch((await h.run('status')).out, /asked again/)
+    store.listAskedAgain = () => [{ repo: 'acme/api', number: 7, count: 2 }]
+    const out = (await h.run('status')).out
+    assert.match(out, /\n {2}asked again {2}acme\/api#7 {2}2\n/)
+    assert.doesNotMatch(out, /re-reviews/)
+    store.listAskedAgain = () => {
+      throw new Error('no such column: asked')
+    }
+    const older = await h.run('status')
+    assert.equal(older.code, 0)
+    assert.doesNotMatch(older.out, /asked again/)
   })
 
   it('a review records the repository id it read, and status does not show it', async () => {
@@ -1136,6 +1152,8 @@ describe('prowlet review', () => {
 
   it('moves a queued job up, and says what it found for one running or reviewed', async () => {
     const h = harness()
+    store.patchState({ login: OWNER })
+    h.gh.on('/repos/acme/api/pulls/1/reviews', json(200, []))
     enqueue(1)
     const moved = await h.run('review', 'acme/api#1')
     assert.equal(
@@ -1146,10 +1164,157 @@ describe('prowlet review', () => {
     const claimed = store.claimNext(T0)!
     assert.equal((await h.run('review', 'acme/api#1')).out, 'acme/api#1 is being reviewed now\n')
     store.finish(claimed.id, 'done', T0, 1)
+    const again = await h.run('review', 'acme/api#1')
+    assert.equal(again.code, 0)
     assert.equal(
-      (await h.run('review', 'acme/api#1')).out,
-      `acme/api#1 was already reviewed at its current head (${sha(0xa1).slice(0, 7)}); a new commit queues it again\n`,
+      again.out,
+      `queued acme/api#1 (head ${sha(0xa1).slice(0, 7)}) to be reviewed again: it is reviewed when the next review may start\n`,
     )
+    const job = store.listJobs()[0]!
+    assert.deepEqual(
+      [job.state, job.promoted, job.attempts, job.headSha],
+      ['queued', true, 0, sha(0xa1)],
+    )
+    assert.deepEqual(
+      store
+        .listEvents(10)
+        .filter((e) => e.kind === 'requested')
+        .map((e) => e.detail),
+      ['you asked for a review again: queued'],
+    )
+  })
+
+  it('leaves a head with an approval on record as it is and says it may be live', async () => {
+    const h = harness()
+    enqueue(1)
+    const claimed = store.claimNext(T0)!
+    store.logApproval('acme/api', 1, claimed.headSha, T0)
+    store.finish(claimed.id, 'done', T0, 1)
+    const out = (await h.run('review', 'acme/api#1')).out
+    assert.equal(
+      out,
+      `acme/api#1 already has an approval from PRowlet at its current head (${sha(0xa1).slice(0, 7)}), or one may be live; a new commit queues it again\n`,
+    )
+    assert.equal(store.listJobs()[0]?.state, 'done')
+  })
+
+  it('says approved for a head whose outcome is approved, and changes nothing', async () => {
+    const h = harness()
+    enqueue(1)
+    const claimed = store.claimNext(T0)!
+    store.finish(claimed.id, 'done', T0, 1, false, undefined, {
+      kind: 'approved',
+      reviewId: 9,
+      postedHead: claimed.headSha,
+      repositoryId: 'R_1',
+    })
+    const out = (await h.run('review', 'acme/api#1')).out
+    assert.equal(
+      out,
+      `acme/api#1 was already reviewed at its current head (${sha(0xa1).slice(0, 7)}) and approved; a new commit queues it again\n`,
+    )
+    assert.equal(store.listJobs()[0]?.state, 'done')
+  })
+
+  it('queues again a Comment whose approval was only held back by the pull request state', async () => {
+    const h = harness()
+    store.patchState({ login: OWNER })
+    h.gh.on('/repos/acme/api/pulls/1/reviews', json(200, []))
+    enqueue(1)
+    const claimed = store.claimNext(T0)!
+    store.finish(claimed.id, 'done', T0, 1, false, undefined, {
+      kind: 'posted',
+      reviewId: 9,
+      postedHead: claimed.headSha,
+      repositoryId: 'R_1',
+      holdsApproval: true,
+    })
+    assert.match((await h.run('review', 'acme/api#1')).out, /to be reviewed again/)
+    assert.equal(store.listJobs()[0]?.state, 'queued')
+  })
+
+  describe('with a PRowlet draft left at the head', () => {
+    const REVIEWS = '/repos/acme/api/pulls/1/reviews'
+    const draftWith = (kind: 'draft' | 'needs_you') => {
+      const h = harness()
+      store.patchState({ login: OWNER })
+      enqueue(1)
+      const claimed = store.claimNext(T0)!
+      store.finish(claimed.id, 'done', T0, 1, false, undefined, {
+        kind,
+        reviewId: 9,
+        postedHead: claimed.headSha,
+        repositoryId: 'R_1',
+      })
+      return h
+    }
+    const mine = (state: string) => [
+      { id: 9, state, user: { login: OWNER }, body: `a draft\n\n${markerFor(HEAD)}` },
+    ]
+    const STILL = `acme/api#1 has a PRowlet draft waiting on GitHub at its current head (${HEAD.slice(0, 7)}); submit or delete it there, then ask again.\n`
+
+    it('still pending on GitHub: refuses and runs nothing', async () => {
+      for (const kind of ['draft', 'needs_you'] as const) {
+        store.close()
+        store = await openWatchStore(':memory:')
+        const h = draftWith(kind)
+        h.gh.on(REVIEWS, json(200, mine('PENDING')))
+        const result = await h.run('review', 'acme/api#1')
+        assert.equal(result.out, STILL, kind)
+        assert.deepEqual(
+          store.listJobs().map((j) => [j.state, j.asked]),
+          [['done', 0]],
+        )
+        assert.deepEqual(h.reviewed, [])
+      }
+    })
+
+    it('submitted on GitHub: the ask goes through as a review again', async () => {
+      const h = draftWith('draft')
+      h.gh.on(REVIEWS, json(200, mine('COMMENTED')))
+      const result = await h.run('review', 'acme/api#1')
+      assert.match(result.out, /to be reviewed again/)
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.state, j.asked, j.rereview]),
+        [['queued', 1, true]],
+      )
+    })
+
+    it('deleted on GitHub: the ask goes through as a review again', async () => {
+      const h = draftWith('needs_you')
+      h.gh.on(REVIEWS, json(200, []))
+      assert.match((await h.run('review', 'acme/api#1')).out, /to be reviewed again/)
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.state, j.asked]),
+        [['queued', 1]],
+      )
+    })
+
+    it('GitHub cannot be asked: says so, queues nothing, and never touches the draft', async () => {
+      const h = draftWith('draft')
+      h.gh.on(REVIEWS, json(500, { message: 'x' }))
+      const result = await h.run('review', 'acme/api#1')
+      assert.equal(result.code, 0)
+      assert.equal(
+        result.out,
+        `acme/api#1 may still have a PRowlet draft on GitHub at its current head (${HEAD.slice(0, 7)}), and GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor.\n`,
+      )
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.state, j.asked]),
+        [['done', 0]],
+      )
+      assert.ok(
+        h.gh.paths(REVIEWS).length > 0,
+        'GitHub was asked (a read-only port: nothing can be deleted)',
+      )
+    })
+
+    it('no stored login: GitHub is not asked and the ask is refused as unknown', async () => {
+      const h = draftWith('draft')
+      store.patchState({ login: null })
+      assert.match((await h.run('review', 'acme/api#1')).out, /could not be asked just now/)
+      assert.deepEqual(h.gh.calls, [])
+    })
   })
 
   it('exits 1 for a pull request never seen asking for the review', async () => {

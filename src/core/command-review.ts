@@ -1,20 +1,40 @@
 // `prowlet review <owner/repo#N>`: asks for a review of one pull request at the head PRowlet knows.
 // It queues the job; the process that reviews (`run --once`, later the service) takes it from there.
-// It never starts a review itself and never reaches GitHub.
+// It never starts a review itself. Its one GitHub read is a done job that left a PRowlet pending review: it asks
+// whether that review is still pending (never deleting or replacing it).
 //
 //   backlog | failed | dropped   ──► queued, attempts back at 0     "queued ..."
 //   queued                       ──► moved up, attempts kept        "was already queued; it now goes ahead"
 //   reviewing                    ──► nothing changes                "being reviewed now"
 //   done in a dry run            ──► queued, attempts back at 0     "queued ..."
-//   done (live)                  ──► nothing changes                "already reviewed at this head"
+//   done (live)                  ──► queued again for the same      "queued ... to be reviewed again"
+//                                    head, asked for, attempts 0, past the requested-reviewer
+//                                    gate; it posts a new Comment
+//   done and approved            ──► nothing changes                "already reviewed ... and approved"
+//   done with an approval        ──► nothing changes                "already has an approval ... or one
+//     written or unconfirmed                                          may be live"
+//     (a held-back one is not)
+//   done, and PRowlet's own   ──► nothing changes                "has a PRowlet draft waiting on GitHub at its
+//     pending review is still                                         current head (or an earlier commit); submit or
+//     there, at the head or an                                        delete it there, then ask again."
+//     earlier one (GitHub is
+//     asked first, once)
+//   done, and the read fails  ──► nothing changes                "may still have a PRowlet draft ...; GitHub could
+//     (or the head moved                                              not be asked just now; try again in a minute;
+//     meanwhile)                                                      if this keeps happening, run prowlet doctor."
+//   done, and no PRowlet      ──► queued again, as above
+//     pending review is there
 //   no job for it                ──► exit 1                         "no review request seen"
 //   repository not allow-listed  ──► exit 2
 //
 // A job that was asked for and whose head moves before it is claimed stays asked for: the job for
-// the new head is queued, not left in the backlog.
+// the new head is queued, not left in the backlog. An ask for a review again at a head that moves before the
+// claim is carried to the new head's job, which posts the "Reviewed again" Comment there.
 
 import type { CommandContext } from './commands.js'
+import type { WatchStore } from './watch-ports.js'
 import { shortSha } from './history.js'
+import { findViewerReviews } from './publishFacts.js'
 import { resolveRepo } from './watch-scope.js'
 import {
   EXIT_FAILED,
@@ -26,6 +46,37 @@ import {
 } from './command-common.js'
 
 const SYNOPSIS = 'review <owner/repo#N>'
+
+type DraftAsk = { head: string; answer: 'pending' | 'gone' | 'unknown'; older: boolean }
+
+/**
+ * What GitHub says about the PRowlet pending review a done job may have left: `pending` when PRowlet's own pending
+ * review is there at the job's head or at an earlier one (`older`), `gone` when none is (submitted, deleted,
+ * dismissed, or never written), `unknown` when GitHub could not be asked (no stored login, or the read failed).
+ * Undefined when the newest job is not a live finished one, so there is nothing to ask. It carries the head it
+ * asked about.
+ */
+async function askPendingDraft(
+  context: CommandContext,
+  store: WatchStore,
+  repo: string,
+  number: number,
+): Promise<DraftAsk | undefined> {
+  const head = store.doneHeadToCheck(repo, number)
+  if (head === null) return undefined
+  const { login } = store.getState()
+  if (login === null) return { head, answer: 'unknown', older: false }
+  try {
+    const found = await findViewerReviews(context.ports.app.github(), repo, number, login, head)
+    const kind = found.pending.kind
+    if (kind === 'unreadable') return { head, answer: 'unknown', older: false }
+    if (kind === 'own') return { head, answer: 'pending', older: false }
+    if (kind === 'earlier') return { head, answer: 'pending', older: true }
+    return { head, answer: 'gone', older: false }
+  } catch {
+    return { head, answer: 'unknown', older: false }
+  }
+}
 
 export async function reviewCommand(context: CommandContext): Promise<number> {
   const [text, ...rest] = context.args
@@ -41,7 +92,13 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
       return EXIT_USAGE
     }
     const now = context.ports.clock.now()
-    const result = store.requestReview(ref.repo, ref.number, now)
+    const asked = await askPendingDraft(context, store, ref.repo, ref.number)
+    const result = store.requestReview(
+      ref.repo,
+      ref.number,
+      now,
+      asked === undefined ? undefined : { head: asked.head, answer: asked.answer },
+    )
     const latest = store
       .listJobs()
       .filter((j) => j.repo === ref.repo && j.number === ref.number && j.state !== 'superseded')
@@ -64,6 +121,21 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
           `queued ${label}${sha === null ? '' : ` (head ${shortSha(sha)})`}: it is reviewed when the next review may start\n`,
         )
         return EXIT_OK
+      case 'again':
+        store.addEvent(
+          {
+            kind: 'requested',
+            repo: ref.repo,
+            number: ref.number,
+            headSha: sha,
+            detail: 'you asked for a review again: queued',
+          },
+          now,
+        )
+        context.io.out(
+          `queued ${label}${sha === null ? '' : ` (head ${shortSha(sha)})`} to be reviewed again: it is reviewed when the next review may start\n`,
+        )
+        return EXIT_OK
       case 'moved-up':
         context.io.out(
           `${label} was already queued; it now goes ahead of every review you did not ask for\n`,
@@ -74,7 +146,26 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
         return EXIT_OK
       case 'done':
         context.io.out(
-          `${label} was already reviewed at its current head${sha === null ? '' : ` (${shortSha(sha)})`}; a new commit queues it again\n`,
+          `${label} was already reviewed at its current head${sha === null ? '' : ` (${shortSha(sha)})`} and approved; a new commit queues it again\n`,
+        )
+        return EXIT_OK
+      case 'approval-may-be-live':
+        context.io.out(
+          `${label} already has an approval from PRowlet at its current head${sha === null ? '' : ` (${shortSha(sha)})`}, or one may be live; a new commit queues it again\n`,
+        )
+        return EXIT_OK
+      case 'draft-pending':
+        context.io.out(
+          `${label} has a PRowlet draft waiting on GitHub at ${
+            asked?.older === true
+              ? 'an earlier commit'
+              : `its current head${sha === null ? '' : ` (${shortSha(sha)})`}`
+          }; submit or delete it there, then ask again.\n`,
+        )
+        return EXIT_OK
+      case 'draft-unknown':
+        context.io.out(
+          `${label} may still have a PRowlet draft on GitHub at its current head${sha === null ? '' : ` (${shortSha(sha)})`}, and GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor.\n`,
         )
         return EXIT_OK
       case 'none':

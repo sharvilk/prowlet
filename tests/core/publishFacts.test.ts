@@ -102,6 +102,31 @@ describe('findViewerReviews', () => {
     }
   })
 
+  it('finds the review of the asked-for attempt only, and any attempt when none is named', async () => {
+    const gh = new FakeGithub()
+    gh.on(REVIEWS, () =>
+      json(200, [
+        review({ id: 31 }),
+        review({ id: 32, body: `x\n\n${markerFor(HEAD, 1)}` }),
+        review({ id: 33, body: `x\n\n${markerFor(HEAD, 2)}` }),
+      ]),
+    )
+    const idOf = async (again: number | null) =>
+      (await findViewerReviews(gh, 'acme/api', 1, OWNER, HEAD, null, again)).postedForHead
+    assert.equal(await idOf(0), 31)
+    assert.equal(await idOf(1), 32)
+    assert.equal(await idOf(2), 33)
+    assert.equal(await idOf(3), null)
+    assert.equal(await idOf(null), 33)
+  })
+
+  it('takes over a pending review of the head whichever attempt wrote it', async () => {
+    const gh = new FakeGithub()
+    gh.on(REVIEWS, () => json(200, [review({ id: 41, state: 'PENDING' })]))
+    const found = await findViewerReviews(gh, 'acme/api', 1, OWNER, HEAD, null, 2)
+    assert.deepEqual(found.pending, { kind: 'own', id: 41 })
+  })
+
   it('reports a list it cannot read as unreadable, with nothing posted', async () => {
     const gh = new FakeGithub()
     gh.on(REVIEWS, () => json(500, { message: 'x' }))

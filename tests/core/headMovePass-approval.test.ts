@@ -508,6 +508,19 @@ describe('re-deciding a review held back by the state alone', () => {
     assert.equal(r.w.approved().length, 1, 'not approved again')
   })
 
+  it('a review asked for again settles the hold: once the state clears the pass approves nothing on the earlier review', async () => {
+    const r = rig()
+    hold()
+    r.mutable.state = clearState(OLD, { checks: 'pending' })
+    await headMovePass(r.deps)
+    assert.equal(store.requestReview(REPO, 2, T0), 'again')
+    r.mutable.state = clearState(OLD)
+    const after = await headMovePass(r.deps)
+    assert.equal(after.approved, 0)
+    assert.deepEqual(r.w.approved(), [])
+    assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+  })
+
   it('a conflict resolved on the same head approves; a conflict that stays does not', async () => {
     const r = rig()
     hold()

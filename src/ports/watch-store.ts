@@ -413,6 +413,11 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE approval_holds ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
   `,
+  // Version 16: how many times the owner asked for a head to be reviewed again. The count goes in the marker of the
+  // Comment that review posts, so each ask posts its own and a retry of one ask finds it. Older rows read 0.
+  `
+  ALTER TABLE jobs ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
+  `,
 ]
 
 function nullable(value: unknown): number | null {
@@ -729,6 +734,9 @@ function toJob(row: Row): QueuedJob {
     findings: (row['findings'] as number | null) ?? null,
     dry: row['dry'] === 1,
     rereview: row['rereview'] === 1,
+    asked: row['asked'] as number,
+    promoted: row['promoted'] === 1,
+    lastFailedAt: (row['last_failed_at'] as number | null) ?? null,
     createdAt: row['created_at'] as number,
     updatedAt: row['updated_at'] as number,
   }
@@ -1015,12 +1023,27 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           return { job: 'none', dropped }
         }
         const now = check.checkedAt
+        const carried = job.asked !== undefined && job.asked > 0 ? job.asked : 0
         const existing = get(
           'SELECT id, state FROM jobs WHERE repo = ? AND number = ? AND head_sha = ?',
           job.repo,
           job.number,
           job.headSha,
         )
+        if (
+          existing !== undefined &&
+          carried > 0 &&
+          (existing['state'] === 'queued' || existing['state'] === 'backlog')
+        ) {
+          // The head's job has not run: the owner's ask rides on it.
+          run(
+            `UPDATE jobs SET state = 'queued', promoted = 1, rereview = 1, asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
+            carried,
+            now,
+            existing['id'] as number,
+          )
+          return { job: 'inserted', dropped: 0 }
+        }
         if (
           existing !== undefined &&
           existing['state'] !== 'superseded' &&
@@ -1037,9 +1060,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           job.headSha,
         )
         const asked =
-          earlier !== undefined &&
-          earlier['promoted'] === 1 &&
-          ['queued', 'backlog', 'superseded'].includes(earlier['state'] as string)
+          carried > 0 ||
+          (earlier !== undefined &&
+            earlier['promoted'] === 1 &&
+            ['queued', 'backlog', 'superseded'].includes(earlier['state'] as string))
         const state = asked && job.state === 'backlog' ? 'queued' : job.state
         const promoted = asked ? 1 : 0
         // A new head makes the pull request's older job that is still waiting out of date.
@@ -1055,18 +1079,19 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           // The head came back (a force-push undone) or a refusal was lifted (a label removed): its
           // old, superseded or dropped row is waiting again.
           run(
-            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
             state,
             promoted,
             job.rereview === true ? 1 : 0,
+            carried,
             now,
             existing['id'] as number,
           )
           return { job: 'inserted', dropped: 0 }
         }
         run(
-          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, asked, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           job.repo,
           job.number,
           job.headSha,
@@ -1079,6 +1104,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           job.source,
           promoted,
           job.rereview === true ? 1 : 0,
+          carried,
           now,
           now,
         )
@@ -1240,6 +1266,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         now,
         id,
       )
+    },
+
+    clearAsk(id) {
+      // The ask and its re-review mark both moved to the new head's job; neither status row counts this job again.
+      run(`UPDATE jobs SET asked = 0, rereview = 0 WHERE id = ?`, id)
     },
 
     finish(id, state, now, findings, dry, notification, outcome) {
@@ -1471,7 +1502,19 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     listRereviews() {
       return all(
-        `SELECT repo, number, COUNT(*) AS n FROM jobs WHERE rereview = 1 GROUP BY repo, number ORDER BY repo, number`,
+        `SELECT repo, number, COUNT(*) AS n FROM jobs WHERE rereview = 1 AND asked = 0 GROUP BY repo, number ORDER BY repo, number`,
+      ).map((r) => ({
+        repo: r['repo'] as string,
+        number: r['number'] as number,
+        count: Number(r['n']),
+      }))
+    },
+
+    listAskedAgain() {
+      return all(
+        // A superseded job's ask was carried to the job for the new head, which counts it; counting both would show
+        // one ask twice.
+        `SELECT repo, number, SUM(asked) AS n FROM jobs WHERE asked > 0 AND state <> 'superseded' GROUP BY repo, number ORDER BY repo, number`,
       ).map((r) => ({
         repo: r['repo'] as string,
         number: r['number'] as number,
@@ -1482,8 +1525,13 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
     saveReviewRecord(record) {
       checkReviewRecord(record)
       transaction(() => {
+        // A job the owner asked to have reviewed again keeps one record, the newest; for any other job a second record
+        // is refused. A head-move re-review (`rereview` without an ask) is a job of its own for the new head, so it
+        // never writes a second record and does not get this allowance.
+        const reviewedAgain =
+          get('SELECT 1 AS found FROM jobs WHERE id = ? AND asked > 0', record.jobId) !== undefined
         run(
-          `INSERT INTO review_records
+          `INSERT ${reviewedAgain ? 'OR REPLACE ' : ''}INTO review_records
              (job_id, repo, number, head_sha, base_sha, gate, reasons, findings_text, findings, draft_text, coverage, lenses,
               posted_kind, review_id, model, cost_usd, cost_partial, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1658,10 +1706,21 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return row !== undefined
     },
 
-    requestReview(repo, number, now) {
+    doneHeadToCheck(repo, number) {
+      const row = get(
+        `SELECT state, dry, outcome, head_sha FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
+         ORDER BY updated_at DESC, id DESC LIMIT 1`,
+        repo,
+        number,
+      )
+      if (row === undefined || row['state'] !== 'done' || row['dry'] === 1) return null
+      return row['outcome'] === 'approved' ? null : (row['head_sha'] as string)
+    },
+
+    requestReview(repo, number, now, draft) {
       return transaction(() => {
         const row = get(
-          `SELECT id, state, dry FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
+          `SELECT id, state, dry, head_sha FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
            ORDER BY updated_at DESC, id DESC LIMIT 1`,
           repo,
           number,
@@ -1677,7 +1736,56 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           return 'moved-up'
         }
         if (state === 'reviewing') return 'reviewing'
-        if (state === 'done' && row['dry'] !== 1) return 'done'
+        if (state === 'done' && row['dry'] !== 1) {
+          const id = row['id'] as number
+          // An approval stays the last word on its head: never queue another review over it. A Comment whose approval
+          // was only held back by the pull request's state (nothing approved) does not count; an approval that was
+          // written, or whose write was not confirmed, may be live.
+          const approved = get(
+            `SELECT 1 AS found FROM jobs WHERE id = ? AND outcome = 'approved'`,
+            id,
+          )
+          if (approved !== undefined) return 'done'
+          const mayBeLive = get(
+            `SELECT 1 AS found FROM jobs j
+             WHERE j.id = ? AND (
+               EXISTS (SELECT 1 FROM approval_log a WHERE a.repo = j.repo AND a.number = j.number AND a.head_sha = j.head_sha)
+               OR EXISTS (SELECT 1 FROM approval_holds h WHERE h.job_id = j.id AND h.kind = 'unconfirmed' AND h.settled_at IS NULL))`,
+            id,
+          )
+          if (mayBeLive !== undefined) return 'approval-may-be-live'
+          // A pending PRowlet review on GitHub (a draft, or a review kept private because the Comment could not be
+          // posted, at this head or an earlier one) would only be found again and recorded again by a new review, so
+          // the owner submits or deletes it first. The caller has asked GitHub about the head it read: its answer
+          // decides, and a head that moved since it read makes the answer unusable. A caller that asked nothing
+          // leaves it to the job's own outcome.
+          if (draft !== undefined) {
+            if (draft.head !== (row['head_sha'] as string)) return 'draft-unknown'
+            if (draft.answer === 'unknown') return 'draft-unknown'
+            if (draft.answer === 'pending') return 'draft-pending'
+          } else {
+            const waiting = get(
+              `SELECT 1 AS found FROM jobs WHERE id = ? AND (outcome = 'draft' OR (outcome = 'needs_you' AND review_id IS NOT NULL))`,
+              id,
+            )
+            if (waiting !== undefined) return 'draft-pending'
+          }
+          // The new review decides afresh: a hold left by the earlier review must not approve the head on the old
+          // review's word while the new one is still running or has found blockers.
+          run(
+            `UPDATE approval_holds SET settled_at = ? WHERE job_id = ? AND settled_at IS NULL`,
+            now,
+            id,
+          )
+          // GitHub has dropped the owner from the requested reviewers by now, so the job passes the gate like a
+          // head-move re-review, and its Comment is its own (the count goes in the marker).
+          run(
+            `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, rereview = 1, asked = asked + 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
+            now,
+            id,
+          )
+          return 'again'
+        }
         run(
           `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
           now,

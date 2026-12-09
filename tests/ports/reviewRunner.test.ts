@@ -222,6 +222,7 @@ async function world(
     title: 'Add a line',
     author: 'sam',
     via: 'user',
+    asked: 0,
     defaultBranch: 'main',
     ...over,
   })

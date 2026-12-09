@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { markerFor, readMarker } from '../../src/core/marker.js'
+import { markerFor, readMarker, readMarkerFull } from '../../src/core/marker.js'
 
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const OWN = markerFor(HEAD) ?? ''
@@ -17,6 +17,27 @@ describe('the hidden marker', () => {
     assert.equal(markerFor(`${HEAD} -->`), null)
     assert.equal(markerFor(''), null)
     assert.equal(markerFor('a'.repeat(64)), `<!-- prowlet:reviewed-head=${'a'.repeat(64)} -->`)
+  })
+
+  it('carries which review of the head it is, and reads an older marker as the first', () => {
+    assert.equal(markerFor(HEAD, 0), OWN)
+    assert.equal(markerFor(HEAD, 2), `<!-- prowlet:reviewed-head=${HEAD} again=2 -->`)
+    assert.equal(markerFor(HEAD, -1), null)
+    assert.equal(markerFor(HEAD, 1.5), null)
+    assert.equal(markerFor(HEAD, 1_000_000), null)
+    assert.deepEqual(readMarkerFull(`x\n\n${OWN}`, 'a', 'a'), { head: HEAD, again: 0 })
+    assert.deepEqual(readMarkerFull(`x\n\n${markerFor(HEAD, 3)}`, 'a', 'a'), {
+      head: HEAD,
+      again: 3,
+    })
+    assert.equal(readMarker(`x\n\n${markerFor(HEAD, 3)}`, 'a', 'a'), HEAD)
+  })
+
+  it('does not read a count that is zero, signed, padded or not a number', () => {
+    for (const count of ['0', '-1', '01', '1x', ' 1', '']) {
+      const odd = `<!-- prowlet:reviewed-head=${HEAD} again=${count} -->`
+      assert.equal(readMarkerFull(odd, 'a', 'a'), null, count)
+    }
   })
 
   it('is read back from the viewer own body', () => {

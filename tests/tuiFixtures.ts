@@ -33,6 +33,7 @@ export const item = (over: Partial<InboxItem> & Pick<InboxItem, 'id'>): InboxIte
   at: NOW - 2 * HOUR,
   ageMs: 2 * HOUR,
   url: 'https://github.com/acme/api/pull/412',
+  review: null,
   ...over,
 })
 
@@ -76,6 +77,7 @@ const pull = (repo: string, number: number, title: string): PullView => ({
   number,
   url: `https://github.com/${repo}/pull/${number}`,
   title,
+  review: null,
   jobs: [
     {
       id: 5,

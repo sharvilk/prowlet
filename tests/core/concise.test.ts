@@ -503,6 +503,7 @@ describe('the kept record', () => {
       jobId: 9,
       repo: { owner: 'Acme', name: 'Api' },
       number: 4,
+      asked: 0,
       headSha: 'a'.repeat(40),
       baseSha: 'b'.repeat(40),
       baseRef: 'main',
