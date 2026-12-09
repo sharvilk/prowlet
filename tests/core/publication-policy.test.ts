@@ -275,27 +275,52 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     const lowered = (rest: Partial<PolicyInput> = {}): PolicyInput =>
       withVerdict({ nits: 1, lowered: 1 }, { publish: 'post', ...rest })
 
-    it('holds the approval: a Comment that says so, where the review would approve', () => {
-      assert.deepEqual(on(lowered()), {
+    const holding = (rest: Partial<PolicyInput> = {}): PolicyInput => {
+      const input = lowered(rest)
+      return { ...input, approval: { ...input.approval, loweredHoldsApproval: true } }
+    }
+
+    it('by default is one more nit: the review is approved, every other gate being open', () => {
+      assert.deepEqual(on(lowered()), { kind: 'approve', reason: 'clean_pass_opted_in' })
+      const off = lowered()
+      assert.deepEqual(on({ ...off, approval: { ...off.approval, loweredHoldsApproval: false } }), {
+        kind: 'approve',
+        reason: 'clean_pass_opted_in',
+      })
+    })
+
+    it('with lowered_holds_approval on, holds the approval: a Comment that says so', () => {
+      assert.deepEqual(on(holding()), {
         kind: 'comment',
         reason: 'no_blocking',
         notApproved: 'lowered',
       })
     })
 
-    it('says the switch is off while approving is off in code', () => {
-      assert.deepEqual(decideWithSwitch(lowered(), false), {
+    it('with the setting on, says the switch is off while approving is off in code', () => {
+      assert.deepEqual(decideWithSwitch(holding(), false), {
         kind: 'comment',
         reason: 'no_blocking',
         notApproved: 'switch_off',
       })
     })
 
-    it('is a draft when the repository does not post', () => {
-      assert.deepEqual(on(lowered({ publish: 'draft' })), {
+    it('with the setting on, is a draft when the repository does not post', () => {
+      assert.deepEqual(on(holding({ publish: 'draft' })), {
         kind: 'draft',
         reason: 'lowered_findings',
       })
+    })
+
+    it('by default, a draft repository leaves the lowered nit as a plain nits draft', () => {
+      assert.deepEqual(on(lowered({ publish: 'draft' })), { kind: 'draft', reason: 'nits' })
+    })
+
+    it('by default, another gate still holds the approval beside a lowered nit', () => {
+      const input = lowered()
+      const unread = { ...input, verdict: { ...input.verdict, unreadFiles: 2 } }
+      assert.equal(on(unread).kind, 'comment')
+      assert.equal(on({ ...unread, paused: true }).kind, 'draft')
     })
 
     it('control: the same review with nothing lowered is approved', () => {
@@ -911,6 +936,7 @@ describe('property: approve only when every precondition holds', () => {
         ),
         acceptStaleApproval: pick([false, true]),
         holdForOthers: pickReview([true, false, false]),
+        loweredHoldsApproval: pick([false, false, true]),
         ownerSwitch: pick([true, true, true, false]),
         reviewedBaseRef: 'main',
       },
@@ -968,6 +994,11 @@ describe('property: approve only when every precondition holds', () => {
         state: m(g.approval.state, r.approval.state, 6),
         acceptStaleApproval: m(g.approval.acceptStaleApproval, r.approval.acceptStaleApproval),
         holdForOthers: m(g.approval.holdForOthers, r.approval.holdForOthers),
+        loweredHoldsApproval: m(
+          g.approval.loweredHoldsApproval ?? false,
+          r.approval.loweredHoldsApproval ?? false,
+          4,
+        ),
         ownerSwitch: m(g.approval.ownerSwitch, r.approval.ownerSwitch),
       },
     }
@@ -980,7 +1011,13 @@ describe('property: approve only when every precondition holds', () => {
     ['no gate reasons', (i) => i.verdict.reasons.length === 0],
     ['no blocking findings', (i) => i.verdict.blocking === 0],
     ['no dropped findings', (i) => i.verdict.dropped === 0],
-    ['no lowered findings', (i) => i.verdict.lowered === 0],
+    [
+      'no lowered finding that the repository holds an approval for',
+      (i) =>
+        Number.isInteger(i.verdict.lowered) &&
+        i.verdict.lowered >= 0 &&
+        (i.verdict.lowered === 0 || i.approval.loweredHoldsApproval !== true),
+    ],
     ['no open question', (i) => i.verdict.questions === 0],
     [
       'nit count is a whole number from 0',

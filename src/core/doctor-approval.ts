@@ -74,6 +74,15 @@ function holdForOthersResult(repo: string, on: boolean): CheckResult {
       )
 }
 
+/** The repository's `lowered_holds_approval`, shown only when on (the default is off). */
+function loweredHoldsResult(repo: string): CheckResult {
+  return result(
+    `approval.lowered.${repo}`,
+    'ok',
+    `${repo}: lowered_holds_approval is on; a finding the verifier or the tie-break lowered to a nit keeps PRowlet from approving.`,
+  )
+}
+
 export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]> {
   const { app } = ports
   let file: ConfigFile
@@ -103,6 +112,7 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
           )
     out.push(staleApprovalResult(pattern, rule, acknowledged))
     out.push(holdForOthersResult(pattern, settings.holdForOthers !== false))
+    if (settings.loweredHoldsApproval === true) out.push(loweredHoldsResult(pattern))
   }
   return out
 }

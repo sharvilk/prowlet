@@ -392,7 +392,7 @@ const letStand = (member: PanelFinding): boolean =>
 
 /**
  * Applies the severity the tie-break settled on a unit, and says whether the unit is settled. A member the refuter
- * dropped stays dropped. Settled as a nit, every other member becomes a nit marked `lowered`, which holds any approval.
+ * dropped stays dropped. Settled as a nit, every other member becomes a nit marked `lowered`, which holds an approval only with `lowered_holds_approval`.
  * Settled above a nit, only the members the refuter let stand take that severity (and block); a nit nobody verified
  * stays a nit. A unit with no member let stand has nothing verified to stand on, so it is not settled and stays split.
  */
@@ -918,8 +918,8 @@ async function runPasses(
         finding.verdict = verdict.verdict
         finding.verifierReason = verdict.reason
         // "Confirmed with corrections" carries the refuter's own severity, which replaces the settled one.
-        // A correction from above a nit to a nit lists the finding with the nits, marked lowered; like a
-        // refutation it holds any approval.
+        // A correction from above a nit to a nit lists the finding with the nits, marked lowered; with
+        // `lowered_holds_approval` it holds an approval like a refutation.
         if (verdict.severity !== undefined) {
           if (isAboveNit(finding.severity) && verdict.severity === 'nit') finding.lowered = true
           finding.severity = verdict.severity

@@ -92,6 +92,8 @@ export type ApprovalInput = {
   reviewedBaseRef: string
   /** The repository's `approve_requires_full_read`; absent counts as true. */
   requireFullRead?: boolean
+  /** The repository's `lowered_holds_approval`; absent counts as false. */
+  loweredHoldsApproval?: boolean
 }
 
 export type PolicyInput = {

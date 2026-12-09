@@ -38,7 +38,11 @@ function status({ config, store, context }: State): void {
       settings.holdForOthers === false
         ? "hold_for_others off: approves over another reviewer's standing request for changes"
         : "hold_for_others on: another reviewer's standing request for changes holds the approval (hold_for_others = false in this entry turns that off)"
-    lines.push(`repository ${pattern}: ${posts}; ${stale}; ${hold}`)
+    const lowered =
+      settings.loweredHoldsApproval === true
+        ? '; lowered_holds_approval on: a finding lowered to a nit holds the approval'
+        : ''
+    lines.push(`repository ${pattern}: ${posts}; ${stale}; ${hold}${lowered}`)
   }
   context.io.out(`prowlet approvals\n${lines.map((l) => `  ${l}\n`).join('')}`)
 }

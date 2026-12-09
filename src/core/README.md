@@ -127,6 +127,7 @@ approve = false                      # true: PRowlet may approve here, behind ev
 accept_stale_approval = false        # true: approve even where a new push does not dismiss an approval (or the rule cannot be read)
 hold_for_others = true               # false: approve even while another reviewer's request for changes stands (default true)
 approve_requires_full_read = true    # true (default): an approval needs every required changed file read in full; false: approve whatever was opened
+lowered_holds_approval = false       # false (default): a finding lowered to a nit is one more nit and may approve; true: it holds the approval (allowed on owner/*)
 topup = "for_approval"               # when the one top-up pass runs: "for_approval" (default, only when an approval could follow), "always", "never"
 publish = "draft"                    # "draft" (default): a finished review is a private draft.  "post": a Comment review
                                      # is submitted under the owner's name (see the publication policy). No top-level default.
@@ -143,7 +144,7 @@ only adjust settings.
 
 `publish` is `"post"` or `"draft"`; anything else (a boolean, another word, a different case) is refused with a line
 naming the setting. Absent means `"draft"`, so an upgrade never starts posting under the owner's name on its own, and
-there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true`, `accept_stale_approval` and `hold_for_others = false` are refused on an `owner/*` entry at parse time (`hold_for_others = true` is harmless there) (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams`, `publish` and `topup` stay allowed on a wildcard. `approve_requires_full_read = true` is allowed there too, but `approve_requires_full_read = false` is refused on a wildcard for the same reason: loosening the approval guard is a choice for one named repository. `approve_requires_full_read` takes true or false and `topup` one of `"for_approval"`, `"always"` or `"never"`; anything else is refused with a line naming the setting. The exact
+there is no top-level default: posting is switched on one repository (or one `owner/*` pattern) at a time. Approval is not: `approve = true`, `accept_stale_approval` and `hold_for_others = false` are refused on an `owner/*` entry at parse time (`hold_for_others = true` is harmless there) (`'repos.acme/*.approve' is not allowed on an owner/* entry: approval is a choice for one named repository`), because approval is an explicit choice for one named repository; `approve = false`, `teams`, `publish` and `topup` stay allowed on a wildcard. `approve_requires_full_read = true` is allowed there too, but `approve_requires_full_read = false` is refused on a wildcard for the same reason: loosening the approval guard is a choice for one named repository. `lowered_holds_approval` (default false; true makes a finding lowered to a nit hold an approval) is allowed on a wildcard in both values, because true is the stricter one and false is the default. `approve_requires_full_read` takes true or false and `topup` one of `"for_approval"`, `"always"` or `"never"`; anything else is refused with a line naming the setting. The exact
 entry wins over the wildcard as a whole entry, like `teams`: an exact entry replaces the wildcard entirely, so it must
 repeat `publish = "post"` to post, and one that does not name `publish` reads `"draft"`, the default. Two entries that
 differ only in case name one repository and are refused.
@@ -1166,8 +1167,8 @@ fixed list sends them to the owner.
 | 22a | Some changed file is not an ordinary source, test or documentation file (below), a rename counting when either side is not | needs-you | `files_not_ordinary` | with findings |
 | 23 | The gate is REVISE | draft, or comment (`findings`) when the repository posts and a finding above a nit stands or a question is open | `gate_revise` | - |
 | 24 | PASS with a dropped finding or a question above a nit | draft (the draft shows what was dropped or questioned), or, when the repository posts, comment: `findings` if a question is open, `no_blocking` (with `notApproved`: `dropped`, or `switch_off` while approving is off in code) if only refuted findings were dropped | `dropped_findings` | - (a dropped-only review leaves a draft even on a repository without approval) |
-| 24b | PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), and nothing dropped or questioned | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (a lowered finding holds an approval like a refuted one; a missing, negative or fractional `lowered` is a malformed verdict) |
-| 25 | PASS with no blocking, dropped or lowered findings, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
+| 24b | `approval.loweredHoldsApproval` is `true` (the repository's `lowered_holds_approval`; absent or anything else is false, and the row does not apply): PASS with a nit the verifier lowered (corrected from above a nit to a nit) or the tie-break settled as a nit (`lowered` counts both, and they are in `nits`), and nothing dropped or questioned | draft, or, when the repository posts, comment `no_blocking` with `notApproved`: `lowered` (the sentence: "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to you"; a posted Comment reads "approving is left to the reviewer"), or `switch_off` while approving is off in code | `lowered_findings` | - (with the setting on, a lowered finding holds an approval like a refuted one; with it off the review goes on to the rows below as one with nits; a missing, negative or fractional `lowered` is a malformed verdict either way) |
+| 25 | PASS with no blocking or dropped findings, no lowered one when `lowered_holds_approval` is true, no open question, and every approval gate holding (see "The approval gates"): the switch in code on, the owner's switch on, `optIn.approve` exactly `true` with a pinned id equal to the pull request's repository id, `publish` exactly `post`, the queue not paused, the label absent, the `intent` lens among the lenses that ran, the head unchanged, the pull request's state read for that head with no conflict, checks `passing` or `none_required`, no merge gate and, where the base needs an up-to-date branch, not behind, and the stale-approval rule on or accepted by the repository. A request that reached the owner only through a team approves too (the body says so). Nits are allowed: the publisher posts every one with the approval | approve | `clean_pass_opted_in` | - |
 | 25- | PASS with nothing above a nit, but the repository's `approve_requires_full_read` (default true) holds and the verdict counts `unreadFiles` above zero (a required changed file no Read covered in full, or one no Read can open) | not an approval: the approval gate `unread` fails (it runs after `lens` and before every pull-request gate, so a state-only hold is never made for it); a posting repository gets a comment (`no_blocking`, `notApproved: unread`) whose summary says `No blocking findings. Not approved because: N changed files were reviewed from the diff only.` (the same sentence, with no count, when the count is unknown); a draft repository gets the row 26 or 27 outcome | - | - |
 | 25a | The repository posts and nothing above a nit stands (a clean PASS, or a PASS with nits) that row 25 did not approve | comment (`no_blocking`) with `notApproved`, the first gate that did not hold | - | - |
 | 26 | PASS with nits that row 25 did not approve, on a repository that does not post or while paused (switch off, not opted in, labelled, or no `intent` lens do not matter there: nothing is posted) | draft | `nits` | - |
@@ -1929,6 +1930,13 @@ PRowlet's approval. The setting is `hold_for_others` in a repository's entry, tr
 `false` is refused on an `owner/*` entry like `accept_stale_approval`. PRowlet never requests changes itself; this only
 stops it from approving over another reviewer's standing objection.
 
+**A finding lowered to a nit (`lowered_holds_approval`).** A finding the verifier corrected from above a nit to a nit,
+or the tie-break settled as one, is listed with the nits and counted in the verdict's `lowered`. The setting is in a
+repository's entry, false unless the entry says `true`. False: the lowered nit is one more nit and the review can
+approve. True: it holds the approval like a dropped finding (a Comment whose line says approving is left to the
+reviewer). It is read when the review is decided, from the repository's entry, and is allowed on an `owner/*` entry
+(true is the stricter value). `prowlet approvals status` and `prowlet doctor` show it only when it is true.
+
 ```text
  /pulls/N/reviews ──readReviewList (publishFacts.ts, the one review reader; a network error, 5xx, 429 or rate-limit 403 is tried once more)
         │                 five pages of 100 at most; a page is followed while it has a rel="next" link or is full; complete only when the last page read has no next link and is short or empty
@@ -2389,7 +2397,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
-| `command-approvals.ts`, `approvalSwitch.ts` | `prowlet approvals off \| on \| status`: the owner's approval switch, a stored `approvalsOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `approvals` history row, and say when it already is so; `status` shows the switch, the switch in code and each repository whose entry has `approve = true` with its `publish` setting and whether `accept_stale_approval` accepts the stale-approval rule (it reads nothing from GitHub; `doctor` reads the rule). Off makes every would-be approval a Comment at once, also at the last look right before one is posted. Anything but one of the three words is a usage error (exit 2). |
+| `command-approvals.ts`, `approvalSwitch.ts` | `prowlet approvals off \| on \| status`: the owner's approval switch, a stored `approvalsOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `approvals` history row, and say when it already is so; `status` shows the switch, the switch in code and each repository whose entry has `approve = true` with its `publish` setting, whether `accept_stale_approval` accepts the stale-approval rule and, only when it is true, `lowered_holds_approval` (it reads nothing from GitHub; `doctor` reads the rule). Off makes every would-be approval a Comment at once, also at the last look right before one is posted. Anything but one of the three words is a usage error (exit 2). |
 | `withdraw.ts` | `withdrawApproval(writer, { repo, number, reviewId, why })`: one dismissal of PRowlet's own approval with a fixed message per reason (`head_moved`, `stopped`, `closed`), ok only when GitHub's answer says `DISMISSED`, else a fixed failure kind (`not_dismissed`, or the writer's kind, or `internal` for a throw). The caller has proven the review is PRowlet's approval (`headMoves.ts`); the head-move pass and `scripts/approval-probe.mjs` both call it. |
 | `command-doctor.ts`, `doctor-checks.ts`, `doctor-approval.ts`, `doctor-config.ts`, `doctor-service.ts`, `doctor-settings.ts`, `doctor-types.ts` | `prowlet doctor`: each check is a function from the ports to `{ id, status, message, fix, details }` results; the command prints them, or prints them as JSON, and exits 1 when one failed. The checks reuse `init-checks.ts` for the two sign-ins (`checkContext`, `checkGitHub`, `checkClaude`: the same service environment `init` uses) and `service.ts` for the startup file's facts. `service.ts` writes the macOS agent file with `ExitTimeOut` 180 (`EXIT_TIMEOUT_SECONDS`: an approval can make three writes, 45 s each at its limits, 135 s, plus 15 s for the lock release and ending a review in flight: 150 s, rounded up; install and remove give `launchctl bootout` 210 s and a reload does not bootstrap while the old job is still loaded; the confirming reads after an ambiguous failure can exceed it and are recovered by the next start), so launchd waits that long after SIGTERM before SIGKILL; `doctor-service.ts` warns with `service.stop_wait` when the installed file lacks it; `installService` compares the whole file, so an installed file without the key is rewritten and the service reloaded by `prowlet service install` or `prowlet init`. The systemd unit needs no setting: its default stop wait is 90 s. Every sentence and exit code is in [../README.md#doctor---json](../README.md#doctor---json). `BROAD_TOKEN_RESULT` in `doctor-checks.ts` is the one constant that decides whether a broad token warns or fails. `doctor-config.ts` is the one place the checks read `config.toml` through the strict reader (`resolveConfigFile`); `doctor-approval.ts` is the stale-approval check built on the state reader. |
 | `lockfile.ts` | `lockHolder`: a lock is live only when the process exists, its program is `node` or `prowlet`, and it started when the lock says; anything else is stale. |
@@ -2407,6 +2415,7 @@ approve = false                # approving needs publish = "post", the owner's s
 accept_stale_approval = false  # true accepts a base branch that keeps an approval after a push, and one whose rule cannot be read
 hold_for_others = true         # false lets PRowlet approve over another reviewer's standing request for changes
 approve_requires_full_read = true  # an approval needs every required changed file read in full (default true)
+lowered_holds_approval = false  # true: a finding lowered to a nit holds the approval back (default false)
 topup = "for_approval"         # the pass that opens unread files: "for_approval" (default), "always" or "never"
 publish = "draft"              # "post" submits a Comment review for this repository; the default "draft" leaves a private draft
 
@@ -3259,8 +3268,8 @@ A review is a trace, then lenses, then a cross-examination, then a refuter, then
         │            most severe first; the rest stay blocking, unverified)
         ▼  REFUTED (cites the preventing code) ─► dropped
         │  CONFIRMED ─► stays      CONFIRMED WITH CORRECTIONS ─► stays, at the refuter's severity
-        │  corrected from above a nit to a nit ─► listed as a nit, marked lowered; it holds any approval
-        │  like a refuted finding (a correction with no file read or no reason is ignored)
+        │  corrected from above a nit to a nit ─► listed as a nit, marked lowered; it holds an approval only
+        │  with `lowered_holds_approval = true` (a correction with no file read or no reason is ignored)
         ▼
  code: group findings; any group (or finding whose lens and examiner differ) on both sides of the nit line?
         │   and `lenses_disagree = "tiebreak"`
@@ -3269,7 +3278,7 @@ A review is a trace, then lenses, then a cross-examination, then a refuter, then
         │            counted only when it opened the unit's file and gave a reason
         ▼  settled above a nit ─► the members the refuter let stand take that severity and block (REVISE); a nit
         │                          nobody verified stays a nit; no member let stand ─► not settled, stays split
-        │  settled as a nit ─► members become nits, marked lowered: a Comment, never an approval
+        │  settled as a nit ─► members become nits, marked lowered (hold an approval only with `lowered_holds_approval`)
         │  not settled / the pass failed ─► the unit stays split ─► STOP `severity_split`
         ▼
  code: gate (never a model's word): STOP (a stop reason) · REVISE (a finding above a nit stands) · PASS
@@ -3299,6 +3308,25 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   a different kind of entity, a failure halfway, an empty value, a value at its limit, a removed or renamed name still
   used elsewhere. A claim about code that was not opened is a guess. The agent decides what is worth reading; no pass is
   ordered to open every changed file (what an approval needs read is the top-up's job).
+- **Severity definitions** (`SEVERITY_DEFINITIONS`, one text, carried once by the trace, every lens, the top-up, the
+  cross-examination, the refuter and the tie-break; a test checks each prompt includes it). Severity is by what the
+  change does to a user or caller, and the lowest level that fits is chosen. A blocker breaks production, loses or
+  exposes data, or is a security hole. A major is wrong behaviour in a real path a user or caller reaches. A minor is a
+  real edge-case defect, or a compatibility, maintainability or performance cost a user or caller would see because of
+  this change. A nit is anything with no visible effect in this change: style, naming, wording, structure and tidiness
+  with no behavioural effect; a missing or weak test, unless the missing test hides a real defect the change introduces
+  (then that defect is reported at its own severity, not the missing test); a compatibility, maintainability or
+  performance concern with no visible effect in this change.
+- **Code outside the checkout.** The passes that find problems (`OUTSIDE_CHECKOUT_FINDER`, inside the reading
+  discipline for the trace and every lens, and in the top-up prompt) are told that a concern which depends only on code
+  outside the checkout (another service or application, the server side of an API, a deployed system, a library whose
+  source is not there) is not a finding unless the diff itself shows the risk. The refuter (`OUTSIDE_CHECKOUT_REFUTER`)
+  answers `refuted`, with a reason that starts "depends only on code outside the repository", for such a claim, never
+  `unsure`, so it is not put to the author as a question. That applies only to a claim with no mechanism in the
+  checkout; a claim with any mechanism in code the refuter can read (a caller, a schema, a type, a configuration, a test,
+  a document) is checked like any other. The code is unchanged: this is an ordinary `refuted`, applied only after the
+  refuter opened the file and gave a reason, so the finding is dropped and listed as refuted in a draft. A dropped
+  finding still holds an approval.
 - **Trace** (`tracePrompt`): recall every candidate, no filtering; logic, concurrency, data, authorization, security,
   breaking-change, resource and test problems, no style; a defect on any line the change adds, rewrites or moves, or on
   any path it newly makes reachable or more frequent; a candidate with no clear scenario is still listed with what could
@@ -3385,8 +3413,8 @@ findings this became the normal case, so a judge pass now decides them.
         │
         ├─ settled above a nit ─► the members the refuter let stand take that severity, the unit is no longer split;
         │                         blocking (REVISE). No member let stand ─► not settled (below)
-        ├─ settled as a nit ────► members become nits, marked `lowered`; the review posts a Comment and never
-        │                         approves (a draft when the repository does not post)
+        ├─ settled as a nit ────► members become nits, marked `lowered`; with `lowered_holds_approval = true` the
+        │                         review posts a Comment and does not approve (a draft when the repository does not post)
         └─ left out / file not opened / empty reason ─► the unit stays split ─► STOP `severity_split`
 ```
 
@@ -3403,9 +3431,10 @@ findings this became the normal case, so a judge pass now decides them.
   cross-examination count it always; the refuter counts it only when a unit can already form (a finding that is split,
   or two findings of different lenses on overlapping lines of one path, one rated a nit by its lens and the other above
   one). With `lenses_disagree = "hold"` it never counts.
-- It reuses the `lowered` flag and count rather than adding a flag: the hold on an approval is the same rule, and
-  the not-approved reason `lowered` says "the verifier or the tie-break lowered a finding to a nit, which PRowlet
-  leaves to you". An approval never comes easier than before: a split used to stop the review, so nothing was approved.
+- It reuses the `lowered` flag and count rather than adding a flag. Whether a lowered nit holds an approval is the
+  repository's `lowered_holds_approval` (default false: it does not hold; true: it holds like a dropped finding, and the
+  not-approved reason `lowered` says "the verifier or the tie-break lowered a finding to a nit, which PRowlet leaves to
+  you"). The pass applies only after reading the file and giving a reason, so the nit is a checked one.
 - It runs once per review, only when a unit exists, so a review with no split pays nothing. Its budget weight is 2 and
   its time limit `[timeouts] tiebreak_minutes` (10); `reviewLimitMs` adds it.
 - Its Reads do not join the coverage (like the refuter's).
@@ -3483,7 +3512,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: the one code-owned list of risky changed files; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts` |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
-| `prompts.ts` | the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
+| `prompts.ts` | `SEVERITY_DEFINITIONS` (the one severity text every rating prompt carries), `OUTSIDE_CHECKOUT_FINDER` and `OUTSIDE_CHECKOUT_REFUTER`; the trace (`tracePrompt`), reviewer, intent, security (`securityPrompt`), scrutiny, top-up (`topUpPrompt`), cross-examination, refuter (`disprovePrompt`, which may answer `confirmed_with_corrections`) and tie-break (`tiebreakPrompt`) prompts; `READING_DISCIPLINE` is sent to the trace and to every lens, and `changedFilesBlock` lists the changed files a Read can open, without ordering any of them opened |
 | `runner.ts` | `withCheckout` (checkout, sanitize, hand over the folder, always dispose), `runPass`, `locateClaude`, `runClearCheck`: what `runPanel` and the usage-limit check share |
 
 ## The pull request state reader (`prStateReader.ts`, `prState.ts`, and its parsers)

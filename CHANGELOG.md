@@ -10,6 +10,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- Severity is calibrated. Every pass that rates a severity (the trace, each lens, the top-up, the cross-examination, the
+  verifier and the tie-break) now gets the same definitions: a missing or weak test is a nit unless it hides a real
+  defect the change introduces (then the defect is the finding, at its own severity); style, naming and structure with
+  no behavioural effect are nits; and a compatibility, maintainability or performance concern with no visible effect in
+  the change is a nit. A concern that depends only on code outside the checkout (another service, an API's server side)
+  is not a finding unless the diff shows the risk, and the verifier refutes such a claim instead of leaving it as a
+  question for the author; a claim with any mechanism in the repository is checked as before.
+- A finding lowered to a nit no longer holds an approval by default. When the verifier corrected a finding down to a nit,
+  or the tie-break settled it as one (each after reading the file and giving a reason), the nit is listed and the review
+  can approve like any review with nits. Set `lowered_holds_approval = true` in a repository's entry to keep the old hold.
+  `prowlet approvals status` and `prowlet doctor` show it when it is on.
+
 ## [0.1.0-beta.8] - 2026-12-09
 
 ### Added

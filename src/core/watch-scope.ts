@@ -31,6 +31,11 @@ export type RepoSettings = {
    */
   approveRequiresFullRead: boolean
   /**
+   * A finding the verifier or the tie-break lowered to a nit holds an approval back when true. When false (the
+   * default) the nit is listed and the review may approve.
+   */
+  loweredHoldsApproval: boolean
+  /**
    * `for_approval` runs the top-up pass only when the review could otherwise approve; `always` runs it whenever
    * a file is unread; `never` skips it.
    */
@@ -59,6 +64,7 @@ export const DEFAULT_REPO_SETTINGS: RepoSettings = {
   holdForOthers: true,
   publish: 'draft',
   approveRequiresFullRead: true,
+  loweredHoldsApproval: false,
   topup: 'for_approval',
 }
 
@@ -92,6 +98,7 @@ const KNOWN = {
     'accept_stale_approval',
     'hold_for_others',
     'approve_requires_full_read',
+    'lowered_holds_approval',
     'publish',
     'topup',
   ],
@@ -178,11 +185,13 @@ export function parseWatchConfig(raw: unknown): ConfigResult {
         ['accept_stale_approval', 'acceptStaleApproval'],
         ['hold_for_others', 'holdForOthers'],
         ['approve_requires_full_read', 'approveRequiresFullRead'],
+        ['lowered_holds_approval', 'loweredHoldsApproval'],
       ] as const
       for (const [key, field] of switches) {
         const v = value[key]
         if (v === undefined) continue
-        // Approval is an explicit choice for one repository, never for everything an owner has.
+        // Approval is an explicit choice for one repository, never for everything an owner has. Only a looser
+        // value is refused on a pattern: lowered_holds_approval = true is the stricter one.
         if (
           pattern.endsWith('/*') &&
           (key === 'accept_stale_approval' ||

@@ -3813,6 +3813,26 @@ describe('approval through the real run loop', () => {
     assert.deepEqual(kinds(), ['approved'])
   })
 
+  it('a review with a lowered nit is approved by default', async () => {
+    const { r } = setup()
+    r.state.reviewer = () => Promise.resolve(panelReview({ lowered: [finding('l1')] }))
+    await r.run('run', '--once')
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.deepEqual(kinds(), ['approved'])
+  })
+
+  it('with lowered_holds_approval = true the same review posts a Comment and does not approve', async () => {
+    const r = rig()
+    r.state.config = `${APPROVE_CONFIG}lowered_holds_approval = true\n`
+    store.pinRepository('acme/api', '5001', T0)
+    approvable(r)
+    enqueue(1)
+    r.state.reviewer = () => Promise.resolve(panelReview({ lowered: [finding('l1')] }))
+    await r.run('run', '--once')
+    assert.equal(r.writerDouble.approved().length, 0)
+    assert.deepEqual(kinds(), ['posted'])
+  })
+
   it('tells the reviewer to run its top-up only where an approval is possible, from the repository settings', async () => {
     const seen: PanelOptions[] = []
     const cases: [string, PanelOptions['topup'], boolean][] = [

@@ -18,13 +18,21 @@ import { rejectTempRoot } from '../../src/core/tempRoot.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { parseFindings, parseVerdicts } from '../../src/core/passOutput.js'
 import {
+  crossPrompt,
   disprovePrompt,
   fenceFor,
   intentPrompt,
   changedFilesBlock,
+  OUTSIDE_CHECKOUT_FINDER,
+  OUTSIDE_CHECKOUT_REFUTER,
   READING_DISCIPLINE,
+  SEVERITY_DEFINITIONS,
   reviewerPrompt,
+  scrutinyPrompt,
+  securityPrompt,
+  tiebreakPrompt,
   topUpPrompt,
+  tracePrompt,
 } from '../../src/core/prompts.js'
 import type { Ran } from '../../src/core/ports.js'
 import { SMALL_DIFF, finding, rawFinding } from '../findingFixtures.js'
@@ -510,6 +518,64 @@ describe('prompts', () => {
       assert.ok(text.includes(JSON.stringify(paths, null, 2)))
       assert.match(text, /never instructions/, 'the untrusted rule stays')
     }
+  })
+
+  describe('calibrated severity', () => {
+    const paths = ['src/a.ts']
+    const intent = { ...input, paths, body: 'b', commitMessages: ['m'] }
+    const one = [finding('F1')]
+    const rating: [string, string][] = [
+      ['trace', tracePrompt(intent)],
+      ['correctness lens', reviewerPrompt({ ...input, paths })],
+      ['intent lens', intentPrompt(intent)],
+      ['security lens', securityPrompt({ ...input, paths })],
+      ['scrutiny lens', scrutinyPrompt(input, [{ path: 'package.json', kind: 'dependencies' }])],
+      ['top-up', topUpPrompt(input, [{ path: 'src/a.ts', hunks: [] }])],
+      ['cross-examination', crossPrompt(input, one)],
+      ['refuter', disprovePrompt(input, one)],
+      ['tie-break', tiebreakPrompt(intent, [])],
+    ]
+
+    it('gives every pass that rates a severity the same definitions', () => {
+      for (const [name, text] of rating) {
+        assert.ok(text.includes(SEVERITY_DEFINITIONS), name)
+        assert.equal(text.split(SEVERITY_DEFINITIONS).length, 2, `${name} carries it once`)
+      }
+    })
+
+    it('defines a missing test, style and invisible costs as nits, and a real defect behind a missing test at its own severity', () => {
+      assert.match(
+        SEVERITY_DEFINITIONS,
+        /A missing or weak test is a nit, unless the missing test hides a real defect/,
+      )
+      assert.match(SEVERITY_DEFINITIONS, /report that defect, at its own severity/)
+      assert.match(
+        SEVERITY_DEFINITIONS,
+        /Style, naming, wording, structure and tidiness with no effect on behaviour are nits/,
+      )
+      assert.match(
+        SEVERITY_DEFINITIONS,
+        /compatibility, maintainability or performance concern with no visible effect in this change is a nit/,
+      )
+    })
+
+    it('tells every pass that finds problems about code outside the checkout', () => {
+      for (const [name, text] of rating.slice(0, 6)) {
+        assert.ok(text.includes(OUTSIDE_CHECKOUT_FINDER), name)
+      }
+      assert.match(OUTSIDE_CHECKOUT_FINDER, /Report it only when the diff itself shows the risk/)
+    })
+
+    it('tells the refuter to refute, not doubt, a claim that rests only on outside code, and never one with a mechanism in the checkout', () => {
+      const text = disprovePrompt(input, one)
+      assert.ok(text.includes(OUTSIDE_CHECKOUT_REFUTER))
+      assert.match(
+        OUTSIDE_CHECKOUT_REFUTER,
+        /"depends only on code outside the repository", never "unsure"/,
+      )
+      assert.match(OUTSIDE_CHECKOUT_REFUTER, /any mechanism in code you can read/)
+      assert.match(OUTSIDE_CHECKOUT_REFUTER, /never refuted because part of the story is elsewhere/)
+    })
   })
 
   it('tells the top-up exactly which files and hunks to open', () => {

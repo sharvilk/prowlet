@@ -87,6 +87,8 @@ export type ApprovalStepInput = {
   holdForOthers: boolean
   /** The repository's `approve_requires_full_read`; absent counts as true. */
   requireFullRead?: boolean
+  /** The repository's `lowered_holds_approval`; absent counts as false. */
+  loweredHoldsApproval?: boolean
   /** The owner's `prowlet approvals` switch: false when turned off, or when it could not be read. */
   ownerSwitch: boolean
   /** The repository's pinned id right now, read again at the last look; it throws when the database cannot be read, which holds the approval back. */
@@ -343,6 +345,9 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       ...(input.approval.requireFullRead === undefined
         ? {}
         : { requireFullRead: input.approval.requireFullRead }),
+      ...(input.approval.loweredHoldsApproval === undefined
+        ? {}
+        : { loweredHoldsApproval: input.approval.loweredHoldsApproval }),
     },
   }
   const decided = decideWithSwitch(policyInput, codeSwitch(input.approval.switchOverride))

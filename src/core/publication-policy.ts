@@ -331,8 +331,9 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
         }
       : { kind: 'draft', reason: 'dropped_findings' }
   }
-  if (verdict.lowered > 0) {
-    // A finding the verifier corrected down to a nit, or the tie-break settled as one, holds the approval exactly like a dropped one.
+  if (verdict.lowered > 0 && input.approval.loweredHoldsApproval === true) {
+    // With the repository's `lowered_holds_approval = true`, a finding the verifier corrected down to a nit, or the
+    // tie-break settled as one, holds the approval exactly like a dropped one. Otherwise it is one more nit.
     return posting
       ? {
           kind: 'comment',

@@ -107,6 +107,8 @@ export type Setup = {
   requireFullRead?: boolean
   /** The repository's `approve_requires_full_read` as the last look reads it again (default true). */
   requireFullReadLater?: boolean
+  /** The repository's `lowered_holds_approval` when the review was decided (absent counts as false). */
+  loweredHoldsApproval?: boolean
   /** The owner's `prowlet approvals` switch at the start of the turn (default on), and right before writing. */
   ownerSwitch?: boolean
   ownerSwitchLater?: boolean | 'throws'
@@ -222,6 +224,9 @@ export function build(over: Setup = {}) {
       acceptStaleApproval: over.acceptStale ?? false,
       holdForOthers: over.holdForOthers ?? true,
       ...(over.requireFullRead === undefined ? {} : { requireFullRead: over.requireFullRead }),
+      ...(over.loweredHoldsApproval === undefined
+        ? {}
+        : { loweredHoldsApproval: over.loweredHoldsApproval }),
       ownerSwitch: over.ownerSwitch ?? true,
       pinNow: () => {
         if (over.pinLater === 'throws') throw new Error('the state cannot be read')

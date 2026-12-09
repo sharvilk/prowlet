@@ -3326,6 +3326,34 @@ describe('runPanel: the refuter’s verdicts', () => {
     assert.equal(panel.dropped.length, 1)
   })
 
+  it('a claim about code outside the repository is refuted, not left as a question', async () => {
+    const reason = 'depends only on code outside the repository'
+    const { deps } = majorFirst(
+      built(`{"verdicts":[{"id":"F1","verdict":"refuted","reason":"${reason}"}]}`, 0.1, [
+        'src/a.ts',
+      ]),
+    )
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(panel.dropped[0]?.verdict, 'refuted')
+    assert.equal(panel.dropped[0]?.verifierReason, reason)
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.questions, 0)
+  })
+
+  it('control: the same claim answered unsure is a question', async () => {
+    const { deps } = majorFirst(
+      built('{"verdicts":[{"id":"F1","verdict":"unsure","reason":"the other service"}]}', 0.1, [
+        'src/a.ts',
+      ]),
+    )
+    const panel = panelOf(await runPanel(deps, request))
+    assert.equal(panel.dropped[0]?.verdict, 'unsure')
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.questions, 1)
+  })
+
   it('lists a finding corrected from above a nit to a nit with the nits, marked lowered', async () => {
     const { deps } = majorFirst(
       built(
@@ -3442,7 +3470,7 @@ describe('runPanel: the refuter’s verdicts', () => {
 })
 
 /** What the publication policy decides for this panel on a repository that posts and approves, every approval gate open. */
-function decisionOf(panel: PanelResult): Decision {
+function decisionOf(panel: PanelResult, loweredHolds = false): Decision {
   const verdict = panelVerdict(panel)
   assert.ok(verdict.ok)
   if (!verdict.ok) throw new Error('unreachable')
@@ -3466,7 +3494,7 @@ function decisionOf(panel: PanelResult): Decision {
       files: [{ path: 'src/a.ts', oldPath: null, changedLines: ['+const a = 1'] }],
       preTrust: { hit: false, signals: [] },
       publish: 'post',
-      approval: openApproval(head),
+      approval: { ...openApproval(head), loweredHoldsApproval: loweredHolds },
     },
     true,
   )
@@ -4016,7 +4044,7 @@ describe('runPanel: the tie-break pass', () => {
     })
   })
 
-  describe('a finding the tie-break settled as a nit is never approved by the policy', () => {
+  describe('a finding the tie-break settled as a nit is not approved with lowered_holds_approval on', () => {
     const noApproval = (decision: Decision) => assert.notEqual(decision.kind, 'approve')
     const lone = {
       correctness: [raw('f1', 11, 'major')],
@@ -4028,28 +4056,46 @@ describe('runPanel: the tie-break pass', () => {
       const r = run({ ...lone, judge: settledAs('nit') })
       const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
       assert.deepEqual([panel.gate, panel.nits.map((f) => f.lowered)], ['PASS', [true]])
-      noApproval(decisionOf(panel))
+      noApproval(decisionOf(panel, true))
+    })
+
+    it('by default a lowered nit is approved beside, a dropped finding still is not', async () => {
+      const lowered = panelOf(
+        await runPanel(run({ ...lone, judge: settledAs('nit') }).deps, request, tiebreakOn),
+      )
+      assert.deepEqual([lowered.gate, lowered.nits.map((f) => f.lowered)], ['PASS', [true]])
+      assert.equal(decisionOf(lowered).kind, 'approve')
+      assert.equal(decisionOf(lowered, true).kind, 'comment')
+      const dropped = panelOf(
+        await runPanel(
+          run({ ...split, verdict: 'refuted', judge: settledAs('nit') }).deps,
+          request,
+          tiebreakOn,
+        ),
+      )
+      assert.equal(dropped.dropped.length, 1)
+      assert.notEqual(decisionOf(dropped).kind, 'approve')
     })
 
     it('a group whose serious member the refuter let stand', async () => {
       const r = run({ ...split, judge: settledAs('nit') })
       const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
       assert.equal(panel.gate, 'PASS')
-      noApproval(decisionOf(panel))
+      noApproval(decisionOf(panel, true))
     })
 
     it('a group with a member the refuter dropped', async () => {
       const r = run({ ...split, verdict: 'refuted', judge: settledAs('nit') })
       const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
       assert.equal(panel.dropped.length, 1)
-      noApproval(decisionOf(panel))
+      noApproval(decisionOf(panel, true))
     })
 
     it('a group with a member the refuter corrected down to a nit', async () => {
       const r = run({ ...split, correction: 'nit', judge: settledAs('nit') })
       const panel = panelOf(await runPanel(r.deps, request, tiebreakOn))
       assert.ok(panel.nits.every((f) => f.lowered))
-      noApproval(decisionOf(panel))
+      noApproval(decisionOf(panel, true))
     })
 
     it('control: a review with nothing lowered is approved by the same input', async () => {

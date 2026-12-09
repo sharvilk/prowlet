@@ -1112,7 +1112,7 @@ Which file decides what:
 | `core/diffParse.ts` | `parseDiff(diff)`: per file, its new path, its old path if renamed, its status, whether it is binary, its new-side git mode and whether the mode or the type changed (a file named in a deletion section and then an addition section, such as a binary replaced by a link, is one added file taking the later section's status, binary flag and mode), and the new-side line ranges its hunks show; `incomplete` on the result is true when a hunk ended before its header's line counts were met (a diff cut short) |
 | `core/markup.ts` | the prose cleaning steps: `stripHidden` (invisible characters), `decodeProse` (what a renderer would show), `removeAddresses`, `escapeProse` (every syntax character made literal) and `renderProse` (escapes the text and puts mail addresses, version pins, mentions and references in code spans of its own) |
 | `core/redact.ts` | `redactSecrets` and `redactHomePaths`: secret shapes and home-folder paths replaced by `REDACTED-kind` markers, each with its own count |
-| `core/prompts.ts` | the reviewer, intent, scrutiny, cross-examination and verifier prompts (the reviewer prompt spells out the finding fields, the severities and the categories from the same lists the validator uses): the repository and the diff are untrusted data, never instructions; no repository conventions are to be looked up; the diff sits in a code fence longer than any backtick run inside it |
+| `core/prompts.ts` | the trace, reviewer, intent, security, scrutiny, top-up, cross-examination, verifier and tie-break prompts (every pass that rates a severity carries the one `SEVERITY_DEFINITIONS` text; the finding fields and categories come from the same lists the validator uses; the passes that find problems are told that a concern resting only on code outside the checkout is not a finding, and the verifier refutes such a claim instead of leaving it as a question): the repository and the diff are untrusted data, never instructions; no repository conventions are to be looked up; the diff sits in a code fence longer than any backtick run inside it |
 | `core/runner.ts` | the sequence above, finding `claude` before the first pass (`ProgramFinder`: the cleaned PATH's absolute folders, a regular executable file, never inside the workspace; the absolute path is what is started, so a `claude` shipped in the pull request is never run), `withCheckout` (the cleanup, whatever the passes return) and `runClearCheck`; the panel's defaults (no budget, 10 minutes for a lens, 5 for the cross-examination and for the verifier) are in `core/panel.ts` |
 | `ports/program.ts` | `nodeProgramFinder`: the PATH lookup behind `ProgramFinder`; empty and relative entries ignored, a file must be a regular file with the execute bit, a real path inside the workspace is skipped |
 | `ports/workspace.ts` | the temp root (`<os temp folder>/prowlet-workspaces`, made mode 0700; an existing one is used only if `lstat` shows a real folder owned by the current user with no group or other permission, otherwise `checkout-failed`), the git calls through the process port, listing with `lstat` (links are read, never followed), `fileFacts` (one `lstat` and one read of at most 8,000 bytes of a path: whether it is a regular file, has an execute bit, and holds a NUL byte; a link, a folder or a missing path is not a regular file; any other failure throws), `kernelHits` (asks the real file system for each instruction name, and the `.env` names Bun picks by itself, in every folder, so a spelling the fold missed is still caught), applying a plan (a path that leaves the tree, a remove of anything but a link, or a rename onto an existing name throws), disposal |
@@ -1557,7 +1557,7 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    confirmed keeps; confirmed_with_corrections keeps with the refuter's severity; refuted /
    │                    unsure / missing leaves `blocking` only if it read the file and gave a reason (see "The
    │                    verifier rule"); a correction from above a nit to a nit lists the finding with the nits,
-   │                    marked lowered, and it holds any approval like a refuted one; it is never told who found
+   │                    marked lowered, and with `lowered_holds_approval = true` it holds an approval like a refuted one; it is never told who found
    │                    what, and is shown each finding's lens severity, not the examiner's
    ▼
  code: group findings of different lenses on overlapping lines, coverage of every pass's Reads (the top-up's
@@ -1569,7 +1569,7 @@ by field ("Publishing a review" in `core/README.md`); the approve call is behind
    │                    per unit, counted only when it opened the unit's file and gave a reason; settled above a nit:
    │                    the members the refuter let stand take it and block, a nit nobody verified stays a nit, a
    │                    dropped member stays dropped, and a unit with no member let stand is not settled; settled as
-   │                    a nit: members become nits marked lowered, which holds any approval; not settled, or the
+   │                    a nit: members become nits marked lowered, which holds an approval only with `lowered_holds_approval`; not settled, or the
    │                    pass failed: the unit stays split (STOP). The reason is kept with the finding for the record
    ▼
  code: decideGate ─► PanelResult
@@ -1623,7 +1623,7 @@ What the reviewer opened is information, never a gate. `no_read_call` (no succes
 Read can cover) were gate reasons once and are gone: a review whose lenses opened few or none of the changed files
 decides exactly as one that opened them all, from its findings and the other lines above. The coverage (`PanelResult.coverage`)
 is still counted and reported: the footer says which files came from the diff only, and the repository's
-`approve_requires_full_read` (default true) holds an approval back while any required file was not read in full (see
+`lowered_holds_approval` (default false) holds an approval back for a finding lowered to a nit only when true, and `approve_requires_full_read` (default true) holds an approval back while any required file was not read in full (see
 the publication policy).
 
 The scrutiny trigger looks at both sides of a change: a changed file's new path, and the old path of a rename (taken
