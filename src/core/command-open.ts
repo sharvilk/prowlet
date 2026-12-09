@@ -3,7 +3,8 @@
 //
 //   status says the service is serving?  ──no──► one sentence, nothing opened
 //        │ yes
-//   the state folder and <state folder>/window-token are yours and closed to other users?   else one sentence
+//   the state folder is yours alone (no group or other bit) and the service's own reader accepts
+//   <state folder>/window-token (opened once, no links, 43 characters exactly)?   else one sentence
 //        │
 //   POST /api/proof { nonce }  ─► the answer must be HMAC(token, nonce)     else "another program holds the port"
 //        │ (the token is not sent: only the real service can answer)
@@ -37,16 +38,15 @@ import {
 } from './launcher.js'
 import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, usage, withState } from './command-common.js'
-import { WINDOW_RESTART, WINDOW_TOKEN_NAME, windowProof } from './localApi.js'
+import { WINDOW_RESTART, privateFolderSentence, windowProof } from './localApi.js'
 import type { State } from './command-common.js'
 import type { WatchState } from './watch-types.js'
 
 const SYNOPSIS = 'open [--print]'
 const CODE = /^[A-Za-z0-9_-]{16,128}$/
-const TOKEN = /^[A-Za-z0-9_-]{20,128}$/
 
-const UNREADABLE_FOLDER =
-  'the state folder can be read by other users; run `chmod 700` on it, then try again'
+const TOKEN_NOT_READY =
+  'the window token is not ready; run `prowlet restart` to make a new one, or wait a second for the running service to issue one'
 
 const PORT_HELD =
   'another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and run `prowlet restart`'
@@ -131,30 +131,19 @@ async function open({ config, store, context }: State, print: boolean): Promise<
   }
   const mine = (uid: number): boolean => setup.uid < 0 || uid === setup.uid
   if (!mine(folder.uid)) return fail(context, 'the state folder belongs to another user')
-  if ((folder.mode & 0o077) !== 0) return fail(context, UNREADABLE_FOLDER)
+  if ((folder.mode & 0o077) !== 0) return fail(context, privateFolderSentence(folderPath))
 
-  const tokenPath = `${folderPath}/${WINDOW_TOKEN_NAME}`
-  const info = await setup.files.stat(tokenPath)
-  if (info === undefined || info.kind !== 'file') {
-    return fail(
-      context,
-      'the window token is missing from the state folder; run `prowlet restart` to make a new one',
-    )
+  // The service reads the token the same way (one open, judged on that handle); a file that is not a valid token never
+  // becomes a proof.
+  const read = await window.readToken()
+  if (read.state === 'invalid' && read.cause === 'folder') {
+    return fail(context, privateFolderSentence(folderPath))
   }
-  if (!mine(info.uid)) return fail(context, 'the window token file belongs to another user')
-  if ((info.mode & 0o077) !== 0) {
-    return fail(
-      context,
-      'the window token file can be read by other users; run `prowlet restart` to replace it with a private one',
-    )
+  if (read.state === 'unreadable') {
+    return fail(context, 'the window token could not be read just now; try again in a moment')
   }
-  const token = ((await setup.files.read(tokenPath)) ?? '').trim()
-  if (!TOKEN.test(token)) {
-    return fail(
-      context,
-      'the window token file is not a token; run `prowlet restart` to make a new one',
-    )
-  }
+  if (read.state !== 'ok') return fail(context, TOKEN_NOT_READY)
+  const token = read.token
 
   const nonce = window.randomId()
   const proof = await windowClient.post({

@@ -10,8 +10,18 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- `prowlet window sign-out` ends every open PRowlet window's sign-in at once: it replaces the window token and says
+  "Signed every PRowlet window out; run prowlet open to open one again."
+
 ### Changed
 
+- An open PRowlet window keeps working across a restart or an upgrade. Its sign-in is now a cookie signed with the
+  window token, which a restart keeps, instead of a session held in the service's memory; it slides forward while the
+  window is open and ends after 12 hours of disuse. It stays HttpOnly, same-site and loopback only. The trade-off: a
+  copied cookie now works for up to 12 hours without use, across restarts, until sign-out or until the token file goes
+  missing or loses its privacy, which makes the service issue a new token.
 - Access-policy files are sensitive: a change to IAM, RBAC, OPA, Cedar, Sentinel or Casbin policy files (a JSON, YAML
   or HCL file under an `iam`, `rbac`, `permissions`, `permission_sets`, `policies`, `*_policies`, `boundaries`, `scp`,
   `authz` or `acl` folder, or a JSON file under `roles`; a file named `policy`, or with an access word before it such

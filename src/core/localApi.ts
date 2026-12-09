@@ -14,12 +14,15 @@
 //   GET  / and the page files        the fixed list in PAGE_ROUTES, no session needed (they hold no data)
 //   POST /api/proof  { nonce }       HMAC of the nonce keyed by the token: only this service can answer      (CLI only)
 //   POST /api/code   Bearer <token>  a one-time code, 60 s, at most 4 waiting                                (CLI only)
-//   POST /open       code=<code>     the code, once ─► 303 to / with a new session id in Set-Cookie  else 403 page
+//   POST /open       code=<code>     the code, once ─► 303 to / with a signed session cookie in Set-Cookie  else 403 page
 //                                    only as a top-level form navigation (Sec-Fetch-Mode navigate, Sec-Fetch-Dest
 //                                    document, Origin `null`, from the launcher file or from this page's own form)
-//   GET  /api/*        the cookie must carry a live session id ─► the view as JSON          else 403 (cookie)
+//   GET  /api/*        the cookie must be a signed session that is not expired ─► the view as JSON  else 403 (cookie)
+//                      (`v1.<issued ms>.<HMAC-SHA256 of the issue time keyed by the token>`: nothing is kept in
+//                      memory, so a restart of the service does not end a session, and the answer to a request
+//                      older than 10 minutes carries a fresh cookie, so a window in use does not expire)
 //   POST /api/pause, /api/resume, /api/review-again/:owner/:repo/:number, /api/dismiss/:owner/:repo/:number
-//                      the cookie, and also Sec-Fetch-Site same-origin (a missing header is refused), a JSON
+//                      a signed session, and also Sec-Fetch-Site same-origin (a missing header is refused), a JSON
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
 //                      be in the store (else 404). Each runs the very command the terminal runs, through
 //                      `WindowActions`, and answers with that command's own sentence.
@@ -33,7 +36,7 @@
 
 import type { ProwletConfig } from './config.js'
 import type { LockPort } from './lockfile.js'
-import type { Clock } from './ports.js'
+import type { Clock, TokenRead } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 import type { WatchState } from './watch-types.js'
 import {
@@ -67,14 +70,32 @@ export const MAX_CODES = 4
 export const PROOF_LABEL = 'prowlet-window-proof:'
 /** The path the launcher file and the page post a one-time code to. */
 export const OPEN_PATH = '/open'
+/** The shape of a window token as the service makes it (32 random bytes as base64url); a file holding anything else is not read. */
+export const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/
 /** The shape of a nonce the proof endpoint accepts. */
 const NONCE = /^[A-Za-z0-9_-]{16,128}$/
 /** The longest a request may take, from its arrival to its answer. */
 export const REQUEST_TIMEOUT_MS = 5000
-/** How long a session lasts; a restart of the service ends every session sooner. */
+/** How long a session lasts without a request that renews it. */
 export const SESSION_TTL_MS = 12 * 60 * 60 * 1000
-/** The most sessions alive at once; minting one more drops the oldest. */
-export const MAX_SESSIONS = 16
+/** A signed-in answer carries a fresh cookie once the one it came with is older than this. */
+export const SESSION_SLIDE_MS = 10 * 60 * 1000
+/** How far ahead of the clock a cookie's issue time may be (clock skew) before it is refused. */
+export const SESSION_SKEW_MS = 60_000
+/** One line about the token file is said at most this often. */
+const NOTICE_EVERY_MS = 60_000
+const NOTICE_FILE =
+  'window: the token file was missing or not private; issued a new one, so every window must be opened again'
+const NOTICE_FOLDER =
+  'window: the state folder ~/.prowlet must belong to you and not be writable by others; no window session is kept until it is'
+const NOTICE_UNREADABLE =
+  'window: the token file could not be read just now; keeping the current token and trying again'
+/** The service looks in the token file again at most this often, so a token replaced by `prowlet window sign-out` is picked up. */
+export const TOKEN_RECHECK_MS = 1000
+/** What the session MAC is computed over, in front of the issue time. */
+export const SESSION_LABEL = 'prowlet-session:v1:'
+/** A session cookie's value: the version, the issue time in milliseconds (no leading zero, so one time has one spelling) and a 32-byte MAC as base64url. */
+const SESSION_VALUE = /^v1\.([1-9][0-9]{0,14})\.([A-Za-z0-9_-]{43})$/
 /** `/api/inbox` is read again at most this often unless the store changed. */
 export const INBOX_CACHE_MS = 1500
 /** The most connections open at once; one more is dropped without an answer. */
@@ -231,8 +252,18 @@ export type LocalApiDeps = {
   token: string
   /** Constant-time equality of two texts. */
   safeEqual(a: string, b: string): boolean
-  /** A new random session id (32 random bytes as base64url). */
-  newSessionId(): string
+  /** HMAC-SHA256 of `text` keyed by `key`, as base64url (the session cookie's MAC). */
+  sessionMac(key: string, text: string): string
+  /**
+   * The token file as it is now. Read again at most once a second, so `prowlet window sign-out` reaches a running
+   * service. An invalid file or folder ends every session: the service issues a new token (`issueToken`) and from then
+   * on refuses every earlier cookie, code and proof; an unreadable file leaves the token in force. Rejects never.
+   */
+  readToken?(): Promise<TokenRead>
+  /** Writes a new private token to the file and returns it. */
+  issueToken?(): Promise<string>
+  /** Told, at most once a minute for each kind, what the service did about the token file. */
+  notice?(line: string): void
   /** A new random one-time code (32 random bytes as base64url). */
   randomId(): string
   /** HMAC-SHA256 of `text` keyed by `key`, as hex. */
@@ -247,8 +278,8 @@ export type LocalApiDeps = {
   clock: Clock
   /** Told of each refusal; the service logs it. */
   refused(kind: RefusalKind): void
-  /** Told of each code the moment it is spent or found expired (never of an unknown code); the service removes that code's launcher file. Must not throw. */
-  codeSpent?(code: string): void
+  /** Told of each code the moment it is spent or found expired (never of an unknown code), with the token in force; the service removes that code's launcher file. Must not throw. */
+  codeSpent?(code: string, token: string): void
 }
 
 const FORBIDDEN = '{"error":"forbidden"}'
@@ -355,7 +386,8 @@ export function guardRefusal(request: LocalApiRequest): RefusalKind | null {
 }
 
 export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
-  const sessions = new Map<string, number>()
+  let token = deps.token
+  let tokenLoadedAt = deps.clock.now()
   const codes = new Map<string, number>()
   let inboxCache: {
     store: ApiStore
@@ -365,24 +397,82 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     body: LocalApiResponse
   } | null = null
 
-  const mintSession = (now: number): string => {
-    while (sessions.size >= MAX_SESSIONS) {
-      const oldest = sessions.keys().next().value
-      if (oldest === undefined) break
-      sessions.delete(oldest)
-    }
-    const id = deps.newSessionId()
-    sessions.set(id, now + SESSION_TTL_MS)
-    return id
+  const noticed = new Map<string, number>()
+  const notice = (kind: string, line: string): void => {
+    const now = deps.clock.now()
+    const last = noticed.get(kind)
+    if (last !== undefined && now >= last && now - last < NOTICE_EVERY_MS) return
+    noticed.set(kind, now)
+    deps.notice?.(line)
+  }
+  // Set while the state folder was not private: a token file found in it afterwards is not trusted, a new one is made.
+  let folderWasOpen = false
+
+  /** A new token in the file; when that cannot be written, a token only this process knows, so nothing earlier is honoured. */
+  const reissue = async (): Promise<string> => {
+    const made = await deps.issueToken?.().catch(() => undefined)
+    if (made === undefined) return deps.randomId()
+    folderWasOpen = false
+    return made
   }
 
-  /** Whether the cookie holds a live session id; every id is compared, so the time does not say which matched. */
-  const liveSession = (cookie: string, now: number): boolean => {
-    let live = false
-    for (const [id, expires] of sessions) {
-      if (deps.safeEqual(cookie, id) && expires > now) live = true
+  /**
+   * The token in force. The file is looked at again when the last look was a second ago. A missing or exposed file (or
+   * folder) ends every session: a new token replaces whatever was in force. A read that fails in passing changes nothing.
+   */
+  const currentToken = async (): Promise<string> => {
+    const now = deps.clock.now()
+    if (
+      deps.readToken !== undefined &&
+      (now - tokenLoadedAt >= TOKEN_RECHECK_MS || now < tokenLoadedAt)
+    ) {
+      tokenLoadedAt = now
+      const before = token
+      const read = await deps.readToken().catch((): TokenRead => ({ state: 'unreadable' }))
+      if (read.state === 'ok') {
+        token = folderWasOpen ? await reissue() : read.token
+      } else if (read.state === 'unreadable') {
+        notice('unreadable', NOTICE_UNREADABLE)
+      } else if (read.cause === 'folder') {
+        folderWasOpen = true
+        token = deps.randomId()
+        notice('folder', NOTICE_FOLDER)
+      } else {
+        notice('file', NOTICE_FILE)
+        token = await reissue()
+      }
+      // A code made with another token is not honoured under this one.
+      if (token !== before) codes.clear()
+      tokenLoadedAt = deps.clock.now()
     }
-    return live
+    return token
+  }
+
+  const sessionMac = (key: string, issuedAt: number): string =>
+    deps.sessionMac(key, `${SESSION_LABEL}${issuedAt}`)
+
+  /** A new cookie value, issued now. */
+  const mintSession = (key: string, now: number): string => `v1.${now}.${sessionMac(key, now)}`
+
+  /** The cookie's `Set-Cookie` value. */
+  const sessionHeader = (value: string): string =>
+    `${SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`
+
+  /**
+   * When the cookie was issued, if it is a session this token signed and it has not expired; null otherwise. The shape
+   * is checked first, the MAC lengths are equal by then, and the MAC is compared in constant time.
+   */
+  const sessionIssuedAt = (cookie: string, key: string, now: number): number | null => {
+    const parts = SESSION_VALUE.exec(cookie)
+    if (parts === null) return null
+    const issuedAt = Number(parts[1])
+    const given = parts[2] as string
+    const expected = sessionMac(key, issuedAt)
+    if (given.length !== expected.length || !deps.safeEqual(given, expected)) return null
+    if (!Number.isSafeInteger(issuedAt)) return null
+    if (issuedAt - now > SESSION_SKEW_MS) return null
+    if (now - issuedAt >= SESSION_TTL_MS) return null
+    return issuedAt
   }
 
   const refuse = (kind: RefusalKind): LocalApiResponse => {
@@ -401,7 +491,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (found === undefined) return false
     const expires = codes.get(found) ?? 0
     codes.delete(found)
-    deps.codeSpent?.(found)
+    deps.codeSpent?.(found, token)
     return expires > now
   }
 
@@ -448,13 +538,13 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         headers: PAGE_HEADERS,
       }
     }
-    const id = mintSession(now)
+    const value = mintSession(await currentToken(), now)
     return {
       status: 303,
       body: '',
       contentType: 'text/plain; charset=utf-8',
       headers: { Location: '/' },
-      setCookie: `${SESSION_COOKIE}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`,
+      setCookie: sessionHeader(value),
     }
   }
 
@@ -463,12 +553,12 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (isAnswer(body)) return body
     const nonce = body['nonce']
     if (typeof nonce !== 'string' || !NONCE.test(nonce)) return answer(400, BAD_REQUEST)
-    return json({ proof: windowProof(deps.hmac, deps.token, nonce) })
+    return json({ proof: windowProof(deps.hmac, await currentToken(), nonce) })
   }
 
-  const mintCode = (request: LocalApiRequest): LocalApiResponse => {
+  const mintCode = async (request: LocalApiRequest): Promise<LocalApiResponse> => {
     const given = /^Bearer (\S+)$/.exec(request.authorization ?? '')?.[1]
-    if (given === undefined || !deps.safeEqual(given, deps.token)) return refuse('token')
+    if (given === undefined || !deps.safeEqual(given, await currentToken())) return refuse('token')
     const now = deps.clock.now()
     pruneCodes(now)
     if (codes.size >= MAX_CODES) return answer(429, TOO_MANY_CODES)
@@ -624,7 +714,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       if (path === OPEN_PATH || path === '/api/proof' || path === '/api/code') {
         if (request.method !== 'POST') return answer(405, NOT_ALLOWED)
         if (path === OPEN_PATH) return await open(request)
-        return path === '/api/proof' ? await proof(request) : mintCode(request)
+        return path === '/api/proof' ? await proof(request) : await mintCode(request)
       }
       if (!path.startsWith('/api/')) {
         return request.method === 'GET'
@@ -634,12 +724,20 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
             : answer(404, NOT_FOUND)
       }
       const cookie = sessionCookie(request.cookie)
-      if (cookie === undefined || !liveSession(cookie, deps.clock.now())) return refuse('cookie')
-      if (path === PAUSE_PATH || path === RESUME_PATH || ACTION_PATH.test(path)) {
-        return await act(request, path)
-      }
-      if (request.method !== 'GET') return answer(405, NOT_ALLOWED)
-      return await read(path)
+      const key = await currentToken()
+      const now = deps.clock.now()
+      const issuedAt = cookie === undefined ? null : sessionIssuedAt(cookie, key, now)
+      if (issuedAt === null) return refuse('cookie')
+      const result =
+        path === PAUSE_PATH || path === RESUME_PATH || ACTION_PATH.test(path)
+          ? await act(request, path)
+          : request.method !== 'GET'
+            ? answer(405, NOT_ALLOWED)
+            : await read(path)
+      // A window in use renews its cookie; the browser stores it without any script.
+      return now - issuedAt > SESSION_SLIDE_MS
+        ? { ...result, setCookie: sessionHeader(mintSession(key, now)) }
+        : result
     } catch {
       return answer(500, FAILED)
     }
@@ -648,6 +746,10 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
 
 /** What to run to make a changed `[window] enabled` take effect: the service reads that setting only when it starts. */
 export const WINDOW_RESTART = 'restart with `prowlet restart` to apply'
+
+/** What the window says about a state folder that is not the owner's alone: the one rule, with the fix for that folder. */
+export const privateFolderSentence = (folder: string): string =>
+  `the state folder ${folder} must belong to you with no access for others; run \`chmod 700 ${folder}\``
 
 /**
  * What `status` and `doctor` say of the window; null when there is nothing to report or the status is not the lock

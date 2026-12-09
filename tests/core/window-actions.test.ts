@@ -8,12 +8,13 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { main } from '../../src/core/cli.js'
 import { windowActions } from '../../src/core/command-window.js'
 import { resolveConfig } from '../../src/core/config.js'
-import { SESSION_COOKIE, createLocalApi } from '../../src/core/localApi.js'
+import { createLocalApi } from '../../src/core/localApi.js'
 import type { LocalApiRequest } from '../../src/core/localApi.js'
 import type { NewNotification } from '../../src/core/notifications.js'
 import type { Ports } from '../../src/core/ports.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
+import { hmacBase64Url, safeEqual } from '../../src/ports/window.js'
 import { FAKE_PAGES, fakePorts, fixedClock } from '../fakes.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z')
@@ -201,11 +202,10 @@ describe('the window actions run the terminal commands', () => {
     waiting()
     const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
     assert.ok(resolved.ok)
-    let n = 0
     const handle = createLocalApi({
       token: 'T'.repeat(43),
-      safeEqual: (a, b) => a === b,
-      newSessionId: () => `sid-${++n}`,
+      safeEqual,
+      sessionMac: hmacBase64Url,
       randomId: () => 'code-abcdefghijklmnop',
       hmac: (k, t) => `h(${k}|${t})`,
       pages: FAKE_PAGES,
@@ -238,7 +238,7 @@ describe('the window actions run the terminal commands', () => {
       authorization: `Bearer ${'T'.repeat(43)}`,
     })
     const { code } = JSON.parse(minted.body) as { code: string }
-    await handle({
+    const redeemed = await handle({
       ...base,
       method: 'POST',
       target: '/open',
@@ -250,7 +250,7 @@ describe('the window actions run the terminal commands', () => {
       contentType: 'application/x-www-form-urlencoded',
       body: () => Promise.resolve(`code=${code}`),
     })
-    const cookie = `${SESSION_COOKIE}=sid-1`
+    const cookie = (redeemed.setCookie ?? '').split(';')[0] as string
     const before = JSON.parse((await handle({ ...base, cookie })).body) as { needsYou: unknown[] }
     assert.equal(before.needsYou.length, 1)
     const answer = await handle({

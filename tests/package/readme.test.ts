@@ -26,13 +26,13 @@ const code = [...README.matchAll(/```[a-z]*\n([\s\S]*?)```|`([^`\n]+)`/g)]
 
 describe('the public README against the command line', () => {
   it('names only commands that exist, and subcommands the command accepts', () => {
-    const named = [...code.matchAll(/\bprowlet ([a-z][a-z-]*)(?: ([a-z]+))?/g)]
+    const named = [...code.matchAll(/\bprowlet ([a-z][a-z-]*)(?: ([a-z][a-z-]*))?/g)]
     assert.ok(named.length >= 10, 'control: the README names commands')
     for (const [, first, second] of named) {
       const command = COMMANDS.find((c) => c.name === first)
       assert.ok(command, `prowlet ${first} is not a command`)
       assert.ok(HELP.includes(`prowlet ${command.synopsis}`), `help lists prowlet ${first}`)
-      if (command.choices !== undefined && second !== undefined && /^[a-z]+$/.test(second)) {
+      if (command.choices !== undefined && second !== undefined && /^[a-z][a-z-]*$/.test(second)) {
         const asSubcommand = command.choices.includes(second)
         const asWord = ['once'].includes(second) // "service install once" in prose is not a subcommand
         assert.ok(asSubcommand || asWord, `prowlet ${first} ${second}`)

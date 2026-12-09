@@ -2995,7 +2995,7 @@ that the same server serves (below); the icon does not exist yet. It runs inside
 
 ```text
   prowlet start ──► openWindow (command-window.ts)
-                        │ token()  ─► <state folder>/window-token   (ports/window.ts: a new token every start, mode 0600)
+                        │ token()  ─► <state folder>/window-token   (ports/window.ts: kept when private, else a new one, mode 0600)
                         │ pages()  ─► the page's five files, read once into memory (never again, never by a request's path)
                         │ listen({ port: [window] port, handle })   (node:http, 127.0.0.1 only)
                         ▼
@@ -3010,8 +3010,8 @@ that the same server serves (below); the icon does not exist yet. It runs inside
                                                                ├─ GET / and the four asset paths ─► the page, no session
                                                                ├─ POST /api/proof { nonce } ─► HMAC(token, nonce)
                                                                ├─ POST /api/code, Bearer token ─► a one-time code   403 (token), 429
-                                                               ├─ POST /open code=<code> ─► 303 to / and Set-Cookie (a session id)   403 page (code)
-                                                               └─ every other /api path: a live session id   403 (cookie)
+                                                               ├─ POST /open code=<code> ─► 303 to / and Set-Cookie (a signed session)   403 page (code)
+                                                               └─ every other /api path: a signed, unexpired session   403 (cookie)
                                                                ▼
                                           GET ─► ApiStore reads ─► views.ts ─► JSON, Cache-Control: no-store
                                           POST /api/pause | resume | review-again/… | dismiss/…
@@ -3029,8 +3029,7 @@ The handler holds an `ApiStore`: a `Pick` of the store's read methods (`getState
 `listRecent`, `listInboxCandidates`, `listSupersedingNotifications`, `listEvents`, `listOutcomes`, `listPullJobs`,
 `changeMark`), so
 no endpoint can write a setting, the approvals switch or a repository's `publish` or `approve` (the type has no method
-for it), and it holds no token source, so the GitHub token cannot reach a body. The writes it makes itself are the session ids
-`POST /open` mints and the one-time codes `POST /api/code` makes, both kept in the handler's memory (the session id also goes back as a cookie).
+for it), and it holds no token source, so the GitHub token cannot reach a body. The only state it keeps is the one-time codes `POST /api/code` makes, in the handler's memory; a session is a signed cookie and is kept nowhere.
 The four actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
 (`WindowActions`), which `command-window.ts` builds from `pauseCommand`, `resumeCommand`, `reviewCommand` and
 `dismissCommand` (the same functions `prowlet pause`, `resume`, `review` and `dismiss` and the terminal UI call). Each
@@ -3058,23 +3057,61 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | 4 | A `POST`'s `Origin` is exactly `http://<the Host>`; a missing or `null` one is refused. On `/api/proof` and `/api/code` the rule is the opposite: any `Origin`, and any `Sec-Fetch-*` header, is refused. `POST /open` has its own rule (guard 5) | 403, kind `origin` | a page on another site cannot make the browser write here, and a page (even this one) can never call the two paths meant for the command line |
 | 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
 | 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
-| 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to hold a live session id, compared in constant time | 403, kind `cookie` | the page swaps a code for a session id once; the token is not sent again, and the session id is worthless after 12 hours or a restart |
+| 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to be a session signed with the install's token and not expired, its MAC compared in constant time | 403, kind `cookie` | the page swaps a code for a session once; the token is not sent again, and the cookie is worthless after 12 hours without use, or once the token is replaced (by sign-out, or by the service when the file goes missing or loses its privacy) |
 | 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
 | 9 | An action's `Content-Type` is `application/json` (any case, an optional `; charset=...`) | 403, kind `type` | a cross-site HTML form can send only a form, multipart or text type, so it can never be a JSON body, and a script that sends JSON from another site needs a preflight that nothing answers |
 
 Guards 1 to 4 run before any route, body read or token check, so a refused request reads nothing and learns the caller
 nothing. Guards 8 and 9 run after the session check, so a request without a session is a `cookie` refusal whatever else is wrong with it. The page's own files are behind guards 1 to 4 only: they hold no data.
 
-**The session.** On a good code the handler mints a session id (32 random bytes, 43 base64url characters, from
-`newSessionId`) and keeps it in memory with an expiry 12 hours on (`SESSION_TTL_MS`); a restart of the service ends every
-session (the sessions and codes are in memory only). At most 16 sessions are alive (`MAX_SESSIONS`); minting one more
-drops the oldest, so minting cannot grow memory. The cookie is
-`prowlet_session=<id>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`: there is no `Secure` (the page is
-`http://127.0.0.1`) and no `Domain`. Browsers send a `127.0.0.1` cookie to every `127.0.0.1` port, whatever the port, so
-any other program serving on this machine that the browser visits would see it; that is why the cookie holds a short-lived
-session id and never the token. An unknown or expired id is refused as a missing cookie. Constant time is `crypto.timingSafeEqual` over the SHA-256 of both
-texts (`safeEqual`, `ports/window.ts`), so neither the length nor the first difference shows; a cookie is compared with
-every live session id, with no early exit.
+**The session.** A session is a signed cookie; the service keeps no list of them. On a good code the handler sets
+
+```text
+ prowlet_session=v1.<issuedAtMs>.<mac>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200
+                      mac = base64url(HMAC-SHA256(token, "prowlet-session:v1:" + issuedAtMs))     (32 bytes, 43 characters)
+
+ a request is signed in when      the value has exactly that shape (version v1, 1 to 15 digits with no leading zero, a 43-character MAC)
+                              and the MAC equals the one the token gives for that time (constant time)
+                              and issuedAtMs is at most 60 s ahead of the clock (clock skew)
+                              and now - issuedAtMs < 12 hours (SESSION_TTL_MS)
+ the answer to a signed-in request older than 10 minutes (SESSION_SLIDE_MS) carries a fresh cookie, so a window in use
+ never expires and an idle one ends 12 hours after its last refresh; the browser stores it without any script (HttpOnly)
+```
+
+What survives and what ends a session:
+
+| Event | Session |
+| --- | --- |
+| `prowlet restart`, an upgrade, a crash and restart | kept: the token is read from `window-token` at start and kept when the file is a private, token-shaped file (`keptToken`, `ports/window.ts`); only a missing, open-to-others, linked, not-the-owner's or malformed file gets a new token |
+| the token file deleted, made readable to others, replaced by a link or by something that is not a token while the service runs | ends for every window within a second: the service writes a new private token (one log line a minute) and refuses every earlier cookie, code and proof. The folder `~/.prowlet` not belonging to the owner with no access for others (`chmod 700 ~/.prowlet`) keeps no session at all (and a file found there once it is fixed is not adopted; a new token replaces it) |
+| a read of the token file that fails in passing (EIO, EMFILE) | nothing changes: the current token stays, one log line a minute, the next look is a second later |
+| the window is closed and opened again with the same browser profile | kept while the cookie lives |
+| 12 hours with no refresh (a closed laptop, a hidden window) | ends: the page shows "This window needs a new link" |
+| `prowlet window sign-out` | ends for every window at once (below) |
+| `[window] enabled = false` at a start | ends: the token file is removed, so the next start makes a new token |
+| a cookie that was changed in any part, has another version, extra dots or a long MAC, or is dated more than 60 s ahead | refused as a missing cookie |
+
+While the service restarts the window's refresh gets no answer (a refused connection, not a 403), so the page keeps the
+last screen under its "Could not reach PRowlet" banner and signs back in by itself on the next refresh once the service
+is up; only a 403 shows "needs a new link" (`tests/window/render.test.ts`).
+
+**`prowlet window sign-out`** (`command-window-signout.ts`) writes a new random token to `window-token` (a temporary file
+in the same folder renamed into place, mode 0600) and prints "Signed every PRowlet window out; run prowlet open to open
+one again." It always writes a fresh token, whether or not a file was there, and flushes the folder after the rename. It sends nothing to the service: the running handler looks in the file again at most once a second
+(`TOKEN_RECHECK_MS`, `readToken`) before it checks a cookie, a code request or a proof, so a window that refreshes
+within about a second of the command may still get in on its old cookie, and every later request is a 403. The reader opens the file once with `O_NOFOLLOW | O_NONBLOCK` (so a FIFO is refused, not waited on), judges that same handle (regular file, the owner's, no group or other permission bit, exactly 43 base64url characters) and reads from it, and requires the folder to be the owner's with no group or other permission bit. A file or folder that fails that is `invalid`: the service issues a new token. A read that fails in passing is `unreadable`: the token in force stays. A write failure
+says "prowlet: the window token could not be replaced; no window was signed out" (exit 1); anything but exactly `sign-out` after `window` is a usage error (exit 2).
+
+The cookie is `HttpOnly; SameSite=Strict; Path=/`: there is no `Secure` (the page is `http://127.0.0.1`) and no `Domain`.
+Browsers send a `127.0.0.1` cookie to every `127.0.0.1` port, whatever the port, so any other program serving on this
+machine that the browser visits would see it. That is why the cookie holds only a time and a MAC, never the token, and
+why it is worthless once the token is replaced. A session cookie someone copies out of the browser works until 12 hours
+pass without use, `prowlet window sign-out` runs, or the token file goes missing or loses its privacy (any of which issues a
+new token); it survives a restart, an upgrade and a reboot. The token in the state folder is a long-lived credential at rest
+(in backups too) that can mint codes and sign cookies. Because a browser sends a `127.0.0.1` cookie to every local port,
+another local web page server the browser visits could see the cookie for that long; that is why it is HttpOnly and
+SameSite=Strict and every API route also checks Sec-Fetch-Site, Origin and Host. Constant time is `crypto.timingSafeEqual` over the SHA-256 of both texts
+(`safeEqual`, `ports/window.ts`), so neither the length nor the first difference shows.
 
 **A refusal** is `403` with the body `{"error":"forbidden"}`, the same for every kind (a wrong code at `/open` is the signed-out page instead, below). The service logs one fixed line
 per kind, at most once a minute each, never the token, the Host, the Origin or any request text:
@@ -3104,7 +3141,7 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 
 | Request | Answer |
 | --- | --- |
-| `POST /open` | `303` to `/` with `Set-Cookie` (a new session id) and an empty body; `400 {"error":"bad request"}` when the content type is not a form or the body is not exactly one `code` field; `413 {"error":"request too large"}` over 1 KiB; `403` with a small HTML page ("Open PRowlet again", the same sentence the window shows, with the page's security headers) for a wrong, used or expired code; guards 1 to 5 otherwise. `GET /open` is `405` |
+| `POST /open` | `303` to `/` with `Set-Cookie` (a new signed session) and an empty body; `400 {"error":"bad request"}` when the content type is not a form or the body is not exactly one `code` field; `413 {"error":"request too large"}` over 1 KiB; `403` with a small HTML page ("Open PRowlet again", the same sentence the window shows, with the page's security headers) for a wrong, used or expired code; guards 1 to 5 otherwise. `GET /open` is `405` |
 | `POST /api/proof` | `200 {"proof":"<hex>"}`: the HMAC-SHA256, keyed by the token, of `"prowlet-window-proof:"` and the `nonce` in the body (16 to 128 URL-safe characters, else `400`). It asks nothing of the caller and gives away nothing: HMAC does not reveal its key |
 | `POST /api/code` | `200 {"code":"<43 characters>","expiresInSeconds":60}`; `429 {"error":"too many codes waiting"}` when 4 live codes already wait; guards 1 to 4 and 6 otherwise |
 | `GET /api/settings` | `settingsDocument(config)`: `{ account, watch, schedule, notify, clonesMaxGib, windowPort, other }`, the settings in force for the window to show. A webhook is only `"webhook": true or false`; no token and no path is in it |
@@ -3149,7 +3186,7 @@ for the first), and each clears the 1.5-second inbox cache, so the next read sho
 and a dismissal are one write each; a review request is one job update. At 100 requests a day the cost is nothing; a
 flood of valid POSTs is bounded by the connection limit, one-at-a-time and the commands' own idempotence.
 
-Example (the token, the code and the session id are different texts, shortened):
+Example (the token, the code and the session cookie are different texts, shortened):
 
 ```text
 $ curl -s http://127.0.0.1:47615/api/code -X POST -H 'Authorization: Bearer Qk3…' -d '{}'     # what `prowlet open` does
@@ -3388,11 +3425,8 @@ beyond the point of failure:
 | The lock is held (a service is running) | `prowlet: PRowlet is not running, so there is no window to open; run `prowlet start`, or see `prowlet status`` |
 | `windowStatus` exists and was written by the process that holds the lock | `prowlet: the running PRowlet is not serving the window (it may still be starting, or it was started by an older version); see `prowlet status`` |
 | `windowStatus.error` is null | `the window was switched off when the service started; restart with `prowlet restart` to apply` (error `off`: config.toml has the window on now, the running service does not), `the window is unavailable: port N is in use; set window.port in config.toml and run `prowlet restart``, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and run `prowlet restart``, or `… could not start on port N; the service log says why` |
-| the state folder (a symlink is followed: `realpath`, and everything after uses the folder it leads to) exists, is a folder, belongs to this user (where the system has user ids) and has no group or other bit | `the state folder is missing; run `prowlet init` or `prowlet start``, `the state folder belongs to another user`, or `the state folder can be read by other users; run `chmod 700` on it, then try again` |
-| `<state folder>/window-token` is a file | `the window token is missing from the state folder; run `prowlet restart` to make a new one` |
-| it belongs to this user | `the window token file belongs to another user` |
-| its mode has no group or other bit | `the window token file can be read by other users; run `prowlet restart` to replace it with a private one` |
-| it holds a token (20 to 128 URL-safe characters) | `the window token file is not a token; run `prowlet restart` to make a new one` |
+| the state folder (a symlink is followed: `realpath`, and everything after uses the folder it leads to) exists, is a folder, belongs to this user (where the system has user ids) and has no group or other bit | `the state folder is missing; run `prowlet init` or `prowlet start``, `the state folder belongs to another user`, or `the state folder <path> must belong to you with no access for others; run `chmod 700 <path>`` |
+| the service's own reader (`window.readToken`: one open without following links or waiting on a pipe, judged on that handle) accepts `<state folder>/window-token`: a regular file, this user's, no group or other bit, exactly 43 base64url characters with no trimming | `the window token is not ready; run `prowlet restart` to make a new one, or wait a second for the running service to issue one`; an I/O error in passing says `the window token could not be read just now; try again in a moment`. No proof is requested from a file that fails |
 | `/api/proof` answers | `nothing answered on port N; the window is not reachable (see `prowlet status`)` |
 | the proof equals `windowProof(token, nonce)` (compared in constant time) | `another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and run `prowlet restart`` |
 | `/api/code` gives a code | `429`: `four one-time codes are already waiting; use one, or try again in a minute`; no answer: `the service on port N stopped answering`; anything else: `the service did not give a code; the token file may be from an older start, so run `prowlet restart`` |

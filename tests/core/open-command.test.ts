@@ -4,7 +4,7 @@
 // the launcher file is read while the command waits for one, and the code in it is redeemed over the loopback.
 
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { IncomingMessage } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -19,7 +19,7 @@ import {
   LAUNCHER_POLL_MS,
   launcherName,
 } from '../../src/core/launcher.js'
-import { createLocalApi, windowProof } from '../../src/core/localApi.js'
+import { TOKEN_SHAPE, createLocalApi, windowProof } from '../../src/core/localApi.js'
 import type { ConfigFile, Ports, WindowClient, WindowReply } from '../../src/core/ports.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { nodeFiles } from '../../src/ports/files.js'
@@ -78,12 +78,26 @@ function rig(
   if (over.tokenOwner !== undefined) files.owners.set(TOKEN_PATH, over.tokenOwner)
   const waited: { ms: number; launchers: Launcher[] }[] = []
   if (over.token !== null) {
-    files.files.set(TOKEN_PATH, { text: `${over.token ?? TOKEN}\n`, mode: over.mode ?? 0o600 })
+    files.files.set(TOKEN_PATH, { text: over.token ?? TOKEN, mode: over.mode ?? 0o600 })
   }
   const browser = fakeBrowser(over.installed ?? [])
   const posted: Posted[] = []
   const replies = new Map<string, (body: string, posted: Posted) => WindowReply>()
   const window = base.window as FakeWindow
+  // The real reader is ports/window.ts's keptToken (tested there and below); this one judges the fake files the same way.
+  window.readToken = async () => {
+    const folder = (await files.realpath(FOLDER)) ?? FOLDER
+    const path = `${folder}/${WINDOW_TOKEN_NAME}`
+    const info = await files.stat(path)
+    const text = await files.read(path)
+    if (info === undefined || text === undefined || info.kind !== 'file') {
+      return { state: 'invalid', cause: 'file' }
+    }
+    const owned = (over.uid ?? 501) < 0 || info.uid === (over.uid ?? 501)
+    return owned && (info.mode & 0o077) === 0 && TOKEN_SHAPE.test(text)
+      ? { state: 'ok', token: text }
+      : { state: 'invalid', cause: 'file' }
+  }
   replies.set('/api/proof', (body) => {
     const { nonce } = JSON.parse(body) as { nonce: string }
     return {
@@ -212,12 +226,13 @@ describe('prowlet open: before it opens anything', () => {
 
   it('refuses a token file that is missing, open to other users, or not a token', async () => {
     for (const [over, pattern] of [
-      [{ token: null }, /token is missing/],
-      [{ mode: 0o644 }, /can be read by other users/],
-      [{ mode: 0o640 }, /can be read by other users/],
-      [{ mode: 0o604 }, /can be read by other users/],
-      [{ token: 'short' }, /not a token/],
-      [{ token: 'x y z '.repeat(10) }, /not a token/],
+      [{ token: null }, /window token is not ready/],
+      [{ mode: 0o644 }, /window token is not ready/],
+      [{ mode: 0o640 }, /window token is not ready/],
+      [{ mode: 0o604 }, /window token is not ready/],
+      [{ token: 'short' }, /window token is not ready/],
+      [{ token: 'x y z '.repeat(10) }, /window token is not ready/],
+      [{ tokenOwner: 0 }, /window token is not ready/],
     ] as const) {
       const r = rig(over)
       const { code, err } = await open(r)
@@ -279,11 +294,13 @@ describe('prowlet open: before it opens anything', () => {
   it('refuses a state folder that is missing, open to other users, or owned by someone else', async () => {
     for (const [over, pattern] of [
       [{ folderMode: null }, /state folder is missing/],
-      [{ folderMode: 0o755 }, /state folder can be read by other users; run `chmod 700`/],
-      [{ folderMode: 0o750 }, /state folder can be read by other users/],
-      [{ folderMode: 0o705 }, /state folder can be read by other users/],
+      [
+        { folderMode: 0o755 },
+        /state folder \/home\/test\/\.prowlet must belong to you with no access for others; run `chmod 700 \/home\/test\/\.prowlet`/,
+      ],
+      [{ folderMode: 0o750 }, /must belong to you with no access for others/],
+      [{ folderMode: 0o705 }, /must belong to you with no access for others/],
       [{ folderOwner: 0 }, /state folder belongs to another user/],
-      [{ tokenOwner: 0 }, /window token file belongs to another user/],
     ] as const) {
       const r = rig(over)
       const { code, err } = await open(r)
@@ -303,7 +320,7 @@ describe('prowlet open: before it opens anything', () => {
       if (folder !== null) {
         r.files.dirs.set(REAL, folder.mode ?? 0o700)
         if (folder.owner !== undefined) r.files.owners.set(REAL, folder.owner)
-        r.files.files.set(`${REAL}/${WINDOW_TOKEN_NAME}`, { text: `${TOKEN}\n`, mode: 0o600 })
+        r.files.files.set(`${REAL}/${WINDOW_TOKEN_NAME}`, { text: TOKEN, mode: 0o600 })
       }
       return r
     }
@@ -314,7 +331,7 @@ describe('prowlet open: before it opens anything', () => {
       'the launcher went into the folder the link leads to',
     )
     for (const [folder, pattern] of [
-      [{ mode: 0o755 }, /state folder can be read by other users/],
+      [{ mode: 0o755 }, /must belong to you with no access for others/],
       [{ owner: 0 }, /state folder belongs to another user/],
       [null, /state folder is missing/],
     ] as const) {
@@ -731,7 +748,8 @@ describe('prowlet open against the real server and client', () => {
     const handle = createLocalApi({
       token,
       safeEqual: window.safeEqual,
-      newSessionId: window.newSessionId,
+      sessionMac: window.sessionMac,
+      readToken: window.readToken,
       randomId: window.randomId,
       hmac: window.hmac,
       pages: await window.pages(),
@@ -920,6 +938,61 @@ describe('prowlet open against the real server and client', () => {
     )
     assert.equal(seen[0]?.headers.host, `127.0.0.1:${spyPort}`)
     assert.ok(real.token.length > 0)
+  })
+
+  it('refuses a symlinked token file, and one with a trailing newline, before any proof is requested', async () => {
+    const { ports } = await serving()
+    const posts: string[] = []
+    const client = ports.windowClient
+    ports.windowClient = {
+      post: (options) => {
+        posts.push(options.path)
+        return client.post(options)
+      },
+    }
+    const tokenFile = join(dir, WINDOW_TOKEN_NAME)
+    const good = await readFile(tokenFile, 'utf8')
+    const ask = async (): Promise<{ code: number; err: string }> => {
+      const err: string[] = []
+      const code = await main(
+        ['open', '--print'],
+        { out: () => undefined, err: (t) => err.push(t) },
+        ports,
+        { version: '0' },
+      )
+      return { code, err: err.join('') }
+    }
+    await writeFile(tokenFile, `${good}\n`, { mode: 0o600 })
+    const newline = await ask()
+    assert.equal(newline.code, 1)
+    assert.match(newline.err, /window token is not ready/)
+    await rm(tokenFile)
+    await writeFile(join(dir, 'elsewhere'), good, { mode: 0o600 })
+    await symlink(join(dir, 'elsewhere'), tokenFile)
+    const linked = await ask()
+    assert.equal(linked.code, 1)
+    assert.match(linked.err, /window token is not ready/)
+    assert.deepEqual(posts, [])
+  })
+
+  it('refuses a 0755 state folder, and accepts the same folder at 0700', async () => {
+    const { ports } = await serving()
+    const ask = async (): Promise<{ code: number; err: string }> => {
+      const err: string[] = []
+      const code = await main(
+        ['open', '--print'],
+        { out: () => undefined, err: (t) => err.push(t) },
+        ports,
+        { version: '0' },
+      )
+      return { code, err: err.join('') }
+    }
+    await chmod(dir, 0o755)
+    const loose = await ask()
+    assert.equal(loose.code, 1)
+    assert.match(loose.err, /must belong to you with no access for others/)
+    await chmod(dir, 0o700)
+    assert.equal((await ask()).code, 0)
   })
 
   it('reaches the token file the service wrote, at mode 0600', async () => {

@@ -18,6 +18,7 @@ import { restartCommand, serviceCommand } from './command-service.js'
 import { statusCommand } from './command-status.js'
 import { uiCommand } from './command-ui.js'
 import { usageCommand } from './command-usage.js'
+import { windowCommand } from './command-window-signout.js'
 import type { Ports } from './ports.js'
 
 export type Io = {
@@ -147,6 +148,14 @@ export const COMMANDS: readonly Command[] = [
       summary: 'print the address instead of opening it (it works once, for 60 seconds)',
     },
     handler: openCommand,
+  },
+  {
+    name: 'window',
+    synopsis: 'window sign-out',
+    summary:
+      'sign every open PRowlet window out at once (a window stays signed in across a restart for 12 hours of disuse)',
+    choices: ['sign-out'],
+    handler: windowCommand,
   },
   {
     name: 'queue',

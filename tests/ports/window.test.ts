@@ -3,7 +3,8 @@
 
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import type { open as fsOpen } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import { createServer, connect } from 'node:net'
@@ -26,12 +27,15 @@ import {
 import type { LocalApiHandle, LocalApiRequest } from '../../src/core/localApi.js'
 import type { WindowServer } from '../../src/core/ports.js'
 import { nodeFiles } from '../../src/ports/files.js'
+import { nodeProcesses } from '../../src/ports/process.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import {
   WINDOW_TOKEN_NAME,
   hmacHex,
   issueToken,
-  newSessionId,
+  hmacBase64Url,
+  keptToken,
+  randomId,
   nodeWindow,
   requestListener,
   safeEqual,
@@ -100,6 +104,7 @@ function call(
 async function serve(
   limitMs?: number,
   pageFolder: string = PAGE_FOLDER,
+  now: () => number = () => Date.parse('2026-11-25T21:00:00Z'),
 ): Promise<{ port: number; token: string }> {
   const files = nodeFiles
   const window = nodeWindow({
@@ -115,7 +120,9 @@ async function serve(
   const handle = createLocalApi({
     token,
     safeEqual: window.safeEqual,
-    newSessionId: window.newSessionId,
+    sessionMac: window.sessionMac,
+    readToken: window.readToken,
+    issueToken: window.issueToken,
     randomId: window.randomId,
     hmac: window.hmac,
     pages: await window.pages(),
@@ -124,7 +131,7 @@ async function serve(
       inspect: () => Promise.resolve({ held: true, pid: 1 }),
       acquire: () => Promise.reject(new Error('no')),
     },
-    clock: { now: () => Date.parse('2026-11-25T21:00:00Z') },
+    clock: { now },
     actions: NO_ACTIONS,
     refused: () => undefined,
   })
@@ -195,10 +202,10 @@ describe('the server on the wire', () => {
     assert.match(
       setCookie,
       new RegExp(
-        `^${SESSION_COOKIE}=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}$`,
+        `^${SESSION_COOKIE}=v1\\.[0-9]{13}\\.[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}$`,
       ),
     )
-    assert.equal(setCookie.includes(token), false, 'the cookie is a session id, not the token')
+    assert.equal(setCookie.includes(token), false, 'the cookie is a signed session, not the token')
     const cookie = setCookie.split(';')[0] as string
 
     const answers: Answer[] = []
@@ -591,8 +598,8 @@ describe('the peer address', () => {
     const real = createLocalApi({
       token: 'T'.repeat(43),
       safeEqual,
-      newSessionId,
-      randomId: newSessionId,
+      sessionMac: hmacBase64Url,
+      randomId,
       hmac: hmacHex,
       pages: null,
       read: () => {
@@ -629,7 +636,29 @@ describe('the token file', () => {
     assert.equal((await readFile(path(), 'utf8')).trim(), token)
   })
 
-  it('is new at every start: the old token is replaced in the file, mode still 0600', async () => {
+  it('is kept by a start when it is a private, token-shaped file, and made new when it is not', async () => {
+    const folder = join(dir, 'state')
+    const first = await nodeWindow({ folder, files: nodeFiles }).token()
+    assert.equal(await nodeWindow({ folder, files: nodeFiles }).token(), first)
+    assert.equal((await stat(path())).mode & 0o777, 0o600)
+    // open to others: not kept, replaced with a private one
+    await chmod(path(), 0o644)
+    const second = await nodeWindow({ folder, files: nodeFiles }).token()
+    assert.notEqual(second, first)
+    assert.equal((await stat(path())).mode & 0o777, 0o600)
+    assert.equal((await readFile(path(), 'utf8')).trim(), second)
+    // not shaped like a token: replaced
+    await writeFile(path(), 'short', { mode: 0o600 })
+    const third = await nodeWindow({ folder, files: nodeFiles }).token()
+    assert.match(third, /^[A-Za-z0-9_-]{43}$/)
+    assert.notEqual(third, second)
+    assert.deepEqual(await keptToken(join(dir, 'nowhere'), nodeFiles), {
+      state: 'invalid',
+      cause: 'folder',
+    })
+  })
+
+  it('is replaced by issueToken: the old token is gone from the file, mode still 0600', async () => {
     const folder = join(dir, 'state')
     const first = await issueToken(folder, nodeFiles)
     await chmod(path(), 0o644)
@@ -637,10 +666,6 @@ describe('the token file', () => {
     assert.notEqual(second, first)
     assert.equal((await stat(path())).mode & 0o777, 0o600)
     assert.equal((await readFile(path(), 'utf8')).trim(), second)
-    await writeFile(path(), 'short', { mode: 0o600 })
-    const third = await issueToken(folder, nodeFiles)
-    assert.match(third, /^[A-Za-z0-9_-]{43}$/)
-    assert.notEqual(third, second)
   })
 
   it('removes the launcher files an earlier run left when the service starts, and nothing else', async () => {
@@ -660,28 +685,179 @@ describe('the token file', () => {
     assert.notEqual(a, b)
   })
 
-  it("two starts give two tokens, and the first start's token is refused by the second", async () => {
-    const first = await serve()
-    const second = await serve()
-    assert.notEqual(first.token, second.token)
-    assert.equal((await readFile(join(dir, WINDOW_TOKEN_NAME), 'utf8')).trim(), second.token)
-    const mint = (port: number, token: string): Promise<Answer> =>
-      call(port, {
-        method: 'POST',
-        path: '/api/code',
-        headers: { Authorization: `Bearer ${token}` },
-        body: '{}',
-      })
-    assert.equal((await mint(second.port, first.token)).status, 403)
-    assert.equal((await mint(second.port, second.token)).status, 200)
+  it('a second start keeps the token, so a cookie from before the restart is still accepted; a replaced file ends it', async () => {
+    let now = Date.parse('2026-11-25T21:00:00Z')
+    const clock = (): number => now
+    const first = await serve(undefined, PAGE_FOLDER, clock)
+    const posted = await redeem(first.port, first.token)
+    const cookie = (posted.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
+    const second = await serve(undefined, PAGE_FOLDER, clock)
+    assert.equal(second.token, first.token)
+    const read = (port: number): Promise<Answer> =>
+      call(port, { method: 'GET', path: '/api/health', headers: { Cookie: cookie } })
+    assert.equal((await read(second.port)).status, 200)
+    // `prowlet window sign-out` replaces the file; the running service picks it up within a second
+    const replaced = randomId()
+    await nodeFiles.writeAtomic(join(dir, WINDOW_TOKEN_NAME), replaced, 0o600)
+    now += 1000
+    assert.equal((await read(second.port)).status, 403)
+    assert.equal((await codeFor(second.port, replaced)).length > 0, true)
   })
 })
 
-describe('session ids', () => {
+describe('reading the token file', () => {
+  const file = (): string => join(dir, WINDOW_TOKEN_NAME)
+  const good = 'G'.repeat(43)
+  const invalidFile = { state: 'invalid', cause: 'file' }
+  const invalidFolder = { state: 'invalid', cause: 'folder' }
+  beforeEach(async () => {
+    await chmod(dir, 0o700)
+  })
+
+  it('accepts a private regular file that holds exactly a token', async () => {
+    await writeFile(file(), good, { mode: 0o600 })
+    assert.deepEqual(await keptToken(dir, nodeFiles), { state: 'ok', token: good })
+  })
+
+  it('rejects a missing file', async () => {
+    assert.deepEqual(await keptToken(dir, nodeFiles), invalidFile)
+  })
+
+  it('rejects a symlink, even to a good private token', async () => {
+    const target = join(dir, 'elsewhere')
+    await writeFile(target, good, { mode: 0o600 })
+    await symlink(target, file())
+    assert.deepEqual(await keptToken(dir, nodeFiles), invalidFile)
+  })
+
+  it('rejects a file owned by another user', async () => {
+    await writeFile(file(), good, { mode: 0o600 })
+    const mine = process.getuid?.() ?? 0
+    assert.deepEqual(await keptToken(dir, nodeFiles, mine + 1), invalidFolder)
+  })
+
+  it("rejects a file whose handle says another owner, in a folder that is the owner's", async () => {
+    await writeFile(file(), good, { mode: 0o600 })
+    const mine = process.getuid?.() ?? 0
+    // the folder check and the file check both read the owner; make only the file differ by judging it as another user
+    const folderOnly = await keptToken(
+      dir,
+      {
+        ...nodeFiles,
+        stat: async (p) => {
+          const info = await nodeFiles.stat(p)
+          return info === undefined ? info : { ...info, uid: mine + 1 }
+        },
+      },
+      mine + 1,
+    )
+    assert.deepEqual(folderOnly, invalidFile)
+  })
+
+  it('rejects a group- or world-readable file', async () => {
+    for (const mode of [0o640, 0o604, 0o644, 0o660]) {
+      await writeFile(file(), good, { mode: 0o600 })
+      await chmod(file(), mode)
+      assert.deepEqual(await keptToken(dir, nodeFiles), invalidFile, mode.toString(8))
+    }
+  })
+
+  it('rejects a token of the wrong shape, however close', async () => {
+    for (const text of ['G'.repeat(42), 'G'.repeat(44), `${good}\n`, `${'G'.repeat(42)}+`, '']) {
+      await writeFile(file(), text, { mode: 0o600 })
+      assert.deepEqual(await keptToken(dir, nodeFiles), invalidFile, JSON.stringify(text.length))
+    }
+  })
+
+  it('answers unreadable when opening fails for a reason that says nothing about the file', async () => {
+    await writeFile(file(), good, { mode: 0o600 })
+    for (const code of ['EIO', 'EMFILE']) {
+      const failing = (() =>
+        Promise.reject(Object.assign(new Error('fails'), { code }))) as unknown as typeof fsOpen
+      assert.deepEqual(
+        await keptToken(dir, nodeFiles, process.getuid?.(), failing),
+        { state: 'unreadable' },
+        code,
+      )
+    }
+  })
+
+  it('refuses to start on a 0755 folder, and says how to fix that folder', async () => {
+    await chmod(dir, 0o755)
+    await assert.rejects(
+      nodeWindow({ folder: dir, files: nodeFiles }).token(),
+      new RegExp(`must belong to you with no access for others; run .chmod 700 ${dir}.`),
+    )
+    await chmod(dir, 0o700)
+    await writeFile(file(), good, { mode: 0o600 })
+    assert.equal(await nodeWindow({ folder: dir, files: nodeFiles }).token(), good)
+  })
+
+  it('does not wait on a pipe in place of the token file', { timeout: 5000 }, async (t) => {
+    const made = await nodeProcesses
+      .run('mkfifo', [file()], { cwd: dir, env: { PATH: process.env.PATH }, timeoutMs: 5000 })
+      .catch(() => undefined)
+    if (made === undefined || made.exit.code !== 0) {
+      t.skip('mkfifo is not available')
+      return
+    }
+    assert.deepEqual(await keptToken(dir, nodeFiles), invalidFile)
+  })
+
+  it("rejects a state folder that others can see into, can write, or that is not the owner's, and a missing one or that is not the owner's, and a missing one", async () => {
+    await writeFile(file(), good, { mode: 0o600 })
+    for (const mode of [0o770, 0o707, 0o777, 0o755, 0o750, 0o705]) {
+      await chmod(dir, mode)
+      assert.deepEqual(await keptToken(dir, nodeFiles), invalidFolder, mode.toString(8))
+    }
+    await chmod(dir, 0o700)
+    assert.deepEqual(await keptToken(dir, nodeFiles, (process.getuid?.() ?? 0) + 1), invalidFolder)
+    assert.deepEqual(await keptToken(join(dir, 'nope'), nodeFiles), invalidFolder)
+  })
+
+  it('a running service issues a new token and refuses the old cookie when the file is deleted or made readable to others', async () => {
+    let now = Date.parse('2026-11-25T21:00:00Z')
+    const running = await serve(undefined, PAGE_FOLDER, () => now)
+    const posted = await redeem(running.port, running.token)
+    const cookie = (posted.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
+    const read = (): Promise<Answer> =>
+      call(running.port, { method: 'GET', path: '/api/health', headers: { Cookie: cookie } })
+    assert.equal((await read()).status, 200)
+    await rm(file())
+    now += 1000
+    assert.equal((await read()).status, 403)
+    const second = (await readFile(file(), 'utf8')).trim()
+    assert.notEqual(second, running.token)
+    assert.equal((await stat(file())).mode & 0o777, 0o600)
+    // a cookie signed with the new token works, then the file is opened to others
+    const reopened = await redeem(running.port, second)
+    const cookie2 = (reopened.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
+    const read2 = (): Promise<Answer> =>
+      call(running.port, { method: 'GET', path: '/api/health', headers: { Cookie: cookie2 } })
+    assert.equal((await read2()).status, 200)
+    await chmod(file(), 0o644)
+    now += 1000
+    assert.equal((await read2()).status, 403)
+    assert.equal((await stat(file())).mode & 0o777, 0o600)
+    assert.notEqual((await readFile(file(), 'utf8')).trim(), second)
+  })
+})
+
+describe('random ids', () => {
   it('are 43 base64url characters of 32 random bytes, a new one every time', () => {
-    const ids = new Set(Array.from({ length: 50 }, () => newSessionId()))
+    const ids = new Set(Array.from({ length: 50 }, () => randomId()))
     assert.equal(ids.size, 50)
     for (const id of ids) assert.match(id, /^[A-Za-z0-9_-]{43}$/)
+  })
+})
+
+describe('the session MAC', () => {
+  it('is HMAC-SHA256 as 43 base64url characters, different for another key or text', () => {
+    const mac = hmacBase64Url('key', 'text')
+    assert.match(mac, /^[A-Za-z0-9_-]{43}$/)
+    assert.equal(mac, hmacBase64Url('key', 'text'))
+    assert.notEqual(mac, hmacBase64Url('key2', 'text'))
+    assert.notEqual(mac, hmacBase64Url('key', 'text2'))
   })
 })
 

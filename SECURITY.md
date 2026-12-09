@@ -64,16 +64,23 @@ request that PRowlet refuses with a clear message.
 that comes next. Its threat model:
 
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
-  `~/.prowlet/window-token` (mode 0600), replaced by a new one at every `start`. It never goes to a browser. `prowlet open`
+  `~/.prowlet/window-token` (mode 0600), kept across restarts (it signs the window's session cookie), replaced by `prowlet window sign-out`, and replaced by the service itself when the file goes missing or stops being the owner's private regular file (the service refuses a symlink and reads the file without following links, and keeps no window session while `~/.prowlet` does not belong to the owner with no access for others (`chmod 700 ~/.prowlet`)). It never goes to a browser. `prowlet open`
   reads it and gets a **one-time code** from the service (32 random bytes, valid 60 seconds, usable once, at most 4 waiting,
   kept in memory). It writes a **launcher file** (`window-open-<id>.html`, mode 0600, the id an HMAC of the code keyed by the token, so the file name, which another account can see on the browser's command line, reveals nothing about the code) into the state folder, which it
-  first checks is owned by the user and mode 0700 (if the state folder is a symlink it follows it and checks the folder the
-  link leads to; it also checks the token file is the user's and private, and refuses with
+  first checks belongs to the user with no group or other permission bit (if the state folder is a symlink it follows it and checks the folder the
+  link leads to; it reads the token with the service's own reader, which opens the file once without following links or waiting on a pipe, and refuses with
   a sentence otherwise), and starts the browser at that file. The file holds a form that posts the code to `POST /open`;
-  the service spends the code and answers `303` to `/` with a random session id (32 random bytes, kept in memory, valid 12
-  hours, at most 16 alive, the oldest dropped first) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie. Every `/api`
-  request needs a live session id, compared in constant time. A restart ends every session and every code. The old swap
-  of the token itself for a session was removed: nothing needs it any more.
+  the service spends the code and answers `303` to `/` with a signed session (`v1.<issue time>.<HMAC-SHA256 of the issue time keyed by the token>`, kept
+  nowhere, valid 12 hours, renewed while the window is in use) in an `HttpOnly; SameSite=Strict; Max-Age=43200` cookie.
+  Every `/api` request needs a session whose MAC matches, compared in constant time. A restart ends every code but no
+  session. The old swap of the token itself for a session was removed: nothing needs it any more.
+- **What a copied session cookie can do, and for how long.** It opens every `/api` route from a program that can send
+  the headers a browser would, until 12 hours pass without use, or `prowlet window sign-out` runs, or the token file goes
+  missing or loses its privacy (any of which issues a new token and refuses every earlier cookie). It survives a
+  restart, an upgrade and a reboot. The token in the state folder is a long-lived credential at rest, in backups too:
+  whoever reads it can mint codes and sign cookies. A browser sends a `127.0.0.1` cookie to every local port, so another
+  local web page server the browser visits could see the cookie for that long; this is why the cookie is `HttpOnly` and
+  `SameSite=Strict` and every API route also checks `Sec-Fetch-Site`, `Origin` and `Host`.
 - **`POST /open` is a top-level form navigation only.** It accepts a request only when `Sec-Fetch-Mode` is `navigate`,
   `Sec-Fetch-Dest` is `document`, `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own
   form for a pasted address), `Origin` is `null` or the page's own origin, the content type is a form and the body is one
@@ -154,7 +161,7 @@ that comes next. Its threat model:
   of `application/json` with a body of exactly `{}` (a plain HTML form can only send a form, multipart or text type, and a
   cross-site script that sends JSON needs a CORS preflight that the service never answers). The path names the pull
   request and the store must know it. A program that is not a browser can set all of those headers, but it needs a live
-  session id, which only the owner's own browser has.
+  session cookie, which only the owner's own browser has.
 - **Same-user programs** on the Mac can read the token file as the owner can; that is outside the model, as is a
   compromised account.
 - **Availability:** at most 32 connections, each destroyed after 5 seconds without a byte (a connection that sends nothing is closed at 5 seconds; a
