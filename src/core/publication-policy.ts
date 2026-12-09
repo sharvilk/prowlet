@@ -11,6 +11,8 @@
 // never text from the model or the pull request.
 // A repository whose `publish` is "post" gets a `comment` (a submitted Comment review) where the same
 // review would otherwise be a draft or silent; every needs-you reason still holds a private draft.
+// A review whose text was redacted is decided like any other: the markers stand in the text, and the
+// redaction count never changes the decision (the owner is told which kinds were replaced).
 
 import { approvalBlock, approvalFactsNow } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
@@ -63,7 +65,6 @@ export const NEEDS_YOU_SUMMARIES: Record<NeedsYouReason, string> = {
     'The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure).',
   files_not_ordinary:
     'The change touches files outside ordinary source, tests and docs, so it needs your own review.',
-  redactions: 'The review text had to be redacted, so it needs your own review.',
 }
 
 /**
@@ -88,7 +89,6 @@ export const DRAFT_ALLOWED: Record<NeedsYouReason, boolean> = {
   head_moved: false,
   pretrust_hit: false,
   too_big: false,
-  redactions: false,
   inconsistent_verdict: false,
   gate_reasons: true,
   gate_stop: true,
@@ -309,7 +309,6 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
   if (input.currentHead !== verdict.reviewedHead) return needsYou('head_moved')
   if (input.preTrust.hit || input.preTrust.signals.length > 0) return needsYou('pretrust_hit')
   if (verdict.tooBig) return needsYou('too_big')
-  if (verdict.redactions > 0) return needsYou('redactions')
   if (verdict.reasons.includes(FORBIDDEN_TOOL_REASON)) return needsYou('steered_tool_call')
   if (verdict.reasons.length > 0) return needsYou('gate_reasons')
   if (verdict.gate === 'PASS' && verdict.blocking > 0) return needsYou('inconsistent_verdict')

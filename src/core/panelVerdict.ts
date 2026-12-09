@@ -18,7 +18,8 @@
 //                   findings    with `fold_duplicates` (on by default) findings the cross-examiner called the same
 //                               problem, inside one group, are one entry in these lists (the others are named by
 //                               the publisher); the counts above are still made from every finding
-//                   redactions  secrets and home paths the cleaning removed from the model's text
+//                   redactions  secrets and home paths the cleaning replaced with markers in the model's text, with
+//                               the same count by kind (`redactionKinds`); neither changes the decision
 //                   tooBig      false: a diff too big for a review ends before the panel runs
 //
 // A result that contradicts itself (a PASS with a blocking finding, a blocking nit) is not trusted and
@@ -161,6 +162,7 @@ export function panelVerdict(
       riskFiles: panel.riskFiles.map((file) => file.path),
       lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
       redactions: secrets + homePaths,
+      redactionKinds: panel.signals.redactionKinds,
       tooBig: false,
     },
   }

@@ -144,6 +144,8 @@ type Shared = {
   nitDetail?: NitDetail
   /** `[publishing] diagrams`: a posted Comment carries a finding's diagram (true, the default) or leaves it out. A draft always has it. */
   diagrams?: boolean
+  /** True when some of the review's text was replaced with a REDACTED marker: the body says so in one neutral line, never naming a kind or a count. */
+  redacted?: boolean
   /** The owner's login, for the footer. */
   ownerLogin: string
   /** The signed-in account. */
@@ -287,6 +289,10 @@ export const NOT_POSTED_SUMMARIES: Readonly<Record<NotPostedWhy, string>> = {
   unreadable:
     'The check right before posting could not be made, so the review stays a private draft for you to send.',
 }
+
+/** The one closing line of a body whose text had something replaced; it names neither a kind nor a count. */
+export const REDACTED_LINE =
+  'Some text that looked like a secret or a local path was replaced with a REDACTED marker.'
 
 export const SENTENCES = {
   drafted: 'a private draft review was left for the owner to check and send',
@@ -675,6 +681,7 @@ function render(
     lines.push('', `**${title}**`, '')
     lines.push(items.map((item) => listItem(input, item, full.has(item), kind)).join('\n\n'))
   }
+  if (input.redacted) lines.push('', REDACTED_LINE)
   lines.push('', ...footerLines(input, posted, fit))
   // The marker comes last, after every other line, so that it is the last non-blank line.
   const text = lines.join('\n').replace(/<!--/g, '&lt;!--')
@@ -774,6 +781,7 @@ type ReadInput = Omit<Shared, 'readPull'> & {
   } | null
   nitDetail: NitDetail
   diagrams: boolean
+  redacted: boolean
   /** What the summary's first line says: an approval, a short "no blocking findings" Comment, or the findings. */
   headline: 'approved' | 'short' | 'findings'
   /** Why a short Comment is not an approval. */
@@ -922,6 +930,8 @@ function readInput(given: PublishInput): ReadInput | null {
     )
       return null
     if (diagrams !== undefined && typeof diagrams !== 'boolean') return null
+    const { redacted } = given as unknown as Record<string, unknown>
+    if (redacted !== undefined && typeof redacted !== 'boolean') return null
     const lenses = stringList(lensesRan)
     const skipped = stringList(notOpened)
     const gone = stringList(deleted)
@@ -986,6 +996,7 @@ function readInput(given: PublishInput): ReadInput | null {
       footerFiles: footerFiles ?? null,
       nitDetail: nitDetail ?? 'short',
       diagrams: diagrams ?? true,
+      redacted: redacted === true,
       stateNotes: notes,
       ...(teamNote === undefined ? {} : { team: teamNote }),
       ownerLogin,

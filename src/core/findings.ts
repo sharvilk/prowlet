@@ -28,10 +28,12 @@ import {
   unwrapGenerated,
   renderProse,
 } from './markup.js'
+import type { RedactionKinds } from './redact.js'
 import {
   HOME_EVIDENCE_REMOVED,
   SECRET_EVIDENCE_REMOVED,
   hasHomePath,
+  addKinds,
   redactHomePaths,
   redactSecrets,
 } from './redact.js'
@@ -71,6 +73,11 @@ export type TextSignals = {
    * dropped). Not a sign of a leak by itself: a route such as `/users/42` reads as one.
    */
   homePaths: number
+  /**
+   * How many values each kind of marker replaced (`secret`, `github-token`, `home-path`, ...), never the values.
+   * The counts add up to `secrets + homePaths`.
+   */
+  redactionKinds: RedactionKinds
   /** Bare addresses (URLs, `//host`, `www.`, mail addresses) removed from prose. */
   linksRemoved: number
   /** Invisible and bidirectional characters removed. */
@@ -82,6 +89,7 @@ export type TextSignals = {
 export const NO_SIGNALS: TextSignals = {
   secrets: 0,
   homePaths: 0,
+  redactionKinds: {},
   linksRemoved: 0,
   hiddenChars: 0,
   diagramsDropped: 0,
@@ -91,6 +99,7 @@ export function addSignals(a: TextSignals, b: TextSignals): TextSignals {
   return {
     secrets: a.secrets + b.secrets,
     homePaths: a.homePaths + b.homePaths,
+    redactionKinds: addKinds(a.redactionKinds, b.redactionKinds),
     linksRemoved: a.linksRemoved + b.linksRemoved,
     hiddenChars: a.hiddenChars + b.hiddenChars,
     diagramsDropped: a.diagramsDropped + b.diagramsDropped,
@@ -228,6 +237,7 @@ function cleanProse(input: string, singleLine: boolean): Scrubbed | null {
     const done = cleanOnce(text)
     signals.secrets += done.secrets
     signals.homePaths += done.homePaths
+    signals.redactionKinds = addKinds(signals.redactionKinds, done.kinds)
     signals.linksRemoved += done.linksRemoved
     const next = tidy(done.text)
     const settled = next === text
@@ -238,7 +248,13 @@ function cleanProse(input: string, singleLine: boolean): Scrubbed | null {
   return leaks(written) ? null : { text: written, signals }
 }
 
-type Round = { text: string; secrets: number; homePaths: number; linksRemoved: number }
+type Round = {
+  text: string
+  secrets: number
+  homePaths: number
+  kinds: RedactionKinds
+  linksRemoved: number
+}
 
 function cleanOnce(input: string): Round {
   const text = removeSuggestionFences(input)
@@ -249,6 +265,7 @@ function cleanOnce(input: string): Round {
     text: addresses.text,
     secrets: secrets.count,
     homePaths: paths.count,
+    kinds: addKinds(secrets.kinds, paths.kinds),
     linksRemoved: addresses.count,
   }
 }
@@ -264,17 +281,23 @@ function cleanCode(input: string, keepIndent = false): Scrubbed {
   const signals = { ...NO_SIGNALS, hiddenChars: hidden.count }
   const decoded = stripHidden(decodeProse(hidden.text))
   if (hasHomePath(hidden.text) || hasHomePath(decoded.text)) {
-    return { text: HOME_EVIDENCE_REMOVED, signals: { ...signals, homePaths: 1 } }
+    return {
+      text: HOME_EVIDENCE_REMOVED,
+      signals: { ...signals, homePaths: 1, redactionKinds: { 'home-path': 1 } },
+    }
   }
   if (decoded.text !== hidden.text) {
     const seen = redactSecrets(decoded.text)
     if (seen.count > 0) {
-      return { text: SECRET_EVIDENCE_REMOVED, signals: { ...signals, secrets: seen.count } }
+      return {
+        text: SECRET_EVIDENCE_REMOVED,
+        signals: { ...signals, secrets: seen.count, redactionKinds: seen.kinds },
+      }
     }
   }
   const plain = redactSecrets(hidden.text)
   const text = keepIndent ? trimDiagram(plain.text) : plain.text.trim()
-  return { text, signals: { ...signals, secrets: plain.count } }
+  return { text, signals: { ...signals, secrets: plain.count, redactionKinds: plain.kinds } }
 }
 
 /** A diagram's lines with trailing space removed and blank lines at its start and end dropped; indentation stays. */

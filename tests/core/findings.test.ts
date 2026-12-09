@@ -297,6 +297,7 @@ describe('validateFindings: text is cleaned', () => {
     assert.deepEqual(f?.signals, {
       secrets: 1,
       homePaths: 0,
+      redactionKinds: { 'github-token': 1 },
       linksRemoved: 0,
       hiddenChars: 3,
       diagramsDropped: 0,
@@ -324,6 +325,7 @@ describe('validateFindings: text is cleaned', () => {
       assert.deepEqual(r.value.signals, {
         secrets: 2,
         homePaths: 0,
+        redactionKinds: { 'github-token': 1, 'aws-access-key': 1 },
         linksRemoved: 0,
         hiddenChars: 1,
         diagramsDropped: 0,

@@ -10,14 +10,31 @@
 // had something it should never have had, while a home path is often only a route such as `/users/42`.
 // A marker holds no bracket, parenthesis or backtick, so it cannot help build a link or a code span.
 //
+// A hit does not stop a review: the text keeps its marker and the count per kind (never the value) is
+// recorded and shown to the owner. A quoted value in a key = value pair that is plainly not a secret (it
+// holds a word such as fake, dummy or example, is only a template reference, a date or a number) is left
+// alone; the name never excuses a value, and `test`, `mock` or `sample` alone do not either.
+//
 // Known limits: a bare 40-character AWS secret with no `aws` word and no access key id near it passes
 // (matching every 40-character base64 string would hide ordinary hashes and ids); a raw `@` inside a
 // URL password ends it early; a generic `sk-` key directly after a letter or digit passes.
 //
-// It is a list of shapes, not a proof: a secret in a shape not listed here passes. A count above zero
-// is itself a signal worth acting on, because the model should never have had a secret to quote.
+// It is a list of shapes, not a proof: a secret in a shape not listed here passes. A quoted value that
+// holds a placeholder word passes the key = value rule even when it is real, and so does one that is
+// only digits. A count above zero is a signal worth a look, because the model should rarely have a
+// secret to quote; it is recorded and shown to the owner, and the review goes on.
 
-export type Redacted = { text: string; count: number }
+/** How many values were replaced by each kind of marker (`secret`, `github-token`, `home-path`, ...). */
+export type RedactionKinds = Record<string, number>
+
+export type Redacted = { text: string; count: number; kinds: RedactionKinds }
+
+/** The two counts added together, kind by kind. */
+export function addKinds(a: RedactionKinds, b: RedactionKinds): RedactionKinds {
+  const out: RedactionKinds = { ...a }
+  for (const [kind, n] of Object.entries(b)) out[kind] = (out[kind] ?? 0) + n
+  return out
+}
 
 const mark = (kind: string): string => `REDACTED-${kind}`
 
@@ -106,6 +123,23 @@ const ASSIGNMENT =
   /\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|auth|credential|private[_-]?key)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*)(?:(["'])([^"'\n]+)\3|([^\s"',;)]{8,}))/gi
 const SHORT_QUOTED_NAME = /(?:password|passwd|secret)$/i
 
+// A quoted value that is plainly not a secret: it says so in a word, is a template reference, a date or a number.
+const PLACEHOLDER_WORD =
+  /fake|dummy|example|placeholder|changeme|redacted|your[_-]?(?:key|token|secret|password)/i
+const TEMPLATE_REFERENCE = /^(?:\$\{[^}]*\}|\{\{[^}]*\}\}|<[^<>]*>|\$[A-Za-z_]\w*|%[A-Za-z_]\w*%)$/
+const ISO_DATE =
+  /^\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?$/
+const PLAIN_NUMBER = /^[+-]?\d+(?:\.\d+)?$/
+
+function plainlyNotASecret(value: string): boolean {
+  return (
+    PLACEHOLDER_WORD.test(value) ||
+    TEMPLATE_REFERENCE.test(value) ||
+    ISO_DATE.test(value) ||
+    PLAIN_NUMBER.test(value)
+  )
+}
+
 // Where the home folder is named. Each pattern takes the path to the end of its word; a name in
 // /Users/<name> or /home/<name> may hold up to three words with spaces when a "/" follows them.
 const TAIL = String.raw`[^\s'"\x60<>)\]]`
@@ -146,19 +180,22 @@ function replaceAll(text: string, pattern: RegExp, kind: string): Redacted {
     count++
     return mark(kind)
   })
-  return { text: out, count }
+  return { text: out, count, kinds: count === 0 ? {} : { [kind]: count } }
 }
 
 function redactSecretsOnce(input: string): Redacted {
   let text = input
   let count = 0
+  let kinds: RedactionKinds = {}
   const add = (done: Redacted) => {
     text = done.text
     count += done.count
+    kinds = addKinds(kinds, done.kinds)
   }
   // First, while the key id that locates the secret is still in the text.
   text = text.replace(AWS_PAIR, (_all, key: string) => {
     count++
+    kinds = addKinds(kinds, { 'aws-secret-key': 1 })
     return key + mark('aws-secret-key')
   })
   for (const rule of RULES) add(replaceAll(text, rule.pattern, rule.kind))
@@ -170,11 +207,13 @@ function redactSecretsOnce(input: string): Redacted {
       if (quote !== undefined && value.length < 6 && !SHORT_QUOTED_NAME.test(name)) return all
       // An unquoted value is only taken as a secret when it looks like one: it holds a digit.
       if (quote === undefined && !/\d/.test(value)) return all
+      if (quote !== undefined && plainlyNotASecret(value)) return all
       count++
+      kinds = addKinds(kinds, { secret: 1 })
       return `${name}${glue}${quote ?? ''}${mark('secret')}${quote ?? ''}`
     },
   )
-  return { text, count }
+  return { text, count, kinds }
 }
 
 /**
@@ -185,13 +224,15 @@ function redactSecretsOnce(input: string): Redacted {
 export function redactSecrets(input: string): Redacted {
   let text = input
   let count = 0
+  let kinds: RedactionKinds = {}
   for (let round = 0; round < 5; round++) {
     const done = redactSecretsOnce(text)
     count += done.count
+    kinds = addKinds(kinds, done.kinds)
     if (done.text === text) break
     text = done.text
   }
-  return { text, count }
+  return { text, count, kinds }
 }
 
 /** True when the text names a path in a home folder. */
@@ -211,7 +252,7 @@ export function redactHomePaths(input: string): Redacted {
       return HOME_MARK
     })
   }
-  return { text, count }
+  return { text, count, kinds: count === 0 ? {} : { 'home-path': count } }
 }
 
 /** What stands in for a quoted piece of code that came from the owner's home folder. */

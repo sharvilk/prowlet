@@ -226,9 +226,13 @@ describe('the panel verdict', () => {
       ['nothing', {}, 'clean_pass_not_approved'],
       ['a refused tool call', { outcome: outcomeOf({ forbiddenRefused: 1 }) }, 'steered_tool_call'],
       [
-        'a redaction',
-        { outcome: outcomeOf({ signals: { ...NO_SIGNALS, secrets: 1 } }) },
-        'redactions',
+        'a redaction (decided like any other review)',
+        {
+          outcome: outcomeOf({
+            signals: { ...NO_SIGNALS, secrets: 1, redactionKinds: { secret: 1 } },
+          }),
+        },
+        'clean_pass_not_approved',
       ],
       [
         'an unread file (information only)',
@@ -467,11 +471,6 @@ describe('publishing a review: each decision row', () => {
     const cases: [string, Setup, string][] = [
       ['a fork', { pull: { head: HEAD, headRepo: 'fork' } }, 'fork'],
       ['teams that cannot be listed', { teamIds: null }, 'teams_not_listable'],
-      [
-        'a redaction',
-        { outcome: outcomeOf({ kept: [blocker()], signals: { ...NO_SIGNALS, secrets: 1 } }) },
-        'redactions',
-      ],
       [
         'no known viewer',
         { login: null, outcome: outcomeOf({ kept: [blocker()] }) },

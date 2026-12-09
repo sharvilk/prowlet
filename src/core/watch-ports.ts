@@ -104,8 +104,13 @@ export type KeptFinding = {
   tiebreak?: { severity: string; reason: string }
 }
 
-/** Which changed files the review opened. */
+/**
+ * Which changed files the review opened, and what the cleaning replaced in its text. The stored JSON holds both so
+ * that no column is needed for the second.
+ */
 export type KeptCoverage = {
+  /** How many values each kind of marker replaced in the review's text (`secret`, `home-path`, ...), never the values. Absent when none, and on a record made before kinds were kept (kinds unknown). */
+  redactionKinds?: Record<string, number>
   /** Files a Read opened with every changed hunk inside the lines read. */
   readInFull: string[]
   /** Files read in part or not opened: the review worked from the diff alone for these. */

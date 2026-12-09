@@ -12,6 +12,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Changed
 
+- A review whose text had a secret or a home path replaced by a `REDACTED` marker is no longer handed over with nothing
+  to read. It posts with the markers (under `publish = "post"`), writes its private draft otherwise, and may be approved
+  when every other gate passes. The Comment gets one neutral closing line that something was replaced (no kind, no
+  count), and your notice says how many values and which kinds (`secret ×2`, `home-path ×1`), never the values. The
+  kept record stores the kinds.
 - Findings are concise. Every finder is told to give a title of one line (about 90 characters) and a body of at most
   three short sentences (what breaks, the concrete case, what to do; one sentence for a nit), and the verifier,
   cross-examination and tie-break reasons are one or two sentences. A posted nit is now one line, its place and title
@@ -50,6 +55,13 @@ release. This file is not part of the npm package; each GitHub release quotes it
   `sensitive_files = "hold"` or `unusual_files = "hold"` in a repository's entry to keep the old hand-over (both are
   allowed on an `owner/*` entry, and `config.toml` refuses any other value). `prowlet approvals status` and `prowlet doctor`
   show either one when it is `"hold"`.
+
+### Fixed
+
+- Quoted fake values no longer count as secrets: a quoted value next to a secret-like name that holds `fake`, `dummy`,
+  `example`, `placeholder`, `changeme`, `redacted` or `your-key`, is only a template reference (`${X}`, `{{x}}`, `<x>`,
+  `$X`, `%X%`), or is an ISO date or a plain number is left alone. Real token shapes and other quoted values are still
+  replaced.
 
 ## [0.1.0-beta.8] - 2026-12-09
 

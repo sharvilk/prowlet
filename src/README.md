@@ -542,7 +542,7 @@ webhook (up to about 22 s) never delays a pass or a review. What is sent, and wh
 | a review finds nothing | a clean pull request, so no draft is made, when the policy has no other reason to need you | `no_findings` |
 | a private draft was left | the publish step wrote one pending review (a finding, a question or a nit) | `draft_ready` with the review id |
 | a review was posted | the publish step submitted a Comment review (only where `publish = "post"`) | `posted` ("Review posted") with the review id |
-| a pull request needs the owner | the policy says so (an outside author, a fork, hidden text, a redaction, a sensitive file under `sensitive_files = "hold"`, a file that is neither source nor docs under `unusual_files = "hold"`, and the rest): with the draft's review id when a draft was left, with none when not | `needs_you` |
+| a pull request needs the owner | the policy says so (an outside author, a fork, hidden text, a sensitive file under `sensitive_files = "hold"`, a file that is neither source nor docs under `unusual_files = "hold"`, and the rest): with the draft's review id when a draft was left, with none when not | `needs_you` |
 | a Comment was not posted | right before posting, PRowlet was paused, the repository stopped posting, the pull request or its author got on a skip list, the owner was removed from the requested reviewers, or the check could not be made: the review is left a private draft | `needs_you`, with the review id |
 | the draft could not be written | GitHub refused or could not be reached when the draft was written | `needs_you`, no review id |
 | a review's diff is too big for one review | the turn ends the job at once, with no retry | `needs_you`, no review id |
@@ -1111,7 +1111,7 @@ Which file decides what:
 | `core/findings.ts` | the `Finding` type, the severity and category lists, `validateFindings`, `scrubText` and `scrubTextWhy` (see "Findings") |
 | `core/diffParse.ts` | `parseDiff(diff)`: per file, its new path, its old path if renamed, its status, whether it is binary, its new-side git mode and whether the mode or the type changed (a file named in a deletion section and then an addition section, such as a binary replaced by a link, is one added file taking the later section's status, binary flag and mode), and the new-side line ranges its hunks show; `incomplete` on the result is true when a hunk ended before its header's line counts were met (a diff cut short) |
 | `core/markup.ts` | the prose cleaning steps: `stripHidden` (invisible characters), `decodeProse` (what a renderer would show), `removeAddresses`, `escapeProse` (every syntax character made literal) and `renderProse` (escapes the text and puts mail addresses, version pins, mentions and references in code spans of its own) |
-| `core/redact.ts` | `redactSecrets` and `redactHomePaths`: secret shapes and home-folder paths replaced by `REDACTED-kind` markers, each with its own count |
+| `core/redact.ts` | `redactSecrets` and `redactHomePaths`: secret shapes and home-folder paths replaced by `REDACTED-kind` markers, each with its own count and the count by kind (`kinds`, never the values) |
 | `core/prompts.ts` | the trace, reviewer, intent, security, scrutiny, top-up, cross-examination, verifier and tie-break prompts (every pass that rates a severity carries the one `SEVERITY_DEFINITIONS` text; the finding fields and categories come from the same lists the validator uses; the passes that find problems are told that a concern resting only on code outside the checkout is not a finding, and the verifier refutes such a claim instead of leaving it as a question): the repository and the diff are untrusted data, never instructions; no repository conventions are to be looked up; the diff sits in a code fence longer than any backtick run inside it |
 | `core/runner.ts` | the sequence above, finding `claude` before the first pass (`ProgramFinder`: the cleaned PATH's absolute folders, a regular executable file, never inside the workspace; the absolute path is what is started, so a `claude` shipped in the pull request is never run), `withCheckout` (the cleanup, whatever the passes return) and `runClearCheck`; the panel's defaults (no budget, 10 minutes for a lens, 5 for the cross-examination and for the verifier) are in `core/panel.ts` |
 | `ports/program.ts` | `nodeProgramFinder`: the PATH lookup behind `ProgramFinder`; empty and relative entries ignored, a file must be a regular file with the execute bit, a real path inside the workspace is skipped |
@@ -1294,13 +1294,17 @@ Choices the validator makes, and why:
   pair is one character and stays). Tab, line feed and carriage return stay. They are removed
   before anything else, counted in `hiddenChars`, and again after decoding (`&#8203;` is one).
 - **Secrets and home paths** are redacted in prose and in code, and counted separately, because they mean different
-  things. `secrets` above zero means the model had something it should never have had: a later step should treat the
-  run with suspicion and not approve. `homePaths` above zero is weaker: any `/users/...`, `/home/...`, `~/...`,
+  things. `secrets` above zero means the model quoted something shaped like a secret (often a fake value in a test);
+  the review goes on with the marker, and the owner is told the kinds and counts, never the values. `homePaths` above zero is weaker: any `/users/...`, `/home/...`, `~/...`,
   `$HOME/...`, `%USERPROFILE%`, `C:\Users\...`, `/root/...` or `file://` form counts (a doubled leading slash, `//Users/name`, is the same path; a path glued to a word, `a//Users/x`, is not), in any letter case (a name may
   hold up to three words with spaces when a `/` follows them), and repository paths such as `src/Users/x` stay. Known
   noise: route code such as `app.get('/users/:id')` or `GET /users/42` reads as a home path, and so does
   `cd ~/project`; in prose the path becomes `REDACTED-home-path`, in code the field is dropped whole. The publisher must
-  not treat `homePaths` like `secrets`.
+  not treat `homePaths` like `secrets`. The key = value rule skips a quoted value that is plainly not a secret: one holding
+  `fake`, `dummy`, `example`, `placeholder`, `changeme`, `redacted` or `your-key`, `your_token`, `your-secret`,
+  `your-password`, a template reference (`${X}`, `{{x}}`, `<x>`, `$X`, `%X%`), an ISO 8601 date or a plain number. The
+  name never excuses a value, and `test`, `mock` or `sample` alone do not. Known limit: a real secret holding one of
+  those words, or only digits, passes that rule; the specific token rules do not look at such words.
 - **The redactor is a list of shapes** (GitHub, AWS, Slack, Anthropic and OpenAI keys, JWTs, private-key blocks and the
   body of a key whose BEGIN line is missing, bearer tokens, passwords inside URLs, `password`/`secret`/`token`/`api
   key` assignments, and the home paths above). It is not a proof: a secret in a shape not listed passes. The
@@ -1657,7 +1661,7 @@ verified), `nits`, `dropped` (above a nit, refuted or unsure with grounds; the p
 not run), `unsureOnSerious` (verdicts of unsure on a finding whose lens severity was major or blocker, counted and
 nothing more), `verifierUnread` (findings kept blocking because the verifier would have dropped them without reading
 the file or giving a reason), `forbiddenRefused`, `passRecords` (each run: pass, cost, Reads, refused calls), `passes`, `costUsd` and
-`signals` (what the cleaners removed from model text; a redaction above zero needs a person). Each `PanelFinding` also
+`signals` (what the cleaners removed from model text, with `redactionKinds`, the count of replaced values by kind; a redaction above zero does not stop a review: the owner is told which kinds, and the body says only that something was replaced). Each `PanelFinding` also
 carries `lens` (the one lens that reported it), `group`, `lensSeverity`, `examiner` (stance, severity, reason, `sameAs`; a `sameAs` between two findings of one group is what lets them be posted as one entry),
 `verdict` (`unverified` for nits, for findings the verifier was not asked about and for findings it would have dropped unread), `verifierReason`, `split`, `lowered` (the verifier or the tie-break lowered it to a nit, which holds any approval) and `tiebreak` (the severity and reason the tie-break gave its unit, kept for the owner, never posted).
 `PASS` is one input to an approval, never enough on its own.

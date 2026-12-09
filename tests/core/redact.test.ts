@@ -138,7 +138,60 @@ describe('redactSecrets', () => {
     const once = redactSecrets(chain)
     assert.equal(once.count, 3)
     assert.ok(!once.text.includes(secrets.awsSecret.slice(0, 20)))
-    assert.deepEqual(redactSecrets(once.text), { text: once.text, count: 0 })
+    assert.deepEqual(redactSecrets(once.text), { text: once.text, count: 0, kinds: {} })
+  })
+
+  it('counts every hit by kind, never by value', () => {
+    const r = redactSecrets(`${secrets.github} ${secrets.awsKey} password: "hunter2hunter2"`)
+    assert.deepEqual(r.kinds, { 'github-token': 1, 'aws-access-key': 1, secret: 1 })
+    assert.equal(
+      Object.values(r.kinds).reduce((a, b) => a + b, 0),
+      r.count,
+    )
+    assert.equal(redactHomePaths('see /Users/jo/app and ~/x/y').count, 2)
+    assert.deepEqual(redactHomePaths('see /Users/jo/app and ~/x/y').kinds, { 'home-path': 2 })
+    assert.deepEqual(redactSecrets('nothing here').kinds, {})
+  })
+
+  it('leaves a quoted value that is plainly not a secret, and still redacts the real ones', () => {
+    for (const text of [
+      "FAKE_API_TOKEN = 'fake-token-for-tests'",
+      'api_key: "your-key-here"',
+      'password: "changeme"',
+      'secret: "Example-Value-1234"',
+      'token = "dummy_value_12345"',
+      'api_key: "placeholder"',
+      'auth: "${AUTH_TOKEN}"',
+      'password: "{{ vault.password }}"',
+      'api_key: "<your api key>"',
+      'password: "$DB_PASSWORD"',
+      'password: "%DB_PASSWORD%"',
+      '"credential_expires_at": "2026-12-09T10:00:00Z"',
+      'token_expires: "2026-12-09"',
+      'secret_version: "20251209"',
+      'auth_timeout: "30.5"',
+    ]) {
+      assert.equal(redactSecrets(text).count, 0, text)
+    }
+    for (const text of [
+      'password: "hunter2hunter2"',
+      `STRIPE_TEST_API_KEY = '${'sk_' + 'test_'}${rnd(ALNUM, 24, 17)}'`,
+      "API_TOKEN = 'test-9f8e7d6c5b4a'",
+      'mock_secret: "mock-9f8e7d6c5b4a3"',
+      'sample_api_key: "sample-9f8e7d6c5b4a3"',
+    ]) {
+      assert.equal(redactSecrets(text).count, 1, text)
+    }
+  })
+
+  it('the specific token rules redact whatever words the value holds', () => {
+    for (const text of [
+      `fake_token = '${secrets.github}'`,
+      `example: ${secrets.github}`,
+      `dummy ${secrets.awsKey}`,
+    ]) {
+      assert.ok(redactSecrets(text).count >= 1, text)
+    }
   })
 
   it('counts every hit', () => {

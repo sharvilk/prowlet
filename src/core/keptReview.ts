@@ -88,6 +88,9 @@ function coverageOf(panel: PanelResult): KeptCoverage {
     diffOnly: paths([...coverage.filesPartial, ...coverage.filesNotRead]),
     deleted: paths(coverage.notOpened.filter((f) => f.reason === 'deleted').map((f) => f.path)),
     binary: paths(coverage.notOpened.filter((f) => f.reason === 'binary').map((f) => f.path)),
+    ...(Object.keys(panel.signals.redactionKinds).length === 0
+      ? {}
+      : { redactionKinds: { ...panel.signals.redactionKinds } }),
   }
 }
 

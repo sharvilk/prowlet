@@ -254,8 +254,9 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     assert.equal(reasonOf(d), 'sensitive_files')
   })
 
-  it('redactions: needs-you', () => {
-    assert.equal(reasonOf(on(withVerdict({ redactions: 1 }))), 'redactions')
+  it('redactions: no row of their own, a redacted review is decided like any other', () => {
+    assert.deepEqual(on(withVerdict({ redactions: 1 })), on(withVerdict({ redactions: 0 })))
+    assert.equal(approving(withVerdict({ redactions: 2 })).kind, 'approve')
   })
 
   it('REVISE: draft', () => {
@@ -1165,7 +1166,6 @@ describe('property: approve only when every precondition holds', () => {
       'nit count is a whole number from 0',
       (i) => Number.isInteger(i.verdict.nits) && i.verdict.nits >= 0,
     ],
-    ['no redactions', (i) => i.verdict.redactions === 0],
     ['not too big', (i) => !i.verdict.tooBig],
     ['head unchanged', (i) => i.verdict.reviewedHead === i.currentHead],
     ['author known', (i) => i.facts.authorLogin !== null],
@@ -1311,6 +1311,20 @@ describe('property: approve only when every precondition holds', () => {
     assert.deepEqual(thin, [], 'preconditions that were the only failure in fewer than 25 inputs')
   })
 
+  it('a redaction count above zero never changes the decision', () => {
+    let approvals = 0
+    for (let n = 0; n < 20000; n++) {
+      const drawn = mix(n)
+      const i = n % 4 === 0 || n % 16 === 1 ? mangle(drawn) : drawn
+      const clean = structuredClone({ ...i, verdict: { ...i.verdict, redactions: 0 } })
+      const redacted = structuredClone({ ...i, verdict: { ...i.verdict, redactions: 1 + rnd(5) } })
+      const decided = on(clean)
+      assert.deepEqual(on(redacted), decided, JSON.stringify(i))
+      if (decided.kind === 'approve') approvals++
+    }
+    assert.ok(approvals > 100, `only ${approvals} approvals were generated`)
+  })
+
   it('a mangled input never approves and never throws', () => {
     let mangleOnly = 0
     for (let n = 0; n < 5000; n++) {
@@ -1390,7 +1404,6 @@ describe('whether a needs-you decision may carry a draft', () => {
       ['head_moved', { ...base(), currentHead: 'b'.repeat(40) }],
       ['pretrust_hit', { ...base(), preTrust: hit }],
       ['too_big', withVerdict({ tooBig: true })],
-      ['redactions', withVerdict({ redactions: 2 })],
       ['inconsistent_verdict', withVerdict({ blocking: 1 })],
       ['no_lenses', withVerdict({ lensesRan: [] })],
       ['files_unknown', { ...base(), files: [] }],
@@ -1403,9 +1416,9 @@ describe('whether a needs-you decision may carry a draft', () => {
     }
   })
 
-  it('redactions beat a sensitive file or a STOP, so a redacted review is never drafted', () => {
-    assert.equal(flag(withVerdict({ gate: 'STOP', redactions: 1 })), false)
-    assert.equal(flag(withVerdict({ redactions: 1 }, { files: [file('package.json')] })), false)
+  it('a redacted review keeps the draft its other reasons allow', () => {
+    assert.equal(flag(withVerdict({ gate: 'STOP', redactions: 1 })), true)
+    assert.equal(flag(withVerdict({ redactions: 1 }, { files: [file('package.json')] })), true)
   })
 })
 
@@ -1469,7 +1482,6 @@ describe('sensitive_files and unusual_files', () => {
     const post = { publish: 'post' as const, files }
     assert.equal(reasonOf(on(withVerdict({ gate: 'STOP' }, post))), 'gate_stop')
     assert.equal(reasonOf(on(withVerdict({ tooBig: true }, post))), 'too_big')
-    assert.equal(reasonOf(on(withVerdict({ redactions: 1 }, post))), 'redactions')
     assert.equal(
       reasonOf(on(withVerdict({}, { ...post, currentHead: 'b'.repeat(40) }))),
       'head_moved',
@@ -2565,10 +2577,9 @@ describe('needs-you for who asked or wrote carries a draft only when the review 
     assert.equal(flag(i), false)
   })
 
-  it('pretrust_hit, redactions and steered_tool_call stay false whatever the findings', () => {
+  it('pretrust_hit and steered_tool_call stay false whatever the findings', () => {
     const findings = { blocking: 2, dropped: 1, nits: 3 }
     assert.equal(flag(withVerdict(findings, { preTrust: { hit: true, signals: [] } })), false)
-    assert.equal(flag(withVerdict({ ...findings, redactions: 1 })), false)
     assert.equal(flag(withVerdict({ ...findings, reasons: ['forbidden_tool_attempt'] })), false)
   })
 })
@@ -2599,7 +2610,6 @@ describe('a who-reason draft needs the review to be sound', () => {
       },
     ],
     ['tooBig', withVerdict({ nits: 1, tooBig: true })],
-    ['redactions', withVerdict({ nits: 1, redactions: 1 })],
     ['forbidden tool', withVerdict({ nits: 1, reasons: ['forbidden_tool_attempt'] })],
     ['another gate reason', withVerdict({ nits: 1, reasons: ['coverage'] })],
     ['head moved', { ...base(), currentHead: 'b'.repeat(40) }],

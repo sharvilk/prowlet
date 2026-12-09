@@ -3,6 +3,7 @@
 import type { NotApprovedWhy } from './approvalGates.js'
 import type { PrState } from './prState.js'
 import type { PreTrustResult } from './pretrust.js'
+import type { RedactionKinds } from './redact.js'
 import type { PublishMode } from './watch-scope.js'
 
 export type ReviewVerdict = {
@@ -39,8 +40,13 @@ export type ReviewVerdict = {
   unreadFiles: number
   riskFiles: string[]
   lensesRan: string[]
-  /** Secrets or paths the redaction step removed from the review's own text. */
+  /**
+   * Secrets or paths the redaction step replaced with markers in the review's own text. It never changes a decision: the
+   * review goes on with its markers, and the owner is told.
+   */
   redactions: number
+  /** The same replacements by kind (the marker's suffix); the counts add up to `redactions`. Absent on a verdict built without them. */
+  redactionKinds?: RedactionKinds
   /** The diff was too big for the prompt. */
   tooBig: boolean
 }
@@ -142,7 +148,6 @@ export type NeedsYouReason =
   | 'steered_tool_call'
   | 'sensitive_files'
   | 'files_not_ordinary'
-  | 'redactions'
 
 export type DraftReason = 'gate_revise' | 'dropped_findings' | 'lowered_findings' | 'nits'
 

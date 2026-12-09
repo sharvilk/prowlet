@@ -1135,7 +1135,7 @@ fork, teams not listable) come after rows 1 to 8 (a malformed input, an own pull
 then keep their own reason whatever rows 13 onward would say. Their draft flag is true only when both hold: the review has something to show (`blocking`, `dropped` or `nits` above zero), and the same pull
 request from a trusted requester would itself get a draft, an approval or a needs-you whose own draft flag is true.
 The code decides that by running rows 13 onward on the same input (`decideAfterWho`). So a fork with a nit and a
-pre-trust hit, a redaction, a forbidden tool call, a moved head, a repository mismatch, too big a diff or a PASS with a
+pre-trust hit, a forbidden tool call, a moved head, a repository mismatch, too big a diff or a PASS with a
 blocking finding gets no draft, while a fork with a nit and a clean PASS, a REVISE, a STOP, gate reasons or a
 sensitive file does (those rows allow a draft for a trusted requester too). Files outside the ordinary set (row 22a)
 use the findings rule too. Row 24 is settled: a dropped finding leaves a draft whether or not approval is turned on. Where the repository posts, a refuted finding is never posted (every finding the verifier could not disprove is, as a question).
@@ -1161,7 +1161,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 14 | The head now is not the head the review read | needs-you | `head_moved` | no |
 | 15 | The pre-trust scan has a hit or any signal | needs-you | `pretrust_hit` | no |
 | 16 | The diff was too big for the prompt | needs-you | `too_big` | no |
-| 17 | The review text was redacted (a redaction count above zero) | needs-you | `redactions` | no |
+| 17 | (no row: a review whose text had values replaced with markers is decided by the other rows like any other; the redaction count never changes a decision, see "A redacted review") | - | - | - |
 | 18 | The gate's reasons include `forbidden_tool_attempt` (the review tried a tool call it was not allowed, a sign the pull request may have steered the model) | needs-you | `steered_tool_call` | no |
 | 19 | The gate gave any other reason (`nothing_to_read` or `severity_split`; `no_read_call` and `coverage_gap` no longer exist: what the reviewer opened is reported, and holds an approval back, but does not stop a review) | needs-you | `gate_reasons` | yes |
 | 20 | The gate is PASS but a blocking finding is counted | needs-you | `inconsistent_verdict` | no |
@@ -1193,9 +1193,33 @@ holds the same private draft and notice whatever `publish` says, and a fork or a
 draft where the rest of the review would have been posted. A security finding has no row of its own: it is a finding
 like any other, posted with its severity.
 
+### A redacted review
+
+Every text a finding carries is cleaned before it can be posted (`core/redact.ts`): a secret shape becomes
+`REDACTED-<kind>` (`github-token`, `aws-access-key`, `secret`, ...) and a path in a home folder becomes
+`REDACTED-home-path`. That used to hand the review to the owner with no draft. It no longer does: the markers stay in the
+text, the review goes through every other row unchanged (it posts under `publish = "post"`, writes its private draft
+otherwise, and may approve when every other gate passes), and nothing is lost but the value.
+
+```text
+ cleaning ─► text with REDACTED-kind markers ─► signals { secrets, homePaths, redactionKinds }
+                                                       │
+                       panelVerdict: redactions = secrets + homePaths, redactionKinds = the same by kind
+                                                       │                    (the policy reads neither)
+        ┌──────────────────────────────────────────────┼─────────────────────────────────┐
+        ▼                                              ▼                                 ▼
+ the body: one closing line                the owner's notice: one clause          the kept record:
+ "Some text that looked like a secret      "2 values that looked like secrets      coverage.redactionKinds
+  or a local path was replaced with a       were replaced with markers              (absent on older records:
+  REDACTED marker." (no kind, no count)     (secret ×2)." after any other reason    "kinds unknown")
+```
+
+The clause goes on the `posted`, `approved` and `draft_ready` notices (after the reason a Comment was not approved, when
+there is one); it names kinds and counts, never a value. A count with no kinds (a record from before kinds were kept)
+reads "(kinds unknown)". The body line is added to the Comment, the approval body and the private draft alike, once.
+
 Row 14 never approves a moved head. The publisher is expected to start a fresh review instead of posting
-anything for the old one. Redactions (row 17) sit above the rows that allow a draft, so a redacted review is never
-posted as a draft. The pause (`prowlet pause`) is one of the things that stop approval, and only that: a paused
+anything for the old one. A redaction (formerly row 17) no longer stops a review: see "A redacted review". The pause (`prowlet pause`) is one of the things that stop approval, and only that: a paused
 queue still drafts and still sends notices, and a paused clean PASS is silent with the "no findings" notice due.
 The pause is read as a plain boolean here, and it also keeps a repository from posting: a paused queue drafts. The publish step reads it again right before it posts a Comment or an approval (see "Publishing a review"). The label
 `no-ai-approve` (any case) is another: it only removes the approval in row 25, and a draft is still a draft (a labelled or paused PASS with nits is the row 26 draft, never silent).
@@ -1230,7 +1254,6 @@ No text from the model or from the pull request is ever in a decision.
 | `sensitive_files` | (only with `sensitive_files = "hold"`) The change touches files that always need your own review (workflows, dependencies, ownership and settings, review instructions, migrations, secrets or infrastructure). |
 | `files_not_ordinary` | (only with `unusual_files = "hold"`) The change touches files outside ordinary source, tests and docs, so it needs your own review. |
 | `steered_tool_call` | The review tried a tool call it was not allowed, which can mean the pull request steered it, so it needs your own review. |
-| `redactions` | The review text had to be redacted, so it needs your own review. |
 | `malformed_facts` | The pull request details could not be read, so it needs your own review. |
 | `no_lenses` | The review did not run any lens, so it needs your own review. |
 | `files_unknown` | The list of changed files was empty or unknown, so it needs your own review. |
@@ -1910,7 +1933,7 @@ retention"). The record holds the gate and its reasons, the findings as cleaned 
 full, files worked from the diff only), the lenses that ran, the review body PRowlet sent to GitHub, what was posted,
 the model, cost and tokens, and the finish time. The body is the one the publisher built and sent: `publisher.ts` returns it on its `drafted`, `posted`, `approved`, `kept_as_draft` and `approval_failed` outcomes (and, when GitHub's answer was lost and the review was found posted, the body of the last attempt), and `liveEffect` puts it on the step's result as `draftText`; a write GitHub refused returns none. Every text is cleaned
 again in `cleanForRecord` (`stripHidden`, `redactSecrets`, `redactHomePaths`) before it is stored. The record is a note
-about the review, never part of it: it is written after the job is closed, a failure to build or save it is caught and
+about the review, never part of it (its `coverage` JSON also holds `redactionKinds`, the counts of values replaced by kind; a record made before kinds were kept has none and reads as "kinds unknown"): it is written after the job is closed, a failure to build or save it is caught and
 becomes one history line, `the record of this review was not kept`, and the job, the outcome, the notification, the
 exit code and the output are exactly what they would have been without it. `retention.ts` holds the `[rereview]` setting and
 `pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`; nothing calls
@@ -1925,7 +1948,7 @@ it yet.
         │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about, dropped = the refuted ones the verifier dropped after reading the file
         │                         (every count is made from every finding; with `[publishing] fold_duplicates` on, only the lists in `findings` fold the findings the examiner linked to one entry, see "Folding duplicates")
         │                         lenses: the lenses that ran   notOpened: deleted and exempt media files, plus required files no Read opened in full
-        │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths removed from the model's text
+        │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths replaced by markers in the model's text, and redactionKinds: the same count by kind (neither changes the decision)
         ▼
  GET pull ──► facts (author, association, fork, repository id, labels, head)   unreadable ─► needs-you, no outcome row
  GET commits (first 250, at most 250 commits)  a failed or cut-off read ─► a pre-trust hit (an unread commit list is not a clean one)

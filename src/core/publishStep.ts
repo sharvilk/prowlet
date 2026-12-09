@@ -60,6 +60,7 @@ import { STATE_UNREAD_NOTE, stateNotes } from './prState.js'
 import type { PrState, StateNote } from './prState.js'
 import { NOT_POSTED_SUMMARIES, SENTENCES, publish } from './publisher.js'
 import type { NitDetail } from './publishingSettings.js'
+import type { RedactionKinds } from './redact.js'
 import type {
   ApprovalHold,
   LivePull,
@@ -207,6 +208,34 @@ const ADOPTED_DRAFT_SUMMARY =
 /** Said when a Comment was sent, GitHub's answer was lost twice over and the review was not found. */
 export const MAYBE_POSTED_SUMMARY =
   'The Comment may have been posted, but GitHub did not confirm it and PRowlet could not find it: check the pull request.'
+/**
+ * The owner's one clause about a review whose text had values replaced with markers: how many, and which kinds
+ * (never the values). A count with no kinds belongs to a review recorded before kinds were kept.
+ */
+export function redactionClause(redactions: number, kinds: RedactionKinds): string {
+  if (redactions <= 0) return ''
+  const named = Object.entries(kinds)
+    .filter(([, n]) => n > 0)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  const list =
+    named.length === 0 ? 'kinds unknown' : named.map(([kind, n]) => `${kind} ×${n}`).join(', ')
+  const paths = kinds['home-path'] ?? 0
+  const what =
+    paths === redactions
+      ? `${redactions} ${redactions === 1 ? 'local path was' : 'local paths were'}`
+      : paths === 0
+        ? `${redactions} ${redactions === 1 ? 'value that looked like a secret was' : 'values that looked like secrets were'}`
+        : `${redactions} values that looked like secrets or local paths were`
+  return `${what} replaced with markers (${list}).`
+}
+
+/** The summary with the redaction clause after it, when the review had one. */
+const withRedactionClause = (summary: string | undefined, p: Plan): string | undefined => {
+  const clause = redactionClause(p.redactions, p.redactionKinds)
+  if (clause === '') return summary
+  return summary === undefined ? clause : `${summary} ${clause}`
+}
+
 const needsYou = (
   reason: 'malformed_facts' | 'malformed_verdict',
   summary: string = NEEDS_YOU_SUMMARIES[reason],
@@ -230,6 +259,9 @@ type Plan = {
   team: { slug: string | null } | undefined
   /** The kind of sensitive file the change touches, or null: it is never approved, and no approval hold is made for it. */
   sensitiveKind: SensitiveKind | null
+  /** How many values the review's text had replaced with markers, and the same by kind (the owner is told; the decision never reads it). */
+  redactions: number
+  redactionKinds: RedactionKinds
   /** The base repository's id, null when the pull request could not be read. */
   repositoryId: string | null
   viewer: string | null
@@ -271,6 +303,8 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       deleted: [],
       binary: [],
       team: undefined,
+      redactions: 0,
+      redactionKinds: {},
       repositoryId: null,
       viewer: null,
       sensitiveKind: null,
@@ -289,6 +323,8 @@ async function plan(input: PublishStepInput): Promise<Plan> {
       deleted: verdict.deleted,
       binary: verdict.binary,
       team: undefined,
+      redactions: verdict.verdict.redactions,
+      redactionKinds: verdict.verdict.redactionKinds ?? {},
       repositoryId: null,
       viewer: null,
       sensitiveKind: null,
@@ -399,6 +435,8 @@ async function plan(input: PublishStepInput): Promise<Plan> {
     binary: verdict.binary,
     team:
       job.via === 'team' ? { slug: teamSlugOf(details.requestedTeams, state.teamIds) } : undefined,
+    redactions: verdict.verdict.redactions,
+    redactionKinds: verdict.verdict.redactionKinds ?? {},
     repositoryId: details.approval.baseRepositoryId,
     viewer: state.login,
     sensitiveKind: firstSensitiveKind(policyInput.files),
@@ -546,11 +584,12 @@ function recorded(
           : NOT_POSTED_SUMMARIES[why]
         : undefined
   const heldForOwner = summary !== undefined
+  const told = heldForOwner ? summary : withRedactionClause(undefined, p)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: heldForOwner ? 'needs_you' : 'draft_ready',
       counts,
-      ...(summary === undefined ? {} : { summary }),
+      ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(input, p, heldForOwner ? 'needs_you' : 'draft', reviewId),
     note: `${note} as review ${reviewId}`,
@@ -697,14 +736,18 @@ function posted(
     p.sensitiveKind === null &&
     (liftsByItself(notApprovedWhy) ||
       (decision.kind === 'comment' && liftsByItself(decision.notApproved)))
+  // The Comment words this reason neutrally for the author; the owner is told the exact one.
+  const told = withRedactionClause(
+    notApprovedText === undefined
+      ? undefined
+      : `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.`,
+    p,
+  )
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
       counts: countsOf(p.findings, true),
-      // The Comment words this reason neutrally for the author; the owner is told the exact one.
-      ...(notApprovedText === undefined
-        ? {}
-        : { summary: `${REASON_PREFIX}${notApprovedText}${sensitiveNote(notApprovedWhy, p)}.` }),
+      ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(
       input,
@@ -726,10 +769,12 @@ function approved(
   reviewId: number,
   note = 'posted an approval',
 ): PublishStepResult {
+  const told = withRedactionClause(undefined, p)
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'approved',
       counts: countsOf(p.findings, true),
+      ...(told === undefined ? {} : { summary: told }),
     }),
     ...outcomeFor(input, p, 'approved', reviewId),
     note: `${note} as review ${reviewId}`,
@@ -847,6 +892,7 @@ async function liveEffect(
     footerFiles: input.footerFiles,
     nitDetail: input.nitDetail,
     diagrams: input.diagrams,
+    redacted: p.redactions > 0,
     ...(p.team === undefined ? {} : { team: p.team }),
     stateNotes: await stateNotesOf(input, repo, p),
     ownerLogin: p.viewer,

@@ -204,7 +204,6 @@ describe('every needs-you reason still holds the same decision where the reposit
     ['a moved head', both(found, (i) => ({ ...i, currentHead: 'b'.repeat(40) }))],
     ['a pre-trust hit', both(found, (i) => ({ ...i, preTrust: { hit: true, signals: [] } }))],
     ['a diff too big', both(found, verdict({ tooBig: true }))],
-    ['a redaction', both(found, verdict({ redactions: 1 }))],
     ['a forbidden tool call', both(found, verdict({ reasons: ['forbidden_tool_attempt'] }))],
     ['a gate that gave reasons', both(found, verdict({ reasons: ['coverage'] }))],
     ['a STOP', both(found, verdict({ gate: 'STOP' }))],
