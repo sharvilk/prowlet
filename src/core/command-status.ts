@@ -210,6 +210,15 @@ async function report({ config, store, context }: State): Promise<number> {
   for (const r of rereviews) {
     lines.push(row('re-reviews', `${r.repo}#${r.number}  ${r.count}`))
   }
+  let asked: ReturnType<typeof store.listAskedAgain> = []
+  try {
+    asked = store.listAskedAgain()
+  } catch {
+    // a file that predates the column has none to show
+  }
+  for (const r of asked) {
+    lines.push(row('asked again', `${r.repo}#${r.number}  ${r.count}`))
+  }
 
   const scheduling = createScheduling({
     clock,

@@ -697,6 +697,19 @@ export async function claimAndReview(
       say(`${prefix}; review: ${label} was stopped and is back in the queue`)
       return { code: STOPPED, ran: true }
     }
+    if (step.moved === true) {
+      settle(() => {
+        store.abandonClaim(job.jobId, clock.now(), ticket.day)
+        store.sendBack(job.jobId, clock.now())
+      })
+      log({
+        kind: 'review_requeued',
+        ...target,
+        detail: 'the pull request moved during the review you asked for again: back in the queue',
+      })
+      say(`${prefix}; review: ${label} moved during the review and is back in the queue`)
+      return { code: EXIT_OK, ran: false, moved: true }
+    }
     const doneAt = clock.now()
     finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt, notified, () =>
       buildReviewRecord({

@@ -14,7 +14,7 @@ import { cleanText, parsePull, splitRepoKey } from './github-parse.js'
 import { isRecord, optionalRecord, wholeNumber } from './jsonShape.js'
 import type { HeadMoveReview } from './headMoves.js'
 import { APPROVED_HEADLINE } from './approvalGates.js'
-import { asciiLower, readMarker } from './marker.js'
+import { asciiLower, readMarker, readMarkerFull } from './marker.js'
 import type { LivePull } from './publisher.js'
 import type { GithubHttp } from './watch-ports.js'
 import type { PullFacts, RepoKey } from './watch-types.js'
@@ -311,7 +311,9 @@ export type ViewerReviews = {
  * Looks at the viewer's reviews on the pull request. GitHub's help says a pending review is visible only to
  * its author (not yet confirmed by a live probe), so the list should hold none of anyone else's; `readMarker` still insists the author is the viewer. PRowlet's own
  * review for `head` wins over any other that is listed. The same read also says whether the viewer has
- * submitted a review of their own, and which one is PRowlet's approval.
+ * submitted a review of their own, and which one is PRowlet's approval. `again` names one review of the head the
+ * owner asked for again (0 is the first): a submitted review counts for the head only when its marker names that
+ * one, and null counts any. A pending review of the head is taken over whichever one it was.
  */
 export async function findViewerReviews(
   http: GithubHttp,
@@ -320,6 +322,7 @@ export async function findViewerReviews(
   viewer: string,
   head: string,
   exclude: number | null = null,
+  again: number | null = null,
 ): Promise<ViewerReviews> {
   const entries = await readReviews(http, repo, number)
   const none = { submitted: false, postedForHead: null, postedState: null, approvedForHead: null }
@@ -332,10 +335,11 @@ export async function findViewerReviews(
   let approvedForHead: number | null = null
   for (const entry of entries) {
     if (!isViewer(entry, viewer)) continue
-    const marked = entry.body === null ? null : readMarker(entry.body, entry.login, viewer)
+    const read = entry.body === null ? null : readMarkerFull(entry.body, entry.login, viewer)
+    const marked = read?.head ?? null
     if (entry.state !== 'PENDING') {
       submitted = true
-      if (marked === head && entry.id !== null) {
+      if (marked === head && (again === null || read?.again === again) && entry.id !== null) {
         postedForHead = entry.id
         postedState = entry.state
         if (

@@ -546,6 +546,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       number,
       notifications: notifications.slice(-PULL_NOTIFICATION_ROWS),
       jobs: store.listPullJobs(key, number, PULL_JOBS),
+      queue: store.listJobs(['queued', 'reviewing']),
       outcomes: store.listOutcomes(key, number),
       events: events.slice(-PULL_EVENT_ROWS),
       state: store.getState(),

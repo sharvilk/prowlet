@@ -52,10 +52,22 @@ export type TokenSource = {
 /** A job as the watcher first describes it: the store adds its id and times. */
 export type NewJob = Omit<
   QueuedJob,
-  'id' | 'createdAt' | 'updatedAt' | 'attempts' | 'failure' | 'findings' | 'dry' | 'rereview'
+  | 'id'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'attempts'
+  | 'failure'
+  | 'findings'
+  | 'dry'
+  | 'rereview'
+  | 'asked'
+  | 'promoted'
+  | 'lastFailedAt'
 > & {
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" only. Absent means false. */
   rereview?: boolean
+  /** The owner's ask carried over from an earlier head's job that never ran: the new job starts with this many asks. Absent means 0. */
+  asked?: number
 }
 
 export type SaveResult = {
@@ -320,6 +332,8 @@ export type WatchStore = NotificationStore & {
    * goes back to queued with no attempt counted, and the review is taken back off `day`'s count.
    */
   holdForUsageLimit(id: number, pause: UsagePause, now: number, day: string): void
+  /** Takes the ask for a review again off a job (its count back to 0), once the ask was carried to another head's job. */
+  clearAsk(id: number): void
   /** A claimed job that is not to be reviewed: `superseded` (a newer head exists) or `dropped` (refused by a fresh read, with the reason). */
   retire(id: number, state: 'superseded' | 'dropped', reason: string | null, now: number): void
   /** `findings` is how many the review kept; stored with `done`. `dry` records that the review was a dry run, so nothing may publish it. */
@@ -345,6 +359,8 @@ export type WatchStore = NotificationStore & {
   listPins(): RepoPin[]
   /** How many re-review jobs the head-move pass queued for each pull request (any state), by repository and number. */
   listRereviews(): { repo: string; number: number; count: number }[]
+  /** How many times the owner asked for a review again (`prowlet review` on a finished review), by pull request, over the jobs that were asked. */
+  listAskedAgain(): { repo: string; number: number; count: number }[]
   /**
    * Keeps the record of a finished review and, in the same transaction, makes the pull request's `pull_retention` row
    * if it has none (its `closed_at` stays empty). One record per job: a second record for the same job, or an invalid
@@ -427,14 +443,41 @@ export type WatchStore = NotificationStore & {
    * back at 0 and its reason cleared, and stays asked-for if the head moves before it is claimed.
    * A `queued` job is moved up (`moved-up`): marked asked-for with its last-failure stamp cleared and its
    * attempts untouched, so it is claimed ahead of the jobs that never failed and were not asked for.
-   * `reviewing` and a job `done` in a live run change nothing; a job `done` in a dry run is queued
-   * again like a failed one, since a dry run published nothing; `none` means no job exists for it.
+   * `reviewing` changes nothing. A job `done` in a dry run is queued again like a failed one, since a dry
+   * run published nothing (`queued`). A job `done` in a live run is queued again for the same head
+   * (`again`, attempts at 0, asked-for, past the requested-reviewer gate, its ask count up by one so the review posts
+   * its own Comment) unless the head is approved (an `approved` outcome: `done`) or an approval may be live (an approval
+   * record, or an unsettled unconfirmed hold: `approval-may-be-live`) or a PRowlet pending review is waiting at the head
+   * (at this head or an earlier one: `draft-pending`); all three change nothing.
+   * `draft` is what the caller learned from GitHub about that pending review at `head`, the head it asked about (see
+   * `doneHeadToCheck`): `pending` refuses with `draft-pending`, `unknown` (GitHub could not be asked) refuses with
+   * `draft-unknown`, and `gone` (submitted, deleted or dismissed, or never there) lets the ask through. A `head` that is no
+   * longer the newest job's refuses with `draft-unknown`. With no `draft`, the job's own outcome decides: a `draft`
+   * outcome, or a `needs_you` outcome that kept a review id, is `draft-pending`. A Comment whose approval was only held back by the pull
+   * request's state does not block it: the requeue settles that hold, so the new review decides afresh. The earlier outcome stays until the new
+   * review's own replaces it. `none` means no job exists for it.
    */
   requestReview(
     repo: string,
     number: number,
     now: number,
-  ): 'queued' | 'moved-up' | 'reviewing' | 'done' | 'none'
+    draft?: { head: string; answer: 'pending' | 'gone' | 'unknown' },
+  ):
+    | 'queued'
+    | 'again'
+    | 'moved-up'
+    | 'reviewing'
+    | 'done'
+    | 'approval-may-be-live'
+    | 'draft-pending'
+    | 'draft-unknown'
+    | 'none'
+  /**
+   * The head of the pull request's newest job that is not superseded when that job is a live `done` one that is not
+   * approved, so a PRowlet pending review may be waiting on GitHub; null otherwise. The caller asks GitHub about that
+   * review before `requestReview`.
+   */
+  doneHeadToCheck(repo: string, number: number): string | null
   /**
    * Keeps what each claude run of one review attempt used, under the job, the next attempt number (1 more than the
    * job's highest so far, whether the earlier attempts ended or failed) and the pass name, in one transaction. A

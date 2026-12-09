@@ -104,7 +104,15 @@ describe('the inbox screen, plain', () => {
     const asked = render(keys(inbox(), 'd'), plainView(80, 12))
     assert.equal(asked[11], ' Dismiss acme/api#412 from your inbox on this Mac only? (y/n)')
     const review = render(keys(inbox(), 'R'), plainView(80, 12))
-    assert.equal(review[11], ' Review again acme/api#412? It says if already reviewed. (y/n)')
+    assert.equal(
+      review[11],
+      ' Review again acme/api#412? It costs one review of the latest commit. (y/n)',
+    )
+    const wide = render(keys(inbox(), 'R'), plainView(170, 12))
+    assert.equal(
+      wide[11],
+      ' Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. (y/n)',
+    )
   })
 
   it('ends every question with (y/n) and keeps the number of a long name', () => {
@@ -163,6 +171,39 @@ describe('the other screens, plain', () => {
       '  history',
       '    2 h ago review finished: a draft was left',
     ])
+  })
+
+  it('shows a queued and a running review on the list and in the detail', () => {
+    const queued = initialState(
+      snapshot({ needsYou: [item({ id: 42, review: { state: 'queued', place: 3 } })], recent: [] }),
+    )
+    const list = render(queued, plainView(100, 12)).join('\n')
+    assert.ok(list.includes('Queued for review · place 3'))
+    const detail = render(keys(queued, 'enter'), plainView(100, 20)).join('\n')
+    assert.ok(detail.includes('  review        Queued for review · place 3'))
+    for (const [held, words] of [
+      ['paused', ' (reviews are paused)'],
+      ['usage_limit', ' (waiting for the usage limit to reset)'],
+    ] as const) {
+      const waiting = initialState(
+        snapshot({
+          needsYou: [item({ id: 42, review: { state: 'queued', place: 3, held } })],
+          recent: [],
+        }),
+      )
+      assert.ok(render(waiting, plainView(120, 12)).join('\n').includes(`place 3${words}`), held)
+    }
+    const running = initialState(
+      snapshot({ needsYou: [item({ id: 42, review: { state: 'reviewing' } })], recent: [] }),
+    )
+    assert.ok(
+      render(keys(running, 'enter'), plainView(100, 20))
+        .join('\n')
+        .includes('  review        Reviewing now'),
+    )
+    const none = render(keys(inbox(), 'enter'), plainView(100, 20)).join('\n')
+    assert.equal(none.includes('Queued for review'), false)
+    assert.equal(none.includes('Reviewing now'), false)
   })
 
   it('the detail screen wraps the link and scrolls', () => {

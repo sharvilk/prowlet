@@ -492,6 +492,7 @@ describe('folding through the panel verdict', () => {
         title: 't',
         author: 's',
         via: 'user',
+        asked: 0,
         defaultBranch: 'main',
       },
       panel,

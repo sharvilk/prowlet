@@ -937,6 +937,7 @@ describe('the endpoints', () => {
       number: 412,
       notifications: store.listRecent(500),
       jobs: store.listPullJobs('acme/api', 412, 100),
+      queue: store.listJobs(['queued', 'reviewing']),
       outcomes: store.listOutcomes('acme/api', 412),
       events: store.listEvents(500),
       state: store.getState(),
@@ -962,6 +963,27 @@ describe('the endpoints', () => {
     assert.equal(body.jobs.length, 1)
     assert.equal(body.notifications.length, 1)
     assert.equal(body.activity.length, 1)
+  })
+
+  it('/api/pull and /api/inbox say a pull request is queued with its place, then reviewing now', async () => {
+    enqueue(7)
+    enqueue(412)
+    sent({ headSha: 'b'.repeat(40) }, T0 - 2 * HOUR)
+    const pull = async (): Promise<{ review: unknown }> =>
+      parse(await rig().handle(request({ target: '/api/pull/acme/api/412' }))) as {
+        review: unknown
+      }
+    const inbox = async (): Promise<{ needsYou: { review: unknown }[] }> =>
+      parse(await rig().handle(request({ target: '/api/inbox' }))) as {
+        needsYou: { review: unknown }[]
+      }
+    assert.deepEqual((await pull()).review, { state: 'queued', place: 2 })
+    assert.deepEqual((await inbox()).needsYou[0]?.review, { state: 'queued', place: 2 })
+    store.claimNext(T0)
+    assert.deepEqual((await pull()).review, { state: 'queued', place: 1 })
+    store.claimNext(T0)
+    assert.deepEqual((await pull()).review, { state: 'reviewing' })
+    assert.deepEqual((await inbox()).needsYou[0]?.review, { state: 'reviewing' })
   })
 
   it('reads a pull request by its lower-case key, as `prowlet dismiss` does', async () => {

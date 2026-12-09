@@ -12,6 +12,36 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
+- Review again now reviews a pull request again at the same head. Pressing **Review again** in the window or `R` in the
+  terminal UI, or running `prowlet review <owner/repo#N>`, on a pull request whose current head was already reviewed
+  used to answer "already reviewed at its current head" and queue nothing, so an item that needs you could never be
+  reviewed again after an upgrade. It now queues a fresh review of that head, asked for (ahead of the reviews nobody
+  asked for), says `queued ... to be reviewed again`, and records "you asked for a review again: queued" in the
+  history. The new review gets past GitHub having dropped you from the requested reviewers, and posts its own Comment
+  (first line "Reviewed again at your request.") beside the earlier one, once even after a crash. A head PRowlet approved,
+  or whose approval may be live, is left as it is, so nothing is approved twice; a head whose approval was only held back
+  by the pull request's state can be reviewed again. The needs-you item of the earlier review leaves the inbox when the
+  new review posts, and comes back only if the new review needs you too. A queued review says "(reviews are paused)" or
+  "(waiting for the usage limit to reset)" while it is held.
+- Review again no longer stays refused after you deal with the draft. While a PRowlet draft is waiting on GitHub at the
+  head, asking again answers "has a PRowlet draft waiting ...; submit or delete it there, then ask again". It now asks
+  GitHub first, so once you have submitted or deleted the draft the next ask queues a fresh review. If GitHub cannot be
+  asked just then, it says so and asks you to try again in a minute (and to run `prowlet doctor` if it keeps happening)
+  instead of guessing. PRowlet never deletes your draft.
+- A PRowlet draft left at an earlier commit refuses the ask too. Asking again used to queue and pay for a review that
+  ended with the same earlier-draft notice; it now says the draft is waiting on GitHub at an earlier commit.
+- A review you asked for again never approves. It posts its Comment and leaves no approval hold, even when GitHub lists
+  you as a requested reviewer again, so pressing Review again until one run comes back clean cannot approve the same code.
+- An ask for a review again is not lost when the pull request's head moves, before the review starts or while it runs:
+  the ask follows the head to the new head's review, which posts the "Reviewed again at your request." Comment there,
+  once, and `prowlet status` counts the ask with its number.
+- The confirmation for Review again now says the new review is of the latest commit and that a head PRowlet already
+  approved stays as it is.
+- The window and the terminal UI show a pull request's review while it waits or runs: a card, a list row and the pull
+  request screen say "Queued for review" (with its place in line) and then "Reviewing now". They appear on the
+  next refresh, which is the screens' existing one.
+- Going back to an older PRowlet version after this update needs the state database copy from before the update: the
+  database moves to schema 16, which older versions refuse.
 - `prowlet restart` (and `prowlet service install`) waits until macOS has finished stopping the old service before
   loading the new one, and tries once more after an exit 5, instead of leaving the service unloaded with the previous
   startup file.

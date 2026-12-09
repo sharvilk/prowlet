@@ -176,6 +176,7 @@ describe('prowlet inbox', () => {
       at: '2026-11-25T19:00:00.000Z',
       ageMs: 2 * HOUR,
       url: 'https://github.com/acme/api/pull/412',
+      review: null,
     })
     assert.deepEqual(doc['recent'], [])
     const health = doc['health'] as Record<string, unknown>

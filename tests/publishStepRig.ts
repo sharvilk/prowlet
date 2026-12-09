@@ -43,6 +43,7 @@ export const JOB: ReviewJob = {
   title: 'a title',
   author: 'sam-author',
   via: 'user',
+  asked: 0,
   defaultBranch: 'main',
 }
 

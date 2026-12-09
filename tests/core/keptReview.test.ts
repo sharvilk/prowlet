@@ -22,6 +22,7 @@ const job: ReviewJob = {
   title: 't',
   author: 'sam',
   via: 'user',
+  asked: 0,
   defaultBranch: 'main',
 }
 const usage = (model: string, cost: number): RunUsage => ({

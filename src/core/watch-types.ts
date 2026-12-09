@@ -106,6 +106,12 @@ export type QueuedJob = {
   dry: boolean
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" and its team twin, and nothing else. */
   rereview: boolean
+  /** How many times the owner asked for this head to be reviewed again (`prowlet review` on a finished review); each ask posts its own Comment. */
+  asked: number
+  /** The owner asked for this review (`prowlet review`, or a head move of a job they asked for): it is claimed ahead of the ones nobody asked for. */
+  promoted: boolean
+  /** When it last failed or was given back, which sends it behind the jobs that have not; null when it never did. */
+  lastFailedAt: number | null
   createdAt: number
   updatedAt: number
 }
@@ -346,6 +352,8 @@ export type ReviewJob = {
   title: string
   author: string
   via: RequestedVia
+  /** How many times the owner asked for this head to be reviewed again; the review's Comment carries it in its marker. */
+  asked: number
   /** The repository's default branch: only a pull request into it gets the repository's `REVIEW.md`. */
   defaultBranch: string
 }

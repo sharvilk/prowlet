@@ -612,6 +612,58 @@ export function failedItsJob(error: unknown): boolean {
   return typeof error === 'object' && error !== null && claimsThatFailedAJob.has(error)
 }
 
+/**
+ * The owner asked for this head to be reviewed again and its head moved before the review ran, or while it ran.
+ * GitHub has dropped the owner from the requested reviewers since they reviewed the old head, so the next pass would
+ * skip the new head; the ask, with its count, is written onto the new head's job instead, which passes the
+ * requested-reviewer gate and posts its own Comment. The old job keeps no ask, so a head that comes back never posts
+ * a second Comment for it.
+ */
+function carryAskToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): void {
+  const { store, clock } = deps
+  const previous = store.getCheck(job.repo, job.number)
+  const now = clock.now()
+  const saved = store.saveCheck(
+    {
+      repo: job.repo,
+      number: job.number,
+      seenUpdatedAt: previous?.seenUpdatedAt ?? null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: previous?.baseline === true,
+      checkedAt: now,
+      fingerprint: previous?.fingerprint ?? null,
+      detail: null,
+    },
+    {
+      repo: job.repo,
+      number: job.number,
+      headSha: pull.headSha,
+      baseSha: pull.baseSha,
+      baseRef: pull.baseRef,
+      title: pull.title,
+      author: pull.author.login,
+      via: job.via,
+      state: 'queued',
+      source: job.source,
+      rereview: true,
+      asked: job.asked,
+    },
+  )
+  if (saved.job !== 'inserted') return
+  store.clearAsk(job.id)
+  store.addEvent(
+    {
+      kind: 'requested',
+      repo: job.repo,
+      number: job.number,
+      headSha: pull.headSha,
+      detail: 'the head moved before the review you asked for again ran: queued for the new head',
+    },
+    now,
+  )
+}
+
 /** The job's handout, or null when it was retired because it is no longer to be reviewed. */
 async function prepareClaimed(
   deps: WatchDeps,
@@ -689,6 +741,7 @@ async function prepareClaimed(
     }
     if (pull.headSha !== job.headSha) {
       store.retire(job.id, 'superseded', null, clock.now())
+      if (job.asked > 0) carryAskToNewHead(deps, job, pull)
       store.recordPending(
         [
           {
@@ -781,6 +834,7 @@ export async function prepareReviewJob(http: GithubHttp, job: QueuedJob): Promis
     title: job.title,
     author: job.author,
     via: job.via,
+    asked: job.asked,
     defaultBranch,
   }
 }
