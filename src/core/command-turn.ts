@@ -46,6 +46,7 @@ import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
 import { publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
+import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
 import type { SchedulingCondition } from './scheduling.js'
@@ -53,7 +54,7 @@ import type { Scheduling } from './scheduling.js'
 import { claimReviewJob, failedItsJob } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
 import type { StopSignal } from './ports.js'
-import type { GithubHttp } from './watch-ports.js'
+import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
 import type { FailureKind, HistoryEvent, WatchFailure } from './watch-types.js'
@@ -381,6 +382,7 @@ function finishReviewed(
   step: PublishStepResult,
   now: number,
   notified: NotifiedJob,
+  record: () => NewReviewRecord,
 ): void {
   const { store } = state
   const events = stepEvents(step, target)
@@ -430,6 +432,18 @@ function finishReviewed(
           }),
         )
       }
+    }
+  }
+  // The record of the review is a note for later questions: a failure to keep it is said once and changes nothing else.
+  if (closed && !dry) {
+    try {
+      store.saveReviewRecord(record())
+    } catch {
+      events.push({
+        kind: 'review_done',
+        ...target,
+        detail: 'the record of this review was not kept',
+      })
     }
   }
   if (
@@ -617,7 +631,15 @@ export async function claimAndReview(
       return { code: STOPPED, ran: true }
     }
     const doneAt = clock.now()
-    finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt, notified)
+    finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt, notified, () =>
+      buildReviewRecord({
+        job,
+        panel: record.panel,
+        passUsage: result.passUsage ?? [],
+        step,
+        now: doneAt,
+      }),
+    )
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
     const dryNote = dry ? ` (${DRY_NOTE})` : ''
     const traceFailed = record.panel.lenses.some((lens) => lens.lens === 'trace' && !lens.ran)

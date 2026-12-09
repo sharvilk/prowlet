@@ -58,6 +58,8 @@ describe('the public README against the command line', () => {
       'start',
       'service',
       'review',
+      'restart',
+      'tui',
     ]) {
       assert.ok(new RegExp(`\\bprowlet ${name}\\b`).test(code), `the README names prowlet ${name}`)
     }

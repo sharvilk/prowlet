@@ -1734,6 +1734,19 @@ This is where `prowlet run --once` and `prowlet start` meet the publisher. After
 GitHub, then records the answer with the job in one `finish` transaction. `publishStep` itself never touches the store.
 It never throws: a fault inside it ends as a needs-you notice.
 
+**The record of the review.** Once `finish` has closed the job (and not for a dry run), `finishReviewed` builds a
+record of the review (`keptReview.ts`: `buildReviewRecord`) and hands it to `store.saveReviewRecord`, which writes it
+and the pull request's `pull_retention` row in one transaction (ports README, "The review record, the questions and
+retention"). The record holds the gate and its reasons, the findings as cleaned text and as JSON, the coverage (files read in
+full, files worked from the diff only), the lenses that ran, the review body PRowlet sent to GitHub, what was posted,
+the model, cost and tokens, and the finish time. The body is the one the publisher built and sent: `publisher.ts` returns it on its `drafted`, `posted`, `approved`, `kept_as_draft` and `approval_failed` outcomes (and, when GitHub's answer was lost and the review was found posted, the body of the last attempt), and `liveEffect` puts it on the step's result as `draftText`; a write GitHub refused returns none. Every text is cleaned
+again in `cleanForRecord` (`stripHidden`, `redactSecrets`, `redactHomePaths`) before it is stored. The record is a note
+about the review, never part of it: it is written after the job is closed, a failure to build or save it is caught and
+becomes one history line, `the record of this review was not kept`, and the job, the outcome, the notification, the
+exit code and the output are exactly what they would have been without it. `retention.ts` holds the `[rereview]` setting and
+`pullsPastRetention`, the pure decision of which closed pull requests' records are past `keep_review_days`; nothing calls
+it yet.
+
 ```text
  review ends ok ── stop requested meanwhile? ─ yes ─► job back in the queue, nothing read or written
         │ no
@@ -2191,9 +2204,9 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
- command-ui.ts       `prowlet ui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
+ command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
  localApi.ts         the local API (reads, plus the window's four actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
- command-open.ts     `prowlet open [--print]`: the proof, a one-time code and the browser (below); browser.ts picks the program
+ command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
  loop.ts             the loop behind start (below); breaker.ts the circuit breaker
@@ -2212,6 +2225,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
+| `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
 | `command-approvals.ts`, `approvalSwitch.ts` | `prowlet approvals off \| on \| status`: the owner's approval switch, a stored `approvalsOff` flag (false until turned off; a stored value that is not exactly `false` counts as off). `off` and `on` write the flag and one `approvals` history row, and say when it already is so; `status` shows the switch, the switch in code and each repository whose entry has `approve = true` with its `publish` setting and whether `accept_stale_approval` accepts the stale-approval rule (it reads nothing from GitHub; `doctor` reads the rule). Off makes every would-be approval a Comment at once, also at the last look right before one is posted. Anything but one of the three words is a usage error (exit 2). |
@@ -2258,6 +2272,7 @@ account = "octo-owner"         # the login PRowlet acts as (`gh auth token --use
 max_gib = 20                   # a new clone is refused once the store is this big; no limit unless set, 0 is none
 
 [window]                       # the local API of `prowlet start` (localApi.ts), 127.0.0.1 only
+# enabled = true               # false: `start` starts no local API and opens no port; takes effect at the next start
 # port = 47615                 # 1024 to 65535; takes effect at the next start
 
 [limits]                       # limits.ts: every key off until set, 0 is none (a whole number)
@@ -2292,6 +2307,9 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # claim_attempts = 3
 # read_attempts = 3
 # usage_limit_repeats = 5
+
+[rereview]                     # retention.ts: days a closed pull request's review record is kept
+# keep_review_days = 7         # a whole number of days; 0 keeps them for ever
 ```
 
 The schedule settings live in `[schedule]`, not in `[watch]`: `[watch]` is what to discover (and the watcher rejects
@@ -2302,7 +2320,7 @@ nothing is never silently accepted.
 Errors, one stderr line each (`prowlet: <path>: line 2: 'notify.macos': must be true or false (without quotes)`):
 a syntax problem (`the value is not understood`, `the key is set twice`, `a list is not closed`, ...), `unknown
 setting`, a wrong type, a value out of range (`max_reviews_per_day: must be a whole number, or 0 for no cap`; `limits.*` keys: `must be a whole number, or 0 for no limit`; `timeouts.*`: `must be a number of minutes above 0`, or `must be at most 35791 minutes (Node's timer limit)`; `retries.*`: `must be a whole number, 1 or more`; `limits.reserved_non_approval_pulls` without or above `pulls_per_pass`),
-a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `port`, or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
+a `[github] account` that is not text or not a GitHub login (1 to 39 letters, digits, hyphens or underscores, not starting with a hyphen or underscore: `must be a GitHub login in quotes: ...`, never the value), a webhook that is not `https://`, has a login, or is a GitHub address, a `[window]` key other than `enabled` and `port`, an `enabled` that is not `true` or `false` (`'window.enabled': must be true or false`), or a `port` that is not a whole number from 1024 to 65535 (`'window.port': must be a whole number from 1024 to 65535`), a `[clones]` key other than `max_gib` (the old `"owner/name" = "/path"` entries are an unknown setting) or a
 `max_gib` that is not a whole number (0 for no limit), or a `[schedule] review_model` that is not a short plain model name. The file may be at most 256 KiB; a larger one, a folder, or an unreadable file prints
 `prowlet: <path> could not be read`. A missing file, an empty one, or one with no `[github] account` is refused with `` prowlet: <path>: config.toml does not say which GitHub account PRowlet acts as: run `prowlet init` `` (exit 1, nothing opened). A running `start` that finds the file missing, unreadable or without the account keeps the settings it read last and adds one `config_unreadable` history row, like any file that stops reading.
 
@@ -2322,7 +2340,7 @@ not text (`must be "default", ... , in quotes`), any other text (`must be "defau
 (`the Chrome profile name must be 1 to 64 characters, with no slash, backslash or control character`), a command that is empty, has a quote
 that is never closed, holds a control character, starts with anything but an absolute path or a plain name, puts `{url}` in the program, or has
 no `{url}` in an argument (`the command must contain {url}, which PRowlet replaces with the link`). `describeLinks` gives it
-(`open_links_with = "chrome-incognito"`; a command shows only its program's name and `…`, never its arguments, which may hold a secret) only when it is not the default: `prowlet status` shows it as its own `links` row, `prowlet doctor` as the `links.set` line, and the window's Settings screen lists it ahead of the limits; `describeSettings` (the `limits` row and `limits.set`) never includes it. A profile name is trimmed. A `command:` value is refused (`COMMAND_IN_OPEN_FILE`: names `chmod 600` and `chmod 700`) when `readConfig` reports `writableByOthers` (the file's or its folder's mode has a group or other write bit; never on Windows); `loadConfig` (so `status`, `open`, `ui`) and `doctor` pass the flag, while `start` and the running service do not read links and ignore it. `isPullPageUrl` is the one check of a link before it is opened: exactly `https://github.com/<owner>/<repo>/pull/<number>`.
+(`open_links_with = "chrome-incognito"`; a command shows only its program's name and `…`, never its arguments, which may hold a secret) only when it is not the default: `prowlet status` shows it as its own `links` row, `prowlet doctor` as the `links.set` line, and the window's Settings screen lists it ahead of the limits; `describeSettings` (the `limits` row and `limits.set`) never includes it. A profile name is trimmed. A `command:` value is refused (`COMMAND_IN_OPEN_FILE`: names `chmod 600` and `chmod 700`) when `readConfig` reports `writableByOthers` (the file's or its folder's mode has a group or other write bit; never on Windows); `loadConfig` (so `status`, `open`, `tui`) and `doctor` pass the flag, while `start` and the running service do not read links and ignore it. `isPullPageUrl` is the one check of a link before it is opened: exactly `https://github.com/<owner>/<repo>/pull/<number>`.
 `prowlet init` neither asks about it nor writes it. `prowlet open` hands the setting to `chooseBrowser` (`browser.ts`), which adds
 `--incognito` or `--profile-directory=<name>` beside `--app=<launcher file>` when Chrome is installed, and otherwise chooses as before
 with one stderr sentence (`Google Chrome is not installed, so PRowlet used another browser`). Tests: `tests/core/openLinks.test.ts`.
@@ -2431,7 +2449,9 @@ configuration or an unopenable database prints the same lines as every stateful 
 kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
 kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
 
-## `prowlet ui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
+## `prowlet tui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
+
+`prowlet ui` is not this: it is another name for `prowlet open` (the window), with the same flags, and takes `--print`, not `--plain`.
 
 The terminal UI shows what `prowlet inbox`, `status` and `log` show, from the same views, and lets a few keys act. It
 reads PRowlet's records and writes nothing except through the actions: each refresh opens the store the way `prowlet
@@ -2523,7 +2543,7 @@ drawing.
 ### The terminal
 
 ```text
- prowlet ui ─ no TTY on input and output? ─► stderr: "prowlet: the terminal UI needs a terminal ..."   exit 2
+ prowlet tui ─ no TTY on input and output? ─► stderr: "prowlet: the terminal UI needs a terminal ..."   exit 2
             ─ unreadable configuration / unopenable store? ─► the usual stderr line, exit 1 (before the screen is taken)
             ─ else: ENTER_SCREEN (alternate screen, cursor hidden) ─► screen.open (raw mode) ─► draw ─► keys, timer, resize
                     ─ q                ─► exit 0
@@ -2552,7 +2572,7 @@ the fixed ones in `tui-sequences.ts` and the palette's colour codes.
 | Cause | What is shown |
 | --- | --- |
 | no terminal | `prowlet: the terminal UI needs a terminal (a TTY on both input and output); `prowlet inbox` shows the same facts anywhere`, exit 2 |
-| an argument other than `--plain` | `prowlet: usage: prowlet ui [--plain]`, exit 2 |
+| an argument other than `--plain` | `prowlet: usage: prowlet tui [--plain]`, exit 2 |
 | bad configuration, store cannot be opened (at the start) | the same lines as every stateful command, exit 1, the terminal never taken |
 | a refresh fails later | the notice shows the command's usual line (`failed unexpectedly (EIO)`), after the answer of the action that asked for the refresh when there was one; the screen keeps the last data and tries again on the next refresh |
 | raw mode cannot be turned on, or anything throws | the terminal is restored, `prowlet: the terminal UI stopped unexpectedly (<code>)`, exit 1 |
@@ -2566,6 +2586,21 @@ store: the actions through the commands, the no-terminal exit, restore on `q`, C
 the timer, the token never read) and `tests/ports/screen.test.ts`.
 
 ## The local API and the window (`localApi.ts`, `command-window.ts`, `command-open.ts`, `browser.ts`, `ports/window.ts`, `ports/windowClient.ts`, `ports/browser.ts`, `src/window/`)
+
+**Switching it off:** `[window] enabled = false` (true by default) makes `openWindow` return early: it makes no token and
+does not listen, removes a `window-token` file an earlier start left and sweeps stale `window-open-*` launcher files (one
+log line, `window: switched off, but the old token file in the state folder could not be removed`, if that fails), and records
+`windowStatus = { port, error: 'off', pid }` (cleared at stop like any other status). The service reads the setting only
+in `openWindow`, at start, so a change made while it runs applies at the next start. What each face says, by what the running
+service started with and what config.toml says now:
+
+| Service started | config.toml now | `status` (`windowSentence`) | `doctor` `service.window` (always ok for these) | `prowlet open` |
+| --- | --- | --- | --- | --- |
+| on | on | `local API on 127.0.0.1:N` | listens | opens |
+| on | off | `local API on …:N; config.toml now has [window] enabled = false: restart with `prowlet restart` to apply` (the same note follows any `window unavailable` sentence) | listens, but config.toml has it off: run `prowlet service install` | `the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet restart` to apply, or set `[window] enabled = true` to keep it`, nothing opened |
+| off | off | `window off ([window] enabled = false)` | switched off, a choice not a problem | `the window is switched off; set `[window] enabled = true` in config.toml and the service picks it up when it restarts (`prowlet restart`)` |
+| off | on | `window off (switched off when the service started); restart with ...` | off since the start; run `prowlet service install` | `the window was switched off when the service started; restart with ...` |
+| off | unreadable | not affected | off since the start; `config.toml` cannot be read, so whether it is on now is not known | follows `loadConfig`'s own error |
 
 **Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
 reviews, the settings and the GitHub token, and the faces read from it. The window can also do four fixed things (pause,
@@ -2768,7 +2803,7 @@ A handler's reads are bounded but synchronous, and the review loop and the serve
 between two steps of the loop and holds the loop while it reads. The worst is `/api/inbox` at the largest inbox: its
 scan for superseded notifications (`listSupersedingNotifications`) takes up to about half a second. The 1.5 s inbox cache
 means a poller or several tabs cost one such read per change or per 1.5 s, not one per request; every other endpoint reads
-a few capped queries and one `lock.inspect()` (a file read, for `/api/inbox` and `/api/health` only). The 5 s timer cannot
+a few capped queries and one `lock.inspect()` (a file read, for `/api/inbox` and `/api/health` only; the API runs inside the process that holds the lock, so it answers `service.running: true` with that process's id (unless the lock file was removed under it), and the window's state line says Paused or Running from `paused`). The 5 s timer cannot
 interrupt a synchronous read; it limits a handler that waits.
 
 ### The window page and how it gets a session
@@ -2882,7 +2917,7 @@ from a signed-in window passed every guard, and nothing was refused or logged.
 
 *Announcements.* The page has one polite live region. Pressing Refresh announces what the screen holds ("2 pull requests
 need you. Updated at 15:05."). An automatic refresh announces only these, once each: the "Needs you" count went up ("3 pull
-requests need you now (was 1)."), the service changed between Running, Paused and Stopped ("PRowlet is now paused."),
+requests need you now (was 1)."), the service changed between Running and Paused ("PRowlet is now paused."; a page cannot see Stopped, because the window is served by the running PRowlet and a stopped one shows as lost contact),
 contact was lost ("Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.", not again on each
 retry) and contact is back ("PRowlet is reachable again."). The first load, an unchanged refresh and a fall in the count say
 nothing.
@@ -2963,17 +2998,18 @@ beyond the point of failure:
 
 | Check | What the owner sees |
 | --- | --- |
+| `[window] enabled` in config.toml is not false (checked first, whether or not a service runs) | `prowlet: the window is switched off; set ...` when no service serves it, or `the window is switched off in config.toml, but the running service still serves it until it restarts; restart with `prowlet restart` to apply, or set `[window] enabled = true` to keep it` when the lock holder's status says it listens (table above) |
 | The lock is held (a service is running) | `prowlet: PRowlet is not running, so there is no window to open; run `prowlet start`, or see `prowlet status`` |
 | `windowStatus` exists and was written by the process that holds the lock | `prowlet: the running PRowlet is not serving the window (it may still be starting, or it was started by an older version); see `prowlet status`` |
-| `windowStatus.error` is null | `the window is unavailable: port N is in use; set window.port in config.toml and restart the service`, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and restart the service`, or `… could not start on port N; the service log says why` |
+| `windowStatus.error` is null | `the window was switched off when the service started; restart with `prowlet restart` to apply` (error `off`: config.toml has the window on now, the running service does not), `the window is unavailable: port N is in use; set window.port in config.toml and run `prowlet restart``, `the window is unavailable: its page files are missing from this install; reinstall PRowlet and run `prowlet restart``, or `… could not start on port N; the service log says why` |
 | the state folder (a symlink is followed: `realpath`, and everything after uses the folder it leads to) exists, is a folder, belongs to this user (where the system has user ids) and has no group or other bit | `the state folder is missing; run `prowlet init` or `prowlet start``, `the state folder belongs to another user`, or `the state folder can be read by other users; run `chmod 700` on it, then try again` |
-| `<state folder>/window-token` is a file | `the window token is missing from the state folder; restart the service to make a new one` |
+| `<state folder>/window-token` is a file | `the window token is missing from the state folder; run `prowlet restart` to make a new one` |
 | it belongs to this user | `the window token file belongs to another user` |
-| its mode has no group or other bit | `the window token file can be read by other users; restart the service to replace it with a private one` |
-| it holds a token (20 to 128 URL-safe characters) | `the window token file is not a token; restart the service to make a new one` |
+| its mode has no group or other bit | `the window token file can be read by other users; run `prowlet restart` to replace it with a private one` |
+| it holds a token (20 to 128 URL-safe characters) | `the window token file is not a token; run `prowlet restart` to make a new one` |
 | `/api/proof` answers | `nothing answered on port N; the window is not reachable (see `prowlet status`)` |
-| the proof equals `windowProof(token, nonce)` (compared in constant time) | `another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and restart the service` |
-| `/api/code` gives a code | `429`: `four one-time codes are already waiting; use one, or try again in a minute`; no answer: `the service on port N stopped answering`; anything else: `the service did not give a code; the token file may be from an older start, so restart the service` |
+| the proof equals `windowProof(token, nonce)` (compared in constant time) | `another program is answering on the window port, not PRowlet; nothing was sent to it. Find what holds the port, or set window.port in config.toml and run `prowlet restart`` |
+| `/api/code` gives a code | `429`: `four one-time codes are already waiting; use one, or try again in a minute`; no answer: `the service on port N stopped answering`; anything else: `the service did not give a code; the token file may be from an older start, so run `prowlet restart`` |
 | the launcher file is written (not with `--print`) | `the launcher file could not be written to the state folder; run `prowlet open --print` and paste the address into a browser` |
 | a browser starts (not with `--print`) | `no browser could be started; run `prowlet open --print` and paste the address into one` (the launcher file is removed first) |
 
@@ -2999,7 +3035,7 @@ read. It sends `Host`, `Content-Type`, `Content-Length` and the headers the call
 
 ### The port, and when it is taken
 
-`[window] port` is read once, when `prowlet start` begins (a change needs a restart: `prowlet service install` restarts
+`[window] port` is read once, when `prowlet start` begins (a change needs a restart: `prowlet restart` restarts
 the service). `listen` is `{ host: '127.0.0.1', port, exclusive: true }`.
 
 | Outcome | What is recorded | What the owner sees |

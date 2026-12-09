@@ -27,6 +27,7 @@ import {
   homeView,
   messageView,
   newActionGate,
+  newNavigationFocus,
   newRefreshState,
   newRequestCounter,
   nextTab,
@@ -71,6 +72,7 @@ const copyField = document.getElementById('copy-field')
 const sideToggle = document.getElementById('side-toggle')
 const gate = newActionGate()
 const requests = newRequestCounter()
+const navigation = newNavigationFocus()
 let timer = null
 let signedIn = true
 let shown = null
@@ -281,7 +283,7 @@ async function navigate() {
   closeSide()
   copyField.hidden = true
   showNotice(null)
-  await render({ moveFocus: true, manual: false })
+  await render({ moveFocus: navigation.next(), manual: false })
   schedule()
 }
 

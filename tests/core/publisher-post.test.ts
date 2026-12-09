@@ -22,6 +22,10 @@ import { githubWriter } from '../../src/ports/githubWriter.js'
 import { finding } from '../findingFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 
+/** An outcome without the review body the publisher also returns; the body has its own tests. */
+const noBody = (outcome: object): object =>
+  Object.fromEntries(Object.entries(outcome).filter(([key]) => key !== 'body'))
+
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const MOVED = 'f'.repeat(40)
 const OWNER = 'sharvilk'
@@ -342,7 +346,7 @@ describe('the last look before the Comment is posted', () => {
   it('posts when the check says go, and asks it with the pull request it just read', async () => {
     const { input, w, asked } = comment()
     const r = await publish(input)
-    assert.deepEqual(r, {
+    assert.deepEqual(noBody(r), {
       kind: 'posted',
       reviewId: 4242,
       inline: 1,
@@ -363,7 +367,7 @@ describe('the last look before the Comment is posted', () => {
     it(`${why}: the review is left a private draft, with its fixed sentence`, async () => {
       const { input, w } = comment({ beforeSubmit: () => Promise.resolve(why) })
       const r = await publish(input)
-      assert.deepEqual(r, {
+      assert.deepEqual(noBody(r), {
         kind: 'kept_as_draft',
         reviewId: 4242,
         why: left(w, why),
@@ -499,7 +503,7 @@ describe('a Comment that GitHub refuses or may have taken', () => {
     const w = fakeWriter()
     w.commentWith(() => ({ ok: false, kind: 'network', message: 'x' }))
     const r = await publish(comment({ lookUpPosted: () => Promise.resolve(808) }, w).input)
-    assert.deepEqual(r, {
+    assert.deepEqual(noBody(r), {
       kind: 'posted',
       reviewId: 808,
       inline: null,

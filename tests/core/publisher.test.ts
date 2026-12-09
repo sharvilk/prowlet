@@ -1335,3 +1335,20 @@ describe('publish: properties over many shapes', () => {
     }
   })
 })
+
+describe('publish: the body it returns', () => {
+  it('a draft returns exactly the body it sent', async () => {
+    const { input, rec } = build()
+    const out = await publish(input)
+    assert.equal(out.kind, 'drafted')
+    assert.equal(rec.creates.length, 1)
+    assert.equal(out.kind === 'drafted' ? out.body : undefined, rec.creates[0]?.body)
+  })
+
+  it('a write GitHub refuses returns no body', async () => {
+    const { input } = build({}, fakeWriter([failure('forbidden')]))
+    const out = await publish(input)
+    assert.equal(out.kind, 'write_failed')
+    assert.ok(!('body' in out), 'a refused write has no body')
+  })
+})

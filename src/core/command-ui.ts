@@ -1,4 +1,4 @@
-// `prowlet ui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads PRowlet's records (never
+// `prowlet tui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads PRowlet's records (never
 // GitHub, never the token), writes only through the actions, and refreshes itself every few seconds; the keys that
 // change anything run the very same commands as `prowlet dismiss`, `prowlet pause`, `prowlet resume` and `prowlet review`.
 //
@@ -37,7 +37,7 @@ import { initialState, pullKey, reduce, withData, withNotice } from './tui-state
 import { INBOX_ROWS, activityView, pullView, readInbox } from './views.js'
 import type { PullView } from './views.js'
 
-const SYNOPSIS = 'ui [--plain]'
+const SYNOPSIS = 'tui [--plain]'
 
 /** What a run without a terminal prints (to standard error, exit 2). */
 export const NO_TERMINAL_LINE =

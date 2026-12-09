@@ -13,11 +13,12 @@
 //   [notify]     macos (true or false), webhook ("" or an address)
 //   [github]     account (the GitHub login PRowlet is pinned to, as `init` wrote it; required)
 //   open_links_with  where a pull request's link opens: a top-level key (openLinks.ts)
-//   [window]     port (the local API the window and the menu bar read; 127.0.0.1 only)
+//   [window]     enabled (true unless false: false starts no local API), port (the local API the window and the menu bar read; 127.0.0.1 only)
 //   [clones]     max_gib (whole GiB the clone store may reach before a new clone is refused; 0 or absent is no limit)
 //   [limits]     what holds back a review or a pass; every key is off until set (limits.ts)
 //   [timeouts]   how long a pass or a git step may take; [retries] how many tries before giving up (giveUp.ts)
 //   [review]     trace, trace_model: the trace pass that runs first on every review (reviewSettings.ts)
+//   [rereview]   keep_review_days (days a closed pull request's review record is kept; 7, or 0 for ever) (retention.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:
 // all errors. Nothing here repeats a value in a message. `[github] account` is required: a file without
@@ -53,6 +54,8 @@ import {
 import type { OpenLinksWith } from './openLinks.js'
 import { REVIEW_KEYS, describeReview, resolveReview } from './reviewSettings.js'
 import type { ReviewSettings } from './reviewSettings.js'
+import { REREVIEW_KEYS, describeRereview, resolveRereview } from './retention.js'
+import type { RereviewSettings } from './retention.js'
 import { resolveScheduleConfig } from './scheduler.js'
 import type { ScheduleConfig } from './scheduler.js'
 import { checkWebhookUrl } from './webhookPayload.js'
@@ -75,6 +78,8 @@ export type ProwletConfig = {
   timeouts: Timeouts
   retries: Retries
   review: ReviewSettings
+  /** How long a closed pull request's review record is kept (`[rereview] keep_review_days`). */
+  rereview: RereviewSettings
 }
 
 /** The GitHub account PRowlet is pinned to. */
@@ -84,7 +89,7 @@ export type GithubSettings = { account: string }
 export type CloneSettings = { maxGib: number | null }
 
 /** The local API's port on 127.0.0.1. */
-export type WindowSettings = { port: number }
+export type WindowSettings = { enabled: boolean; port: number }
 
 /** The port when `[window] port` is not set: above the well-known ports, below macOS's dynamic range (49152 and up), and not a usual development-server port. */
 export const DEFAULT_WINDOW_PORT = 47615
@@ -121,6 +126,7 @@ const TOP_LEVEL = [
   'timeouts',
   'retries',
   'review',
+  'rereview',
 ]
 /** The keys a syntax error may name: text from the file is never put in a message otherwise. */
 const KNOWN_KEYS = new Set([
@@ -138,11 +144,13 @@ const KNOWN_KEYS = new Set([
   'notify.webhook',
   'github.account',
   'clones.max_gib',
+  'window.enabled',
   'window.port',
   ...Object.values(LIMIT_KEYS).map((key) => `limits.${key}`),
   ...Object.values(TIMEOUT_KEYS).map((key) => `timeouts.${key}`),
   ...Object.values(RETRY_KEYS).map((key) => `retries.${key}`),
   ...REVIEW_KEYS.map((key) => `review.${key}`),
+  ...Object.values(REREVIEW_KEYS).map((key) => `rereview.${key}`),
 ])
 const NOTIFY_KEYS = ['macos', 'webhook']
 export const REPO_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/
@@ -298,11 +306,16 @@ export function resolveUnpinnedConfig(
     if (maxGib !== undefined) clones = { maxGib }
   }
 
-  let windowSettings: WindowSettings = { port: DEFAULT_WINDOW_PORT }
+  let windowSettings: WindowSettings = { enabled: true, port: DEFAULT_WINDOW_PORT }
   const windowTable = root['window']
   if (windowTable !== undefined && !isTable(windowTable)) add('window', "'window' must be a table")
   else if (windowTable !== undefined) {
-    rejectUnknownKeys(windowTable, ['port'], 'window', add)
+    rejectUnknownKeys(windowTable, ['enabled', 'port'], 'window', add)
+    const enabled = windowTable['enabled']
+    if (enabled !== undefined) {
+      if (typeof enabled === 'boolean') windowSettings = { ...windowSettings, enabled }
+      else add('window.enabled', 'must be true or false')
+    }
     const port = windowTable['port']
     if (port !== undefined) {
       if (
@@ -311,7 +324,7 @@ export function resolveUnpinnedConfig(
         port >= MIN_WINDOW_PORT &&
         port <= MAX_WINDOW_PORT
       )
-        windowSettings = { port }
+        windowSettings = { ...windowSettings, port }
       else
         add('window.port', `must be a whole number from ${MIN_WINDOW_PORT} to ${MAX_WINDOW_PORT}`)
     }
@@ -331,6 +344,7 @@ export function resolveUnpinnedConfig(
   const timeouts = resolveTable(root, 'timeouts', resolveTimeouts, add)
   const retries = resolveTable(root, 'retries', resolveRetries, add)
   const review = resolveTable(root, 'review', resolveReview, add)
+  const rereview = resolveTable(root, 'rereview', resolveRereview, add)
 
   if (issues.length > 0 || schedule === undefined) {
     issues.sort((a, b) => (a.line ?? Infinity) - (b.line ?? Infinity))
@@ -350,6 +364,7 @@ export function resolveUnpinnedConfig(
       timeouts,
       retries,
       review,
+      rereview,
     },
   }
 }
@@ -365,6 +380,7 @@ export function describeSettings(config: ProwletConfig): string[] {
     ...describeLimits(config.limits),
     ...describeGiveUp(config.timeouts, config.retries),
     ...describeReview(config.review),
+    ...describeRereview(config.rereview),
   ]
 }
 

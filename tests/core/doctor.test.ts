@@ -631,6 +631,50 @@ describe('doctor: the service', () => {
     )
   })
 
+  it('the window switched off is ok, not a warning; a change waits for a restart', async () => {
+    const off = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      config: `${GOOD_CONFIG}\n[window]\nenabled = false\n`,
+      state: { windowStatus: { port: 47615, error: 'off', pid: 99 } },
+    })
+    const w = (await off.checks()).by('service.window')
+    assert.equal(w.status, 'ok')
+    assert.match(w.message, /switched off .*a choice, not a problem/)
+    const later = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      state: { windowStatus: { port: 47615, error: 'off', pid: 99 } },
+    })
+    const l = (await later.checks()).by('service.window')
+    assert.equal(l.status, 'ok')
+    assert.match(l.message, /config\.toml has it on now\. Run `prowlet restart`/)
+  })
+
+  it('a window that listens while config.toml has it off: ok, with the restart; a broken config is not assumed on', async () => {
+    const serving = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      config: `${GOOD_CONFIG}\n[window]\nenabled = false\n`,
+      state: { windowStatus: { port: 47615, error: null, pid: 99 } },
+    })
+    const w = (await serving.checks()).by('service.window')
+    assert.equal(w.status, 'ok')
+    assert.equal(
+      w.message,
+      "The window's local API listens on 127.0.0.1:47615, but config.toml now has the window switched off. Run `prowlet restart` to apply it.",
+    )
+    const broken = await machine({
+      passAgo: 1000,
+      lockHeldBy: 99,
+      config: '[github\n',
+      state: { windowStatus: { port: 47615, error: 'off', pid: 99 } },
+    })
+    const b = (await broken.checks()).by('service.window')
+    assert.equal(b.status, 'ok')
+    assert.match(b.message, /`config\.toml` cannot be read, so whether it is on now is not known/)
+  })
+
   it('the window: absent while the service reports nothing; ok when it listens; a warning with the fix when it cannot', async () => {
     const silent = await machine({ passAgo: 1000, lockHeldBy: 99 })
     assert.equal(
@@ -1745,7 +1789,7 @@ describe('doctor: the service agrees with the service commands', () => {
         const v = (await m.checks()).by('service.version')
         assert.equal(v.status, 'warn', started)
         assert.equal(v.message, 'The service is running an older PRowlet than this one.')
-        assert.equal(v.fix, 'Run `prowlet service install` to restart it.')
+        assert.equal(v.fix, 'Run `prowlet restart`.')
         assert.ok(
           !m.calls.some((c) =>
             /kickstart|restart|bootstrap|bootout|daemon-reload|\benable\b/.test(c),

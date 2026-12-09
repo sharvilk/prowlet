@@ -83,6 +83,80 @@ export type NewOutcome = {
   unconfirmedApproval?: true
 }
 
+/** One finding as the record keeps it: cleaned text, and whether it stood after the verifier (a refuted one is kept, marked). */
+export type KeptFinding = {
+  id: string
+  severity: string
+  category: string
+  file: string
+  line: number | null
+  endLine: number | null
+  /** The finding's title and explanation, cleaned. */
+  text: string
+  kept: boolean
+  lens: string
+  verdict: string
+}
+
+/** Which changed files the review opened. */
+export type KeptCoverage = {
+  /** Files a Read opened with every changed hunk inside the lines read. */
+  readInFull: string[]
+  /** Files read in part or not opened: the review worked from the diff alone for these. */
+  diffOnly: string[]
+  deleted: string[]
+  binary: string[]
+}
+
+export type KeptLens = { lens: string; ran: boolean; findings: number | null; why: string | null }
+
+export type PostedKind = 'comment' | 'approval' | 'draft' | 'nothing'
+
+/**
+ * What PRowlet keeps of one finished review. Every text in it has already been cleaned (hidden characters, secrets
+ * and home paths removed) before it reaches the store.
+ */
+export type NewReviewRecord = {
+  jobId: number
+  repo: string
+  number: number
+  headSha: string
+  baseSha: string
+  gate: 'PASS' | 'REVISE' | 'STOP'
+  reasons: string[]
+  /** The findings as readable text, one block each. */
+  findingsText: string
+  findings: KeptFinding[]
+  /** The review body PRowlet wrote, when it wrote one (a draft or a posted review); null when it wrote none. */
+  draftText: string | null
+  coverage: KeptCoverage
+  lenses: KeptLens[]
+  postedKind: PostedKind
+  /** The GitHub review's id when one was written. */
+  reviewId: number | null
+  /** The model names `claude` reported, joined; null when none was reported. */
+  model: string | null
+  /** What `claude` reported, summed; null when no pass reported a cost (never the panel's own budget share). */
+  costUsd: number | null
+  /** Some pass reported no cost or only part of its figures, so `costUsd` is a partial sum. */
+  costPartial: boolean
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
+  createdAt: number
+}
+
+export type StoredReviewRecord = NewReviewRecord
+
+/** A pull request that has a review record or a question: when it was found closed, and when its state was last read. Both are null until read. */
+export type PullRetention = {
+  repo: string
+  number: number
+  closedAt: number | null
+  checkedAt: number | null
+}
+
 /** An approval waiting for the pull request's state to allow it (`held`), or one whose write was not confirmed (`unconfirmed`). */
 export type StoredApprovalHold = {
   jobId: number
@@ -263,6 +337,18 @@ export type WatchStore = NotificationStore & {
   listPins(): RepoPin[]
   /** How many re-review jobs the head-move pass queued for each pull request (any state), by repository and number. */
   listRereviews(): { repo: string; number: number; count: number }[]
+  /**
+   * Keeps the record of a finished review and, in the same transaction, makes the pull request's `pull_retention` row
+   * if it has none (its `closed_at` stays empty). One record per job: a second record for the same job, or an invalid
+   * one, throws a `StoreError` and writes nothing.
+   */
+  saveReviewRecord(record: NewReviewRecord): void
+  /** Every pull request that has a `pull_retention` row, by repository and number. */
+  listPullRetention(): PullRetention[]
+  /** The newest record of the pull request (by `createdAt`, then job id); null when there is none. */
+  getLatestReviewRecord(repo: string, number: number): StoredReviewRecord | null
+  /** Every record of the pull request, newest first. */
+  listReviewRecords(repo: string, number: number): StoredReviewRecord[]
   /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
   listOutcomes(repo: string, number: number): StoredOutcome[]
   /** Pull requests with a not-forgotten approved or needs_you outcome, newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */

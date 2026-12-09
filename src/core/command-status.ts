@@ -3,7 +3,7 @@
 // nobody recognised, with carriage returns turned into line breaks, invisible and control characters removed and secrets redacted, and only to the owner at the terminal.
 //
 //   service      running (process 4123) | not running
-//   window       local API on 127.0.0.1:47615 | window unavailable: port 47615 in use; set window.port   (only while a service runs)
+//   window       local API on 127.0.0.1:47615 | window off ([window] enabled = false) | window unavailable: port 47615 in use; set window.port   (only while a service runs)
 //   background   installed and loaded | installed but not loaded | not installed   (macOS and Linux only)
 //   account      @octo-owner (stays the same if you switch accounts in gh)
 //                (while the last pass failed on the account: that failure's own sentence, e.g. GitHub answered as another account)
@@ -66,7 +66,7 @@ async function report({ config, store, context }: State): Promise<number> {
     ),
   )
   const window = health.service.running
-    ? windowSentence(state.windowStatus, health.service.pid)
+    ? windowSentence(state.windowStatus, health.service.pid, config.window.enabled)
     : null
   if (window !== null) lines.push(row('window', window))
   const facts = await serviceFacts(context.ports)
