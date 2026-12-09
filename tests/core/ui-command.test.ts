@@ -748,7 +748,7 @@ describe('prowlet tui keys that act, through the same commands', () => {
     const rig = await start()
     await opened(rig)
     rig.screen.press('R')
-    await shows(rig, 'Review again acme/api#412? It costs one review when it runs. (y/n)')
+    await shows(rig, 'Review again acme/api#412? It costs one review and posts a new review. (y/n)')
     rig.screen.press('n')
     await shows(rig, 'cancelled')
     assert.equal(store.listJobs()[0]?.state, 'backlog')

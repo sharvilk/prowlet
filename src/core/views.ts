@@ -209,7 +209,15 @@ export function readHealth(
  * A pull request's review right now: waiting in the queue (`place` is its turn, 1 for the next one claimed) or being
  * reviewed. A pull request with neither has none (null).
  */
-export type ReviewNow = { state: 'queued'; place: number } | { state: 'reviewing' }
+export type ReviewNow =
+  { state: 'queued'; place: number; held?: 'paused' | 'usage_limit' } | { state: 'reviewing' }
+
+/** Why a queued review is not starting: reviews are paused, or the Claude usage limit has not reset; null when nothing holds them. */
+export function reviewHold(state: WatchState, now: number): 'paused' | 'usage_limit' | null {
+  if (state.paused) return 'paused'
+  const limit = state.usageLimit
+  return limit !== null && !limit.cleared && limit.until > now ? 'usage_limit' : null
+}
 
 /**
  * The review of one pull request from the jobs, which may be any list that holds every queued and reviewing job:
@@ -221,6 +229,7 @@ export function reviewNow(
   jobs: readonly QueuedJob[],
   repo: string,
   number: number,
+  held: 'paused' | 'usage_limit' | null = null,
 ): ReviewNow | null {
   if (jobs.some((j) => j.state === 'reviewing' && j.repo === repo && j.number === number)) {
     return { state: 'reviewing' }
@@ -236,7 +245,10 @@ export function reviewNow(
         a.id - b.id,
     )
   const at = queued.findIndex((j) => j.repo === repo && j.number === number)
-  return at < 0 ? null : { state: 'queued', place: at + 1 }
+  if (at < 0) return null
+  return held === null
+    ? { state: 'queued', place: at + 1 }
+    : { state: 'queued', place: at + 1, held }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -300,7 +312,12 @@ export type InboxView = {
 
 const stamp = (n: StoredNotification): number => n.notifiedAt ?? n.createdAt
 
-function itemOf(n: StoredNotification, now: number, jobs: readonly QueuedJob[] = []): InboxItem {
+function itemOf(
+  n: StoredNotification,
+  now: number,
+  jobs: readonly QueuedJob[] = [],
+  held: 'paused' | 'usage_limit' | null = null,
+): InboxItem {
   const at = stamp(n)
   return {
     id: n.id,
@@ -313,7 +330,7 @@ function itemOf(n: StoredNotification, now: number, jobs: readonly QueuedJob[] =
     at,
     ageMs: Math.max(0, now - at),
     url: pullRequestLink(n.repo, n.number),
-    review: n.repo === null || n.number === null ? null : reviewNow(jobs, n.repo, n.number),
+    review: n.repo === null || n.number === null ? null : reviewNow(jobs, n.repo, n.number, held),
   }
 }
 
@@ -385,6 +402,7 @@ function dropRepeatedConditions(rows: readonly StoredNotification[]): StoredNoti
 
 export function inboxView(input: InboxInput, health: HealthView): InboxView {
   const { notifications, jobs, state, now } = input
+  const hold = reviewHold(state, now)
   const waiting = input.waiting
     .slice(0, INBOX_CANDIDATE_LIMIT)
     .filter((n) => isWaiting(n, state))
@@ -401,8 +419,8 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     generatedAt: now,
     counts: { needsYou: live.length, superseded: waiting.length - live.length },
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
-    needsYou: live.map((n) => itemOf(n, now, jobs)),
-    recent: recent.map((n) => itemOf(n, now, jobs)),
+    needsYou: live.map((n) => itemOf(n, now, jobs, hold)),
+    recent: recent.map((n) => itemOf(n, now, jobs, hold)),
     health,
   }
 }
@@ -541,7 +559,7 @@ export function pullView(input: PullInput): PullView {
         : newestNotification !== undefined
           ? cleanText(newestNotification.title, LIMITS.prTitle)
           : null,
-    review: reviewNow(input.queue ?? input.jobs, repo, number),
+    review: reviewNow(input.queue ?? input.jobs, repo, number, reviewHold(input.state, now)),
     jobs: jobs.map((j) => ({ id: j.id, state: j.state, headSha: j.headSha, at: j.updatedAt })),
     outcomes: input.outcomes
       .filter((o) => o.repo === repo && o.number === number)

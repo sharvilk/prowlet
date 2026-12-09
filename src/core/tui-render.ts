@@ -285,8 +285,16 @@ const JOB_STATES: Record<string, string> = {
 }
 
 /** What a pull request's review is doing right now, in words; the place in line is its turn in the queue. */
-export const reviewNowWords = (review: ReviewNow): string =>
-  review.state === 'reviewing' ? 'Reviewing now' : `Queued for review · place ${review.place}`
+export const reviewNowWords = (review: ReviewNow): string => {
+  if (review.state === 'reviewing') return 'Reviewing now'
+  const held =
+    review.held === 'paused'
+      ? ' (reviews are paused)'
+      : review.held === 'usage_limit'
+        ? ' (waiting for the usage limit to reset)'
+        : ''
+  return `Queued for review · place ${review.place}${held}`
+}
 
 const labeled = (label: string, value: string, width: number): Line[] => {
   const pad = 14
@@ -503,7 +511,7 @@ function confirmText(state: UiState, width: number): string | null {
   const [lead, full, short] =
     confirm.action === 'dismiss'
       ? ['Dismiss ', ' from your inbox on this Mac only? (y/n)', '? (y/n)']
-      : ['Review again ', '? It costs one review when it runs. (y/n)', '? (y/n)']
+      : ['Review again ', '? It costs one review and posts a new review. (y/n)', '? (y/n)']
   // One cell for the leading space and one left empty, so the last column is never written.
   const room = Math.max(0, width - 2)
   for (const rest of [full, short]) {

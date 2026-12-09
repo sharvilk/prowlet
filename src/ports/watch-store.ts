@@ -413,6 +413,11 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE approval_holds ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
   `,
+  // Version 16: how many times the owner asked for a head to be reviewed again. The count goes in the marker of the
+  // Comment that review posts, so each ask posts its own and a retry of one ask finds it. Older rows read 0.
+  `
+  ALTER TABLE jobs ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
+  `,
 ]
 
 function nullable(value: unknown): number | null {
@@ -729,6 +734,7 @@ function toJob(row: Row): QueuedJob {
     findings: (row['findings'] as number | null) ?? null,
     dry: row['dry'] === 1,
     rereview: row['rereview'] === 1,
+    asked: row['asked'] as number,
     promoted: row['promoted'] === 1,
     lastFailedAt: (row['last_failed_at'] as number | null) ?? null,
     createdAt: row['created_at'] as number,
@@ -1680,19 +1686,29 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         }
         if (state === 'reviewing') return 'reviewing'
         if (state === 'done' && row['dry'] !== 1) {
-          // An approval stays the last word on its head: never queue another review over it.
-          const approval = get(
-            `SELECT 1 AS found FROM jobs j
-             WHERE j.id = ? AND (j.outcome = 'approved'
-               OR EXISTS (SELECT 1 FROM approval_holds h WHERE h.job_id = j.id)
-               OR EXISTS (SELECT 1 FROM approval_log a WHERE a.repo = j.repo AND a.number = j.number AND a.head_sha = j.head_sha))`,
-            row['id'] as number,
+          const id = row['id'] as number
+          // An approval stays the last word on its head: never queue another review over it. A Comment whose approval
+          // was only held back by the pull request's state (nothing approved) does not count; an approval that was
+          // written, or whose write was not confirmed, may be live.
+          const approved = get(
+            `SELECT 1 AS found FROM jobs WHERE id = ? AND outcome = 'approved'`,
+            id,
           )
-          if (approval !== undefined) return 'done'
+          if (approved !== undefined) return 'done'
+          const mayBeLive = get(
+            `SELECT 1 AS found FROM jobs j
+             WHERE j.id = ? AND (
+               EXISTS (SELECT 1 FROM approval_log a WHERE a.repo = j.repo AND a.number = j.number AND a.head_sha = j.head_sha)
+               OR EXISTS (SELECT 1 FROM approval_holds h WHERE h.job_id = j.id AND h.kind = 'unconfirmed' AND h.settled_at IS NULL))`,
+            id,
+          )
+          if (mayBeLive !== undefined) return 'approval-may-be-live'
+          // GitHub has dropped the owner from the requested reviewers by now, so the job passes the gate like a
+          // head-move re-review, and its Comment is its own (the count goes in the marker).
           run(
-            `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, rereview = 1, asked = asked + 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
             now,
-            row['id'] as number,
+            id,
           )
           return 'again'
         }

@@ -104,7 +104,10 @@ describe('the inbox screen, plain', () => {
     const asked = render(keys(inbox(), 'd'), plainView(80, 12))
     assert.equal(asked[11], ' Dismiss acme/api#412 from your inbox on this Mac only? (y/n)')
     const review = render(keys(inbox(), 'R'), plainView(80, 12))
-    assert.equal(review[11], ' Review again acme/api#412? It costs one review when it runs. (y/n)')
+    assert.equal(
+      review[11],
+      ' Review again acme/api#412? It costs one review and posts a new review. (y/n)',
+    )
   })
 
   it('ends every question with (y/n) and keeps the number of a long name', () => {
@@ -173,6 +176,18 @@ describe('the other screens, plain', () => {
     assert.ok(list.includes('Queued for review · place 3'))
     const detail = render(keys(queued, 'enter'), plainView(100, 20)).join('\n')
     assert.ok(detail.includes('  review        Queued for review · place 3'))
+    for (const [held, words] of [
+      ['paused', ' (reviews are paused)'],
+      ['usage_limit', ' (waiting for the usage limit to reset)'],
+    ] as const) {
+      const waiting = initialState(
+        snapshot({
+          needsYou: [item({ id: 42, review: { state: 'queued', place: 3, held } })],
+          recent: [],
+        }),
+      )
+      assert.ok(render(waiting, plainView(120, 12)).join('\n').includes(`place 3${words}`), held)
+    }
     const running = initialState(
       snapshot({ needsYou: [item({ id: 42, review: { state: 'reviewing' } })], recent: [] }),
     )

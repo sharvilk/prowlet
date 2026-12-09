@@ -1166,7 +1166,7 @@ describe('prowlet review', () => {
     )
   })
 
-  it('leaves a head that has an approval on record as it is: it is never reviewed or approved again', async () => {
+  it('leaves a head with an approval on record as it is and says it may be live', async () => {
     const h = harness()
     enqueue(1)
     const claimed = store.claimNext(T0)!
@@ -1175,9 +1175,42 @@ describe('prowlet review', () => {
     const out = (await h.run('review', 'acme/api#1')).out
     assert.equal(
       out,
+      `acme/api#1 already has an approval from PRowlet at its current head (${sha(0xa1).slice(0, 7)}), or one may be live; a new commit queues it again\n`,
+    )
+    assert.equal(store.listJobs()[0]?.state, 'done')
+  })
+
+  it('says approved for a head whose outcome is approved, and changes nothing', async () => {
+    const h = harness()
+    enqueue(1)
+    const claimed = store.claimNext(T0)!
+    store.finish(claimed.id, 'done', T0, 1, false, undefined, {
+      kind: 'approved',
+      reviewId: 9,
+      postedHead: claimed.headSha,
+      repositoryId: 'R_1',
+    })
+    const out = (await h.run('review', 'acme/api#1')).out
+    assert.equal(
+      out,
       `acme/api#1 was already reviewed at its current head (${sha(0xa1).slice(0, 7)}) and approved; a new commit queues it again\n`,
     )
     assert.equal(store.listJobs()[0]?.state, 'done')
+  })
+
+  it('queues again a Comment whose approval was only held back by the pull request state', async () => {
+    const h = harness()
+    enqueue(1)
+    const claimed = store.claimNext(T0)!
+    store.finish(claimed.id, 'done', T0, 1, false, undefined, {
+      kind: 'posted',
+      reviewId: 9,
+      postedHead: claimed.headSha,
+      repositoryId: 'R_1',
+      holdsApproval: true,
+    })
+    assert.match((await h.run('review', 'acme/api#1')).out, /to be reviewed again/)
+    assert.equal(store.listJobs()[0]?.state, 'queued')
   })
 
   it('exits 1 for a pull request never seen asking for the review', async () => {

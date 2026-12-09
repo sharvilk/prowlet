@@ -60,6 +60,7 @@ export type NewJob = Omit<
   | 'findings'
   | 'dry'
   | 'rereview'
+  | 'asked'
   | 'promoted'
   | 'lastFailedAt'
 > & {
@@ -438,15 +439,17 @@ export type WatchStore = NotificationStore & {
    * attempts untouched, so it is claimed ahead of the jobs that never failed and were not asked for.
    * `reviewing` changes nothing. A job `done` in a dry run is queued again like a failed one, since a dry
    * run published nothing (`queued`). A job `done` in a live run is queued again for the same head
-   * (`again`, attempts at 0, asked-for) unless an approval is on record for that head (an `approved`
-   * outcome, a held approval or an approval record), which answers `done` and changes nothing; the earlier
-   * outcome stays until the new review's own replaces it. `none` means no job exists for it.
+   * (`again`, attempts at 0, asked-for, past the requested-reviewer gate, its ask count up by one so the review posts
+   * its own Comment) unless the head is approved (an `approved` outcome: `done`) or an approval may be live (an approval
+   * record, or an unsettled unconfirmed hold: `approval-may-be-live`); both change nothing. A Comment whose approval
+   * was only held back by the pull request's state does not block it. The earlier outcome stays until the new
+   * review's own replaces it. `none` means no job exists for it.
    */
   requestReview(
     repo: string,
     number: number,
     now: number,
-  ): 'queued' | 'again' | 'moved-up' | 'reviewing' | 'done' | 'none'
+  ): 'queued' | 'again' | 'moved-up' | 'reviewing' | 'done' | 'approval-may-be-live' | 'none'
   /**
    * Keeps what each claude run of one review attempt used, under the job, the next attempt number (1 more than the
    * job's highest so far, whether the earlier attempts ended or failed) and the pass name, in one transaction. A

@@ -568,8 +568,8 @@ address on your clipboard and says "Copied"; when the browser will not allow tha
 read-only box, already selected, to copy by hand, and says so. **Open in GitHub** is a plain link.
 
 Every action button first asks in a dialog that names the pull request and says what will happen ("Dismiss acme/api#412 from
-your inbox on this Mac? Nothing changes on GitHub."; "Review acme/api#412 again? It costs one review when it
-runs, at the commit PRowlet last read; a head it already approved stays as it is."). Focus moves into the dialog on Cancel, Esc cancels
+your inbox on this Mac? Nothing changes on GitHub."; "Review acme/api#412 again? It costs one review and
+posts a new review at the commit PRowlet last read. A head it already approved stays as it is."). Focus moves into the dialog on Cancel, Esc cancels
 and returns focus to the button, and Enter on the confirm button confirms. While a request is running every action
 button is disabled; afterwards the answer is shown at the top and announced once, and the screen reads again. The page words the
 answers of Pause and Resume itself ("Paused. No review starts until you resume; ..."), and the other answers are the

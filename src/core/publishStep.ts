@@ -575,15 +575,19 @@ async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> 
   return { readable: true, paused, ownerSwitch, settings, requested: stillRequested(live, owner) }
 }
 
-/** The Comment's last look over what was read: still posting, not paused, no skip label or author now, the owner still asked. */
-function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
+/**
+ * The Comment's last look over what was read: still posting, not paused, no skip label or author now, the owner still
+ * asked. A review the owner asked for again is asked for by that very request: GitHub drops him from the requested
+ * reviewers once he has reviewed, so being off the list does not hold it back.
+ */
+function commentLook(look: Look, live: LivePull, askedAgain: boolean): NotPostedWhy | null {
   if (!look.readable) return 'unreadable'
   if (look.paused) return 'paused'
   if (look.settings.publish !== 'post') return 'setting_changed'
   if (onSkipList(look.settings, { labels: live.labels, authorLogin: live.author.login })) {
     return 'skipped'
   }
-  return look.requested ? null : 'not_requested'
+  return look.requested || askedAgain ? null : 'not_requested'
 }
 
 /**
@@ -791,6 +795,7 @@ async function liveEffect(
 
   const shared = {
     reviewedHead: job.headSha,
+    again: job.asked,
     job: { repo, number: job.number, head: job.headSha },
     findings,
     lensesRan: p.lensesRan,
@@ -806,7 +811,8 @@ async function liveEffect(
   }
   const viewer = p.viewer
   // What the owner already has on the pull request for this head: asked before writing and after a lost answer.
-  const owned = () => findViewerReviews(http, repo, job.number, viewer, job.headSha)
+  const owned = () =>
+    findViewerReviews(http, repo, job.number, viewer, job.headSha, null, job.asked)
   let result: PublishOutcome
   if (decision.kind === 'comment' || decision.kind === 'approve') {
     // Never post beside a review that is already there: a Comment or an approval a crash lost the record of, or a
@@ -847,7 +853,7 @@ async function liveEffect(
     let looked: Promise<Look> | undefined
     const look = (live: LivePull): Promise<Look> => (looked ??= readLook(input, live))
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
-      commentLook(await look(live), live)
+      commentLook(await look(live), live, job.asked > 0)
     result =
       decision.kind === 'approve'
         ? await publish({

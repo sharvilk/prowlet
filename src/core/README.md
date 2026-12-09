@@ -1547,10 +1547,14 @@ later pass can tell which of the account's own reviews it wrote and which commit
 
 ```
 <!-- prowlet:reviewed-head=0123456789abcdef0123456789abcdef01234567 -->
+<!-- prowlet:reviewed-head=0123456789abcdef0123456789abcdef01234567 again=2 -->
 ```
 
-`markerFor(head)` returns it for a full lower-case commit id (40 or 64 hex digits), and null for anything
-else. `readMarker(body, authorLogin, viewerLogin)` returns the commit only when all of these hold:
+The second form is a review the owner asked for again at the same head: `again` is the job's `asked` count (1 to
+999999). A marker without it is the first review of the head, so every older review reads as `again` 0.
+`markerFor(head, again = 0)` returns it for a full lower-case commit id (40 or 64 hex digits), and null for anything
+else or for a count that is not a whole number up to 999999. `readMarker(body, authorLogin, viewerLogin)` returns the
+commit (`readMarkerFull` also returns the count) only when all of these hold:
 
 - the author and the viewer are both known and equal (compared without regard to case);
 - the body has exactly one opening `<!-- prowlet` (any spacing or case), so two markers, even the same one
@@ -2387,25 +2391,45 @@ there. The window's and the terminal UI's Review again run this command.
   queued                              ──► moved up, attempts kept              "was already queued; it now goes ahead ..."
   reviewing                           ──► nothing changes                      "is being reviewed now"
   done in a dry run                   ──► queued, attempts 0                   "queued ..."
-  done (live), no approval on record  ──► SAME job back to queued, asked-for,  "queued ... to be reviewed again: ..."
-                                          attempts 0, history "you asked for a review again: queued"
-  done (live), approval on record     ──► nothing changes                      "already reviewed ... and approved"
+  done (live), nothing approved       ──► SAME job back to queued, asked-for,  "queued ... to be reviewed again: ..."
+                                          attempts 0, rereview 1, asked + 1,
+                                          history "you asked for a review again: queued"
+  done (live), outcome `approved`     ──► nothing changes                      "already reviewed ... and approved"
+  done (live), approval written or    ──► nothing changes                      "already has an approval from PRowlet ...,
+    unconfirmed                                                                   or one may be live; a new commit queues it again"
   no job                              ──► exit 1        repository not allow-listed ──► exit 2
 ```
 
 A job is unique on (repository, number, head), so a second review of one head cannot be a second job: the store
 (`requestReview`) puts the done job itself back to `queued` (`again`), asked-for, so it is claimed ahead of the jobs nobody
-asked for. Its earlier outcome, approval hold and record stay until the new review's own replace them; the review record
-of a job is replaced by the new one. An approval stays the last word on its head: a done job whose outcome is `approved`,
-that has an approval hold, or whose head has a row in the approval log is never queued again, so nothing reviews or
-approves it a second time (and the publisher's own approval record would refuse a second approval anyway).
+asked for. It also sets `rereview`, the pass-through the head-move pass uses: GitHub drops the owner from the requested
+reviewers once he has reviewed, so without it the claim-time gate would refuse the job as `not_requested` and retire it
+`dropped` with no notice. `REREVIEW_PASSES` is unchanged (`not_requested` and `teams_unreadable` only). The job's `asked`
+count goes up by one on every ask. Its earlier outcome and record stay until the new review's own replace them; the
+review record of a job is replaced by the new one.
+
+An approval stays the last word on its head, but only a real one. The requeue is refused when the job's outcome is
+`approved` (the sentence says it is approved), when the head has a row in the approval log (an approval was written or
+may have been: the sentence says it already has an approval from PRowlet, or one may be live), or when the job has an
+unsettled `unconfirmed` approval hold (an approval may be live: the same sentence). A `held` hold (the pull request's
+state blocked the approval; nothing was approved), a settled hold and a Comment that never reached an approval do not
+block it, so such a head can be reviewed again. The publisher's approval record still refuses a second approval.
 
 What the new review does at a head PRowlet already wrote on:
 
-- A Comment PRowlet already posted for the head is found by its marker and recorded again as `posted` with the same review
-  id; no second Comment is posted.
-- Its own pending draft for the head is found and recorded; an earlier head's pending draft still ends in the
-  earlier-draft needs-you notice, as for any review, until the owner sends or deletes that draft.
+- The review posts its own Comment. The marker carries which review of the head it is (see "The hidden marker"): the
+  `asked` count of the job. The first review of a head has no count (0); the first ask again writes `again=1`, the next
+  `again=2`. The Comment's first line is "Reviewed again at your request.", and its last look does not refuse it because
+  the owner is no longer a requested reviewer, as GitHub dropped him when he reviewed. The review is recorded as
+  `posted` with its own review id and a fresh `posted` notice.
+- A crash after the Comment went out is safe per ask: the publisher looks for a submitted review of the viewer whose
+  marker names this head and this exact count, so a retry of the same ask finds its own Comment and posts no second
+  one, while the earlier Comments (count 0, 1, ...) are never mistaken for it. A review that was not asked for again
+  (count 0) still finds the Comment already posted for the head.
+- Approval rules are unchanged: an asked-again review can approve only when every approval gate holds, and a head with an
+  approval record is never queued.
+- Its own pending draft for the head is found and recorded, whichever ask wrote it; an earlier head's pending draft still
+  ends in the earlier-draft needs-you notice, as for any review, until the owner sends or deletes that draft.
 - The needs-you item of the earlier review leaves the inbox when the new review's notice arrives (`approved`,
   `no_findings` and `posted` hide it; a newer `needs_you` or `draft_ready` replaces it), so it comes back only if the new
   review needs the owner too.
@@ -2574,8 +2598,8 @@ What each function decides, from the code:
 | --- | --- |
 | `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts and today's reviews and usage. |
 | `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition, or an account notice, which `conditionKey` names from its episode) waits while `conditionStands` says it still stands; the mismatch notice stands while the last pass failed as `account_mismatch`, the unavailable-account notice while it failed as `account_unavailable`. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most. |
-| superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, or a job queued later for another head) or a newer notice for the same condition stands. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (it scans the notifications table, which keeps every row unless `notifications_kept` is set; no index, schema stays at 13; about 1-2 ms for 50 candidate pull requests over 50,000 rows, about half a second for 1000 over 100,000), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's check at the 4-hour reminder or its touch sweep (hourly for a day after the notice, then every 6 hours); the inbox never calls GitHub. |
-| `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first, and `review`: `{ state: 'queued', place }` or `{ state: 'reviewing' }` while the pull request has a queued or running job, else null (`reviewNow`). The place is the job's turn in the claim order over every queued job (`PullInput.queue`; the local API passes `listJobs(['queued', 'reviewing'])`), so an asked-for job is ahead of the ones nobody asked for. Every `inboxView` item carries the same `review`. A waiting item is also hidden by a later `approved`, `no_findings` or `posted` notice of the same pull request, even for the same head: that is how a needs-you item settles when a review asked for again posts, while a newer needs-you or draft item replaces it. |
+| superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, a later review result for it (`approved`, `no_findings` or `posted`, which settles an item even for the same head, as a review asked for again does), or a job queued later for another head) or a newer notice for the same condition stands. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (it scans the notifications table, which keeps every row unless `notifications_kept` is set; no index, schema stays at 13; about 1-2 ms for 50 candidate pull requests over 50,000 rows, about half a second for 1000 over 100,000), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's check at the 4-hour reminder or its touch sweep (hourly for a day after the notice, then every 6 hours); the inbox never calls GitHub. |
+| `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first, and `review`: `{ state: 'queued', place }` (with `held: 'paused'` or `'usage_limit'` while reviews are paused or the usage limit has not reset, which the screens show as "(reviews are paused)" or "(waiting for the usage limit to reset)") or `{ state: 'reviewing' }` while the pull request has a queued or running job, else null (`reviewNow`). The place is the job's turn in the claim order over every queued job (`PullInput.queue`; the local API passes `listJobs(['queued', 'reviewing'])`), so an asked-for job is ahead of the ones nobody asked for. Every `inboxView` item carries the same `review`. A waiting item is also hidden by a later `approved`, `no_findings` or `posted` notice of the same pull request, even for the same head: that is how a needs-you item settles when a review asked for again posts, while a newer needs-you or draft item replaces it. |
 | `activityView`, `usageView` | The history, newest first and cut to a limit; the attempts with the sums for today, 7 days and all time. `prowlet usage` takes its sums from `usageView`. |
 
 Outside text: a pull request's title is the only text a stranger wrote. `cleanText` runs the notifier's `cleanLine`
@@ -2702,7 +2726,7 @@ question while one is open. The key line always ends with its tail: `? help  q q
 the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
 `o link`, `c copy link`, `a activity`, `p pause`, and so on); the tail itself always fits, because the window is never
 narrower than 20 columns. The question for `d` and `R` always ends with `(y/n)`: when space is short it drops its
-explanation first (`It costs one review when it runs.`, or `from your inbox on this Mac only`), then cuts the pull request name
+explanation first (`It costs one review and posts a new review.`, or `from your inbox on this Mac only`), then cuts the pull request name
 from its start, so the number stays (`…dashboard-web#1234`). Both lines stay one cell short of the window's width, so a
 terminal that blanks the last column after an erase-to-end-of-line never eats the end of them. `?` still lists every key.
 
@@ -2719,7 +2743,7 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `?` | everywhere | help; `?` or Esc leaves it |
 | `r` | not on help | refresh now |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
-| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review when it runs."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
+| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
 | `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
 | `c` | inbox, detail | `copy` the link |
 | `o` | inbox, detail | the action `open`: the runner reads `open_links_with` from `config.toml` and gives the item's link to `ports.links.open`; the notice says where it opened ("opened in your default browser: <link>"), or the sentence and the link when it could not; when Chrome was missing the notice is the Chrome-not-installed sentence and the link, once |

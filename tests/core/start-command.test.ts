@@ -23,6 +23,7 @@ import { REFUSAL_LINES } from '../../src/core/localApi.js'
 import type { LocalApiRequest } from '../../src/core/localApi.js'
 import type { AppPorts, Ports, Sleeper, StopSignal } from '../../src/core/ports.js'
 import type { ReviewRunner } from '../../src/core/reviewRecord.js'
+import type { CreatePendingReview } from '../../src/core/review-writer-types.js'
 import type { FailureTail } from '../../src/core/limitSignals.js'
 import type { PanelReviewResult } from '../../src/core/panel.js'
 import type { ClearCheck } from '../../src/core/runner.js'
@@ -3484,16 +3485,110 @@ describe('the review panel in the run loop', () => {
       assert.equal(await needsYou(r), 0)
     })
 
-    it('a Comment PRowlet already posted for the head is found and recorded again, never posted twice', async () => {
+    /**
+     * GitHub as it behaves once PRowlet has commented: the owner is no longer a requested reviewer, and every Comment
+     * the writer double was asked to post is listed (review 5001, 5002, ...), whether or not its answer got back.
+     */
+    const asGithub = (r: Rig): void => {
+      const comments = (): CreatePendingReview[] => r.writerDouble.commented()
+      r.gh.on('/repos/acme/api/pulls/1$', () =>
+        json(
+          200,
+          pullJson({ number: 1, head: sha(0xa1), users: comments().length > 0 ? [] : [OWNER] }),
+        ),
+      )
+      r.gh.on('/repos/acme/api/pulls/1/reviews', () =>
+        json(
+          200,
+          comments().map((c, i) => ({
+            id: 5001 + i,
+            state: 'COMMENTED',
+            user: { login: OWNER },
+            body: c.body,
+            submitted_at: new Date(T0).toISOString(),
+          })),
+        ),
+      )
+      r.writerDouble.commentWith(() => ({ ok: true, reviewId: 5001 + comments().length }))
+    }
+    const posted = (): [string, number | null][] =>
+      store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId])
+
+    it('a review asked for again is reviewed, not dropped, though GitHub took the owner off the requested reviewers', async () => {
+      const r = rig()
+      r.state.config = POST
+      asGithub(r)
+      enqueue(1)
+      withPanel(r, { kept: [finding('f1')] })
+      await r.run('run', '--once')
+      assert.equal(r.writerDouble.commented().length, 1)
+
+      assert.match((await r.run('review', 'acme/api#1')).out, /to be reviewed again/)
+      await r.run('run', '--once')
+      assert.equal(store.listJobs()[0]?.state, 'done')
+      assert.equal(r.writerDouble.commented().length, 2)
+    })
+
+    it('posts its own Comment, which says it is a second look, and leaves the first one as it was', async () => {
+      const r = rig()
+      r.state.config = POST
+      asGithub(r)
+      enqueue(1)
+      withPanel(r, { kept: [finding('f1')] })
+      await r.run('run', '--once')
+      await r.run('review', 'acme/api#1')
+      await r.run('run', '--once')
+      const [first, second] = r.writerDouble.commented().map((c) => c.body)
+      assert.ok(!first?.includes('Reviewed again'), first)
+      assert.ok(first?.endsWith(`${markerFor(sha(0xa1))}`), first)
+      assert.ok(second?.startsWith('Reviewed again at your request.\n'), second)
+      assert.ok(second?.endsWith(`${markerFor(sha(0xa1), 1)}`), second)
+      assert.deepEqual(posted(), [['posted', 5002]])
+      assert.equal(store.listRecent(1)[0]?.kind, 'posted')
+    })
+
+    it('a crash after the second Comment went out finds that Comment and posts no third', async () => {
+      const r = rig()
+      r.state.config = POST
+      asGithub(r)
+      enqueue(1)
+      withPanel(r, { kept: [finding('f1')] })
+      await r.run('run', '--once')
+      await r.run('review', 'acme/api#1')
+      // the second Comment reaches GitHub, but its answer is lost
+      r.writerDouble.commentWith(() => ({
+        ok: false,
+        kind: 'network',
+        message: 'the connection dropped',
+      }))
+      await r.run('run', '--once')
+      assert.equal(r.writerDouble.commented().length, 2, 'looked for, not posted again')
+      assert.deepEqual(posted(), [['posted', 5002]], 'its own Comment, not the first one')
+      assert.equal(store.listJobs()[0]?.state, 'done')
+    })
+
+    it('a second ask posts a third Comment of its own', async () => {
+      const r = rig()
+      r.state.config = POST
+      asGithub(r)
+      enqueue(1)
+      withPanel(r, { kept: [finding('f1')] })
+      await r.run('run', '--once')
+      await r.run('review', 'acme/api#1')
+      await r.run('run', '--once')
+      await r.run('review', 'acme/api#1')
+      await r.run('run', '--once')
+      const bodies = r.writerDouble.commented().map((c) => c.body)
+      assert.equal(bodies.length, 3)
+      assert.ok(bodies[2]?.endsWith(`${markerFor(sha(0xa1), 2)}`), bodies[2])
+      assert.deepEqual(posted(), [['posted', 5003]])
+    })
+
+    it('a review that was not asked for again still finds the Comment already posted and posts nothing', async () => {
       const r = rig()
       r.state.config = POST
       enqueue(1)
       withPanel(r, { kept: [finding('f1')] })
-      await r.run('run', '--once')
-      assert.deepEqual(
-        r.writerDouble.calls.map((c) => c.method),
-        ['createCommentReview'],
-      )
       r.gh.on('/repos/acme/api/pulls/1/reviews', () =>
         json(200, [
           {
@@ -3504,18 +3599,10 @@ describe('the review panel in the run loop', () => {
           },
         ]),
       )
-      assert.match((await r.run('review', 'acme/api#1')).out, /to be reviewed again/)
       await r.run('run', '--once')
-      assert.deepEqual(
-        r.writerDouble.calls.map((c) => c.method),
-        ['createCommentReview'],
-        'no second Comment',
-      )
+      assert.deepEqual(r.writerDouble.calls, [], 'no Comment')
       assert.equal(store.listJobs()[0]?.state, 'done')
-      assert.deepEqual(
-        store.listOutcomes('acme/api', 1).map((o) => [o.kind, o.reviewId]),
-        [['posted', 4242]],
-      )
+      assert.deepEqual(posted(), [['posted', 4242]])
     })
   })
 

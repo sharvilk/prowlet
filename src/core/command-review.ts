@@ -7,9 +7,12 @@
 //   reviewing                    ──► nothing changes                "being reviewed now"
 //   done in a dry run            ──► queued, attempts back at 0     "queued ..."
 //   done (live)                  ──► queued again for the same      "queued ... to be reviewed again"
-//                                    head, asked for, attempts 0
-//   done with an approval on     ──► nothing changes                "already reviewed at this head"
-//     record for that head
+//                                    head, asked for, attempts 0, past the requested-reviewer
+//                                    gate; it posts a new Comment
+//   done and approved            ──► nothing changes                "already reviewed ... and approved"
+//   done with an approval        ──► nothing changes                "already has an approval ... or one
+//     written or unconfirmed                                          may be live"
+//     (a held-back one is not)
 //   no job for it                ──► exit 1                         "no review request seen"
 //   repository not allow-listed  ──► exit 2
 //
@@ -93,6 +96,11 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
       case 'done':
         context.io.out(
           `${label} was already reviewed at its current head${sha === null ? '' : ` (${shortSha(sha)})`} and approved; a new commit queues it again\n`,
+        )
+        return EXIT_OK
+      case 'approval-may-be-live':
+        context.io.out(
+          `${label} already has an approval from PRowlet at its current head${sha === null ? '' : ` (${shortSha(sha)})`}, or one may be live; a new commit queues it again\n`,
         )
         return EXIT_OK
       case 'none':

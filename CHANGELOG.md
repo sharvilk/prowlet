@@ -17,9 +17,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
   used to answer "already reviewed at its current head" and queue nothing, so an item that needs you could never be
   reviewed again after an upgrade. It now queues a fresh review of that head, asked for (ahead of the reviews nobody
   asked for), says `queued ... to be reviewed again`, and records "you asked for a review again: queued" in the
-  history. A head PRowlet approved is left as it is, so nothing is approved twice; a Comment PRowlet already posted for
-  the head is found and not posted again; and the needs-you item of the earlier review leaves the inbox when the new
-  review posts, and comes back only if the new review needs you too.
+  history. The new review gets past GitHub having dropped you from the requested reviewers, and posts its own Comment
+  (first line "Reviewed again at your request.") beside the earlier one, once even after a crash. A head PRowlet approved,
+  or whose approval may be live, is left as it is, so nothing is approved twice; a head whose approval was only held back
+  by the pull request's state can be reviewed again. The needs-you item of the earlier review leaves the inbox when the
+  new review posts, and comes back only if the new review needs you too. A queued review says "(reviews are paused)" or
+  "(waiting for the usage limit to reset)" while it is held.
 - The window and the terminal UI show a pull request's review while it waits or runs: a card, a list row and the pull
   request screen say "Queued for review" (with its place in line) and then "Reviewing now". They appear on the
   next refresh, which is the screens' existing one.

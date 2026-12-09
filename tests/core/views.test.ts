@@ -18,6 +18,7 @@ import {
   inboxView,
   pullRequestLink,
   pullView,
+  reviewHold,
   reviewNow,
   usageView,
 } from '../../src/core/views.js'
@@ -77,6 +78,7 @@ const job = (over: Partial<QueuedJob> = {}): QueuedJob => ({
   promoted: false,
   lastFailedAt: null,
   rereview: false,
+  asked: 0,
   createdAt: NOW - 2 * HOUR,
   updatedAt: NOW - 2 * HOUR,
   ...over,
@@ -710,6 +712,39 @@ describe('the review of a pull request right now', () => {
     assert.deepEqual(place(1), { state: 'queued', place: 3 })
     assert.deepEqual(place(3), { state: 'queued', place: 4 })
     assert.equal(place(99), null)
+  })
+
+  it('says what holds a queued review: a pause, or a usage limit that has not reset', () => {
+    const jobs = [at({ number: 412, createdAt: 1 })]
+    assert.equal(reviewHold(INITIAL_WATCH_STATE, NOW), null)
+    assert.equal(reviewHold({ ...INITIAL_WATCH_STATE, paused: true }, NOW), 'paused')
+    const limit = (until: number, cleared: boolean) =>
+      reviewHold(
+        {
+          ...INITIAL_WATCH_STATE,
+          usageLimit: {
+            until,
+            hits: 1,
+            relimits: 0,
+            cleared,
+            failedChecks: 0,
+            at: NOW - 5,
+            scope: 'session',
+            source: 'reset',
+            resetText: null,
+          },
+        },
+        NOW,
+      )
+    assert.equal(limit(NOW + 1, false), 'usage_limit')
+    assert.equal(limit(NOW + 1, true), null)
+    assert.equal(limit(NOW - 1, false), null)
+    assert.deepEqual(reviewNow(jobs, 'acme/api', 412, 'paused'), {
+      state: 'queued',
+      place: 1,
+      held: 'paused',
+    })
+    assert.deepEqual(reviewNow(jobs, 'acme/api', 412), { state: 'queued', place: 1 })
   })
 
   it('is on the inbox items and the pull request view, and reads the place from the whole queue', () => {

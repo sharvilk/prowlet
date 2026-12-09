@@ -190,9 +190,17 @@ export function reviewWords(review) {
   if (review === null || typeof review !== 'object') return null
   if (review.state === 'reviewing') return 'Reviewing now'
   if (review.state === 'queued') {
-    return Number.isInteger(review.place) && review.place > 0
-      ? `Queued for review · place ${review.place}`
-      : 'Queued for review'
+    const held =
+      review.held === 'paused'
+        ? ' (reviews are paused)'
+        : review.held === 'usage_limit'
+          ? ' (waiting for the usage limit to reset)'
+          : ''
+    return `${
+      Number.isInteger(review.place) && review.place > 0
+        ? `Queued for review · place ${review.place}`
+        : 'Queued for review'
+    }${held}`
   }
   return null
 }
@@ -311,7 +319,7 @@ export function confirmView(action) {
       }
     case 'review-again':
       return {
-        text: `Review ${name} again? It costs one review when it runs, at the commit PRowlet last read; a head it already approved stays as it is.`,
+        text: `Review ${name} again? It costs one review and posts a new review at the commit PRowlet last read. A head it already approved stays as it is.`,
         confirm: 'Review again',
       }
     case 'pause':

@@ -1421,7 +1421,7 @@ describe('what an action asks and says', () => {
       confirm: 'Dismiss',
     })
     assert.deepEqual(render.confirmView({ kind: 'review-again', ...pull }), {
-      text: 'Review acme/api#412 again? It costs one review when it runs, at the commit PRowlet last read; a head it already approved stays as it is.',
+      text: 'Review acme/api#412 again? It costs one review and posts a new review at the commit PRowlet last read. A head it already approved stays as it is.',
       confirm: 'Review again',
     })
     assert.match(
@@ -1624,6 +1624,16 @@ describe('a review that is queued or running', () => {
       NOW,
     )
     assert.ok(words(pull).includes('Queued for review · place 2'))
+  })
+
+  it('says why a queued review is not starting while reviews are held', () => {
+    for (const [held, said] of [
+      ['paused', 'Queued for review · place 2 (reviews are paused)'],
+      ['usage_limit', 'Queued for review · place 2 (waiting for the usage limit to reset)'],
+    ] as const) {
+      const review = { state: 'queued', place: 2, held }
+      assert.ok(words(render.homeView(inbox({ needsYou: [item({ review })] }), NOW)).includes(said))
+    }
   })
 
   it('says Reviewing now while it is being reviewed, and nothing when there is no review', () => {

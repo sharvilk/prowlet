@@ -14,7 +14,7 @@ import type {
   NewReviewRecord,
   OutcomeKind,
 } from '../../src/core/watch-ports.js'
-import type { PendingInput, StoredCheck } from '../../src/core/watch-types.js'
+import type { PendingInput, QueuedJob, StoredCheck } from '../../src/core/watch-types.js'
 import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import { stateFolder } from '../../src/ports/app.js'
 import {
@@ -1012,40 +1012,63 @@ describe('asking for a review, the history and the pause switch', () => {
     store.close()
   })
 
-  it('never queues a head with an approval on record: an approved outcome, a held approval or an approval record', async () => {
-    const outcome = (kind: 'approved' | 'posted', postedHead: string): NewOutcome => ({
-      kind,
-      reviewId: 9,
-      postedHead,
-      repositoryId: 'R_1',
-      ...(kind === 'posted' ? { holdsApproval: true as const } : {}),
-    })
+  it('refuses a head that is approved or may have an approval live; a held-back approval does not block it', async () => {
+    type Hold = 'holdsApproval' | 'unconfirmedApproval'
+    const outcome =
+      (kind: 'approved' | 'posted' | 'needs_you', hold?: Hold) =>
+      (postedHead: string): NewOutcome => ({
+        kind,
+        reviewId: 9,
+        postedHead,
+        repositoryId: 'R_1',
+        ...(hold === undefined ? {} : { [hold]: true as const }),
+      })
     const store = await openWatchStore(':memory:')
-    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
-    store.saveCheck(check({ number: 2, checkedAt: 2 }), job({ number: 2 }))
-    store.saveCheck(check({ number: 3, checkedAt: 3 }), job({ number: 3 }))
-    store.saveCheck(check({ number: 4, checkedAt: 4 }), job({ number: 4 }))
-    const first = store.claimNext(10)!
-    store.finish(first.id, 'done', 11, 0, false, undefined, outcome('approved', first.headSha))
-    const second = store.claimNext(12)!
-    store.finish(second.id, 'done', 13, 0, false, undefined, outcome('posted', second.headSha))
-    const third = store.claimNext(14)!
-    store.logApproval('acme/api', third.number, third.headSha, 15)
-    store.finish(third.id, 'done', 16, 0, false)
-    const fourth = store.claimNext(17)!
-    store.finish(fourth.id, 'done', 18, 0, false, undefined, {
-      kind: 'needs_you',
-      reviewId: null,
-      postedHead: fourth.headSha,
-      repositoryId: 'R_1',
-    })
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      store.saveCheck(check({ number: n, checkedAt: n }), job({ number: n }))
+    }
+    const finishWith = (
+      at: number,
+      make: ((head: string) => NewOutcome) | undefined,
+      log = false,
+    ): QueuedJob => {
+      const claimed = store.claimNext(at)!
+      if (log) store.logApproval('acme/api', claimed.number, claimed.headSha, at + 1)
+      store.finish(claimed.id, 'done', at + 2, 0, false, undefined, make?.(claimed.headSha))
+      return claimed
+    }
+    finishWith(10, outcome('approved'))
+    finishWith(20, outcome('posted', 'holdsApproval'))
+    finishWith(30, undefined, true)
+    finishWith(40, outcome('needs_you', 'unconfirmedApproval'))
+    const fifth = finishWith(50, outcome('needs_you', 'unconfirmedApproval'))
+    store.settleApprovalHold(fifth.id, 60)
+    finishWith(70, outcome('needs_you'))
     assert.deepEqual(
-      [1, 2, 3, 4].map((n) => store.requestReview('acme/api', n, 30)),
-      ['done', 'done', 'done', 'again'],
+      [1, 2, 3, 4, 5, 6].map((n) => store.requestReview('acme/api', n, 100)),
+      ['done', 'again', 'approval-may-be-live', 'approval-may-be-live', 'again', 'again'],
     )
     assert.deepEqual(
       store.listJobs().map((j) => j.state),
-      ['done', 'done', 'done', 'queued'],
+      ['done', 'queued', 'done', 'done', 'queued', 'queued'],
+    )
+    store.close()
+  })
+
+  it('asking again passes the requested-reviewer gate like a head-move re-review and counts the ask', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1 }), job({ number: 1 }))
+    store.finish(store.claimNext(10)!.id, 'done', 11, 0, false)
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.rereview, j.asked]),
+      [[false, 0]],
+    )
+    assert.equal(store.requestReview('acme/api', 1, 20), 'again')
+    store.finish(store.claimNext(21)!.id, 'done', 22, 0, false)
+    assert.equal(store.requestReview('acme/api', 1, 30), 'again')
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.rereview, j.asked]),
+      [[true, 2]],
     )
     store.close()
   })
@@ -1614,25 +1637,27 @@ describe('the outcome columns', () => {
     }
     assert.equal(row['rereview'], 0)
     delete row['rereview']
+    assert.equal(row['asked'], 0)
+    delete row['asked']
     assert.equal(row['approval_settled_at'], null)
     delete row['approval_settled_at']
     assert.deepEqual(row, before)
   })
 
   it('reaches the current version on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 15)
+    assert.equal(MIGRATIONS.length, 16)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      15,
+      16,
     )
     raw.close()
-    const newer = join(dir, 'newer16.db')
+    const newer = join(dir, 'newer17.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 16')
+    other.exec('PRAGMA user_version = 17')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -2821,7 +2846,7 @@ describe('the approval record and the holds', () => {
 
   it('is its own migration 13: migration 12 is as it was, and 15 only adds the unread column', async () => {
     const store = await openWatchStore(':memory:')
-    assert.equal(MIGRATIONS.length, 15)
+    assert.equal(MIGRATIONS.length, 16)
     assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
     assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
     assert.ok((MIGRATIONS[14] ?? '').includes('ADD COLUMN unread'))
@@ -3049,6 +3074,8 @@ describe('the approval record and the holds', () => {
     const row = after.prepare('SELECT * FROM jobs').all()[0] as Record<string, unknown>
     assert.equal(row['approval_settled_at'], null)
     delete row['approval_settled_at']
+    assert.equal(row['asked'], 0)
+    delete row['asked']
     assert.deepEqual(row, before[0])
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
@@ -3234,7 +3261,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
       .sort()
 
   it('is migration 14 and the three tables are in it alone', () => {
-    assert.equal(MIGRATIONS.length, 15)
+    assert.equal(MIGRATIONS.length, 16)
     for (const name of ['review_records', 'chat_turns', 'pull_retention']) {
       assert.ok((MIGRATIONS[13] ?? '').includes(`CREATE TABLE ${name}`))
       assert.ok(!MIGRATIONS.slice(0, 13).join('\n').includes(name))
