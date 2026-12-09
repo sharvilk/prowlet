@@ -13,6 +13,7 @@ import type { Ports, Ran, Screen, StopSignal } from '../../src/core/ports.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from '../../src/core/tui-sequences.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
+import { FakeGithub, json } from '../fake-github.js'
 import { fakeLinks, fakePorts, fakeSetup, fixedClock } from '../fakes.js'
 import { PALETTE_ESCAPE, escapesOf, hasControl, stripEscapes } from '../tuiFixtures.js'
 
@@ -189,6 +190,7 @@ async function start(
     copy?: (file: string, stdin: string | undefined) => Promise<Ran>
     config?: { kind: 'unreadable' } | { kind: 'text'; text: string }
     inspect?: () => Promise<{ held: true; pid: number }>
+    github?: FakeGithub
   } = {},
 ): Promise<Rig> {
   const base = fakePorts({ clock: fixedClock(T0) })
@@ -225,6 +227,7 @@ async function start(
       readConfig: () =>
         Promise.resolve(options.config ?? { kind: 'text' as const, text: WATCH_ALL }),
       openStore: () => Promise.resolve({ ...store, close: () => undefined }),
+      ...(options.github === undefined ? {} : { github: () => options.github as FakeGithub }),
       lock: {
         ...base.app.lock,
         inspect: options.inspect ?? (() => Promise.resolve({ held: true as const, pid: 4123 })),
@@ -748,7 +751,7 @@ describe('prowlet tui keys that act, through the same commands', () => {
     const rig = await start()
     await opened(rig)
     rig.screen.press('R')
-    await shows(rig, 'Review again acme/api#412? It costs one review and posts a new review. (y/n)')
+    await shows(rig, 'Review again acme/api#412? It costs one review of the latest commit. (y/n)')
     rig.screen.press('n')
     await shows(rig, 'cancelled')
     assert.equal(store.listJobs()[0]?.state, 'backlog')
@@ -803,7 +806,10 @@ describe('prowlet tui: review again at the same head', () => {
       { ...job(412), state: 'queued' },
     )
     store.finish(store.claimNext(T0)!.id, 'done', T0, 1)
-    const rig = await start()
+    // the command asks GitHub whether a PRowlet draft is still pending: none is
+    store.patchState({ login: 'octo-owner' })
+    const github = new FakeGithub().on('/repos/acme/api/pulls/412/reviews', json(200, []))
+    const rig = await start({ github })
     await opened(rig)
     rig.screen.press('R')
     await shows(rig, '(y/n)')

@@ -14,11 +14,16 @@
 //   done with an approval        ──► nothing changes                "already has an approval ... or one
 //     written or unconfirmed                                          may be live"
 //     (a held-back one is not)
-//   done with a PRowlet draft    ──► nothing changes                "has a PRowlet draft waiting on GitHub ...;
-//     still pending at the head                                       submit or delete it there, then ask again."
-//     (GitHub is asked first;   ──► nothing changes                "may still have a PRowlet draft ...; GitHub could
-//     the read fails)                                                 not be asked just now; try again in a minute."
-//     (GitHub says it is gone)  ──► queued again, as above
+//   done, and PRowlet's own   ──► nothing changes                "has a PRowlet draft waiting on GitHub at its
+//     pending review is still                                         current head (or an earlier commit); submit or
+//     there, at the head or an                                        delete it there, then ask again."
+//     earlier one (GitHub is
+//     asked first, once)
+//   done, and the read fails  ──► nothing changes                "may still have a PRowlet draft ...; GitHub could
+//     (or the head moved                                              not be asked just now; try again in a minute;
+//     meanwhile)                                                      if this keeps happening, run prowlet doctor."
+//   done, and no PRowlet      ──► queued again, as above
+//     pending review is there
 //   no job for it                ──► exit 1                         "no review request seen"
 //   repository not allow-listed  ──► exit 2
 //
@@ -42,27 +47,34 @@ import {
 
 const SYNOPSIS = 'review <owner/repo#N>'
 
+type DraftAsk = { head: string; answer: 'pending' | 'gone' | 'unknown'; older: boolean }
+
 /**
- * What GitHub says about the PRowlet pending review a done job left at its head: undefined when the job left none or
- * it is still pending, `gone` when it was submitted, deleted or dismissed, `unknown` when GitHub could not be asked
- * (no stored login, or the read failed).
+ * What GitHub says about the PRowlet pending review a done job may have left: `pending` when PRowlet's own pending
+ * review is there at the job's head or at an earlier one (`older`), `gone` when none is (submitted, deleted,
+ * dismissed, or never written), `unknown` when GitHub could not be asked (no stored login, or the read failed).
+ * Undefined when the newest job is not a live finished one, so there is nothing to ask. It carries the head it
+ * asked about.
  */
 async function askPendingDraft(
   context: CommandContext,
   store: WatchStore,
   repo: string,
   number: number,
-): Promise<'gone' | 'unknown' | undefined> {
-  const head = store.pendingDraftHead(repo, number)
+): Promise<DraftAsk | undefined> {
+  const head = store.doneHeadToCheck(repo, number)
   if (head === null) return undefined
   const { login } = store.getState()
-  if (login === null) return 'unknown'
+  if (login === null) return { head, answer: 'unknown', older: false }
   try {
     const found = await findViewerReviews(context.ports.app.github(), repo, number, login, head)
-    if (found.pending.kind === 'unreadable') return 'unknown'
-    return found.pending.kind === 'own' ? undefined : 'gone'
+    const kind = found.pending.kind
+    if (kind === 'unreadable') return { head, answer: 'unknown', older: false }
+    if (kind === 'own') return { head, answer: 'pending', older: false }
+    if (kind === 'earlier') return { head, answer: 'pending', older: true }
+    return { head, answer: 'gone', older: false }
   } catch {
-    return 'unknown'
+    return { head, answer: 'unknown', older: false }
   }
 }
 
@@ -80,11 +92,12 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
       return EXIT_USAGE
     }
     const now = context.ports.clock.now()
+    const asked = await askPendingDraft(context, store, ref.repo, ref.number)
     const result = store.requestReview(
       ref.repo,
       ref.number,
       now,
-      await askPendingDraft(context, store, ref.repo, ref.number),
+      asked === undefined ? undefined : { head: asked.head, answer: asked.answer },
     )
     const latest = store
       .listJobs()
@@ -143,12 +156,16 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
         return EXIT_OK
       case 'draft-pending':
         context.io.out(
-          `${label} has a PRowlet draft waiting on GitHub at its current head${sha === null ? '' : ` (${shortSha(sha)})`}; submit or delete it there, then ask again.\n`,
+          `${label} has a PRowlet draft waiting on GitHub at ${
+            asked?.older === true
+              ? 'an earlier commit'
+              : `its current head${sha === null ? '' : ` (${shortSha(sha)})`}`
+          }; submit or delete it there, then ask again.\n`,
         )
         return EXIT_OK
       case 'draft-unknown':
         context.io.out(
-          `${label} may still have a PRowlet draft on GitHub at its current head${sha === null ? '' : ` (${shortSha(sha)})`}, and GitHub could not be asked just now; try again in a minute.\n`,
+          `${label} may still have a PRowlet draft on GitHub at its current head${sha === null ? '' : ` (${shortSha(sha)})`}, and GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor.\n`,
         )
         return EXIT_OK
       case 'none':

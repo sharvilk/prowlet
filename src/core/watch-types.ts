@@ -108,7 +108,7 @@ export type QueuedJob = {
   rereview: boolean
   /** How many times the owner asked for this head to be reviewed again (`prowlet review` on a finished review); each ask posts its own Comment. */
   asked: number
-  /** The owner asked for this review (`prowlet review`, or a head move of a job he asked for): it is claimed ahead of the ones nobody asked for. */
+  /** The owner asked for this review (`prowlet review`, or a head move of a job they asked for): it is claimed ahead of the ones nobody asked for. */
   promoted: boolean
   /** When it last failed or was given back, which sends it behind the jobs that have not; null when it never did. */
   lastFailedAt: number | null

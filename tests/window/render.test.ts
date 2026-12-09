@@ -1421,7 +1421,7 @@ describe('what an action asks and says', () => {
       confirm: 'Dismiss',
     })
     assert.deepEqual(render.confirmView({ kind: 'review-again', ...pull }), {
-      text: 'Review acme/api#412 again? It costs one review and posts a new review at the commit PRowlet last read. A head it already approved stays as it is.',
+      text: 'Review acme/api#412 again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.',
       confirm: 'Review again',
     })
     assert.match(

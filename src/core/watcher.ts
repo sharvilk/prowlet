@@ -613,9 +613,11 @@ export function failedItsJob(error: unknown): boolean {
 }
 
 /**
- * The owner asked for this head to be reviewed again and its head moved before the review ran. GitHub has dropped him
- * from the requested reviewers since he reviewed the old head, so the next pass would skip the new head; the ask is
- * written onto the new head's job instead, which passes the requested-reviewer gate and posts its own Comment.
+ * The owner asked for this head to be reviewed again and its head moved before the review ran, or while it ran.
+ * GitHub has dropped the owner from the requested reviewers since they reviewed the old head, so the next pass would
+ * skip the new head; the ask, with its count, is written onto the new head's job instead, which passes the
+ * requested-reviewer gate and posts its own Comment. The old job keeps no ask, so a head that comes back never posts
+ * a second Comment for it.
  */
 function carryAskToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): void {
   const { store, clock } = deps
@@ -645,10 +647,11 @@ function carryAskToNewHead(deps: WatchDeps, job: QueuedJob, pull: PullFacts): vo
       state: 'queued',
       source: job.source,
       rereview: true,
-      asked: 1,
+      asked: job.asked,
     },
   )
   if (saved.job !== 'inserted') return
+  store.clearAsk(job.id)
   store.addEvent(
     {
       kind: 'requested',

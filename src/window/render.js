@@ -319,7 +319,7 @@ export function confirmView(action) {
       }
     case 'review-again':
       return {
-        text: `Review ${name} again? It costs one review and posts a new review at the commit PRowlet last read. A head it already approved stays as it is.`,
+        text: `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`,
         confirm: 'Review again',
       }
     case 'pause':

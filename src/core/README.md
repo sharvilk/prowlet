@@ -2052,7 +2052,7 @@ Known limits:
 - A posted review records a `posted` outcome (job column `outcome`, store version 12). Like a draft's, it makes a later push wait for a re-request, and as the newest record of the pull request it stops an older needs-you record from queueing a re-review and posting again on every later push. Posting removes the owner from the requested reviewers, so a new review of the pull request needs a new request.
 - The footer lists the lenses that ran (the trace and the top-up included, when they ran) and the files reviewed from the diff only (deleted files, exempt media and font files, and required files no Read opened in full). `Reviewed from the diff only: none.` means the panel's coverage proof found every required file read in full, not that the footer proves it: the footer's list is capped at 50 files followed by `and N more`, and is not the coverage record. A panel STOP (a severity split, a refused tool call, a diff cut short, a git file list that disagrees with the diff; the run loop sets no size cap of its own beyond the 500,000 characters the clone step already refuses) reaches the owner as needs-you with the policy's gate-reasons sentence; a diff or file list that stopped the panel before any lens ran reaches the owner as `no_lenses`.
 - A stop that arrives after the review finished and before the publish step begins puts the job back and writes nothing. Once the publish step has begun, a stop does not cut it short but starts no new attempt. The step's attempt is its approval record (when it approves), its first write, the retry without inline comments or the draft that stands in for a failed approval, and the reads that confirm an ambiguous failure; the stop is looked at once, before the attempt's first step (`stopGate.ts`). A stop before that sends nothing, writes no approval record, puts the job back to `queued` with no attempt and the day given back (`the review was stopped: back in the queue`, the same history line as any stopped review; `<repo>#<n> was stopped and is back in the queue` on the screen), and the next start reviews it again and posts it once (it looks at the pull request's reviews before it writes, so a review sent earlier is found, never repeated). A stop after that lets the whole attempt finish, the job is recorded `done` and the run then exits; the reads that confirm an ambiguous failure can take longer than the service's `ExitTimeOut`, and an attempt killed there is recovered by the next start the same way. (The attempt the stop interrupted is still counted as a `done` attempt in the usage history, because the review's cost was real and is recorded before the publish step.) The head-move pass looks each time it takes a writer (once for each withdrawal and each held approval): after a stop it is handed none, so a held approval keeps its hold and a withdrawal waits for the next pass.
-- While PRowlet's draft for an earlier head is still pending, the owner is still a requested reviewer (a pending review is not a review), so every new head is queued and reviewed in full, and that paid review cannot be posted: GitHub allows one pending review per account per pull request. Each such head raises the earlier-draft notice once. The refused review records no outcome, so it never becomes the newest record, and the head-move pass adds no re-review of its own for that draft: a newest draft record waits for a re-request, and for a newest needs-you record that came with a draft the pass reads the pull request's reviews first and waits while a PRowlet draft is pending. This does not change the watcher's queueing above: while the owner is still a requested reviewer, each new head is still reviewed once and cannot be posted. A newest needs-you item with no draft (one that wrote nothing, or one recorded after the pending reviews could not be read) is re-reviewed on a later push only while the owner is still a requested reviewer or reviewed the pull request himself; once someone removed him without his review, no later push is re-reviewed. The head already reviewed is not reviewed again (a re-request is a duplicate; `prowlet review` queues that head again, and with the earlier draft still pending the new review ends with the same earlier-draft notice until he sends or deletes the draft). Deleting PRowlet's own earlier draft is not built yet.
+- While PRowlet's draft for an earlier head is still pending, the owner is still a requested reviewer (a pending review is not a review), so every new head is queued and reviewed in full, and that paid review cannot be posted: GitHub allows one pending review per account per pull request. Each such head raises the earlier-draft notice once. The refused review records no outcome, so it never becomes the newest record, and the head-move pass adds no re-review of its own for that draft: a newest draft record waits for a re-request, and for a newest needs-you record that came with a draft the pass reads the pull request's reviews first and waits while a PRowlet draft is pending. This does not change the watcher's queueing above: while the owner is still a requested reviewer, each new head is still reviewed once and cannot be posted. A newest needs-you item with no draft (one that wrote nothing, or one recorded after the pending reviews could not be read) is re-reviewed on a later push only while the owner is still a requested reviewer or the owner reviewed the pull request themselves; once someone removed the owner without a review of their own, no later push is re-reviewed. The head already reviewed is not reviewed again (a re-request is a duplicate; `prowlet review` queues that head again, and a Review again ask is refused while that earlier draft is still pending on GitHub, and with an earlier draft the owner has not yet sent or deleted, a new review would end with the same earlier-draft notice). Deleting PRowlet's own earlier draft is not built yet.
 - A facts read that fails after the review goes to the owner as `needs_you`, whatever the cause, including a plain network error: the review is already paid for and is not repeated.
 - A write failure is never retried: the job is done and the owner is told. Retrying the write alone would need the findings kept per job.
 
@@ -2397,15 +2397,22 @@ there. The window's and the terminal UI's Review again run this command.
   done (live), outcome `approved`     ──► nothing changes                      "already reviewed ... and approved"
   done (live), approval written or    ──► nothing changes                      "already has an approval from PRowlet ...,
     unconfirmed                                                                   or one may be live; a new commit queues it again"
-  done (live), outcome `draft`        ──► nothing changes                      "has a PRowlet draft waiting on GitHub at its
-                                                                               current head; submit or delete it there, then ask again."
+  done (live), PRowlet draft still    ──► nothing changes                      "has a PRowlet draft waiting on GitHub at its
+    pending on GitHub (this head                                                  current head (or an earlier commit); submit
+    or an earlier one; any outcome                                                or delete it there, then ask again."
+    but approved)
+  done (live), GitHub could not be    ──► nothing changes                      "may still have a PRowlet draft ... try again
+    asked, or the head moved meanwhile                                            in a minute; if this keeps happening, run
+                                                                                  prowlet doctor."
+  done (live), `needs_you` with a     ──► asked of GitHub like a draft: still pending refuses, gone queues again
+    review id
   no job                              ──► exit 1        repository not allow-listed ──► exit 2
 ```
 
 A job is unique on (repository, number, head), so a second review of one head cannot be a second job: the store
 (`requestReview`) puts the done job itself back to `queued` (`again`), asked-for, so it is claimed ahead of the jobs nobody
 asked for. It also sets `rereview`, the pass-through the head-move pass uses: GitHub drops the owner from the requested
-reviewers once he has reviewed, so without it the claim-time gate would refuse the job as `not_requested` and retire it
+reviewers once they have reviewed, so without it the claim-time gate would refuse the job as `not_requested` and retire it
 `dropped` with no notice. `REREVIEW_PASSES` is unchanged (`not_requested` and `teams_unreadable` only). The job's `asked`
 count goes up by one on every ask. Its earlier outcome and record stay until the new review's own replace them; the
 review record of a job is replaced by the new one.
@@ -2418,24 +2425,36 @@ even after its approval was dismissed on GitHub: that is conservative on purpose
 again. A `held` hold (the pull request's state blocked the approval; nothing was approved), a settled hold and a
 Comment that never reached an approval do not block it, so such a head can be reviewed again; the requeue settles the
 job's open `held` hold in the same transaction, so the hold pass can never approve the head on the earlier review's
-word while the new review is queued, running or has found blockers (an asked-again review can never approve itself: the
-approval gate refuses it as `not_requested`). The publisher's approval record still refuses a second approval.
+word while the new review is queued, running or has found blockers. An asked-again review never approves: its last look
+refuses the approval as `not_requested` even when GitHub lists the owner as a requested reviewer again (the author
+re-requested, or a team is listed), so it posts the Comment and leaves no hold (a Comment held back by the pull
+request's state would otherwise leave one for the hold pass to approve later). Pressing Review again until a run came
+back clean would otherwise approve the same code. The publisher's approval record still refuses a second approval.
 
-A job whose outcome is `draft`, or `needs_you` with a stored review id (the Comment was not posted and the review was
-kept as a private draft), has a PRowlet pending review that may be waiting on GitHub at that head. A new review would
-only find that draft and record it again, discarding its own findings, so the ask is refused and nothing is queued. The
-outcome never clears by itself, so the command asks GitHub first (`pendingDraftHead` names the head, then
-`findViewerReviews` reads the viewer's reviews, the read the publisher uses) and hands the answer to `requestReview`:
-still pending is `draft-pending` (the owner submits or deletes the draft on GitHub, then asks again); submitted, deleted
-or dismissed lets the ask through as `again`; a read that fails, or a stored login that is missing, is `draft-unknown`
-("GitHub could not be asked just now; try again in a minute") and never lets an ask through. The store itself makes no
+A finished job that is not approved may have left a PRowlet pending review on GitHub: a `draft` outcome, a `needs_you`
+with a stored review id (the Comment was not posted and the review was kept as a private draft), or a refusal because an
+earlier head's draft is still pending (that job records no outcome). A new review would only find that draft and record
+it again, or be refused for it after being paid for, so the ask is refused and nothing is queued. The outcome never
+clears by itself, so for every ask whose newest job is finished, live and not approved the command asks GitHub once
+(`doneHeadToCheck` names the head, then `findViewerReviews` reads the viewer's reviews, the read the publisher uses) and
+hands the answer and the head it asked about to `requestReview`: PRowlet's own pending review there, at that head or an
+earlier one, is `pending` and answers `draft-pending` whatever the job's outcome (the owner submits or deletes the
+draft on GitHub, then asks again; the sentence says "at an earlier commit" for an older one); nothing of PRowlet's
+pending there (submitted, deleted, dismissed, or the owner's own pending review without PRowlet's marker) lets the ask
+through as `again`; a read that fails (401, 429, a thrown error), a stored login that is missing, or a newest job whose
+head differs from the one asked about is `draft-unknown` ("GitHub could not be asked just now; try again in a minute; if
+this keeps happening, run prowlet doctor") and never lets an ask through. The store itself makes no
 network call and PRowlet never deletes or replaces the draft. An approval record or an unsettled unconfirmed hold is
 checked before the draft and answers `approval-may-be-live`. The window and the terminal UI show the same sentences,
 since they run the same command.
 
 When the head moves before the asked-again job is claimed, the claim retires that job as superseded and carries the ask
-to the new head: the new head's job is made (or, if it exists and has not run, updated) with `rereview` and `asked` set
-to 1, asked-for, so it passes the `not_requested` gate and posts "Reviewed again at your request." at the new head. A new
+to the new head: the new head's job is made (or, if it exists and has not run, updated) with `rereview` set and `asked`
+the old job's count, asked-for, and the old job's own `asked` goes back to 0 (a head that comes back never posts a second
+Comment for the old job). When the head moves while the asked-again review is running, the publisher answers
+`re_review_needed`; for a job with `asked > 0` the job goes back to the queue (no attempt counted, behind the other
+queued jobs) instead of finishing quietly, so its next claim sees the moved head and carries the ask the same way. Nothing is
+posted at the old head, and the screens show it queued again, never done with nothing posted. so it passes the `not_requested` gate and posts "Reviewed again at your request." at the new head. A new
 head whose job already ran is left alone. The history says "the head moved before the review you asked for again ran:
 queued for the new head". `prowlet status` shows asked-again pull requests in an `asked again` row, apart from the
 `re-reviews` row, which counts only head-move re-reviews.
@@ -2445,14 +2464,13 @@ What the new review does at a head PRowlet already wrote on:
 - The review posts its own Comment. The marker carries which review of the head it is (see "The hidden marker"): the
   `asked` count of the job. The first review of a head has no count (0); the first ask again writes `again=1`, the next
   `again=2`. The Comment's first line is "Reviewed again at your request.", and its last look does not refuse it because
-  the owner is no longer a requested reviewer, as GitHub dropped him when he reviewed. The review is recorded as
+  the owner is no longer a requested reviewer, as GitHub dropped them when they reviewed. The review is recorded as
   `posted` with its own review id and a fresh `posted` notice.
 - A crash after the Comment went out is safe per ask: the publisher looks for a submitted review of the viewer whose
   marker names this head and this exact count, so a retry of the same ask finds its own Comment and posts no second
   one, while the earlier Comments (count 0, 1, ...) are never mistaken for it. A review that was not asked for again
   (count 0) still finds the Comment already posted for the head.
-- Approval rules are unchanged: an asked-again review can approve only when every approval gate holds, and a head with an
-  approval record is never queued.
+- An asked-again review never approves, and a head with an approval record is never queued.
 - Its own pending draft for the head is found and recorded, whichever ask wrote it; an earlier head's pending draft still
   ends in the earlier-draft needs-you notice, as for any review, until the owner sends or deletes that draft.
 - The needs-you item of the earlier review leaves the inbox when the new review's notice arrives (`approved`,
@@ -2751,7 +2769,7 @@ question while one is open. The key line always ends with its tail: `? help  q q
 the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
 `o link`, `c copy link`, `a activity`, `p pause`, and so on); the tail itself always fits, because the window is never
 narrower than 20 columns. The question for `d` and `R` always ends with `(y/n)`: when space is short it drops its
-explanation first (`It costs one review and posts a new review.`, or `from your inbox on this Mac only`), then cuts the pull request name
+explanation first (`It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`, shortened on a narrow terminal to `It costs one review of the latest commit.`, or `from your inbox on this Mac only`), then cuts the pull request name
 from its start, so the number stays (`…dashboard-web#1234`). Both lines stay one cell short of the window's width, so a
 terminal that blanks the last column after an erase-to-end-of-line never eats the end of them. `?` still lists every key.
 
@@ -2768,7 +2786,7 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `?` | everywhere | help; `?` or Esc leaves it |
 | `r` | not on help | refresh now |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
-| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
+| `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
 | `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
 | `c` | inbox, detail | `copy` the link |
 | `o` | inbox, detail | the action `open`: the runner reads `open_links_with` from `config.toml` and gives the item's link to `ports.links.open`; the notice says where it opened ("opened in your default browser: <link>"), or the sentence and the link when it could not; when Chrome was missing the notice is the Chrome-not-installed sentence and the link, once |
@@ -2998,7 +3016,7 @@ the window and the terminal always say the same thing:
 | --- | --- |
 | pause | `paused: no review starts until ...`; `already paused (since ...)` |
 | resume | `resumed: reviews start again when the schedule allows`; `not paused` |
-| review again | `queued acme/api#412 (head abc1234): it is reviewed when the next review may start`; `acme/api#412 was already queued; it now goes ahead of every review you did not ask for`; `acme/api#412 is being reviewed now`; `queued acme/api#412 (head abc1234) to be reviewed again: it is reviewed when the next review may start`; `acme/api#412 was already reviewed at its current head (abc1234) and approved; a new commit queues it again`; refused (422): `acme/api#412 has not been seen asking for your review, so there is nothing to queue`; `acme/api is not on the allow-list; add it under [repos] in config.toml first` |
+| review again | `queued acme/api#412 (head abc1234): it is reviewed when the next review may start`; `acme/api#412 was already queued; it now goes ahead of every review you did not ask for`; `acme/api#412 is being reviewed now`; `queued acme/api#412 (head abc1234) to be reviewed again: it is reviewed when the next review may start`; `acme/api#412 was already reviewed at its current head (abc1234) and approved; a new commit queues it again`; `acme/api#412 already has an approval from PRowlet at its current head (abc1234), or one may be live; a new commit queues it again`; `acme/api#412 has a PRowlet draft waiting on GitHub at its current head (abc1234); submit or delete it there, then ask again.` (or `... at an earlier commit; ...`); `acme/api#412 may still have a PRowlet draft on GitHub at its current head (abc1234), and GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor.`; refused (422): `acme/api#412 has not been seen asking for your review, so there is nothing to queue`; `acme/api is not on the allow-list; add it under [repos] in config.toml first` |
 | dismiss | `dismissed acme/api#412 from your inbox on this Mac only; nothing changed on GitHub` (with `(N waiting items, older ones included)` when several went); `nothing to dismiss for acme/api#412: no item of it is waiting on you`; `item N is a notice about PRowlet itself ...` cannot occur from the window (the path names a pull request) |
 
 Every other error is a fixed one: `403 {"error":"forbidden"}` (no session, another site, another origin, a missing

@@ -70,6 +70,12 @@ const usageOf = (outputTokens: number, costUsd = 0.1): RunUsage => ({
     },
   ],
 })
+const asked = (
+  answer: 'pending' | 'gone' | 'unknown',
+): { head: string; answer: typeof answer } => ({
+  head: 'a'.repeat(40),
+  answer,
+})
 const job = (over: Partial<NewJob> = {}): NewJob => ({
   repo: 'acme/api',
   number: 1,
@@ -1045,7 +1051,7 @@ describe('asking for a review, the history and the pause switch', () => {
     store.settleApprovalHold(fifth.id, 60)
     finishWith(70, outcome('needs_you'))
     assert.deepEqual(
-      [1, 2, 3, 4, 5, 6].map((n) => store.requestReview('acme/api', n, 100, 'gone')),
+      [1, 2, 3, 4, 5, 6].map((n) => store.requestReview('acme/api', n, 100, asked('gone'))),
       ['done', 'again', 'approval-may-be-live', 'approval-may-be-live', 'again', 'again'],
     )
     assert.deepEqual(
@@ -1097,14 +1103,14 @@ describe('asking for a review, the history and the pause switch', () => {
         repositoryId: 'R_1',
       })
     }
-    assert.equal(store.pendingDraftHead('acme/api', 1), 'a'.repeat(40))
+    assert.equal(store.doneHeadToCheck('acme/api', 1), 'a'.repeat(40))
     assert.equal(
-      store.pendingDraftHead('acme/api', 3),
+      store.doneHeadToCheck('acme/api', 3),
       'a'.repeat(40),
       'a needs_you outcome that kept a review id',
     )
-    assert.equal(store.requestReview('acme/api', 1, 100, 'unknown'), 'draft-unknown')
-    assert.equal(store.requestReview('acme/api', 3, 100, 'unknown'), 'draft-unknown')
+    assert.equal(store.requestReview('acme/api', 1, 100, asked('unknown')), 'draft-unknown')
+    assert.equal(store.requestReview('acme/api', 3, 100, asked('unknown')), 'draft-unknown')
     assert.equal(store.requestReview('acme/api', 3, 100), 'draft-pending')
     assert.deepEqual(
       store.listJobs().map((j) => [j.state, j.asked, j.updatedAt]),
@@ -1114,8 +1120,8 @@ describe('asking for a review, the history and the pause switch', () => {
         ['done', 0, 31],
       ],
     )
-    assert.equal(store.requestReview('acme/api', 1, 100, 'gone'), 'again')
-    assert.equal(store.requestReview('acme/api', 3, 100, 'gone'), 'again')
+    assert.equal(store.requestReview('acme/api', 1, 100, asked('gone')), 'again')
+    assert.equal(store.requestReview('acme/api', 3, 100, asked('gone')), 'again')
     assert.deepEqual(
       store.listJobs().map((j) => [j.state, j.asked]),
       [
@@ -1127,7 +1133,7 @@ describe('asking for a review, the history and the pause switch', () => {
     store.close()
   })
 
-  it('has no pending draft to ask about for a needs_you outcome without a review id, a dry run, an approval or a job that is not done', async () => {
+  it('names the head to ask GitHub about for any finished live job that is not approved, and for no dry run, approval or job that is not done', async () => {
     const store = await openWatchStore(':memory:')
     for (const n of [1, 2, 3, 4])
       store.saveCheck(check({ number: n, checkedAt: n }), job({ number: n }))
@@ -1148,9 +1154,37 @@ describe('asking for a review, the history and the pause switch', () => {
       repositoryId: 'R_1',
     })
     assert.deepEqual(
-      [1, 2, 3, 4, 5].map((n) => store.pendingDraftHead('acme/api', n)),
-      [null, null, null, null, null],
+      [1, 2, 3, 4, 5].map((n) => store.doneHeadToCheck('acme/api', n)),
+      ['a'.repeat(40), null, null, null, null],
     )
+    store.close()
+  })
+
+  it('a PRowlet draft GitHub reports pending refuses whatever the outcome says, and an answer about another head is not used', async () => {
+    const store = await openWatchStore(':memory:')
+    for (const n of [1, 2]) store.saveCheck(check({ number: n, checkedAt: n }), job({ number: n }))
+    for (const at of [10, 20]) {
+      const claimed = store.claimNext(at)!
+      store.finish(claimed.id, 'done', at + 1, 0, false, undefined, {
+        kind: 'needs_you',
+        reviewId: null,
+        postedHead: claimed.headSha,
+        repositoryId: 'R_1',
+      })
+    }
+    assert.equal(store.requestReview('acme/api', 1, 100, asked('pending')), 'draft-pending')
+    assert.equal(
+      store.requestReview('acme/api', 2, 100, { head: 'b'.repeat(40), answer: 'gone' }),
+      'draft-unknown',
+    )
+    assert.deepEqual(
+      store.listJobs().map((j) => [j.state, j.asked]),
+      [
+        ['done', 0],
+        ['done', 0],
+      ],
+    )
+    assert.equal(store.requestReview('acme/api', 2, 100, asked('gone')), 'again')
     store.close()
   })
 
@@ -1166,7 +1200,7 @@ describe('asking for a review, the history and the pause switch', () => {
       unconfirmedApproval: true,
     })
     assert.equal(store.requestReview('acme/api', 1, 20), 'approval-may-be-live')
-    assert.equal(store.requestReview('acme/api', 1, 20, 'gone'), 'approval-may-be-live')
+    assert.equal(store.requestReview('acme/api', 1, 20, asked('gone')), 'approval-may-be-live')
     store.close()
   })
 

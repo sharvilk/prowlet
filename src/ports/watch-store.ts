@@ -1268,6 +1268,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       )
     },
 
+    clearAsk(id) {
+      run(`UPDATE jobs SET asked = 0 WHERE id = ?`, id)
+    },
+
     finish(id, state, now, findings, dry, notification, outcome) {
       if (outcome !== undefined) {
         checkOutcome(outcome)
@@ -1701,26 +1705,21 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return row !== undefined
     },
 
-    pendingDraftHead(repo, number) {
+    doneHeadToCheck(repo, number) {
       const row = get(
-        `SELECT state, dry, outcome, review_id, head_sha FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
+        `SELECT state, dry, outcome, head_sha FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
          ORDER BY updated_at DESC, id DESC LIMIT 1`,
         repo,
         number,
       )
       if (row === undefined || row['state'] !== 'done' || row['dry'] === 1) return null
-      const waiting =
-        row['outcome'] === 'draft' ||
-        (row['outcome'] === 'needs_you' &&
-          row['review_id'] !== null &&
-          row['review_id'] !== undefined)
-      return waiting ? (row['head_sha'] as string) : null
+      return row['outcome'] === 'approved' ? null : (row['head_sha'] as string)
     },
 
-    requestReview(repo, number, now, pendingDraft) {
+    requestReview(repo, number, now, draft) {
       return transaction(() => {
         const row = get(
-          `SELECT id, state, dry FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
+          `SELECT id, state, dry, head_sha FROM jobs WHERE repo = ? AND number = ? AND state <> 'superseded'
            ORDER BY updated_at DESC, id DESC LIMIT 1`,
           repo,
           number,
@@ -1754,16 +1753,21 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
             id,
           )
           if (mayBeLive !== undefined) return 'approval-may-be-live'
-          // A pending review PRowlet wrote at this head (a draft, or a review kept private because the Comment could
-          // not be posted) is waiting on GitHub: a new review would only find it and record it again, so the owner
-          // submits or deletes it first. The caller has asked GitHub: `gone` says the review is no longer pending,
-          // `unknown` that GitHub could not be asked; with neither, it is taken to be still pending.
-          const waiting = get(
-            `SELECT 1 AS found FROM jobs WHERE id = ? AND (outcome = 'draft' OR (outcome = 'needs_you' AND review_id IS NOT NULL))`,
-            id,
-          )
-          if (waiting !== undefined && pendingDraft !== 'gone') {
-            return pendingDraft === 'unknown' ? 'draft-unknown' : 'draft-pending'
+          // A pending PRowlet review on GitHub (a draft, or a review kept private because the Comment could not be
+          // posted, at this head or an earlier one) would only be found again and recorded again by a new review, so
+          // the owner submits or deletes it first. The caller has asked GitHub about the head it read: its answer
+          // decides, and a head that moved since it read makes the answer unusable. A caller that asked nothing
+          // leaves it to the job's own outcome.
+          if (draft !== undefined) {
+            if (draft.head !== (row['head_sha'] as string)) return 'draft-unknown'
+            if (draft.answer === 'unknown') return 'draft-unknown'
+            if (draft.answer === 'pending') return 'draft-pending'
+          } else {
+            const waiting = get(
+              `SELECT 1 AS found FROM jobs WHERE id = ? AND (outcome = 'draft' OR (outcome = 'needs_you' AND review_id IS NOT NULL))`,
+              id,
+            )
+            if (waiting !== undefined) return 'draft-pending'
           }
           // The new review decides afresh: a hold left by the earlier review must not approve the head on the old
           // review's word while the new one is still running or has found blockers.

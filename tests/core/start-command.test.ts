@@ -2992,7 +2992,7 @@ describe('publishing a review', () => {
     )
   })
 
-  it('an earlier PRowlet draft still pending: the new head is reviewed, the notice says it could not be posted, and asking again reviews it again with the same notice, nothing written', async () => {
+  it('an earlier PRowlet draft still pending: the new head is reviewed, the notice says it could not be posted, and asking again is refused until the draft is gone, nothing written', async () => {
     const r = rig()
     enqueue(1)
     const earlier = {
@@ -3020,17 +3020,22 @@ describe('publishing a review', () => {
       ['createPendingReview'],
     )
     const again = await r.run('review', 'acme/api#1')
-    assert.match(again.out, /to be reviewed again/)
-    await r.run('run', '--once')
-    assert.equal(reviews, 2, 'asked for again, the same head is reviewed again')
     assert.match(
-      store.listRecent(5)[0]?.summary ?? '',
-      /earlier PRowlet draft on this pull request is still pending/,
+      again.out,
+      /has a PRowlet draft waiting on GitHub at an earlier commit; submit or delete it there/,
     )
+    assert.equal(
+      store.listJobs()[0]?.state,
+      'done',
+      'a paid review that could not be posted is not queued',
+    )
+    // the owner deletes the earlier draft: the ask goes through
+    r.gh.on('/repos/acme/api/pulls/1/reviews', () => json(200, []))
+    assert.match((await r.run('review', 'acme/api#1')).out, /to be reviewed again/)
     assert.deepEqual(
       r.writerDouble.calls.map((c) => c.method),
-      ['createPendingReview', 'createPendingReview'],
-      'each attempt is refused by GitHub (the double answers pending_review_exists), so nothing is written',
+      ['createPendingReview'],
+      'nothing was written meanwhile',
     )
   })
 
@@ -3478,7 +3483,7 @@ describe('the review panel in the run loop', () => {
       return doc.needsYou.length
     }
 
-    it('the old needs-you item goes away when the new review posts, and comes back only if the new review needs you too', async () => {
+    it('an ask over an earlier draft is refused; once the draft is cleared the new review posts and the old needs-you item goes away', async () => {
       const r = rig()
       r.state.config = POST
       enqueue(1)
@@ -3494,13 +3499,14 @@ describe('the review panel in the run loop', () => {
       assert.equal(store.listRecent(1)[0]?.kind, 'needs_you')
       assert.equal(await needsYou(r), 1)
 
-      // asked for again while the earlier draft still stands: it needs the owner again, one item
-      assert.match((await r.run('review', 'acme/api#1')).out, /to be reviewed again/)
-      await r.run('run', '--once')
-      assert.equal(store.listRecent(1)[0]?.kind, 'needs_you')
-      assert.equal(await needsYou(r), 1, 'the older item is replaced by the newer one')
+      // asked for again while the earlier draft still stands: refused, nothing is queued
+      assert.match(
+        (await r.run('review', 'acme/api#1')).out,
+        /PRowlet draft waiting on GitHub at an earlier commit/,
+      )
+      assert.equal(await needsYou(r), 1)
 
-      // the owner clears the earlier draft and asks again: the Comment posts and nothing needs him
+      // the owner clears the earlier draft and asks again: the Comment posts and nothing needs the owner
       r.gh.on('/repos/acme/api/pulls/1/reviews', () => json(200, []))
       await r.run('review', 'acme/api#1')
       await r.run('run', '--once')
@@ -3589,7 +3595,7 @@ describe('the review panel in the run loop', () => {
       assert.deepEqual(
         store.listJobs().map((j) => [j.headSha, j.state, j.asked]),
         [
-          [sha(0xa1), 'superseded', 1],
+          [sha(0xa1), 'superseded', 0],
           [sha(0xb1), 'done', 1],
         ],
       )
@@ -3642,6 +3648,118 @@ describe('the review panel in the run loop', () => {
       assert.equal(bodies.length, 3)
       assert.ok(bodies[2]?.endsWith(`${markerFor(sha(0xa1), 2)}`), bodies[2])
       assert.deepEqual(posted(), [['posted', 5003]])
+    })
+
+    it('an ask survives the head moving while the review runs: nothing is posted at the old head, the job goes back to the queue, and the new head gets one Comment with the ask', async () => {
+      const r = rig()
+      r.state.config = POST
+      asGithub(r)
+      enqueue(1)
+      withPanel(r, { kept: [finding('f1')] })
+      await r.run('run', '--once')
+      await r.run('review', 'acme/api#1')
+      const review = r.state.reviewer
+      let pushed = false
+      r.state.reviewer = (...args) => {
+        if (pushed) return review(...args)
+        pushed = true
+        // the author pushes while the review runs, after the publish step has read the pull request once
+        let reads = 0
+        r.gh.on('/repos/acme/api/pulls/1$', () =>
+          json(200, pullJson({ number: 1, head: reads++ < 1 ? sha(0xa1) : sha(0xb1), users: [] })),
+        )
+        return review(...args)
+      }
+      await r.run('run', '--once')
+      assert.equal(r.writerDouble.commented().length, 1, 'nothing is posted at the old head')
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.headSha, j.state, j.asked]),
+        [[sha(0xa1), 'queued', 1]],
+        'queued again with its ask, not done with nothing posted',
+      )
+      await r.run('run', '--once')
+      const bodies = r.writerDouble.commented().map((c) => c.body)
+      assert.equal(bodies.length, 2, 'one Comment for the first head, one for the new head')
+      assert.ok(bodies[1]?.startsWith('Reviewed again at your request.\n'), bodies[1])
+      assert.ok(bodies[1]?.endsWith(`${markerFor(sha(0xb1), 1)}`), bodies[1])
+      assert.deepEqual(
+        store.listJobs().map((j) => [j.headSha, j.state, j.asked]),
+        [
+          [sha(0xa1), 'superseded', 0],
+          [sha(0xb1), 'done', 1],
+        ],
+      )
+    })
+
+    describe("asking GitHub whether PRowlet's draft is still pending", () => {
+      const doneAndPosted = async (): Promise<Rig> => {
+        const r = rig()
+        r.state.config = POST
+        asGithub(r)
+        enqueue(1)
+        withPanel(r, { kept: [finding('f1')] })
+        await r.run('run', '--once')
+        assert.equal(store.listJobs()[0]?.state, 'done')
+        return r
+      }
+      const draftAt = (marker: string | null) => ({
+        id: 9001,
+        state: 'PENDING',
+        user: { login: OWNER },
+        body: `a draft${marker === null ? '' : `\n\n${marker}`}`,
+      })
+      const refused = (out: string, pattern: RegExp): void => {
+        assert.match(out, pattern)
+        assert.equal(store.listJobs()[0]?.state, 'done', 'nothing was queued')
+        assert.equal(store.listJobs()[0]?.asked, 0)
+      }
+
+      it('a PRowlet draft pending at an earlier commit refuses the ask and says so', async () => {
+        const r = await doneAndPosted()
+        r.gh.on('/repos/acme/api/pulls/1/reviews', () => json(200, [draftAt(markerFor(sha(0xc3)))]))
+        refused(
+          (await r.run('review', 'acme/api#1')).out,
+          /^acme\/api#1 has a PRowlet draft waiting on GitHub at an earlier commit; submit or delete it there, then ask again\.\n$/,
+        )
+      })
+
+      it("the owner's own pending review, with no PRowlet marker, does not refuse the ask: the run ends with the not-ours notice and deletes nothing", async () => {
+        const r = await doneAndPosted()
+        r.gh.on('/repos/acme/api/pulls/1/reviews', () => json(200, [draftAt(null)]))
+        assert.match((await r.run('review', 'acme/api#1')).out, /to be reviewed again/)
+        assert.equal(store.listJobs()[0]?.state, 'queued')
+        await r.run('run', '--once')
+        assert.equal(store.listRecent(1)[0]?.kind, 'needs_you')
+        assert.match(
+          store.listRecent(1)[0]?.summary ?? '',
+          /A pending review that PRowlet did not make is already on the pull request/,
+        )
+        assert.deepEqual(
+          r.writerDouble.calls.map((c) => c.method),
+          ['createCommentReview'],
+          'only the first Comment was ever written: nothing is posted over it and nothing is deleted',
+        )
+      })
+
+      for (const [name, handler] of [
+        ['an expired token (401)', () => json(401, { message: 'Bad credentials' })],
+        ['a rate limit (429)', () => json(429, { message: 'rate limit' })],
+        [
+          'a thrown error',
+          () => {
+            throw new Error('the network is down')
+          },
+        ],
+      ] as const) {
+        it(`${name} answers that GitHub could not be asked, and queues nothing`, async () => {
+          const r = await doneAndPosted()
+          r.gh.on('/repos/acme/api/pulls/1/reviews', handler)
+          refused(
+            (await r.run('review', 'acme/api#1')).out,
+            /^acme\/api#1 may still have a PRowlet draft on GitHub at its current head \([0-9a-f]{7}\), and GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor\.\n$/,
+          )
+        })
+      }
     })
 
     it('a review that was not asked for again still finds the Comment already posted and posts nothing', async () => {
@@ -4172,6 +4290,35 @@ describe('approval through the real run loop', () => {
     stopOnSleep(r, 1)
     await r.run('start')
     assert.deepEqual(r.writerDouble.approved(), [])
+  })
+
+  it('a review asked for again never approves, though GitHub lists the owner as requested again and the review is clean: one Comment, no approval call, no record, no hold', async () => {
+    const { r, flags } = setup({ conflict: true })
+    r.writerDouble.commentWith(() => ({
+      ok: true,
+      reviewId: 4141 + r.writerDouble.commented().length,
+    }))
+    await r.run('run', '--once')
+    assert.deepEqual(kinds(), ['posted'])
+    assert.equal(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER).length, 1)
+    // the conflict is gone and the author re-requested the owner on the same head
+    flags.conflict = false
+    r.gh.on(
+      '/repos/acme/api/pulls/1$',
+      json(200, {
+        ...(pullJson({ number: 1, head: HEAD1, users: [OWNER] }) as object),
+        mergeable: true,
+        mergeable_state: 'clean',
+      }),
+    )
+    assert.match((await r.run('review', 'acme/api#1')).out, /to be reviewed again/)
+    await r.run('run', '--once')
+    assert.equal(r.writerDouble.commented().length, 2, 'the asked review posts its own Comment')
+    assert.ok(r.writerDouble.commented()[1]?.body.startsWith('Reviewed again at your request.'))
+    assert.deepEqual(r.writerDouble.approved(), [])
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD1), false)
+    assert.deepEqual(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER), [])
+    assert.deepEqual(kinds().slice(0, 1), ['posted'])
   })
 
   it('a review held back by a conflict is approved by the watch loop once the conflict is gone, with no new review', async () => {

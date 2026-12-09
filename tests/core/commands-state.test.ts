@@ -1152,6 +1152,8 @@ describe('prowlet review', () => {
 
   it('moves a queued job up, and says what it found for one running or reviewed', async () => {
     const h = harness()
+    store.patchState({ login: OWNER })
+    h.gh.on('/repos/acme/api/pulls/1/reviews', json(200, []))
     enqueue(1)
     const moved = await h.run('review', 'acme/api#1')
     assert.equal(
@@ -1216,6 +1218,8 @@ describe('prowlet review', () => {
 
   it('queues again a Comment whose approval was only held back by the pull request state', async () => {
     const h = harness()
+    store.patchState({ login: OWNER })
+    h.gh.on('/repos/acme/api/pulls/1/reviews', json(200, []))
     enqueue(1)
     const claimed = store.claimNext(T0)!
     store.finish(claimed.id, 'done', T0, 1, false, undefined, {
@@ -1293,7 +1297,7 @@ describe('prowlet review', () => {
       assert.equal(result.code, 0)
       assert.equal(
         result.out,
-        `acme/api#1 may still have a PRowlet draft on GitHub at its current head (${HEAD.slice(0, 7)}), and GitHub could not be asked just now; try again in a minute.\n`,
+        `acme/api#1 may still have a PRowlet draft on GitHub at its current head (${HEAD.slice(0, 7)}), and GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor.\n`,
       )
       assert.deepEqual(
         store.listJobs().map((j) => [j.state, j.asked]),

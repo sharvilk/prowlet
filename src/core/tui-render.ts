@@ -508,13 +508,23 @@ function confirmText(state: UiState, width: number): string | null {
   const { confirm } = state
   if (confirm === null) return null
   const name = safe(who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item))
-  const [lead, full, short] =
+  const [lead, full, mid, short] =
     confirm.action === 'dismiss'
-      ? ['Dismiss ', ' from your inbox on this Mac only? (y/n)', '? (y/n)']
-      : ['Review again ', '? It costs one review and posts a new review. (y/n)', '? (y/n)']
+      ? [
+          'Dismiss ',
+          ' from your inbox on this Mac only? (y/n)',
+          ' from your inbox on this Mac only? (y/n)',
+          '? (y/n)',
+        ]
+      : [
+          'Review again ',
+          '? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is. (y/n)',
+          '? It costs one review of the latest commit. (y/n)',
+          '? (y/n)',
+        ]
   // One cell for the leading space and one left empty, so the last column is never written.
   const room = Math.max(0, width - 2)
-  for (const rest of [full, short]) {
+  for (const rest of [full, mid, short]) {
     if (widthOf(`${lead}${name}${rest}`) <= room) return `${lead}${name}${rest}`
   }
   const line = `${lead}${clipStart(name, room - widthOf(`${lead}${short}`))}${short}`

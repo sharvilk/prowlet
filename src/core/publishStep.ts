@@ -148,6 +148,8 @@ export type PublishStepResult = {
   reviewId: number | null
   /** Set when a stop was asked for before the write was sent: nothing was posted, and the caller puts the job back. */
   stopped?: true
+  /** Set when the head moved during a review the owner asked for again: nothing was posted, and the caller puts the job back so the ask follows the head. */
+  moved?: true
   /** The body of the review this step had written (a draft, a Comment or an approval), as the publisher sent it; absent when none was written or the publisher reported none. For the review record only. */
   draftText?: string
 }
@@ -577,8 +579,8 @@ async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> 
 
 /**
  * The Comment's last look over what was read: still posting, not paused, no skip label or author now, the owner still
- * asked. A review the owner asked for again is asked for by that very request: GitHub drops him from the requested
- * reviewers once he has reviewed, so being off the list does not hold it back.
+ * asked. A review the owner asked for again is asked for by that very request: GitHub drops the owner from the
+ * requested reviewers once they have reviewed, so being off the list does not hold it back.
  */
 function commentLook(look: Look, live: LivePull, askedAgain: boolean): NotPostedWhy | null {
   if (!look.readable) return 'unreadable'
@@ -624,7 +626,8 @@ async function approvalLook(
         repositoryId: live.repositoryId,
         closed: live.state !== 'open' || live.merged,
       },
-      requested: look.requested,
+      // A review the owner asked for again never approves, even when GitHub lists the owner as requested again.
+      requested: look.requested && input.job.asked === 0,
       viewerLogin: input.state.login,
       // the review's own lenses were part of the decision this look follows
       intentRan: true,
@@ -654,8 +657,9 @@ function posted(
   // request for changes, leaves a hold the head-move pass re-decides: both can lift without a push.
   const decision = p.decision
   const holds =
-    liftsByItself(notApprovedWhy) ||
-    (decision.kind === 'comment' && liftsByItself(decision.notApproved))
+    input.job.asked === 0 &&
+    (liftsByItself(notApprovedWhy) ||
+      (decision.kind === 'comment' && liftsByItself(decision.notApproved)))
   return {
     notification: reviewNotification(input, reviewId, {
       kind: 'posted',
@@ -985,8 +989,13 @@ async function liveEffect(
       return notice(input, p, BAD_INPUT_SUMMARY, result.sentence, [
         'the publisher refused its input: this is a PRowlet fault, not a pull request one',
       ])
-    case 'own_pull_request':
     case 're_review_needed':
+      // The head moved while a review the owner asked for again was running: the job goes back to the queue, and its
+      // claim carries the ask to the new head.
+      return input.job.asked > 0
+        ? { ...quiet(result.sentence), moved: true }
+        : quiet(result.sentence)
+    case 'own_pull_request':
     case 'closed':
     case 'now_a_draft':
     case 'pull_request_gone':

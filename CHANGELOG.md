@@ -26,9 +26,17 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - Review again no longer stays refused after you deal with the draft. While a PRowlet draft is waiting on GitHub at the
   head, asking again answers "has a PRowlet draft waiting ...; submit or delete it there, then ask again". It now asks
   GitHub first, so once you have submitted or deleted the draft the next ask queues a fresh review. If GitHub cannot be
-  asked just then, it says so and asks you to try again in a minute instead of guessing. PRowlet never deletes your draft.
-- An ask for a review again made while the pull request's head moves is not lost: the ask follows the head to the new
-  head's review, which posts the "Reviewed again at your request." Comment there, and `prowlet status` counts the ask once.
+  asked just then, it says so and asks you to try again in a minute (and to run `prowlet doctor` if it keeps happening)
+  instead of guessing. PRowlet never deletes your draft.
+- A PRowlet draft left at an earlier commit refuses the ask too. Asking again used to queue and pay for a review that
+  ended with the same earlier-draft notice; it now says the draft is waiting on GitHub at an earlier commit.
+- A review you asked for again never approves. It posts its Comment and leaves no approval hold, even when GitHub lists
+  you as a requested reviewer again, so pressing Review again until one run comes back clean cannot approve the same code.
+- An ask for a review again is not lost when the pull request's head moves, before the review starts or while it runs:
+  the ask follows the head to the new head's review, which posts the "Reviewed again at your request." Comment there,
+  once, and `prowlet status` counts the ask with its number.
+- The confirmation for Review again now says the new review is of the latest commit and that a head PRowlet already
+  approved stays as it is.
 - The window and the terminal UI show a pull request's review while it waits or runs: a card, a list row and the pull
   request screen say "Queued for review" (with its place in line) and then "Reviewing now". They appear on the
   next refresh, which is the screens' existing one.
