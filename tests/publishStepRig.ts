@@ -101,6 +101,10 @@ export type Setup = {
   /** The repository's `hold_for_others` (default on), at the start of the turn and as read again right before writing. */
   holdForOthers?: boolean
   holdForOthersLater?: boolean
+  /** The repository's `approve_requires_full_read` when the review was decided (absent counts as true). */
+  requireFullRead?: boolean
+  /** The repository's `approve_requires_full_read` as the last look reads it again (default true). */
+  requireFullReadLater?: boolean
   /** The owner's `prowlet approvals` switch at the start of the turn (default on), and right before writing. */
   ownerSwitch?: boolean
   ownerSwitchLater?: boolean | 'throws'
@@ -214,6 +218,7 @@ export function build(over: Setup = {}) {
       repositoryPin: over.pin === undefined ? '5001' : over.pin,
       acceptStaleApproval: over.acceptStale ?? false,
       holdForOthers: over.holdForOthers ?? true,
+      ...(over.requireFullRead === undefined ? {} : { requireFullRead: over.requireFullRead }),
       ownerSwitch: over.ownerSwitch ?? true,
       pinNow: () => {
         if (over.pinLater === 'throws') throw new Error('the state cannot be read')
@@ -248,6 +253,7 @@ export function build(over: Setup = {}) {
               approve: over.approveLater ?? over.approve ?? false,
               acceptStaleApproval: over.acceptStaleLater ?? over.acceptStale ?? false,
               holdForOthers: over.holdForOthersLater ?? over.holdForOthers ?? true,
+              approveRequiresFullRead: over.requireFullReadLater ?? true,
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
             },

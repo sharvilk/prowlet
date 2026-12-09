@@ -14,10 +14,15 @@ import { nodeProcesses } from './ports/process.js'
 import { createNotifier } from './ports/notifier.js'
 import { nodeProgramFinder } from './ports/program.js'
 import { systemRng } from './ports/random.js'
+import { nodeScreen } from './ports/screen.js'
 import { processSignals } from './ports/signals.js'
 import { systemSleeper } from './ports/sleep.js'
 import { nodeTerminal } from './ports/terminal.js'
 import { quietWriter } from './ports/terminalOutput.js'
+import { nodeBrowser } from './ports/browser.js'
+import { nodeLinks } from './ports/links.js'
+import { nodeWindow } from './ports/window.js'
+import { nodeWindowClient } from './ports/windowClient.js'
 
 function version(): string {
   const manifest = new URL('../package.json', import.meta.url)
@@ -52,6 +57,7 @@ export function run(
     io.err(`prowlet: ${error.message}\n`)
     return Promise.resolve(EXIT.usage)
   }
+  const browser = nodeBrowser({ env: shell.env })
   return main(
     argv,
     io,
@@ -62,8 +68,19 @@ export function run(
       deadlines: systemSleeper,
       notifier: (settings) => createNotifier(settings, { processes: nodeProcesses }),
       processes: nodeProcesses,
+      screen: nodeScreen(),
       signals: processSignals,
       app,
+      window: nodeWindow({ folder: app.paths.folder, files: nodeFiles }),
+      windowClient: nodeWindowClient(),
+      browser,
+      links: nodeLinks({
+        platform: process.platform,
+        home: shell.home,
+        env: shell.env,
+        browser,
+        programs: nodeProgramFinder,
+      }),
       setup: {
         platform: process.platform,
         uid: process.getuid?.() ?? -1,

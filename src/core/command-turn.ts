@@ -22,13 +22,16 @@
 // dry) and nothing is written: no writer is built. A job that finished `done` in a dry run is never
 // published as it is: a live start or run puts it back in the queue (`requeueDryReviews`) and reviews it again.
 
+import { sameLogin } from './account.js'
 import type { CommandContext } from './commands.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { errorCodeOf } from './engineTypes.js'
 import { GithubError, TokenUnavailableError } from './github-errors.js'
-import { engineReason, failureSentence, shortSha, watchFailureSentence } from './history.js'
+import { engineReason, failureSentence, shortSha, watchFailureDetail } from './history.js'
 import { APPROVAL_UNRECORDED_SENTENCE } from './approvalHolds.js'
 import {
+  accountMismatchNotification,
+  accountUnavailableNotification,
   conditionNotification,
   failedNotification,
   needsYouNotification,
@@ -43,6 +46,7 @@ import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
 import { publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
+import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
 import type { SchedulingCondition } from './scheduling.js'
@@ -50,10 +54,10 @@ import type { Scheduling } from './scheduling.js'
 import { claimReviewJob, failedItsJob } from './watcher.js'
 import type { WatchDeps } from './watcher.js'
 import type { StopSignal } from './ports.js'
-import type { GithubHttp } from './watch-ports.js'
+import type { GithubHttp, NewReviewRecord } from './watch-ports.js'
 import { resolveRepo } from './watch-scope.js'
 import type { PostSettings } from './watch-scope.js'
-import type { FailureKind, HistoryEvent } from './watch-types.js'
+import type { FailureKind, HistoryEvent, WatchFailure } from './watch-types.js'
 import { formatLocal, localDay } from './zonedTime.js'
 import {
   EXIT_FAILED,
@@ -65,6 +69,7 @@ import {
   withState,
 } from './command-common.js'
 import type { State } from './command-common.js'
+import { attemptGate } from './stopGate.js'
 
 /** `start` exits with this when another PRowlet holds the lock: a service manager reads it as a failure and tries again. */
 export const EXIT_BUSY = 75
@@ -116,10 +121,15 @@ export function releaseInterruptedReviews(state: State): void {
 
 /**
  * Forgets when the signed-in login was last read, so the first pass of a start or a run reads
- * `/user` again: the owner may have signed in to `gh` as someone else since. Call it with the other
- * start-up steps, under the lock.
+ * `/user` again, and drops a stored login and teams that belong to another account than the pinned
+ * one (the pin moved while PRowlet was stopped). Call it with the other start-up steps, under the lock.
  */
 export function forgetIdentity(state: State): void {
+  const { login } = state.store.getState()
+  if (login !== null && !sameLogin(login, state.config.github.account)) {
+    state.store.patchState({ login: null, teamIds: null, identityCheckedAt: null })
+    return
+  }
   state.store.patchState({ identityCheckedAt: null })
 }
 
@@ -207,6 +217,31 @@ export function raiseCondition(state: State, condition: SchedulingCondition, dry
   }
 }
 
+/**
+ * A pass that found GitHub answering as another account than the pinned one, or that could not get a
+ * token for it, raises one `needs_you` notice when the failure begins (`before` is the kind the previous
+ * pass ended with), not on each retry.
+ */
+export function raiseAccountFailure(
+  state: State,
+  failure: WatchFailure | undefined,
+  before: FailureKind | undefined,
+  dry: boolean,
+): void {
+  if (failure === undefined || failure.kind === before) return
+  if (failure.kind !== 'account_mismatch' && failure.kind !== 'account_unavailable') return
+  try {
+    const now = state.context.ports.clock.now()
+    state.store.raiseNotification(
+      failure.kind === 'account_mismatch'
+        ? accountMismatchNotification(state.config.github.account, now, dry)
+        : accountUnavailableNotification(watchFailureDetail(failure), now, dry),
+    )
+  } catch {
+    // the failure shows in `prowlet status` and `prowlet doctor` either way
+  }
+}
+
 /** The failing-reviews condition: once per episode, when the breaker first trips. */
 export function raiseBreakerAlert(state: State, dry: boolean): void {
   raiseOnce(state, 'breaker', dry)
@@ -244,9 +279,11 @@ export type TurnResult = {
 }
 
 /** What the publish step reads of the watcher's state; a database that cannot be read gives "unknown", which the policy sends to the owner. */
-function watcherState(store: State['store']): PublishStepInput['state'] {
+function watcherState(store: State['store'], account: string): PublishStepInput['state'] {
   try {
     const { login, teamIds, paused } = store.getState()
+    // A login that is not the pinned account's is unknown, which the policy sends to the owner.
+    if (login !== null && !sameLogin(login, account)) return { login: null, teamIds: null, paused }
     return { login, teamIds, paused }
   } catch {
     return { login: null, teamIds: null, paused: false }
@@ -274,6 +311,7 @@ export async function postSettingsNow(
       approve: settings.approve,
       acceptStaleApproval: settings.acceptStaleApproval,
       holdForOthers: settings.holdForOthers,
+      approveRequiresFullRead: settings.approveRequiresFullRead,
       skipLabels: watch.skipLabels,
       skipAuthors: watch.skipAuthors,
     }
@@ -312,6 +350,7 @@ function approvalStepInput(
     repositoryPin: pin,
     acceptStaleApproval: settings.acceptStaleApproval,
     holdForOthers: settings.holdForOthers,
+    requireFullRead: settings.approveRequiresFullRead,
     ownerSwitch: approvalsOnAtStart(store),
     pinNow: () => store.getPin(repo),
     ownerSwitchNow: () => approvalsOn(store.getState()),
@@ -345,6 +384,7 @@ function finishReviewed(
   step: PublishStepResult,
   now: number,
   notified: NotifiedJob,
+  record: () => NewReviewRecord,
 ): void {
   const { store } = state
   const events = stepEvents(step, target)
@@ -396,6 +436,18 @@ function finishReviewed(
       }
     }
   }
+  // The record of the review is a note for later questions: a failure to keep it is said once and changes nothing else.
+  if (closed && !dry) {
+    try {
+      store.saveReviewRecord(record())
+    } catch {
+      events.push({
+        kind: 'review_done',
+        ...target,
+        detail: 'the record of this review was not kept',
+      })
+    }
+  }
   if (
     closed &&
     step.outcome === undefined &&
@@ -433,7 +485,8 @@ export async function claimAndReview(
   } catch (error) {
     let kind: FailureKind
     if (error instanceof GithubError) kind = error.kind
-    else if (error instanceof TokenUnavailableError) kind = 'token_unavailable'
+    else if (error instanceof TokenUnavailableError)
+      kind = error.account ? 'account_unavailable' : 'token_unavailable'
     else throw error
     if (stop.aborted) {
       say(`${prefix}; stopped before a review started`)
@@ -451,7 +504,7 @@ export async function claimAndReview(
         claimReserved: true,
       }
     }
-    say(`${prefix}; no review: ${watchFailureSentence(kind)}; ${fate}`)
+    say(`${prefix}; no review: ${watchFailureDetail({ kind, message: error.message })}; ${fate}`)
     return { code: EXIT_FAILED, ran: false, claimFailure: kind }
   }
   if (job === undefined) {
@@ -479,7 +532,20 @@ export async function claimAndReview(
   const ticket = scheduling.recordStart()
   log({ kind: 'review_started', ...target, detail: 'review started' })
 
-  const result = await app.reviewer(config)(job, scheduling.panelOptions(), stop)
+  const repoSettings = resolveRepo(deps.config, target.repo).settings
+  const result = await app.reviewer(config)(
+    job,
+    {
+      ...scheduling.panelOptions(),
+      topup: repoSettings.topup,
+      approvalPossible:
+        repoSettings.approve &&
+        repoSettings.approveRequiresFullRead &&
+        repoSettings.publish === 'post' &&
+        approvalsOnAtStart(store),
+    },
+    stop,
+  )
   const record = summarizeReview(result)
   const now = clock.now()
   // The passes used the owner's Claude whatever became of the attempt, so they are recorded before anything else.
@@ -519,6 +585,16 @@ export async function claimAndReview(
       say(`${prefix}; review: ${label} was stopped and is back in the queue`)
       return { code: STOPPED, ran: true }
     }
+    // One gate for the whole publish attempt: the stop is looked at once, at the approval record or the first write,
+    // whichever comes first. A stop before it sends nothing and the job is queued again; after it, the attempt finishes.
+    const gate = attemptGate(stop)
+    const approval = approvalStepInput(
+      store,
+      deps.config,
+      target,
+      () => clock.now(),
+      context.ports.approvalSwitchOverride,
+    )
     const step = await publishStep({
       job,
       panel: record.panel,
@@ -526,15 +602,16 @@ export async function claimAndReview(
       ...(record.pullText === undefined ? {} : { pullText: record.pullText }),
       footerFiles: config.limits.footerFiles,
       dry,
-      state: watcherState(store),
+      state: watcherState(store, deps.account),
       publish: resolveRepo(deps.config, target.repo).settings.publish,
-      approval: approvalStepInput(
-        store,
-        deps.config,
-        target,
-        () => clock.now(),
-        context.ports.approvalSwitchOverride,
-      ),
+      approval: {
+        ...approval,
+        logApproval: () => {
+          // A throw here sends the publisher down its Comment path, whose write the gate then refuses.
+          if (!gate.admit()) throw new Error('a stop was requested')
+          return approval.logApproval()
+        },
+      },
       readState: (repo, number) =>
         readPrState(publishHttp, repo, number, (ms) => context.ports.sleeper.sleep(ms, stop)),
       pausedNow: () => pausedNow(store),
@@ -542,14 +619,36 @@ export async function claimAndReview(
       notified,
       now: clock.now(),
       http: publishHttp,
-      writer: () => app.approvalWriter(),
+      writer: () => app.approvalWriter(gate),
       sleep: (ms) => context.ports.sleeper.sleep(ms, stop),
     })
+    if (step.stopped === true) {
+      // A stop that arrived during the publish step's reads, before its first write: nothing was sent, so the job is queued again.
+      settle(() => store.abandonClaim(job.jobId, clock.now(), ticket.day))
+      log({
+        kind: 'review_requeued',
+        ...target,
+        detail: 'the review was stopped: back in the queue',
+      })
+      say(`${prefix}; review: ${label} was stopped and is back in the queue`)
+      return { code: STOPPED, ran: true }
+    }
     const doneAt = clock.now()
-    finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt, notified)
+    finishReviewed(state, job.jobId, target, record.findings, dry, step, doneAt, notified, () =>
+      buildReviewRecord({
+        job,
+        panel: record.panel,
+        passUsage: result.passUsage ?? [],
+        step,
+        now: doneAt,
+      }),
+    )
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
     const dryNote = dry ? ` (${DRY_NOTE})` : ''
-    const note = step.note === '' ? '' : `; ${step.note}`
+    const traceFailed = record.panel.lenses.some((lens) => lens.lens === 'trace' && !lens.ran)
+    const note =
+      (step.note === '' ? '' : `; ${step.note}`) +
+      (traceFailed ? '; the trace pass did not finish, so this review went on without it' : '')
     settle(() => {
       scheduling.recordSuccess()
       store.patchState({ lastReview: { at: doneAt, dry } })

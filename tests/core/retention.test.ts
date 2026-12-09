@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import {
+  DEFAULT_KEEP_REVIEW_DAYS,
+  describeRereview,
+  pullsPastRetention,
+} from '../../src/core/retention.js'
+
+const DAY = 86_400_000
+const NOW = 1_800_000_000_000
+const row = (number: number, closedAt: number | null) => ({ repo: 'acme/api', number, closedAt })
+
+describe('which pull requests are past retention', () => {
+  it('the default is 7 days', () => {
+    assert.equal(DEFAULT_KEEP_REVIEW_DAYS, 7)
+  })
+
+  it('lists a pull request closed more than the window ago, and none that is not', () => {
+    const rows = [row(1, NOW - 7 * DAY - 1000), row(2, NOW - 7 * DAY + 1000), row(3, NOW - DAY)]
+    assert.deepEqual(pullsPastRetention(NOW, 7, rows), [{ repo: 'acme/api', number: 1 }])
+  })
+
+  it('treats exactly the window as past it: the record goes 7 days after the close', () => {
+    assert.deepEqual(pullsPastRetention(NOW, 7, [row(1, NOW - 7 * DAY)]), [
+      { repo: 'acme/api', number: 1 },
+    ])
+    assert.deepEqual(pullsPastRetention(NOW, 7, [row(1, NOW - 7 * DAY + 1)]), [])
+  })
+
+  it('never lists a pull request that is open or whose state has not been read', () => {
+    assert.deepEqual(pullsPastRetention(NOW, 7, [row(1, null)]), [])
+    assert.deepEqual(pullsPastRetention(NOW + 1000 * DAY, 7, [row(1, null)]), [])
+  })
+
+  it('keeps everything for ever at 0 days', () => {
+    assert.deepEqual(pullsPastRetention(NOW, 0, [row(1, 0), row(2, NOW - 1000 * DAY)]), [])
+  })
+
+  it('uses the number of days it is given', () => {
+    const rows = [row(1, NOW - 2 * DAY), row(2, NOW - 40 * DAY)]
+    assert.deepEqual(
+      pullsPastRetention(NOW, 1, rows).map((p) => p.number),
+      [1, 2],
+    )
+    assert.deepEqual(
+      pullsPastRetention(NOW, 30, rows).map((p) => p.number),
+      [2],
+    )
+    assert.deepEqual(pullsPastRetention(NOW, 365, rows), [])
+  })
+
+  it('keeps the order of the rows, and a closed time in the future is never past', () => {
+    const rows = [row(5, NOW - 9 * DAY), row(2, NOW + DAY), row(3, NOW - 8 * DAY)]
+    assert.deepEqual(
+      pullsPastRetention(NOW, 7, rows).map((p) => p.number),
+      [5, 3],
+    )
+  })
+
+  it('describes the setting only when it differs from the default', () => {
+    assert.deepEqual(describeRereview({ keepReviewDays: 7 }), [])
+    assert.deepEqual(describeRereview({ keepReviewDays: 0 }), ['rereview.keep_review_days = 0'])
+    assert.deepEqual(describeRereview({ keepReviewDays: 30 }), ['rereview.keep_review_days = 30'])
+  })
+})

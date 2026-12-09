@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {
+  chmod,
   copyFile,
   mkdir,
   mkdtemp,
@@ -13,18 +14,28 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
+import { NO_ACCOUNT_SENTENCE } from '../../src/core/account.js'
 import { resolveConfig } from '../../src/core/config.js'
 import type { ProwletConfig } from '../../src/core/config.js'
+import { TokenUnavailableError } from '../../src/core/github-errors.js'
 import type { ProcessPort } from '../../src/core/ports.js'
 import type { gitReviewRunner } from '../../src/ports/reviewRunner.js'
-import { fakeSetup } from '../fakes.js'
+import {
+  fakeBrowser,
+  fakeLinks,
+  fakeSetup,
+  fakeWindow,
+  fakeWindowClient,
+  noScreen,
+} from '../fakes.js'
 import { main } from '../../src/core/cli.js'
 import { run as runCli } from '../../src/index.js'
 import { systemClock } from '../../src/ports/clock.js'
 import { MAX_CONFIG_BYTES, nodeApp, stateFolder } from '../../src/ports/app.js'
+import { attemptGate } from '../../src/core/stopGate.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 import { systemSleeper } from '../../src/ports/sleep.js'
 import { systemRng } from '../../src/ports/random.js'
@@ -45,6 +56,8 @@ const app = (env: Record<string, string> = {}) =>
     clock: systemClock,
     selfPid: process.pid,
   })
+
+const openGate = () => attemptGate(new AbortController().signal)
 
 describe('the GitHub reader and the review writer', () => {
   it('are built from the one token source `tokens()` returns, and each is built once', () => {
@@ -73,37 +86,79 @@ describe('the GitHub reader and the review writer', () => {
     const tokens = a.tokens()
     assert.equal(a.tokens(), tokens)
     a.github()
-    a.approvalWriter()
-    a.approvalWriter()
+    a.approvalWriter(openGate())
+    a.approvalWriter(openGate())
     a.github()
     assert.equal(seen.http.length, 1)
     assert.equal(seen.writer.length, 1)
     assert.equal(seen.http[0], tokens)
     assert.equal(seen.writer[0], tokens)
-    assert.equal(a.approvalWriter(), a.approvalWriter())
   })
 
   it('hand out the approval path’s writer with exactly its four calls, one instance', () => {
     const a = app()
-    assert.deepEqual(Object.keys(a.approvalWriter()), [
+    assert.deepEqual(Object.keys(a.approvalWriter(openGate())), [
       'createPendingReview',
       'createCommentReview',
       'createApprovalReview',
       'dismissReview',
     ])
-    assert.equal(a.approvalWriter(), a.approvalWriter())
-    assert.equal('deletePendingReview' in a.approvalWriter(), false)
+    assert.equal('deletePendingReview' in a.approvalWriter(openGate()), false)
+  })
+
+  it('a stop before an attempt starts refuses all of it; a stop after its first call refuses none of it', async () => {
+    let sent = 0
+    const ok = (): Promise<{ ok: true; reviewId: number }> => {
+      sent++
+      return Promise.resolve({ ok: true, reviewId: 1 })
+    }
+    const a = nodeApp({
+      env: {},
+      home: '/home/t',
+      processes: { run: () => Promise.reject(new Error('no program may be started')) },
+      clock: systemClock,
+      selfPid: 1,
+      makeWriter: () => ({
+        createPendingReview: ok,
+        createCommentReview: ok,
+        createApprovalReview: ok,
+        dismissReview: () => Promise.resolve({ ok: true, reviewId: 1, state: 'DISMISSED' }),
+        deletePendingReview: () => Promise.resolve({ ok: true }),
+      }),
+    })
+    const input = { repo: 'a/b', number: 1, commitId: 'c'.repeat(40), body: '', comments: [] }
+    const calls = (w: ReturnType<typeof a.approvalWriter>) => [
+      () => w.createPendingReview(input),
+      () => w.createCommentReview(input),
+      () => w.createApprovalReview(input),
+      () => w.dismissReview({ repo: 'a/b', number: 1, reviewId: 2, message: 'm' }),
+    ]
+    // A stop asked for before the attempt's first call: every call is refused and nothing is sent.
+    const early = new AbortController()
+    early.abort()
+    for (const call of calls(a.approvalWriter(attemptGate(early.signal)))) {
+      const result = await call()
+      assert.equal(result.ok, false)
+      assert.equal(!result.ok && result.kind, 'refused_after_stop')
+    }
+    assert.equal(sent, 0)
+    // A stop that lands after the first call: the rest of the attempt still goes through.
+    const late = new AbortController()
+    const writer = a.approvalWriter(attemptGate(late.signal))
+    assert.equal((await writer.createCommentReview(input)).ok, true)
+    late.abort()
+    for (const call of calls(writer)) assert.equal((await call()).ok, true)
+    assert.equal(sent, 4, 'the whole attempt that had begun was sent')
   })
 
   it('give the real writer a token source it asks for each request, never a copy of the token', () => {
     const a = app()
-    assert.equal(typeof a.approvalWriter().createPendingReview, 'function')
-    assert.equal(a.approvalWriter(), a.approvalWriter())
+    assert.equal(typeof a.approvalWriter(openGate()).createPendingReview, 'function')
   })
 })
 
 const config = (): ProwletConfig => {
-  const resolved = resolveConfig('', 'UTC')
+  const resolved = resolveConfig('[github]\naccount = "octo-owner"\n', 'UTC')
   assert.ok(resolved.ok)
   return resolved.config
 }
@@ -146,6 +201,28 @@ describe('what the review runner is built with', () => {
       'a folder that is not a link needs no second rule',
     )
   })
+
+  it('hands the review runner the pin as it is read each time, so a changed pin reaches clones', () => {
+    const built: Parameters<typeof gitReviewRunner>[0][] = []
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state') },
+      home: dir,
+      processes: nodeProcesses,
+      clock: systemClock,
+      selfPid: process.pid,
+      makeReviewRunner: (options) => {
+        built.push(options)
+        return () => Promise.reject(new Error('no review in this test'))
+      },
+    })
+    a.reviewer(config())
+    const account = built[0]?.account
+    assert.equal(account?.(), null)
+    a.pinAccount('octo-owner')
+    assert.equal(account?.(), 'octo-owner')
+    a.pinAccount('second_owner')
+    assert.equal(account?.(), 'second_owner')
+  })
 })
 
 describe('where PRowlet keeps its files', () => {
@@ -163,7 +240,21 @@ describe('where PRowlet keeps its files', () => {
     assert.deepEqual(await a.readConfig(), { kind: 'missing' })
     await mkdir(join(dir, 'state'), { recursive: true })
     await writeFile(a.paths.config, '[watch]\n')
-    assert.deepEqual(await a.readConfig(), { kind: 'text', text: '[watch]\n' })
+    await chmod(a.paths.config, 0o600)
+    await chmod(dirname(a.paths.config), 0o700)
+    assert.deepEqual(await a.readConfig(), {
+      kind: 'text',
+      text: '[watch]\n',
+      writableByOthers: false,
+    })
+    await chmod(a.paths.config, 0o620)
+    const fileOpen = await a.readConfig()
+    assert.equal(fileOpen.kind === 'text' && fileOpen.writableByOthers, true)
+    await chmod(a.paths.config, 0o600)
+    await chmod(dirname(a.paths.config), 0o770)
+    const folderOpen = await a.readConfig()
+    assert.equal(folderOpen.kind === 'text' && folderOpen.writableByOthers, true)
+    await chmod(dirname(a.paths.config), 0o700)
     await writeFile(a.paths.config, 'x'.repeat(MAX_CONFIG_BYTES + 1))
     assert.deepEqual(await a.readConfig(), { kind: 'unreadable' })
     await rm(a.paths.config)
@@ -184,10 +275,15 @@ describe('the commands over the real files', () => {
         sleeper: systemSleeper,
         rng: systemRng,
         deadlines: systemSleeper,
+        screen: noScreen,
         notifier: () => ({ send: () => Promise.resolve([]) }),
         processes: nodeProcesses,
         signals: { subscribe: () => () => undefined },
         app: app(env),
+        window: fakeWindow(),
+        windowClient: fakeWindowClient(),
+        browser: fakeBrowser(),
+        links: fakeLinks(),
         setup: fakeSetup(),
       },
       { version: '0' },
@@ -196,6 +292,8 @@ describe('the commands over the real files', () => {
   }
 
   it('create the state folder privately, keep the pause across runs, and release the lock', async () => {
+    await mkdir(join(dir, 'state'), { recursive: true, mode: 0o700 })
+    await writeFile(join(dir, 'state', 'config.toml'), '[github]\naccount = "octo-owner"\n')
     assert.match((await run(['status'])).out, /service {6}not running/)
     assert.equal((await run(['pause'])).code, 0)
     assert.match((await run(['status'])).out, /paused {7}by you/)
@@ -240,6 +338,48 @@ describe('the GitHub login', () => {
       },
     }) satisfies ProcessPort
 
+  it('gives no token until pinAccount names an account, then asks for that account, for the reader and the writer alike', async () => {
+    const calls: string[] = []
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state') },
+      home: dir,
+      processes: gh(calls),
+      clock: systemClock,
+      selfPid: process.pid,
+      fetchImpl: () => Promise.resolve(new Response('{}', { status: 200 })),
+    })
+    await assert.rejects(a.tokens().get(), (error: unknown) => {
+      assert.ok(error instanceof TokenUnavailableError)
+      assert.equal(error.message, NO_ACCOUNT_SENTENCE)
+      return true
+    })
+    assert.deepEqual(calls, [], 'gh was not asked')
+    a.pinAccount('octo-owner')
+    await a.github().get('/user')
+    await a.tokens().get()
+    a.pinAccount('octo-owner')
+    await a.tokens().get()
+    assert.deepEqual(calls, ['gh auth token --hostname github.com --user=octo-owner'])
+  })
+
+  it('forgetToken drops the cached token, so the next read asks gh again', async () => {
+    const calls: string[] = []
+    const a = nodeApp({
+      env: { PROWLET_HOME: join(dir, 'state') },
+      home: dir,
+      processes: gh(calls),
+      clock: systemClock,
+      selfPid: process.pid,
+    })
+    a.pinAccount('octo-owner')
+    await a.tokens().get()
+    await a.tokens().get()
+    assert.equal(calls.length, 1)
+    a.forgetToken()
+    await a.tokens().get()
+    assert.equal(calls.length, 2)
+  })
+
   it('is one source: the read and app.tokens() share it, and src builds it in one place', async () => {
     const calls: string[] = []
     const seen: (string | null)[] = []
@@ -254,6 +394,7 @@ describe('the GitHub login', () => {
         return Promise.resolve(new Response('{}', { status: 200 }))
       },
     })
+    a.pinAccount('octo-owner')
     assert.equal(a.tokens(), a.tokens())
     await a.github().get('/user')
     await a.tokens().get()

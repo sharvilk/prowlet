@@ -25,6 +25,10 @@ import { finding } from '../findingFixtures.js'
 import { clearState } from '../approvalFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 
+/** An outcome without the review body the publisher also returns; the body has its own tests. */
+const noBody = (outcome: object): object =>
+  Object.fromEntries(Object.entries(outcome).filter(([key]) => key !== 'body'))
+
 const HEAD = '0123456789abcdef0123456789abcdef01234567'
 const MOVED = 'f'.repeat(40)
 const OWNER = 'sharvilk'
@@ -350,7 +354,7 @@ describe('the last look before the Comment is posted', () => {
   it('posts when the check says go, and asks it with the pull request it just read', async () => {
     const { input, w, asked } = comment()
     const r = await publish(input)
-    assert.deepEqual(r, {
+    assert.deepEqual(noBody(r), {
       kind: 'posted',
       reviewId: 4242,
       inline: 1,
@@ -371,7 +375,7 @@ describe('the last look before the Comment is posted', () => {
     it(`${why}: the review is left a private draft, with its fixed sentence`, async () => {
       const { input, w } = comment({ beforeSubmit: () => Promise.resolve(why) })
       const r = await publish(input)
-      assert.deepEqual(r, {
+      assert.deepEqual(noBody(r), {
         kind: 'kept_as_draft',
         reviewId: 4242,
         why: left(w, why),
@@ -396,6 +400,27 @@ describe('the last look before the Comment is posted', () => {
     const sent = comment({ decision: NO_BLOCKING, findings: quiet })
     await publish(sent.input)
     assert.ok(!bodyOf(sent.w.commented()[0]).includes(NOT_APPROVED_SENTENCES.switch_off))
+  })
+
+  it('the unread-files line counts only the files left to the diff, not the deleted or exempt binary ones', async () => {
+    const quiet = { blocking: [], questions: [], dropped: [], nits: [] }
+    const { input, w } = comment({
+      decision: { kind: 'comment', reason: 'no_blocking', notApproved: 'unread' },
+      findings: quiet,
+      notOpened: ['src/b.ts', 'src/link.ts'],
+      deleted: ['old.txt'],
+      binary: ['assets/logo.png'],
+    })
+    await publish(input)
+    const body = bodyOf(w.commented()[0])
+    assert.ok(
+      body.includes(
+        'No blocking findings. Not approved because: 2 changed files were reviewed from the diff only.',
+      ),
+      body,
+    )
+    assert.ok(body.includes('old.txt` (deleted)'), body)
+    assert.ok(body.includes('assets/logo.png` (binary, not opened)'), body)
   })
 
   it('a Comment turned into a draft keeps the refuted findings, a posted one drops them', async () => {
@@ -486,7 +511,7 @@ describe('a Comment that GitHub refuses or may have taken', () => {
     const w = fakeWriter()
     w.commentWith(() => ({ ok: false, kind: 'network', message: 'x' }))
     const r = await publish(comment({ lookUpPosted: () => Promise.resolve(808) }, w).input)
-    assert.deepEqual(r, {
+    assert.deepEqual(noBody(r), {
       kind: 'posted',
       reviewId: 808,
       inline: null,

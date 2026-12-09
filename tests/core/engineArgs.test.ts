@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { HOME_READ_DENY, buildClaudeArgs, readDenyRules } from '../../src/core/engineArgs.js'
-import { runPanel } from '../../src/core/panel.js'
+import { runPanelWithoutTrace as runPanel } from '../legacyPanel.js'
 import type { ProcessPort, StartOptions } from '../../src/core/ports.js'
 import { CLEAR_CHECK_PROMPT, runClearCheck } from '../../src/core/runner.js'
 import { ranWith } from '../fixtures/usageLimit.js'

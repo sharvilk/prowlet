@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>PRowlet</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/window.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#screen">Skip to the content</a>
+    <header class="topbar">
+      <button
+        type="button"
+        id="side-toggle"
+        class="btn small"
+        aria-controls="side"
+        aria-expanded="false"
+      >
+        Menu
+      </button>
+      <nav id="tabbar" class="tabbar" aria-label="Open pages"></nav>
+      <button type="button" id="refresh" class="btn small">Refresh</button>
+    </header>
+    <p id="banner" class="banner" hidden></p>
+    <p id="notice" class="notice" hidden></p>
+    <input
+      id="copy-field"
+      class="copy-field"
+      type="text"
+      readonly
+      hidden
+      aria-label="Pull request link"
+    />
+    <div class="shell">
+      <aside id="side" class="side" aria-label="Sidebar">
+        <p class="brand">
+          PRowlet
+          <svg class="owl" viewBox="10 12 44 42" aria-hidden="true" focusable="false">
+            <path d="m 12 14 l 12 8 h 16 l 12 -8 v 22 c 0 10 -8 16 -20 16 s -20 -6 -20 -16 z" />
+            <circle class="eye" cx="25" cy="34" r="5" />
+            <circle class="eye" cx="39" cy="34" r="5" />
+          </svg>
+        </p>
+        <nav aria-label="Screens">
+          <a href="#/" data-screen="home" data-key="nav-home">Home</a>
+          <a href="#/activity" data-screen="activity" data-key="nav-activity">Activity</a>
+          <a href="#/usage" data-screen="usage" data-key="nav-usage">Usage</a>
+          <a href="#/settings" data-screen="settings" data-key="nav-settings">Settings</a>
+        </nav>
+        <div id="side-lists"></div>
+      </aside>
+      <main id="screen" tabindex="-1">
+        <h1 class="page">PRowlet</h1>
+        <p class="quiet">Loading.</p>
+      </main>
+    </div>
+    <footer id="statusbar" class="statusbar" aria-label="Status bar"></footer>
+    <div id="live" class="sr" role="status" aria-live="polite"></div>
+    <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+      <h2 id="confirm-title">Please confirm</h2>
+      <p id="confirm-text"></p>
+      <div class="dialog-buttons">
+        <button type="button" id="confirm-yes" class="btn"></button>
+        <button type="button" id="confirm-no" class="btn" autofocus>Cancel</button>
+      </div>
+    </dialog>
+    <noscript
+      ><p class="quiet">
+        The PRowlet window needs JavaScript. The terminal shows the same facts: prowlet inbox.
+      </p></noscript
+    >
+  </body>
+</html>

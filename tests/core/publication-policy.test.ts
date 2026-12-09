@@ -35,11 +35,13 @@ const base = (): PolicyInput => ({
     dropped: 0,
     questions: 0,
     nits: 0,
+    lowered: 0,
     notOpened: [],
     riskFiles: [],
     lensesRan: ['correctness', 'intent'],
     redactions: 0,
     tooBig: false,
+    unreadFiles: 0,
   },
   currentHead: HEAD,
   facts: {
@@ -100,6 +102,40 @@ describe('the approval switch', () => {
     assert.deepEqual(decidePublication({ ...base(), publish: 'post' }), {
       kind: 'approve',
       reason: 'clean_pass_opted_in',
+    })
+  })
+
+  describe('the full-read guard', () => {
+    const partlyRead = (rest: Partial<PolicyInput> = {}): PolicyInput =>
+      withVerdict({ unreadFiles: 3 }, rest)
+    const guardOff = (): PolicyInput => ({
+      ...partlyRead(),
+      approval: { ...openApproval(HEAD), requireFullRead: false },
+    })
+
+    it('posts a Comment that says why, where the review would approve', () => {
+      assert.deepEqual(approving(partlyRead()), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'unread',
+      })
+    })
+
+    it('holds the approval the same way when the setting is absent', () => {
+      assert.equal(approving(partlyRead()).kind, 'comment')
+    })
+
+    it('approves when the guard is off', () => {
+      assert.deepEqual(approving(guardOff()), { kind: 'approve', reason: 'clean_pass_opted_in' })
+    })
+
+    it('does not send the pull request to its owner: unread files alone are not a reason', () => {
+      assert.equal(on(partlyRead()).kind, 'silent')
+      assert.equal(on(withVerdict({ unreadFiles: 3, nits: 1 })).kind, 'draft')
+    })
+
+    it('rejects a count that is not a whole number', () => {
+      assert.equal(reasonOf(on(withVerdict({ unreadFiles: -1 }))), 'malformed_verdict')
     })
   })
 
@@ -232,6 +268,60 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     assert.deepEqual(on(withVerdict({ nits: 3, dropped: 1 })), {
       kind: 'draft',
       reason: 'dropped_findings',
+    })
+  })
+
+  describe('a finding the verifier lowered to a nit', () => {
+    const lowered = (rest: Partial<PolicyInput> = {}): PolicyInput =>
+      withVerdict({ nits: 1, lowered: 1 }, { publish: 'post', ...rest })
+
+    it('holds the approval: a Comment that says so, where the review would approve', () => {
+      assert.deepEqual(on(lowered()), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'lowered',
+      })
+    })
+
+    it('says the switch is off while approving is off in code', () => {
+      assert.deepEqual(decideWithSwitch(lowered(), false), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'switch_off',
+      })
+    })
+
+    it('is a draft when the repository does not post', () => {
+      assert.deepEqual(on(lowered({ publish: 'draft' })), {
+        kind: 'draft',
+        reason: 'lowered_findings',
+      })
+    })
+
+    it('control: the same review with nothing lowered is approved', () => {
+      assert.deepEqual(on(withVerdict({ nits: 1, lowered: 0 }, { publish: 'post' })), {
+        kind: 'approve',
+        reason: 'clean_pass_opted_in',
+      })
+    })
+
+    it('is named after a dropped finding when both are there', () => {
+      assert.deepEqual(on(withVerdict({ nits: 1, lowered: 1, dropped: 1 }, { publish: 'draft' })), {
+        kind: 'draft',
+        reason: 'dropped_findings',
+      })
+      assert.deepEqual(on(withVerdict({ nits: 1, lowered: 1, dropped: 1 }, { publish: 'post' })), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'dropped',
+      })
+    })
+
+    it('is malformed when missing, negative or fractional', () => {
+      for (const bad of [undefined, -1, 0.5, Number.NaN]) {
+        const input = withVerdict({ lowered: bad as unknown as number })
+        assert.equal(reasonOf(on(input)), 'malformed_verdict', String(bad))
+      }
     })
   })
 
@@ -739,14 +829,14 @@ describe('property: approve only when every precondition holds', () => {
 
   const random = (): PolicyInput => {
     const b = base()
-    // whose request for changes stands: usually nobody; sometimes another reviewer; sometimes the list was unreadable
+    // whose request for changes stands: nobody (the approving value), another reviewer, or the list was unreadable
     const standing = (state: ReturnType<typeof clearState> | null) =>
       state === null
         ? null
         : {
             ...state,
             changeRequestedBy: pickReview([
-              ...Array.from({ length: 18 }, () => []),
+              ...Array.from({ length: 6 }, () => []),
               ['other'],
               null,
             ]),
@@ -760,6 +850,7 @@ describe('property: approve only when every precondition holds', () => {
         blocking: pick([0, 0, 0, 1, -1]),
         dropped: pick([0, 0, 0, 2]),
         questions: pick([0, 0, 0, 1]),
+        lowered: pick([0, 0, 0, 1]),
         nits: pick([0, 0, 0, 4]),
         redactions: pick([0, 0, 0, 1]),
         lensesRan: pick([['correctness', 'intent'], ['correctness', 'intent'], ['correctness']]),
@@ -846,6 +937,7 @@ describe('property: approve only when every precondition holds', () => {
         blocking: m(g.verdict.blocking, r.verdict.blocking),
         dropped: m(g.verdict.dropped, r.verdict.dropped),
         questions: m(g.verdict.questions, r.verdict.questions),
+        lowered: m(g.verdict.lowered, r.verdict.lowered),
         nits: m(g.verdict.nits, r.verdict.nits),
         redactions: m(g.verdict.redactions, r.verdict.redactions),
         lensesRan: m(g.verdict.lensesRan, r.verdict.lensesRan),
@@ -872,8 +964,8 @@ describe('property: approve only when every precondition holds', () => {
       publish: m(g.publish, r.publish),
       approval: {
         ...g.approval,
-        // the state has six ways to fail, most of them rare in a random draw, so it is taken more often
-        state: m(g.approval.state, r.approval.state, 3),
+        // the state has many ways to fail, most of them rare in a random draw, so it is taken more often
+        state: m(g.approval.state, r.approval.state, 6),
         acceptStaleApproval: m(g.approval.acceptStaleApproval, r.approval.acceptStaleApproval),
         holdForOthers: m(g.approval.holdForOthers, r.approval.holdForOthers),
         ownerSwitch: m(g.approval.ownerSwitch, r.approval.ownerSwitch),
@@ -888,6 +980,7 @@ describe('property: approve only when every precondition holds', () => {
     ['no gate reasons', (i) => i.verdict.reasons.length === 0],
     ['no blocking findings', (i) => i.verdict.blocking === 0],
     ['no dropped findings', (i) => i.verdict.dropped === 0],
+    ['no lowered findings', (i) => i.verdict.lowered === 0],
     ['no open question', (i) => i.verdict.questions === 0],
     [
       'nit count is a whole number from 0',
@@ -986,7 +1079,7 @@ describe('property: approve only when every precondition holds', () => {
       optIn?: unknown
       files: unknown[]
     }
-    switch (rnd(9)) {
+    switch (rnd(10)) {
       case 0:
         o.verdict.nits = Number.NaN
         break
@@ -1010,6 +1103,9 @@ describe('property: approve only when every precondition holds', () => {
         break
       case 7:
         o.facts.requestedOnlyViaTeam = 0
+        break
+      case 8:
+        o.verdict.lowered = 0.5
         break
       default:
         o.verdict.dropped = undefined

@@ -504,6 +504,21 @@ describe('between the decision and the write, every gate is read again', () => {
     })
   }
 
+  it('the full-read guard is read again at the last look: decided with it off, files unread, then on: a Comment, no approval, no record', async () => {
+    const unread = outcomeOf({ read: ['src/a.ts'] })
+    const stillOff = build({
+      ...APPROVE,
+      requireFullRead: false,
+      requireFullReadLater: false,
+      outcome: unread,
+    })
+    await stillOff.step()
+    assert.equal(stillOff.w.approved().length, 1, 'with the guard off at both looks it approves')
+    const back = build({ ...APPROVE, requireFullRead: false, outcome: unread })
+    await assertCommentInstead(back, '1 changed file was reviewed from the diff only')
+    assert.equal(back.logs.length, 0, 'no record of an approval that was never written')
+  })
+
   it('where the Comment’s own look still allows it, the Comment is posted and says why it is not an approval', async () => {
     const t = build({ ...APPROVE, ownerSwitchLater: false })
     await assertCommentInstead(

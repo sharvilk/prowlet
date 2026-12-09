@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
 import { readDenyRules } from '../../src/core/engineArgs.js'
+import { passBudgetUsd } from '../../src/core/budget.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
 import type { PanelRequest } from '../../src/core/panel.js'
 import { planSanitize } from '../../src/core/sanitize.js'
@@ -88,7 +89,7 @@ async function setup(mode: string) {
 }
 
 describe('the runner end to end, with a stand-in claude on the hostile fixture', () => {
-  it('runs both lens passes with the measured flags, a filtered environment and a sanitized tree, then removes the tree', async () => {
+  it('runs the trace and every lens with the measured flags, a filtered environment and a sanitized tree, then removes the tree', async () => {
     const { fixture, records, deps } = await setup('ok')
     const r = await runPanel(
       { ...deps, rng: { next: () => 0 } },
@@ -97,17 +98,25 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
     )
     assert.ok(r.ok, JSON.stringify(r))
     if (!r.ok) return
-    assert.equal(r.panel.passes, 2, 'a clean pull request with no risk files: two lens passes')
+    assert.equal(
+      r.panel.passes,
+      4,
+      'a clean pull request with no risk files: the trace and three lenses',
+    )
     assert.deepEqual(
       r.panel.passRecords.map((p) => [p.pass, p.readCalls]),
       [
+        ['trace', 1],
         ['correctness', 1],
         ['intent', 1],
+        ['security', 1],
       ],
     )
 
-    const correctness = JSON.parse(await readFile(join(records, 'pass-0.json'), 'utf8')) as Run
-    const intent = JSON.parse(await readFile(join(records, 'pass-1.json'), 'utf8')) as Run
+    const [trace, correctness, intent, security] = (await Promise.all(
+      [0, 1, 2, 3].map((n) => readFile(join(records, `pass-${n}.json`), 'utf8')),
+    ).then((texts) => texts.map((text) => JSON.parse(text)))) as Run[]
+    assert.ok(trace && correctness && intent && security)
     const flags = (budget: string) => [
       '-p',
       '--setting-sources',
@@ -129,10 +138,47 @@ describe('the runner end to end, with a stand-in claude on the hostile fixture',
       'stream-json',
       '--verbose',
     ]
-    assert.deepEqual(correctness.argv, flags('0.53'))
-    assert.deepEqual(intent.argv, flags('0.53'))
+    const share = (index: number, ahead: Parameters<typeof passBudgetUsd>[0]['ahead']): string =>
+      String(
+        passBudgetUsd({
+          totalUsd: 1.5,
+          spentUsd: r.panel.passRecords.slice(0, index).reduce((sum, p) => sum + p.costUsd, 0),
+          ahead,
+        }),
+      )
+    const argvOf = (run: Run, budget: string, model: string | null): string[] => {
+      const args = flags(budget)
+      if (model === null) return args
+      const at = args.indexOf('--output-format')
+      return [...args.slice(0, at), '--model', model, ...args.slice(at)]
+    }
+    assert.deepEqual(
+      trace.argv,
+      argvOf(
+        trace,
+        share(0, ['trace', 'correctness', 'intent', 'security', 'cross', 'verifier']),
+        'opus',
+      ),
+      'the trace runs on the judge model',
+    )
+    assert.deepEqual(
+      correctness.argv,
+      argvOf(
+        correctness,
+        share(1, ['correctness', 'intent', 'security', 'cross', 'verifier']),
+        null,
+      ),
+    )
+    assert.deepEqual(
+      intent.argv,
+      argvOf(intent, share(2, ['intent', 'security', 'cross', 'verifier']), null),
+    )
+    assert.deepEqual(
+      security.argv,
+      argvOf(security, share(3, ['security', 'cross', 'verifier']), null),
+    )
 
-    for (const run of [correctness, intent]) {
+    for (const run of [trace, correctness, intent, security]) {
       // macOS itself adds __CF_USER_TEXT_ENCODING to every process it starts
       assert.deepEqual(
         run.envNames.filter((n) => n !== '__CF_USER_TEXT_ENCODING'),

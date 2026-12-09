@@ -205,7 +205,16 @@ describe('scheduling', () => {
   it('hands the panel no budget when none is configured', () => {
     const { scheduling } = setup({ reviewBudgetUsd: null })
     assert.equal(scheduling.panelOptions().totalBudgetUsd, null)
-    assert.deepEqual(scheduling.panelOptions(), DEFAULT_PANEL_OPTIONS)
+    assert.deepEqual(scheduling.panelOptions(), {
+      ...DEFAULT_PANEL_OPTIONS,
+      trace: true,
+      traceModel: 'opus',
+      traceTimeoutMs: DEFAULT_TIMEOUTS.traceMs,
+      lensTimeoutMs: DEFAULT_TIMEOUTS.lensMs,
+      topupTimeoutMs: DEFAULT_TIMEOUTS.topupMs,
+      crossTimeoutMs: DEFAULT_TIMEOUTS.crossMs,
+      verifyTimeoutMs: DEFAULT_TIMEOUTS.verifyMs,
+    })
   })
 })
 

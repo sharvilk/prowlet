@@ -29,9 +29,9 @@
 // (GIT_ATTR_NOSYSTEM=1, core.attributesFile=/dev/null), which would otherwise let the owner's
 // `* -diff` turn every hunk into "Binary files differ". A folder under the clone's name must be a bare
 // repository git can open, or the review fails and says so. The clone and the fetches are signed in by
-// GitHub CLI's git credential helper, named for that one command with `-c credential.helper=!<gh>
-// auth git-credential`: the token is never in an argument, a file, the remote address or git's
-// environment (GH_TOKEN and GITHUB_TOKEN are not passed on). Git is started with no standard input and
+// a credential helper named for that one command with `-c credential.helper=!<helper>`, a small shell
+// function that asks `gh auth token --user=<login>` for the pinned account's token: the
+// token is never in an argument, a file, the remote address or git's environment (GH_TOKEN and GITHUB_TOKEN are not passed on). Git is started with no standard input and
 // in its own session, so it has no terminal to ask on, and GIT_TERMINAL_PROMPT=0 covers its own
 // prompts. A fetch writes objects and refs under refs/prowlet/ in the clone and moves nothing else: no
 // branch, no checkout, no submodules, no gc.
@@ -39,6 +39,7 @@
 // the job goes back with no attempt counted.
 
 import { fail } from '../core/engineTypes.js'
+import { USER_LOGIN } from '../core/github-parse.js'
 import { formatSize } from '../core/history.js'
 import { pathEntries } from '../core/pathEnv.js'
 import { runPanel } from '../core/panel.js'
@@ -91,6 +92,7 @@ const GIT_SAFE = [
  */
 const GIT_PASS = ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'USER', 'LOGNAME', 'GH_CONFIG_DIR']
 const GITHUB_HTTPS = 'https://github.com'
+const GITHUB_HOST = 'github.com'
 const SAFE_PATH = /^[A-Za-z0-9_./@+:-]+$/
 
 function gitEnvFor(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
@@ -116,14 +118,27 @@ const shellQuote = (text: string): string =>
 /**
  * The settings that make git ask `gh` for the credential, for one command. Git runs the helper
  * through `sh`; `xdgConfigHome`, when the owner has one, is set for `gh` alone.
+ *
+ * The helper answers only `get`, with the pinned login's token (`gh auth token --user=<login>`) and
+ * the login as the username, so switching the active account in `gh` changes nothing for clones and
+ * fetches. The login is put into the shell text only when it passes the one login rule (letters,
+ * digits, `-` and `_`, never first `-`); anything else throws.
  */
-export function credentialArgs(gh: string, xdgConfigHome: string | undefined): string[] {
+export function credentialArgs(
+  gh: string,
+  xdgConfigHome: string | undefined,
+  account: string,
+): string[] {
   // A shell prefix assignment, not `env`: `env` would read a `gh` path containing `=` as another assignment.
   const program =
     xdgConfigHome === undefined || xdgConfigHome === ''
       ? shellQuote(gh)
       : `XDG_CONFIG_HOME=${shellQuote(xdgConfigHome)} ${shellQuote(gh)}`
-  return ['-c', 'credential.helper=', '-c', `credential.helper=!${program} auth git-credential`]
+  if (!USER_LOGIN.test(account)) throw new Error('the GitHub account is not a valid login')
+  const helper =
+    `f() { test "$1" = get || exit 0; t=$(${program} auth token --hostname ${GITHUB_HOST} --user=${account}) || exit 1; ` +
+    `printf 'username=%s\\npassword=%s\\n' ${account} "$t"; }; f`
+  return ['-c', 'credential.helper=', '-c', `credential.helper=!${helper}`]
 }
 
 export function gitReviewRunner(deps: {
@@ -141,6 +156,8 @@ export function gitReviewRunner(deps: {
   timeouts: Pick<Timeouts, 'gitNetworkMs' | 'cloneMs'>
   /** GitHub, read-only: the description and the commit messages come from it. */
   github: () => GithubHttp
+  /** The pinned login now; null before the settings are read, when no network command may run. Read at each network command. */
+  account: () => string | null
   /** The shuffle that hides which lens found what. */
   rng: Rng
   /** Waits before the one retry of a transient read; a timer unless a test hands in another. */
@@ -334,12 +351,21 @@ export function gitReviewRunner(deps: {
     /** Signed-in git settings for one network command, or the sentence to refuse with. */
     const signIn = async (): Promise<{ args: string[] } | { refusal: string }> => {
       const gh = await findGh()
-      return gh === undefined
-        ? {
-            refusal:
-              'GitHub CLI (gh) was not found on PATH; PRowlet uses it to sign git in to GitHub',
-          }
-        : { args: credentialArgs(gh, deps.env['XDG_CONFIG_HOME']) }
+      if (gh === undefined) {
+        return {
+          refusal:
+            'GitHub CLI (gh) was not found on PATH; PRowlet uses it to sign git in to GitHub',
+        }
+      }
+      const refusal =
+        'the GitHub account PRowlet acts as is not a valid login; run `prowlet init` again'
+      const account = deps.account()
+      if (account === null) return { refusal }
+      try {
+        return { args: credentialArgs(gh, deps.env['XDG_CONFIG_HOME'], account) }
+      } catch {
+        return { refusal }
+      }
     }
 
     if (!(await isFolder(dir))) {

@@ -111,27 +111,63 @@ describe('the panel verdict', () => {
     }
   })
 
+  it('counts the nits the verifier lowered, apart from the other nits', () => {
+    const { verdict, findings } = verdictFor({ kept: [nit()], lowered: [major()] })
+    assert.equal(verdict.gate, 'PASS')
+    assert.equal(verdict.nits, 2)
+    assert.equal(verdict.lowered, 1)
+    assert.equal(findings.nits.length, 2)
+    assert.equal(verdictFor({ kept: [nit()] }).verdict.lowered, 0)
+  })
+
   it('does not list the surviving finding as a reason: it is the blocking count', () => {
     const { verdict } = verdictFor({ kept: [blocker()] })
     assert.equal(verdict.gate, 'REVISE')
     assert.deepEqual(verdict.reasons, [])
   })
 
-  it('carries a STOP and its coverage reasons, and lists the files no Read covered', () => {
+  it('reports the files no Read covered and counts them, without a reason or a STOP', () => {
     const unread = verdictFor({ read: ['src/a.ts'] }).verdict
-    assert.equal(unread.gate, 'STOP')
-    assert.deepEqual(unread.reasons, ['coverage_gap'])
+    assert.equal(unread.gate, 'PASS')
+    assert.deepEqual(unread.reasons, [])
     assert.deepEqual(unread.notOpened, ['src/b.ts'])
+    assert.equal(unread.unreadFiles, 1)
     const none = verdictFor({ read: [] }).verdict
-    assert.equal(none.gate, 'STOP')
-    assert.deepEqual(none.reasons, ['no_read_call', 'coverage_gap'])
+    assert.equal(none.gate, 'PASS')
+    assert.deepEqual(none.reasons, [])
     assert.deepEqual(none.notOpened, ['src/a.ts', 'src/b.ts'])
+    assert.equal(none.unreadFiles, 2)
   })
 
   it('lists a deleted file as not opened, and a file that was read in full as opened', () => {
     const { verdict } = verdictFor({ diff: SMALL_DIFF + DELETION_DIFF })
     assert.equal(verdict.gate, 'PASS')
     assert.deepEqual(verdict.notOpened, ['old.txt'])
+  })
+
+  it('counts as unread only the required files no Read covered: a deleted file and an exempt png are listed apart, a link counts', () => {
+    const diff =
+      SMALL_DIFF +
+      DELETION_DIFF +
+      [
+        'diff --git a/assets/logo.png b/assets/logo.png',
+        'new file mode 100644',
+        'index 0000000..1111111',
+        'Binary files /dev/null and b/assets/logo.png differ',
+        'diff --git a/src/link.ts b/src/link.ts',
+        'new file mode 120000',
+        'index 0000000..2222222',
+        '--- /dev/null',
+        '+++ b/src/link.ts',
+        '@@ -0,0 +1 @@',
+        '+target',
+        '\\ No newline at end of file',
+        '',
+      ].join('\n')
+    const v = verdictFor({ diff, read: ['src/a.ts'] })
+    assert.deepEqual(v.notRead, ['src/b.ts', 'src/link.ts'])
+    assert.deepEqual([v.deleted, v.binary], [['old.txt'], ['assets/logo.png']])
+    assert.equal(v.verdict.unreadFiles, 2)
   })
 
   it('names a refused tool call as the gate reason, with the panel STOP', () => {
@@ -162,6 +198,7 @@ describe('the panel verdict', () => {
         'verdict',
         'verifierReason',
         'split',
+        'lowered',
       ]) {
         assert.equal(key in f, false, key)
       }
@@ -177,7 +214,7 @@ describe('the panel verdict', () => {
   it('refuses a result that contradicts itself, so a bad PASS is never used', () => {
     const { panel } = outcomeOf({ kept: [blocker()] })
     assert.deepEqual(panelVerdict({ ...panel, gate: 'PASS', reasons: [] }), { ok: false })
-    const stop = outcomeOf({ read: [] }).panel
+    const stop = outcomeOf({ forbiddenRefused: 1 }).panel
     assert.deepEqual(panelVerdict({ ...stop, gate: 'PASS', reasons: [] }), { ok: false })
   })
 
@@ -194,11 +231,15 @@ describe('the panel verdict', () => {
         'redactions',
       ],
       [
-        'an unread file (a chair STOP)',
+        'an unread file (information only)',
         { outcome: outcomeOf({ read: ['src/a.ts'] }) },
-        'gate_reasons',
+        'clean_pass_not_approved',
       ],
-      ['no Read at all (a chair STOP)', { outcome: outcomeOf({ read: [] }) }, 'gate_reasons'],
+      [
+        'no Read at all (information only)',
+        { outcome: outcomeOf({ read: [] }) },
+        'clean_pass_not_approved',
+      ],
       [
         'a stop before any pass (no lens ran)',
         { outcome: outcomeOf({ fileListMismatch: true, lenses: [] }) },
@@ -237,12 +278,12 @@ describe('the panel verdict', () => {
     })
     const step = await t.step()
     const created = t.w.created()
-    assert.equal(created.length, 1, 'a STOP with findings is still a private draft')
+    assert.equal(created.length, 1, 'a review with findings is a private draft')
     const body = created[0]?.body ?? ''
     assert.ok(body.includes('Lenses that ran: `correctness`, `intent`.'), body)
     assert.ok(body.includes('Reviewed from the diff only: `src/b.ts`.'), body)
-    assert.equal(step.notification?.kind, 'needs_you')
-    assert.equal(step.outcome?.kind, 'needs_you')
+    assert.notEqual(step.notification?.kind, 'needs_you')
+    assert.notEqual(step.outcome?.kind, 'needs_you')
   })
 
   it('writes no draft for a refused tool call', async () => {

@@ -11,5 +11,5 @@ export function resolveConfigFile(
   app: Pick<AppPorts, 'systemTimeZone'>,
   file: ConfigFile,
 ): ResolvedConfig {
-  return file.kind === 'text' ? resolveConfig(file.text, app.systemTimeZone()) : null
+  return file.kind === 'text' ? resolveConfig(file.text, app.systemTimeZone(), file) : null
 }

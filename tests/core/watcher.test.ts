@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
+import { accountMismatchSentence } from '../../src/core/account.js'
 import { GithubError, TokenUnavailableError } from '../../src/core/github-errors.js'
 import { DEFAULT_RETRIES } from '../../src/core/giveUp.js'
 import { failureSentence } from '../../src/core/history.js'
@@ -40,6 +41,8 @@ type Env = {
   store: WatchStore
   clock: ReturnType<typeof fixedClock>
   deps: WatchDeps
+  /** How many times the pass asked for the cached token to be dropped. */
+  forgotten: { count: number }
 }
 
 let store: WatchStore
@@ -58,6 +61,7 @@ function env(
   const clock = fixedClock(T0)
   const notify = { etag: 'W/"v1"', threads: [] as unknown[] }
   const search = { hits: [] as unknown[] }
+  const forgotten = { count: 0 }
   gh.on('/user', json(200, viewerJson()))
   gh.on('/repos/acme/api$', json(200, { default_branch: 'main' }))
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
@@ -72,7 +76,19 @@ function env(
     gh,
     store,
     clock,
-    deps: { http: gh, store, clock, config: cfg, retries: DEFAULT_RETRIES, limits: NO_LIMITS },
+    deps: {
+      http: gh,
+      store,
+      clock,
+      config: cfg,
+      retries: DEFAULT_RETRIES,
+      limits: NO_LIMITS,
+      account: OWNER,
+      forgetToken: () => {
+        forgotten.count++
+      },
+    },
+    forgotten,
     notify,
     hits: search.hits,
   }
@@ -418,6 +434,58 @@ describe('a token the notifications API refuses', () => {
   })
 })
 
+describe('a pinned account', () => {
+  it('lets the pass run when /user answers as the pinned login, whatever its letter case', async () => {
+    const e = env()
+    const report = await watchOnce({ ...e.deps, account: OWNER.toUpperCase() })
+    assert.equal(report.failure, undefined)
+    assert.equal(store.getState().login, OWNER)
+  })
+
+  it('stops the pass at once when /user answers as another account, and stores no login', async () => {
+    const e = env()
+    const report = await watchOnce({ ...e.deps, account: 'octo-owner' })
+    assert.equal(report.failure?.kind, 'account_mismatch')
+    assert.equal(report.failure?.message, accountMismatchSentence('octo-owner'))
+    assert.equal(
+      accountMismatchSentence('octo-owner'),
+      'GitHub answered as another account than @octo-owner, the one PRowlet acts as, so it stopped all GitHub work; check `gh auth status` shows @octo-owner signed in (a renamed account needs `prowlet init` again)',
+    )
+    assert.deepEqual(e.gh.paths(), ['/user'])
+    assert.equal(store.getState().login, null)
+    assert.equal(store.getState().identityCheckedAt, null)
+    assert.equal(store.getState().lastFailure?.kind, 'account_mismatch')
+    assert.deepEqual(store.listJobs(), [])
+  })
+
+  it('reads the login again when the one it kept is not the pinned one', async () => {
+    const e = env()
+    await watchOnce(e.deps)
+    assert.equal(e.gh.paths('/user').filter((p) => p === '/user').length, 1)
+    e.clock.set(T0 + 6 * MIN)
+    const report = await watchOnce({ ...e.deps, account: 'octo-owner' })
+    assert.equal(report.failure?.kind, 'account_mismatch')
+    assert.equal(e.gh.paths('/user').filter((p) => p === '/user').length, 2)
+  })
+
+  it('drops the cached token at once when /user answers as another account, and not when it answers as the pinned one', async () => {
+    const e = env()
+    await watchOnce(e.deps)
+    assert.equal(e.forgotten.count, 0)
+    const report = await watchOnce({ ...e.deps, account: 'octo-owner' })
+    assert.equal(report.failure?.kind, 'account_mismatch')
+    assert.equal(e.forgotten.count, 1)
+  })
+
+  it('keeps the login for a day when it is the pinned one', async () => {
+    const e = env()
+    await watchOnce(e.deps)
+    e.clock.set(T0 + 6 * MIN)
+    await watchOnce(e.deps)
+    assert.equal(e.gh.paths('/user').filter((p) => p === '/user').length, 1)
+  })
+})
+
 describe('failures are typed and the pass survives them', () => {
   it('reports a rejected token as auth, stops the pass, queues nothing and remembers it', async () => {
     const e = env()
@@ -645,6 +713,7 @@ describe('handing a job to the engine', () => {
 
   it('gives nothing when the queue is empty', async () => {
     const e = env()
+    store.patchState({ login: OWNER })
     assert.equal(await claimReviewJob(e.deps), undefined)
   })
 
@@ -1535,6 +1604,7 @@ describe('pinning the repository id', () => {
 
   it('pins at the claim read too: a repository first read there is pinned', async () => {
     const e = env()
+    store.patchState({ login: OWNER })
     store.saveCheck(
       {
         repo: 'acme/api',

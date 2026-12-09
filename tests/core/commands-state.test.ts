@@ -18,17 +18,36 @@ import type { PassUsage, RunUsage } from '../../src/core/usage.js'
 import type { AttemptOutcome, StoredCheck } from '../../src/core/watch-types.js'
 import { quietWriter } from '../../src/ports/terminalOutput.js'
 import { StoreError, openWatchStore } from '../../src/ports/watch-store.js'
-import { fakeSetup, fixedClock, idleDeadlines, scriptedRng } from '../fakes.js'
+import {
+  fakeSetup,
+  fakeBrowser,
+  fakeLinks,
+  fakeWindow,
+  fakeWindowClient,
+  fixedClock,
+  idleDeadlines,
+  noScreen,
+  scriptedRng,
+} from '../fakes.js'
 import { finding } from '../findingFixtures.js'
 import { atHead, panelReview } from '../panelFixtures.js'
 import { fakeWriter } from '../fakeWriter.js'
 import { FakeGithub, json } from '../fake-github.js'
-import { TEAM_CORE, pullJson, searchJson, sha, teamsJson, viewerJson } from '../fixtures/github.js'
+import {
+  OWNER,
+  TEAM_CORE,
+  pullJson,
+  searchJson,
+  sha,
+  teamsJson,
+  viewerJson,
+} from '../fixtures/github.js'
 
 const T0 = Date.parse('2026-11-25T21:00:00Z') // 13:00 in Los Angeles, a Wednesday
 const MIN = 60_000
 const HEAD = sha(0xa1)
-const WATCH_ALL = '[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n'
+const PIN = `[github]\naccount = "${OWNER}"\n`
+const WATCH_ALL = `${PIN}[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = false\n`
 
 type Harness = {
   store: WatchStore
@@ -48,6 +67,8 @@ type Harness = {
   checkBudgets: (number | null)[]
   /** The model each `clearCheck` was asked for, in order. */
   checkModels: (string | null)[]
+  /** The login each `pinAccount` call was given, in order. */
+  pins: string[]
   /** Delivers a stop signal to whoever is subscribed. */
   send(signal: StopSignal): void
   listeners(): number
@@ -100,6 +121,8 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
   const reviewed: string[] = []
   const checkBudgets: (number | null)[] = []
   const checkModels: (string | null)[] = []
+  const pins: string[] = []
+  let forgets = 0
   const subscribers = new Set<(signal: StopSignal) => void>()
   const app: AppPorts = {
     clearCheck: (budget, model) => {
@@ -140,6 +163,8 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
       },
     },
     tokens: () => ({ get: () => Promise.resolve('x'), invalidate: () => undefined }),
+    pinAccount: (login) => void pins.push(login),
+    forgetToken: () => void forgets++,
     github: () => gh,
     approvalWriter: () => writerDouble.writer,
     sessions: () => ({ detect: () => Promise.resolve(state.sessions) }),
@@ -153,11 +178,13 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
       return atHead(job.headSha, await state.reviewer(job, options, signal))
     },
   }
+  const windowDouble = fakeWindow()
   const ports: Ports = {
     clock,
     sleeper: { sleep: () => Promise.resolve() },
     rng: scriptedRng(0.5),
     deadlines: idleDeadlines,
+    screen: noScreen,
     notifier: () => ({
       send: () => Promise.reject(new Error('no notification may be sent in this test')),
     }),
@@ -169,6 +196,10 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
       },
     },
     app,
+    window: windowDouble,
+    windowClient: fakeWindowClient(),
+    browser: fakeBrowser(),
+    links: fakeLinks(),
     setup: fakeSetup(),
   }
   return {
@@ -178,6 +209,7 @@ function harness(config: ConfigFile = { kind: 'text', text: WATCH_ALL }): Harnes
     reviewed,
     checkBudgets,
     checkModels,
+    pins,
     setConfig: (file) => void (state.config = file),
     failLock: (error) => void (state.lockError = error),
     failRelease: (error) => void (state.releaseError = error),
@@ -256,15 +288,28 @@ describe('every stateful command', () => {
     assert.equal(h.store.getState().paused, false)
   })
 
-  it('says when the configuration cannot be read, and treats a missing file as the defaults', async () => {
+  it('says when the configuration cannot be read, and refuses a missing file or one without an account, before any state is opened', async () => {
     const h = harness({ kind: 'unreadable' })
     assert.deepEqual(await h.run('status'), {
       code: 1,
       out: '',
       err: 'prowlet: /home/me/.prowlet/config.toml could not be read\n',
     })
-    h.setConfig({ kind: 'missing' })
-    assert.equal((await h.run('status')).code, 0)
+    const sentence =
+      'config.toml does not say which GitHub account PRowlet acts as: run `prowlet init`'
+    for (const config of [
+      { kind: 'missing' as const },
+      { kind: 'text' as const, text: '[watch]\nallow = "all"\n' },
+    ]) {
+      h.setConfig(config)
+      assert.deepEqual(await h.run('status'), {
+        code: 1,
+        out: '',
+        err: `prowlet: /home/me/.prowlet/config.toml: ${sentence}\n`,
+      })
+    }
+    assert.deepEqual(h.pins, [], 'nothing was pinned, so no token can be asked for')
+    assert.deepEqual(h.gh.calls, [])
   })
 
   it('refuses an argument it does not know with the usage line and exit 2', async () => {
@@ -314,7 +359,7 @@ describe('every stateful command', () => {
 
 describe('prowlet status', () => {
   it('shows one screen for a fresh install with nothing watched', async () => {
-    const h = harness({ kind: 'missing' })
+    const h = harness({ kind: 'text', text: PIN })
     const { code, out } = await h.run('status')
     assert.equal(code, 0)
     assert.equal(
@@ -322,6 +367,7 @@ describe('prowlet status', () => {
       [
         'prowlet status',
         '  service      not running',
+        '  account      @riley-owner (stays the same if you switch accounts in gh)',
         '  last check   never',
         '  queue        0 reviewing · 0 queued · 0 backlog · 0 failed',
         '  today        0 reviews, no daily cap',
@@ -334,21 +380,70 @@ describe('prowlet status', () => {
     )
   })
 
-  it('shows each pinned repository id, none when nothing is pinned, and says so for one that is not a usable id', async () => {
+  it('says which account PRowlet is pinned to, and pins the token source to it', async () => {
+    const pinned = harness({ kind: 'text', text: `${WATCH_ALL}` })
+    const shown = (await pinned.run('status')).out
+    assert.match(
+      shown,
+      /\n {2}account {6}@riley-owner \(stays the same if you switch accounts in gh\)\n/,
+    )
+    assert.deepEqual(pinned.pins, ['riley-owner'])
+    assert.deepEqual(pinned.gh.calls, [], 'status asks GitHub nothing')
+  })
+
+  it('shows the stored failure instead of the pin while the last pass failed on the account', async () => {
+    for (const kind of ['account_mismatch', 'account_unavailable'] as const) {
+      const h = harness()
+      h.store.patchState({
+        lastFailure: { kind, message: `the fixed sentence of ${kind}`, at: T0 - 60_000 },
+      })
+      const shown = (await h.run('status')).out
+      assert.match(shown, new RegExp(`\\n {2}account {6}the fixed sentence of ${kind}\\n`))
+      assert.equal(shown.includes('@riley-owner (stays'), false)
+    }
+    const other = harness()
+    other.store.patchState({ lastFailure: { kind: 'network', message: '', at: T0 } })
+    assert.match(
+      (await other.run('status')).out,
+      /\n {2}account {6}@riley-owner \(stays the same if you switch accounts in gh\)\n/,
+    )
+  })
+
+  it('shows no repository row for readable recorded ids, and one plain line for an id that cannot be read', async () => {
     const h = harness()
-    assert.doesNotMatch((await h.run('status')).out, /pinned/)
     store.pinRepository('acme/api', '5001', T0)
     store.pinRepository('acme/web', '77', T0)
     const shown = (await h.run('status')).out
-    assert.match(shown, /\n {2}pinned {7}acme\/api {2}5001\n {2}pinned {7}acme\/web {2}77\n/)
+    assert.doesNotMatch(shown, /acme\/api|acme\/web|5001/)
+    assert.doesNotMatch(shown, /repository {3}/)
     store.listPins = () => [{ repo: 'acme/odd', repositoryId: null, pinnedAt: 1 }]
-    assert.match((await h.run('status')).out, /pinned {7}acme\/odd {2}not a usable id\n/)
+    h.setConfig({ kind: 'text', text: `${WATCH_ALL}[repos."acme/odd"]\napprove = true\n` })
+    assert.match(
+      (await h.run('status')).out,
+      /\n {2}repository {3}acme\/odd: PRowlet cannot read the GitHub id it recorded for this repository, so every review there comes to you in the inbox instead of being posted or approved\n/,
+    )
+    h.setConfig({ kind: 'text', text: `${WATCH_ALL}[repos."acme/odd"]\napprove = false\n` })
+    assert.doesNotMatch((await h.run('status')).out, /repository {3}/)
+    h.setConfig({
+      kind: 'text',
+      text: `${PIN}[repos."acme/other"]\napprove = true\n[schedule]\nwait_for_interactive = false\n`,
+    })
+    assert.doesNotMatch((await h.run('status')).out, /repository {3}|acme\/odd/)
     store.listPins = () => {
       throw new Error('no such table: repo_pins')
     }
     const older = await h.run('status')
     assert.equal(older.code, 0)
-    assert.doesNotMatch(older.out, /pinned/)
+    assert.doesNotMatch(older.out, /repository {3}/)
+  })
+
+  it('never uses the word pinned in a normal status', async () => {
+    const h = harness()
+    store.pinRepository('acme/api', '5001', T0)
+    enqueue(1)
+    assert.doesNotMatch((await h.run('status')).out, /pin/i)
+    store.patchState({ paused: true, pausedAt: T0 })
+    assert.doesNotMatch((await h.run('status')).out, /pin/i)
   })
 
   it('shows how many re-reviews were queued for each pull request, with no cap, and nothing when there are none', async () => {
@@ -370,16 +465,17 @@ describe('prowlet status', () => {
     assert.doesNotMatch(older.out, /re-reviews/)
   })
 
-  it('a review pins the repository id it read, and status shows it', async () => {
+  it('a review records the repository id it read, and status does not show it', async () => {
     const h = harness()
     enqueue(1)
     h.setReviewer(() => Promise.resolve(okResult(0)))
     await h.run('run', '--once')
-    assert.match((await h.run('status')).out, /pinned {7}acme\/api {2}5001\n/)
+    assert.doesNotMatch((await h.run('status')).out, /5001/)
+    assert.equal(store.getPin('acme/api'), '5001')
   })
 
   it('shows the size of the clone store against its limit, and says when a new clone is refused', async () => {
-    const h = harness({ kind: 'text', text: '[clones]\nmax_gib = 2\n' })
+    const h = harness({ kind: 'text', text: `${PIN}[clones]\nmax_gib = 2\n` })
     h.setCloneBytes(1.5 * 1024 ** 3)
     assert.match((await h.run('status')).out, /\n {2}clones {7}1\.5 GiB of 2 GiB\n/)
     h.setCloneBytes(3 * 1024 ** 3)
@@ -477,9 +573,40 @@ describe('prowlet status', () => {
     )
   })
 
+  it('shows where links open on its own links row, and keeps it out of the limits row', async () => {
+    const none = harness()
+    assert.ok(!(await none.run('status')).out.includes('links '))
+    const h = harness({
+      kind: 'text',
+      text: `open_links_with = "chrome-incognito"\n${WATCH_ALL}[limits]\nmax_diff_chars = 900000\n`,
+    })
+    const out = (await h.run('status')).out
+    assert.match(out, /\n {2}links {8}open_links_with = "chrome-incognito"\n/)
+    assert.match(out, /\n {2}limits {7}max_diff_chars = 900000\n/)
+  })
+
+  it('refuses a link command in a config others can write, with the fix, and still reads the other choices', async () => {
+    const command = `open_links_with = "command:open {url}"\n${WATCH_ALL}`
+    const loose = harness({ kind: 'text', text: command, writableByOthers: true })
+    const refused = await loose.run('status')
+    assert.equal(refused.code, 1)
+    assert.match(
+      refused.err,
+      /'open_links_with': a command is refused while config\.toml or its folder can be written by other users.*chmod 600.*chmod 700/,
+    )
+    const fine = harness({ kind: 'text', text: command, writableByOthers: false })
+    assert.equal((await fine.run('status')).code, 0)
+    const chrome = harness({
+      kind: 'text',
+      text: `open_links_with = "chrome-incognito"\n${WATCH_ALL}`,
+      writableByOthers: true,
+    })
+    assert.equal((await chrome.run('status')).code, 0)
+  })
+
   it('shows the size of the clone store with no limit when max_gib is not set or is 0', async () => {
     for (const text of ['', '[clones]\nmax_gib = 0\n']) {
-      const h = harness({ kind: 'text', text })
+      const h = harness({ kind: 'text', text: `${PIN}${text}` })
       h.setCloneBytes(1.5 * 1024 ** 3)
       assert.match((await h.run('status')).out, /\n {2}clones {7}1\.5 GiB, no size limit\n/)
       h.setCloneBytes(new Error('x'))
@@ -501,6 +628,7 @@ describe('prowlet status', () => {
       [
         'prowlet status',
         '  service      running (process 4123)',
+        '  account      @riley-owner (stays the same if you switch accounts in gh)',
         '  last check   40 s ago',
         '  queue        0 reviewing · 2 queued · 1 backlog · 0 failed',
         '  today        3 reviews, no daily cap',
@@ -545,7 +673,10 @@ describe('prowlet status', () => {
     const h = harness()
     enqueue(1)
     store.patchState({ paused: true, pausedAt: T0 })
-    assert.match((await h.run('status')).out, /next {9}paused by you: `prowlet resume`/)
+    const paused = (await h.run('status')).out
+    assert.match(paused, /\n {2}paused {7}by you[^\n]*`prowlet resume` starts reviewing again\n/)
+    assert.equal(paused.match(/paused/g)?.length, 1)
+    assert.doesNotMatch(paused, /\n {2}next /)
     store.patchState({ paused: false, pausedAt: null })
     h.setConfig({
       kind: 'text',
@@ -555,6 +686,10 @@ describe('prowlet status', () => {
     assert.match(
       (await h.run('status')).out,
       /next {9}waiting until 2026-11-26 00:00: 20 of 20 reviews done today/,
+    )
+    assert.match(
+      (await h.run('status')).out,
+      /\n {2}today {8}20 of 20 reviews \(max_reviews_per_day in config.toml\)\n/,
     )
   })
 })
@@ -1028,7 +1163,7 @@ describe('prowlet review', () => {
   })
 
   it('exits 2 for a repository that is not on the allow-list: a one-off does not bypass it', async () => {
-    const h = harness({ kind: 'text', text: '[repos."acme/web"]\n' })
+    const h = harness({ kind: 'text', text: `${PIN}[repos."acme/web"]\n` })
     const { code, err } = await h.run('review', 'acme/api#1')
     assert.equal(code, 2)
     assert.equal(
@@ -1192,7 +1327,7 @@ describe('prowlet run --once', () => {
   })
 
   it('on a fresh install watches nothing, asks GitHub nothing, and says so', async () => {
-    const h = harness({ kind: 'missing' })
+    const h = harness({ kind: 'text', text: PIN })
     const { code, out } = await h.run('run', '--once')
     assert.equal(code, 0)
     assert.equal(out, 'pass: nothing is watched; no review: nothing is waiting for a review\n')
@@ -1291,7 +1426,7 @@ describe('prowlet run --once', () => {
     store.patchState({ paused: false, pausedAt: null })
     h.setConfig({
       kind: 'text',
-      text: '[watch]\nallow = "all"\n[schedule]\nmax_reviews_per_day = 1\nwait_for_interactive = false\n',
+      text: `${PIN}[watch]\nallow = "all"\n[schedule]\nmax_reviews_per_day = 1\nwait_for_interactive = false\n`,
     })
     store.addReviews('2026-11-25', 1)
     const capped = await h.run('run', '--once')
@@ -1301,7 +1436,7 @@ describe('prowlet run --once', () => {
     h.setSessions('open')
     h.setConfig({
       kind: 'text',
-      text: '[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = true\n',
+      text: `${PIN}[watch]\nallow = "all"\n[schedule]\nwait_for_interactive = true\n`,
     })
     assert.match(
       (await h.run('run', '--once')).out,
@@ -1511,7 +1646,7 @@ describe('prowlet run --once', () => {
       assert.deepEqual(h.locks, { ...h.locks, acquired: 1, released: 1 })
     })
     it(`a ${signal} during the watch pass while the schedule says wait exits ${exit}`, async () => {
-      const h = harness({ kind: 'text', text: '[watch]\nallow = "all"\n' })
+      const h = harness({ kind: 'text', text: `${PIN}[watch]\nallow = "all"\n` })
       h.setSessions('open')
       enqueue(1)
       duringPass(h)
@@ -1856,7 +1991,8 @@ describe('what the owner sees of a usage limit', () => {
       out,
       /paused {7}by PRowlet 2 min ago: the Claude usage limit kept coming back; the queue is kept, and `prowlet resume` starts reviewing again/,
     )
-    assert.match(out, /next {9}paused by PRowlet: the Claude usage limit kept coming back/)
+    assert.doesNotMatch(out, /\n {2}next /)
+    assert.equal(out.match(/usage limit kept coming back/g)?.length, 1)
     assert.match((await h.run('resume')).out, /^resumed/)
     const after = store.getState()
     assert.equal(after.paused, false)

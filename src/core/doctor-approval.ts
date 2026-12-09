@@ -89,6 +89,7 @@ export async function approvalChecks(ports: DoctorPorts): Promise<CheckResult[]>
   if (approving.length === 0) return []
 
   const out: CheckResult[] = []
+  app.pinAccount(resolved.config.github.account)
   const http = app.github()
   for (const { pattern, settings } of approving) {
     const acknowledged = settings.acceptStaleApproval === true
