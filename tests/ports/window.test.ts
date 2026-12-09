@@ -3,7 +3,7 @@
 
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { request as httpRequest } from 'node:http'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
 import { createServer, connect } from 'node:net'
@@ -120,6 +120,7 @@ async function serve(
     safeEqual: window.safeEqual,
     sessionMac: window.sessionMac,
     readToken: window.readToken,
+    issueToken: window.issueToken,
     randomId: window.randomId,
     hmac: window.hmac,
     pages: await window.pages(),
@@ -649,7 +650,10 @@ describe('the token file', () => {
     const third = await nodeWindow({ folder, files: nodeFiles }).token()
     assert.match(third, /^[A-Za-z0-9_-]{43}$/)
     assert.notEqual(third, second)
-    assert.equal(await keptToken(join(dir, 'nowhere'), nodeFiles), null)
+    assert.deepEqual(await keptToken(join(dir, 'nowhere'), nodeFiles), {
+      state: 'invalid',
+      cause: 'folder',
+    })
   })
 
   it('is replaced by issueToken: the old token is gone from the file, mode still 0600', async () => {
@@ -696,6 +700,109 @@ describe('the token file', () => {
     now += 1000
     assert.equal((await read(second.port)).status, 403)
     assert.equal((await codeFor(second.port, replaced)).length > 0, true)
+  })
+})
+
+describe('reading the token file', () => {
+  const file = (): string => join(dir, WINDOW_TOKEN_NAME)
+  const good = 'G'.repeat(43)
+  const invalidFile = { state: 'invalid', cause: 'file' }
+  const invalidFolder = { state: 'invalid', cause: 'folder' }
+  beforeEach(async () => {
+    await chmod(dir, 0o700)
+  })
+
+  it('accepts a private regular file that holds exactly a token', async () => {
+    await writeFile(file(), good, { mode: 0o600 })
+    assert.deepEqual(await keptToken(dir, nodeFiles), { state: 'ok', token: good })
+  })
+
+  it('rejects a missing file', async () => {
+    assert.deepEqual(await keptToken(dir, nodeFiles), invalidFile)
+  })
+
+  it('rejects a symlink, even to a good private token', async () => {
+    const target = join(dir, 'elsewhere')
+    await writeFile(target, good, { mode: 0o600 })
+    await symlink(target, file())
+    assert.deepEqual(await keptToken(dir, nodeFiles), invalidFile)
+  })
+
+  it('rejects a file owned by another user', async () => {
+    await writeFile(file(), good, { mode: 0o600 })
+    const mine = process.getuid?.() ?? 0
+    assert.deepEqual(await keptToken(dir, nodeFiles, mine + 1), invalidFolder)
+  })
+
+  it("rejects a file whose handle says another owner, in a folder that is the owner's", async () => {
+    await writeFile(file(), good, { mode: 0o600 })
+    const mine = process.getuid?.() ?? 0
+    // the folder check and the file check both read the owner; make only the file differ by judging it as another user
+    const folderOnly = await keptToken(
+      dir,
+      {
+        ...nodeFiles,
+        stat: async (p) => {
+          const info = await nodeFiles.stat(p)
+          return info === undefined ? info : { ...info, uid: mine + 1 }
+        },
+      },
+      mine + 1,
+    )
+    assert.deepEqual(folderOnly, invalidFile)
+  })
+
+  it('rejects a group- or world-readable file', async () => {
+    for (const mode of [0o640, 0o604, 0o644, 0o660]) {
+      await writeFile(file(), good, { mode: 0o600 })
+      await chmod(file(), mode)
+      assert.deepEqual(await keptToken(dir, nodeFiles), invalidFile, mode.toString(8))
+    }
+  })
+
+  it('rejects a token of the wrong shape, however close', async () => {
+    for (const text of ['G'.repeat(42), 'G'.repeat(44), `${good}\n`, `${'G'.repeat(42)}+`, '']) {
+      await writeFile(file(), text, { mode: 0o600 })
+      assert.deepEqual(await keptToken(dir, nodeFiles), invalidFile, JSON.stringify(text.length))
+    }
+  })
+
+  it("rejects a state folder that others can write or that is not the owner's, and a missing one", async () => {
+    await writeFile(file(), good, { mode: 0o600 })
+    for (const mode of [0o770, 0o707, 0o777]) {
+      await chmod(dir, mode)
+      assert.deepEqual(await keptToken(dir, nodeFiles), invalidFolder, mode.toString(8))
+    }
+    await chmod(dir, 0o700)
+    assert.deepEqual(await keptToken(dir, nodeFiles, (process.getuid?.() ?? 0) + 1), invalidFolder)
+    assert.deepEqual(await keptToken(join(dir, 'nope'), nodeFiles), invalidFolder)
+  })
+
+  it('a running service issues a new token and refuses the old cookie when the file is deleted or made readable to others', async () => {
+    let now = Date.parse('2026-11-25T21:00:00Z')
+    const running = await serve(undefined, PAGE_FOLDER, () => now)
+    const posted = await redeem(running.port, running.token)
+    const cookie = (posted.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
+    const read = (): Promise<Answer> =>
+      call(running.port, { method: 'GET', path: '/api/health', headers: { Cookie: cookie } })
+    assert.equal((await read()).status, 200)
+    await rm(file())
+    now += 1000
+    assert.equal((await read()).status, 403)
+    const second = (await readFile(file(), 'utf8')).trim()
+    assert.notEqual(second, running.token)
+    assert.equal((await stat(file())).mode & 0o777, 0o600)
+    // a cookie signed with the new token works, then the file is opened to others
+    const reopened = await redeem(running.port, second)
+    const cookie2 = (reopened.headers['set-cookie']?.[0] ?? '').split(';')[0] as string
+    const read2 = (): Promise<Answer> =>
+      call(running.port, { method: 'GET', path: '/api/health', headers: { Cookie: cookie2 } })
+    assert.equal((await read2()).status, 200)
+    await chmod(file(), 0o644)
+    now += 1000
+    assert.equal((await read2()).status, 403)
+    assert.equal((await stat(file())).mode & 0o777, 0o600)
+    assert.notEqual((await readFile(file(), 'utf8')).trim(), second)
   })
 })
 

@@ -2,7 +2,8 @@
 // (core/localApi.ts), the install's token file, and the limits that keep a request from holding the service.
 //
 //   <state folder>/window-token   43 characters (32 random bytes, base64url), mode 0600; made when there is none, kept
-//                                 across restarts (it signs the session cookie), replaced by `prowlet window sign-out`
+//                                 across restarts (it signs the session cookie), replaced by `prowlet window sign-out`, and by the service itself
+//                                 when the file goes missing or stops being private
 //
 //   socket (127.0.0.1 only, at most 32 open) ─► requestListener ─► handle(request) ─► status, headers, JSON body
 //     │ idle 5 s (nothing, or half a header), else destroyed      │ 5 s from arrival to answer, else 503 and the socket is dropped
@@ -14,7 +15,9 @@
 // At start the service also removes any launcher file `prowlet open` left in the state folder (core/launcher.ts).
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, readFile } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
@@ -36,7 +39,7 @@ import type {
   PageFiles,
 } from '../core/localApi.js'
 import { sweepLaunchers } from '../core/launcher.js'
-import type { FilePort, WindowPort } from '../core/ports.js'
+import type { FilePort, TokenRead, WindowPort } from '../core/ports.js'
 
 export { WINDOW_TOKEN_NAME }
 
@@ -51,6 +54,17 @@ export async function readPageFiles(folder: string): Promise<PageFiles> {
   return Object.fromEntries(entries) as Record<PageFile, string>
 }
 const TOKEN_MODE = 0o600
+const TOKEN_LENGTH = 43
+/** What opening the token file says when the file is missing, a link, or not something the owner can read as theirs. */
+const INVALID_WHEN_OPENING: ReadonlySet<string> = new Set([
+  'ENOENT',
+  'ENOTDIR',
+  'ELOOP',
+  'EMLINK',
+  'EACCES',
+  'EPERM',
+  'EISDIR',
+])
 const TIMED_OUT = '{"error":"timed out"}'
 const FAILED = '{"error":"the service could not answer"}'
 
@@ -75,17 +89,53 @@ export async function issueToken(folder: string, files: FilePort): Promise<strin
 export const randomId = (): string => randomBytes(32).toString('base64url')
 
 /**
- * The token already in the state folder, when there is one worth keeping: a regular file, private to the owner, that
- * is shaped like a token. Null otherwise, and then the caller makes a new one.
+ * The token file as it is now. The state folder must be the owner's and not writable by group or others; the file is
+ * opened once without following a link and judged from that handle (a regular file, the owner's, no group or other
+ * permission bit, shaped like a token) and read from the same handle, so nothing can change between the check and the
+ * read. Anything else about the file or folder is `invalid`; an I/O error that says nothing about them is `unreadable`.
+ * `uid` is the owner's id (the process's own unless a test says otherwise; undefined where there are no user ids).
  */
-export async function keptToken(folder: string, files: FilePort): Promise<string | null> {
-  const path = join(folder, WINDOW_TOKEN_NAME)
-  const info = await files.stat(path)
-  if (info === undefined || info.kind !== 'file' || (info.mode & 0o077) !== 0) return null
-  const uid = process.getuid?.()
-  if (uid !== undefined && info.uid !== uid) return null
-  const text = ((await files.read(path)) ?? '').trim()
-  return TOKEN_SHAPE.test(text) ? text : null
+export async function keptToken(
+  folder: string,
+  files: FilePort,
+  uid: number | undefined = process.getuid?.(),
+): Promise<TokenRead> {
+  const real = await files.realpath(folder).catch(() => undefined)
+  const info = real === undefined ? undefined : await files.stat(real).catch(() => undefined)
+  if (
+    real === undefined ||
+    info === undefined ||
+    info.kind !== 'dir' ||
+    (uid !== undefined && info.uid !== uid) ||
+    (info.mode & 0o022) !== 0
+  ) {
+    return { state: 'invalid', cause: 'folder' }
+  }
+  let handle: FileHandle
+  try {
+    handle = await open(join(real, WINDOW_TOKEN_NAME), constants.O_RDONLY | constants.O_NOFOLLOW)
+  } catch (error) {
+    return INVALID_WHEN_OPENING.has((error as NodeJS.ErrnoException).code ?? '')
+      ? { state: 'invalid', cause: 'file' }
+      : { state: 'unreadable' }
+  }
+  try {
+    const seen = await handle.stat()
+    if (!seen.isFile() || (uid !== undefined && seen.uid !== uid) || (seen.mode & 0o077) !== 0) {
+      return { state: 'invalid', cause: 'file' }
+    }
+    // One byte more than a token is enough to tell that the file holds something else.
+    const buffer = Buffer.alloc(TOKEN_LENGTH + 1)
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+    const text = buffer.subarray(0, bytesRead).toString('utf8')
+    return TOKEN_SHAPE.test(text)
+      ? { state: 'ok', token: text }
+      : { state: 'invalid', cause: 'file' }
+  } catch {
+    return { state: 'unreadable' }
+  } finally {
+    await handle.close().catch(() => undefined)
+  }
 }
 
 /** HMAC-SHA256 as hex. */
@@ -195,16 +245,26 @@ export function nodeWindow(deps: {
   return {
     pid: deps.pid ?? process.pid,
     token: async () => {
-      const token =
-        (await keptToken(deps.folder, deps.files)) ?? (await issueToken(deps.folder, deps.files))
+      const kept = await keptToken(deps.folder, deps.files)
+      if (kept.state === 'unreadable') throw new Error('the token file could not be read')
+      // A folder that does not exist yet is made (0700) by the write below; one that exists must already be private.
+      if (
+        kept.state === 'invalid' &&
+        kept.cause === 'folder' &&
+        (await deps.files.exists(deps.folder))
+      ) {
+        throw new Error('the state folder must belong to you and not be writable by others')
+      }
+      const token = kept.state === 'ok' ? kept.token : await issueToken(deps.folder, deps.files)
       // A new start has no live codes, so any launcher file left by an earlier run is spent.
       await sweepLaunchers(deps.folder, deps.files, 0, Date.now()).catch(() => undefined)
       return token
     },
+    issueToken: () => issueToken(deps.folder, deps.files),
     randomId,
     hmac: hmacHex,
     sessionMac: hmacBase64Url,
-    readToken: () => keptToken(deps.folder, deps.files).catch(() => null),
+    readToken: () => keptToken(deps.folder, deps.files),
     pages: () => readPageFiles(deps.pageFolder ?? DEFAULT_PAGE_FOLDER),
     safeEqual,
     listen({ port, handle }) {

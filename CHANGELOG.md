@@ -19,7 +19,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 - An open PRowlet window keeps working across a restart or an upgrade. Its sign-in is now a cookie signed with the
   window token, which a restart keeps, instead of a session held in the service's memory; it slides forward while the
-  window is open and ends after 12 hours of disuse. It stays HttpOnly, same-site and loopback only.
+  window is open and ends after 12 hours of disuse. It stays HttpOnly, same-site and loopback only. The trade-off: a
+  copied cookie now works for up to 12 hours without use, across restarts, until sign-out or until the token file goes
+  missing or loses its privacy, which makes the service issue a new token.
+- `prowlet window sign-out` always writes a fresh token, even when there was none.
 
 ## [0.1.0-beta.9] - 2026-12-09
 

@@ -5299,7 +5299,7 @@ describe('the local API beside the loop', () => {
     assert.equal(r.window.listened.length, 0)
     assert.match(
       out,
-      /window: the token file in the state folder could not be read or written; the window is unavailable\n/,
+      /window: the token file could not be read or written, or the state folder is not yours alone \(it must belong to you and not be writable by others\); the window is unavailable\n/,
     )
     assert.equal(store.getState().windowStatus, null, 'cleared again at stop')
   })

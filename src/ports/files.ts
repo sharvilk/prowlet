@@ -50,6 +50,17 @@ export const nodeFiles: FilePort = {
       await rm(temporary, { force: true })
       throw error
     }
+    // The rename itself reaches the disk only when the folder is flushed; where that is not possible it is skipped.
+    try {
+      const directory = await open(folder, 'r')
+      try {
+        await directory.sync()
+      } finally {
+        await directory.close()
+      }
+    } catch {
+      // best effort
+    }
   },
 
   async remove(path) {

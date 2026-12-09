@@ -73,11 +73,13 @@ describe('prowlet window sign-out', () => {
     assert.equal((await stat(join(dir, WINDOW_TOKEN_NAME))).mode & 0o777, 0o600)
   })
 
-  it('writes nothing when there is no token yet', async () => {
+  it('writes a new private token when there is none, and says the same sentence', async () => {
     const answer = await run('window', 'sign-out')
     assert.equal(answer.code, 0)
-    assert.match(answer.out, /no window token yet/)
-    assert.deepEqual(await readdir(dir), [])
+    assert.equal(answer.out, `${SIGNED_OUT_SENTENCE}\n`)
+    assert.match(await readFile(join(dir, WINDOW_TOKEN_NAME), 'utf8'), /^[A-Za-z0-9_-]{43}$/)
+    assert.equal((await stat(join(dir, WINDOW_TOKEN_NAME))).mode & 0o777, 0o600)
+    assert.deepEqual(await readdir(dir), [WINDOW_TOKEN_NAME])
   })
 
   it('is a usage error with anything but exactly sign-out', async () => {

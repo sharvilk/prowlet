@@ -36,7 +36,7 @@
 
 import type { ProwletConfig } from './config.js'
 import type { LockPort } from './lockfile.js'
-import type { Clock } from './ports.js'
+import type { Clock, TokenRead } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
 import type { WatchState } from './watch-types.js'
 import {
@@ -70,8 +70,8 @@ export const MAX_CODES = 4
 export const PROOF_LABEL = 'prowlet-window-proof:'
 /** The path the launcher file and the page post a one-time code to. */
 export const OPEN_PATH = '/open'
-/** The shape of a window token; the service reads one back from its file only when it looks like this. */
-export const TOKEN_SHAPE = /^[A-Za-z0-9_-]{20,128}$/
+/** The shape of a window token as the service makes it (32 random bytes as base64url); a file holding anything else is not read. */
+export const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/
 /** The shape of a nonce the proof endpoint accepts. */
 const NONCE = /^[A-Za-z0-9_-]{16,128}$/
 /** The longest a request may take, from its arrival to its answer. */
@@ -82,12 +82,20 @@ export const SESSION_TTL_MS = 12 * 60 * 60 * 1000
 export const SESSION_SLIDE_MS = 10 * 60 * 1000
 /** How far ahead of the clock a cookie's issue time may be (clock skew) before it is refused. */
 export const SESSION_SKEW_MS = 60_000
+/** One line about the token file is said at most this often. */
+const NOTICE_EVERY_MS = 60_000
+const NOTICE_FILE =
+  'window: the token file was missing or not private; issued a new one, so every window must be opened again'
+const NOTICE_FOLDER =
+  'window: the state folder ~/.prowlet must belong to you and not be writable by others; no window session is kept until it is'
+const NOTICE_UNREADABLE =
+  'window: the token file could not be read just now; keeping the current token and trying again'
 /** The service looks in the token file again at most this often, so a token replaced by `prowlet window sign-out` is picked up. */
 export const TOKEN_RECHECK_MS = 1000
 /** What the session MAC is computed over, in front of the issue time. */
 export const SESSION_LABEL = 'prowlet-session:v1:'
-/** A session cookie's value: the version, the issue time in milliseconds and a 32-byte MAC as base64url. */
-const SESSION_VALUE = /^v1\.([0-9]{1,15})\.([A-Za-z0-9_-]{43})$/
+/** A session cookie's value: the version, the issue time in milliseconds (no leading zero, so one time has one spelling) and a 32-byte MAC as base64url. */
+const SESSION_VALUE = /^v1\.([1-9][0-9]{0,14})\.([A-Za-z0-9_-]{43})$/
 /** `/api/inbox` is read again at most this often unless the store changed. */
 export const INBOX_CACHE_MS = 1500
 /** The most connections open at once; one more is dropped without an answer. */
@@ -247,10 +255,15 @@ export type LocalApiDeps = {
   /** HMAC-SHA256 of `text` keyed by `key`, as base64url (the session cookie's MAC). */
   sessionMac(key: string, text: string): string
   /**
-   * The token the file holds now; null when it is missing, not private to the owner or not shaped like a token. Read
-   * again at most once a second, so `prowlet window sign-out` reaches a running service. Rejects never.
+   * The token file as it is now. Read again at most once a second, so `prowlet window sign-out` reaches a running
+   * service. An invalid file or folder ends every session: the service issues a new token (`issueToken`) and from then
+   * on refuses every earlier cookie, code and proof; an unreadable file leaves the token in force. Rejects never.
    */
-  readToken?(): Promise<string | null>
+  readToken?(): Promise<TokenRead>
+  /** Writes a new private token to the file and returns it. */
+  issueToken?(): Promise<string>
+  /** Told, at most once a minute for each kind, what the service did about the token file. */
+  notice?(line: string): void
   /** A new random one-time code (32 random bytes as base64url). */
   randomId(): string
   /** HMAC-SHA256 of `text` keyed by `key`, as hex. */
@@ -384,7 +397,29 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     body: LocalApiResponse
   } | null = null
 
-  /** The token in force: the file is looked at again when the last look was a second ago, and the old token stays if it cannot be read. */
+  const noticed = new Map<string, number>()
+  const notice = (kind: string, line: string): void => {
+    const now = deps.clock.now()
+    const last = noticed.get(kind)
+    if (last !== undefined && now >= last && now - last < NOTICE_EVERY_MS) return
+    noticed.set(kind, now)
+    deps.notice?.(line)
+  }
+  // Set while the state folder was not private: a token file found in it afterwards is not trusted, a new one is made.
+  let folderWasOpen = false
+
+  /** A new token in the file; when that cannot be written, a token only this process knows, so nothing earlier is honoured. */
+  const reissue = async (): Promise<string> => {
+    const made = await deps.issueToken?.().catch(() => undefined)
+    if (made === undefined) return deps.randomId()
+    folderWasOpen = false
+    return made
+  }
+
+  /**
+   * The token in force. The file is looked at again when the last look was a second ago. A missing or exposed file (or
+   * folder) ends every session: a new token replaces whatever was in force. A read that fails in passing changes nothing.
+   */
   const currentToken = async (): Promise<string> => {
     const now = deps.clock.now()
     if (
@@ -392,8 +427,23 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       (now - tokenLoadedAt >= TOKEN_RECHECK_MS || now < tokenLoadedAt)
     ) {
       tokenLoadedAt = now
-      const fresh = await deps.readToken().catch(() => null)
-      if (fresh !== null) token = fresh
+      const before = token
+      const read = await deps.readToken().catch((): TokenRead => ({ state: 'unreadable' }))
+      if (read.state === 'ok') {
+        token = folderWasOpen ? await reissue() : read.token
+      } else if (read.state === 'unreadable') {
+        notice('unreadable', NOTICE_UNREADABLE)
+      } else if (read.cause === 'folder') {
+        folderWasOpen = true
+        token = deps.randomId()
+        notice('folder', NOTICE_FOLDER)
+      } else {
+        notice('file', NOTICE_FILE)
+        token = await reissue()
+      }
+      // A code made with another token is not honoured under this one.
+      if (token !== before) codes.clear()
+      tokenLoadedAt = deps.clock.now()
     }
     return token
   }

@@ -61,7 +61,7 @@ import {
 } from '../../src/core/views.js'
 import { formatLock } from '../../src/core/lockfile.js'
 import type { LockPort } from '../../src/core/lockfile.js'
-import type { ProcessPort, Ran } from '../../src/core/ports.js'
+import type { ProcessPort, Ran, TokenRead } from '../../src/core/ports.js'
 import { fileLock } from '../../src/ports/lockfile.js'
 import { hmacBase64Url, safeEqual } from '../../src/ports/window.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
@@ -516,7 +516,12 @@ describe('the guards', () => {
 
   it('ends every session when the token is replaced in the file, within a second, and keeps the old token when the file cannot be read', async () => {
     let file: string | null = TOKEN
-    const r = bare({ readToken: () => Promise.resolve(file) })
+    const r = bare({
+      readToken: () =>
+        Promise.resolve(
+          file === null ? { state: 'unreadable' as const } : { state: 'ok' as const, token: file },
+        ),
+    })
     const old = `${SESSION_COOKIE}=${signed(TOKEN, T0)}`
     assert.equal((await r.handle(request({ cookie: old }))).status, 200)
     file = 'N'.repeat(43)
@@ -543,6 +548,123 @@ describe('the guards', () => {
         .status,
       200,
     )
+  })
+
+  describe('the token file failing closed', () => {
+    const NEW = 'N'.repeat(43)
+    const cookieFor = (token: string, at = T0): string => `${SESSION_COOKIE}=${signed(token, at)}`
+    const rigOver = (
+      state: () => TokenRead,
+      issue: () => Promise<string> = () => Promise.resolve(NEW),
+    ): { r: ReturnType<typeof bare>; said: string[]; issued: number[] } => {
+      const said: string[] = []
+      const issued: number[] = []
+      const r = bare({
+        readToken: () => Promise.resolve(state()),
+        issueToken: () => {
+          issued.push(1)
+          return issue()
+        },
+        notice: (line) => said.push(line),
+      })
+      return { r, said, issued }
+    }
+
+    it('issues a new token when the file is missing or not private, and refuses every earlier cookie, code and proof', async () => {
+      let state: TokenRead = { state: 'ok', token: TOKEN }
+      const { r, said, issued } = rigOver(() => state)
+      const code = await r.mint()
+      assert.equal((await r.handle(request({ cookie: cookieFor(TOKEN) }))).status, 200)
+      state = { state: 'invalid', cause: 'file' }
+      r.clock.set(T0 + TOKEN_RECHECK_MS)
+      assert.equal((await r.handle(request({ cookie: cookieFor(TOKEN) }))).status, 403)
+      assert.equal(issued.length, 1)
+      assert.equal((await r.mintAnswer(TOKEN)).status, 403)
+      const redeem = await r.handle(session(code))
+      assert.equal(redeem.status, 403, 'a code made before is not redeemed after')
+      assert.equal((await r.mintAnswer(NEW)).status, 200)
+      assert.equal(
+        (await r.handle(request({ cookie: cookieFor(NEW, T0 + TOKEN_RECHECK_MS) }))).status,
+        200,
+      )
+      assert.deepEqual(said, [
+        'window: the token file was missing or not private; issued a new one, so every window must be opened again',
+      ])
+    })
+
+    it('says it at most once a minute', async () => {
+      const { r, said } = rigOver(() => ({ state: 'invalid', cause: 'file' }))
+      for (let i = 1; i <= 5; i++) {
+        r.clock.set(T0 + i * TOKEN_RECHECK_MS)
+        await r.handle(request({ cookie: cookieFor(TOKEN) }))
+      }
+      assert.equal(said.length, 1)
+      r.clock.set(T0 + MIN + TOKEN_RECHECK_MS)
+      await r.handle(request({ cookie: cookieFor(TOKEN) }))
+      assert.equal(said.length, 2)
+    })
+
+    it('honours nothing from before when the new token cannot be written', async () => {
+      const { r } = rigOver(
+        () => ({ state: 'invalid', cause: 'file' }),
+        () => Promise.reject(new Error('disk full')),
+      )
+      r.clock.set(T0 + TOKEN_RECHECK_MS)
+      assert.equal((await r.handle(request({ cookie: cookieFor(TOKEN) }))).status, 403)
+      assert.equal((await r.mintAnswer(TOKEN)).status, 403)
+    })
+
+    it('keeps the token when the read fails in passing, says so, and reads again at the next look', async () => {
+      let state: TokenRead = { state: 'unreadable' }
+      const { r, said, issued } = rigOver(() => state)
+      r.clock.set(T0 + TOKEN_RECHECK_MS)
+      assert.equal((await r.handle(request({ cookie: cookieFor(TOKEN) }))).status, 200)
+      assert.equal(issued.length, 0)
+      assert.equal(said.length, 1)
+      state = { state: 'ok', token: NEW }
+      r.clock.set(T0 + 2 * TOKEN_RECHECK_MS)
+      assert.equal((await r.handle(request({ cookie: cookieFor(TOKEN) }))).status, 403)
+    })
+
+    it("keeps no session while the state folder is not the owner's alone, and trusts no file found there afterwards", async () => {
+      let state: TokenRead = { state: 'invalid', cause: 'folder' }
+      const { r, said, issued } = rigOver(() => state)
+      r.clock.set(T0 + TOKEN_RECHECK_MS)
+      assert.equal((await r.handle(request({ cookie: cookieFor(TOKEN) }))).status, 403)
+      assert.equal((await r.mintAnswer(TOKEN)).status, 403)
+      assert.equal(issued.length, 0, 'nothing is written into that folder')
+      assert.match(
+        said[0] ?? '',
+        /state folder ~\/\.prowlet must belong to you and not be writable by others/,
+      )
+      // fixed: the file that sat there is not adopted, a new token replaces it
+      state = { state: 'ok', token: 'P'.repeat(43) }
+      r.clock.set(T0 + 2 * TOKEN_RECHECK_MS)
+      assert.equal((await r.mintAnswer('P'.repeat(43))).status, 403)
+      assert.equal(issued.length, 1)
+      assert.equal((await r.mintAnswer(NEW)).status, 200)
+    })
+
+    it('refuses a session time with a leading zero, even when the MAC is right for the number', async () => {
+      const r = bare()
+      const ok = signed(TOKEN, T0)
+      assert.equal((await r.handle(request({ cookie: `${SESSION_COOKIE}=${ok}` }))).status, 200)
+      const padded = `v1.0${T0}.${hmacBase64Url(TOKEN, `${SESSION_LABEL}${T0}`)}`
+      assert.equal((await r.handle(request({ cookie: `${SESSION_COOKIE}=${padded}` }))).status, 403)
+    })
+
+    it('sets a cookie with HttpOnly, SameSite=Strict, Path=/ and Max-Age, and no Secure or Domain', async () => {
+      const r = bare()
+      const code = await r.mint()
+      const redeem = await r.handle(session(code))
+      const header = redeem.setCookie ?? ''
+      assert.match(header, /; HttpOnly/)
+      assert.match(header, /; SameSite=Strict/)
+      assert.match(header, /; Path=\//)
+      assert.match(header, /; Max-Age=43200$/)
+      assert.doesNotMatch(header, /Secure/i)
+      assert.doesNotMatch(header, /Domain/i)
+    })
   })
 
   it('answers a redeem body that is not exactly one code with 400, a wrong content type with 400, and a large one with 413', async () => {

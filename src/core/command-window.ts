@@ -13,6 +13,10 @@
 // With `[window] enabled = false` none of that happens: no token file, no port, and the status is "off". The setting
 // is read when the service starts; a change made while it runs applies at the next start.
 //
+// The token file fails closed while the service runs: when it goes missing, stops being the owner's private regular
+// file, or stops holding a token, the service writes a new token and refuses every earlier cookie; when the state
+// folder is not the owner's alone, it keeps no window session at all until that is fixed.
+//
 // The state database's `windowStatus` is what `prowlet status` and `doctor` read, from their own process.
 
 import { dismissCommand } from './command-dismiss.js'
@@ -117,7 +121,7 @@ export async function openWindow(args: {
   } catch {
     return unavailable(
       'failed',
-      'window: the token file in the state folder could not be read or written; the window is unavailable',
+      'window: the token file could not be read or written, or the state folder is not yours alone (it must belong to you and not be writable by others); the window is unavailable',
     )
   }
   let pages: PageFiles | null = null
@@ -136,6 +140,8 @@ export async function openWindow(args: {
     safeEqual: window.safeEqual,
     sessionMac: window.sessionMac,
     readToken: window.readToken,
+    issueToken: window.issueToken,
+    notice: say,
     randomId: window.randomId,
     hmac: window.hmac,
     pages,

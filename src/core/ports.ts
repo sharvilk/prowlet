@@ -265,14 +265,26 @@ export type WindowServer = {
 export type WindowListen =
   { ok: true; server: WindowServer } | { ok: false; reason: 'in_use' | 'failed' }
 
+/**
+ * What the token file holds now. `ok`: a token. `invalid`: the file is missing, not a regular file, a link, not the
+ * owner's, open to group or others, or not shaped like a token (`file`), or the state folder is not the owner's or can
+ * be written by others (`folder`). `unreadable`: a passing I/O error, so nothing is known.
+ */
+export type TokenRead =
+  | { state: 'ok'; token: string }
+  | { state: 'invalid'; cause: 'file' | 'folder' }
+  | { state: 'unreadable' }
+
 /** The HTTP side of the local API (ports/window.ts): the install's token, a constant-time compare, and a server on 127.0.0.1. */
 export type WindowPort = {
   /** The id of the process serving the API; `status` and `doctor` show the window only while that process holds the lock. */
   pid: number
-  /** The token in the state folder when it is a private, token-shaped file (so a restart keeps the sessions it signed), else a new one (32 random bytes as base64url) written there readable by the owner only; also removes the launcher files an earlier run left. Rejects when the token file cannot be written. */
+  /** The token in the state folder when it is a private, token-shaped file (so a restart keeps the sessions it signed), else a new one (32 random bytes as base64url) written there readable by the owner only; also removes the launcher files an earlier run left. Rejects when the token file cannot be written or read, or when the state folder is not the owner's and private to them. */
   token(): Promise<string>
-  /** The token file's content now; null when it is missing, not private to the owner or not shaped like a token. */
-  readToken(): Promise<string | null>
+  /** The token file as it is now; see `TokenRead`. Never rejects. */
+  readToken(): Promise<TokenRead>
+  /** Writes a new token the way a start does (whole, 0600, atomically) and returns it. Rejects when it cannot be written. */
+  issueToken(): Promise<string>
   /** HMAC-SHA256 of `text` keyed by `key`, as base64url (the session cookie's MAC). */
   sessionMac(key: string, text: string): string
   /** Whether the two texts are equal, in time that does not depend on where they differ. */
