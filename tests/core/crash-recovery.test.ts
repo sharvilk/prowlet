@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 
+import { APPROVED_LINE, FOUND_LINE } from '../../src/core/approvalHolds.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
 import { markerFor } from '../../src/core/marker.js'
 import {
@@ -248,17 +249,11 @@ describe('a hard kill at each step of a review', () => {
       assert.notEqual(notice?.summary, APPROVAL_UNCONFIRMED_SUMMARY)
     })
 
-    it('writes its own history line for a found approval, not the one for a state that now allows it', async () => {
+    it('writes its own history line for a found approval, not the one for a hold whose cause cleared', async () => {
       const { second } = await run()
       const details = second.store.listEvents(1000).map((e) => e.detail)
-      assert.ok(
-        details.includes('PRowlet found the approval it wrote before it stopped and recorded it'),
-        JSON.stringify(details),
-      )
-      assert.equal(
-        details.some((d) => d.includes('the pull request state now allows it')),
-        false,
-      )
+      assert.ok(details.includes(FOUND_LINE), JSON.stringify(details))
+      assert.equal(details.includes(APPROVED_LINE), false, JSON.stringify(details))
     })
 
     it('leaves no reminder for the needs-you notice once the approval is found', async () => {
