@@ -41,6 +41,7 @@ function keptFinding(finding: PanelFinding, kept: boolean): KeptFinding {
     kept,
     lens: finding.lens,
     verdict: finding.verdict,
+    ...(finding.group === null ? {} : { group: finding.group }),
     ...(finding.tiebreak === null
       ? {}
       : {

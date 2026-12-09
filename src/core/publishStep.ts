@@ -111,6 +111,8 @@ export type PublishStepInput = {
   pullText?: { body: string; commitMessages: readonly string[] }
   /** `footer_files`: how many files a review's footer names; null or absent names them all. */
   footerFiles: number | null
+  /** `[publishing] fold_duplicates`: post a group of findings that are the same issue as one entry. */
+  foldDuplicates: boolean
   dry: boolean
   /** The watcher's state: the signed-in login, the owner's teams, the pause switch. */
   state: Pick<WatchState, 'login' | 'teamIds' | 'paused'>
@@ -238,7 +240,7 @@ const NO_FINDINGS: PublishFindings = { blocking: [], questions: [], dropped: [],
 async function plan(input: PublishStepInput): Promise<Plan> {
   const { job, panel, state, http } = input
   const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
-  const verdict = panelVerdict(panel)
+  const verdict = panelVerdict(panel, { foldDuplicates: input.foldDuplicates })
   if (!verdict.ok) {
     return {
       decision: needsYou('malformed_verdict'),

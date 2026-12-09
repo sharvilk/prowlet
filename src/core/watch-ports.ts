@@ -96,6 +96,8 @@ export type KeptFinding = {
   kept: boolean
   lens: string
   verdict: string
+  /** Set when other lenses reported the same issue: the group's id, shared by every member. Posting shows a group once; the record keeps each member. */
+  group?: string
   /** Set when the tie-break settled this finding's unit: the severity it chose and its reason, cleaned. */
   tiebreak?: { severity: string; reason: string }
 }

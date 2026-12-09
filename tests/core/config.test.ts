@@ -602,3 +602,28 @@ describe('the [rereview] table', () => {
     assert.deepEqual(problems('rereview = 7\n'), ["line 1: 'rereview': 'rereview' must be a table"])
   })
 })
+
+describe('the [publishing] table', () => {
+  it('folds duplicates unless told otherwise, and shows only a changed setting', () => {
+    assert.deepEqual(load('').publishing, { foldDuplicates: true })
+    assert.deepEqual(load('[publishing]\n').publishing, { foldDuplicates: true })
+    assert.deepEqual(describeSettings(load('[publishing]\nfold_duplicates = true\n')), [])
+    const off = load('[publishing]\nfold_duplicates = false\n')
+    assert.deepEqual(off.publishing, { foldDuplicates: false })
+    assert.deepEqual(describeSettings(off), ['publishing.fold_duplicates = false'])
+  })
+
+  it('refuses a value that is not true or false, an unknown key and a table of the wrong shape', () => {
+    for (const bad of ['"yes"', '1', '"false"']) {
+      assert.deepEqual(problems(`[publishing]\nfold_duplicates = ${bad}\n`), [
+        "line 2: 'publishing.fold_duplicates': must be true or false (without quotes)",
+      ])
+    }
+    assert.deepEqual(problems('[publishing]\nfold = false\n'), [
+      "line 2: 'publishing.fold': unknown setting",
+    ])
+    assert.deepEqual(problems('publishing = 7\n'), [
+      "line 1: 'publishing': 'publishing' must be a table",
+    ])
+  })
+})

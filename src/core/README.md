@@ -1757,6 +1757,39 @@ retry and the cap, the pending review, two tests through the real writer over do
 property test over many finding shapes that every body ends with the footer and exactly one marker and no
 line starts like a bot command).
 
+### Folding duplicates (`foldDuplicates.ts`, `panelVerdict.ts`)
+
+The panel puts findings of different lenses on the same path with overlapping lines into one `FindingGroup` (each
+member's `group`). Without folding, the three lists `panelVerdict` hands the publisher (`blocking`, `questions`,
+`dropped`, `nits`) carry every member, so the author reads one problem two or three times. With `[publishing]
+fold_duplicates` on (the default), the lists carry one entry per group.
+
+```
+  PanelResult ─► clean every finding ─► counts (blocking, questions, dropped, nits, lowered: from ALL findings)
+                       │
+                       └─► foldDuplicates(lists, panel.groups) ─► the posted lists
+                                                                  (publisher: count line, inline comments, footer)
+```
+
+The kept member of a group is the one that ranks first by: its section (blocking, then questions, then nits, then
+refuted), its severity (highest first), an inline anchor with a line over a general one, then the lowest F-number. It is
+posted exactly as it is, in its own section. The other members are not posted. When they point at lines outside the kept
+entry's range, one sentence is added to the end of its body: ``The same problem also shows at `src/a.ts:40`.``; with
+several places, ```src/a.ts:40`, `src/a.ts:77` and `src/a.ts:90```; at most three are named and the rest are counted
+(``... and 2 more places.``). Each place is named once (its first line), and a member whose lines lie inside the kept
+entry's own lines adds nothing. The sentence is written by PRowlet from the members' paths and lines: it never names a
+lens or a pass, and carries none of another member's text. It goes through the same cleaning as the model's prose; if the
+longer body would not clean, the entry is posted without the sentence.
+
+What does not fold: a finding in no group; the verdict (every count, the gate, every hold and every approval check read
+the unfolded counts, so the decision is the same with folding on or off, which a test proves over many generated
+panels); the kept review record (`keptReview.ts`), which keeps every finding with its `group` id. Because a count and
+a list length can then differ, nothing compares a verdict count with a posted list's length: the publisher counts only
+the lists it is given, and a folded list is never empty when the unfolded one was not.
+
+A draft folds the same way as a Comment. A refuted member of a group that has a kept member is folded into it, not listed
+under the refuted findings; a group whose members were all refuted is one refuted entry.
+
 ## Publishing a review (`publishStep.ts`)
 
 This is where `prowlet run --once` and `prowlet start` meet the publisher. After a review ends well,
@@ -1784,6 +1817,7 @@ it yet.
  panelVerdict(panel)             gate: the chair's PASS, REVISE or STOP, as the panel decided it; a result that contradicts itself (a PASS with a blocking finding, a blocking nit, fewer than two passes) gives no verdict; unread files are not a contradiction, they are counted in the verdict's `unreadFiles`
         │                         reasons: the panel's own reasons without `surviving_finding` (that is the blocking count); a refused tool call is `forbidden_tool_attempt`, so the policy sends the pull request to its owner (steered_tool_call) and writes no draft
         │                         counts: blocking = findings above a nit the verifier confirmed (or never asked about), nits, questions = above a nit the verifier was unsure about, dropped = the refuted ones the verifier dropped after reading the file
+        │                         (every count is made from every finding; with `[publishing] fold_duplicates` on, only the lists in `findings` fold a group to one entry, see "Folding duplicates")
         │                         lenses: the lenses that ran   notOpened: deleted and exempt media files, plus required files no Read opened in full
         │                         riskFiles: the changed files on the risk list   redactions: secrets + home paths removed from the model's text
         ▼
@@ -2306,6 +2340,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
 | `history.ts` | The text of `prowlet queue`, `status` and `log`: a sentence per skip reason, per engine failure and per GitHub failure, and the sentences of a pass's events. A stored reason that is not in a table is shown as one generic sentence, never as stored. |
 | `publishStep.ts`, `publishFacts.ts`, `panelVerdict.ts`, `changedFiles.ts` | The publish step (see "Publishing a review"): `panelVerdict` maps the panel's result to the policy's verdict, the reads it makes (the pull request, its commits, the pending-review list), the changed files of a diff with their changed lines, and the step that decides, writes at most one review (a private draft, or a Comment posted in one request where the repository posts) and hands back the rows `finish` records. |
 | `usage.ts`, `usageReport.ts`, `command-usage.ts` | What a run used. `usage.ts`: `readUsage(resultLine)` keeps the tokens (the per-model sums when `modelUsage` is well formed, else the top-level `usage`, never mixed), per-model split, cost, turns and times that are present and well typed (a wrong type is absent, never a failure), `NO_USAGE` (a pass cut off before claude reported), `isPartialUsage` and `isMarked` (the `*` on a dollar sum: a pass that reported nothing, no cost, or tokens without a per-model split), `sumUsage` (figures nobody reported stay null, shown as `-`), the number and dollar formatters, the `REVIEW_MODEL` pattern and the log sentence. `usageReport.ts`: stored pass rows into one record per job attempt (newest first) and sums. `command-usage.ts`: the `prowlet usage` table and `--json`. The store side is `recordUsage` and `listUsage` (ports/README.md). |
+| `publishingSettings.ts` | `[publishing]`: `resolvePublishing` reads `fold_duplicates` (`true` by default; anything but a boolean is `publishing.fold_duplicates: must be true or false (without quotes)`; an unknown key is an unknown setting); `describePublishing` shows it in `status` and `doctor` only when it is `false`. `publishStep` hands it to `panelVerdict`. |
 | `keptReview.ts`, `retention.ts` | The record kept of a finished review (see "Publishing a review"): `buildReviewRecord` makes it from the panel's result, the publish step's outcome and body, and the passes' usage, with every text cleaned by `cleanForRecord`; `retention.ts` reads `[rereview] keep_review_days` (`resolveRereview`, 7 by default, 0 for ever, a whole number of days up to 36,500) and decides which pull requests are past it (`pullsPastRetention`: closed at least that many days ago; one with no `closed_at` never is). |
 | `reviewRecord.ts` | `summarizeReview(result)`: `{ ok, findings, costUsd, panel, diff, pullText? }` or the failure, and the `ReviewRunner` type (job and `PanelOptions` in, `PanelReviewResult` out). `findings` is the count the queue stores (blocking plus nits); `panel` and `diff` are handed to the publish step. `pullText`: the uncut description and commit messages, for the pre-trust scan. |
 | `nodeVersion.ts` | The oldest Node that runs PRowlet (`NODE_MINIMUM`, 22.15.0) and the comparison `nodeIsNewEnough`; `doctor` uses them for its `node.version` row. `bin/node-version.mjs` holds the same minimum for the guard that runs before `dist/` loads, and a test keeps it, this file and `engines.node` equal. |
@@ -2394,6 +2429,9 @@ max_gib = 20                   # a new clone is refused once the store is this b
 # claim_attempts = 3
 # read_attempts = 3
 # usage_limit_repeats = 5
+
+[publishing]                   # publishingSettings.ts
+# fold_duplicates = true       # findings that are the same issue are posted as one entry; false posts every finding
 
 [rereview]                     # retention.ts: days a closed pull request's review record is kept
 # keep_review_days = 7         # a whole number of days; 0 keeps them for ever
