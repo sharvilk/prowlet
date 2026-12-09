@@ -13,10 +13,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 ### Added
 
 - `prowlet restart` restarts the background service, whatever version it is. After `npm i -g prowlet@beta` it is the one
-  command to run (`prowlet service install` still restarts a service that an older PRowlet started). It waits for the new
+  command to run (it also rewrites the startup file when this release writes a different one, as `prowlet service install` does). It never sets a service up from nothing. It waits for the new
   process to finish a check or claim a review, and says so. With no service installed it says so and names `prowlet service
   install`; when a `prowlet start` in a terminal holds the lock it says that and restarts nothing. `prowlet doctor`
-  and the window's own sentences now say `prowlet restart` where they used to say to restart the service or to run
+  and `prowlet open`'s own sentences now say `prowlet restart` where they used to say to restart the service or to run
   `prowlet service install` to do it.
 - `open_links_with` in `config.toml` chooses where PRowlet opens a pull request's link: your default browser (the default), a
   Chrome profile (`"chrome-profile:Profile 2"`), Chrome incognito (`"chrome-incognito"`), or your own command with `{url}`

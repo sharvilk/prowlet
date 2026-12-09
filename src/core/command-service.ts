@@ -5,10 +5,10 @@
 //   install  ─► the startup file (written if it differs) ─► loaded ─► look for life (below)
 //   remove   ─► stopped ─► the startup file deleted
 //
-// `prowlet restart` is the restart step alone: a live installed service is restarted whatever version it
-// is, then the same look for life runs. Nothing is written.
+// `prowlet restart` restarts a live installed service whatever version it is, first rewriting its startup file
+// when this PRowlet would write a different one, then waits for the new process. It never sets a service up.
 //
-// Both are safe to repeat. A startup file PRowlet did not write is never replaced or deleted.
+// All three are safe to repeat. A startup file PRowlet did not write is never replaced or deleted.
 // Exit codes: 0 done; 1 refused or failed, with one stderr line saying why; 2 a usage error.
 
 import type { CommandContext } from './commands.js'
@@ -20,6 +20,7 @@ import {
   lingerNote,
   removeService,
   restartService,
+  waitForHeartbeat,
 } from './service.js'
 
 const SYNOPSIS = 'service install|remove'
@@ -70,10 +71,13 @@ export async function restartCommand(context: CommandContext): Promise<number> {
     return EXIT_OK
   }
   io.out(`${restarted.message}\n`)
-  const alive = describeLiveness(
-    await confirmRunning(ports, since, { change: 'reloaded', kind: restarted.kind }),
-    ports.app.paths.log,
-  )
+  const heartbeat = await waitForHeartbeat(ports, since)
+  if (heartbeat.kind === 'none') {
+    return stop(
+      `restarted, but it has not finished a check or claimed a review yet; check \`prowlet status\` and ${ports.app.paths.log}`,
+    )
+  }
+  const alive = describeLiveness(heartbeat, ports.app.paths.log)
   if (!alive.ok) return stop(alive.line)
   io.out(`${alive.line}\n`)
   return EXIT_OK

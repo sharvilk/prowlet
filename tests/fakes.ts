@@ -132,7 +132,7 @@ export function scriptedTerminal(
   }
 }
 
-/** A screen that is not a terminal: `prowlet ui` refuses it. */
+/** A screen that is not a terminal: `prowlet tui` refuses it. */
 export const noScreen: Screen = {
   interactive: false,
   size: () => ({ columns: 80, rows: 24 }),

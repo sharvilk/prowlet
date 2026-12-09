@@ -765,9 +765,13 @@ started with no file, or one without the account, does not start: the command re
 
 ### restart
 
-`prowlet restart` is the restart step of `service install` on its own, for a live installed service of any version: after
-`npm i -g`, after a change to `config.toml`, or to give the window a new token. It writes nothing. `restartService`
-(`core/service.ts`) is the one restart code: `install` calls the same `restartLaunchd` and `restartSystemd`.
+`prowlet restart` restarts a live installed service of any version: after `npm i -g`, after a change to `config.toml`, or to
+give the window a new token. When the startup file differs from the one this PRowlet would write (a new setting such as
+`ExitTimeOut`, another node or `prowlet` path) it first rewrites and reloads it exactly as `service install` does
+(`Updated the startup file and restarted the background service (<file>)`); otherwise it writes nothing. It never sets up a
+service from nothing. `restartService` (`core/service.ts`) uses the same `restartLaunchd` and `restartSystemd` as `install`;
+systemd's restart is given 210 s, longer than its 90 s stop wait. The wait for the new process is the heartbeat wait alone,
+after the foreground check made before the restart.
 
 ```text
  prowlet restart ─ no startup file of PRowlet's ─► stderr: no background service is installed; `prowlet service install` sets it up   exit 1
@@ -780,7 +784,7 @@ started with no file, or one without the account, does not start: the command re
                    ─► `PRowlet is running; its first check is done` | `... it is busy with a review` | the same failure lines as install   exit 0 | 1
 ```
 
-A refused restart is `` prowlet: `launchctl kill SIGTERM` failed (exit 1: <first line>) `` (or `kickstart`, `systemctl --user restart`),
+An unreadable startup file is `prowlet: <file> could not be read (<code>)`; a startup file PRowlet did not write counts as no service. A refused restart is `` prowlet: `launchctl kill SIGTERM` failed (exit 1: <first line>) `` (or `kickstart`, `systemctl --user restart`),
 exit 1. An argument is a usage error: `prowlet: usage: prowlet restart`, exit 2. A machine with no manager (CI, a container)
 says why it has none, exit 1.
 
@@ -922,7 +926,7 @@ The state database is probed once up front and read again by the service and ver
 | `service.path` | ``The service's PATH finds the same <the tools compared> as your shell.`` (a tool your own shell does not find is not compared; its own line fails) | ``Your shell's PATH finds none of `claude`, `gh` and `git`, so the service's PATH was not compared.`` | `The service's PATH finds <tools> differently from your shell.` |
 | `service.heartbeat` | `The service finished a watch pass in the last 15 minutes.` (an idle pass counts); `The service is busy with a review.` (a review claimed no longer ago than both engine time limits plus the checkout; an older claim is not life) | `The service has not finished a watch pass yet.`; `There is no state database yet, so the last watch pass cannot be checked.`; `The last watch pass cannot be checked because the state database does not read.`; `The last watch pass cannot be checked because the state database is from a newer PRowlet.`; `Could not open the state database (<code>), so the last watch pass cannot be checked.` | `The last watch pass was more than 15 minutes ago.` (the fix says the service is not running, or the machine was asleep); `The service's last watch pass failed: <the watch failure sentence, as init and status say it>.` (a pass that ran but failed, such as a revoked token or a rate limit, is not healthy) |
 | `service.stop_wait` (macOS only, and only when the startup file is PRowlet's) | no row is printed when the file gives launchd 180 seconds or more (`ExitTimeOut`) | `The service's startup file does not give macOS 180 seconds to finish a GitHub write when it stops the service, so a logout or restart can cut one short.` (fix `prowlet service install`) | |
-| `service.version` (only when the service is loaded, has a process and recorded how it started) | `The running service was started by this PRowlet.` | `The service is running an older PRowlet than this one.` (its version, node or `prowlet` command path differs from this install's; the fix is `prowlet service install`, which restarts it; doctor never does) | |
+| `service.version` (only when the service is loaded, has a process and recorded how it started) | `The running service was started by this PRowlet.` | `The service is running an older PRowlet than this one.` (its version, node or `prowlet` command path differs from this install's; the fix is `prowlet restart`, which also rewrites a startup file that differs from this install's; doctor never does) | |
 | `state.database` (only when it applies) | | | `The state database does not read.` (an empty file, random bytes or a damaged file; fix: move `state.db` aside and run `prowlet start` to make a new one; no SQLite text is printed); `The state database was written by a newer PRowlet.` (fix: update PRowlet) |
 | `config.mode` | `` `config.toml` is readable by you only.`` | | `` `config.toml` does not exist.``; `` `config.toml` is a link to something that is not there.``; `` `config.toml` can be read by other users, and it may hold the webhook address.`` (`chmod 600`; the mode checked is the link's target) |
 | `config.link` (only when it applies) | | `` `config.toml` is a link to a file outside the state folder (<path>); the permissions of that file's folder decide who can reach it.`` | |

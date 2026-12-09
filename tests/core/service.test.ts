@@ -1094,6 +1094,56 @@ describe('prowlet restart', () => {
     assert.ok(r.calls.some((c) => c.startsWith('launchctl kill SIGTERM')))
   })
 
+  it('an old startup file is rewritten and reloaded by restart, as install does', async () => {
+    const old = GOLDEN_PLIST.replace(/\s*<key>ExitTimeOut<\/key>\s*<integer>180<\/integer>/, '')
+    assert.notEqual(old, GOLDEN_PLIST, 'control: the old file differs')
+    const r = await rig({ files: { [PLIST]: old }, loaded: true, servicePid: 900, passOnSleep: 1 })
+    const { code, out, err } = await r.prowlet('restart')
+    assert.equal(code, 0, err)
+    assert.equal(r.files.files.get(PLIST)?.text, GOLDEN_PLIST)
+    assert.ok(r.calls.includes('launchctl bootout gui/501/dev.prowlet.service'))
+    assert.ok(r.calls.includes(`launchctl bootstrap gui/501 ${PLIST}`))
+    assert.ok(out.includes('Updated the startup file and restarted the background service'), out)
+  })
+
+  it('a current startup file gets only the kill, no rewrite or bootstrap', async () => {
+    const r = await rig({ ...live, passOnSleep: 1 })
+    await r.prowlet('restart')
+    assert.ok(r.calls.includes('launchctl kill SIGTERM gui/501/dev.prowlet.service'))
+    assert.ok(!r.calls.some((c) => c.startsWith('launchctl bootstrap') || c.includes('bootout')))
+    assert.equal(r.files.writes.length, 0)
+  })
+
+  it('a restart whose new process never confirms fails and names `prowlet status`', async () => {
+    const r = await rig({ ...live })
+    const { code, out, err } = await r.prowlet('restart')
+    assert.equal(code, 1)
+    assert.ok(out.includes('Restarted the background service'), out)
+    assert.ok(err.includes('`prowlet status`') && err.includes(LOG), err)
+  })
+
+  it('a systemd unit that is installed but inactive is left alone', async () => {
+    const linux = { platform: 'linux', files: { '/run/systemd/system': '' } }
+    const first = await rig({ ...linux, passOnSleep: 1 })
+    await first.prowlet('service', 'install')
+    const r = await rig({
+      ...linux,
+      files: { ...linux.files, [UNIT]: first.files.files.get(UNIT)?.text ?? '' },
+    })
+    const { code, err } = await r.prowlet('restart')
+    assert.equal(code, 1)
+    assert.ok(err.includes('installed but not running'), err)
+    assert.ok(!r.calls.some((c) => c.includes('restart prowlet.service')))
+  })
+
+  it('with no manager (CI=true) it says why and does nothing', async () => {
+    const r = await rig({ env: { CI: 'true' } })
+    const { code, err } = await r.prowlet('restart')
+    assert.equal(code, 1)
+    assert.ok(err.includes('CI=true: a CI runner is thrown away after the job'), err)
+    assert.ok(!r.calls.some((c) => /kill|kickstart|restart/.test(c)))
+  })
+
   it('a restart the manager refuses is reported, naming the command', async () => {
     const r = await rig({ ...live, load: ran(1, '', 'no such service\n') })
     const { code, err } = await r.prowlet('restart')

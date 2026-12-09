@@ -14,9 +14,10 @@
 //            was started by a different PRowlet (version, node or command file differ from the
 //            `startedWith` that `start` records in the state database)
 //
-//   `prowlet restart` takes the restart step alone: whatever version started the live service, it is
-//            restarted the same way; nothing is touched when no service is installed or a foreground
-//            PRowlet holds the lock
+//   `prowlet restart` on a live installed service: when the startup file differs from what this PRowlet
+//            would write it is rewritten and reloaded as `install` does; otherwise the service is just
+//            restarted, whatever version started it. It never sets up a service from nothing, and does
+//            nothing when a foreground PRowlet holds the lock
 //
 //   confirm: a foreground PRowlet holds the lock? ─► say so; else (unless nothing changed) poll the
 //            state database for a successful watch pass, or a review claimed, after loading
@@ -503,7 +504,12 @@ async function restartLaunchd(
 async function restartSystemd(
   ports: ServicePorts,
 ): Promise<{ ok: boolean; why: string; what: string }> {
-  const ran = await runTool(ports, 'systemctl', ['--user', 'restart', SYSTEMD_UNIT])
+  const ran = await runTool(
+    ports,
+    'systemctl',
+    ['--user', 'restart', SYSTEMD_UNIT],
+    BOOTOUT_TIMEOUT_MS,
+  )
   return { ...ran, what: '`systemctl --user restart`' }
 }
 
@@ -514,11 +520,13 @@ export type RestartOutcome =
   | { ok: 'foreground'; pid: number }
 
 /**
- * Restarts the installed background service whatever started it, the way `installService` restarts
- * one: macOS `launchctl kill SIGTERM` (a plain `kickstart` when it has no process), Linux
- * `systemctl --user restart`. Nothing is written. A service that is not installed, or installed
- * but not running, is left alone with a sentence naming `prowlet service install`; so is one whose
- * lock a foreground PRowlet holds (the service is only waiting for it).
+ * Restarts the installed background service so that it is current. A startup file that differs
+ * from the one this PRowlet would write (new settings, other node or prowlet paths) is rewritten
+ * and reloaded exactly as `installService` does; otherwise the service is restarted whatever
+ * started it: macOS `launchctl kill SIGTERM` (a plain `kickstart` when it has no process), Linux
+ * `systemctl --user restart`. A service that is not installed, or installed but not running, is
+ * left alone with a sentence naming `prowlet service install`: restart never sets one up. So is
+ * one whose lock a foreground PRowlet holds (the service is only waiting for it).
  */
 export async function restartService(ports: ServicePorts): Promise<RestartOutcome> {
   const { setup } = ports
@@ -552,6 +560,17 @@ export async function restartService(ports: ServicePorts): Promise<RestartOutcom
   }
   if (held.held && held.pid !== (await servicePid(ports, manager.kind))) {
     return { ok: 'foreground', pid: held.pid }
+  }
+  const built = await buildPlan(ports, manager.kind)
+  if (!built.ok) return built
+  if (built.plan.contents !== existing) {
+    const installed = await installService(ports, { restart: true })
+    if (!installed.ok) return installed
+    return {
+      ok: true,
+      message: `Updated the startup file and restarted the background service (${file})`,
+      kind: installed.kind,
+    }
   }
   const ran = manager.kind === 'launchd' ? await restartLaunchd(ports) : await restartSystemd(ports)
   if (!ran.ok) return { ok: false, reason: `${ran.what} failed (${ran.why})` }
@@ -674,7 +693,12 @@ export async function installService(
     const ran = await runTool(ports, 'systemctl', ['--user', 'enable', '--now', SYSTEMD_UNIT])
     if (!ran.ok) return failed('`systemctl --user enable --now`', ran)
     if (loaded) {
-      const again = await runTool(ports, 'systemctl', ['--user', 'restart', SYSTEMD_UNIT])
+      const again = await runTool(
+        ports,
+        'systemctl',
+        ['--user', 'restart', SYSTEMD_UNIT],
+        BOOTOUT_TIMEOUT_MS,
+      )
       if (!again.ok) return failed('`systemctl --user restart`', again)
     }
   }

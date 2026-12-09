@@ -42,8 +42,9 @@ prowlet --version
 ```
 
 Always name the `beta` tag when you install or update. To update, run the same install
-again, then `prowlet restart` once so the background service restarts on the new code (`prowlet service install`
-also restarts a service that an older PRowlet started, so either works; `restart` is the simpler one).
+again, then `prowlet restart` once so the background service restarts on the new code (it also rewrites the startup file when the new
+release writes a different one, so it is the only command to run; `prowlet service install` does the same and also sets up a
+service that is not there yet).
 
 When macOS stops the service (logout, a restart, `prowlet restart` or a reload by `prowlet service install`), launchd waits up to 180 seconds
 before it ends the process (a service that is not writing exits at once), so a publish attempt that has begun (its GitHub write, and the retry or draft that follows a
