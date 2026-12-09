@@ -64,6 +64,8 @@ describe('classifyPath', () => {
     ['app/db_credentials.rb', ['secrets']],
     ['src/config.secrets.ts', ['secrets']],
     ['src/passwords.go', ['secrets']],
+    ['policies/prod/boundary/deploy-boundary.json', ['access_policy']],
+    ['policies/prod/identity/execution-role.json', ['access_policy']],
     ['Makefile', ['auto_run']],
     ['conftest.py', ['auto_run']],
   ]
@@ -72,6 +74,62 @@ describe('classifyPath', () => {
       assert.deepEqual(classifyPath(path), kinds)
     })
   }
+
+  it('an access policy is found by folder, name and language at any depth, case-insensitively', () => {
+    for (const path of [
+      'policies/prod/boundary/x.json',
+      'infra/Policies/a.YAML',
+      'iam/admin.yml',
+      'deploy/rbac/team.yaml',
+      'permissions/read.json',
+      'permission-sets/dev.hcl',
+      'roles/ops.json',
+      'boundaries/prod.json',
+      'policy/main.json',
+      'src/auth/team-policy.json',
+      'access-policy.yaml',
+      'trust-policy.json',
+      'ci/prod-boundary.json',
+      'x/dev-permission-set.yaml',
+      'a/b/admin.iam.json',
+      'authz/rules.rego',
+      'a/b/forbid.cedar',
+      'a/b/cost.sentinel',
+      'auth/policy.csv',
+      'casbin/model.conf',
+      'rbac/model.conf',
+      'k8s-rbac/ClusterRole.yaml',
+      'deploy/pod-reader-role.yml',
+      'deploy/rolebinding-admins.yaml',
+      'deploy/clusterrolebinding.yaml',
+    ]) {
+      assert.deepEqual(classifyPath(path), ['access_policy'], path)
+    }
+  })
+
+  it('docs, test matrices and test files beside policies, and policy-named code and pages, are not access policies', () => {
+    for (const path of [
+      'policies/prod/boundary/README.md',
+      'policies/prod/identity/notes.md',
+      'policies/prod/boundary/cases.tsv',
+      'policies/prod/boundary/matrix.txt',
+      'policies/prod/identity/policy.test.ts',
+      'policies/prod/identity/check.spec.json',
+      'policies/tests/case.json',
+      'policies/authz_test.rego',
+      'src/policy.ts',
+      'docs/privacy-policy.md',
+      'cookie-policy.html',
+      'src/roles.ts',
+      'src/permissions/check.ts',
+      'src/parole.yaml',
+      'docs/role.md',
+      'config/model.conf',
+      'data/policy.json.md',
+    ]) {
+      assert.deepEqual(classifyPath(path), [], path)
+    }
+  })
 
   it('does not match a name that only looks like a risky one', () => {
     const lookAlikes = [

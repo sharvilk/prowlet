@@ -782,6 +782,48 @@ describe('the fixed list of files, one test per kind, both ways', () => {
     assert.equal(kind('src/app.ts'), null)
   })
 
+  it('access policies, by folder, name and language', () => {
+    for (const p of [
+      'policies/prod/boundary/deploy.json',
+      'policies/prod/identity/execution.json',
+      'iam/role.yaml',
+      'a/b/x.rego',
+      'trust-policy.json',
+      'deploy/clusterrole.yaml',
+    ]) {
+      assert.equal(kind(p), 'access-policy', p)
+    }
+    for (const p of [
+      'policies/prod/boundary/README.md',
+      'policies/prod/identity/matrix.tsv',
+      'src/policy.ts',
+      'docs/privacy-policy.md',
+      'cookie-policy.html',
+    ]) {
+      assert.equal(kind(p), null, p)
+    }
+  })
+
+  it('a JSON or YAML file that adds an IAM statement is an access policy wherever it sits', () => {
+    const statement = ['+{', '+  "Effect": "Allow",', '+  "Action": ["s3:GetObject"],', '+}']
+    assert.equal(kind('config/app.json', { changedLines: statement }), 'access-policy')
+    assert.equal(
+      kind('stack.yaml', { changedLines: ['+  Effect: Deny', '+  NotAction: iam:*'] }),
+      'access-policy',
+    )
+    for (const [path, lines] of [
+      ['config/app.json', ['+  "Effect": "Allow",']],
+      ['config/app.json', ['+  "Action": "run"']],
+      ['config/app.json', ['-  "Effect": "Allow",', '-  "Action": "s3:Get"']],
+      ['config/app.json', ['+  "Effect": "Maybe",', '+  "Action": "x"']],
+      ['config/app.json', null],
+      ['src/app.ts', statement],
+      ['tests/fixtures/app.json', statement],
+    ] as const) {
+      assert.equal(kind(path, { changedLines: lines === null ? null : [...lines] }), null, path)
+    }
+  })
+
   it('a rename out of a sensitive path counts; case and ./ are ignored', () => {
     assert.equal(kind('docs/x.yml', { oldPath: '.github/workflows/ci.yml' }), 'ci-workflow')
     assert.equal(kind('./.GitHub/Workflows/CI.yml'), 'ci-workflow')

@@ -10,6 +10,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- Access-policy files are sensitive: a change to IAM, RBAC, OPA, Cedar, Sentinel or Casbin policy files (a JSON, YAML
+  or HCL file under a `policies`, `iam`, `rbac`, `permissions`, `roles` or `boundaries` folder, a file named like a
+  policy, boundary or permission set, `*.rego`, `*.cedar`, `*.sentinel`, Kubernetes role and role binding files) is
+  reviewed and posted like any other but never approved, and `sensitive_files = "hold"` hands it to you. A JSON or YAML
+  file elsewhere that adds an IAM statement counts too. Docs, test matrices and test files beside the policies stay
+  ordinary. The notification names the kind: an access policy (who may do what); the public text stays neutral.
+
 ## [0.1.0-beta.9] - 2026-12-09
 
 ### Changed

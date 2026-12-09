@@ -464,6 +464,23 @@ describe('the decision: each gate on its own, the Comment says which', () => {
       )
     })
 
+    it('an IAM boundary policy with a clean review and only nits is posted and never approved, naming an access policy', async () => {
+      const diff = WORKFLOW_DIFF.replaceAll(
+        '.github/workflows/ci.yml',
+        'policies/prod/boundary/x.json',
+      )
+      const t = build(sensitive({ outcome: outcomeOf({ kept: [nit()], diff }) }))
+      const step = await t.step()
+      assert.deepEqual(t.w.approved(), [])
+      assert.equal(t.w.commented().length, 1)
+      assert.equal(step.notification?.kind, 'posted')
+      assert.match(
+        step.notification?.summary ?? '',
+        /\(this change touches an access policy \(who may do what\)\)\.$/,
+      )
+      assert.ok(!(t.w.commented()[0]?.body ?? '').includes('access policy'))
+    })
+
     it('with findings posts the Comment with its findings', async () => {
       const t = build(sensitive({ outcome: outcomeOf({ kept: [blocker()], diff: WORKFLOW_DIFF }) }))
       const step = await t.step()

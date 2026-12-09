@@ -169,6 +169,72 @@ const AUTO_RUN_NAMES = new Set([
   'taskfile.yaml',
 ])
 
+/** Folders whose JSON, YAML and HCL files are access policies: who may do what. */
+const POLICY_FOLDERS = new Set([
+  'policy',
+  'policies',
+  'iam',
+  'rbac',
+  'permissions',
+  'permission-sets',
+  'roles',
+  'boundaries',
+])
+
+/** Folders that only hold test material; a policy-shaped file in one is not a live policy. */
+const TEST_FOLDERS = new Set(['test', 'tests', '__tests__'])
+
+const POLICY_NAME =
+  /policy[^/]*\.(json|ya?ml)$|-boundary\.json$|permission-set[^/]*\.(json|ya?ml)$|\.iam\.json$/
+const POLICY_LANGUAGE = /\.(rego|cedar|sentinel)$/
+const K8S_RBAC =
+  /(^|[._-])(cluster)?role\.ya?ml$|(^|[._-])rolebinding[^/]*\.ya?ml$|(^|[._-])clusterrole[^/]*\.ya?ml$/
+const CASBIN_FOLDERS = new Set(['casbin', 'authz', 'acl'])
+
+/**
+ * Files that say who may do what: IAM, RBAC, OPA, Cedar, Sentinel and Casbin policies, found by folder, by
+ * name or by language at any depth. Docs, test matrices and test files beside them are not policies.
+ */
+function isAccessPolicyPath(p: string, name: string): boolean {
+  if (/\.test\.|\.spec\.|_test\.rego$/.test(name)) return false
+  if (POLICY_LANGUAGE.test(name)) return true
+  const folders = p.split('/').slice(0, -1)
+  if (folders.some((f) => TEST_FOLDERS.has(f))) return false
+  if (/\.(json|ya?ml|hcl)$/.test(name) && folders.some((f) => POLICY_FOLDERS.has(f))) return true
+  if (name.endsWith('policy.csv')) return true
+  if (
+    name.endsWith('model.conf') &&
+    folders.some((f) => POLICY_FOLDERS.has(f) || CASBIN_FOLDERS.has(f))
+  ) {
+    return true
+  }
+  return POLICY_NAME.test(name) || K8S_RBAC.test(name)
+}
+
+const IAM_EFFECT = /^\+\s*["']?Effect["']?\s*:\s*["']?(Allow|Deny)["']?/
+const IAM_ACTION = /^\+\s*["']?(Not)?Action["']?\s*:/
+
+/**
+ * True when the added lines of a JSON or YAML file hold an IAM policy statement: an `Effect` of Allow or
+ * Deny and an `Action` or `NotAction`. It sees only added lines, so a statement edited in place by changing
+ * one of the two is not caught here (its file usually sits under a policy folder or has a policy name).
+ */
+function addsPolicyDocument(path: string, changedLines: readonly string[] | null): boolean {
+  if (changedLines === null) return false
+  const p = norm(path)
+  if (!/\.(json|ya?ml)$/.test(p)) return false
+  if (
+    p
+      .split('/')
+      .slice(0, -1)
+      .some((f) => TEST_FOLDERS.has(f))
+  )
+    return false
+  return (
+    changedLines.some((l) => IAM_EFFECT.test(l)) && changedLines.some((l) => IAM_ACTION.test(l))
+  )
+}
+
 /**
  * The one list of risky paths. It decides which sensitive kind a path carries, and the scrutiny lens and
  * the media exemption read it through `classifyPath`. A path with none is null.
@@ -275,6 +341,7 @@ export function kindOfPath(raw: string, chartRoots: string[] = []): SensitiveKin
   ) {
     return 'auto-run'
   }
+  if (isAccessPolicyPath(p, name)) return 'access-policy'
   if (
     INFRA_NAMES.has(name) ||
     /\.(tf|tfvars|tf\.json|hcl|bicep|nomad)$/.test(name) ||
@@ -322,7 +389,9 @@ export function sensitiveKind(file: ChangedFile, chartRoots: string[] = []): Sen
     }
     return 'lockfile'
   }
-  return now ?? before
+  const found = now ?? before
+  if (found === null && addsPolicyDocument(file.path, file.changedLines)) return 'access-policy'
+  return found
 }
 
 /** How the owner is told which kind of sensitive file a change touched. */
@@ -335,6 +404,7 @@ export const SENSITIVE_KIND_NAMES: Readonly<Record<SensitiveKind, string>> = {
   migration: 'a migration',
   secrets: 'a secrets file',
   infrastructure: 'an infrastructure file',
+  'access-policy': 'an access policy (who may do what)',
   'auto-run':
     'files that run code by themselves: editor tasks, dev containers, direnv or build scripts',
 }

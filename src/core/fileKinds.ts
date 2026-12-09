@@ -22,6 +22,7 @@ export type FileKind =
   | 'repo_settings'
   | 'agent_instructions'
   | 'infrastructure'
+  | 'access_policy'
   | 'auto_run'
 
 export type RiskFile = { path: string; kind: FileKind }
@@ -35,6 +36,7 @@ const KIND_NAMES: Readonly<Record<SensitiveKind, FileKind>> = {
   migration: 'migration',
   secrets: 'secrets',
   infrastructure: 'infrastructure',
+  'access-policy': 'access_policy',
   'auto-run': 'auto_run',
 }
 
