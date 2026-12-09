@@ -99,6 +99,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
   Ctrl-C), PRowlet starts no new publish attempt: a review not yet sent is reviewed again at the next start and posted
   once, and a held approval or a withdrawal not yet sent waits for the next pass. Run `prowlet restart` (or `prowlet service install`, or `prowlet
   init`) once to put the new setting into an installed service; `prowlet doctor` warns while it is missing.
+- A check run that ended `stale` (GitHub marks a run stale when it stays unfinished for more than 14 days) or
+  `startup_failure` (GitHub documents it for check suites; it is classed here for completeness, since PRowlet reads
+  check runs) was reported as "a check result was not one PRowlet recognises", a reading limit the pull request's
+  author cannot act on. Both now count as a failed check, so the reason says the checks have not passed and the
+  author sees it; a conclusion GitHub has not documented is still not recognised and still blocks an approval.
+- A required check that has not reported at all (no check run and no status of that name on the head, or, for a check pinned to one app, only a run of that name from another app) was called
+  "the checks are still running", though nothing had been read as running. It now has its own reason, "a required
+  check has not reported", which the author or the repository's maintainers can act on (a misnamed requirement, or a
+  path-filtered or disabled workflow, stays in this state until the maintainers fix it). A required check that is running still reads as running, and an
+  approval is still held in both cases.
+- A branch that is behind its base, where whether the base requires an up-to-date branch could not be read, was
+  reported as behind "which needs it up to date", claiming a requirement PRowlet had not read. The reason now says
+  only that the branch is behind; the requirement is stated only when it was read, and an unread one is reported as
+  a reading limit of its own.
 
 ## [0.1.0-beta.7] - 2026-12-08
 
@@ -237,20 +251,6 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Fixed
 
-- A check run that ended `stale` (GitHub marks a run stale when it stays unfinished for more than 14 days) or
-  `startup_failure` (GitHub documents it for check suites; it is classed here for completeness, since PRowlet reads
-  check runs) was reported as "a check result was not one PRowlet recognises", a reading limit the pull request's
-  author cannot act on. Both now count as a failed check, so the reason says the checks have not passed and the
-  author sees it; a conclusion GitHub has not documented is still not recognised and still blocks an approval.
-- A required check that has not reported at all (no check run and no status of that name on the head, or, for a check pinned to one app, only a run of that name from another app) was called
-  "the checks are still running", though nothing had been read as running. It now has its own reason, "a required
-  check has not reported", which the author or the repository's maintainers can act on (a misnamed requirement, or a
-  path-filtered or disabled workflow, stays in this state until the maintainers fix it). A required check that is running still reads as running, and an
-  approval is still held in both cases.
-- A branch that is behind its base, where whether the base requires an up-to-date branch could not be read, was
-  reported as behind "which needs it up to date", claiming a requirement PRowlet had not read. The reason now says
-  only that the branch is behind; the requirement is stated only when it was read, and an unread one is reported as
-  a reading limit of its own.
 - A held approval whose head already had its approval record, left by a process that ended between the record and
   the outcome, was settled without a look when the pull request moved, closed or stopped qualifying, so an approval
   that had reached GitHub stayed there unrecorded and was never taken back. PRowlet now looks for it first, before
