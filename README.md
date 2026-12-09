@@ -23,6 +23,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [How links open](#how-links-open)
 - [The local API (for the window and the menu bar)](#the-local-api-for-the-window-and-the-menu-bar)
 - [Coming next: the menu bar](#coming-next-the-menu-bar)
+- [Coming next: a published comparison](#coming-next-a-published-comparison)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
 
@@ -633,6 +634,10 @@ The planned menu, with invented example repositories:
   incognito, or a command of your own), and every link PRowlet opens goes there.
 - **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the icon's count is the
   signal.
+
+## Coming next: a published comparison
+
+**Planned, not in any release yet.** PRowlet's reviews will be compared with Claude Code's review and other reviewers on public pull requests. A blind judge, which sees the reviewers' findings under shuffled labels, checks every finding against the code, and the results will be published in this repository.
 
 ## Stop and remove
 
