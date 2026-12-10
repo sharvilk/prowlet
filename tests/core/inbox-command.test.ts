@@ -183,6 +183,7 @@ describe('prowlet inbox', () => {
       'needsYou',
       'recent',
       'health',
+      'home',
     ])
     assert.equal(doc['version'], 1)
     assert.equal(doc['generatedAt'], '2026-11-25T21:00:00.000Z')

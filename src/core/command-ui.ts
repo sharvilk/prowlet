@@ -112,6 +112,7 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       await ports.app.lock.inspect(),
       config.schedule.timeZone,
       now,
+      config.schedule.dailyCap,
       rows,
     )
     // One row past the cap tells whether older history was left out.

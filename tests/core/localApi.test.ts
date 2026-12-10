@@ -968,6 +968,7 @@ describe('the page', () => {
       ['/window.css', 'window.css', 'text/css; charset=utf-8'],
       ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
       ['/render.js', 'render.js', 'text/javascript; charset=utf-8'],
+      ['/home.js', 'home.js', 'text/javascript; charset=utf-8'],
       ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
       ...FONT_FILES.map((f): [string, string, string] => [`/${f}`, f, 'font/woff2']),
       ...FONT_LICENCES.map((f): [string, string, string] => [
@@ -1206,8 +1207,14 @@ describe('the endpoints', () => {
     assert.equal(answer.status, 200)
     const expected = JSON.stringify(inboxDocument(readInbox(store, LOCK, 'UTC', T0)))
     assert.equal(answer.body, expected)
-    const body = parse(answer) as { version: number; needsYou: unknown[]; recent: unknown[] }
+    const body = parse(answer) as {
+      version: number
+      needsYou: unknown[]
+      recent: unknown[]
+      home: { kpis: { needsYou: { total: number } } }
+    }
     assert.equal(body.version, 1)
+    assert.equal(body.home.kpis.needsYou.total, 1)
     assert.equal(body.needsYou.length, 1)
     assert.equal(body.recent.length, 1)
   })
@@ -2108,18 +2115,20 @@ describe('the API served by the lock holder', () => {
   type Node = { tag: string; children: (Node | string)[] }
   type Window = {
     statusBarView(health: unknown): Node[]
-    homeView(inbox: unknown, now: number): Node[]
   }
+  type Home = { homeView(inbox: unknown, now: number): Node[] }
   const words = (nodes: (Node | string)[]): string =>
     nodes.map((n) => (typeof n === 'string' ? n : words(n.children))).join('|')
   let dir = ''
   let page: Window
+  let home: Home
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'prowlet-api-lock-'))
     const url = pathToFileURL(
       join(import.meta.dirname, '..', '..', '..', 'src', 'window', 'render.js'),
     ).href
     page = (await import(url)) as Window
+    home = (await import(url.replace(/render\.js$/, 'home.js'))) as Home
   })
   afterEach(() => rm(dir, { recursive: true, force: true }))
 
@@ -2146,10 +2155,10 @@ describe('the API served by the lock holder', () => {
       health: { service: { running: boolean }; paused: unknown }
     }
     assert.equal(paused.health.service.running, true)
-    const home = words(page.homeView(paused, T0 + HOUR))
-    assert.match(home, /Paused/)
-    assert.match(home, /You paused reviewing\./)
-    assert.doesNotMatch(home, /Stopped/)
+    const text = words(home.homeView(paused, T0 + HOUR))
+    assert.match(text, /Reviewing is paused\./)
+    assert.match(text, /No review starts until you resume/)
+    assert.doesNotMatch(text, /Stopped/)
     await got.release()
   })
 

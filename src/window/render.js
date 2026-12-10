@@ -36,6 +36,11 @@ const ATTRIBUTES = new Set([
   'aria-controls',
   'data-tab',
   'data-copy',
+  'data-list',
+  'data-group',
+  'open',
+  'aria-expanded',
+  'aria-pressed',
   'title',
 ])
 
@@ -61,6 +66,15 @@ export function toDom(doc, node) {
     if (name === 'data-action' && !ACTION_KINDS.includes(text)) continue
     if (name === 'data-tab' && !TABS.includes(text)) continue
     if (name === 'data-copy' && text !== 'link') continue
+    if (name === 'data-list' && !HOME_LISTS.includes(text)) continue
+    if (name === 'data-group' && !HOME_GROUPS.includes(text)) continue
+    if (name === 'open' && text !== 'open') continue
+    if (
+      (name === 'aria-expanded' || name === 'aria-pressed') &&
+      text !== 'true' &&
+      text !== 'false'
+    )
+      continue
     if (name === 'aria-selected' && text !== 'true' && text !== 'false') continue
     element.setAttribute(name, text)
   }
@@ -78,14 +92,14 @@ export function githubUrl(repo, number) {
 }
 
 /** The nodes of a list without the empty places. */
-const compact = (list) => list.filter((node) => node !== null && node !== false)
+export const compact = (list) => list.filter((node) => node !== null && node !== false)
 
 /** The screen of this page for a pull request; null for anything else. */
 export function pullHref(repo, number) {
   return githubUrl(repo, number) === null ? null : `#/pull/${repo}/${number}`
 }
 
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
+export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
 
 /** A length of time in words: "less than a minute", "5 minutes", "2 hours", "3 days". */
 export function durationWords(ms) {
@@ -130,8 +144,8 @@ export function timeNode(iso, now, zone, withDate) {
   return h('time', { datetime: iso }, text)
 }
 
-const number = (n) => new Intl.NumberFormat('en-US').format(n)
-const dollars = (n) => `$${n.toFixed(2)}`
+export const number = (n) => new Intl.NumberFormat('en-US').format(n)
+export const dollars = (n) => `$${n.toFixed(2)}`
 
 const KIND_WORDS = {
   draft_ready: 'Draft ready',
@@ -227,7 +241,7 @@ const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 7) : '')
  * A pull request's name as a link to its screen here; plain text when it cannot be a link. `key` is the link's
  * stable place in its screen, so keyboard focus survives the screen being drawn again.
  */
-function pullName(repo, num, key) {
+export function pullName(repo, num, key) {
   const label = repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
   const href = pullHref(repo, num)
   return href === null
@@ -246,7 +260,7 @@ function waitNode(iso, now) {
   )
 }
 
-function githubLink(repo, num, key, primary = false) {
+export function githubLink(repo, num, key, primary = false) {
   const href = githubUrl(repo, num)
   if (href === null) return null
   return h(
@@ -274,7 +288,7 @@ const BUTTON_WORDS = {
 }
 
 /** A button for an action; for a pull request action, its repository and number ride along and a hidden phrase names them. */
-function actionButton(kind, key, pull) {
+export function actionButton(kind, key, pull) {
   return h(
     'button',
     {
@@ -291,7 +305,7 @@ function actionButton(kind, key, pull) {
 }
 
 /** The action buttons of a pull request: review again, and (when something waits on you) dismiss. */
-function pullActions(repo, num, keys, { dismiss }) {
+export function pullActions(repo, num, keys, { dismiss }) {
   if (githubUrl(repo, num) === null) return []
   const pull = { repo, number: num }
   return [
@@ -438,9 +452,9 @@ export function newActionGate() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// home
+// helpers shared by the screens (Home itself is in home.js)
 
-function stateLine(health) {
+export function stateLine(health) {
   if (!health.service.running)
     return {
       word: 'Stopped',
@@ -459,62 +473,8 @@ function stateLine(health) {
   return { word: 'Running', note: null, class: 'running' }
 }
 
-/** Pause and Resume are one place on the strip, so they share a key: focus stays on it when one becomes the other. */
-export const STRIP_BUTTON_KEY = 'action-strip'
-
-/** The status strip: whether PRowlet is running, what holds reviewing back, the queue and today's work. */
-export function statusStrip(health, now) {
-  const state = stateLine(health)
-  const holds = []
-  if (health.adminSwitchedOff) holds.push('An administrator switched Claude off for this account.')
-  if (health.breaker !== null) holds.push('Reviews are held after failing several times in a row.')
-  if (health.usageLimit !== null)
-    holds.push(
-      `Reviews wait for the Claude usage limit to end (${absoluteTime(health.usageLimit.until, { withZoneName: true })}).`,
-    )
-  if (health.throttle !== null) holds.push('Reviews wait out a rate limit.')
-  if (health.reserve !== null)
-    holds.push('Background checks wait for GitHub requests to come back.')
-  if (health.interrupted) holds.push('The service stopped while a review was running.')
-  const q = health.queue
-  const today = health.today
-  const cost =
-    today.costUsd === null
-      ? ''
-      : `, about ${dollars(today.costUsd)} at API prices${today.partial ? ' (some figures missing)' : ''}`
-  return panel(
-    'status-h',
-    'Status',
-    null,
-    h(
-      'div',
-      { class: `strip ${state.class}` },
-      h(
-        'p',
-        { class: 'state' },
-        h('span', { class: 'dot' }),
-        h('span', { class: 'state-word' }, state.word),
-      ),
-      state.note === null ? null : h('p', { class: 'meta' }, state.note),
-      health.lastCheckAt === null
-        ? null
-        : h('p', { class: 'meta' }, 'Last check ', timeNode(health.lastCheckAt, now)),
-      h(
-        'p',
-        { class: 'meta' },
-        `${q.reviewing} reviewing, ${q.queued} queued, ${q.backlog} in the backlog, ${q.failed} failed`,
-      ),
-      h('p', { class: 'meta' }, `Today: ${plural(today.reviews, 'review', 'reviews')}${cost}`),
-      holds.map((text) => h('p', { class: 'meta hold' }, text)),
-      health.paused === null
-        ? actionButton('pause', STRIP_BUTTON_KEY)
-        : actionButton('resume', STRIP_BUTTON_KEY),
-    ),
-  )
-}
-
 /** A panel: a small uppercase header, with a count when it has one, over its body. */
-function panel(id, title, count, ...body) {
+export function panel(id, title, count, ...body) {
   return h(
     'section',
     { class: 'panel', 'aria-labelledby': id },
@@ -524,11 +484,11 @@ function panel(id, title, count, ...body) {
 }
 
 /** The words that name a pull request in a list: "acme/api#412", or PRowlet itself for a notice that is about PRowlet. */
-const pullLabel = (repo, num) =>
+export const pullLabel = (repo, num) =>
   repo === null || repo === undefined ? 'PRowlet' : `${repo}#${num}`
 
 /** The name of a pull request as it is drawn in lists: the repository is cut when it is long, the number never is. */
-function pullTag(repo, num, extra = '') {
+export function pullTag(repo, num, extra = '') {
   const full = pullLabel(repo, num)
   const attrs = { class: `mono label ${extra}`.trim(), title: full }
   return repo === null || repo === undefined
@@ -536,70 +496,11 @@ function pullTag(repo, num, extra = '') {
     : h('span', attrs, h('span', { class: 'cut' }, repo), `#${num}`)
 }
 
-/**
- * A pull request's own text (its title) as a link to its screen here; plain text when it cannot be a link. Long text
- * is cut by the stylesheet and kept whole in `title`.
- */
-function pullText(repo, num, key, text, extra) {
-  const href = pullHref(repo, num)
-  const shown = text === '' ? pullLabel(repo, num) : text
-  const attrs = { class: `cut ${extra}`, title: shown }
-  return href === null
-    ? h('span', attrs, shown)
-    : h('a', { ...attrs, href, 'data-key': key }, shown)
-}
-
-function card(item, now) {
-  return h(
-    'li',
-    { class: 'item' },
-    h(
-      'div',
-      { class: 'item-main' },
-      pullText(item.repo, item.number, `card-${item.id}`, item.title, 'ttl'),
-      h(
-        'p',
-        { class: 'meta' },
-        pullTag(item.repo, item.number),
-        kindTag(item.kind, item.counts),
-        reviewTag(item.review),
-        item.why === null ? null : h('span', { class: 'why-text' }, item.why),
-        waitNode(item.at, now),
-      ),
-    ),
-    h(
-      'div',
-      { class: 'item-acts' },
-      githubLink(item.repo, item.number, `gh-${item.id}`),
-      pullActions(
-        item.repo,
-        item.number,
-        { review: `review-${item.id}`, dismiss: `dismiss-${item.id}` },
-        { dismiss: true },
-      ),
-    ),
-  )
-}
-
-function recentRow(item, now) {
-  const when = timeNode(item.at, now)
-  if (when !== null) when.attrs.title = absoluteTime(item.at)
-  return h(
-    'li',
-    { class: 'recent-row' },
-    pullTag(item.repo, item.number),
-    pullText(item.repo, item.number, `recent-${item.id}`, item.title, 'ttl'),
-    kindTag(item.kind, item.counts),
-    reviewTag(item.review),
-    h('span', { class: 'when' }, when),
-  )
-}
-
 /** What a list says when its cap cut older entries off. */
 export const OLDER_NOT_SHOWN = 'Older entries are not shown.'
 
 /** One quiet line for the items that left Needs you because a newer commit or review replaced them; null when none did. */
-function replacedLine(count) {
+export function replacedLine(count) {
   if (!Number.isInteger(count) || count < 1) return null
   const [which, verb] = count === 1 ? ['item was', 'it is'] : ['items were', 'they are']
   return h(
@@ -609,47 +510,22 @@ function replacedLine(count) {
   )
 }
 
-/** The Home screen from `/api/inbox`. */
-export function homeView(inbox, now) {
-  const waiting = inbox.needsYou
-  return [
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, 'Home'),
-    statusStrip(inbox.health, now),
-    panel(
-      'needs-h',
-      'Needs you',
-      waiting.length,
-      waiting.length === 0
-        ? h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.')
-        : h(
-            'ul',
-            { class: 'list' },
-            waiting.map((i) => card(i, now)),
-          ),
-      inbox.truncated
-        ? h(
-            'p',
-            { class: 'panel-text quiet' },
-            'Older items are not shown: only the newest 1000 are looked at.',
-          )
-        : null,
-      replacedLine(inbox.counts.replaced),
-    ),
-    panel(
-      'recent-h',
-      'Recent',
-      null,
-      inbox.recent.length === 0
-        ? h('p', { class: 'panel-text quiet' }, 'Nothing finished in the last 24 hours.')
-        : h(
-            'ul',
-            { class: 'list recent' },
-            inbox.recent.map((i) => recentRow(i, now)),
-          ),
-      inbox.recentTruncated ? h('p', { class: 'panel-text quiet' }, OLDER_NOT_SHOWN) : null,
-    ),
-  ]
-}
+/** The lists of the lists panel, in order. */
+export const HOME_LISTS = ['needs', 'changes', 'approved', 'none', 'failed']
+/** The groups of Needs you, in the order Home lists them. */
+export const HOME_GROUPS = [
+  'blockers',
+  'majors',
+  'minors',
+  'unrated',
+  'sensitive',
+  'too_big',
+  'disagreed',
+  'forks',
+  'other',
+]
+
+export const marker = (name) => h('span', { class: `mk ${name}`, 'aria-hidden': 'true' })
 
 /** What the live region says after a refresh. */
 export function liveSummary(inbox) {
@@ -706,7 +582,7 @@ export function tabBarView(hash, tabs = []) {
     h(
       'a',
       {
-        class: 'tab home',
+        class: 'tab start',
         href: '#/',
         'data-key': 'tab-home',
         'aria-current': route.name === 'home' ? 'page' : null,
@@ -824,10 +700,10 @@ export function owlWords(inbox) {
   return state === 'problem' || state === 'paused' ? barState(inbox.health).word : ''
 }
 
-/** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, and the last day's outcomes. */
+/** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, and the true counts of the last day's outcomes. */
 export function sideCounts(inbox) {
   const waiting = inbox.needsYou
-  const recent = (kind) => inbox.recent.filter((i) => i.kind === kind).length
+  const day = inbox.home.outcomes24h
   const repos = new Map()
   for (const item of [...waiting, ...inbox.recent]) {
     if (item.repo === null || item.repo === undefined) continue
@@ -843,10 +719,10 @@ export function sideCounts(inbox) {
     blockers: waiting.filter((i) => i.kind === 'draft_ready' && (i.counts?.blocker ?? 0) > 0)
       .length,
     yourCall: waiting.filter((i) => i.kind === 'needs_you').length,
-    approved: recent('approved'),
-    changesAsked: recent('posted'),
-    noFindings: recent('no_findings'),
-    failed: recent('failed'),
+    approved: day.approved,
+    changesAsked: day.changesAsked,
+    noFindings: day.noFindings,
+    failed: day.failed,
     repos: [...repos.entries()]
       .map(([repo, count]) => ({ repo, count }))
       .sort((a, b) => b.count - a.count || (a.repo < b.repo ? -1 : 1)),
@@ -877,12 +753,11 @@ export const NEXT_HREF = { people: '#/next/people', bots: '#/next/bots' }
 /**
  * The sidebar's lists: what waits on you, what PRowlet posted in the last day, the same waiting items by author (not
  * built yet), and the repositories. A list that has no screen of its own links to Home, which draws the same items.
- * The counts of the outcomes are of the newest finished reviews the inbox returns, and the waiting counts are of the
- * waiting items it returns, so a count whose list was cut shows a plus.
+ * The counts of the outcomes are the true counts of the last 24 hours; the waiting counts are of the waiting items the
+ * inbox returns, so a waiting count whose list was cut shows a plus.
  */
 export function sidebarView(inbox) {
   const c = sideCounts(inbox)
-  const cut = inbox.recentTruncated ? '+' : ''
   const waitCut = inbox.truncated ? '+' : ''
   const group = (id, title, ...rows) => [
     h('h2', { id, class: 'sh' }, title),
@@ -902,12 +777,12 @@ export function sidebarView(inbox) {
     ...group(
       'side-posted-h',
       'Posted, last 24 hours',
-      sideRow('side-approved', '#/', 'Approved', `${c.approved}${cut}`, 0, { marker: 'green' }),
-      sideRow('side-changes', '#/', 'Changes asked', `${c.changesAsked}${cut}`, 0, {
+      sideRow('side-approved', '#/', 'Approved', String(c.approved), 0, { marker: 'green' }),
+      sideRow('side-changes', '#/', 'Changes asked', String(c.changesAsked), 0, {
         marker: 'blue',
       }),
-      sideRow('side-none', '#/', 'No findings', `${c.noFindings}${cut}`, 0, { marker: 'grey' }),
-      sideRow('side-failed', '#/', 'Failed', `${c.failed}${cut}`, 0, { marker: 'coral' }),
+      sideRow('side-none', '#/', 'No findings', String(c.noFindings), 0, { marker: 'grey' }),
+      sideRow('side-failed', '#/', 'Failed', String(c.failed), 0, { marker: 'coral' }),
     ),
     ...group(
       'side-author-h',

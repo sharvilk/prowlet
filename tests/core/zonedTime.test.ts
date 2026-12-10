@@ -3,10 +3,12 @@ import { describe, it } from 'node:test'
 
 import {
   formatLocal,
+  hourStart,
   isValidTimeZone,
   localDay,
   minuteOfDay,
   nextLocalTime,
+  startOfLocalDay,
   wallInstants,
 } from '../../src/core/zonedTime.js'
 
@@ -107,5 +109,30 @@ describe('the next time the clock reads', () => {
       nextLocalTime(at('2026-10-24T00:00:00Z'), 'Europe/London', { hour: 9, minute: 0 }),
       at('2026-10-24T08:00:00Z'),
     )
+  })
+})
+
+describe('the start of a local day and of a clock hour', () => {
+  it('starts the day at local midnight, also on the days the clocks change', () => {
+    assert.equal(
+      startOfLocalDay(Date.parse('2026-06-10T15:00:00Z'), LA),
+      Date.parse('2026-06-10T07:00:00Z'),
+    )
+    // 2026-03-08 has 23 hours: midnight is still PST, so noon PDT is only 11 hours after it.
+    assert.equal(
+      startOfLocalDay(Date.parse('2026-03-08T19:00:00Z'), LA),
+      Date.parse('2026-03-08T08:00:00Z'),
+    )
+    // 2026-11-01 has 25 hours: noon PST is 13 hours after midnight PDT.
+    assert.equal(
+      startOfLocalDay(Date.parse('2026-11-01T20:00:00Z'), LA),
+      Date.parse('2026-11-01T07:00:00Z'),
+    )
+  })
+
+  it('starts the hour at the zone clock: :30 UTC for a zone with a half-hour offset', () => {
+    const now = Date.parse('2026-11-25T21:20:07.250Z')
+    assert.equal(hourStart(now, 'UTC'), Date.parse('2026-11-25T21:00:00Z'))
+    assert.equal(hourStart(now, 'Asia/Kolkata'), Date.parse('2026-11-25T20:30:00Z'))
   })
 })

@@ -2,6 +2,8 @@
 // at a fixed instant, so renders and key presses are the same on every run.
 
 import { refOf } from '../src/core/findingDismissals.js'
+import { homeView } from '../src/core/homeView.js'
+import { NO_NOTIFICATIONS } from '../src/core/views.js'
 import type { DashboardData } from '../src/core/tui-data.js'
 import type { Snapshot } from '../src/core/tui-state.js'
 import type { HealthView, InboxItem, PullView } from '../src/core/views.js'
@@ -149,6 +151,23 @@ export function snapshot(
       needsYou,
       recent,
       health: over.health ?? health(),
+      home: homeView({
+        now: NOW,
+        zone: 'UTC',
+        needsYou,
+        queuedAt: [],
+        backlog: 0,
+        reviewing: [],
+        next: [],
+        nextMore: 0,
+        arrivedAt: [],
+        reviewed: [],
+        outcomes24h: NO_NOTIFICATIONS,
+        today: NO_NOTIFICATIONS,
+        cost: { reviews: 0, costUsd: null, partial: false },
+        dailyCap: null,
+        authorOf: () => null,
+      }),
     },
     activity: [
       {

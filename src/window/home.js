@@ -1,0 +1,668 @@
+// Home: five numbers, the one alert, the lists with Needs you grouped by reason, and what PRowlet is doing. Every number
+// comes from `inbox.home` and `inbox.health`; a number the service could not compute honestly is not drawn. The shared
+// helpers and the frame around the screen are in render.js.
+import {
+  absoluteTime,
+  actionButton,
+  compact,
+  dollars,
+  githubLink,
+  h,
+  HOME_GROUPS,
+  HOME_LISTS,
+  kindTag,
+  marker,
+  number,
+  OLDER_NOT_SHOWN,
+  plural,
+  pullActions,
+  pullHref,
+  pullLabel,
+  pullName,
+  pullTag,
+  replacedLine,
+  timeNode,
+} from './render.js'
+
+/** The key of the Resume button in the alert, so focus stays on it across a redraw. */
+export const ALERT_BUTTON_KEY = 'action-alert'
+
+const LIST_WORDS = {
+  needs: 'Needs you',
+  changes: 'Changes asked',
+  approved: 'Approved',
+  none: 'No findings',
+  failed: 'Failed',
+}
+const LIST_MARKER = {
+  needs: 'amber',
+  changes: 'blue',
+  approved: 'green',
+  none: 'grey',
+  failed: 'coral',
+}
+/** The kind of finished review each list shows from the newest finished reviews. */
+const LIST_KIND = { changes: 'posted', approved: 'approved', none: 'no_findings', failed: 'failed' }
+const GROUP_WORDS = {
+  blockers: 'Blockers in drafts',
+  majors: 'Majors in drafts',
+  minors: 'Minor, nits and questions only',
+  unrated: 'No severity recorded',
+  sensitive: 'Sensitive or workflow files',
+  too_big: 'Too big to review in full',
+  disagreed: 'Verdict and findings disagreed',
+  forks: 'Forks and hidden text',
+  other: 'Other',
+}
+const GROUP_MARKER = {
+  blockers: 'coral',
+  majors: 'amber',
+  minors: 'green',
+  unrated: 'grey',
+  sensitive: 'amber',
+  too_big: 'amber2',
+  disagreed: 'amber3',
+  forks: 'coral',
+  other: 'grey',
+}
+/** What a group holds when its name does not say it. */
+const GROUP_HINT = {
+  unrated:
+    'Drafts whose findings carry no recorded severity, so PRowlet cannot say how serious they are.',
+  disagreed: 'A review whose verdict contradicts its own findings, so the verdict was not trusted.',
+  other:
+    'Every other reason PRowlet needs your call: facts it could not read, an author or viewer it could not identify or trust, a head that moved, or a gate that stopped the review.',
+}
+
+/** What the page remembers of Home between refreshes: the list on show, the groups opened (`null`: the first one) and the row menu open (its key, or null). */
+export function newHomeUi() {
+  return { list: 'needs', open: null, menu: null }
+}
+
+/** The state after a row menu opens (`open` true) or closes; a menu that is not the open one closing changes nothing. */
+export function setMenu(ui, key, open) {
+  if (typeof key !== 'string' || !key.startsWith('menu-')) return ui
+  if (open) return ui.menu === key ? ui : { ...ui, menu: key }
+  return ui.menu === key ? { ...ui, menu: null } : ui
+}
+
+/** The state after a list is chosen; unchanged for a name that is not one. */
+export function chooseList(ui, name) {
+  return HOME_LISTS.includes(name) ? { ...ui, list: name } : ui
+}
+
+/** The state after a group is opened or closed. Before any choice the first group is open, so closing it keeps the others closed. */
+export function toggleGroup(ui, key, inbox) {
+  if (!HOME_GROUPS.includes(key)) return ui
+  const open = ui.open ?? (inbox.home.groups.length === 0 ? [] : [inbox.home.groups[0].key])
+  return { ...ui, open: open.includes(key) ? open.filter((k) => k !== key) : [...open, key] }
+}
+
+/** A short length of time for a figure: "2 h 5 m", "48 m", "under 1 m". */
+export function compactDuration(ms) {
+  const minutes = Math.floor(Math.max(0, ms) / 60000)
+  if (minutes < 1) return 'under 1 m'
+  if (minutes < 60) return `${minutes} m`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} m`
+  const days = Math.floor(hours / 24)
+  return hours % 24 === 0 ? `${days} d` : `${days} d ${hours % 24} h`
+}
+
+/** How long ago, for a row: "22 m", "2 h", "3 d". */
+function rowAge(ms) {
+  const minutes = Math.floor(Math.max(0, ms) / 60000)
+  if (minutes < 1) return 'now'
+  if (minutes < 60) return `${minutes} m`
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h`
+  return `${Math.floor(minutes / (24 * 60))} d`
+}
+
+function kpi(label, value, ...rest) {
+  const [tone, note, line] = rest
+  return h(
+    'li',
+    { class: 'kpi' },
+    h('p', { class: 'kpi-l' }, label),
+    h(
+      'p',
+      { class: 'kpi-row' },
+      h('span', { class: tone === null ? 'kpi-v' : `kpi-v ${tone}` }, value),
+      note === null ? null : h('span', { class: 'kpi-n' }, note),
+    ),
+    line === null ? null : h('p', { class: 'kpi-s' }, line),
+  )
+}
+
+/** The five numbers; one that cannot be computed honestly (a median with no review, a cost nobody reported) is left out. */
+export function kpiStrip(inbox, now) {
+  const k = inbox.home.kpis
+  const cut = inbox.truncated ? '+' : ''
+  const fresh = k.needsYou.newLastHour
+  const oldest = k.queue.oldestQueuedAt
+  const today = k.today
+  const cells = [
+    kpi(
+      'Needs you',
+      `${number(k.needsYou.total)}${cut}`,
+      'amber',
+      fresh > 0 ? `${number(fresh)} new in the last hour` : null,
+      `${plural(k.needsYou.drafts, 'draft', 'drafts')} · ${k.needsYou.yourCall} your call`,
+    ),
+    kpi(
+      'Queue',
+      number(k.queue.queued),
+      null,
+      k.queue.backlog > 0 ? `${number(k.queue.backlog)} in the backlog` : null,
+      oldest === null
+        ? 'nothing is waiting'
+        : `oldest waiting ${compactDuration(now - Date.parse(oldest))}`,
+    ),
+    kpi(
+      'Reviewed in the last hour',
+      number(k.reviewed.lastHour),
+      null,
+      `${number(k.reviewed.arrivedLastHour)} arrived`,
+      'one review at a time',
+    ),
+    k.wait.medianMs === null
+      ? null
+      : kpi(
+          'Median wait',
+          compactDuration(k.wait.medianMs),
+          null,
+          'last 24 hours',
+          `request to review, ${plural(k.wait.reviews, 'review', 'reviews')}`,
+        ),
+    today.costUsd === null
+      ? kpi(
+          'Today',
+          number(today.reviews),
+          null,
+          today.dailyCap === null ? 'reviews started' : `of ${number(today.dailyCap)} allowed`,
+          'cost not reported',
+        )
+      : kpi(
+          'Today',
+          dollars(today.costUsd),
+          null,
+          today.partial ? '(some figures missing)' : null,
+          today.dailyCap === null
+            ? `${plural(today.reviews, 'review', 'reviews')} started`
+            : `${today.reviews} of ${today.dailyCap} reviews started`,
+        ),
+  ]
+  return h('ul', { class: 'kpis', 'aria-label': 'Key numbers' }, compact(cells))
+}
+
+const alertLink = (href, words, key) => h('a', { class: 'btn small', href, 'data-key': key }, words)
+
+/**
+ * The one alert, or null when nothing is off. In order: PRowlet not running, an administrator's switch-off, reviews
+ * held after failing in a row, the usage limit, a pause, a rate limit, background checks held for GitHub requests, then
+ * requests arriving much faster than reviews finish. Each says what and why, with at most two actions that exist.
+ */
+export function homeAlert(inbox) {
+  const health = inbox.health
+  let title = null
+  let text = ''
+  let actions = []
+  const resume = () => actionButton('resume', ALERT_BUTTON_KEY)
+  const activity = () => alertLink('#/activity', 'Open Activity', 'alert-activity')
+  const usage = () => alertLink('#/usage', 'Open Usage', 'alert-usage')
+  if (!health.service.running) {
+    title = 'PRowlet is not running.'
+    text = 'Nothing is being found or reviewed. Start it from the terminal with: prowlet start'
+    actions = [activity()]
+  } else if (health.adminSwitchedOff) {
+    title = 'Claude is switched off for this account.'
+    text = 'An administrator switched it off, so each review fails until it is switched back on.'
+    actions = [activity()]
+  } else if (health.breaker !== null) {
+    title = 'Reviews are held.'
+    text = 'Reviews failed several times in a row, so PRowlet stopped starting new ones.'
+    actions = [activity()]
+  } else if (health.usageLimit !== null) {
+    title = 'Reviews are waiting for the Claude usage limit.'
+    text = `The limit ends ${absoluteTime(health.usageLimit.until, { withZoneName: true })}; the queue goes on after that.`
+    actions = [usage(), health.paused === null ? null : resume()]
+  } else if (health.paused !== null) {
+    title = 'Reviewing is paused.'
+    text =
+      health.paused.by === 'you'
+        ? 'No review starts until you resume; requests are still found and queued.'
+        : 'PRowlet paused reviewing because the usage limit kept coming back; requests are still found and queued.'
+    actions = [resume(), health.paused.by === 'you' ? activity() : usage()]
+  } else if (health.throttle !== null) {
+    title = 'Reviews are waiting out a rate limit.'
+    text = 'Claude is limiting requests; reviews start again when the limit ends.'
+    actions = [activity()]
+  } else if (health.reserve !== null) {
+    title = 'Background checks are waiting for GitHub requests.'
+    text = 'PRowlet keeps some of its GitHub requests back; checks start again when they return.'
+    actions = [activity()]
+  } else if (inbox.home.growing !== null) {
+    const g = inbox.home.growing
+    title = 'Requests arrive faster than reviews finish.'
+    text = `${plural(g.arrived, 'request', 'requests')} arrived and ${plural(g.reviewed, 'review', 'reviews')} finished in the last ${plural(g.hours, 'hour', 'hours')}; ${inbox.home.kpis.queue.queued} wait in the queue.`
+    actions = [usage(), activity()]
+  }
+  if (title === null) return null
+  return h(
+    'section',
+    { class: 'alert', 'aria-labelledby': 'alert-h' },
+    h('p', { class: 'alert-text' }, h('strong', { id: 'alert-h' }, `${title} `), text),
+    h('div', { class: 'alert-acts' }, compact(actions)),
+  )
+}
+
+/** The row's own menu: Open in GitHub, Review again and (for an item that waits on you) Dismiss; null when the row has no pull request. */
+function rowMenu(repo, num, id, { dismiss, menu }) {
+  const link = githubLink(repo, num, `gh-${id}`)
+  if (link === null) return null
+  return h(
+    'details',
+    { class: 'row-menu', open: menu === `menu-${id}` ? 'open' : null },
+    h(
+      'summary',
+      { 'data-key': `menu-${id}`, class: 'btn small' },
+      'Actions',
+      h('span', { class: 'sr' }, ` for ${repo} number ${num}`),
+    ),
+    h(
+      'div',
+      { class: 'menu-pop' },
+      link,
+      pullActions(repo, num, { review: `review-${id}`, dismiss: `dismiss-${id}` }, { dismiss }),
+    ),
+  )
+}
+
+/** A row's title; its repository and number when the pull request has none. */
+const titleOf = (row) => (row.title === '' ? pullLabel(row.repo, row.number) : row.title)
+
+function groupRow(row, now, menu) {
+  const age = Date.parse(row.at)
+  return h(
+    'li',
+    { class: 'grp-row' },
+    pullName(row.repo, row.number, `ref-${row.id}`),
+    h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
+    h('span', { class: 'who cut' }, row.author ?? ''),
+    h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
+    rowMenu(row.repo, row.number, row.id, { dismiss: true, menu }),
+  )
+}
+
+/** The owner every repository on Home shares, or null when they differ (or there are none): the meta lines then leave the owner out. */
+export function sharedOwner(groups) {
+  const owners = new Set()
+  for (const g of groups) {
+    for (const r of g.repos) owners.add(r.repo.split('/')[0])
+    for (const r of g.rows) if (r.repo !== null) owners.add(r.repo.split('/')[0])
+  }
+  return owners.size === 1 ? [...owners][0] : null
+}
+
+function groupMeta(group, now, owner) {
+  const named = (repo) =>
+    owner !== null && repo.startsWith(`${owner}/`) ? repo.slice(owner.length + 1) : repo
+  const repos = group.repos.map((r) => `${named(r.repo)} ${r.count}`).join(' · ')
+  const oldest = `oldest ${compactDuration(now - Date.parse(group.oldestAt))}`
+  return repos === '' ? oldest : `${repos} · ${oldest}`
+}
+
+function groupBlock(group, now, isOpen, owner, menu) {
+  const name = GROUP_WORDS[group.key]
+  const first = group.rows[0]
+  const firstHref = first === undefined ? null : pullHref(first.repo, first.number)
+  return h(
+    'li',
+    { class: isOpen ? 'grp open' : 'grp' },
+    h(
+      'div',
+      { class: 'grp-h' },
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'grp-toggle',
+          'data-group': group.key,
+          'data-key': `group-${group.key}`,
+          'aria-expanded': isOpen ? 'true' : 'false',
+          'aria-controls': `grp-${group.key}`,
+        },
+        h('span', { class: 'chev', 'aria-hidden': 'true' }),
+        marker(GROUP_MARKER[group.key]),
+        h('span', { class: 'grp-name' }, name),
+        h('span', { class: 'grp-n' }, String(group.count)),
+        h('span', { class: 'grp-meta cut' }, groupMeta(group, now, owner)),
+      ),
+      firstHref === null
+        ? null
+        : h(
+            'a',
+            { class: 'btn small', href: firstHref, 'data-key': `first-${group.key}` },
+            'Open first',
+            h('span', { class: 'sr' }, ` in ${name}`),
+          ),
+    ),
+    isOpen
+      ? h(
+          'div',
+          { id: `grp-${group.key}`, class: 'grp-body' },
+          GROUP_HINT[group.key] === undefined
+            ? null
+            : h('p', { class: 'grp-hint' }, GROUP_HINT[group.key]),
+          h(
+            'ul',
+            { class: 'grp-rows', 'aria-label': name },
+            group.rows.map((r) => groupRow(r, now, menu)),
+          ),
+          group.more > 0 ? h('p', { class: 'grp-more' }, `${group.more} more in this group`) : null,
+        )
+      : null,
+  )
+}
+
+function needsBody(inbox, now, ui) {
+  const groups = inbox.home.groups
+  const open = ui.open ?? (groups.length === 0 ? [] : [groups[0].key])
+  const owner = sharedOwner(groups)
+  return [
+    groups.length === 0
+      ? h('p', { class: 'panel-text quiet' }, 'Nothing needs you right now.')
+      : h(
+          'ul',
+          { class: 'groups' },
+          groups.map((g) => groupBlock(g, now, open.includes(g.key), owner, ui.menu)),
+        ),
+    inbox.truncated
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          'Older items are not shown: only the newest 1000 are looked at.',
+        )
+      : null,
+    replacedLine(inbox.counts.replaced),
+  ]
+}
+
+function finishedRow(item, now, menu) {
+  const when = timeNode(item.at, now)
+  if (when !== null) when.attrs.title = absoluteTime(item.at)
+  return h(
+    'li',
+    { class: 'recent-row' },
+    pullTag(item.repo, item.number),
+    h('span', { class: 'cut ttl', title: titleOf(item) }, titleOf(item)),
+    kindTag(item.kind, item.counts),
+    h('span', { class: 'when' }, when),
+    rowMenu(item.repo, item.number, item.id, { dismiss: false, menu }),
+  )
+}
+
+function finishedBody(inbox, now, list, menu) {
+  const rows = inbox.recent.filter((i) => i.kind === LIST_KIND[list])
+  return [
+    rows.length === 0
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          inbox.recent.length === 0
+            ? 'Nothing finished in the last 24 hours.'
+            : 'Nothing here in the last 24 hours.',
+        )
+      : h(
+          'ul',
+          { class: 'list recent' },
+          rows.map((i) => finishedRow(i, now, menu)),
+        ),
+    inbox.recentTruncated ? h('p', { class: 'panel-text quiet' }, OLDER_NOT_SHOWN) : null,
+  ]
+}
+
+function listCount(inbox, name) {
+  const c = inbox.home.outcomes24h
+  const n = {
+    needs: inbox.home.kpis.needsYou.total,
+    changes: c.changesAsked,
+    approved: c.approved,
+    none: c.noFindings,
+    failed: c.failed,
+  }[name]
+  return name === 'needs' && inbox.truncated ? `${n}+` : String(n)
+}
+
+function listsPanel(inbox, now, ui) {
+  const list = HOME_LISTS.includes(ui.list) ? ui.list : 'needs'
+  return h(
+    'section',
+    { class: 'panel lists', 'aria-labelledby': 'lists-h' },
+    h('h2', { id: 'lists-h', class: 'sr' }, 'Lists'),
+    h(
+      'div',
+      { class: 'list-tabs' },
+      h(
+        'div',
+        {
+          class: 'list-tabs-in',
+          role: 'group',
+          'aria-label': 'Lists, counts are for the last 24 hours',
+        },
+        HOME_LISTS.map((name) =>
+          h(
+            'button',
+            {
+              type: 'button',
+              class: name === list ? 'ltab on' : 'ltab',
+              'data-list': name,
+              'data-key': `list-${name}`,
+              'aria-pressed': name === list ? 'true' : 'false',
+            },
+            marker(LIST_MARKER[name]),
+            h('span', { class: 'ltab-name' }, LIST_WORDS[name]),
+            h('span', { class: 'ltab-n' }, listCount(inbox, name)),
+          ),
+        ),
+      ),
+      h(
+        'a',
+        { class: 'view-all', href: '#/activity', 'data-key': 'view-all' },
+        `View all ${listCount(inbox, list)}`,
+        h('span', { class: 'sr' }, ` in ${LIST_WORDS[list]}, opens Activity`),
+      ),
+    ),
+    list === 'needs' ? needsBody(inbox, now, ui) : finishedBody(inbox, now, list, ui.menu),
+  )
+}
+
+/** How long ago a job started or was found: short on screen, in words for a screen reader, the time itself on hover. */
+function elapsed(verb, iso, now) {
+  return h(
+    'span',
+    { class: 'when', title: `${verb} ${absoluteTime(iso)}` },
+    h('span', { class: 'sr' }, `${verb} `),
+    compactDuration(now - Date.parse(iso)),
+    h('span', { class: 'sr' }, ' ago'),
+  )
+}
+
+function reviewingPanel(inbox, now) {
+  const home = inbox.home
+  const running = home.reviewing
+  const held = inbox.health.paused !== null ? 'Reviews are paused.' : null
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'now-h' },
+    h('h2', { id: 'now-h', class: 'ph' }, 'Reviewing now'),
+    running.length === 0
+      ? h('p', { class: 'panel-text quiet' }, 'Nothing is being reviewed right now.')
+      : h(
+          'ul',
+          { class: 'now-rows' },
+          running.map((j, i) =>
+            h(
+              'li',
+              { class: 'now-row' },
+              pullName(j.repo, j.number, `now-${i}`),
+              elapsed('started', j.at, now),
+              h('span', { class: 'cut ttl', title: j.title }, j.title),
+            ),
+          ),
+        ),
+    running.length === 0
+      ? null
+      : h(
+          'p',
+          { class: 'panel-text quiet' },
+          'PRowlet records each pass when its review ends, so the pass in progress is not shown.',
+        ),
+    home.next.length === 0
+      ? null
+      : h(
+          'div',
+          { class: 'next' },
+          h('p', { class: 'next-h' }, held === null ? 'Next in line' : `Next in line. ${held}`),
+          h(
+            'ul',
+            { class: 'now-rows' },
+            home.next.map((j, i) =>
+              h(
+                'li',
+                { class: 'now-row' },
+                pullName(j.repo, j.number, `next-${i}`),
+                elapsed('found', j.at, now),
+                h('span', { class: 'cut ttl', title: j.title }, j.title),
+              ),
+            ),
+          ),
+          home.nextMore > 0
+            ? h('p', { class: 'grp-more' }, `and ${home.nextMore} more queued`)
+            : null,
+        ),
+  )
+}
+
+/** The words a screen reader gets for one hour of the chart. */
+export function chartWords(bucket) {
+  const words = `Arrived ${bucket.arrived}, reviewed ${bucket.reviewed} at ${bucket.label}`
+  return bucket.partial ? `${words}, hour still in progress` : words
+}
+
+const STEPS = 20
+/** How many of the `STEPS` a figure fills: a figure above zero fills at least one, so a small one is still seen. */
+export const step = (n, max) =>
+  n <= 0 || max <= 0 ? 0 : Math.max(1, Math.round((n / max) * STEPS))
+
+function chartPanel(inbox) {
+  const chart = inbox.home.chart
+  const max = Math.max(0, ...chart.flatMap((b) => [b.arrived, b.reviewed]))
+  const hours = chart.length
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'chart-h' },
+    h(
+      'h2',
+      { id: 'chart-h', class: 'ph' },
+      'Arrived vs reviewed',
+      h('span', { class: 'ph-n' }, 'per hour'),
+    ),
+    max === 0
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          `No request arrived and no review finished in the last ${hours} hours.`,
+        )
+      : [
+          h(
+            'ul',
+            { class: 'chart', 'aria-label': `Arrived and reviewed per hour, last ${hours} hours` },
+            chart.map((b, i) =>
+              h(
+                'li',
+                { class: b.partial ? 'col partial' : 'col' },
+                h('span', { class: 'sr' }, chartWords(b)),
+                h(
+                  'span',
+                  { class: 'bars', 'aria-hidden': 'true' },
+                  h('span', { class: `bar arr h${step(b.arrived, max)}` }),
+                  h('span', { class: `bar rev h${step(b.reviewed, max)}` }),
+                ),
+                h(
+                  'span',
+                  { class: 'hr', 'aria-hidden': 'true' },
+                  i % 2 === 0 ? b.label.replace(/:00$/, '') : '',
+                ),
+              ),
+            ),
+          ),
+          h('p', { class: 'legend' }, marker('grey'), 'Arrived', marker('green'), 'Reviewed'),
+        ],
+  )
+}
+
+const DONE_ROWS = [
+  ['changesAsked', 'Changes asked', 'blue'],
+  ['approved', 'Approved', 'green'],
+  ['draftsLeft', 'Drafts left', 'green'],
+  ['noFindings', 'No findings', 'grey'],
+  ['yourCall', 'Your call', 'amber'],
+  ['failed', 'Failed', 'coral'],
+]
+
+function donePanel(inbox) {
+  const done = inbox.home.doneToday
+  const total = DONE_ROWS.reduce((sum, [key]) => sum + done[key], 0)
+  const max = Math.max(...DONE_ROWS.map(([key]) => done[key]))
+  return h(
+    'section',
+    { class: 'panel', 'aria-labelledby': 'done-h' },
+    h('h2', { id: 'done-h', class: 'ph' }, `Done today · ${number(total)}`),
+    total === 0
+      ? h('p', { class: 'panel-text quiet' }, 'Nothing finished today.')
+      : h(
+          'ul',
+          { class: 'done-rows' },
+          DONE_ROWS.map(([key, words, tone]) =>
+            h(
+              'li',
+              { class: 'done-row' },
+              h('span', { class: 'done-l' }, words),
+              h(
+                'span',
+                { class: 'track', 'aria-hidden': 'true' },
+                h('span', { class: `fill ${tone} w${step(done[key], max)}` }),
+              ),
+              h('span', { class: 'done-n' }, number(done[key])),
+            ),
+          ),
+        ),
+  )
+}
+
+/** The Home screen from `/api/inbox`; `ui` is what the page remembers (the list on show, the groups opened). */
+export function homeView(inbox, now, ui = newHomeUi()) {
+  const alert = homeAlert(inbox)
+  return [
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'sr' }, 'Home'),
+    h(
+      'div',
+      { class: 'home' },
+      kpiStrip(inbox, now),
+      alert,
+      h(
+        'div',
+        { class: 'home-grid' },
+        h('div', { class: 'home-main' }, listsPanel(inbox, now, ui)),
+        h(
+          'div',
+          { class: 'home-side' },
+          reviewingPanel(inbox, now),
+          chartPanel(inbox),
+          donePanel(inbox),
+        ),
+      ),
+    ),
+  ]
+}

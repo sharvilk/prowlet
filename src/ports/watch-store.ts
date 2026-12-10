@@ -478,6 +478,16 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX dismissed_findings_by_pull ON dismissed_findings (repo, number, id);
   CREATE UNIQUE INDEX dismissed_findings_live ON dismissed_findings (repo, number, fingerprint) WHERE revoked_at IS NULL;
   `,
+  // Version 20: the window's Home reads what happened in the last day: jobs found, jobs finished and notifications
+  // written, each by time, so each read follows its window and not the table. A job that entered as backlog stays
+  // marked after it is promoted, so the first start's listing is never counted as requests found.
+  `
+  ALTER TABLE jobs ADD COLUMN entered_backlog INTEGER NOT NULL DEFAULT 0;
+  UPDATE jobs SET entered_backlog = 1 WHERE state = 'backlog';
+  CREATE INDEX jobs_by_created ON jobs (created_at, id);
+  CREATE INDEX jobs_by_finish ON jobs (state, updated_at, id);
+  CREATE INDEX notifications_by_time ON notifications (created_at, id);
+  `,
 ]
 
 /** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
@@ -619,6 +629,14 @@ function toReviewRecord(row: Row): StoredReviewRecord {
 export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, posted_head, repository_id, outcome_at, approval_settled_at FROM jobs
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL
          ORDER BY outcome_at, id`
+
+/** The statements behind `listArrivals`, `listFinishedReviews` and `countNotificationsSince`; exported so a test can read their query plans. */
+export const LIST_ARRIVALS_SQL =
+  'SELECT created_at FROM jobs WHERE created_at >= ? AND entered_backlog = 0 ORDER BY created_at, id'
+export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, created_at AS requested, asked, promoted
+   FROM jobs WHERE state = 'done' AND dry = 0 AND updated_at >= ? ORDER BY updated_at, id`
+export const COUNT_NOTIFICATIONS_SQL = `SELECT kind, COUNT(*) AS n FROM notifications
+  WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind <> 'reminder' GROUP BY kind`
 
 /** The statement behind `listPullJobs`; exported so a test can read its query plan. */
 export const LIST_PULL_JOBS_SQL =
@@ -1183,21 +1201,22 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           // The head came back (a force-push undone) or a refusal was lifted (a label removed): its
           // old, superseded or dropped row is waiting again.
           run(
-            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, owner_requested = MAX(owner_requested, ?), request_spent = MAX(request_spent, ?), asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, owner_requested = MAX(owner_requested, ?), request_spent = MAX(request_spent, ?), asked = MAX(asked, ?), entered_backlog = MAX(entered_backlog, ?), updated_at = ? WHERE id = ?`,
             state,
             promoted,
             job.rereview === true ? 1 : 0,
             ownerRequested,
             requestSpent,
             carried,
+            state === 'backlog' ? 1 : 0,
             now,
             existing['id'] as number,
           )
           return { job: 'inserted', dropped: 0 }
         }
         run(
-          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, owner_requested, request_spent, asked, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, owner_requested, request_spent, asked, entered_backlog, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           job.repo,
           job.number,
           job.headSha,
@@ -1213,6 +1232,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           ownerRequested,
           requestSpent,
           carried,
+          state === 'backlog' ? 1 : 0,
           now,
           now,
         )
@@ -2285,6 +2305,36 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           ? all('SELECT * FROM pass_usage ORDER BY at, id')
           : all('SELECT * FROM pass_usage WHERE at >= ? ORDER BY at, id', since)
       return rows.map(toPassUsage)
+    },
+
+    listArrivals(since) {
+      return all(LIST_ARRIVALS_SQL, since).map((row) => row['created_at'] as number)
+    },
+
+    listFinishedReviews(since) {
+      return all(LIST_FINISHED_REVIEWS_SQL, since).map((row) => ({
+        at: row['at'] as number,
+        waitMs:
+          (row['asked'] as number) > 0 || row['promoted'] === 1
+            ? null
+            : Math.max(0, (row['at'] as number) - (row['requested'] as number)),
+      }))
+    },
+
+    countNotificationsSince(since) {
+      const counts = {
+        draft_ready: 0,
+        needs_you: 0,
+        no_findings: 0,
+        approved: 0,
+        posted: 0,
+        failed: 0,
+      }
+      for (const row of all(COUNT_NOTIFICATIONS_SQL, since)) {
+        const kind = row['kind'] as keyof typeof counts
+        if (Object.hasOwn(counts, kind)) counts[kind] = Number(row['n'])
+      }
+      return counts
     },
 
     listEvents(limit: number): StoredEvent[] {

@@ -16,6 +16,8 @@
 import { breakerHold, readBreaker } from './breaker.js'
 import { describeLinks, describeSettings } from './config.js'
 import type { ProwletConfig } from './config.js'
+import { homeDocument, homeView, NEXT_JOBS } from './homeView.js'
+import type { HomeDocument, HomeJob, HomeView } from './homeView.js'
 import { cleanLine, LIMITS } from './notifyEvent.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import type { StoredNotification } from './notifications.js'
@@ -28,7 +30,7 @@ import { attemptsOf, totalsOf } from './usageReport.js'
 import type { UsageAttempt } from './usageReport.js'
 import type { UsageTotals } from './usage.js'
 import type { FindingsView } from './findingDismissals.js'
-import type { StoredOutcome, WatchStore } from './watch-ports.js'
+import type { NotificationCounts, StoredOutcome, WatchStore } from './watch-ports.js'
 import type {
   QueuedJob,
   QueueState,
@@ -36,7 +38,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from './watch-types.js'
-import { localDay } from './zonedTime.js'
+import { localDay, startOfLocalDay } from './zonedTime.js'
 
 /** The version of the JSON `prowlet inbox --json` prints; it changes only when a field is removed or its meaning changes. */
 export const INBOX_VERSION = 1
@@ -232,11 +234,25 @@ export function reviewHold(state: WatchState, now: number): 'paused' | 'usage_li
   return limit !== null && !limit.cleared && limit.until > now ? 'usage_limit' : null
 }
 
+/** The queued jobs in the order the store claims them: jobs that never failed first (the owner's asks ahead), then the ones that failed, the one that failed longest ago first, then oldest first. */
+export function claimOrder(jobs: readonly QueuedJob[]): QueuedJob[] {
+  return jobs
+    .filter((j) => j.state === 'queued')
+    .sort(
+      (a, b) =>
+        Number(a.lastFailedAt !== null) - Number(b.lastFailedAt !== null) ||
+        (a.lastFailedAt ?? 0) - (b.lastFailedAt ?? 0) ||
+        Number(b.promoted) - Number(a.promoted) ||
+        a.createdAt - b.createdAt ||
+        a.id - b.id,
+    )
+}
+
 /**
  * The review of one pull request from the jobs, which may be any list that holds every queued and reviewing job:
  * a job being reviewed wins over a queued one. The place counts the queued jobs claimed before this one, in the
  * store's claim order: jobs that never failed first (the ones the owner asked for ahead of the rest), then the ones
- * that failed, the one that failed longest ago first, then oldest first.
+ * that failed, the one that failed longest ago first, then oldest first (`claimOrder`).
  */
 export function reviewNow(
   jobs: readonly QueuedJob[],
@@ -247,16 +263,7 @@ export function reviewNow(
   if (jobs.some((j) => j.state === 'reviewing' && j.repo === repo && j.number === number)) {
     return { state: 'reviewing' }
   }
-  const queued = jobs
-    .filter((j) => j.state === 'queued')
-    .sort(
-      (a, b) =>
-        Number(a.lastFailedAt !== null) - Number(b.lastFailedAt !== null) ||
-        (a.lastFailedAt ?? 0) - (b.lastFailedAt ?? 0) ||
-        Number(b.promoted) - Number(a.promoted) ||
-        a.createdAt - b.createdAt ||
-        a.id - b.id,
-    )
+  const queued = claimOrder(jobs)
   const at = queued.findIndex((j) => j.repo === repo && j.number === number)
   if (at < 0) return null
   return held === null
@@ -303,6 +310,31 @@ export type InboxInput = {
   jobs: readonly QueuedJob[]
   state: WatchState
   now: number
+  /** What Home reads beyond the lists; absent in a caller that has none (every figure then counts nothing). */
+  home?: HomeSource
+}
+
+/** The records behind Home's numbers (`readInbox` reads them with bounded queries). */
+export type HomeSource = {
+  zone: string
+  /** When requests were found in the last day; jobs that entered as backlog (the first start's listing) are left out. */
+  arrivedAt: readonly number[]
+  /** The reviews finished in the last day, dry runs left out. */
+  reviewed: readonly { at: number; waitMs: number | null }[]
+  outcomes24h: NotificationCounts
+  today: NotificationCounts
+  dailyCap: number | null
+  /** Who wrote a pull request, from its newest job; asked for the rows Home lists only. */
+  authorOf: (repo: string, number: number) => string | null
+}
+
+export const NO_NOTIFICATIONS: NotificationCounts = {
+  draft_ready: 0,
+  needs_you: 0,
+  no_findings: 0,
+  approved: 0,
+  posted: 0,
+  failed: 0,
 }
 
 export type InboxView = {
@@ -325,6 +357,8 @@ export type InboxView = {
   needsYou: InboxItem[]
   recent: InboxItem[]
   health: HealthView
+  /** What Home shows beyond the lists: the five numbers, growth, the chart, true counts and the groups. */
+  home: HomeView
 }
 
 const stamp = (n: StoredNotification): number => n.notifiedAt ?? n.createdAt
@@ -430,6 +464,41 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     .filter((n) => !n.dry && RECENT_KINDS.includes(n.kind) && now - stamp(n) <= RECENT_WINDOW_MS)
     .sort(newestFirst)
   const recent = recentAll.slice(0, RECENT_MAX)
+  const source = input.home
+  const needsYou = live.map((n) => itemOf(n, now, jobs, hold))
+  const homeJob = (j: QueuedJob): HomeJob => ({
+    repo: cleanRepo(j.repo) ?? j.repo,
+    number: j.number,
+    title: cleanText(j.title, LIMITS.prTitle),
+    at: j.state === 'reviewing' ? j.updatedAt : waitingSince(j),
+    url: pullRequestLink(j.repo, j.number),
+  })
+  const queued = claimOrder(jobs)
+  const waitingSince = (j: QueuedJob): number => (j.promoted ? j.updatedAt : j.createdAt)
+  const home = homeView({
+    now,
+    zone: source?.zone ?? 'UTC',
+    needsYou,
+    queuedAt: queued.map(waitingSince),
+    backlog: jobs.filter((j) => j.state === 'backlog').length,
+    reviewing: jobs.filter((j) => j.state === 'reviewing').map(homeJob),
+    next: queued.slice(0, NEXT_JOBS).map(homeJob),
+    nextMore: Math.max(0, queued.length - NEXT_JOBS),
+    arrivedAt: source?.arrivedAt ?? [],
+    reviewed: source?.reviewed ?? [],
+    outcomes24h: source?.outcomes24h ?? NO_NOTIFICATIONS,
+    today: source?.today ?? NO_NOTIFICATIONS,
+    cost: {
+      reviews: health.today.reviews,
+      costUsd: health.today.costUsd,
+      partial: health.today.partial,
+    },
+    dailyCap: source?.dailyCap ?? null,
+    authorOf: (repo, number) => {
+      const author = source?.authorOf(repo, number) ?? null
+      return author === null ? null : cleanText(author, LIMITS.repo)
+    },
+  })
   return {
     version: INBOX_VERSION,
     generatedAt: now,
@@ -440,15 +509,28 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
     },
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
     recentTruncated: recentAll.length > RECENT_MAX,
-    needsYou: live.map((n) => itemOf(n, now, jobs, hold)),
+    needsYou,
     recent: recent.map((n) => itemOf(n, now, jobs, hold)),
     health,
+    home,
   }
 }
 
 /** The store reads `readInbox` makes. */
 export type InboxStore = HealthStore &
-  Pick<WatchStore, 'listRecent' | 'listInboxCandidates' | 'listSupersedingNotifications'>
+  Pick<
+    WatchStore,
+    | 'listRecent'
+    | 'listInboxCandidates'
+    | 'listSupersedingNotifications'
+    | 'listArrivals'
+    | 'listFinishedReviews'
+    | 'countNotificationsSince'
+    | 'listPullJobs'
+  >
+
+/** Home's figures look back this far (the tab counts, the median wait and the chart's data). */
+export const HOME_WINDOW_MS = DAY_MS
 
 /** `inboxView` over what the store holds: `prowlet inbox` and the local API both read the inbox through here. */
 export function readInbox(
@@ -456,19 +538,32 @@ export function readInbox(
   lock: HealthInput['lock'],
   zone: string,
   now: number,
+  /** The owner's daily review cap (`schedule.daily_cap`); null for none. */
+  dailyCap: number | null = null,
   /** The newest `INBOX_ROWS` notification rows when the caller has read them already. */
   rows: readonly StoredNotification[] = store.listRecent(INBOX_ROWS),
 ): InboxView {
   const health = readHealth(store, lock, zone, now)
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
+  const state = store.getState()
+  const dayStart = startOfLocalDay(now, zone)
   return inboxView(
     {
       notifications: rows,
       waiting,
       superseding: store.listSupersedingNotifications(waiting),
       jobs: store.listJobs(['queued', 'backlog', 'reviewing']),
-      state: store.getState(),
+      state,
       now,
+      home: {
+        zone,
+        arrivedAt: store.listArrivals(now - HOME_WINDOW_MS),
+        reviewed: store.listFinishedReviews(now - HOME_WINDOW_MS),
+        outcomes24h: store.countNotificationsSince(now - HOME_WINDOW_MS),
+        today: store.countNotificationsSince(dayStart),
+        dailyCap,
+        authorOf: (repo, number) => store.listPullJobs(repo, number, 1)[0]?.author ?? null,
+      },
     },
     health,
   )
@@ -506,8 +601,12 @@ export function healthDocument(health: HealthView): HealthDocument {
 }
 
 /** The document `prowlet inbox --json` prints: the view with every absolute time as ISO 8601 text; `ageMs` stays a number. */
-export type InboxDocument = Omit<InboxView, 'generatedAt' | 'needsYou' | 'recent' | 'health'> & {
+export type InboxDocument = Omit<
+  InboxView,
+  'generatedAt' | 'needsYou' | 'recent' | 'health' | 'home'
+> & {
   generatedAt: string
+  home: HomeDocument
   needsYou: (Omit<InboxItem, 'at'> & { at: string })[]
   recent: (Omit<InboxItem, 'at'> & { at: string })[]
   health: HealthDocument
@@ -525,6 +624,7 @@ export function inboxDocument(view: InboxView): InboxDocument {
     needsYou: view.needsYou.map(itemDocument),
     recent: view.recent.map(itemDocument),
     health: healthDocument(view.health),
+    home: homeDocument(view.home),
   }
 }
 
