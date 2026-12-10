@@ -116,7 +116,7 @@ async function report({ config, store, context }: State): Promise<number> {
     row(
       'today',
       cap === null
-        ? `${usedToday.reviews} reviews, no daily cap`
+        ? `${usedToday.reviews} ${usedToday.reviews === 1 ? 'review' : 'reviews'}, no daily cap`
         : `${usedToday.reviews} of ${cap} reviews (max_reviews_per_day in config.toml)`,
     ),
   )

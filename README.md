@@ -483,9 +483,10 @@ prowlet inbox   2 need you
   notice about another head, a later item for the same pull request, or a review queued later for another head; an
   older notice for a condition that a newer notice stands for is hidden the same way. The count of hidden items is
   `counts.superseded`: items whose pull request moved on, or for which a newer notice for the same condition stands.
-  Those lookups read the store by pull request, so a superseded item does not come back however many newer rows exist.
+  `counts.replaced` is the part of it that a newer commit or a newer review replaced (a condition raised twice is not
+  counted there), and Home shows one quiet line with it. Those lookups read the store by pull request, so a superseded item does not come back however many newer rows exist.
 - **Recent** is the approved, "no findings", posted (a Comment review PRowlet posted) and failed outcomes of the last 24
-  hours, newest first, at most 10. Dry runs are never listed.
+  hours, newest first, at most 10; `recentTruncated` says more fell in that day. Dry runs are never listed.
 - A pull request's title is written by someone else, so it is shown cleaned (one line, no invisible or control
   characters, secrets replaced with `REDACTED-...`, cut to 150 characters) and in quotation marks. The link is built from
   the stored repository and number only. Every other sentence is PRowlet's own fixed wording.
@@ -497,7 +498,7 @@ ISO 8601 text (`2026-11-25T21:00:00.000Z`, as in `prowlet usage --json`) for eve
 - `"version": 1` changes only when a field is removed or its meaning changes.
 - Consumers must ignore fields and `kind` values they do not know.
 - An item's `counts` lists only the severities found (a missing key means none) and is null when it has none; the
-  top-level `counts` always has `needsYou` and `superseded`.
+  top-level `counts` always has `needsYou`, `superseded` and `replaced`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -505,7 +506,9 @@ ISO 8601 text (`2026-11-25T21:00:00.000Z`, as in `prowlet usage --json`) for eve
 | `generatedAt` | text | when it was made, ISO 8601 |
 | `counts.needsYou` | number | the length of `needsYou` |
 | `counts.superseded` | number | waiting items hidden because their pull request moved on or a newer notice for the same condition stands |
+| `counts.replaced` | number | the part of `counts.superseded` that a newer commit or a newer review replaced; a condition raised twice is not counted |
 | `truncated` | boolean | true when the list was cut at the newest 1000 untouched draft-ready and needs-you rows; older ones are not shown |
+| `recentTruncated` | boolean | true when more than 10 outcomes fell in the last day, so the older ones are not in `recent` |
 | `needsYou` | list | what waits on you, newest first (items below) |
 | `recent` | list | the last day's outcomes, newest first, at most 10 (items below) |
 | `health` | object | PRowlet's own state (below) |
@@ -544,7 +547,7 @@ An item of `needsYou` or `recent`:
 An example, with invented repositories:
 
 ```json
-{"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0},"truncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
+{"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0,"replaced":0},"truncated":false,"recentTruncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
 ```
 
 ## Dismissing an item

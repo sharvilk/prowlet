@@ -7,7 +7,14 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { main } from '../../src/core/cli.js'
 import { DISMISS_LOG_DETAIL } from '../../src/core/command-dismiss.js'
-import { NO_TERMINAL_LINE, REFRESH_MS, colorMode, uiCommand } from '../../src/core/command-ui.js'
+import {
+  ACTIVITY_ROWS,
+  NO_TERMINAL_LINE,
+  REFRESH_MS,
+  colorMode,
+  uiCommand,
+} from '../../src/core/command-ui.js'
+import { PULL_NOTIFICATION_ROWS } from '../../src/core/views.js'
 import type { NewNotification } from '../../src/core/notifications.js'
 import type { Ports, Ran, Screen, StopSignal } from '../../src/core/ports.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from '../../src/core/tui-sequences.js'
@@ -380,6 +387,62 @@ describe('prowlet tui drawing and leaving', () => {
     await rig.stop()
   })
 
+  it('shows the detail of a pull request from its own records, however much newer there is about the others', async () => {
+    seed()
+    store.addEvent(
+      {
+        kind: 'dismissed',
+        repo: 'acme/api',
+        number: 412,
+        headSha: null,
+        detail: 'ancient marker of this pull request',
+      },
+      T0 - 5 * HOUR,
+    )
+    for (let n = 1; n <= PULL_NOTIFICATION_ROWS + 1; n++) {
+      store.raiseNotification(
+        row({ kind: 'no_findings', repo: 'acme/web', number: 1000 + n, createdAt: T0 - HOUR }),
+      )
+    }
+    for (let n = 1; n <= ACTIVITY_ROWS + 1; n++) {
+      store.addEvent(
+        { kind: 'pass', repo: 'acme/web', number: 1000 + n, headSha: null, detail: `row ${n}` },
+        T0 - HOUR,
+      )
+    }
+    const rig = await start()
+    await opened(rig)
+    rig.screen.press('\r')
+    await shows(rig, 'PRowlet pull request')
+    await shows(rig, 'ancient marker of this pull request')
+    await rig.stop()
+  })
+
+  it('says older entries are not shown on the activity screen only when more than the cap exist', async () => {
+    seed()
+    const add = (n: number): void =>
+      store.addEvent(
+        { kind: 'pass', repo: null, number: null, headSha: null, detail: `row ${n}` },
+        T0 - HOUR + n,
+      )
+    for (let n = 1; n <= ACTIVITY_ROWS; n++) add(n)
+    const exact = await start()
+    await opened(exact)
+    exact.screen.resize(80, ACTIVITY_ROWS + 20)
+    exact.screen.press('a')
+    await shows(exact, 'PRowlet activity')
+    await shows(exact, 'row 1 ')
+    assert.ok(!frameHas(exact, 'older entries are not shown'), 'exactly the cap is everything')
+    await exact.stop()
+    add(0)
+    const cut = await start()
+    await opened(cut)
+    cut.screen.resize(80, ACTIVITY_ROWS + 20)
+    cut.screen.press('a')
+    await shows(cut, 'older entries are not shown')
+    await cut.stop()
+  })
+
   it('leaves on Ctrl-C with 130, the terminal restored', async () => {
     seed()
     const rig = await start()
@@ -698,6 +761,35 @@ describe('prowlet tui keys that act, through the same commands', () => {
       ),
     )
     assert.ok(!frameHas(rig, 'acme/api#412  '), 'the item left the list')
+    await rig.stop()
+  })
+
+  it('d then y from the detail screen keeps the answer of the command after the refresh', async () => {
+    seed()
+    const rig = await start()
+    await opened(rig)
+    rig.screen.press('\r')
+    await shows(rig, 'waiting')
+    rig.screen.press('d')
+    await shows(rig, '(y/n)')
+    let reads = 0
+    const real = store.listInboxCandidates.bind(store)
+    store.listInboxCandidates = ((...args: Parameters<typeof real>) => {
+      reads++
+      return real(...args)
+    }) as typeof real
+    rig.screen.press('y')
+    await shows(rig, 'dismissed acme/api#412 from your inbox on this Mac only')
+    const before = reads
+    rig.sleeper.tick()
+    await waitFor(() => reads > before, 'a refresh after the answer')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.ok(
+      frameHas(rig, 'dismissed acme/api#412 from your inbox on this Mac only'),
+      rig.screen.frame().join('\n'),
+    )
+    assert.ok(!frameHas(rig, 'no longer on the list'), 'the answer was not replaced')
+    store.listInboxCandidates = real
     await rig.stop()
   })
 
