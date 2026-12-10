@@ -14,6 +14,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from './watch-types.js'
+import type { Severity } from './findings.js'
 import type { Limits } from './limits.js'
 import type { PassUsage } from './usage.js'
 import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
@@ -61,12 +62,18 @@ export type NewJob = Omit<
   | 'findings'
   | 'dry'
   | 'rereview'
+  | 'ownerRequested'
+  | 'requestSpent'
   | 'asked'
   | 'promoted'
   | 'lastFailedAt'
 > & {
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" only. Absent means false. */
   rereview?: boolean
+  /** With `rereview`: the job it follows was requested by the owner (see `QueuedJob.ownerRequested`). Absent means false; a job that is not a re-review always counts as requested. */
+  ownerRequested?: boolean
+  /** With `rereview`: the job it follows posted or approved, which took the owner off the requested reviewers (see `QueuedJob.requestSpent`). Absent means false. */
+  requestSpent?: boolean
   /** The owner's ask carried over from an earlier head's job that never ran: the new job starts with this many asks. Absent means 0. */
   asked?: number
 }
@@ -176,6 +183,21 @@ export type NewReviewRecord = {
 }
 
 export type StoredReviewRecord = NewReviewRecord
+
+/** One finding the owner dismissed on one pull request. `revokedAt` is set when the owner undid it. */
+export type StoredDismissal = {
+  fingerprint: string
+  title: string
+  reason: string
+  /** The severity the dismissed finding had. */
+  severity: Severity
+  /** The finding was a security finding (security category or lens). */
+  security: boolean
+  /** The head of the review record it was dismissed at. */
+  headSha: string
+  dismissedAt: number
+  revokedAt: number | null
+}
 
 /** The part of a review record a list needs: the job that made it and the findings it kept or refuted. */
 export type RecordFindings = Pick<StoredReviewRecord, 'jobId' | 'findings'>
@@ -402,8 +424,40 @@ export type WatchStore = NotificationStore & {
   listReviewRecords(repo: string, number: number): StoredReviewRecord[]
   /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
   listOutcomes(repo: string, number: number): StoredOutcome[]
-  /** Pull requests with a not-forgotten approved or needs_you outcome, newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */
-  listOutcomePulls(limit: number | null, reserve?: number): { repo: string; number: number }[]
+  /** Pull requests with a not-forgotten approved or needs_you outcome (also draft and posted with `withFollowUps`), newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */
+  listOutcomePulls(
+    limit: number | null,
+    reserve?: number,
+    withFollowUps?: boolean,
+  ): { repo: string; number: number }[]
+  /**
+   * Notes that `head` is the pull request's head as of `now` and returns when PRowlet first saw it: `now` when it is a
+   * head the store has not held for this pull request, else the time stored. A different head replaces the row's head and time.
+   */
+  noteHeadSeen(repo: string, number: number, head: string, now: number): number
+  /** Notes that the head-move pass tried to read the pull request at `now`, whether or not the read worked: the pull requests are read in turn, the one tried longest ago first. Names that differ only in case are one pull request. */
+  noteRead(repo: string, number: number, now: number): void
+  /** When PRowlet first saw `head` as the pull request's head, or null when the stored head is another one or none is stored. Writes nothing. */
+  headSeenAt(repo: string, number: number, head: string): number | null
+  /**
+   * Records that the owner dismissed one finding (by fingerprint) of the pull request: `dismissed` the first time,
+   * `already` when a live dismissal of that finding exists. The title and the reason are already cleaned.
+   */
+  dismissFinding(input: {
+    repo: string
+    number: number
+    fingerprint: string
+    title: string
+    reason: string
+    severity: Severity
+    security: boolean
+    headSha: string
+    now: number
+  }): 'dismissed' | 'already'
+  /** Undoes the live dismissal of a finding (sets `revoked_at`, keeps the row); false when there is none. */
+  revokeDismissal(repo: string, number: number, fingerprint: string, now: number): boolean
+  /** Every dismissal of the pull request's findings, revoked ones too, newest first. */
+  listDismissals(repo: string, number: number): StoredDismissal[]
   /**
    * Records that the owner posted the job's private draft from the window: the job's `draft` (or `needs_you` with a
    * review id) outcome becomes `posted` at `now`, and the job's waiting draft-ready and needs-you notices are marked
@@ -421,6 +475,8 @@ export type WatchStore = NotificationStore & {
   approvalLogged(repo: string, number: number, headSha: string): boolean
   /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
   listApprovalHolds(limit: number | null, now: number): StoredApprovalHold[]
+  /** The pull request's holds that are not settled, due or not. */
+  listOpenApprovalHolds(repo: string, number: number): StoredApprovalHold[]
   /**
    * Whether the pull request has an open hold whose approval may be live, due or not: an `unconfirmed` one, or a `held`
    * one whose head already has its approval record (an earlier attempt that may have landed).

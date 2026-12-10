@@ -5,7 +5,14 @@ import { main } from '../src/core/cli.js'
 import type { Ports, Ran } from '../src/core/ports.js'
 import type { WatchStore } from '../src/core/watch-ports.js'
 import { openWatchStore } from '../src/ports/watch-store.js'
-import { fakePorts, fakeSetup, fixedClock, memoryFiles, scriptedTerminal } from './fakes.js'
+import {
+  fakePorts,
+  fakeSetup,
+  fixedClock,
+  memoryAppletFiles,
+  memoryFiles,
+  scriptedTerminal,
+} from './fakes.js'
 
 export const HOME = '/home/test'
 export const CONFIG = `${HOME}/.prowlet/config.toml`
@@ -88,6 +95,7 @@ export async function rig(options: Options = {}) {
   const store = await openWatchStore(':memory:')
   const clock = fixedClock(Date.parse('2026-11-25T21:00:00Z'))
   const files = memoryFiles(options.files)
+  const appletFiles = memoryAppletFiles(files)
   if (options.startedWith !== undefined) {
     const own = fakeSetup()
     store.patchState({
@@ -113,6 +121,7 @@ export async function rig(options: Options = {}) {
   const ports: Ports = {
     ...base,
     clock,
+    appletFiles,
     sleeper: {
       sleep(ms) {
         state.sleeps++
@@ -289,5 +298,5 @@ export async function rig(options: Options = {}) {
     return { code, out: out.join(''), err: err.join('') }
   }
 
-  return { prowlet, files, calls, envs, state, terminal, store, clock, ports }
+  return { prowlet, files, calls, envs, state, terminal, store, clock, ports, appletFiles }
 }

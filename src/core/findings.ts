@@ -63,6 +63,11 @@ export function isAboveNit(severity: Severity): boolean {
   return severity !== 'nit'
 }
 
+/** Whether a finding is a security finding: its category is security, or a security lens reported it. */
+export function isSecurityFinding(category: string, lens: string | undefined): boolean {
+  return category === 'security' || lens === 'security'
+}
+
 /** What was taken out of a finding's text. All zero means the model's text went through as it was. */
 export type TextSignals = {
   /** Secrets replaced by a marker. Above zero, the model had something it should never have had: treat the finding with suspicion. */

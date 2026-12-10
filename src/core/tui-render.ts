@@ -10,13 +10,16 @@
 //
 // Palette: phosphor green on near-black, from the owner's terminal look.
 //   #0B0E14 background · #5CF25C bright (title, marker, the thing that needs you) · #2FB84A normal (secondary text)
-//   #17702F dim (rules, hints) · #D8FFD8 text (what you read) · selection = text on #17702F
+//   #17702F dim (rules and box borders) · #3E9A55 hint (key hints; 5.5:1 on the background, where dim is 3.1:1)
+//   #D8FFD8 text (what you read) · selection = text on #17702F
 
 import { formatAge, shortSha } from './history.js'
 import { healthLine } from './command-inbox.js'
 import { cleanLine, describeCounts, headline, quoteTitle } from './notifyEvent.js'
-import type { Row, UiState } from './tui-state.js'
-import { pullKey, rowsOf, selectedRow } from './tui-state.js'
+import { CHART_HOURS, groupsOf } from './tui-data.js'
+import type { Entry, Row, UiState } from './tui-state.js'
+import { entriesOf, pullKey, selectedRow } from './tui-state.js'
+import { formatCount, formatUsd } from './usage.js'
 import { INBOX_CANDIDATE_LIMIT } from './views.js'
 import type { InboxItem, PullView, ReviewNow } from './views.js'
 
@@ -24,7 +27,7 @@ export type ColorMode = 'none' | '256' | 'truecolor'
 
 export type View = { columns: number; rows: number; color: ColorMode }
 
-type Tone = 'bright' | 'normal' | 'dim' | 'text' | 'select'
+type Tone = 'bright' | 'normal' | 'dim' | 'hint' | 'text' | 'select'
 type Span = { text: string; tone: Tone }
 type Line = Span[]
 
@@ -187,7 +190,13 @@ const who = (item: InboxItem): string =>
   item.repo === null || item.number === null ? '' : pullKey(item.repo, item.number)
 
 function headerLines(state: UiState, width: number): Line[] {
-  const titles = { inbox: 'inbox', detail: 'pull request', activity: 'activity', help: 'help' }
+  const titles = {
+    inbox: 'inbox',
+    dashboard: 'dashboard',
+    detail: 'pull request',
+    activity: 'activity',
+    help: 'help',
+  }
   const needs = state.snapshot.inbox.counts.needsYou
   const count = needs === 0 ? 'nothing needs you' : `${needs} need${needs === 1 ? 's' : ''} you`
   const left: Line = [span(' PRowlet', 'bright'), span(`  ${titles[state.screen]}`, 'normal')]
@@ -196,16 +205,36 @@ function headerLines(state: UiState, width: number): Line[] {
   return [clipLine(head, width), [span(RULE.repeat(width), 'dim')]]
 }
 
+/** The repositories of a group's items with how many items each has, the most first: `acme/api 2, acme/auth 1`. */
+function repositoriesOf(items: readonly InboxItem[]): string {
+  const counts = new Map<string, number>()
+  for (const i of items) {
+    const name = i.repo === null ? 'PRowlet' : safe(i.repo)
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    .map(([name, n]) => `${name} ${n}`)
+    .join(', ')
+}
+
+const ARROW_OPEN = '▾'
+const ARROW_FOLDED = '▸'
+
 function inboxBody(state: UiState, width: number, height: number): Line[] {
-  const { inbox } = state.snapshot
-  const rows = rowsOf(state.snapshot)
-  if (rows.length === 0) {
+  const { inbox, dashboard } = state.snapshot
+  const entries = entriesOf(state.snapshot, state.open)
+  const reviewing = dashboard.reviewing
+  if (entries.length === 0) {
     return [
       blank(),
       [span(`${MARGIN}nothing needs you, and nothing finished in the last day`, 'bright')],
+      ...(reviewing.length === 0 ? [] : [blank(), ...reviewingLines(state)]),
     ]
   }
-  const nameWidth = Math.min(30, Math.max(...rows.map((r) => widthOf(safe(who(r.item))))))
+  const rows = entries.flatMap((e): Row[] => (e.kind === 'row' ? [e.row] : []))
+  const nameWidth =
+    rows.length === 0 ? 0 : Math.min(30, Math.max(...rows.map((r) => widthOf(safe(who(r.item))))))
   const lines: Line[] = []
   let selectedAt = 0
   let selectedLength = 1
@@ -213,59 +242,317 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
     if (lines.length > 0) lines.push(blank())
     lines.push([span(`${MARGIN}${title}`, 'normal')])
   }
-  const addRows = (list: readonly Row[], offset: number): void => {
-    list.forEach((row, i) => {
-      const selected = offset + i === state.cursor
-      const { item } = row
-      const name = safe(who(item)).padEnd(nameWidth)
-      const counts = describeCounts(item.counts)
-      const tone = (t: Tone): Tone => (selected ? 'select' : t)
-      const main: Line = [
-        span(selected ? ` ${MARKER} ` : '   ', tone('bright')),
-        span(`${name}  `, tone('text')),
-        span(
-          `${headline(item.kind).toLowerCase()}  `,
-          tone(row.section === 'needs' ? 'bright' : 'normal'),
-        ),
-        span(`${formatAge(item.ageMs)} ago`, tone('normal')),
-        span(counts === '' ? '' : `  ${counts}`, tone('normal')),
-        span(item.review === null ? '' : `  ${reviewNowWords(item.review)}`, tone('bright')),
-        span(item.title === '' ? '' : `  ${quoteTitle(safe(item.title))}`, tone('text')),
-      ]
-      if (selected) {
-        selectedAt = lines.length
-        selectedLength = 1
-      }
-      lines.push(main)
-      if (selected && item.why !== null) {
-        lines.push([span(`     ${safe(item.why)}`, 'normal')])
-        selectedLength = 2
-      }
-    })
-  }
-  const needs = rows.filter((r) => r.section === 'needs')
-  const recent = rows.filter((r) => r.section === 'recent')
-  if (needs.length > 0) {
-    section('needs you')
-    addRows(needs, 0)
-  }
-  if (inbox.truncated) {
-    lines.push([
+  const addRow = (row: Row, selected: boolean): void => {
+    const { item } = row
+    // the items of a group sit under its header; the recent results stand on their own
+    const lead = row.section === 'needs' ? '   ' : ' '
+    const name = safe(who(item)).padEnd(nameWidth)
+    const counts = describeCounts(item.counts)
+    const tone = (t: Tone): Tone => (selected ? 'select' : t)
+    const main: Line = [
+      span(selected ? `${lead}${MARKER} ` : `${lead}  `, tone('bright')),
+      span(`${name}  `, tone('text')),
       span(
-        `${MARGIN}older items are not shown: only the newest ${INBOX_CANDIDATE_LIMIT} are looked at`,
-        'dim',
+        `${headline(item.kind).toLowerCase()}  `,
+        tone(row.section === 'needs' ? 'bright' : 'normal'),
       ),
+      span(`${formatAge(item.ageMs)} ago`, tone('normal')),
+      span(counts === '' ? '' : `  ${counts}`, tone('normal')),
+      span(item.review === null ? '' : `  ${reviewNowWords(item.review)}`, tone('bright')),
+      span(item.title === '' ? '' : `  ${quoteTitle(safe(item.title))}`, tone('text')),
+    ]
+    if (selected) {
+      selectedAt = lines.length
+      selectedLength = 1
+    }
+    lines.push(main)
+    if (selected && item.why !== null) {
+      lines.push([span(`${lead}    ${safe(item.why)}`, 'normal')])
+      selectedLength = 2
+    }
+  }
+  const addGroup = (entry: Extract<Entry, { kind: 'group' }>, selected: boolean): void => {
+    const tone = (t: Tone): Tone => (selected ? 'select' : t)
+    const oldest = Math.max(...entry.group.items.map((i) => i.ageMs))
+    if (selected) {
+      selectedAt = lines.length
+      selectedLength = 1
+    }
+    const lead = selected ? ` ${MARKER} ` : '   '
+    const title = `${entry.open ? ARROW_OPEN : ARROW_FOLDED} ${entry.group.title}  `
+    const count = `${entry.group.items.length}`
+    const age = `oldest ${formatAge(oldest)}`
+    // the repositories give way to the window's width, so the age at the end stays
+    const room = width - 1 - widthOf(`${lead}${title}${count}`) - widthOf(`  ${age}`) - 2
+    const repos = room < 4 ? '' : clip(repositoriesOf(entry.group.items), room)
+    lines.push([
+      span(lead, tone('bright')),
+      span(title, tone('text')),
+      span(count, tone('bright')),
+      span(repos === '' ? '' : `  ${repos}`, tone('normal')),
+      span(`  ${age}`, tone('normal')),
     ])
   }
-  if (recent.length > 0) {
-    section('recent (last 24 h)')
-    addRows(recent, needs.length)
-    if (inbox.recentTruncated) lines.push([span(`${MARGIN}older entries are not shown`, 'dim')])
+  let needsStarted = false
+  let recentStarted = false
+  let afterNeeds = false
+  const closeNeeds = (): void => {
+    if (!needsStarted || afterNeeds) return
+    afterNeeds = true
+    if (inbox.truncated) {
+      lines.push([
+        span(
+          `${MARGIN}older items are not shown: only the newest ${INBOX_CANDIDATE_LIMIT} are looked at`,
+          'dim',
+        ),
+      ])
+    }
+    section('reviewing now')
+    lines.push(...reviewingLines(state).slice(1))
   }
+  entries.forEach((entry, at) => {
+    const selected = at === state.cursor
+    if (entry.kind === 'group') {
+      if (!needsStarted) section('needs you')
+      needsStarted = true
+      addGroup(entry, selected)
+      return
+    }
+    if (entry.row.section === 'needs') {
+      addRow(entry.row, selected)
+      return
+    }
+    closeNeeds()
+    if (!recentStarted) {
+      if (!needsStarted) {
+        section('reviewing now')
+        lines.push(...reviewingLines(state).slice(1))
+      }
+      section('recent (last 24 h)')
+    }
+    recentStarted = true
+    addRow(entry.row, selected)
+  })
+  if (needsStarted && !recentStarted) closeNeeds()
+  if (recentStarted && inbox.recentTruncated)
+    lines.push([span(`${MARGIN}older entries are not shown`, 'dim')])
   let start = 0
   if (selectedAt + selectedLength > height) start = selectedAt + selectedLength - height
   if (selectedAt < start) start = selectedAt
   return lines.slice(start, start + height)
+}
+
+/** The reviews being run now, one line each, under a title line; PRowlet reviews one pull request at a time. */
+function reviewingLines(state: UiState): Line[] {
+  const { reviewing } = state.snapshot.dashboard
+  const now = state.snapshot.inbox.generatedAt
+  return [
+    [span(`${MARGIN}reviewing now`, 'normal')],
+    ...(reviewing.length === 0
+      ? [[span(`${MARGIN}  nothing is being reviewed`, 'normal')] as Line]
+      : reviewing.map((job): Line => [
+          span(`${MARGIN}  ${safe(pullKey(job.repo, job.number))}`, 'text'),
+          span(`  for ${formatAge(Math.max(0, now - job.since))}`, 'normal'),
+        ])),
+  ]
+}
+
+// ---------------------------------------------------------------------------------------------
+// dashboard
+
+const BOX_MIN_COLUMNS = 40
+const WIDE_COLUMNS = 80
+const SPARK = '▁▂▃▄▅▆▇█'
+const BAR = '█'
+
+/** A box of lines with a title in its top border; `width` cells across, as tall as `height` (at least its content). */
+function box(title: string, content: Line[], width: number, height: number): Line[] {
+  const inner = Math.max(0, width - 2)
+  const top = clip(`─ ${title} `, inner)
+  const body = Array.from({ length: Math.max(height - 2, content.length) }, (_, i): Line => {
+    const line = clipLine([span(' ', 'normal'), ...(content[i] ?? [])], inner)
+    const pad = Math.max(0, inner - widthOf(lineText(line)))
+    return [span('│', 'dim'), ...line, span(`${' '.repeat(pad)}`, 'normal'), span('│', 'dim')]
+  })
+  return [
+    [span(`┌${top}${'─'.repeat(Math.max(0, inner - widthOf(top)))}┐`, 'dim')],
+    ...body,
+    [span(`└${'─'.repeat(inner)}┘`, 'dim')],
+  ]
+}
+
+const OUTCOMES_LEGEND =
+  'counts reviews that ended approved, as a comment, with no findings or failed; drafts and items that need you are counted in needs you'
+
+const metric = (label: string, value: string, tone: Tone = 'text'): Line => [
+  span(label.padEnd(11), 'normal'),
+  span(value, tone),
+]
+
+function sparkline(counts: readonly number[], high: number): string {
+  return counts
+    .map((n) =>
+      n <= 0
+        ? '·'
+        : (SPARK[Math.min(SPARK.length - 1, Math.ceil((n / high) * SPARK.length) - 1)] ?? '·'),
+    )
+    .join('')
+}
+
+function dashboardLines(state: UiState, width: number): Line[] {
+  if (width < BOX_MIN_COLUMNS) {
+    return [
+      blank(),
+      ...paragraph(
+        `the dashboard needs a bigger window (at least ${BOX_MIN_COLUMNS} columns); t goes back to the inbox`,
+        'bright',
+        width,
+      ),
+    ]
+  }
+  const { health } = state.snapshot.inbox
+  const { dashboard } = state.snapshot
+  const { queue, today } = health
+  const wide = width >= WIDE_COLUMNS
+  const half = wide ? Math.floor(width / 2) : width
+  const other = wide ? width - half : width
+
+  const queueBox = (w: number, h: number): Line[] =>
+    box(
+      'queue',
+      [
+        metric('reviewing', String(queue.reviewing)),
+        metric('queued', String(queue.queued)),
+        metric('backlog', String(queue.backlog)),
+        metric('failed', String(queue.failed), queue.failed > 0 ? 'bright' : 'text'),
+      ],
+      w,
+      h,
+    )
+  const cap = dashboard.dailyCap
+  const todayBox = (w: number, h: number): Line[] =>
+    box(
+      'today',
+      [
+        metric(
+          'reviews',
+          cap === null ? `${today.reviews} (no daily cap)` : `${today.reviews} of ${cap}`,
+        ),
+        metric('attempts', String(today.attempts)),
+        metric(
+          'output',
+          today.outputTokens === null ? '-' : `${formatCount(today.outputTokens)} tokens`,
+        ),
+        metric(
+          'cost',
+          today.costUsd === null ? '-' : `${formatUsd(today.costUsd)}${today.partial ? '*' : ''}`,
+        ),
+        ...(today.partial ? [[span('* some figures are partial', 'hint')] as Line] : []),
+      ],
+      w,
+      h,
+    )
+  const outcomesBox = (w: number, h: number): Line[] => {
+    const o = dashboard.outcomes
+    const rows: [string, number][] = [
+      ['approved', o.approved],
+      ['comment', o.comment],
+      ['no findings', o.noFindings],
+      ['failed', o.failed],
+    ]
+    const top = Math.max(1, ...rows.map(([, n]) => n))
+    const room = Math.max(0, w - 2 - 11 - 5 - 1)
+    return box(
+      'outcomes today',
+      [
+        ...rows.map(([label, n]): Line => [
+          span(label.padEnd(12), 'normal'),
+          span(String(n).padStart(4), label === 'failed' && n > 0 ? 'bright' : 'text'),
+          span(
+            n === 0 || room === 0
+              ? ''
+              : ` ${BAR.repeat(Math.max(1, Math.round((n / top) * Math.min(room, 12))))}`,
+            'normal',
+          ),
+        ]),
+        ...(dashboard.outcomesPartial
+          ? [[span('at least: older rows not read', 'hint')] as Line]
+          : []),
+        ...wrap(OUTCOMES_LEGEND, Math.max(1, w - 4)).map((t): Line => [span(t, 'hint')]),
+      ],
+      w,
+      h,
+    )
+  }
+  const reasonsBox = (w: number, h: number): Line[] => {
+    const groups = groupsOf(state.snapshot.inbox.needsYou)
+    const label = Math.max(0, ...groups.map((g) => widthOf(g.title)))
+    return box(
+      'needs you by reason',
+      groups.length === 0
+        ? [[span('nothing needs you', 'normal')]]
+        : groups.map((g): Line => [
+            span(g.title.padEnd(label), 'normal'),
+            span(String(g.items.length).padStart(4), 'bright'),
+          ]),
+      w,
+      h,
+    )
+  }
+  const flowBox = (w: number, h: number): Line[] => {
+    const hours = dashboard.hours
+    const high = Math.max(1, ...hours.flatMap((h) => [h.arrived, h.reviewed]))
+    const sum = (pick: (h: (typeof hours)[number]) => number): number =>
+      hours.reduce((total, h) => total + pick(h), 0)
+    return box(
+      `arrived and reviewed, last ${CHART_HOURS} h`,
+      [
+        [
+          span('arrived   '.padEnd(11), 'normal'),
+          span(
+            sparkline(
+              hours.map((h) => h.arrived),
+              high,
+            ),
+            'text',
+          ),
+          span(`  ${sum((h) => h.arrived)}`, 'text'),
+        ],
+        [
+          span('reviewed  '.padEnd(11), 'normal'),
+          span(
+            sparkline(
+              hours.map((h) => h.reviewed),
+              high,
+            ),
+            'text',
+          ),
+          span(`  ${sum((h) => h.reviewed)}`, 'text'),
+        ],
+        [
+          span(
+            `${' '.repeat(11)}${CHART_HOURS} h ago${' '.repeat(Math.max(1, CHART_HOURS - 11))}now`,
+            'hint',
+          ),
+        ],
+      ],
+      w,
+      h,
+    )
+  }
+
+  type Maker = (w: number, h: number) => Line[]
+  if (!wide) {
+    return [queueBox, todayBox, outcomesBox, reasonsBox, flowBox].flatMap((make) => make(width, 0))
+  }
+  // the two boxes of a row are as tall as the taller one
+  const rowOf = (left: Maker, right: Maker): Line[] => {
+    const tall = Math.max(left(half, 0).length, right(other, 0).length)
+    const l = left(half, tall)
+    const r = right(other, tall)
+    return l.map((line, i) => [...line, ...(r[i] ?? [])])
+  }
+  return [...rowOf(queueBox, todayBox), ...rowOf(outcomesBox, reasonsBox), ...flowBox(width, 0)]
 }
 
 const OUTCOMES: Record<string, string> = {
@@ -305,6 +592,49 @@ const labeled = (label: string, value: string, width: number): Line[] => {
   ])
 }
 
+/** The findings that hold the approval, each with its id; the selected one is marked, and a dismissed one shows its reason. */
+function findingLines(
+  state: UiState,
+  findings: NonNullable<PullView['findings']>,
+  now: number,
+  width: number,
+): Line[] {
+  const lines: Line[] = [blank(), [span(`${MARGIN}what holds the approval`, 'normal')]]
+  if (findings.holding.length === 0 && findings.gone.length === 0) {
+    return [...lines, [span(`${MARGIN}  no finding holds it in the newest review`, 'dim')]]
+  }
+  const entries = [
+    ...findings.holding.map((f) => ({
+      id: f.id,
+      what: `${f.severity}  ${f.path}  ${f.title}`,
+      dismissed: f.dismissed,
+    })),
+    ...findings.gone.map((f) => ({
+      id: f.id,
+      what: `${f.title}  (not in the newest review)`,
+      dismissed: { reason: f.reason, at: f.at },
+    })),
+  ]
+  entries.forEach((entry, index) => {
+    const mark = index === state.findingCursor ? '>' : ' '
+    lines.push([
+      span(`${MARGIN}${mark} `, index === state.findingCursor ? 'bright' : 'normal'),
+      span(safe(`${entry.id}  ${entry.what}`), 'text'),
+    ])
+    if (entry.dismissed !== null) {
+      lines.push(
+        ...paragraph(
+          `dismissed by you ${formatAge(now - entry.dismissed.at)} ago: ${entry.dismissed.reason}`,
+          'normal',
+          width,
+          `${MARGIN}      `,
+        ),
+      )
+    }
+  })
+  return lines
+}
+
 function detailLines(state: UiState, width: number): Line[] {
   const row = selectedRow(state)
   if (row === undefined) return [[span(`${MARGIN}nothing is selected`, 'normal')]]
@@ -329,6 +659,7 @@ function detailLines(state: UiState, width: number): Line[] {
   lines.push(...labeled('findings', counts === '' ? 'none recorded' : counts, width))
   lines.push(...labeled('waiting', row.section === 'needs' ? 'yes, on you' : 'no', width))
   if (item.review !== null) lines.push(...labeled('review', reviewNowWords(item.review), width))
+  if (pull?.findings != null) lines.push(...findingLines(state, pull.findings, now, width))
   lines.push(blank(), [span(`${MARGIN}what PRowlet read`, 'normal')])
   const read: Line[] = []
   for (const job of pull?.jobs ?? []) {
@@ -388,14 +719,23 @@ function activityLines(state: UiState, width: number): Line[] {
 
 const HELP: readonly (readonly [string, string])[] = [
   ['up down j k', 'move; scroll on the detail and activity screens'],
-  ['enter', 'open the selected pull request'],
+  ['enter', 'open the selected pull request; on a group header, fold or open the group'],
   ['esc backspace', 'go back'],
+  ['space', 'fold or open the group the selection is in; enter on a group header does the same'],
+  [
+    't',
+    'the dashboard: the queue, today, the outcomes and the arrivals per hour; t again goes back',
+  ],
   ['a', 'the activity screen: the recent history'],
   ['r', 'refresh now (it also refreshes by itself every few seconds, from the local records only)'],
   ['d', 'dismiss the selected item from your inbox on this Mac only; asks y/n'],
   [
     'R',
     'review the pull request again, at the same head if nothing is new (asks y/n); a head it already approved stays as it is',
+  ],
+  [
+    '[ ] x u',
+    'on a pull request: choose a finding that holds the approval, dismiss it (x) or undo (u)',
   ],
   ['p', 'pause reviewing, or resume when it is paused'],
   ['c', 'copy the pull request link (macOS pbcopy); shows it when it cannot copy'],
@@ -430,19 +770,23 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
     hints: [
       'j/k move',
       'enter open',
+      'space fold',
       'd dismiss',
       'R review again',
       'p pause',
       'c copy link',
       'o link',
       'a activity',
+      't dashboard',
       'r refresh',
     ],
     dropFirst: [
       'r refresh',
+      'space fold',
       'o link',
       'c copy link',
       'a activity',
+      't dashboard',
       'p pause',
       'R review again',
       'd dismiss',
@@ -451,10 +795,18 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
     ],
     tail: HELP_TAIL,
   },
+  dashboard: {
+    hints: ['esc back', 't inbox', 'j/k scroll', 'r refresh', 'p pause'],
+    dropFirst: ['r refresh', 'p pause', 'j/k scroll', 't inbox', 'esc back'],
+    tail: HELP_TAIL,
+  },
   detail: {
     hints: [
       'esc back',
       'j/k scroll',
+      '[ ] finding',
+      'x dismiss finding',
+      'u undo',
       'd dismiss',
       'R review again',
       'p pause',
@@ -467,6 +819,9 @@ const KEYS: Record<UiState['screen'], KeyHints> = {
       'p pause',
       'R review again',
       'd dismiss',
+      'u undo',
+      'x dismiss finding',
+      '[ ] finding',
       'j/k scroll',
       'esc back',
     ],
@@ -517,6 +872,9 @@ function clipStart(text: string, width: number): string {
 function confirmText(state: UiState, width: number): string | null {
   const { confirm } = state
   if (confirm === null) return null
+  if (confirm.action === 'dismiss-finding' || confirm.action === 'undismiss-finding') {
+    return findingConfirmText(confirm, width)
+  }
   const name = safe(who(confirm.item) === '' ? `item ${confirm.item.id}` : who(confirm.item))
   const [lead, full, mid, short] =
     confirm.action === 'dismiss'
@@ -541,6 +899,47 @@ function confirmText(state: UiState, width: number): string | null {
   return widthOf(line) <= room ? line : clipStart(line, room)
 }
 
+/** The question for a finding to dismiss or to undo; it always ends with "(y/n)", and a long reason is cut from its end. */
+function findingConfirmText(
+  confirm: Extract<NonNullable<UiState['confirm']>, { id: string }>,
+  width: number,
+): string {
+  const also =
+    confirm.action === 'dismiss-finding' && confirm.siblings.length > 0
+      ? ` and ${confirm.siblings.join(', ')} (the same title)`
+      : ''
+  const name = safe(
+    `${confirm.id} (${clip(safe(confirm.title), 40)})${also} of ${confirm.repo}#${confirm.number}`,
+  )
+  const room = Math.max(0, width - 2)
+  const ending =
+    confirm.action === 'dismiss-finding'
+      ? ' on this Mac only? A review of it is queued. (y/n)'
+      : '? The next review holds the approval on it again. (y/n)'
+  const lead = confirm.action === 'dismiss-finding' ? 'Dismiss ' : 'Undo the dismissal of '
+  const reason = confirm.action === 'dismiss-finding' ? ` because "${safe(confirm.reason)}"` : ''
+  for (const tail of [ending, '? (y/n)']) {
+    const spare = room - widthOf(`${lead}${name}${tail}`)
+    if (reason === '' && spare >= 0) return `${lead}${name}${tail}`
+    if (reason !== '' && spare >= widthOf(reason)) return `${lead}${name}${reason}${tail}`
+    if (reason !== '' && spare >= 8) return `${lead}${name}${clip(reason, spare - 1)}"${tail}`
+  }
+  return clipStart(`${lead}${name}? (y/n)`, room)
+}
+
+/** The line shown while a reason is typed: what it is for, the text, and how to finish. */
+function reasonText(state: UiState, width: number): string | null {
+  const { reasonInput: input } = state
+  if (input === null) return null
+  const room = Math.max(0, width - 2)
+  const lead = `Why is ${input.id} of ${input.repo}#${input.number} not a problem? `
+  const tail = ' (enter, esc)'
+  const typed = safe(input.text)
+  const text = `${lead}${typed}\u2581${tail}`
+  if (widthOf(text) <= room) return text
+  return clipStart(`${typed}\u2581${tail}`, room)
+}
+
 /** The bottom of the screen in the order it is dropped from when the window is short: notice, then health. */
 function footerParts(
   state: UiState,
@@ -552,11 +951,11 @@ function footerParts(
   )
     .slice(0, 2)
     .map((t): Line => [span(`${MARGIN}${t}`, 'normal')])
-  const asked = confirmText(state, width)
+  const asked = reasonText(state, width) ?? confirmText(state, width)
   const notice = state.notice === null ? [] : paragraph(state.notice, 'bright', width).slice(0, 3)
   const keys: Line =
     asked === null
-      ? [span(` ${keyLine(state.screen, width)}`, 'dim')]
+      ? [span(` ${keyLine(state.screen, width)}`, 'hint')]
       : [span(` ${asked}`, 'bright')]
   return { rule: [span(RULE.repeat(width), 'dim')], health, notice, keys: clipLine(keys, width) }
 }
@@ -577,6 +976,8 @@ function body(state: UiState, width: number, height: number): Line[] {
   switch (state.screen) {
     case 'inbox':
       return inboxBody(state, width, height)
+    case 'dashboard':
+      return scrollWindow(dashboardLines(state, width), state.scroll, height)
     case 'detail':
       return scrollWindow(detailLines(state, width), state.scroll, height)
     case 'activity':
@@ -600,6 +1001,7 @@ const PALETTE: Record<Tone | 'background', { truecolor: string; ansi256: number 
   bright: { truecolor: '92;242;92', ansi256: 83 },
   normal: { truecolor: '47;184;74', ansi256: 71 },
   dim: { truecolor: '23;112;47', ansi256: 22 },
+  hint: { truecolor: '62;154;85', ansi256: 65 },
   text: { truecolor: '216;255;216', ansi256: 194 },
   select: { truecolor: '23;112;47', ansi256: 22 },
 }
@@ -631,6 +1033,8 @@ const tooSmall = (view: View): boolean => view.columns < MIN_COLUMNS || view.row
 
 function bodyLines(state: UiState, width: number): Line[] | null {
   switch (state.screen) {
+    case 'dashboard':
+      return dashboardLines(state, width)
     case 'detail':
       return detailLines(state, width)
     case 'activity':

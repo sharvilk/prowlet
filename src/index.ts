@@ -21,6 +21,7 @@ import { nodeTerminal } from './ports/terminal.js'
 import { quietWriter } from './ports/terminalOutput.js'
 import { nodeBrowser } from './ports/browser.js'
 import { nodeLinks } from './ports/links.js'
+import { nodeAppletFiles } from './ports/menubar.js'
 import { nodeWindow } from './ports/window.js'
 import { nodeWindowClient } from './ports/windowClient.js'
 
@@ -81,6 +82,7 @@ export function run(
         browser,
         programs: nodeProgramFinder,
       }),
+      appletFiles: nodeAppletFiles(),
       setup: {
         platform: process.platform,
         uid: process.getuid?.() ?? -1,

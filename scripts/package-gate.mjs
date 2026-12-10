@@ -16,6 +16,12 @@
 //   font        a bundled font file (one of the seven named in FONT_FILES) that is not a woff2 file; a woff2 file under
 //               any other name is scanned like any other file
 //   dist        a source map, type declaration, .ts or .md file inside dist/
+//   binary      a file with a NUL byte that is not one of the exact files BINARY_FILES allows (today the menu bar's 90
+//               owl pictures and the window's seven fonts, by exact name); any other file under dist/menubar-tiles; or
+//               an allowed picture that is not a plain PNG: IHDR first, at least one IDAT, IEND last with length 0, only
+//               the image chunks, each chunk of bounded size, so no text chunk can carry metadata or a private string.
+//               The private needles are also searched in each allowed file's raw bytes. Known limit: the picture's
+//               compressed image data is not decompressed, so text hidden inside it would not be found by the needle scan
 //   leak        a planning id or a private pointer in any packed text file (patterns below); an email address or a
 //               URL other than the licence's in NOTICE, or any at all in package.json beyond the three repository
 //               fields below (no contact line)
@@ -24,6 +30,7 @@
 //   readme-link a relative link in the README (npm shows the page away from the repository, so it is dead)
 //   license     the LICENSE is not the Apache License 2.0, or lacks the copyright line
 //   manifest    package.json is private (only the repository root is; the staged copy must not be), lacks the exact repository, homepage and bugs values below, has another licence, or has an author that is not exactly the owner's plain name
+import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -37,6 +44,94 @@ const REPOSITORY_FIELDS = {
   homepage: 'https://github.com/sharvilk/prowlet#readme',
   bugs: { url: 'https://github.com/sharvilk/prowlet/issues' },
 }
+
+/** The owl's states and the pixel sizes of each one's picture; a test pins the states to the source's own list. */
+export const TILE_STATES = [
+  'idle',
+  'needs',
+  'needs-1',
+  'needs-2',
+  'needs-3',
+  'needs-4',
+  'needs-5',
+  'needs-6',
+  'needs-7',
+  'needs-8',
+  'needs-9',
+  'needs-9plus',
+  'reviewing',
+  'paused',
+  'problem',
+]
+export const TILE_SIZES = [16, 18, 22, 32, 36, 44]
+const TILES_FOLDER = 'dist/menubar-tiles/'
+const TILE_PATHS = new Set(
+  TILE_STATES.flatMap((state) => TILE_SIZES.map((size) => `${TILES_FOLDER}${state}-${size}.png`)),
+)
+
+/** The chunks of a plain picture. A text chunk (tEXt, iTXt, zTXt) or an unknown one could carry anything, so it is refused. */
+const PNG_CHUNKS = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'sRGB', 'gAMA', 'pHYs'])
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+/** No chunk of a tile may be bigger than this (the biggest tile is a few KiB in all). */
+const PNG_CHUNK_MAX = 65536
+
+/** A file is binary when a NUL byte shows in its first 8000 bytes: the rule `leak-scan.mjs` uses to skip one. */
+const isBinary = (text) => text.slice(0, 8000).includes('\0')
+
+/** What is wrong with a picture's bytes, as a sentence; null when it is a plain PNG that ends where its chunks end. */
+export function pictureProblem(bytes) {
+  if (bytes.length < 20 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE)) return 'is not a PNG'
+  let at = 8
+  let first = true
+  let images = 0
+  let last = ''
+  while (at + 12 <= bytes.length) {
+    const size = bytes.readUInt32BE(at)
+    last = bytes.toString('latin1', at + 4, at + 8)
+    if (!PNG_CHUNKS.has(last)) return `has a ${JSON.stringify(last)} chunk, which could carry text`
+    if (first && last !== 'IHDR') return 'does not start with its IHDR chunk'
+    first = false
+    if (size > PNG_CHUNK_MAX || at + 12 + size > bytes.length)
+      return `has a ${last} chunk that is too big or runs past the end`
+    if (last === 'IDAT') images += 1
+    if (last === 'IEND' && size !== 0) return 'has an IEND chunk that is not empty'
+    at += 12 + size
+    if (last === 'IEND') break
+  }
+  if (last !== 'IEND' || at !== bytes.length) return 'does not end with its IEND chunk'
+  if (images === 0) return 'has no image data'
+  return null
+}
+
+/** The woff2 file signature; a bundled font that lacks it is refused. */
+const WOFF2_MAGIC = 'wOF2'
+function fontProblem(bytes) {
+  return bytes.subarray(0, WOFF2_MAGIC.length).toString('latin1') === WOFF2_MAGIC
+    ? null
+    : 'does not start with the woff2 signature'
+}
+
+/**
+ * The files with a NUL byte a package may hold, as one table: a name test and what each such file must satisfy. A
+ * file that is binary and matches no entry fails `binary`. Each entry names the rule its problem is reported under;
+ * `readAsText` says whether a refused file is also read as text (a font that is not a font may hide anything).
+ */
+const BINARY_FILES = [
+  {
+    kind: "the menu bar's owl pictures",
+    rule: 'binary',
+    allows: (path) => TILE_PATHS.has(path),
+    problem: pictureProblem,
+    readAsText: false,
+  },
+  {
+    kind: "the window's bundled fonts",
+    rule: 'font',
+    allows: (path) => FONT_PATHS.has(path),
+    problem: fontProblem,
+    readAsText: true,
+  },
+]
 
 const ALLOWED_TOP = new Set(['README.md', 'LICENSE', 'NOTICE', 'package.json'])
 const ALLOWED_DIRS = ['bin/', 'dist/']
@@ -56,7 +151,6 @@ export const FONT_FILES = [
   'fonts/JetBrainsMono-Bold.woff2',
 ]
 const FONT_PATHS = new Set(FONT_FILES.map((file) => `dist/window/${file}`))
-const WOFF2_MAGIC = 'wOF2'
 
 /**
  * Planning ids and private pointers. `skip` lists files where the pattern is expected: the owner's
@@ -317,10 +411,10 @@ export function leakFindings(path, rawText, { omit = [], strip = [] } = {}) {
 }
 
 /**
- * @param {{ files: string[], read: (path: string) => string, manifest: Record<string, unknown>, needles?: string[] }} input
+ * @param {{ files: string[], read: (path: string) => string, readBytes?: (path: string) => Buffer, manifest: Record<string, unknown>, needles?: string[] }} input
  * @returns {string[]} one line per problem; empty when the package may ship
  */
-export function checkPackage({ files, read, manifest, needles = [] }) {
+export function checkPackage({ files, read, readBytes, manifest, needles = [] }) {
   const problems = []
   const live = needles.filter(
     (needle) => !(needle.startsWith('=') && needle.slice(1).trim() === ''),
@@ -337,16 +431,30 @@ export function checkPackage({ files, read, manifest, needles = [] }) {
     if (path.startsWith('dist/') && /\.map$|\.d\.[cm]?ts$|\.ts$|\.md$/.test(path)) {
       add('dist', `${path} is a source map, a declaration or a source file`)
     }
-    let raw
-    if (FONT_PATHS.has(path) && read(path).startsWith(WOFF2_MAGIC)) raw = ''
-    else {
-      if (FONT_PATHS.has(path)) add('font', `${path} does not start with the woff2 signature`)
-      raw = read(path)
-    }
+    const raw = read(path)
     const text = path === 'package.json' ? withoutRepositoryFields(raw) : raw
     const hits = matcher(path, text)
     for (let i = 0; i < hits.pathHits; i++) {
       add('needle', `packed path ${path} matches a private needle`)
+    }
+    const entry = BINARY_FILES.find((candidate) => candidate.allows(path))
+    if (entry !== undefined) {
+      // The bytes are judged, not the text: they would read as random lines. Only a test that gives no byte reader
+      // gets the latin1 reading of the text, which keeps every byte.
+      const bytes = readBytes === undefined ? Buffer.from(raw, 'latin1') : readBytes(path)
+      const problem = entry.problem(bytes)
+      if (problem !== null) add(entry.rule, `${path} ${problem}`)
+      if (matcher(path, bytes.toString('latin1')).lines.length > 0)
+        add('needle', `${path} holds a private needle in its bytes`)
+      if (problem === null || !entry.readAsText) continue
+    } else if (isBinary(raw) || path.startsWith(TILES_FOLDER)) {
+      add(
+        'binary',
+        isBinary(raw)
+          ? `${path} is a binary file; only ${BINARY_FILES.map((e) => e.kind).join(' and ')} may be`
+          : `${path} is not one of the menu bar's owl pictures`,
+      )
+      if (isBinary(raw)) continue
     }
     for (const line of hits.lines) add('needle', `${path}:${line} matches a private needle`)
     for (const message of leakFindings(path, text)) add('leak', message)
@@ -425,13 +533,14 @@ export function checkFolder(folder, env = process.env, options = {}) {
     return [`pack: ${error.message}`]
   }
   const read = (path) => readFileSync(join(folder, path), 'utf8')
+  const readBytes = (path) => readFileSync(join(folder, path))
   let manifest
   try {
     manifest = JSON.parse(read('package.json'))
   } catch {
     return ['manifest: package.json is not valid JSON']
   }
-  return checkPackage({ files, read, manifest, needles })
+  return checkPackage({ files, read, readBytes, manifest, needles })
 }
 
 /** The one line a run without needles prints, so a skipped private check is never silent. */

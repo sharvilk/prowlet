@@ -1,7 +1,9 @@
 // How long PRowlet keeps what it holds about a pull request after the pull request closes, and which pull requests
 // are past that. Pure: no store, no clock.
 //
-//   [rereview] keep_review_days ──resolveRereview──► { keepReviewDays }      (7 unless set; 0 keeps for ever)
+//   [rereview] keep_review_days ──resolveRereview──► { keepReviewDays, onNewCommits, quietMinutes }
+//              on_new_commits                         (true unless set: a push brings the pull request back)
+//              quiet_minutes                          (10 unless set: how long the new head must stay the head first)
 //   now + keepReviewDays + pull_retention rows ──pullsPastRetention──► the pull requests whose records and turns go
 //
 // A pull request counts only once it is known to be closed (`closedAt` set). One that is still open, or whose state
@@ -14,43 +16,94 @@ import type { TomlTable } from './toml.js'
 export type RereviewSettings = {
   /** Whole days a closed pull request's review record and questions are kept; 0 keeps them for ever. */
   keepReviewDays: number
+  /** Whether a push to a pull request PRowlet has reviewed brings it back for a follow-up review. */
+  onNewCommits: boolean
+  /** Whole minutes the new head must have been the pull request's head, as PRowlet saw it, before the follow-up is queued. */
+  quietMinutes: number
 }
 
 export const DEFAULT_KEEP_REVIEW_DAYS = 7
-export const DEFAULT_REREVIEW: RereviewSettings = { keepReviewDays: DEFAULT_KEEP_REVIEW_DAYS }
+export const DEFAULT_ON_NEW_COMMITS = true
+export const DEFAULT_QUIET_MINUTES = 10
+export const DEFAULT_REREVIEW: RereviewSettings = {
+  keepReviewDays: DEFAULT_KEEP_REVIEW_DAYS,
+  onNewCommits: DEFAULT_ON_NEW_COMMITS,
+  quietMinutes: DEFAULT_QUIET_MINUTES,
+}
 
-export const REREVIEW_KEYS = { keepReviewDays: 'keep_review_days' } as const
+export const REREVIEW_KEYS = {
+  keepReviewDays: 'keep_review_days',
+  onNewCommits: 'on_new_commits',
+  quietMinutes: 'quiet_minutes',
+} as const
+
+/** A day: the longest quiet period. */
+const MAX_QUIET_MINUTES = 1440
 
 /** A hundred years: far past any use, and small enough that the day count in milliseconds stays exact. */
 const MAX_KEEP_REVIEW_DAYS = 36_500
 const DAY_MS = 86_400_000
 
-/** The `[rereview]` table (already known to be a table, or absent), each key checked; unknown keys are issues. */
+/** A whole number from 0 to `max` under `key`, or the default (with a complaint) for any other value. */
+function wholeNumber(
+  table: TomlTable,
+  key: string,
+  max: number,
+  fallback: number,
+  problem: string,
+  say: Say,
+): number {
+  const value = table[key]
+  if (value === undefined) return fallback
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max) {
+    return value
+  }
+  say(`rereview.${key}`, problem)
+  return fallback
+}
+
+/** The `[rereview]` table (already known to be a table, or absent), each key checked; unknown keys are issues. A key with a bad value keeps its default. */
 export function resolveRereview(table: TomlTable | undefined, say: Say): RereviewSettings {
   if (table === undefined) return DEFAULT_REREVIEW
   rejectUnknownKeys(table, Object.values(REREVIEW_KEYS), 'rereview', say)
-  const days = table[REREVIEW_KEYS.keepReviewDays]
-  if (days === undefined) return DEFAULT_REREVIEW
-  if (
-    typeof days === 'number' &&
-    Number.isSafeInteger(days) &&
-    days >= 0 &&
-    days <= MAX_KEEP_REVIEW_DAYS
-  ) {
-    return { keepReviewDays: days }
-  }
-  say(
-    `rereview.${REREVIEW_KEYS.keepReviewDays}`,
+  const keepReviewDays = wholeNumber(
+    table,
+    REREVIEW_KEYS.keepReviewDays,
+    MAX_KEEP_REVIEW_DAYS,
+    DEFAULT_KEEP_REVIEW_DAYS,
     `must be a whole number of days from 0 to ${MAX_KEEP_REVIEW_DAYS}, or 0 to keep them for ever`,
+    say,
   )
-  return DEFAULT_REREVIEW
+  let onNewCommits = DEFAULT_ON_NEW_COMMITS
+  const on = table[REREVIEW_KEYS.onNewCommits]
+  if (on !== undefined) {
+    if (typeof on === 'boolean') onNewCommits = on
+    else say(`rereview.${REREVIEW_KEYS.onNewCommits}`, 'must be true or false')
+  }
+  const quietMinutes = wholeNumber(
+    table,
+    REREVIEW_KEYS.quietMinutes,
+    MAX_QUIET_MINUTES,
+    DEFAULT_QUIET_MINUTES,
+    `must be a whole number of minutes from 0 to ${MAX_QUIET_MINUTES}`,
+    say,
+  )
+  return { keepReviewDays, onNewCommits, quietMinutes }
 }
 
-/** The setting as `key = value` text for `status` and `doctor`; empty while it is the default. */
+/** The settings as `key = value` text for `status` and `doctor`; only the ones that are not the default. */
 export function describeRereview(settings: RereviewSettings): string[] {
-  return settings.keepReviewDays === DEFAULT_KEEP_REVIEW_DAYS
-    ? []
-    : [`rereview.${REREVIEW_KEYS.keepReviewDays} = ${settings.keepReviewDays}`]
+  const lines: string[] = []
+  if (settings.keepReviewDays !== DEFAULT_KEEP_REVIEW_DAYS) {
+    lines.push(`rereview.${REREVIEW_KEYS.keepReviewDays} = ${settings.keepReviewDays}`)
+  }
+  if (settings.onNewCommits !== DEFAULT_ON_NEW_COMMITS) {
+    lines.push(`rereview.${REREVIEW_KEYS.onNewCommits} = ${settings.onNewCommits}`)
+  }
+  if (settings.quietMinutes !== DEFAULT_QUIET_MINUTES) {
+    lines.push(`rereview.${REREVIEW_KEYS.quietMinutes} = ${settings.quietMinutes}`)
+  }
+  return lines
 }
 
 /** A pull request's `pull_retention` row, as far as the decision needs it. `closedAt` is null while it is open or unread. */

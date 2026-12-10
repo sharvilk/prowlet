@@ -40,7 +40,30 @@ release. This file is not part of the npm package; each GitHub release quotes it
   what is next, an arrived-against-reviewed chart for the last seven hours, and what was done today. Every figure comes
   from PRowlet's own records; one it cannot make is left out. `prowlet inbox --json` and `/api/inbox` gain a `home`
   object (the document stays version 1), and the sidebar counts are the true counts of the last day. The state
-  database gains three indexes and one column (schema 18).
+  database gains three indexes and one column (schema 20).
+- `prowlet tui` groups what needs you by reason (drafts by their worst finding; items that need your own call because of
+  sensitive files, a change too big to review, or a fork or hidden text), each group with its count and opening or
+  folding in place with `enter` or `space`, then shows the review being run and the recent results. `t` switches to a
+  dashboard of boxes made from your records: the queue, today (reviews against your daily cap, attempts, tokens, cost),
+  today's outcomes (approved, comment, no findings, failed; drafts and items that need you are counted under needs
+  you), what needs you by reason, and what arrived against what was reviewed per hour. Each group header names the
+  repositories in it. Key hints are drawn in a lighter green that
+  reads at 5.5:1 instead of the 3.1:1 dim green, which stays for rules and borders.
+- The menu bar, on macOS: an owl in the menu bar with the number of pull requests that need you beside it, a menu with the
+  ones that wait (two clicks to any of them, opened where `open_links_with` says), the latest finished reviews, "Open
+  PRowlet", "Pause reviewing" or "Resume reviewing", and "Quit (reviews keep running)". `prowlet init` offers it (default
+  yes; `--no-menubar` skips it) and `prowlet menubar install`, `remove` and `status` manage it. PRowlet builds it on your
+  Mac with the tools macOS already has (`osacompile` and an ad-hoc signature): nothing to download, no developer account.
+  It reads the same data as `prowlet inbox`, stores nothing, opens only GitHub pull request pages, shows each state with its
+  own owl picture and its own spoken name for VoiceOver (announced once when something new needs you or a problem starts),
+  says "Window is off" when `[window] enabled = false`, and never affects reviews. The status line says what PRowlet is
+  doing: "Reviewing acme/api #412", "Daily limit reached (10 of 10)", "Running · no reviews yet", and what is wrong with
+  GitHub or Claude. A row with a private draft keeps its reason ("Sensitive files · draft ready"). The menu is filled when
+  you open it, never while it is open, and a `prowlet` command that does not answer in 10 seconds is ended. Installing
+  builds the new app beside the old one and swaps it in only when it is whole. `prowlet doctor` reports it. On Windows and
+  Linux the commands say it is not built yet.
+- The package check now refuses any binary file except the menu bar's 90 pictures (by exact name), a picture that is not a
+  plain PNG or carries a text chunk, and a private needle in a picture's bytes.
 - A review of a pull request PRowlet has reviewed before first checks that review's findings. A follow-up pass reads the
   code at the commit now reviewed and marks each earlier finding fixed (with the line or change that fixes it quoted),
   still there, or unsure. Only a cited fix clears a finding; the others stay in the new review at their earlier severity
@@ -53,6 +76,35 @@ release. This file is not part of the npm package; each GitHub release quotes it
   one title in one file stay two earlier findings, each needing its own cited fix; a fix for a file the earlier review
   already saw deleted is not accepted without opening it. Review records now write `lowered` on every nit; a nit in a
   record from before that reads as lowered when `lowered_holds_approval` is true, so an upgrade never drops a hold.
+
+- A push to a pull request PRowlet has reviewed now brings it back: after a Comment, a private draft, a needs-you item
+  or an approval, one follow-up review of the new head is queued once the head has stayed the head for a quiet period
+  (`[rereview] quiet_minutes`, 10 by default, measured from when PRowlet first saw it). Set `[rereview] on_new_commits =
+  false` for the earlier behaviour, where a Comment or a draft waits for a re-request. A follow-up checks the earlier
+  findings and may approve when every blocking one is a cited fix, even though GitHub no longer lists you as a
+  requested reviewer, but only for a pull request whose earlier review was requested (the fact is stored from this
+  version; older records never prove it). It counts against `max_reviews_per_day` like any review. The history says
+  "queued a follow-up review: new commits since the last review". The state database moves to schema version 18.
+
+- You can dismiss a finding. `prowlet findings acme/api#412` lists the findings that hold that pull request's approval in
+  its newest review, each with an id (`F1`, `F2`, ...); `prowlet dismiss-finding acme/api#412 F2 --reason "..."` marks
+  one as not a problem by your decision, and `prowlet undismiss-finding` takes that back. A dismissed finding stops
+  holding the approval of that pull request only: the next review does not carry it from the earlier review, and a
+  finding of that review with the same file, category and title does not hold either, as long as it is rated the same
+  or lower and is not a security finding when the dismissed one was not; a finding rated higher than you dismissed it,
+  or a security finding now, holds again and is posted as "Dismissed by you, but not any more" (the notice you get says
+  so). A dismissed finding is still posted with the day: a posted Comment says "Dismissed by @<your login>" and a
+  private draft says "Dismissed by you", and the notice you get names a dismissed blocker or security finding. The
+  dismissal stays in the review record even when a later review does not report the finding, so undoing it makes it
+  hold again. It is recorded on this Mac with your reason (cleaned, cut to 300 characters, never posted) and nothing
+  changes on GitHub until the next review posts. A dismissal queues a review of the pull request as an ask of yours
+  (the same as Review again), so it can be approved without waiting for a push. The ids are positions in the newest
+  review, so the terminal UI and the local API send the head and the finding's code with the id, and the command
+  refuses when they changed since you looked. The terminal UI lists the holding findings on a pull request's detail
+  screen (`[` and `]` choose, `x` dismisses after you type why, `u` undoes), and the local API gains
+  `POST /api/findings/dismiss` and `POST /api/findings/undismiss` and a `findings` list on `/api/pull/...` for the
+  window, whose button follows the new window designs. The state database moves to schema version 19 (the
+  `dismissed_findings` table; nothing is ever deleted from it).
 
 ### Changed
 
