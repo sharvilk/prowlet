@@ -302,7 +302,7 @@ describe('init: the webhook without the address in the arguments', () => {
 
 describe('init: a usage error (exit 2)', () => {
   const USAGE =
-    'prowlet: usage: prowlet init [--yes] [--webhook <url>|-] [--no-service] [--repos <list>]\n'
+    'prowlet: usage: prowlet init [--yes] [--webhook <url>|-] [--no-service] [--no-menubar] [--repos <list>]\n'
   for (const argv of [
     ['init', '--bogus'],
     ['init', '--repos'],
@@ -426,6 +426,7 @@ describe('init: the questions', () => {
       'Repositories to review (comma-separated owner/name or owner/*): ',
       'Webhook address (blank = none): ',
       'Run PRowlet in the background now? [Y/n] ',
+      'Add the PRowlet owl to your menu bar? [Y/n] ',
     ])
     assert.ok(out.includes('Never code, a token or the review itself.'))
     const text = r.files.files.get(CONFIG)?.text ?? ''
@@ -453,7 +454,10 @@ describe('init: the questions', () => {
   it('--webhook skips the webhook question; --repos skips the repository question', async () => {
     const r = await rig({ interactive: true, answers: [''], passOnSleep: 1 })
     await r.prowlet('init', '--repos', 'octo/app', '--webhook', HOOK)
-    assert.deepEqual(r.terminal.asked, ['Run PRowlet in the background now? [Y/n] '])
+    assert.deepEqual(r.terminal.asked, [
+      'Run PRowlet in the background now? [Y/n] ',
+      'Add the PRowlet owl to your menu bar? [Y/n] ',
+    ])
   })
 
   it('--yes asks nothing, even at a terminal', async () => {
@@ -584,7 +588,11 @@ describe('init: run again on an existing config', () => {
     const { code, out } = await again.prowlet('init', '--yes')
     assert.equal(code, 0)
     assert.ok(out.includes('Already installed and loaded'))
-    assert.ok(!again.calls.some((c) => c.startsWith('launchctl bootstrap')))
+    assert.ok(
+      !again.calls.some(
+        (c) => c.startsWith('launchctl bootstrap') && c.includes('dev.prowlet.service'),
+      ),
+    )
   })
 })
 

@@ -11,6 +11,7 @@
 //   held hold, due ─► local gates (switches, pause, config approve/publish, pin)  no GitHub read yet
 //        │              a gate does not hold ─► back off, nothing read
 //        ▼              the pull request (the pass's own read) ─► gone / closed / moved / owner not asked ─► settled
+//   the hold's review set aside a finding the owner had dismissed that no live dismissal reaches now ─► settled
 //   state read once ─► approvalBlock over the pull request, settings, state ─► a gate does not hold ─► back off
 //        │                                        base moved ─► settled
 //        ▼
@@ -36,6 +37,7 @@ import {
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
 import { approvalsOn, codeSwitch } from './approvalSwitch.js'
+import { holdsWithoutDismissal } from './findingDismissals.js'
 import { GithubError } from './github-errors.js'
 import type { PullWithText } from './github-api.js'
 import { asciiLower, markerFor } from './marker.js'
@@ -72,6 +74,8 @@ const SETTLED_LINES = {
   newer: 'the held approval ended: you reviewed the pull request yourself',
   hit: 'the held approval ended: the pull request text now has hidden characters or phrases aimed at an AI reviewer',
   unconfirmed: 'an approval that was not confirmed was not found: nothing to take back',
+  dismissal:
+    'the held approval ended: a finding you had dismissed no longer is dismissed, so it holds the approval again',
 } as const
 const APPROVAL_FAILED_LINE = 'the approval of a held review could not be posted'
 const APPROVAL_FAILED_SENTENCE =
@@ -104,6 +108,8 @@ export type HoldEnv = {
     WatchStore,
     | 'getState'
     | 'getPin'
+    | 'getLatestReviewRecord'
+    | 'listDismissals'
     | 'logApproval'
     | 'approvalLogged'
     | 'recordApproval'
@@ -351,6 +357,20 @@ async function reconcile(
   return 'done'
 }
 
+/** Whether the review that made this hold has a finding that holds the approval and that no live dismissal reaches now. */
+function dismissalUndone(env: HoldEnv, hold: StoredApprovalHold, settings: PostSettings): boolean {
+  const record = env.store.getLatestReviewRecord(hold.repo, hold.number)
+  if (record === null || record.jobId !== hold.jobId) return false
+  return holdsWithoutDismissal(
+    record,
+    {
+      refutedHoldsApproval: settings.refutedHoldsApproval,
+      loweredHoldsApproval: settings.loweredHoldsApproval,
+    },
+    env.store.listDismissals(hold.repo, hold.number),
+  )
+}
+
 /**
  * One due hold, over the pull request the pass already read (`live`, null when it could not be read). The caller has
  * checked `holdNeedsRead`; an unreadable pull request leaves the hold for the next pass.
@@ -434,6 +454,11 @@ export async function reDecideHold(
   const local = known ?? (await localGates(env, hold))
   if (local.block !== null || local.settings === null) {
     defer()
+    return 'done'
+  }
+  // The review set findings aside because the owner had dismissed them: an undone dismissal puts one back in the way.
+  if (dismissalUndone(env, hold, local.settings)) {
+    if (!env.dry) settle(env, hold, SETTLED_LINES.dismissal)
     return 'done'
   }
   let state: PrState | null = null

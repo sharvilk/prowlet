@@ -65,6 +65,8 @@ function findingsOf(panel: PanelResult): KeptFinding[] {
     ...panel.blocking.map((f) => keptFinding(f, true)),
     ...panel.nits.map((f) => keptFinding(f, true)),
     ...panel.dropped.map((f) => keptFinding(f, false)),
+    // A finding the owner dismissed is kept as it stood, so undoing the dismissal makes it hold again.
+    ...(panel.dismissed ?? []).map((d) => keptFinding(d.finding, d.held !== 'dropped')),
   ]
 }
 

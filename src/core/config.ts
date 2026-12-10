@@ -23,6 +23,8 @@
 //   [publishing] nit_detail ("short": place, title and first sentence; "title": place and title; "full": the body; default "short") (publishingSettings.ts)
 //   [publishing] diagrams (a posted finding carries its diagram, when it has one; true) (publishingSettings.ts)
 //   [rereview]   keep_review_days (days a closed pull request's review record is kept; 7, or 0 for ever) (retention.ts)
+//   [rereview]   on_new_commits (a push to a reviewed pull request brings it back for a follow-up review; true),
+//                quiet_minutes (how long the new head must stay the head first; 10, 0 to 1440) (retention.ts)
 //
 // A string where a switch belongs (`macos = "true"`), a key nobody reads, a table in the wrong place:
 // all errors. Nothing here repeats a value in a message. `[github] account` is required: a file without
@@ -92,7 +94,7 @@ export type ProwletConfig = {
   review: ReviewSettings
   /** What a posted review lists (`[publishing]`). */
   publishing: PublishingSettings
-  /** How long a closed pull request's review record is kept (`[rereview] keep_review_days`). */
+  /** How long a closed pull request's review record is kept, and whether and when a push brings it back (`[rereview]`). */
   rereview: RereviewSettings
 }
 

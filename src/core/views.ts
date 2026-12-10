@@ -27,6 +27,7 @@ import { conditionKey, conditionStands } from './touched.js'
 import { attemptsOf, totalsOf } from './usageReport.js'
 import type { UsageAttempt } from './usageReport.js'
 import type { UsageTotals } from './usage.js'
+import type { FindingsView } from './findingDismissals.js'
 import type { StoredOutcome, WatchStore } from './watch-ports.js'
 import type {
   QueuedJob,
@@ -455,12 +456,14 @@ export function readInbox(
   lock: HealthInput['lock'],
   zone: string,
   now: number,
+  /** The newest `INBOX_ROWS` notification rows when the caller has read them already. */
+  rows: readonly StoredNotification[] = store.listRecent(INBOX_ROWS),
 ): InboxView {
   const health = readHealth(store, lock, zone, now)
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
   return inboxView(
     {
-      notifications: store.listRecent(INBOX_ROWS),
+      notifications: rows,
       waiting,
       superseding: store.listSupersedingNotifications(waiting),
       jobs: store.listJobs(['queued', 'backlog', 'reviewing']),
@@ -539,6 +542,8 @@ export type PullInput = {
   events: readonly StoredEvent[]
   state: WatchState
   now: number
+  /** The findings that hold its approval and the owner's dismissals, from the newest review record; null or absent when there is none. */
+  findings?: FindingsView | null
 }
 
 export type PullView = {
@@ -557,6 +562,8 @@ export type PullView = {
   notifications: (InboxItem & { waiting: boolean })[]
   /** The history rows about it, newest first. */
   activity: ActivityRow[]
+  /** The findings that hold its approval, with their ids, and the ones the owner dismissed; null when it has no review record. */
+  findings: FindingsView | null
 }
 
 export function pullView(input: PullInput): PullView {
@@ -593,11 +600,24 @@ export function pullView(input: PullInput): PullView {
       input.events.filter((e) => e.repo === repo && e.number === number),
       Number.MAX_SAFE_INTEGER,
     ),
+    findings: input.findings ?? null,
   }
 }
 
+/** The findings of a pull request with every time as ISO 8601 text. */
+export type FindingsDocument = Omit<FindingsView, 'holding' | 'gone'> & {
+  holding: (Omit<FindingsView['holding'][number], 'dismissed' | 'key'> & {
+    dismissed: { reason: string; at: string } | null
+  })[]
+  gone: (Omit<FindingsView['gone'][number], 'at' | 'key'> & { at: string })[]
+}
+
 /** `PullView` with every absolute time as ISO 8601 text. */
-export type PullDocument = Omit<PullView, 'jobs' | 'outcomes' | 'notifications' | 'activity'> & {
+export type PullDocument = Omit<
+  PullView,
+  'jobs' | 'outcomes' | 'notifications' | 'activity' | 'findings'
+> & {
+  findings: FindingsDocument | null
   jobs: (Omit<PullView['jobs'][number], 'at'> & { at: string })[]
   outcomes: (Omit<PullView['outcomes'][number], 'at'> & { at: string })[]
   notifications: (Omit<PullView['notifications'][number], 'at'> & { at: string })[]
@@ -615,6 +635,20 @@ export function pullDocument(view: PullView): PullDocument {
     outcomes: view.outcomes.map(at),
     notifications: view.notifications.map(at),
     activity: view.activity.map(at),
+    findings:
+      view.findings === null
+        ? null
+        : {
+            head: view.findings.head,
+            holding: view.findings.holding.map(({ key: _key, dismissed, ...finding }) => ({
+              ...finding,
+              dismissed: dismissed === null ? null : { ...dismissed, at: iso(dismissed.at) },
+            })),
+            gone: view.findings.gone.map(({ key: _key, ...entry }) => ({
+              ...entry,
+              at: iso(entry.at),
+            })),
+          },
   }
 }
 

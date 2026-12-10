@@ -2,7 +2,7 @@
 // against an empty state folder (never the real one), and a command that is not built yet answers on
 // stderr with a non-zero exit, and the setup commands and `doctor` refuse a bad command line. Run by `pnpm build` after it compiles.
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -59,6 +59,16 @@ if (!pages['index.html'].includes('<script type="module" src="/app.js"></script>
   fail('dist/window/index.html is not the page')
 if (windowModule.DEFAULT_PAGE_FOLDER !== `${dist}window/`)
   fail('the service looks for its page somewhere other than dist/window')
+// ... and the menu bar's pictures: one per icon state at each size the applet can ask for.
+const tiles = await import(pathToFileURL(`${dist}ports/menubar.js`).href)
+if (tiles.DEFAULT_TILES_FOLDER !== `${dist}menubar-tiles/`)
+  fail('the menu bar looks for its pictures somewhere other than dist/menubar-tiles')
+for (const name of ['idle', 'needs', 'needs-9plus', 'reviewing', 'paused', 'problem']) {
+  for (const size of [16, 18, 22, 32, 36, 44]) {
+    if (!existsSync(`${dist}menubar-tiles/${name}-${size}.png`))
+      fail(`dist/menubar-tiles/${name}-${size}.png is missing`)
+  }
+}
 const open = run('open', '--bogus')
 if (open.status !== 2 || !open.stderr.includes('usage: prowlet open [--print]'))
   fail('open --bogus did not print its usage')

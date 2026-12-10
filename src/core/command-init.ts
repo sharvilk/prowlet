@@ -16,7 +16,9 @@
 //     │ install ─► wait for the first watch pass in the state database
 //     ▼
 //   (a live service is restarted when config.toml was written or changed, or when another PRowlet started it)
-//   running, or waiting for a foreground PRowlet to stop ─► exit 0
+//   running, or waiting for a foreground PRowlet to stop ─► on macOS, the menu bar owl is offered (default yes; --no-menubar
+//     or an "n" skips it; it is not offered again once installed and current, nor after `menubar remove`; a failure
+//     there is told but never fails init) ─► exit 0
 //   not running or not installed ─► "configured ✔, background ✗", exit 3
 //
 // Exit codes: 0 done (running, or skipped on purpose); 1 a check failed or a file could not be
@@ -31,6 +33,7 @@ import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE } from './command-common.js'
 import { errorCodeOf } from './engineTypes.js'
 import { runChecks } from './init-checks.js'
+import { installMenubar, menubarPaths, menubarStatus } from './menubar-install.js'
 import { applyEdits, describeChanges, newConfigText, parseRepoList } from './init-config.js'
 import { SUGGEST_UNREADABLE, suggestRepos } from './init-suggest.js'
 import {
@@ -46,7 +49,8 @@ import { checkWebhookUrl } from './webhookPayload.js'
 /** Exit code for a configured PRowlet whose background service is not running. */
 export const EXIT_BACKGROUND_FAILED = 3
 
-export const INIT_SYNOPSIS = 'init [--yes] [--webhook <url>|-] [--no-service] [--repos <list>]'
+export const INIT_SYNOPSIS =
+  'init [--yes] [--webhook <url>|-] [--no-service] [--no-menubar] [--repos <list>]'
 
 /** Where a webhook address can come from without showing in the process's arguments. */
 export const WEBHOOK_ENV = 'PROWLET_WEBHOOK'
@@ -63,14 +67,21 @@ const WEBHOOK_SENDS =
   'Never code, a token or the review itself.'
 const MAX_WEBHOOK_TRIES = 3
 
-type Flags = { yes: boolean; noService: boolean; repos?: string; webhook?: string }
+type Flags = {
+  yes: boolean
+  noService: boolean
+  noMenubar: boolean
+  repos?: string
+  webhook?: string
+}
 
 function parseFlags(args: readonly string[]): Flags | null {
-  const flags: Flags = { yes: false, noService: false }
+  const flags: Flags = { yes: false, noService: false, noMenubar: false }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i] as string
     if (arg === '--yes') flags.yes = true
     else if (arg === '--no-service') flags.noService = true
+    else if (arg === '--no-menubar') flags.noMenubar = true
     else if (arg === '--repos' || arg === '--webhook') {
       const value = args[++i]
       if (value === undefined) return null
@@ -359,5 +370,47 @@ async function backgroundStep(
   }
   const linger = await lingerNote(ports, installed.kind)
   if (linger !== null) say(linger)
+  await menubarStep(context, flags, asking)
   return EXIT_OK
+}
+
+/** The menu bar owl, offered on macOS once the service runs. It is a bonus, so nothing here changes init's result. */
+async function menubarStep(context: CommandContext, flags: Flags, asking: boolean): Promise<void> {
+  const { io, ports } = context
+  const { setup } = ports
+  if (flags.noMenubar || setup.platform !== 'darwin') return
+  const say = (line: string): void => io.out(`${line}\n`)
+  const { removed } = menubarPaths(setup, ports.app.paths.folder)
+  if (await setup.files.exists(removed).catch(() => false)) {
+    say(
+      'The menu bar owl was removed earlier and stays out. `prowlet menubar install` adds it again.',
+    )
+    return
+  }
+  const status = await menubarStatus(ports)
+  if (status.kind === 'installed' && status.complete && status.current) {
+    say('The menu bar owl is already installed.')
+    return
+  }
+  if (!flags.yes) {
+    if (!asking) {
+      say(
+        'The menu bar owl was not added: not at a terminal, and --yes was not given. `prowlet menubar install` adds it.',
+      )
+      return
+    }
+    const answer = await setup.terminal.ask('Add the PRowlet owl to your menu bar? [Y/n] ')
+    if (answer === null || (answer.trim() !== '' && !yes(answer))) {
+      say('Skipped the menu bar owl. `prowlet menubar install` adds it later.')
+      return
+    }
+  }
+  const outcome = await installMenubar(ports)
+  if (outcome.ok === false) {
+    io.err(
+      `The menu bar owl was not added: ${outcome.reason}. Reviews are not affected; \`prowlet menubar install\` tries again.\n`,
+    )
+    return
+  }
+  say(outcome.message)
 }

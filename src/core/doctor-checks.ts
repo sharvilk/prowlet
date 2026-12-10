@@ -5,7 +5,7 @@
 //
 //   Node version and platform ─► sign-ins ─► expiry ─► token scopes ─► service (doctor-service.ts) ─► config and state folder
 //     ─► version-manager shims ─► Claude settings (doctor-settings.ts) ─► Claude Code version
-//     ─► leftover review workspaces
+//     ─► leftover review workspaces ─► the menu bar (macOS only, doctor-menubar.ts)
 //
 // A broad token is reported as a warning (`BROAD_TOKEN_RESULT` below).
 
@@ -13,6 +13,7 @@ import { NO_ACCOUNT_SENTENCE } from './account.js'
 import { describeIssue, describeLinks, describeSettings } from './config.js'
 import { resolveConfigFile } from './doctor-config.js'
 import { approvalChecks } from './doctor-approval.js'
+import { menubarChecks } from './doctor-menubar.js'
 import { settingsChecks } from './doctor-settings.js'
 import { serviceChecks } from './doctor-service.js'
 import { STATE_UNREADABLE, result, shellPath } from './doctor-types.js'
@@ -748,5 +749,6 @@ export async function runDoctor(
     ...(await settingsChecks(ports.setup)),
     ...(await versionChecks(ports, context)),
     await leftoverCheck(ports),
+    ...(await menubarChecks(ports)),
   ]
 }

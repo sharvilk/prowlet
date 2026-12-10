@@ -7,7 +7,9 @@ import type {
   PageFiles,
   WindowActions,
 } from '../src/core/localApi.js'
+import { OldAppKept } from '../src/core/menubar-applet.js'
 import type {
+  AppletFiles,
   BrowserPort,
   FilePort,
   LinkOutcome,
@@ -192,6 +194,8 @@ export const NO_ACTIONS: WindowActions = {
   resume: () => Promise.reject(new Error('no action expected')),
   reviewAgain: () => Promise.reject(new Error('no action expected')),
   dismiss: () => Promise.reject(new Error('no action expected')),
+  dismissFinding: () => Promise.reject(new Error('no action expected')),
+  undismissFinding: () => Promise.reject(new Error('no action expected')),
 }
 
 /** Actions that record each call as text ("pause", "dismiss acme/api#412") and answer with `result`. */
@@ -211,6 +215,12 @@ export function recordingActions(result: ActionResult = { exit: 0, message: 'don
       resume: () => note('resume'),
       reviewAgain: (repo, number) => note(`review ${repo}#${number}`),
       dismiss: (repo, number) => note(`dismiss ${repo}#${number}`),
+      dismissFinding: (repo, number, id, reason, seen, includeSameTitle) =>
+        note(
+          `dismiss-finding ${repo}#${number} ${id} ${reason} head=${seen.head} ref=${seen.ref}${includeSameTitle ? ' include-same-title' : ''}`,
+        ),
+      undismissFinding: (repo, number, id, seen) =>
+        note(`undismiss-finding ${repo}#${number} ${id} head=${seen.head} ref=${seen.ref}`),
     },
   }
 }
@@ -297,6 +307,115 @@ export function fakeLinks(): LinkPort & {
   return links
 }
 
+/** Applet files that must never be touched: a test that is not about the menu bar hands these over. */
+export const noAppletFiles: AppletFiles = {
+  addResources: () => Promise.reject(new Error('no applet files may be written in this test')),
+  removeBundle: () => Promise.reject(new Error('no applet files may be removed in this test')),
+  swapIn: () => Promise.reject(new Error('no applet files may be moved in this test')),
+  clearBuild: () => Promise.reject(new Error('no applet files may be removed in this test')),
+  lock: () => Promise.reject(new Error('no applet files may be locked in this test')),
+}
+
+export type AppletFileFailures = Partial<
+  Record<
+    'addResources' | 'removeBundle' | 'swapIn' | 'swapLosesOld' | 'clearBuild' | 'lockHeld',
+    true
+  >
+>
+
+/**
+ * Applet files in memory: the bundle becomes a folder holding the marker and a few tiles, a swap moves the built
+ * bundle into place, and removing one clears everything under it. `log` receives the name of each call, so a test can
+ * order them against the tools that were started; `fail` makes the named methods reject (`swapLosesOld`: a swap
+ * that could not put the old app back, `lockHeld`: another install holds the lock).
+ */
+export function memoryAppletFiles(
+  files: MemoryFiles,
+  options: { log?: string[]; fail?: AppletFileFailures } = {},
+): AppletFiles & {
+  added: string[]
+  removed: string[]
+  swapped: number
+  cleared: number
+  locks: number
+  /** True while the lock is held. */
+  locked: boolean
+} {
+  const fail = options.fail ?? {}
+  const note = (name: string): void => {
+    options.log?.push(name)
+  }
+  const dropUnder = (prefix: string): void => {
+    for (const name of [...files.dirs.keys()]) {
+      if (name === prefix || name.startsWith(`${prefix}/`)) files.dirs.delete(name)
+    }
+    for (const name of [...files.files.keys()]) {
+      if (name.startsWith(`${prefix}/`)) files.files.delete(name)
+    }
+  }
+  const fake = {
+    added: [] as string[],
+    removed: [] as string[],
+    swapped: 0,
+    cleared: 0,
+    locks: 0,
+    locked: false,
+    addResources(bundle: string) {
+      note('addResources')
+      if (fail.addResources) return Promise.reject(new Error('no pictures'))
+      fake.added.push(bundle)
+      files.dirs.set(bundle, 0o755)
+      const resources = `${bundle}/Contents/Resources`
+      files.files.set(`${resources}/written-by-prowlet`, { text: 'x', mode: 0o644 })
+      files.files.set(`${resources}/tiles/idle-36.png`, { text: 'png', mode: 0o644 })
+      return Promise.resolve()
+    },
+    removeBundle(bundle: string, _stateFolder: string) {
+      note('removeBundle')
+      if (fail.removeBundle) return Promise.reject(new Error('cannot remove'))
+      fake.removed.push(bundle)
+      dropUnder(bundle)
+      return Promise.resolve()
+    },
+    swapIn(stateFolder: string) {
+      note('swapIn')
+      if (fail.swapLosesOld)
+        return Promise.reject(new OldAppKept(`${stateFolder}/menubar/previous/PRowlet.app`))
+      if (fail.swapIn) return Promise.reject(new Error('cannot swap'))
+      const build = `${stateFolder}/menubar/build`
+      const staged = `${build}/PRowlet.app`
+      const bundle = `${stateFolder}/menubar/PRowlet.app`
+      dropUnder(bundle)
+      files.dirs.set(bundle, files.dirs.get(staged) ?? 0o755)
+      for (const [name, file] of [...files.files]) {
+        if (name.startsWith(`${staged}/`)) {
+          files.files.set(`${bundle}${name.slice(staged.length)}`, file)
+        }
+      }
+      dropUnder(build)
+      fake.swapped++
+      return Promise.resolve()
+    },
+    clearBuild(stateFolder: string) {
+      note('clearBuild')
+      if (fail.clearBuild) return Promise.reject(new Error('cannot clear'))
+      dropUnder(`${stateFolder}/menubar/build`)
+      fake.cleared++
+      return Promise.resolve()
+    },
+    lock(_stateFolder: string) {
+      if (fail.lockHeld || fake.locked) return Promise.resolve(null)
+      fake.locked = true
+      fake.locks++
+      return Promise.resolve(() => {
+        fake.locked = false
+        return Promise.resolve()
+      })
+    },
+  }
+  return fake
+}
+
 export function fakePorts(overrides: Partial<Ports> = {}): Ports {
   return {
     clock: fixedClock(),
@@ -315,6 +434,7 @@ export function fakePorts(overrides: Partial<Ports> = {}): Ports {
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
     links: fakeLinks(),
+    appletFiles: noAppletFiles,
     app: {
       paths: {
         folder: '/home/test/.prowlet',

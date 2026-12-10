@@ -1,0 +1,410 @@
+// The applet's source, its Info.plist edits and the launchd agent, as text; and, on a Mac, a real `osacompile` of the
+// source in a temporary folder (nothing is installed, loaded or started).
+
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+
+import {
+  AGENT_LABEL,
+  AGENT_MARKER,
+  BUNDLE_ID,
+  COMMAND_SECONDS,
+  POLL_SECONDS,
+  agentPlist,
+  appleScriptString,
+  appletSource,
+  hasControl,
+  isOurAgent,
+  plistEdits,
+} from '../../src/core/menubar-applet.js'
+import { ICON_STATES, MENU_MODEL_VERSION, unreachableModel } from '../../src/core/menubar-model.js'
+import { nodeAppletFiles } from '../../src/ports/menubar.js'
+import { nodeProcesses } from '../../src/ports/process.js'
+
+const ROOT = join(import.meta.dirname, '..', '..', '..')
+const INPUT = { nodePath: '/opt/node/bin/node', cliPath: '/opt/prowlet/bin/prowlet.mjs' }
+
+describe('the applet source', () => {
+  const source = appletSource(INPUT)
+
+  it('polls on a fixed interval and gives each command a time limit', () => {
+    assert.equal(POLL_SECONDS, 30)
+    assert.ok(source.includes('property pollSeconds : 30'))
+    assert.ok(source.includes('return pollSeconds'))
+    assert.ok(source.includes(`property commandSeconds : ${COMMAND_SECONDS}`))
+    assert.ok(source.includes(`property modelVersion : ${MENU_MODEL_VERSION}`))
+  })
+
+  it('gives each command ten seconds, not twenty', () => {
+    assert.equal(COMMAND_SECONDS, 10)
+  })
+
+  it('rebuilds the menu only when it is about to open, from the model the last poll stored', () => {
+    assert.ok(source.includes("theMenu's setDelegate:me"))
+    assert.ok(source.includes("statusItem's setMenu:theMenu"))
+    assert.ok(source.includes('on menuNeedsUpdate:aMenu'))
+    assert.ok(source.includes("aMenu's removeAllItems()"))
+    assert.equal(source.match(/setMenu:/g)?.length, 1, 'the menu is set once, at start')
+    const poll = source.slice(source.indexOf('on startPoll()'), source.indexOf('on startCommand'))
+    assert.ok(
+      !poll.includes('setMenu') && !poll.includes('fillMenu') && !poll.includes('addItem'),
+      'the poll does not touch the menu',
+    )
+    const render = source.slice(
+      source.indexOf('on render(theModel)'),
+      source.indexOf('on announceChange'),
+    )
+    assert.ok(!render.includes('setMenu') && !render.includes('fillMenu'))
+    assert.ok(render.includes('set currentModel to theModel'))
+    const opening = source.slice(
+      source.indexOf('on menuNeedsUpdate:aMenu'),
+      source.indexOf('on fillMenu'),
+    )
+    assert.ok(opening.includes('set theModel to currentModel'))
+    assert.equal(source.match(/NSMenu's alloc\(\)/g)?.length, 1, 'one menu, made once')
+  })
+
+  it('announces a move into needs-you or a problem to VoiceOver, once, and not on the first poll', () => {
+    assert.ok(source.includes('NSAccessibilityPostNotificationWithUserInfo('))
+    assert.ok(source.includes('NSAccessibilityAnnouncementRequestedNotification'))
+    assert.ok(source.includes('NSAccessibilityAnnouncementKey'))
+    assert.ok(source.includes('property announcePriority : 50'))
+    const change = source.slice(
+      source.indexOf('on announceChange'),
+      source.indexOf('on announce(spoken)'),
+    )
+    assert.ok(change.includes('if lastAttention is not missing value then'))
+    assert.ok(change.includes('attention is not lastAttention and attention is not "none"'))
+    assert.ok(change.includes('my announce(spoken)'))
+    assert.ok(change.includes('set lastAttention to attention'))
+    assert.ok(source.includes('my announceChange(theModel, spoken)'))
+    const announce = source.slice(
+      source.indexOf('on announce(spoken)'),
+      source.indexOf('on menuNeedsUpdate'),
+    )
+    assert.ok(/try[\s\S]*end try/.test(announce), 'a refusal by VoiceOver is not an error')
+  })
+
+  it('drains the pipe to its end while the command runs, and never waits on the interface thread', () => {
+    const poll = source.slice(
+      source.indexOf('on startPoll()'),
+      source.indexOf('on outputRead:aNote'),
+    )
+    assert.ok(poll.includes('readToEndOfFileInBackgroundAndNotify()'))
+    assert.ok(poll.includes('NSFileHandleReadToEndOfFileCompletionNotification'))
+    assert.ok(source.includes('on outputRead:aNote'))
+    assert.ok(!source.includes('readDataToEndOfFile'), 'no blocking read of the pipe')
+    assert.ok(!/\bdelay\b/.test(source.replace(/--.*$/gm, '')), 'no sleeping')
+    assert.ok(
+      !source.includes('NSRunLoop'),
+      'no nested run loop: a nested handler gets a fresh set of variables',
+    )
+    assert.ok(!source.includes('waitUntilExit'))
+  })
+
+  it('looks at a running command from a short timer, and ends one that is past its limit', () => {
+    assert.ok(source.includes('scheduledTimerWithTimeInterval:0.25'))
+    assert.ok(source.includes('selector:"timerFired:"'))
+    const check = source.slice(
+      source.indexOf('on checkPoll()'),
+      source.indexOf('on showFallback()'),
+    )
+    assert.ok(check.includes("pollDeadline's timeIntervalSinceNow()"))
+    assert.ok(check.includes("pollTask's terminate()"))
+    assert.ok(source.includes('dateWithTimeIntervalSinceNow:commandSeconds'))
+    const reap = source.slice(source.indexOf('on reapClicks()'), source.indexOf('on parseModel'))
+    assert.ok(reap.includes("deadline's timeIntervalSinceNow()"))
+    assert.ok(reap.includes("theTask's terminate()"))
+    assert.ok(source.includes('if timerArmed then return'), 'one timer at a time')
+    assert.ok(
+      source.includes('if pollTask is missing value then my startPoll()'),
+      'one poll at a time',
+    )
+  })
+
+  it('shows the fixed fallback when the command fails, is too slow or says something that is not the model', () => {
+    const check = source.slice(
+      source.indexOf('on checkPoll()'),
+      source.indexOf('on showFallback()'),
+    )
+    assert.ok(check.includes('terminationStatus()'))
+    assert.ok(check.includes('my showFallback()'))
+    assert.ok(source.includes('property fallbackModel : "'))
+  })
+
+  it('sets the accessory activation policy from inside the applet', () => {
+    assert.ok(
+      source.includes(
+        "setActivationPolicy:(current application's NSApplicationActivationPolicyAccessory)",
+      ),
+    )
+  })
+
+  it('names the two programs it runs as string literals, and nothing else of the machine', () => {
+    assert.ok(source.includes('property prowletNode : "/opt/node/bin/node"'))
+    assert.ok(source.includes('property prowletCli : "/opt/prowlet/bin/prowlet.mjs"'))
+    assert.ok(
+      source.startsWith(
+        '-- Written by prowlet menubar install; prowlet menubar remove deletes it.\n',
+      ),
+    )
+  })
+
+  it('runs every program as a file and an argument list, never through a shell', () => {
+    assert.ok(!/do shell script/i.test(source))
+    assert.ok(!/quoted form/i.test(source))
+    assert.ok(!/run script/i.test(source))
+    assert.ok(source.includes('NSTask'))
+    assert.ok(source.includes('setLaunchPath:prowletNode'))
+    assert.ok(source.includes('setArguments:({prowletCli} & arguments)'))
+  })
+
+  it('asks the model of the TypeScript side and acts only through prowlet commands', () => {
+    assert.ok(source.includes('{"menubar", "model", "--json"}'))
+    for (const word of ['{"open"}', '{"pause"}', '{"resume"}', '{"menubar", "link", ']) {
+      assert.ok(source.includes(word), word)
+    }
+  })
+
+  it('carries the fixed fallback menu as an escaped literal that parses back to the model', () => {
+    const line = source.split('\n').find((l) => l.startsWith('property fallbackModel : '))
+    assert.ok(line !== undefined)
+    const literal = line.slice('property fallbackModel : '.length)
+    assert.ok(literal.startsWith('"') && literal.endsWith('"'))
+    const text = literal.slice(1, -1).replace(/\\(["\\])/g, '$1')
+    assert.deepEqual(JSON.parse(text), unreachableModel())
+  })
+
+  it('names the image for the tile, the 2x file at 18 points, and the label, help and description VoiceOver reads', () => {
+    assert.ok(source.includes('/tiles/" & iconName & "-36.png"'))
+    assert.ok(source.includes("tile's setSize:{18, 18}"))
+    assert.ok(source.includes("tile's setTemplate:false"))
+    assert.ok(source.includes("tile's setAccessibilityDescription:spoken"))
+    assert.ok(source.includes("button's setAccessibilityLabel:spoken"))
+    assert.ok(source.includes('setAccessibilityHelp:"Opens the PRowlet menu"'))
+    assert.ok(source.includes("theItem's setAccessibilityLabel:"))
+  })
+
+  it('handles every click by what the model said: open, pause, resume, a pull request link and quit', () => {
+    const click = source.slice(
+      source.indexOf('on menuClicked:sender'),
+      source.indexOf('end menuClicked:'),
+    )
+    assert.ok(click.includes('else if actionType is "link" then'))
+    assert.ok(
+      click.includes(
+        'my startCommand({"menubar", "link", (theAction\'s objectForKey:"url") as text})',
+      ),
+    )
+    assert.ok(click.includes('else if actionType is "quit" then'))
+    assert.ok(click.includes("NSApplication's sharedApplication()'s terminate:me"))
+    assert.ok(click.includes('if actionType is "open" then'))
+    assert.ok(click.includes('else if actionType is "pause" then'))
+    assert.ok(click.includes('else if actionType is "resume" then'))
+  })
+
+  it('draws only one of the fifteen icon names, and the names are the states', () => {
+    const line = source.split('\n').find((l) => l.startsWith('property iconNames : '))
+    assert.ok(line !== undefined)
+    const names = [...line.matchAll(/"([a-z0-9-]+)"/g)].map((m) => m[1])
+    assert.deepEqual(names, [...ICON_STATES])
+    assert.equal(names.length, 15)
+    assert.ok(
+      source.includes('if iconNames does not contain iconName then set iconName to "problem"'),
+    )
+    const tilePath = source.indexOf('set tilePath to')
+    const check = source.indexOf('if iconNames does not contain iconName')
+    assert.ok(check > 0 && check < tilePath, 'the name is checked before it joins a path')
+  })
+
+  it('refuses a path with a control or separator character, and writes nothing', () => {
+    for (const bad of [
+      '/opt/no\nde',
+      '/opt/no\rde',
+      '/opt/no\u0000de',
+      '/opt/no\u2028de',
+      '/opt/no\u2029de',
+      '/opt/no\u200ede',
+      '/opt/no\u202ede',
+      '/opt/no\u007fde',
+      '/opt/no\ue000de',
+    ]) {
+      assert.equal(hasControl(bad), true, JSON.stringify(bad))
+      assert.throws(
+        () => appletSource({ nodePath: bad, cliPath: INPUT.cliPath }),
+        /control or separator/,
+      )
+      assert.throws(
+        () => appletSource({ nodePath: INPUT.nodePath, cliPath: bad }),
+        /control or separator/,
+      )
+    }
+  })
+
+  it('accepts an ordinary path, a space and a non-ASCII letter included', () => {
+    for (const fine of [
+      '/opt/node/bin/node',
+      '/Users/me/My Files/node',
+      '/Users/jos\u00e9/bin/node',
+    ]) {
+      assert.equal(hasControl(fine), false, fine)
+      assert.doesNotThrow(() => appletSource({ nodePath: fine, cliPath: INPUT.cliPath }))
+    }
+  })
+
+  it('puts a path that tries to leave its string literal inside the literal, escaped', () => {
+    const hostile = '/x" & (do shell script "id") & "'
+    const bad = appletSource({ nodePath: hostile, cliPath: '/c\\"d' })
+    assert.ok(bad.includes(`property prowletNode : ${appleScriptString(hostile)}`))
+    assert.ok(bad.includes('property prowletNode : "/x\\" & (do shell script \\"id\\") & \\""'))
+    assert.ok(bad.includes('property prowletCli : "/c\\\\\\"d"'))
+    assert.ok(!bad.split('\n').some((l) => l.startsWith('do shell script')))
+    assert.equal(appleScriptString('a"b\\c'), '"a\\"b\\\\c"')
+  })
+})
+
+describe('the Info.plist edits', () => {
+  const flat = plistEdits().map((edit) => edit.join(' '))
+
+  it('make it an agent app, so macOS gives it no Dock tile and no menu bar of its own', () => {
+    assert.ok(flat.includes('-replace LSUIElement -bool true'))
+  })
+
+  it('name it PRowlet, with its own identifier', () => {
+    assert.ok(flat.includes(`-replace CFBundleIdentifier -string ${BUNDLE_ID}`))
+    assert.ok(flat.includes('-replace CFBundleName -string PRowlet'))
+    assert.equal(BUNDLE_ID, AGENT_LABEL)
+  })
+
+  it('are argument lists, with no value built from outside data', () => {
+    for (const edit of plistEdits()) {
+      assert.equal(edit[0], '-replace')
+      assert.ok(
+        edit.every((word) => !/[\s;|&$`]/.test(word)),
+        edit.join(' '),
+      )
+    }
+  })
+})
+
+describe('the launchd agent', () => {
+  const env = [
+    ['PATH', '/opt/node/bin:/usr/bin:/bin'],
+    ['HOME', '/home/test'],
+  ] as const
+  const text = agentPlist({
+    executable: '/home/test/.prowlet/menubar/PRowlet.app/Contents/MacOS/applet',
+    env,
+    logPath: '/home/test/.prowlet/prowlet.log',
+    home: '/home/test',
+  })
+
+  it('starts the applet at login and does not restart it, so Quit stays quit until the next login', () => {
+    assert.ok(/<key>RunAtLoad<\/key>\s*<true\/>/.test(text))
+    assert.ok(/<key>KeepAlive<\/key>\s*<false\/>/.test(text))
+    assert.ok(/<key>LimitLoadToSessionType<\/key>\s*<string>Aqua<\/string>/.test(text))
+    assert.ok(text.includes(`<string>${AGENT_LABEL}</string>`))
+  })
+
+  it('runs only the applet, with the given environment', () => {
+    assert.ok(
+      /<key>ProgramArguments<\/key>\s*<array>\s*<string>\/home\/test\/\.prowlet\/menubar\/PRowlet\.app\/Contents\/MacOS\/applet<\/string>\s*<\/array>/.test(
+        text,
+      ),
+    )
+    assert.ok(text.includes('<key>PATH</key>\n    <string>/opt/node/bin:/usr/bin:/bin</string>'))
+  })
+
+  it("carries PRowlet's marker as its second line, and only that counts", () => {
+    assert.equal(text.split('\n')[1], AGENT_MARKER)
+    assert.equal(isOurAgent(text), true)
+    assert.equal(
+      isOurAgent(`<?xml version="1.0"?>\n<!-- somebody else -->\n${AGENT_MARKER}\n`),
+      false,
+    )
+    assert.equal(isOurAgent(''), false)
+  })
+
+  it('escapes what it writes into the XML', () => {
+    const odd = agentPlist({
+      executable: '/a&b/<c>',
+      env: [['PATH', 'x"y']],
+      logPath: '/l',
+      home: '/h',
+    })
+    assert.ok(odd.includes('/a&amp;b/&lt;c&gt;'))
+    assert.ok(odd.includes('x&quot;y'))
+  })
+})
+
+describe('a real osacompile', { skip: process.platform !== 'darwin' }, () => {
+  it('builds the applet in a temporary folder, with its pictures, as an agent app', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'prowlet-applet-test-'))
+    try {
+      const source = join(folder, 'PRowlet.applescript')
+      const bundle = join(folder, 'menubar', 'PRowlet.app')
+      mkdirSync(join(folder, 'menubar'))
+      writeFileSync(source, appletSource(INPUT))
+      const env = { PATH: '/usr/bin:/bin' }
+      const compiled = await nodeProcesses.run(
+        '/usr/bin/osacompile',
+        ['-s', '-o', bundle, source],
+        {
+          cwd: folder,
+          env,
+          timeoutMs: 120_000,
+        },
+      )
+      assert.equal(compiled.exit.code, 0, compiled.stderr)
+      assert.ok(existsSync(join(bundle, 'Contents', 'MacOS', 'applet')), 'the applet is built')
+      assert.ok(existsSync(join(bundle, 'Contents', 'Info.plist')))
+
+      await nodeAppletFiles({ tiles: join(ROOT, 'src', 'menubar-tiles') }).addResources(bundle)
+      assert.ok(existsSync(join(bundle, 'Contents', 'Resources', 'tiles', 'needs-2-36.png')))
+      for (const edit of plistEdits()) {
+        const done = await nodeProcesses.run(
+          '/usr/bin/plutil',
+          [...edit, join(bundle, 'Contents', 'Info.plist')],
+          {
+            cwd: folder,
+            env,
+            timeoutMs: 30_000,
+          },
+        )
+        assert.equal(done.exit.code, 0, done.stderr)
+      }
+      const agent = await nodeProcesses.run(
+        '/usr/bin/plutil',
+        ['-extract', 'LSUIElement', 'raw', '-o', '-', join(bundle, 'Contents', 'Info.plist')],
+        { cwd: folder, env, timeoutMs: 30_000 },
+      )
+      assert.equal(agent.stdout.trim(), 'true')
+      const signed = await nodeProcesses.run(
+        '/usr/bin/codesign',
+        ['--force', '--deep', '-s', '-', bundle],
+        {
+          cwd: folder,
+          env,
+          timeoutMs: 60_000,
+        },
+      )
+      assert.equal(signed.exit.code, 0, signed.stderr)
+      const verified = await nodeProcesses.run(
+        '/usr/bin/codesign',
+        ['--verify', '--deep', '--strict', bundle],
+        {
+          cwd: folder,
+          env,
+          timeoutMs: 60_000,
+        },
+      )
+      assert.equal(verified.exit.code, 0, verified.stderr)
+      assert.ok(readFileSync(join(bundle, 'Contents', 'Info.plist')).length > 0)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+})

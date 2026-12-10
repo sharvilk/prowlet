@@ -1,11 +1,13 @@
 // `prowlet tui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads PRowlet's records (never
 // GitHub, never the token), writes only through the actions, and refreshes itself every few seconds; the keys that
-// change anything run the very same commands as `prowlet dismiss`, `prowlet pause`, `prowlet resume` and `prowlet review`.
+// change anything run the very same commands as `prowlet dismiss`, `prowlet pause`, `prowlet resume`, `prowlet review`,
+// `prowlet dismiss-finding` and `prowlet undismiss-finding`.
 //
 //   keys ──► parseKeys ──► reduce (tui-state.ts) ──► state ──► render (tui-render.ts) ──► one write per change
 //                               │ action
 //                               ▼
-//             quit · refresh · dismiss · review · pause · resume · copy · open     (this file runs them)
+//             quit · refresh · dismiss · review · dismiss-finding · undismiss-finding · pause · resume · copy · open
+//                                                                                     (this file runs them)
 //   timer (the sleeper port) ─► refresh: loadSnapshot reads the store, `withData` keeps the selection
 //
 // The terminal is put back on every way out: `q`, Ctrl-C (the key, since raw mode makes it a byte), SIGINT,
@@ -23,9 +25,11 @@ import {
   withState,
 } from './command-common.js'
 import { dismissCommand } from './command-dismiss.js'
+import { dismissFindingCommand, undismissFindingCommand } from './command-findings.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { reviewCommand } from './command-review.js'
 import { errorCodeOf } from './engineTypes.js'
+import { findingsViewOf, holdSettingsOf } from './findingDismissals.js'
 import { cleanLine } from './notifyEvent.js'
 import type { Ports, StopSignal } from './ports.js'
 import { parseKeys } from './tui-keys.js'
@@ -33,9 +37,11 @@ import type { ColorMode } from './tui-render.js'
 import { maxScroll, render } from './tui-render.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from './tui-sequences.js'
 import type { Action, Snapshot, UiState } from './tui-state.js'
+import { dashboardData } from './tui-data.js'
 import { initialState, pullKey, reduce, withData, withNotice } from './tui-state.js'
 import {
   PULL_EVENT_ROWS,
+  INBOX_ROWS,
   PULL_NOTIFICATION_ROWS,
   activityView,
   newestWithCut,
@@ -100,7 +106,14 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
   let snapshot: Snapshot | undefined
   const code = await withState({ args: [], io: printed.io, ports }, async ({ config, store }) => {
     const now = ports.clock.now()
-    const inbox = readInbox(store, await ports.app.lock.inspect(), config.schedule.timeZone, now)
+    const rows = store.listRecent(INBOX_ROWS)
+    const inbox = readInbox(
+      store,
+      await ports.app.lock.inspect(),
+      config.schedule.timeZone,
+      now,
+      rows,
+    )
     // One row past the cap tells whether older history was left out.
     const events = store.listEvents(ACTIVITY_ROWS + 1)
     const jobs = store.listJobs()
@@ -128,6 +141,11 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
         events: pullEvents.rows,
         state,
         now,
+        findings: findingsViewOf(
+          store.getLatestReviewRecord(item.repo, item.number),
+          holdSettingsOf(config, item.repo),
+          store.listDismissals(item.repo, item.number),
+        ),
       })
       pullsTruncated[key] = notifications.cut || pullEvents.cut
     }
@@ -137,6 +155,14 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       activityTruncated: events.length > ACTIVITY_ROWS,
       pulls,
       pullsTruncated,
+      dashboard: dashboardData({
+        jobs,
+        notifications: rows,
+        rowLimit: INBOX_ROWS,
+        dailyCap: config.schedule.dailyCap,
+        zone: config.schedule.timeZone,
+        now,
+      }),
     }
     return 0
   })
@@ -284,6 +310,34 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
             ? pullKey(item.repo, item.number)
             : String(item.id)
         await runCommand(dismissCommand, [target])
+        return
+      }
+      case 'dismiss-finding': {
+        const { target, reason } = action
+        await runCommand(dismissFindingCommand, [
+          pullKey(target.repo, target.number),
+          target.id,
+          '--reason',
+          reason,
+          '--head',
+          target.head,
+          '--ref',
+          target.ref,
+          // the question named the findings with the same title, so the answer covers them
+          ...(target.siblings.length > 0 ? ['--include-same-title'] : []),
+        ])
+        return
+      }
+      case 'undismiss-finding': {
+        const { target } = action
+        await runCommand(undismissFindingCommand, [
+          pullKey(target.repo, target.number),
+          target.id,
+          '--head',
+          target.head,
+          '--ref',
+          target.ref,
+        ])
         return
       }
       case 'review': {

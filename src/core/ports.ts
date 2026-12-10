@@ -331,6 +331,43 @@ export type LinkPort = {
   open(url: string, setting: OpenLinksWith): Promise<LinkOutcome>
 }
 
+/**
+ * The menu bar's applet bundle, which PRowlet builds in its own state folder (`<state folder>/menubar/PRowlet.app`),
+ * first inside `<state folder>/menubar/build/` and swapped into place only once it is whole. What a compiler cannot do
+ * for it: put the packaged owl pictures inside, move the finished bundle in, and delete bundles. Every method that
+ * deletes or moves takes the state folder and judges the paths against it (real paths, so a link anywhere in them is
+ * refused).
+ */
+export type AppletFiles = {
+  /** Copies the packaged tile pictures into the bundle's resources and marks the bundle as PRowlet's; rejects when they are missing or cannot be written. */
+  addResources(bundle: string): Promise<void>
+  /**
+   * Deletes a bundle PRowlet built, and only that: the path must be `PRowlet.app` directly inside the real folder
+   * `<state folder>/menubar`, a real folder (not a link) that holds PRowlet's marker. Nothing there is not an error;
+   * anything else rejects.
+   */
+  removeBundle(bundle: string, stateFolder: string): Promise<void>
+  /**
+   * Puts the finished bundle in `<state folder>/menubar/build/PRowlet.app` (which must hold PRowlet's marker) in the
+   * place of the one at `<state folder>/menubar/PRowlet.app` (absent, or one PRowlet built), then clears the build
+   * folder. The old bundle waits in `<state folder>/menubar/previous/` meanwhile, outside the build folder; when the
+   * second move fails the first is undone and the old bundle is as it was. When that undo fails too the old bundle is
+   * left where it is and the call rejects with `OldAppKept`; a later swap puts a leftover one back first.
+   */
+  swapIn(stateFolder: string): Promise<void>
+  /**
+   * Deletes the build folder `<state folder>/menubar/build`, but only one PRowlet made: it holds PRowlet's marker file
+   * (or is empty). Nothing there is not an error; any other build folder rejects and stays.
+   */
+  clearBuild(stateFolder: string): Promise<void>
+  /**
+   * Takes the install lock, a file in `<state folder>/menubar`, so that two installs or removes never run together.
+   * Resolves to the function that releases it, or to null while another live process holds it. A lock left by a
+   * process that is gone, or older than a few minutes, is taken over.
+   */
+  lock(stateFolder: string): Promise<(() => Promise<void>) | null>
+}
+
 /** Everything a command may use from outside the process. */
 export type Ports = {
   clock: Clock
@@ -354,6 +391,8 @@ export type Ports = {
   /** Opens a pull request's link where `open_links_with` says. */
   links: LinkPort
   setup: SetupPorts
+  /** Builds and removes the menu bar's applet bundle (macOS). */
+  appletFiles: AppletFiles
   /** Replaces the switch in code (`codeSwitch`) for a whole run; only tests set it, and `src/index.ts` and `src/ports/` never do. */
   approvalSwitchOverride?: boolean | undefined
 }
