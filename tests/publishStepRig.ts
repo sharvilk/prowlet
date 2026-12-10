@@ -91,6 +91,8 @@ export type Setup = {
   jobTitle?: string
   /** How many times the owner asked for this head to be reviewed again; default 0. */
   asked?: number
+  /** The job is a follow-up to a review the owner had asked for: it counts as requested although GitHub does not list them. */
+  followUp?: boolean
   login?: string | null
   teamIds?: number[] | null
   paused?: boolean
@@ -102,6 +104,8 @@ export type Setup = {
   prState?: PrState | 'throws'
   /** What the pause switch and the configuration file say right before a Comment is submitted. */
   pausedLater?: boolean | 'throws'
+  /** Whether the findings the review set aside as dismissed are still dismissed right before an approval is written; absent means the review set none aside. */
+  dismissalsStand?: boolean | 'throws'
   publishLater?: PublishMode | null
   /** The skip lists the configuration has right before a Comment is posted; the defaults are the built-in label and no author. */
   skipLabelsLater?: string[]
@@ -234,6 +238,7 @@ export function build(over: Setup = {}) {
       ...JOB,
       via: over.via ?? 'user',
       asked: over.asked ?? 0,
+      ...(over.followUp === true ? { followUp: true } : {}),
       ...(over.jobTitle === undefined ? {} : { title: over.jobTitle }),
     },
     ...(over.outcome ?? outcomeOf()),
@@ -279,6 +284,14 @@ export function build(over: Setup = {}) {
       approvalLogged: () => over.approvalLogged ?? over.logged === 'already',
       ...(over.approvalSwitch === undefined ? {} : { switchOverride: over.approvalSwitch }),
     },
+    ...(over.dismissalsStand === undefined
+      ? {}
+      : {
+          dismissalsStandNow: () => {
+            if (over.dismissalsStand === 'throws') throw new Error('the dismissals cannot be read')
+            return over.dismissalsStand === true
+          },
+        }),
     pausedNow: () => {
       if (over.pausedLater === 'throws') throw new Error('the state cannot be read')
       return over.pausedLater ?? false
@@ -293,6 +306,8 @@ export function build(over: Setup = {}) {
               acceptStaleApproval: over.acceptStaleLater ?? over.acceptStale ?? false,
               holdForOthers: over.holdForOthersLater ?? over.holdForOthers ?? true,
               approveRequiresFullRead: over.requireFullReadLater ?? true,
+              loweredHoldsApproval: false,
+              refutedHoldsApproval: 'lens',
               skipLabels: over.skipLabelsLater ?? ['no-ai-review'],
               skipAuthors: over.skipAuthorsLater ?? [],
             },

@@ -1909,6 +1909,14 @@ describe('the outcome columns', () => {
     delete row['rereview']
     assert.equal(row['asked'], 0)
     delete row['asked']
+    assert.equal(
+      row['owner_requested'],
+      1,
+      'a job that is not a re-review passed the gate before it was saved',
+    )
+    delete row['owner_requested']
+    assert.equal(row['request_spent'], 0)
+    delete row['request_spent']
     assert.equal(row['entered_backlog'], 0)
     delete row['entered_backlog']
     assert.equal(row['approval_settled_at'], null)
@@ -1917,19 +1925,19 @@ describe('the outcome columns', () => {
   })
 
   it('reaches the current version on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 18)
+    assert.equal(MIGRATIONS.length, 20)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      18,
+      20,
     )
     raw.close()
-    const newer = join(dir, 'newer19.db')
+    const newer = join(dir, 'newer21.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 19')
+    other.exec('PRAGMA user_version = 21')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -3138,7 +3146,7 @@ describe('the approval record and the holds', () => {
 
   it('is its own migration 13: migration 12 is as it was, and 15 only adds the unread column', async () => {
     const store = await openWatchStore(':memory:')
-    assert.equal(MIGRATIONS.length, 18)
+    assert.equal(MIGRATIONS.length, 20)
     assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
     assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
     assert.ok((MIGRATIONS[14] ?? '').includes('ADD COLUMN unread'))
@@ -3368,6 +3376,14 @@ describe('the approval record and the holds', () => {
     delete row['approval_settled_at']
     assert.equal(row['asked'], 0)
     delete row['asked']
+    assert.equal(
+      row['owner_requested'],
+      1,
+      'a job that is not a re-review passed the gate before it was saved',
+    )
+    delete row['owner_requested']
+    assert.equal(row['request_spent'], 0)
+    delete row['request_spent']
     assert.equal(row['entered_backlog'], 0)
     delete row['entered_backlog']
     assert.deepEqual(row, before[0])
@@ -3555,7 +3571,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
       .sort()
 
   it('is migration 14 and the three tables are in it alone', () => {
-    assert.equal(MIGRATIONS.length, 18)
+    assert.equal(MIGRATIONS.length, 20)
     for (const name of ['review_records', 'chat_turns', 'pull_retention']) {
       assert.ok((MIGRATIONS[13] ?? '').includes(`CREATE TABLE ${name}`))
       assert.ok(!MIGRATIONS.slice(0, 13).join('\n').includes(name))
@@ -3732,9 +3748,24 @@ describe('review records, questions and retention rows (migration 14)', () => {
     raw.close()
     store.close()
   })
+
+  it('keeps when a pull request’s head was first seen, and a different head restarts it', async () => {
+    const store = await openWatchStore(':memory:')
+    const HEAD = 'c'.repeat(40)
+    const other = 'd'.repeat(40)
+    assert.equal(store.headSeenAt('acme/api', 1, HEAD), null)
+    assert.equal(store.noteHeadSeen('acme/api', 1, HEAD, 100), 100)
+    assert.equal(store.noteHeadSeen('acme/api', 1, HEAD, 900), 100)
+    assert.equal(store.headSeenAt('acme/api', 1, HEAD), 100)
+    assert.equal(store.headSeenAt('acme/api', 1, other), null)
+    assert.equal(store.noteHeadSeen('acme/api', 1, other, 900), 900)
+    assert.equal(store.headSeenAt('acme/api', 1, HEAD), null)
+    assert.equal(store.noteHeadSeen('acme/api', 2, HEAD, 50), 50)
+    store.close()
+  })
 })
 
-describe('what Home reads of the last day (migration 18)', () => {
+describe('what Home reads of the last day (migration 20)', () => {
   const seed = async (): Promise<{
     store: Awaited<ReturnType<typeof openWatchStore>>
     raw: InstanceType<Awaited<ReturnType<typeof loadSqlite>>['DatabaseSync']>
@@ -3772,11 +3803,11 @@ describe('what Home reads of the last day (migration 18)', () => {
   })
 
   it('marks a job still in the backlog when an older database is upgraded, and no other', async () => {
-    const path = join(dir, 'v17.db')
+    const path = join(dir, 'v19.db')
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
-    for (const migration of MIGRATIONS.slice(0, 17)) raw.exec(migration)
-    raw.exec('PRAGMA user_version = 17')
+    for (const migration of MIGRATIONS.slice(0, 19)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 19')
     for (const [id, state] of [
       [1, 'backlog'],
       [2, 'queued'],

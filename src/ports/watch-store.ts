@@ -5,6 +5,7 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import { SEVERITIES } from '../core/findings.js'
 import { MODEL_NAME_MAX } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
 import type {
@@ -26,6 +27,8 @@ import type {
   PullRetention,
   RepoPin,
   SaveResult,
+  StoredApprovalHold,
+  StoredDismissal,
   StoredOutcome,
   StoredReviewRecord,
   WatchStore,
@@ -423,7 +426,59 @@ export const MIGRATIONS: readonly string[] = [
   CREATE INDEX notifications_by_pull ON notifications (repo, number, id);
   CREATE INDEX events_by_pull ON events (repo, number, id);
   `,
-  // Version 18: the window's Home reads what happened in the last day: jobs found, jobs finished and notifications
+  // Version 18: the push follow-up.
+  // `jobs.owner_requested` is 1 when GitHub listed the owner as a requested reviewer when the job was queued, or the
+  // owner asked for the review (`prowlet review`), and is carried onto the follow-up jobs queued from it.
+  // `jobs.request_spent` is 1 when the review this job follows took the owner off the requested-reviewer list (it was
+  // posted or approved) or the owner asked for it directly: only then may the carried word stand in for the list when
+  // the follow-up comes to post and approve. After a draft or a needs-you the owner is still on the list, so a
+  // follow-up needs them on it live.
+  // Rows from before this version: every job that is not a re-review passed the requested-reviewer gate before it was
+  // saved, so it reads 1; a re-review reads 1 only when the owner asked for it. The other re-review rows cannot prove
+  // it and read 0. `request_spent` reads 0 on all of them.
+  // `head_seen` has one row per pull request: the head PRowlet last saw, when it first saw it (what the quiet period
+  // before a follow-up is measured from; a different head replaces the head and the time) and when the head-move pass
+  // last tried to read the pull request, whether or not the read worked (what makes the pass read every pull request in
+  // turn). `repo` is stored lower-cased; a pull request never read yet has the empty head.
+  `
+  ALTER TABLE jobs ADD COLUMN owner_requested INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE jobs ADD COLUMN request_spent INTEGER NOT NULL DEFAULT 0;
+  UPDATE jobs SET owner_requested = 1 WHERE rereview = 0 OR asked > 0;
+
+  CREATE TABLE head_seen (
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    first_seen_at INTEGER NOT NULL,
+    last_read_at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
+  );
+  `,
+  // Version 19: findings the owner dismissed. One row per dismissal of one finding (its fingerprint: path, category
+  // and normalised title) of one pull request, with the finding's title as it was shown, the owner's reason, the
+  // time, and what was dismissed: the finding's severity, whether it was a security finding (security category or
+  // lens) and the head of the review record it was made at. A later finding with the fingerprint is set aside only
+  // when it is not more severe and not a security finding the dismissed one was not. An undo sets `revoked_at` and
+  // keeps the row; nothing is deleted. Only one live (not revoked) row may exist for a finding of a pull request, so
+  // asking twice is one dismissal.
+  `
+  CREATE TABLE dismissed_findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    title TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    security INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
+    dismissed_at INTEGER NOT NULL,
+    revoked_at INTEGER
+  );
+  CREATE INDEX dismissed_findings_by_pull ON dismissed_findings (repo, number, id);
+  CREATE UNIQUE INDEX dismissed_findings_live ON dismissed_findings (repo, number, fingerprint) WHERE revoked_at IS NULL;
+  `,
+  // Version 20: the window's Home reads what happened in the last day: jobs found, jobs finished and notifications
   // written, each by time, so each read follows its window and not the table. A job that entered as backlog stays
   // marked after it is promoted, so the first start's listing is never counted as requests found.
   `
@@ -435,8 +490,29 @@ export const MIGRATIONS: readonly string[] = [
   `,
 ]
 
+/** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
+const DECIDING_OUTCOMES = "'approved', 'needs_you'"
+const FOLLOW_UP_OUTCOMES = "'approved', 'needs_you', 'draft', 'posted'"
+
 function nullable(value: unknown): number | null {
   return typeof value === 'number' ? value : null
+}
+
+/** One row of the hold queries (`approval_holds` joined to its job) as a hold. */
+function holdOf(r: Record<string, unknown>): StoredApprovalHold {
+  return {
+    jobId: r['job_id'] as number,
+    kind: r['kind'] as 'held' | 'unconfirmed',
+    repo: r['repo'] as string,
+    number: r['number'] as number,
+    headSha: r['head_sha'] as string,
+    baseRef: r['base_ref'] as string,
+    repositoryId: r['repository_id'] as string,
+    heldAt: r['held_at'] as number,
+    nextCheckAt: r['next_check_at'] as number,
+    unread: r['unread'] !== 0,
+    reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
+  }
 }
 
 /** The stored per-model JSON, read back defensively: an entry of the wrong shape is dropped. */
@@ -762,6 +838,8 @@ function toJob(row: Row): QueuedJob {
     findings: (row['findings'] as number | null) ?? null,
     dry: row['dry'] === 1,
     rereview: row['rereview'] === 1,
+    ownerRequested: row['owner_requested'] === 1,
+    requestSpent: row['request_spent'] === 1,
     asked: row['asked'] as number,
     promoted: row['promoted'] === 1,
     lastFailedAt: (row['last_failed_at'] as number | null) ?? null,
@@ -1064,6 +1142,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         }
         const now = check.checkedAt
         const carried = job.asked !== undefined && job.asked > 0 ? job.asked : 0
+        // A job the watcher queued passed the requested-reviewer gate; a re-review only when the job it came from did.
+        const ownerRequested =
+          job.rereview === true ? (job.ownerRequested === true || carried > 0 ? 1 : 0) : 1
+        const requestSpent = job.rereview === true && job.requestSpent === true ? 1 : 0
         const existing = get(
           'SELECT id, state FROM jobs WHERE repo = ? AND number = ? AND head_sha = ?',
           job.repo,
@@ -1077,7 +1159,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         ) {
           // The head's job has not run: the owner's ask rides on it.
           run(
-            `UPDATE jobs SET state = 'queued', promoted = 1, rereview = 1, asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET state = 'queued', promoted = 1, rereview = 1, owner_requested = 1, request_spent = 1, asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
             carried,
             now,
             existing['id'] as number,
@@ -1119,10 +1201,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           // The head came back (a force-push undone) or a refusal was lifted (a label removed): its
           // old, superseded or dropped row is waiting again.
           run(
-            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, asked = MAX(asked, ?), entered_backlog = MAX(entered_backlog, ?), updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, owner_requested = MAX(owner_requested, ?), request_spent = MAX(request_spent, ?), asked = MAX(asked, ?), entered_backlog = MAX(entered_backlog, ?), updated_at = ? WHERE id = ?`,
             state,
             promoted,
             job.rereview === true ? 1 : 0,
+            ownerRequested,
+            requestSpent,
             carried,
             state === 'backlog' ? 1 : 0,
             now,
@@ -1131,8 +1215,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           return { job: 'inserted', dropped: 0 }
         }
         run(
-          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, asked, entered_backlog, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, owner_requested, request_spent, asked, entered_backlog, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           job.repo,
           job.number,
           job.headSha,
@@ -1145,6 +1229,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           job.source,
           promoted,
           job.rereview === true ? 1 : 0,
+          ownerRequested,
+          requestSpent,
           carried,
           state === 'backlog' ? 1 : 0,
           now,
@@ -1425,19 +1511,21 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
          ORDER BY h.next_check_at, h.job_id LIMIT ?`,
         now,
         limit ?? -1,
-      ).map((r) => ({
-        jobId: r['job_id'] as number,
-        kind: r['kind'] as 'held' | 'unconfirmed',
-        repo: r['repo'] as string,
-        number: r['number'] as number,
-        headSha: r['head_sha'] as string,
-        baseRef: r['base_ref'] as string,
-        repositoryId: r['repository_id'] as string,
-        heldAt: r['held_at'] as number,
-        nextCheckAt: r['next_check_at'] as number,
-        unread: r['unread'] !== 0,
-        reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
-      }))
+      ).map(holdOf)
+    },
+
+    listOpenApprovalHolds(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      return all(
+        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at, h.unread,
+                j.review_id AS review_id
+         FROM approval_holds h JOIN jobs j ON j.id = h.job_id
+         WHERE h.settled_at IS NULL AND lower(h.repo) = lower(?) AND h.number = ?
+         ORDER BY h.job_id`,
+        repo,
+        number,
+      ).map(holdOf)
     },
 
     hasLiveApprovalHold(repo, number) {
@@ -1646,7 +1734,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(LIST_OUTCOMES_SQL, repo, number).map(toOutcome)
     },
 
-    listOutcomePulls(limit, reserve = 0) {
+    listOutcomePulls(limit, reserve = 0, withFollowUps = false) {
       if (limit !== null && (!Number.isSafeInteger(limit) || limit <= 0)) {
         throw new StoreError('the limit must be a positive integer')
       }
@@ -1657,10 +1745,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       const rows = (having: string, max: number): { repo: string; number: number }[] =>
         all(
           `SELECT repo, number FROM jobs
-           WHERE outcome IN ('approved', 'needs_you') AND outcome_forgotten_at IS NULL
+           WHERE outcome IN (${withFollowUps ? FOLLOW_UP_OUTCOMES : DECIDING_OUTCOMES}) AND outcome_forgotten_at IS NULL
            GROUP BY repo, number
            ${having}
-           ORDER BY MAX(outcome = 'approved' AND approval_settled_at IS NULL) DESC, MAX(outcome_at) DESC, repo, number
+           ORDER BY MAX(outcome = 'approved' AND approval_settled_at IS NULL) DESC,
+             COALESCE((SELECT last_read_at FROM head_seen WHERE head_seen.repo = lower(jobs.repo) AND head_seen.number = jobs.number), 0),
+             MAX(outcome_at) DESC, repo, number
            LIMIT ?`,
           max,
         ).map((r) => ({ repo: r['repo'] as string, number: r['number'] as number }))
@@ -1688,6 +1778,147 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         }
       }
       return result
+    },
+
+    noteRead(repo, number, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      // a pull request never read has no head yet: the empty head matches no commit and the first read replaces it
+      run(
+        `INSERT INTO head_seen (repo, number, head_sha, first_seen_at, last_read_at) VALUES (?, ?, '', ?, ?)
+         ON CONFLICT (repo, number) DO UPDATE SET last_read_at = excluded.last_read_at`,
+        repo.toLowerCase(),
+        number,
+        now,
+        now,
+      )
+    },
+
+    noteHeadSeen(repo, number, head, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      repo = repo.toLowerCase()
+      return transaction(() => {
+        const row = get(
+          'SELECT head_sha, first_seen_at FROM head_seen WHERE repo = ? AND number = ?',
+          repo,
+          number,
+        )
+        if (row !== undefined && row['head_sha'] === head) {
+          run(
+            'UPDATE head_seen SET last_read_at = ? WHERE repo = ? AND number = ?',
+            now,
+            repo,
+            number,
+          )
+          return row['first_seen_at'] as number
+        }
+        run(
+          `INSERT INTO head_seen (repo, number, head_sha, first_seen_at, last_read_at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (repo, number) DO UPDATE SET head_sha = excluded.head_sha, first_seen_at = excluded.first_seen_at, last_read_at = excluded.last_read_at`,
+          repo,
+          number,
+          head,
+          now,
+          now,
+        )
+        return now
+      })
+    },
+
+    headSeenAt(repo, number, head) {
+      checkRepo(repo)
+      checkNumber(number)
+      const row = get(
+        'SELECT head_sha, first_seen_at FROM head_seen WHERE repo = ? AND number = ?',
+        repo.toLowerCase(),
+        number,
+      )
+      return row !== undefined && row['head_sha'] === head ? (row['first_seen_at'] as number) : null
+    },
+
+    dismissFinding(input) {
+      checkRepo(input.repo)
+      checkNumber(input.number)
+      checkNow(input.now)
+      if (typeof input.fingerprint !== 'string' || input.fingerprint === '') {
+        throw new StoreError('the fingerprint must be a non-empty string')
+      }
+      if (
+        typeof input.title !== 'string' ||
+        typeof input.reason !== 'string' ||
+        input.reason === ''
+      ) {
+        throw new StoreError('a dismissal needs a title and a reason')
+      }
+      if (!SEVERITIES.includes(input.severity) || typeof input.security !== 'boolean') {
+        throw new StoreError('a dismissal needs the severity and the security flag of the finding')
+      }
+      if (typeof input.headSha !== 'string' || input.headSha === '') {
+        throw new StoreError('a dismissal needs the head it was made at')
+      }
+      return transaction(() => {
+        const live = get(
+          'SELECT id FROM dismissed_findings WHERE repo = ? AND number = ? AND fingerprint = ? AND revoked_at IS NULL',
+          input.repo,
+          input.number,
+          input.fingerprint,
+        )
+        if (live !== undefined) return 'already'
+        run(
+          `INSERT INTO dismissed_findings
+             (repo, number, fingerprint, title, reason, severity, security, head_sha, dismissed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          input.repo,
+          input.number,
+          input.fingerprint,
+          input.title,
+          input.reason,
+          input.severity,
+          input.security ? 1 : 0,
+          input.headSha,
+          input.now,
+        )
+        return 'dismissed'
+      })
+    },
+
+    revokeDismissal(repo, number, fingerprint, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      return (
+        run(
+          `UPDATE dismissed_findings SET revoked_at = ?
+           WHERE repo = ? AND number = ? AND fingerprint = ? AND revoked_at IS NULL`,
+          now,
+          repo,
+          number,
+          fingerprint,
+        ) > 0
+      )
+    },
+
+    listDismissals(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      return all(
+        'SELECT * FROM dismissed_findings WHERE repo = ? AND number = ? ORDER BY id DESC',
+        repo,
+        number,
+      ).map((row): StoredDismissal => ({
+        fingerprint: row['fingerprint'] as string,
+        title: row['title'] as string,
+        reason: row['reason'] as string,
+        // A severity this version does not know reads as the narrowest reach, so the dismissal fails closed.
+        severity: SEVERITIES.find((one) => one === row['severity']) ?? 'nit',
+        security: row['security'] === 1,
+        headSha: row['head_sha'] as string,
+        dismissedAt: row['dismissed_at'] as number,
+        revokedAt: nullable(row['revoked_at']),
+      }))
     },
 
     forgetOutcomes(repo, number, now) {
@@ -1770,8 +2001,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         if (row === undefined) return 'none'
         const state = row['state'] as QueueState
         if (state === 'queued') {
+          // The owner asking for a head still waiting to be reviewed is their own request for it, so a follow-up that
+          // waits in the queue counts as requested and as standing in for the list.
           run(
-            `UPDATE jobs SET promoted = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET promoted = 1, owner_requested = 1, request_spent = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
             now,
             row['id'] as number,
           )
@@ -1822,14 +2055,15 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           // GitHub has dropped the owner from the requested reviewers by now, so the job passes the gate like a
           // head-move re-review, and its Comment is its own (the count goes in the marker).
           run(
-            `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, rereview = 1, asked = asked + 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, rereview = 1, owner_requested = 1, asked = asked + 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
             now,
             id,
           )
           return 'again'
         }
+        // The owner asking for this head is their own request for it, so it counts as requested and as standing in for the list.
         run(
-          `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
+          `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, owner_requested = 1, request_spent = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
           now,
           row['id'] as number,
         )

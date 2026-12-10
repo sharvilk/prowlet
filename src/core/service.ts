@@ -63,8 +63,8 @@ export const TOKEN_ENV_NAMES = ['GH_TOKEN', 'GITHUB_TOKEN'] as const
 export type EnvPair = readonly [string, string]
 
 const TOOLS = ['claude', 'gh', 'git'] as const
-const SYSTEM_FOLDERS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
-const LAUNCHCTL = '/bin/launchctl'
+export const SYSTEM_FOLDERS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
+export const LAUNCHCTL = '/bin/launchctl'
 const TOOL_TIMEOUT_MS = 30_000
 const THROTTLE_SECONDS = 30
 /**
@@ -111,9 +111,10 @@ export type ServicePlan = {
 export type Failure = { ok: false; reason: string }
 export type Outcome = { ok: true; message: string } | Failure
 
-const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/')) || '/'
+export const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/')) || '/'
 
-function xml(text: string): string {
+/** Text as the content of an XML element or attribute value. */
+export function xml(text: string): string {
   return text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -253,7 +254,7 @@ function firstLine(text: string): string {
   return line.trim().slice(0, 160)
 }
 
-async function runTool(
+export async function runTool(
   ports: ServicePorts,
   file: string,
   args: readonly string[],
@@ -409,7 +410,7 @@ export function serviceFile(setup: SetupPorts, kind: ServiceKind): string {
     : `${setup.home}/.config/systemd/user/${SYSTEMD_UNIT}`
 }
 
-const domain = (setup: SetupPorts): string => `gui/${setup.uid}`
+export const domain = (setup: SetupPorts): string => `gui/${setup.uid}`
 
 /** systemd's ActiveState values that mean the unit is up or about to be (auto-restart shows as `activating`). */
 const SYSTEMD_UP = new Set(['active', 'activating', 'reloading'])
@@ -453,12 +454,15 @@ const PRINT_NOT_FOUND = 'exit 113'
  * found" answer counts as gone; a print that timed out or failed some other way is unknown and keeps the wait going, so
  * at the bound unknown is treated like still loaded and false is returned.
  */
-async function waitUntilUnloaded(ports: ServicePorts): Promise<boolean> {
+export async function waitUntilUnloaded(
+  ports: ServicePorts,
+  label: string = SERVICE_LABEL,
+): Promise<boolean> {
   const { clock, sleeper, setup } = ports
   const never = new AbortController().signal
   const deadline = clock.now() + UNLOAD_WAIT_MS
   for (;;) {
-    const shown = await runTool(ports, LAUNCHCTL, ['print', `${domain(setup)}/${SERVICE_LABEL}`])
+    const shown = await runTool(ports, LAUNCHCTL, ['print', `${domain(setup)}/${label}`])
     if (!shown.ok && shown.short === PRINT_NOT_FOUND) return true
     if (clock.now() >= deadline) return false
     await sleeper.sleep(UNLOAD_POLL_MS, never)
@@ -469,16 +473,17 @@ async function waitUntilUnloaded(ports: ServicePorts): Promise<boolean> {
  * `launchctl bootstrap`, tried once more after exit 5 (launchd's refusal while the previous job is still going away):
  * the retry happens after a pause and only once the job is gone, and a job that stays loaded keeps the first refusal.
  */
-async function bootstrapAgent(
+export async function bootstrapAgent(
   ports: ServicePorts,
   file: string,
+  label: string = SERVICE_LABEL,
 ): Promise<{ ok: boolean; why: string; short: string; stdout: string }> {
   const args = ['bootstrap', domain(ports.setup), file]
   const first = await runTool(ports, LAUNCHCTL, args)
   if (first.ok || first.short !== BOOTSTRAP_BUSY) return first
   // launchd can still be tearing the job down after print stops listing it, so pause once whatever print says.
   await ports.sleeper.sleep(UNLOAD_POLL_MS, new AbortController().signal)
-  if (!(await waitUntilUnloaded(ports))) return first
+  if (!(await waitUntilUnloaded(ports, label))) return first
   return runTool(ports, LAUNCHCTL, args)
 }
 

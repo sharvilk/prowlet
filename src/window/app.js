@@ -1,4 +1,4 @@
-// The PRowlet window's shell: connects the page to the local API (read-only apart from four actions) and to the pure functions in render.js
+// The PRowlet window's shell: connects the page to the local API (read-only apart from six actions) and to the pure functions in render.js
 // (which screen an address names, what to announce, the banner, the stale-reply counter). It shows one screen at a
 // time and reads again every 10 seconds while the window is visible. Around the screen it keeps the frame drawn from
 // the same inbox reply: the owl and tab bar, the sidebar's lists and the status bar. It changes nothing by itself: the only

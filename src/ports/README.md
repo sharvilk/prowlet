@@ -16,6 +16,28 @@ implementations that touch the machine. The older ports (clock, random, process,
  watch-runner.ts: pass ─► wait (GitHub's interval, or back-off) ─► pass ...   until told to stop
 ```
 
+## menubar.ts: the menu bar applet's files
+
+`nodeAppletFiles({ tiles })` is the file side of the macOS menu bar (how it all works: [../core/README.md](../core/README.md),
+"The menu bar"). `addResources(bundle)` copies the owl pictures (the built package's `dist/menubar-tiles`, a folder the build
+puts beside `dist/ports`; `src/menubar-tiles` in a test) into `<bundle>/Contents/Resources/tiles` and writes the marker
+`written-by-prowlet`; it rejects when the pictures are missing. Every method after it takes the state folder, and works
+in its `menubar` folder, whose real path is the only place it will move or delete anything. A link anywhere on the way is
+refused, so what it points at is never touched.
+
+- `removeBundle(bundle, stateFolder)` deletes only PRowlet's own app: the path must be `PRowlet.app` directly inside
+  `<state folder>/menubar`, a real folder that holds the marker (read again just before the delete). A bundle that is not
+  there is not an error.
+- `swapIn(stateFolder)` moves `menubar/build/PRowlet.app` (which must hold the marker) to `menubar/PRowlet.app`. The old
+  app waits in `menubar/previous/` meanwhile, outside the build folder; when the second move fails the first is undone.
+  When that fails too the old app stays in `previous/` and the call rejects with `OldAppKept`, naming it; the next swap puts a
+  leftover one back when nothing is in its place. Afterwards `previous/` and `build/` are removed.
+- `clearBuild(stateFolder)` deletes `menubar/build`, but only an empty one or one that holds the marker file PRowlet puts
+  there first; any other folder at that path is refused and left.
+- `lock(stateFolder)` takes `menubar/install.lock` (a file created exclusively, holding the process id) and returns the
+  function that releases it, or null while another live process holds it. A lock whose process is gone, or that is
+  older than ten minutes, is taken over; the release deletes the file only while it still names this process.
+
 ## github-http.ts
 
 `githubHttp({ tokens })` returns the read-only port. It sends `GET` to `https://api.github.com` with
@@ -217,8 +239,8 @@ the work done and does not fail with `duplicate column name`. A
 database from an earlier version is upgraded in place when it is opened; its rows keep their meaning (a version 1
 pending row was listed by the first-start search). Version 2 added the pending-check columns, the claim counters and
 the `dropped` job state (SQLite cannot change a CHECK, so the migration rebuilds the `jobs` table and copies its rows,
-ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). Version 13 added the `approval_log` and `approval_holds` tables and `jobs.approval_settled_at` (the approval path). Version 14 added the `review_records`, `chat_turns` and `pull_retention` tables (the record kept of a finished review; below). Version 15 added `approval_holds.unread` (the held review left required files unread, so the head-move pass checks `approve_requires_full_read` again before it approves; existing holds default to 0). Version 16 added `jobs.asked` (how many times the owner asked for the head to be reviewed again; it goes into the marker of the Comment that review posts; older rows read 0). Version 17 added the indexes `notifications_by_pull` and `events_by_pull` on `(repo, number, id)`, so one pull request's own rows are read without walking the table. A database at version 17 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
-The tables after version 17:
+ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). Version 13 added the `approval_log` and `approval_holds` tables and `jobs.approval_settled_at` (the approval path). Version 14 added the `review_records`, `chat_turns` and `pull_retention` tables (the record kept of a finished review; below). Version 15 added `approval_holds.unread` (the held review left required files unread, so the head-move pass checks `approve_requires_full_read` again before it approves; existing holds default to 0). Version 16 added `jobs.asked` (how many times the owner asked for the head to be reviewed again; it goes into the marker of the Comment that review posts; older rows read 0). Version 17 added the indexes `notifications_by_pull` and `events_by_pull` on `(repo, number, id)`, so one pull request's own rows are read without walking the table. Version 18 added `jobs.owner_requested` (the owner was a requested reviewer when the job was queued, or asked for the review; a re-review job carries it from the job it follows; the migration sets it to 1 on every row that is not a re-review, or was asked for again, because those passed the requested-reviewer gate before they were saved, and leaves the other re-review rows at 0), `jobs.request_spent` (the review the job follows was posted or approved, which took the owner off the requested reviewers, or the owner asked for the head directly; only then does `owner_requested` stand in for being on the list when a follow-up publishes; older rows read 0) and the `head_seen` table (one row per pull request: `repo`, `number`, `head_sha`, `first_seen_at`, `last_read_at`; `noteHeadSeen` returns the first-seen time of the head and records the read, and a different head replaces the row's head and first-seen time; the quiet period before a follow-up is measured from it, and the head-move pass reads the pull request read longest ago first). Version 19 added the `dismissed_findings` table (the findings the owner dismissed; below). Version 20 added `jobs.entered_backlog` (1 for a job that entered as backlog, kept after the owner promotes it; the migration marks the jobs in the backlog) and three indexes the window's Home reads by time (`jobs (created_at, id)`, `jobs (state, updated_at, id)`, `notifications (created_at, id)`). A database at version 20 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
+The tables after version 20:
 
 ```text
 kv         key, value (JSON)            the watcher's small values, one key per field of the watcher's state, listed
@@ -245,7 +267,7 @@ jobs       id, repo, number, head_sha,  one review to do: base_sha, base_ref, ti
                                         `prowlet review`), rereview (1 for a job the head-move pass queued: the
                                         claim-time gate lets it past `not_requested` and `teams_unreadable` only;
                                         an older file reads 0), asked (times the owner asked for this head to be
-                                        reviewed again by `prowlet review`; 0 for none), created_at, updated_at; and the outcome columns
+                                        reviewed again by `prowlet review`; 0 for none), owner_requested (1 when the owner's request stands behind the job), request_spent (1 when the review this job follows took the owner off the requested reviewers, or the owner asked for the head directly; both below, version 17), created_at, updated_at; and the outcome columns
                                         below (all null until a finished review records one)
 events     id, at, kind, repo,          the history `prowlet log` shows: a kind, the pull request when there is one, and a
            number, head_sha, detail     fixed sentence (never text from a pull request or from the model); only the
@@ -289,7 +311,38 @@ chat_turns    id, repo, number, head_sha, state, cancel_requested, stage, questi
                                         one row per question asked about a pull request; created empty, nothing writes it yet (below)
 pull_retention repo, number (primary key), closed_at, checked_at
                                         one row per pull request that has a record or a question (below)
+head_seen  repo, number (primary key),   one row per pull request, never removed: the head PRowlet last saw and when it
+           head_sha, first_seen_at,      first saw it (the quiet period before a follow-up is measured from it; a
+           last_read_at                  different head replaces head and time), and when the head-move pass last tried
+                                         to read the pull request, whether or not the read worked (it tries the one
+                                         tried longest ago first). `repo` is stored lower-cased and the empty head
+                                         marks a pull request tried but never read; `noteRead` stamps the attempt,
+                                         `noteHeadSeen` the head
+dismissed_findings
+           id, repo, number,             one row per dismissal of one finding of one pull request, nothing deleted:
+           fingerprint, title, reason,   the finding's fingerprint (path, category and normalised title), its title as
+           severity, security, head_sha, shown, the owner's reason (cleaned, at most 300 characters), what was
+           dismissed_at, revoked_at      dismissed (its severity, whether it was a security finding, and the head of the
+                                         review record it was made at) and the time; an undo sets revoked_at. A unique
+                                         index allows one live (revoked_at NULL) row per finding of a pull request, so
+                                         asking twice is one dismissal
 ```
+
+### Dismissed findings (version 19)
+
+`dismissFinding({ repo, number, fingerprint, title, reason, severity, security, headSha, now })` answers `dismissed` for the
+first live dismissal of a finding and `already` when one is live (nothing is written the second time); a non-positive
+number, a negative time, an empty fingerprint, reason or head, a severity that is not one of the four, or a `security`
+that is not a boolean throws a `StoreError`. The severity and the flag are what a later finding with that fingerprint is
+compared against: the dismissal reaches it only when it is not rated higher and not a security finding the dismissed one
+was not. `revokeDismissal(repo, number, fingerprint, now)` sets `revoked_at`
+on the live row and answers whether there was one; the row stays, and the finding can be dismissed again as a new row. A row
+whose stored severity is not one of the four (a value a later version wrote) reads as `nit`, the narrowest reach, so the
+dismissal fails closed.
+`listDismissals(repo, number)` returns every row of the pull request, revoked ones included, newest first. A finding of
+another pull request, or of another repository, never matches. The rows are read by the next review of the pull request
+(which leaves a dismissed finding the dismissal reaches out of what it carries and does not let it hold the approval), by `prowlet findings`,
+the terminal UI and `GET /api/pull/...`; the how is in [../core/README.md](../core/README.md#prowlet-findings-dismiss-finding-and-undismiss-finding-command-findingsts-findingdismissalsts).
 
 ### The review record, the questions and retention (version 14)
 
@@ -432,6 +485,7 @@ logApproval(repo, number, headSha, now)   INSERT OR IGNORE: 'logged' the first t
                                           the row back (under WAL with `NORMAL` a committed transaction may be lost).
 approvalLogged(repo, number, headSha)     whether the head has a row
 listApprovalHolds(limit, now)             the open holds that are due, in due order (next_check_at, then job id), at most `limit`
+listOpenApprovalHolds(repo, number)       the pull request's holds that are not settled, due or not, by job id (an undo of a dismissal settles the ones whose review set the finding aside)
 hasLiveApprovalHold(repo, number)         whether the pull request has an open hold whose approval may be live, due or not: `unconfirmed`, or `held` with an approval record for its head
                                           A bad repo or number is a StoreError before any SQL.
 deferApprovalHold(jobId, nextCheckAt)     postpones a hold; it stays open (the pass backs off: every pass for the first hour, then every 30 minutes)
@@ -596,7 +650,7 @@ A pull request answer with no usable id is still read and queued; it only pins n
 
 ## window.ts: the local API's server
 
-`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from four actions (the pure handler,
+`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from six actions (the pure handler,
 its guards and every endpoint are in [../core/README.md](../core/README.md#the-local-api-localapits-command-windowts-portswindowts)). It is the only file that imports a network module, and it only accepts connections: it makes no outgoing request (`tests/lint/github-read-only.test.ts` names it as a holder of
 `network` on purpose).
 
