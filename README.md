@@ -287,6 +287,65 @@ cites a fix. A review you asked for again never leaves an approval hold for a la
 before an asked review runs, the pull request stays queued for the new head and the ask goes with it, so that review
 counts as asked (no approval hold) and runs the same check: a push brings it back for a review that may approve.
 
+### After a push: the follow-up review
+
+With `[rereview] on_new_commits` on (the default), a push to a pull request PRowlet has reviewed queues one follow-up
+review of the new head, whatever the earlier outcome was.
+
+```text
+ PRowlet reviewed head A (Comment, draft, needs you or approval)
+        │  someone pushes head B
+        ▼
+ the head-move pass (every 5 minutes) sees B ─ first seen at T (PRowlet's own clock, stored)
+        │  an approval is withdrawn at once, in this pass: it never waits for the quiet period
+        │  B still the head at T + quiet_minutes?   no ─► wait (a newer head C restarts the wait from its own T)
+        ▼  yes
+ one queued job for B, flagged re-review, history: "queued a follow-up review: new commits since the last review"
+        │  (not while the pull request is a draft, closed or merged; after a draft outcome not while PRowlet's own
+        │   private draft is still pending on GitHub; after a needs-you or draft not once you were taken off the
+        │   pull request without reviewing it; after a Comment or an approval not when nothing shows you asked for
+        │   that review and you are not a requested reviewer now)
+        ▼
+ the review checks the earlier findings (above), then the gate and the approval mode decide:
+   every earlier blocking finding cited as fixed and nothing new blocks ─► may approve, behind every other gate
+   otherwise ─► a Comment listing what is fixed and what is still open
+```
+
+The delay. A follow-up is queued once the head has been the head for `quiet_minutes`, counted from the first pass that
+saw it, so the delay is up to `quiet_minutes` plus one pass (5 minutes), plus the time in the queue. A pull request whose
+head moves more often than every `quiet_minutes` is not re-reviewed until it settles. A head that returns to a commit
+PRowlet already reviewed (a force-push undone) is not reviewed again, and the wait for the next head starts from that
+head's own first sight.
+
+A follow-up may approve although GitHub no longer lists you as a requested reviewer, but only when the review it follows
+was requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet
+review`) and that review's Comment or approval is what took you off the list. After a draft or a needs-you outcome you
+are still on the list, so the follow-up needs you on it when it publishes: if you remove yourself while it waits, the
+review is still paid for and is kept as a private draft; it posts and approves nothing. After a Comment the follow-up also
+needs that no review of yours came after PRowlet's own: if you reviewed by hand since (Request changes, Comment or
+Approve), no follow-up is queued, and one already queued is kept as a private draft. A request that was spent by an earlier
+Comment is carried down a chain of follow-ups. Known limits: if the author asks you again after the Comment and you remove
+yourself without reviewing, nothing shows it and a later push may approve on the original request; and a follow-up that was
+queued and then refused (the pull request went draft or got a skip label) does not come back when that is undone without a
+push: ask with `prowlet review`. PRowlet stores the request on each job and carries it to the follow-ups queued from it. Jobs
+from before it was stored are back-filled when PRowlet upgrades: a job that was not a re-review passed the
+requested-reviewer gate before it was saved, so it counts as requested; a re-review that was not asked for with
+`prowlet review` cannot prove it. When a follow-up would have no proof and you are not on the list now, none is queued
+(it would be a paid review that cannot post), and the history says so once. A follow-up counts against
+`max_reviews_per_day` and the usage limits like any review, and queueing it writes nothing on GitHub. Unlike a review
+you asked for again, a follow-up leaves an approval hold like a normal review when only the pull request's state held
+the approval back. Not built: keeping the earlier result when a clean rebase leaves the same patch, and reviewing only
+what changed since the last review.
+
+The cost of watching. With follow-ups on, the pass reads every open pull request PRowlet has an outcome on, once per
+pass (12 passes an hour): N pull requests are up to 12 × N reads an hour, from the same `pulls_per_pass` budget as the
+approvals (`reserved_non_approval_pulls` keeps places for the others). When the budget is smaller than N, the pull
+requests are taken in turn, the one tried longest ago first (a failed read counts as tried), so none is starved however old
+its outcome is. The reviews are read every pass while a draft is pending, and once more when a follow-up needs your request
+to stand in for the list; each re-review decision also scans the job table, a database read, not GitHub. These reads
+are plain requests: PRowlet does not use conditional requests (ETag) for pull requests yet, so a 304 does not make them
+free.
+
 ## What it costs
 
 Each review runs up to 9 `claude -p` passes on your own Claude seat: a trace pass first (on Opus by default; it follows
@@ -353,6 +412,8 @@ refused.
 | `[publishing]` | `nit_detail` (`"short"`) | a posted nit shows its place, title and first sentence (`"short"`), its place and title (`"title"`), or its whole body (`"full"`); a folded nit also names where it shows. A private draft and the kept record always have the body |
 | `[publishing]` | `diagrams` (`true`) | a posted finding carries its small plain-text diagram, when it has one (a flow, an ordering, a race); `false` leaves it out of the posted Comment. A draft and the record keep it |
 | `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). For now records are kept and not removed: removal after a pull request closes arrives with a background sweep in a later change, and until then this setting is read but has no effect |
+| `[rereview]` | `on_new_commits` (true) | whether a push to a pull request PRowlet has reviewed brings it back for a follow-up review, whatever the earlier outcome was (a Comment, a private draft, a needs-you item or an approval); `false` keeps the earlier behaviour (a Comment or a draft waits for a re-request). Global only, like `keep_review_days` |
+| `[rereview]` | `quiet_minutes` (10) | whole minutes, 0 to 1440, the new head must have been the pull request's head, measured from when PRowlet first saw it (never the commit's date), before the follow-up is queued; a newer head restarts the wait, so a burst of pushes gives one review, of the last head; 0 queues at the first pass that sees it. Only used with `on_new_commits` |
 
 ### What stays fixed
 

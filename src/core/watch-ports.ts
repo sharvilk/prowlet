@@ -60,12 +60,18 @@ export type NewJob = Omit<
   | 'findings'
   | 'dry'
   | 'rereview'
+  | 'ownerRequested'
+  | 'requestSpent'
   | 'asked'
   | 'promoted'
   | 'lastFailedAt'
 > & {
   /** Queued by the head-move pass: the claim-time gate lets it past "not requested" only. Absent means false. */
   rereview?: boolean
+  /** With `rereview`: the job it follows was requested by the owner (see `QueuedJob.ownerRequested`). Absent means false; a job that is not a re-review always counts as requested. */
+  ownerRequested?: boolean
+  /** With `rereview`: the job it follows posted or approved, which took the owner off the requested reviewers (see `QueuedJob.requestSpent`). Absent means false. */
+  requestSpent?: boolean
   /** The owner's ask carried over from an earlier head's job that never ran: the new job starts with this many asks. Absent means 0. */
   asked?: number
 }
@@ -386,8 +392,21 @@ export type WatchStore = NotificationStore & {
   listReviewRecords(repo: string, number: number): StoredReviewRecord[]
   /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
   listOutcomes(repo: string, number: number): StoredOutcome[]
-  /** Pull requests with a not-forgotten approved or needs_you outcome, newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */
-  listOutcomePulls(limit: number | null, reserve?: number): { repo: string; number: number }[]
+  /** Pull requests with a not-forgotten approved or needs_you outcome (also draft and posted with `withFollowUps`), newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */
+  listOutcomePulls(
+    limit: number | null,
+    reserve?: number,
+    withFollowUps?: boolean,
+  ): { repo: string; number: number }[]
+  /**
+   * Notes that `head` is the pull request's head as of `now` and returns when PRowlet first saw it: `now` when it is a
+   * head the store has not held for this pull request, else the time stored. A different head replaces the row's head and time.
+   */
+  noteHeadSeen(repo: string, number: number, head: string, now: number): number
+  /** Notes that the head-move pass tried to read the pull request at `now`, whether or not the read worked: the pull requests are read in turn, the one tried longest ago first. Names that differ only in case are one pull request. */
+  noteRead(repo: string, number: number, now: number): void
+  /** When PRowlet first saw `head` as the pull request's head, or null when the stored head is another one or none is stored. Writes nothing. */
+  headSeenAt(repo: string, number: number, head: string): number | null
   /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
   forgetOutcomes(repo: string, number: number, now: number): number
   /**

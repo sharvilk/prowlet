@@ -387,6 +387,43 @@ describe('head moves: re-review (rule 6)', () => {
     ])
   })
 
+  it('with follow-ups on, a posted or draft outcome is re-reviewed once the head has settled, and waits before that', () => {
+    for (const kind of ['posted', 'draft'] as const) {
+      const r = record({ kind, reviewId: 301 })
+      assert.deepEqual(shape(run([r], [facts({ onNewCommits: true, headSettled: true })])), [
+        're_review:head_moved',
+      ])
+      assert.deepEqual(shape(run([r], [facts({ onNewCommits: true })])), [
+        'none:new_head_in_quiet_period',
+      ])
+      assert.deepEqual(
+        shape(run([r], [facts({ onNewCommits: true, headSettled: true, isDraft: true })])),
+        ['wait:pull_request_is_draft'],
+      )
+      assert.deepEqual(shape(run([r], [facts({ headSettled: true })])), [
+        `none:${kind}_waits_for_re_request`,
+      ])
+    }
+  })
+
+  it('with follow-ups on, a needs-you or approved outcome also waits out the quiet period; an approval is still withdrawn at once', () => {
+    const quiet = facts({ onNewCommits: true })
+    assert.deepEqual(shape(run([record({ kind: 'needs_you', reviewId: null })], [quiet])), [
+      'none:new_head_in_quiet_period',
+    ])
+    assert.deepEqual(shape(run([record()], [quiet])), [
+      'none:new_head_in_quiet_period',
+      'withdraw:head_moved_approval_proven',
+    ])
+  })
+
+  it('a follow-up fact of the wrong type fails closed', () => {
+    const bad = { ...facts(), onNewCommits: 'yes' } as unknown as HeadMoveFacts
+    assert.deepEqual(shape(run([record({ kind: 'posted', reviewId: 301 })], [bad])), [
+      'needs_you:facts_malformed',
+    ])
+  })
+
   it('a draft with findings waits for a re-request', () => {
     const d = one([record({ kind: 'draft' })], [facts()])
     assert.deepEqual([d.kind, d.reason], ['none', 'draft_waits_for_re_request'])

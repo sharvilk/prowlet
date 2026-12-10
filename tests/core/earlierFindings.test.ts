@@ -39,6 +39,8 @@ import { plainFile } from '../fakes.js'
 import { panelRun } from '../panelFixtures.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
 import { MAX_SINCE_LISTED } from '../../src/core/publisher.js'
+import { json } from '../fake-github.js'
+import { OWNER, TEAM_CORE, TEAM_OTHER } from '../fixtures/github.js'
 import { HEAD, build, outcomeOf } from '../publishStepRig.js'
 
 const ROOT = '/tmp/prowlet-ab12'
@@ -1026,6 +1028,180 @@ describe('what is posted about the earlier findings', () => {
     assert.deepEqual(t.w.approved(), [])
     assert.equal(t.w.commented().length, 1)
     assert.equal(step.outcome?.holdsApproval, undefined)
+  })
+
+  const unlisted = { head: HEAD, users: ['someone-else'] }
+  /** PRowlet's own Comment on the earlier head, the owner's latest review: the follow-up may stand on the request. */
+  const earlierComment = [
+    {
+      id: 11,
+      user: { login: OWNER },
+      state: 'COMMENTED',
+      body: `an earlier review\n\n<!-- prowlet:reviewed-head=${'1'.repeat(40)} -->`,
+      submitted_at: '2026-11-27T19:00:00Z',
+    },
+  ]
+
+  it('a follow-up after new commits approves when every earlier blocking finding is cited as fixed and nothing new blocks, though GitHub no longer lists the owner', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      followUp: true,
+      pull: unlisted,
+      reviews: earlierComment,
+      outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
+    })
+    t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
+    const step = await t.step()
+    assert.equal(t.w.approved().length, 1, 'one approval')
+    assert.deepEqual(t.w.commented(), [])
+    assert.equal(step.outcome?.kind, 'approved')
+  })
+
+  it('a follow-up after new commits is a Comment, not an approval, while an earlier blocking finding is still open', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      followUp: true,
+      pull: unlisted,
+      reviews: earlierComment,
+      outcome: outcomeOf({ kept: [stillOpen], earlier: { entries } }),
+    })
+    t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
+    const step = await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(
+      t.w.commented().length,
+      1,
+      'the Comment posts although GitHub does not list the owner',
+    )
+    assert.equal(step.notification?.kind, 'posted')
+  })
+
+  it('a follow-up held back by the pull request state alone leaves an approval hold, like any review', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      followUp: true,
+      pull: unlisted,
+      reviews: earlierComment,
+      prState: clearState(HEAD, { conflicts: 'conflicting' }),
+      outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
+    })
+    t.w.commentWith(() => ({ ok: true, reviewId: 79 }))
+    const step = await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.equal(step.outcome?.kind, 'posted')
+    assert.equal(step.outcome?.holdsApproval, true)
+  })
+
+  describe('a follow-up that stands on the earlier request while the owner is off the list', () => {
+    const one = [entries[0] as (typeof entries)[0]]
+    const prowletApproval = {
+      id: 12,
+      user: { login: OWNER },
+      state: 'DISMISSED',
+      body: `Approved by PRowlet: no blocking findings.\n\n<!-- prowlet:reviewed-head=${'2'.repeat(40)} -->`,
+      submitted_at: '2026-11-27T19:30:00Z',
+    }
+    const byHand = (state: string, at: string): unknown => ({
+      id: 13,
+      user: { login: OWNER },
+      state,
+      body: 'my own look at it',
+      submitted_at: at,
+    })
+
+    async function result(reviews: unknown) {
+      const t = build({
+        publish: 'post',
+        approve: true,
+        followUp: true,
+        pull: unlisted,
+        reviews,
+        outcome: outcomeOf({ earlier: { entries: one } }),
+      })
+      t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
+      t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
+      await t.step()
+      return { approved: t.w.approved().length, commented: t.w.commented().length }
+    }
+
+    it("approves when the owner has only PRowlet's own reviews, a dismissed approval of it included", async () => {
+      assert.deepEqual(await result([...earlierComment, prowletApproval]), {
+        approved: 1,
+        commented: 0,
+      })
+    })
+
+    for (const state of ['CHANGES_REQUESTED', 'COMMENTED', 'APPROVED']) {
+      it(`neither approves nor posts when the owner reviewed by hand (${state}) after PRowlet's Comment`, async () => {
+        const reviews = [...earlierComment, byHand(state, '2026-11-27T20:30:00Z')]
+        assert.deepEqual(await result(reviews), { approved: 0, commented: 0 })
+      })
+    }
+
+    it("goes on when the owner's hand review is older than PRowlet's latest one", async () => {
+      const reviews = [byHand('COMMENTED', '2026-11-27T18:00:00Z'), ...earlierComment]
+      assert.deepEqual(await result(reviews), { approved: 1, commented: 0 })
+    })
+
+    it('does not stand in when the owner has no review of theirs at all, or the reviews cannot be read', async () => {
+      assert.deepEqual(await result([]), { approved: 0, commented: 0 })
+      const t = build({
+        publish: 'post',
+        approve: true,
+        followUp: true,
+        pull: unlisted,
+        outcome: outcomeOf({ earlier: { entries: one } }),
+      })
+      t.gh.on('/repos/acme/api/pulls/1/reviews', json(500, { message: 'x' }))
+      t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
+      await t.step()
+      assert.deepEqual(t.w.approved(), [])
+    })
+  })
+
+  describe("a team request while the owner's teams cannot be listed", () => {
+    const otherTeam = [{ id: TEAM_OTHER, slug: 'other', name: 'Other' }]
+    const run = async (teamIds: number[] | null, teams: unknown[]) => {
+      const t = build({
+        publish: 'post',
+        approve: false,
+        teamIds,
+        pull: { head: HEAD, users: ['someone-else'] },
+        requestedTeams: teams,
+        outcome: outcomeOf({ kept: [stillOpen], earlier: { entries } }),
+      })
+      t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
+      await t.step()
+      return t.w.commented().length
+    }
+
+    it('does not stand for the owner: the review is kept as a draft, not posted', async () => {
+      assert.equal(await run(null, otherTeam), 0)
+    })
+
+    it("still counts when the owner's own team is requested and the teams are listed", async () => {
+      assert.equal(await run([TEAM_CORE], [{ id: TEAM_CORE, slug: 'core', name: 'Core' }]), 1)
+    })
+
+    it('does not count an unrelated team when the teams are listed', async () => {
+      assert.equal(await run([TEAM_CORE], otherTeam), 0)
+    })
+  })
+
+  it('a review that no stored fact says the owner asked for does not approve', async () => {
+    const t = build({
+      publish: 'post',
+      approve: true,
+      pull: unlisted,
+      outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
+    })
+    t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
+    await t.step()
+    assert.deepEqual(t.w.approved(), [])
+    assert.deepEqual(t.w.commented(), [])
   })
 })
 
