@@ -63,7 +63,7 @@ request that PRowlet refuses with a clear message.
 
 ## The local API
 
-`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from five actions (pause, resume, ask for a fresh review, dismiss, and post a waiting draft as a Comment), for the window and the menu bar
+`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from seven actions (pause, resume, ask for a fresh review, dismiss, dismiss a finding, undo that, and post a waiting draft as a Comment), for the window and the menu bar
 that comes next. Its threat model:
 
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
@@ -147,18 +147,20 @@ that comes next. Its threat model:
   it can neither write nor read a reply. The exceptions are the two top-level navigations above (`GET /` and `POST /open`):
   the first holds no data, and the second needs a live code that only the token holder has.
 - **Blast radius of the token or a session:** read access to the inbox, health, usage, history, one pull request's records (titles,
-  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and five writes:
+  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and seven writes:
   pause, resume, ask for a fresh review of a pull request PRowlet has a record of, dismiss one from "needs you" on this
-  Mac, and post a waiting draft. A session can therefore stop reviewing until someone resumes, queue a review that spends
-  one review of the owner's Claude allowance, hide an item from the owner's inbox on this Mac (a dismissal is one line in
-  `prowlet log`, and the item is not deleted), or **post a draft PRowlet already left waiting as a Comment review from
+  Mac, dismiss one finding of a pull request or undo that, and post a waiting draft. A session can therefore stop
+  reviewing until someone resumes, queue a review that spends one review of the owner's Claude allowance, hide an item
+  from the owner's inbox on this Mac (a dismissal is one line in `prowlet log`, and the item is not deleted), mark a
+  finding as dismissed so it no longer holds that pull request's approval at the next review (the dismissal is kept
+  with its reason, nothing is deleted, and undoing it makes it hold again), or **post a draft PRowlet already left waiting as a Comment review from
   the owner's account**: that is the one write to GitHub, it submits only the owner's own pending PRowlet draft, on the
   commit it was written on, it is never an approval or a request for changes, and it still goes through every local
   refusal (allow-list, pause, administrator switch, pinned account) and a fresh look at the pull request first. A
   stolen session can therefore publish a draft the owner had not yet read, under the owner's name, once per waiting
   draft; it cannot write new text, since the draft's words were fixed when PRowlet wrote it. It cannot change a setting,
   the approvals switch or what a repository publishes or approves, approve anything on GitHub, or name a command, a
-  path or a repository the store does not know (the handler's reads are read methods only, and the five actions are
+  path or a repository the store does not know (the handler's reads are read methods only, and the seven actions are
   fixed functions that run the terminal's own commands, with the account pin of the running service left alone), and
   it never serves the GitHub token or any credential.
 - **Why another page still cannot press those buttons:** an action is accepted only when every one of these holds, so a

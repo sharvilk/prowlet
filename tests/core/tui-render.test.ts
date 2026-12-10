@@ -17,6 +17,7 @@ import {
   hasControl,
   item,
   snapshot,
+  snapshotWithFindings,
   stripEscapes,
 } from '../tuiFixtures.js'
 
@@ -29,34 +30,38 @@ const strip = stripEscapes
 
 describe('the inbox screen, plain', () => {
   it('at 80 columns', () => {
-    assert.deepEqual(render(inbox(), plainView(80, 16)), [
+    assert.deepEqual(render(inbox(), plainView(80, 17)), [
       ' PRowlet  inbox                                                      2 need you',
-      '--------------------------------------------------------------------------------',
+      '-'.repeat(80),
       '  needs you',
-      ' > acme/api#412  needs you  2 h ago  “Add retry to the uploader”',
-      '     The pull request comes from a fork, so it needs your own review.',
-      '   acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session …',
+      '   ▾ majors in drafts  2  acme/api 2  oldest 5 h',
+      '   > acme/api#412  draft ready  2 h ago  2 major  “Add retry to the uploader”',
+      '     acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky sessio…',
+      '',
+      '  reviewing now',
+      '    acme/api#77  for 4 min',
       '',
       '  recent (last 24 h)',
       '   acme/auth#31  approved  12 min ago  “Bump the session library”',
       '   acme/auth#30  review posted  3 h ago  “Drop the old login route”',
       '',
-      '',
-      '',
-      '--------------------------------------------------------------------------------',
+      '-'.repeat(80),
       '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
       ' j/k move  enter open  d dismiss  R review again  p pause  ? help  q quit',
     ])
   })
 
   it('at 120 columns', () => {
-    assert.deepEqual(render(inbox(), plainView(120, 14)), [
+    assert.deepEqual(render(inbox(), plainView(120, 17)), [
       ' PRowlet  inbox                                                                                              2 need you',
       '-'.repeat(120),
       '  needs you',
-      ' > acme/api#412  needs you  2 h ago  “Add retry to the uploader”',
-      '     The pull request comes from a fork, so it needs your own review.',
-      '   acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session test”',
+      '   ▾ majors in drafts  2  acme/api 2  oldest 5 h',
+      '   > acme/api#412  draft ready  2 h ago  2 major  “Add retry to the uploader”',
+      '     acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session test”',
+      '',
+      '  reviewing now',
+      '    acme/api#77  for 4 min',
       '',
       '  recent (last 24 h)',
       '   acme/auth#31  approved  12 min ago  “Bump the session library”',
@@ -64,7 +69,7 @@ describe('the inbox screen, plain', () => {
       '',
       '-'.repeat(120),
       '  running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed',
-      ' j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link  a activity  r refresh  ? help  q quit',
+      ' j/k move  enter open  d dismiss  R review again  p pause  c copy link  o link  a activity  t dashboard  ? help  q quit',
     ])
   })
 
@@ -290,7 +295,7 @@ describe('the other screens, plain', () => {
   })
 
   it('the help screen lists every key and scrolls', () => {
-    const text = render(keys(inbox(), '?'), plainView(80, 24)).join('\n')
+    const text = render(keys(inbox(), '?'), plainView(80, 32)).join('\n')
     for (const word of [
       'enter',
       'esc backspace',
@@ -377,7 +382,7 @@ describe('colour', () => {
   })
 
   it('shows the selection as a bar of the dim green background across the line', () => {
-    const selected = lines('truecolor').find((l) => strip(l).startsWith(' > acme/api#412'))
+    const selected = lines('truecolor').find((l) => strip(l).startsWith('   > acme/api#412'))
     assert.ok(selected?.includes(`48;2;23;112;47`))
     assert.ok(
       selected?.endsWith(
@@ -610,5 +615,108 @@ describe('how far a screen scrolls', () => {
 
   it('is zero in a window too small to draw', () => {
     assert.equal(maxScroll(keys(inbox(), '?'), plainView(10, 3)), 0)
+  })
+})
+
+describe('the findings on the detail screen', () => {
+  const detail = (...pressed: string[]): UiState =>
+    keys(initialState(snapshotWithFindings()), 'enter', ...pressed)
+  const text = (state: UiState, columns = 100, rows = 40): string =>
+    render(state, plainView(columns, rows)).join('\n')
+
+  it('lists each finding with its id, marks the chosen one, and shows a dismissal with its reason', () => {
+    const shown = text(detail(']'))
+    assert.match(shown, /what holds the approval/)
+    assert.match(shown, /^ {4}F1 major src\/a\.ts The loop skips the last row$/m)
+    assert.match(shown, /^ {2}> F2 minor src\/b\.ts The retry charges twice$/m)
+    assert.match(shown, /dismissed by you 30 min ago: the retry is idempotent/)
+    assert.match(shown, /D1 A thing that was fixed \(not in the newest review\)/)
+    assert.match(shown, /dismissed by you 2 h ago: test code/)
+  })
+
+  it('a pull request with no record has no such section', () => {
+    const none = keys(inbox(), 'enter')
+    assert.doesNotMatch(text(none), /what holds the approval/)
+  })
+
+  it('the key line names the finding keys on the detail screen', () => {
+    assert.match(text(detail(), 140, 40), /\[ \] finding {2}x dismiss finding {2}u undo/)
+  })
+
+  it('names the finding keys in the key line, the way the inbox names its own, when the detail is opened from a group', () => {
+    const fromGroup = keys(initialState(snapshotWithFindings('acme/api#9')), 'down', 'enter')
+    const line = render(fromGroup, plainView(140, 40)).at(-1) ?? ''
+    assert.match(
+      line,
+      /esc back {2}j\/k scroll {2}\[ \] finding {2}x dismiss finding {2}u undo {2}d dismiss/,
+    )
+    assert.match(line, / {2}\? help {2}q quit/)
+    const confirming = keys(fromGroup, 'x', 'o', 'k', 'enter')
+    assert.equal(
+      render(confirming, plainView(140, 40)).at(-1),
+      ' Dismiss F1 (The loop skips the last row) of acme/api#9 because "ok" on this Mac only? A review of it is queued. (y/n)',
+    )
+  })
+
+  it('asks for the reason on one line, then confirms with the reason shown, always ending in (y/n)', () => {
+    const asking = detail('x', 'b', 'y', ' ', 'd', 'e', 's', 'i', 'g', 'n')
+    const prompt = render(asking, plainView(100, 40)).at(-1) ?? ''
+    assert.equal(prompt, ' Why is F1 of acme/api#412 not a problem? by design\u2581 (enter, esc)')
+    const confirming = keys(asking, 'enter')
+    const line = render(confirming, plainView(140, 40)).at(-1) ?? ''
+    assert.equal(
+      line,
+      ' Dismiss F1 (The loop skips the last row) of acme/api#412 because "by design" on this Mac only? A review of it is queued. (y/n)',
+    )
+    for (const columns of [30, 50, 70]) {
+      const narrow = render(confirming, plainView(columns, 40)).at(-1) ?? ''
+      assert.ok(narrow.endsWith('(y/n)'), narrow)
+      assert.ok(widthOf(narrow) <= columns - 1, narrow)
+    }
+  })
+
+  it('a long reason shows its end while typing and is cut with a quote kept when confirming', () => {
+    const typed = keys(
+      detail('x'),
+      ...'a very long reason that does not fit on a narrow screen at all'.split(''),
+    )
+    const prompt = render(typed, plainView(40, 30)).at(-1) ?? ''
+    assert.ok(widthOf(prompt) <= 39, prompt)
+    assert.ok(prompt.includes('\u2581'), 'the cursor is on screen')
+    assert.match(prompt, /all/)
+    const confirming = keys(typed, 'enter')
+    const line = render(confirming, plainView(60, 30)).at(-1) ?? ''
+    assert.ok(line.endsWith('(y/n)') && widthOf(line) <= 59, line)
+  })
+
+  it('asks before undoing a dismissal', () => {
+    const line = render(detail(']', 'u'), plainView(140, 40)).at(-1) ?? ''
+    assert.equal(
+      line,
+      ' Undo the dismissal of F2 (The retry charges twice) of acme/api#412? The next review holds the approval on it again. (y/n)',
+    )
+  })
+
+  it('text a stranger wrote in a title or a reason cannot put a control sequence on the screen', () => {
+    const state = detail()
+    const pull = state.snapshot.pulls['acme/api#412']
+    assert.ok(pull?.findings)
+    const hostile = `${ESC}[31mred${ESC}]0;x\u0007`
+    const findings = {
+      ...pull.findings,
+      holding: pull.findings.holding.map((f) => ({
+        ...f,
+        title: hostile,
+        dismissed: f.dismissed === null ? null : { ...f.dismissed, reason: hostile },
+      })),
+    }
+    const rigged: UiState = {
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        pulls: { ...state.snapshot.pulls, 'acme/api#412': { ...pull, findings } },
+      },
+    }
+    assert.equal(hasControl(strip(text(rigged))), false)
   })
 })

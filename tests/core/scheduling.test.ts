@@ -143,6 +143,34 @@ describe('scheduling', () => {
     assert.equal(store.reviewsOn('2026-11-25'), 2)
   })
 
+  it('a queued follow-up review is stopped by the daily cap like any review', async () => {
+    const { scheduling } = setup({ dailyCap: 1 })
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 7,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: NOON,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job(7), source: 'search', rereview: true, ownerRequested: true },
+    )
+    assert.deepEqual(await scheduling.nextAction(), { action: 'run' })
+    scheduling.recordStart()
+    assert.equal(store.listJobs(['queued'])[0]?.rereview, true)
+    assert.deepEqual(await scheduling.nextAction(), {
+      action: 'wait',
+      until: at('2026-11-26T08:00:00Z'),
+      reason: 'daily-cap',
+      cap: 1,
+      done: 1,
+    })
+  })
+
   it('asks about interactive sessions only when everything else would let a review start', async () => {
     const { scheduling, asked } = setup({ dailyCap: 1 }, async () => 'open')
     assert.equal((await scheduling.nextAction()).action, 'idle')

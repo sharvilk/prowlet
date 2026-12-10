@@ -630,13 +630,22 @@ describe('the head-move pass: after a needs-you, only while the owner is still a
     assert.equal((await headMovePass(r.deps)).queued, 1)
   })
 
-  it('a team request that cannot be matched because their teams are unreadable counts as still asked', async () => {
+  it('a team request that cannot be matched because their teams are unreadable does not count as the owner being asked', async () => {
     const r = rig({ 70: { head: sha(0xee), users: [], teams: [TEAM_CORE] } })
     store.patchState({ teamIds: null })
     speak(70, 'needs_you', sha(0xa0 + 70))
     const report = await headMovePass(r.deps)
-    assert.deepEqual([report.queued, reviewsRead(r, 70)], [1, 0])
-    assert.ok(!lines().includes(REMOVED))
+    assert.deepEqual([report.queued, reviewsRead(r, 70)], [0, 1])
+    assert.ok(lines().includes(REMOVED))
+  })
+
+  it('a dry run writes no history line when the owner was taken off the pull request', async () => {
+    const r = rig({ 71: { head: sha(0xee), users: [] } })
+    speak(71, 'needs_you', sha(0xa0 + 71))
+    const report = await headMovePass({ ...r.deps, dry: true })
+    assert.deepEqual([report.queued, report.wouldQueue, lines().includes(REMOVED)], [0, 0, false])
+    await headMovePass(r.deps)
+    assert.ok(lines().includes(REMOVED), 'the real pass says it')
   })
 
   it('left the list by reviewing it themselves: re-reviews', async () => {

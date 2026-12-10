@@ -19,11 +19,12 @@ and send, or posts it as a Comment on the repositories you name.
 - [Day to day](#day-to-day)
 - [The inbox and its JSON](#the-inbox-and-its-json)
 - [Dismissing an item](#dismissing-an-item)
+- [Dismissing a finding](#dismissing-a-finding)
 - [The terminal UI](#the-terminal-ui)
 - [The window](#the-window)
 - [How links open](#how-links-open)
 - [The local API (for the window and the menu bar)](#the-local-api-for-the-window-and-the-menu-bar)
-- [Coming next: the menu bar](#coming-next-the-menu-bar)
+- [The menu bar](#the-menu-bar)
 - [Coming next: a published comparison](#coming-next-a-published-comparison)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
@@ -67,7 +68,8 @@ prowlet init
 
 `init` checks that `git`, `gh` and `claude` are ready (it writes nothing if one check fails), lists the repositories
 behind your recent review requests and asks which to review, then installs the background service, which starts at
-login. To configure without installing the service, run `prowlet init --no-service`. It also sets the GitHub
+login. To configure without installing the service, run `prowlet init --no-service`. On a Mac it then offers the owl in
+your menu bar (see [The menu bar](#the-menu-bar); `prowlet init --no-menubar` skips the question). It also sets the GitHub
 account PRowlet acts as to the one `gh` has active (see "Which GitHub account" below) and tells you which one. If `gh` names no account it can use
 (it is signed in only through `GH_TOKEN` or `GITHUB_TOKEN`, or it is too old to list its accounts), `init` stops, writes
 nothing and tells you to run `gh auth login` and try again.
@@ -278,6 +280,7 @@ refuted or lowered to a nit counts too when your `refuted_holds_approval` or `lo
 hold the approval, and a review that stops before any pass (a cut-off diff, a file list that does not match) carries
 every earlier finding as still open. At most 50 earlier findings, the most severe first, are put to the pass; the rest
 are carried without asking, and the posted list names at most 50 and says "and N more".
+A finding you dismissed on that pull request (see [Dismissing a finding](#dismissing-a-finding)) is left out of all of this: it is not asked about and not carried.
 
 Asking for a review again (`prowlet review`, or Review again in the window) runs this same check at the same commit: a
 second opinion. When every earlier finding that blocks is a cited fix and nothing new stops the approval, the review may
@@ -286,6 +289,65 @@ you made counts instead). A finding the second look does not repeat is not clear
 cites a fix. A review you asked for again never leaves an approval hold for a later pass to act on. If the head moves
 before an asked review runs, the pull request stays queued for the new head and the ask goes with it, so that review
 counts as asked (no approval hold) and runs the same check: a push brings it back for a review that may approve.
+
+### After a push: the follow-up review
+
+With `[rereview] on_new_commits` on (the default), a push to a pull request PRowlet has reviewed queues one follow-up
+review of the new head, whatever the earlier outcome was.
+
+```text
+ PRowlet reviewed head A (Comment, draft, needs you or approval)
+        │  someone pushes head B
+        ▼
+ the head-move pass (every 5 minutes) sees B ─ first seen at T (PRowlet's own clock, stored)
+        │  an approval is withdrawn at once, in this pass: it never waits for the quiet period
+        │  B still the head at T + quiet_minutes?   no ─► wait (a newer head C restarts the wait from its own T)
+        ▼  yes
+ one queued job for B, flagged re-review, history: "queued a follow-up review: new commits since the last review"
+        │  (not while the pull request is a draft, closed or merged; after a draft outcome not while PRowlet's own
+        │   private draft is still pending on GitHub; after a needs-you or draft not once you were taken off the
+        │   pull request without reviewing it; after a Comment or an approval not when nothing shows you asked for
+        │   that review and you are not a requested reviewer now)
+        ▼
+ the review checks the earlier findings (above), then the gate and the approval mode decide:
+   every earlier blocking finding cited as fixed and nothing new blocks ─► may approve, behind every other gate
+   otherwise ─► a Comment listing what is fixed and what is still open
+```
+
+The delay. A follow-up is queued once the head has been the head for `quiet_minutes`, counted from the first pass that
+saw it, so the delay is up to `quiet_minutes` plus one pass (5 minutes), plus the time in the queue. A pull request whose
+head moves more often than every `quiet_minutes` is not re-reviewed until it settles. A head that returns to a commit
+PRowlet already reviewed (a force-push undone) is not reviewed again, and the wait for the next head starts from that
+head's own first sight.
+
+A follow-up may approve although GitHub no longer lists you as a requested reviewer, but only when the review it follows
+was requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet
+review`) and that review's Comment or approval is what took you off the list. After a draft or a needs-you outcome you
+are still on the list, so the follow-up needs you on it when it publishes: if you remove yourself while it waits, the
+review is still paid for and is kept as a private draft; it posts and approves nothing. After a Comment the follow-up also
+needs that no review of yours came after PRowlet's own: if you reviewed by hand since (Request changes, Comment or
+Approve), no follow-up is queued, and one already queued is kept as a private draft. A request that was spent by an earlier
+Comment is carried down a chain of follow-ups. Known limits: if the author asks you again after the Comment and you remove
+yourself without reviewing, nothing shows it and a later push may approve on the original request; and a follow-up that was
+queued and then refused (the pull request went draft or got a skip label) does not come back when that is undone without a
+push: ask with `prowlet review`. PRowlet stores the request on each job and carries it to the follow-ups queued from it. Jobs
+from before it was stored are back-filled when PRowlet upgrades: a job that was not a re-review passed the
+requested-reviewer gate before it was saved, so it counts as requested; a re-review that was not asked for with
+`prowlet review` cannot prove it. When a follow-up would have no proof and you are not on the list now, none is queued
+(it would be a paid review that cannot post), and the history says so once. A follow-up counts against
+`max_reviews_per_day` and the usage limits like any review, and queueing it writes nothing on GitHub. Unlike a review
+you asked for again, a follow-up leaves an approval hold like a normal review when only the pull request's state held
+the approval back. Not built: keeping the earlier result when a clean rebase leaves the same patch, and reviewing only
+what changed since the last review.
+
+The cost of watching. With follow-ups on, the pass reads every open pull request PRowlet has an outcome on, once per
+pass (12 passes an hour): N pull requests are up to 12 × N reads an hour, from the same `pulls_per_pass` budget as the
+approvals (`reserved_non_approval_pulls` keeps places for the others). When the budget is smaller than N, the pull
+requests are taken in turn, the one tried longest ago first (a failed read counts as tried), so none is starved however old
+its outcome is. The reviews are read every pass while a draft is pending, and once more when a follow-up needs your request
+to stand in for the list; each re-review decision also scans the job table, a database read, not GitHub. These reads
+are plain requests: PRowlet does not use conditional requests (ETag) for pull requests yet, so a 304 does not make them
+free.
 
 ## What it costs
 
@@ -353,6 +415,8 @@ refused.
 | `[publishing]` | `nit_detail` (`"short"`) | a posted nit shows its place, title and first sentence (`"short"`), its place and title (`"title"`), or its whole body (`"full"`); a folded nit also names where it shows. A private draft and the kept record always have the body |
 | `[publishing]` | `diagrams` (`true`) | a posted finding carries its small plain-text diagram, when it has one (a flow, an ordering, a race); `false` leaves it out of the posted Comment. A draft and the record keep it |
 | `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). For now records are kept and not removed: removal after a pull request closes arrives with a background sweep in a later change, and until then this setting is read but has no effect |
+| `[rereview]` | `on_new_commits` (true) | whether a push to a pull request PRowlet has reviewed brings it back for a follow-up review, whatever the earlier outcome was (a Comment, a private draft, a needs-you item or an approval); `false` keeps the earlier behaviour (a Comment or a draft waits for a re-request). Global only, like `keep_review_days` |
+| `[rereview]` | `quiet_minutes` (10) | whole minutes, 0 to 1440, the new head must have been the pull request's head, measured from when PRowlet first saw it (never the commit's date), before the follow-up is queued; a newer head restarts the wait, so a burst of pushes gives one review, of the last head; 0 queues at the first pass that sees it. Only used with `on_new_commits` |
 
 ### What stays fixed
 
@@ -423,6 +487,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet tui` | the whole of PRowlet in a full-screen terminal: inbox, one pull request, activity, and the actions below (`--plain` for no colour) |
 | `prowlet window sign-out` | signs every open PRowlet window out at once (see [The window](#the-window)) |
 | `prowlet open` | opens the PRowlet window (see [The window](#the-window)); `--print` prints its one-use address instead. `prowlet ui` is another name for it |
+| `prowlet menubar install\|remove\|status` | the owl in the macOS menu bar (see [The menu bar](#the-menu-bar)); `init` offers it |
 | `prowlet restart` | restarts the background service, whatever version it is (after an update, or a change to `config.toml`); it says so when no service is installed |
 | `prowlet dismiss <owner/repo#N \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
@@ -587,6 +652,84 @@ is waiting it says `nothing to dismiss for acme/api#412: no item of it is waitin
 argument prints the usage line and exits 2. A notice about PRowlet itself (the breaker, the usage limit, GitHub
 answering as another account) cannot be dismissed: it clears when the condition clears, and the command says so.
 
+## Dismissing a finding
+
+A finding that holds a pull request's approval can be wrong, or not worth fixing. `prowlet findings acme/api#412` lists
+the ones that hold it in the newest review, each with a short id (`F1`, `F2`, ... in the order printed, most severe
+first, the same for as long as that review is the newest). `prowlet dismiss-finding` marks one as not a problem by your
+decision; `prowlet undismiss-finding` takes that back.
+
+```text
+$ prowlet findings acme/api#412
+acme/api#412: 2 of 2 findings hold the approval in its newest review (head 3fa91c0)
+  F1  major  src/upload.ts  The retry charges twice
+  F2  minor  src/upload.ts  The loop skips the last row
+
+$ prowlet dismiss-finding acme/api#412 F2 --reason "the last row is a footer by design"
+dismissed F2 (The loop skips the last row) of acme/api#412 on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: queued acme/api#412 (head 3fa91c0) to be reviewed again: it is reviewed when the next review may start
+
+$ prowlet findings acme/api#412
+acme/api#412: 1 of 2 findings hold the approval in its newest review (head 3fa91c0)
+  F1  major  src/upload.ts  The retry charges twice
+  F2  minor  src/upload.ts  The loop skips the last row
+      dismissed by you 2026-12-09 10:05: the last row is a footer by design
+```
+
+What a dismissal does, for that pull request only:
+
+- The finding stops holding the approval. The next review does not carry it from the earlier review, and a finding of
+  that review with the same fingerprint (the same file, category and title) does not hold either; the review still
+  lists it, as one line with its severity, its path, its title and the day you dismissed it (never its explanation or
+  your reason): a posted Comment says "Dismissed by @<your login>" and a private draft says "Dismissed by you". Your
+  reason stays on this Mac and is never posted.
+- A dismissal remembers the severity of the finding you dismissed, whether it was a security finding (a security
+  category, or a security lens reported it) and the head of the review it was made at. It reaches a later finding with
+  the same fingerprint only when that one is rated the same or lower and is not a security finding unless the
+  dismissed one was. A finding rated higher than you dismissed it (a minor you dismissed, a major now), or a security
+  finding now when the one you dismissed was not, holds as any finding does; the review posts it under "Dismissed by
+  you, but not any more", with the severity you dismissed it at, and the notice you get says so. Dismiss it again to
+  accept it at its present rating.
+- A dismissal outlives a review that does not report the finding: the next review keeps it in the record it leaves
+  (and a review that stops early does too), so undoing the dismissal makes the finding hold again at the next review.
+- Known limit: a different problem under the same title, in the same file and category, rated the same or lower, is set
+  aside by a dismissal of the first, and the review lists it only as the one dismissed line (severity, path, title), not
+  with its own text. So the command shows such findings beside the one you chose ("this also covers F1, which has the
+  same title in the same file") and refuses until you confirm with `--include-same-title`; the terminal UI names them
+  in its question and the local API takes `includeSameTitle`.
+- It queues a review of the head PRowlet knows, exactly as Review again does (`prowlet review`), so the pull request can
+  be approved without waiting for a push. That review runs under every gate and setting an approval needs; a dismissal
+  never approves by itself. (Re-deciding from the stored review with no model pass is a later improvement.) A review
+  that is already running when you dismiss reads the dismissals when it starts, so it does not use the change; the
+  command says so, and you ask again once it has finished.
+- A security finding or a blocker can be dismissed too. The posted text lists it as dismissed, and the notice you get
+  names it ("You dismissed a blocker ...").
+- It is recorded in PRowlet's own state database with your reason, cleaned to one line, with secrets and home paths
+  replaced and cut to 300 characters. Nothing is written on GitHub until the next review posts. Each dismissal and each
+  undo is a line in `prowlet log`.
+
+`prowlet undismiss-finding acme/api#412 F2` undoes it: the next review holds the approval on that finding again. Like a
+dismissal it queues a review, and it settles any approval held back for the review that had set the finding aside, so a
+pull request whose checks later pass is not approved on a dismissal that is gone (the same is checked again when the
+held approval is re-decided, and right before a review that was already running writes its approval: it posts its
+Comment instead). It undoes a live dismissal even when that no longer reaches its finding. The
+ids are positions in the newest review record, so the terminal UI and the window send the head of that record and the
+finding's own code (`ref`, a short code of its fingerprint, severity and security flag, so a finding re-rated since refuses) with the id, and the command refuses, changing nothing,
+when either no longer matches: "the findings of acme/api#412 changed since you looked; run `prowlet findings
+acme/api#412` again". By hand, `--head <sha>` and `--ref <code>` can be added to either command; both are optional. The
+terminal UI also closes an open question or a reason being typed when the record's head changes. A
+dismissal whose finding the newest review no longer reports is listed by `prowlet findings` as `D1`, `D2`, ... under
+"dismissed, and not in the newest review", and `prowlet undismiss-finding acme/api#412 D1` undoes that one.
+
+Refusals, each on standard error: a missing `--reason`, or a wrong set of arguments, prints the usage line and exits 2; a
+blank `--reason` (nothing left after it is cleaned) prints `prowlet: a reason is needed: say why the finding is not a
+problem (--reason "<text>")` and exits 2; a pull request with no review record on this Mac, or an id it does not have
+(an id belongs to its own pull request), exits 1 and says which; a `--head` or `--ref` that no longer matches exits 1
+with the "changed since you looked" sentence; dismissing a `D` id exits 1 with `D1 is a dismissal the newest review no
+longer shows; undo it with `prowlet undismiss-finding acme/api#412 D1``; dismissing a finding that is already
+dismissed changes nothing; undoing one that is not dismissed exits 1. In the terminal UI, open a pull request and press `[` or `]` to choose a finding, `x` to dismiss
+it (type why on one line, press Enter, then answer `y`/`n`) and `u` to undo (asks `y`/`n`); the window's button follows
+the new window designs and will call the local API below (the button is not built yet).
+
 ## The terminal UI
 
 `prowlet tui` is everything the other commands show, in one full-screen terminal you can move around in. It needs a real
@@ -596,34 +739,84 @@ terminal on both input and output; in a pipe or a script it prints one line, poi
  PRowlet  inbox                                                      2 need you
 --------------------------------------------------------------------------------
   needs you
- > acme/api#412  needs you  2 h ago  “Add retry to the uploader”
-     The pull request comes from a fork, so it needs your own review.
-   acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky session …
+   ▾ majors in drafts  2  acme/api 2  oldest 5 h
+   > acme/api#412  draft ready  2 h ago  2 major  “Add retry to the uploader”
+     acme/api#9    draft ready  5 h ago  1 major, 2 nits  “Fix the flaky sessio…
+
+  reviewing now
+    acme/api#77  for 4 min
 
   recent (last 24 h)
    acme/auth#31  approved  12 min ago  “Bump the session library”
    acme/auth#30  review posted  3 h ago  “Drop the old login route”
-
 
 --------------------------------------------------------------------------------
   running · last check 40 s ago · 1 reviewing · 2 queued · 0 backlog · 0 failed
  j/k move  enter open  d dismiss  R review again  p pause  ? help  q quit
 ```
 
+What needs you is grouped by why, each group with its count, the repositories its items are in (with how many each) and the
+age of its oldest item, and a group opens and folds in place (`enter` on its header, or `space` on any item in it). The groups, in this order, appear only when something is
+in them: drafts whose worst finding is a blocker, a major, or only minors and nits (a draft with no severity recorded
+has its own group); items that need your own call because they touch sensitive files, are too big to review in full,
+or come from a fork or carry hidden text; any other reason PRowlet gave; and notices about PRowlet itself. "Passes
+disagreed" is not a group: a split between the review's passes is settled inside the review and never makes an item
+that needs you, so no record carries it. Every group starts open (the board this screen follows starts them folded; that
+difference is deliberate), a group that appears after a refresh opens, and one that empties and comes back opens again. `d`,
+`R`, `c` and `o` on a group header only say "choose a pull request first". Under it, `reviewing now` lists the review being run (PRowlet reviews one pull
+request at a time), then the results of the last 24 hours.
+
+`t` switches to a dashboard of boxes made from the same records, `t` again goes back:
+
+```text
+ PRowlet  dashboard                                                  2 need you
+--------------------------------------------------------------------------------
+┌─ queue ──────────────────────────────┐┌─ today ──────────────────────────────┐
+│ reviewing  1                         ││ reviews    7 of 20                   │
+│ queued     2                         ││ attempts   8                         │
+│ backlog    0                         ││ output     95,954 tokens             │
+│ failed     0                         ││ cost       $7.66                     │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+┌─ outcomes today ─────────────────────┐┌─ needs you by reason ────────────────┐
+│ approved       3 ████████████        ││ majors in drafts   2                 │
+│ comment        2 ████████            ││                                      │
+│ no findings    1 ████                ││                                      │
+│ failed         1 ████                ││                                      │
+│ counts reviews that ended approved,  ││                                      │
+│ as a comment, with no findings or    ││                                      │
+│ failed; drafts and items that need   ││                                      │
+│ you are counted in needs you         ││                                      │
+└──────────────────────────────────────┘└──────────────────────────────────────┘
+┌─ arrived and reviewed, last 12 h ────────────────────────────────────────────┐
+│ arrived    ·········▄█▂  8                                                   │
+│ reviewed   ·········▂▅▄  6                                                   │
+│            12 h ago now                                                      │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+The outcomes box counts the reviews that ended approved, as a Comment, with no findings or failed; drafts and items that
+need you are counted in the needs you box, not there. The boxes sit two by two from 80 columns, stack below that (and scroll), and under 40 columns the dashboard says it needs
+a bigger window. The figures are an example; the real ones come from your records.
+
 Enter opens a pull request: why it needs you, the findings counts, which heads PRowlet read and what each review did
 (from PRowlet's own records), its history, and its link. `a` shows the recent history of everything.
 
 | Key | What it does |
 | --- | --- |
-| arrows, `j` / `k` | move; scroll on the detail, activity and help screens |
-| Enter | open the selected pull request |
+| arrows, `j` / `k`, page up / page down | move; scroll on the detail, activity, dashboard and help screens |
+| Enter | open the selected pull request; on a group header, fold or open the group |
+| `space` | fold or open the group the selection is in |
+| `t` | the dashboard (queue, today, outcomes, needs you by reason, arrivals per hour); `t` again goes back |
 | Esc, Backspace | go back |
-| `a` | the activity screen |
+| `a` | the activity screen (also from the dashboard) |
 | `?` | the key list |
 | `r` | read the records again now (it also does so by itself every 7 seconds) |
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
 | `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`: a head that was already reviewed is queued again and the notice says so (a head PRowlet approved stays as it is); the list and the detail then show "Queued for review" and "Reviewing now" |
+| `[` / `]` | on a pull request: choose the previous or next finding of the ones that hold its approval |
+| `x` | on a pull request: dismiss the chosen finding: type why it is not a problem, press Enter, then `y`/`n`; the same as `prowlet dismiss-finding`, which also queues a review |
+| `u` | on a pull request: undo the dismissal of the chosen finding (asks `y`/`n`); the same as `prowlet undismiss-finding` |
 | `c` | copy the pull request link with `pbcopy`; when that fails it shows the link instead |
 | `o` | open the pull request link where `open_links_with` says (your default browser unless set); when it cannot, it shows the link instead |
 | `q`, Ctrl-C | quit |
@@ -633,7 +826,7 @@ the way `prowlet inbox` does, and the keys that change something run the same co
 GitHub and never reads your token. A `y` or `n` counts as an answer only when it arrives after the question was drawn, so a paste or a key typed
 ahead while PRowlet was busy cannot answer a question you have not seen. It uses the alternate screen and puts your terminal back however it ends
 (`q`, Ctrl-C, `kill`, a closed window or a crash), and it redraws when you resize the window. Colours are a black and
-green palette; `--plain` and the `NO_COLOR` variable turn them off (so does `TERM=dumb`), and a terminal that does not
+green palette (key hints in a lighter green than the rules, so they stay readable); `--plain` and the `NO_COLOR` variable turn them off (so does `TERM=dumb`), and a terminal that does not
 say it has true colour gets the nearest 256-colour palette. Posting a draft from here is not part of it yet.
 
 ## The window
@@ -681,7 +874,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   same confirmation as its button. Up and down move, Enter runs, Esc closes.
 - **Open in GitHub** is a plain link, so it opens in the browser the window runs in. With `open_links_with` set to Chrome incognito or a Chrome profile, `prowlet open` starts the window in that context (see [How links open](#how-links-open)).
 
-**What the window can do** is exactly five things. Four are the very command the terminal runs, with the same checks; the fifth, **Post as a Comment review**, is the window's own and is the only one that writes to GitHub:
+**What the window can do** is exactly five things (the local API accepts two more, dismissing a finding and undoing that, which the page has no button for yet). Four are the very command the terminal runs, with the same checks; the fifth, **Post as a Comment review**, is the window's own and is the only one that writes to GitHub:
 
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
@@ -817,8 +1010,8 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
 
 ## The local API (for the window and the menu bar)
 
-This is what the window (above) reads, and what the menu-bar icon described under "Coming next" will. While `prowlet start`
-(or the background service) runs, it answers JSON on your own machine (read-only apart from five actions, below), from the same records as `prowlet inbox`.
+This is what the window (above) reads. The menu bar owl (see [The menu bar](#the-menu-bar)) reads the same records through `prowlet` itself, not through this port. While `prowlet start`
+(or the background service) runs, it answers JSON on your own machine (read-only apart from seven actions, below), from the same records as `prowlet inbox`.
 
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
@@ -839,13 +1032,19 @@ This is what the window (above) reads, and what the menu-bar icon described unde
   `/api/inbox`; their counts are the inbox's (the waiting items, and `home.outcomes24h`), their rows are bounded (300,
   50 and 200) and a cut is said (`truncated`, or `total` above the rows). The fields are in `src/core/README.md`.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
-- **Read only, apart from five actions:** nothing in it changes a setting, the approvals switch or what a repository
+- **Read only, apart from seven actions:** nothing in it changes a setting, the approvals switch or what a repository
   publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,
   `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` and
   `POST /api/post-draft/<owner>/<repo>/<number>`: the first four run the same command as `prowlet pause`, `resume`,
   `review` and `dismiss`; the last submits PRowlet's own pending review as a Comment (the only one that writes to GitHub).
   Each needs the session, the page's own origin, the page's own request (`Sec-Fetch-Site: same-origin`) and a JSON
-  body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`.
+  body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`. The other two,
+  `POST /api/findings/dismiss` and `POST /api/findings/undismiss`, take a JSON body
+  `{ "repository": "acme/api", "number": 412, "id": "F2", "head": "<40 hex>", "ref": "<8 hex>", "reason": "..." }` (no
+  `reason` to undo; `head` and `ref` are the record's head and the finding's `ref` from the pull request's `findings`;
+  any other field is refused), run `prowlet dismiss-finding` and `undismiss-finding`, and answer the same way; `GET /api/pull/<owner>/<repo>/<number>`
+  gains `findings`: the holding findings with their ids and whether each is dismissed (and why, and when), and the
+  dismissals the newest review no longer shows.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no
   local API and opens no port, makes no `window-token` file (and removes one an earlier start left), `prowlet open` says in one
   sentence that the window is switched off and how to switch it on, and `prowlet status` and `prowlet doctor` show
@@ -861,51 +1060,65 @@ This is what the window (above) reads, and what the menu-bar icon described unde
 - **How it is guarded and what every endpoint returns** is written up in `src/core/README.md` of the source
   repository, and the threat model in its `SECURITY.md`.
 
-## Coming next: the menu bar
+## The menu bar
 
-**Planned, not in any release yet** (the window and its local API, above, exist). PRowlet keeps one background service, and everything you see reads the same data
-from it:
-
-```text
-            PRowlet service: one brain (reviews, settings, your GitHub token)
-                          │ the same data to every face
-         ┌────────────────┴──────────────────────┐
-  the terminal = the whole of PRowlet      the PRowlet window = a viewer
-  init · settings · inbox · one pull       see everything · open in your browser
-  request · pause and resume               settings shown read-only, with
-                                           "Change settings in the terminal"
-  menu-bar or tray icon: what needs you, at a glance ─ "Open PRowlet" ─► the window
-```
-
-The planned menu, with invented example repositories:
+**On macOS, from `prowlet init`.** An owl in the menu bar shows at a glance whether anything needs you, and two clicks
+reach any pull request that does. It is a bonus: `prowlet status`, the window and the terminal work the same without it,
+and quitting it never stops a review.
 
 ```text
- menu bar:  [PRowlet owl] 2                           ← the icon and its count: is anything waiting?
- ┌─────────────────────────────────────────────────┐
- │ Running · 7 of 10 reviews today                 │ ← click: opens the window
- │ Needs you (2)                                   │
- │  acme/api #412 · Too big to review in full  2 h │ ← click: opens that pull request in your browser
- │  acme/web #58 · Sensitive files · draft ready   │
- │ Recent                                          │
- │  Approved · acme/auth #31              12 min   │
- │ Open PRowlet                               ⌘O   │ ← the window
- │ Pause reviewing                                 │
- │ Quit (reviews keep running)                     │
- └─────────────────────────────────────────────────┘
+ menu bar:  [PRowlet owl] 2                              ← the icon and its count: is anything waiting?
+ ┌──────────────────────────────────────────────────────┐
+ │ Running · 7 of 10 reviews today                      │ ← click: opens the window
+ │ Needs you (2)                                        │
+ │  acme/api #412 · Too big to review in full · 2 h     │ ← click: opens that pull request in your browser
+ │  acme/web #58 · Sensitive files · draft ready · 2 h  │
+ │ Recent                                               │
+ │  Approved · acme/auth #31 · 12 min                   │
+ │ Open PRowlet                                      ⌘O │ ← the window
+ │ Pause reviewing                                      │ ← "Resume reviewing" while paused
+ │ Quit (reviews keep running)                          │
+ └──────────────────────────────────────────────────────┘
 ```
 
-- **The terminal stays the whole of PRowlet.** Setup (`prowlet init`), every setting and every command keep working,
-  with or without a window, over SSH too.
-- **A menu-bar or tray icon on macOS, Windows and Linux** shows at a glance whether anything needs you. A row opens that
-  pull request in your browser, and "Open PRowlet" opens the window. `prowlet init` sets it up with tools your system
-  already has: nothing to download, nothing to sign, no new dependency. On GNOME without a tray extension, setup says so,
-  and the window and the terminal still work.
-- **Later, in the window:** posting the draft, and the private draft's findings (pause and resume, review again and
-  dismiss are already there). Settings stay in the terminal.
-- **Where links open:** setup asks where you are signed in to GitHub (your default browser, a Chrome profile, Chrome
-  incognito, or a command of your own), and every link PRowlet opens goes there.
+The example uses invented repositories. The owl has a picture per state, and each is a different shape, never a colour
+or a movement alone: the plain face when nothing needs you, a dot when something does (the count is written beside
+it), narrowed eyes while a review runs, closed eyes while reviewing is paused, and crossed eyes when something is wrong.
+Its spoken name, for VoiceOver, says the same in words ("PRowlet, 2 pull requests need you").
+
+```bash
+prowlet menubar install
+prowlet menubar status
+prowlet menubar remove
+```
+
+`install` builds it and starts it at login (`init` offers this), `status` says whether it is installed, current and
+running, and `remove` stops it and deletes it; reviews are not affected by any of them.
+
+- **Nothing to download or sign up for.** PRowlet writes a small AppleScript and compiles it on your Mac with `osacompile`,
+  which macOS already has, signs it with an ad-hoc signature (`codesign -s -`, no developer account) and starts it with
+  a launchd user agent at login. The app lives in `~/.prowlet/menubar/PRowlet.app` and the agent file is
+  `~/Library/LaunchAgents/dev.prowlet.menubar.plist`. If macOS asks, allow PRowlet under System Settings > Menu Bar.
+- **It stores nothing and computes nothing.** Every 30 seconds it asks `prowlet` for the menu, which reads the same
+  state `prowlet inbox` reads, and draws what comes back: the icon, the count and its spoken name at once, the rows
+  each time you open the menu (so an open menu never changes under you or under VoiceOver). A command that does not
+  answer in 10 seconds is ended, and the owl says "Can't reach PRowlet" until the next try. When something moves into
+  needs-you, or a problem starts, it also announces it once. That VoiceOver speaks an announcement posted from a menu-bar
+  app like this one has not been verified yet, and neither has the "Allow in the Menu Bar" prompt macOS may show the
+  first time. A click runs the same commands you would: `prowlet open`,
+  `prowlet pause`, `prowlet resume`, and, for a pull request, a link opened where `open_links_with` says. Only
+  `https://github.com/<owner>/<repo>/pull/<number>` is ever opened.
+- **Your settings apply.** With `[window] enabled = false` the status line says the window is off and no row opens it;
+  the rest of the menu works. Quit ends only the owl until the next login.
+- **If it cannot read PRowlet** it says "Can't reach PRowlet" with a problem owl and still offers Quit. Run
+  `prowlet doctor` (it reports the menu bar) or `prowlet menubar status`.
+- **Windows and Linux** answer `prowlet menubar install` with "the menu bar is not built yet on this system" and nothing
+  is changed. Planned for later versions.
+- **Where links open:** every link PRowlet opens goes where `open_links_with` says (see [How links open](#how-links-open)).
 - **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the icon's count is the
   signal.
+- **Coming with the window redesign:** posting the private draft from the window, and the draft's findings (pause and
+  resume, review again and dismiss are already there). Settings stay in the terminal.
 
 ## Coming next: a published comparison
 
@@ -919,6 +1132,9 @@ The planned menu, with invented example repositories:
 prowlet service remove
 npm rm -g prowlet
 ```
+
+`prowlet menubar remove` takes the menu bar owl out the same way (`init` installed it on a Mac); it is separate, so removing
+the service leaves it in place and the other way round.
 
 PRowlet keeps its files in `~/.prowlet` (or in the folder named by `PROWLET_HOME`): `config.toml`, the state
 database `state.db`, `prowlet.log` and `clones/`. Neither command above deletes that folder; delete it by hand to

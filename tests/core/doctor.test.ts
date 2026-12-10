@@ -960,6 +960,17 @@ describe('doctor: config.toml and the state folder', () => {
     )
   })
 
+  it('names a [rereview] setting that is not the default among the settings it reports', async () => {
+    const text = `${PINNED}[rereview]\non_new_commits = false\nquiet_minutes = 30\n`
+    const set = await machine({ files: { [CONFIG]: text } })
+    set.files.files.get(CONFIG)!.mode = 0o600
+    const named = (await set.checks()).by('limits.set')
+    assert.match(
+      named.message,
+      /Set in `config.toml`: rereview\.on_new_commits = false, rereview\.quiet_minutes = 30\./,
+    )
+  })
+
   it('says on which models the trace pass and the other passes run', async () => {
     const check = async (toml: string) => {
       const m = await machine({ files: { [CONFIG]: `${PINNED}${toml}` } })

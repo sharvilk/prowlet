@@ -46,7 +46,9 @@ import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
 import { APPROVAL_RESTART_SUMMARY, publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
-import { earlierFindingsOf } from './earlierFindings.js'
+import { earlierFindingsOf, splitDismissedEarlier } from './earlierFindings.js'
+import type { DismissedFacts } from './earlierFindings.js'
+import { liveDismissals, stillSetAside } from './findingDismissals.js'
 import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
@@ -392,6 +394,8 @@ export async function postSettingsNow(
       acceptStaleApproval: settings.acceptStaleApproval,
       holdForOthers: settings.holdForOthers,
       approveRequiresFullRead: settings.approveRequiresFullRead,
+      loweredHoldsApproval: settings.loweredHoldsApproval,
+      refutedHoldsApproval: settings.refutedHoldsApproval,
       skipLabels: watch.skipLabels,
       skipAuthors: watch.skipAuthors,
     }
@@ -618,15 +622,27 @@ export async function claimAndReview(
   log({ kind: 'review_started', ...target, detail: 'review started' })
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
-  const earlier = earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
-    refutedHoldsApproval: repoSettings.refutedHoldsApproval,
-    loweredHoldsApproval: repoSettings.loweredHoldsApproval,
-  })
+  const dismissed = new Map<string, DismissedFacts>(
+    [...liveDismissals(store.listDismissals(target.repo, job.number))].map(([key, entry]) => [
+      key,
+      { at: entry.dismissedAt, severity: entry.severity, security: entry.security },
+    ]),
+  )
+  const split = splitDismissedEarlier(
+    earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
+      refutedHoldsApproval: repoSettings.refutedHoldsApproval,
+      loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+    }),
+    dismissed,
+  )
+  const earlier = split.open
   const result = await app.reviewer(config)(
     job,
     {
       ...scheduling.panelOptions(),
       ...(earlier.length === 0 ? {} : { earlier }),
+      ...(dismissed.size === 0 ? {} : { dismissed }),
+      ...(split.aside.length === 0 ? {} : { dismissedEarlier: split.aside }),
       topup: repoSettings.topup,
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,
@@ -711,6 +727,15 @@ export async function claimAndReview(
         readPrState(publishHttp, repo, number, (ms) => context.ports.sleeper.sleep(ms, stop)),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
+      ...((record.panel.dismissed ?? []).length === 0
+        ? {}
+        : {
+            dismissalsStandNow: () =>
+              stillSetAside(
+                record.panel.dismissed ?? [],
+                store.listDismissals(target.repo, job.number),
+              ),
+          }),
       notified,
       now: clock.now(),
       http: publishHttp,

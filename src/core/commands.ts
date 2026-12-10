@@ -4,10 +4,16 @@
 
 import { approvalsCommand } from './command-approvals.js'
 import { dismissCommand } from './command-dismiss.js'
+import {
+  dismissFindingCommand,
+  findingsCommand,
+  undismissFindingCommand,
+} from './command-findings.js'
 import { doctorCommand } from './command-doctor.js'
 import { inboxCommand } from './command-inbox.js'
 import { initCommand } from './command-init.js'
 import { logCommand } from './command-log.js'
+import { menubarCommand } from './command-menubar.js'
 import { openCommand } from './command-open.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { queueCommand } from './command-queue.js'
@@ -56,9 +62,9 @@ export const COMMANDS: readonly Command[] = [
     synopsis: 'init',
     summary: 'set up GitHub, Claude and the repositories, then run in the background',
     options: {
-      synopsis: '--no-service | --yes | --repos <l> | --webhook <url>|-',
+      synopsis: '--no-service | --no-menubar | --yes | --repos <l> | --webhook <url>|-',
       summary:
-        'configure only · ask nothing · the allow-list · the webhook, without the question (`-` reads it from standard input, as does PROWLET_WEBHOOK; `<url>` shows it to other programs)',
+        'configure only · no menu bar owl · ask nothing · the allow-list · the webhook, without the question (`-` reads it from standard input, as does PROWLET_WEBHOOK; `<url>` shows it to other programs)',
     },
     handler: initCommand,
   },
@@ -119,6 +125,27 @@ export const COMMANDS: readonly Command[] = [
     handler: dismissCommand,
   },
   {
+    name: 'findings',
+    synopsis: 'findings <owner/repo#N>',
+    summary:
+      "the findings that hold a pull request's approval, with their ids, and the ones you dismissed",
+    handler: findingsCommand,
+  },
+  {
+    name: 'dismiss-finding',
+    synopsis:
+      'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]',
+    summary:
+      "say one finding is not a problem: it stops holding that pull request's approval, on this Mac only, and a review of it is queued",
+    handler: dismissFindingCommand,
+  },
+  {
+    name: 'undismiss-finding',
+    synopsis: 'undismiss-finding <owner/repo#N> <id> [--head <sha> --ref <code>]',
+    summary: 'undo a dismissal: the finding holds the approval again at the next review',
+    handler: undismissFindingCommand,
+  },
+  {
     name: 'tui',
     synopsis: 'tui',
     summary:
@@ -156,6 +183,14 @@ export const COMMANDS: readonly Command[] = [
       'sign every open PRowlet window out at once (a window stays signed in across a restart for 12 hours of disuse)',
     choices: ['sign-out'],
     handler: windowCommand,
+  },
+  {
+    name: 'menubar',
+    synopsis: 'menubar install|remove|status',
+    summary:
+      'the owl in the macOS menu bar: how many pull requests need you, and two clicks to each one (init offers it)',
+    choices: ['install', 'remove', 'status', 'model', 'link'],
+    handler: menubarCommand,
   },
   {
     name: 'queue',
