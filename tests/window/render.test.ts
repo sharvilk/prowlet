@@ -42,7 +42,7 @@ type Render = {
   codeFromHash(hash: string): string | null
   hashAction(hash: string): { kind: 'show' } | { kind: 'signIn'; code: string }
   attemptKeys(attempts: unknown[]): string[]
-  parseRoute(hash: string): { name: string; title: string; api: string }
+  parseRoute(hash: string): { name: string; title: string; api: string; [key: string]: unknown }
   signatureOf(data: unknown, now: number): string
   clockWords(ms: number, zone?: string): string
   newRefreshState(): State
@@ -95,16 +95,38 @@ type Render = {
     url: unknown,
     writeText: ((text: string) => Promise<void>) | undefined,
   ): Promise<{ copied: boolean; say: string }>
-  sidebarView(inbox: unknown, hash: string): Node[]
+  sidebarView(inbox: unknown): Node[]
+  sideCounts(inbox: unknown): {
+    needsYou: number
+    drafts: number
+    blockers: number
+    yourCall: number
+    approved: number
+    changesAsked: number
+    noFindings: number
+    failed: number
+    repos: { repo: string; count: number }[]
+  }
   statusBarView(health: unknown): Node[]
-  tabBarView(hash: string): Node[]
+  tabBarView(hash: string, tabs?: Ref[]): Node[]
+  MAX_TABS: number
+  MAX_SIDE_REPOS: number
+  PALETTE_SOON: string
+  tabRef(route: unknown): Ref | null
+  openTab(tabs: Ref[], ref: Ref): Ref[]
+  closeTab(tabs: Ref[], ref: Ref, active: Ref | null): { tabs: Ref[]; go: string | null }
+  parseClose(data: unknown): Ref | null
+  topActionsView(health: unknown): Node[]
+  owlState(inbox: unknown): string
+  owlWords(inbox: unknown): string
+  comesNextView(route: unknown): Node[]
   loadedScreen(route: unknown, data: unknown, hash: string): unknown
   tabAfterLoad(last: unknown, hash: string, tab: string): string
   canSelectTab(last: unknown, hash: string, tab: string, name: string): boolean
-  escapeAction(open: boolean, inside: boolean): { close: boolean; focusMenu: boolean }
   frameErrorView(): Node[]
   newNavigationFocus(): { next(): boolean }
 }
+type Ref = { repo: string; number: number }
 type State = {
   failedSince: number | null
   failedAnswered: boolean
@@ -726,20 +748,20 @@ describe('the page file', () => {
         '',
       )
       assert.equal(
-        /https?:\/\/(?!github\.com\/)|@import|url\(\s*['"]?(?!#)/.test(text),
+        /https?:\/\/(?!github\.com\/)|@import|url\(\s*(?!['"]?(?:#|\/fonts\/))/.test(text),
         false,
         name,
       )
     }
   })
 
-  it('is flat: nothing blinks or glows, and no scanlines, and motion is off when the system asks', () => {
+  it('has no glow or scanlines, and every animation is off when the system asks for less motion', () => {
     const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
-    assert.equal(
-      /@keyframes|animation: (?!none)|text-shadow|repeating-linear-gradient|blink/.test(css),
-      false,
+    assert.equal(/text-shadow|repeating-linear-gradient/.test(css), false)
+    assert.match(
+      css,
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*\s*\{\s*animation: none !important;/,
     )
-    assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
   })
 
   it('keeps the top bar, the sidebar and the status bar fixed while the main area scrolls on its own', () => {
@@ -765,13 +787,23 @@ describe('the page file', () => {
     assert.ok(html.indexOf('id="banner"') < html.indexOf('<main id="screen"'))
   })
 
-  it('hides the frame and Refresh once signed out, and has the frame regions and the Menu button', () => {
+  it('hides the frame and Refresh once signed out, and has the frame regions and the owl', () => {
     const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
     assert.match(
       css,
       /\[data-signed-out\] \.side,[^{]*\[data-signed-out\] #refresh[^{]*\{\s*display: none;/,
     )
-    for (const id of ['tabbar', 'side', 'side-lists', 'statusbar', 'side-toggle', 'copy-field']) {
+    for (const id of [
+      'tabbar',
+      'side',
+      'side-lists',
+      'statusbar',
+      'owl',
+      'owl-word',
+      'search',
+      'top-actions',
+      'copy-field',
+    ]) {
       assert.ok(html.includes(`id="${id}"`), id)
     }
     assert.match(html, /<input\s+id="copy-field"[^>]*readonly[^>]*hidden/)
@@ -786,6 +818,14 @@ describe('which screen an address names', () => {
       name: 'pull',
       title: 'acme/api #7',
       api: '/api/pull/acme/api/7',
+      repo: 'acme/api',
+      number: 7,
+    })
+    assert.deepEqual(render.parseRoute('#/next/bots'), {
+      name: 'next',
+      title: 'Bots',
+      api: '/api/inbox',
+      what: 'bots',
     })
     assert.equal(render.parseRoute('#/activity').api, '/api/activity')
     assert.equal(render.parseRoute('#/usage').api, '/api/usage')
@@ -1894,17 +1934,7 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
   })
 })
 
-describe('the frame: sidebar lists, tab bar and status bar', () => {
-  const many = (n: number, kind: string, from = 1) =>
-    Array.from({ length: n }, (_, i) =>
-      item({
-        id: from + i,
-        kind,
-        number: from + i,
-        title: `Pull request number ${from + i} `.repeat(6),
-        repo: 'acme/a-rather-long-repository-name',
-      }),
-    )
+describe('the frame: top bar, sidebar, status bar and owl', () => {
   const flat = (nodes: Node[]): Node[] => {
     const out: Node[] = []
     const visit = (node: Node | string): void => {
@@ -1915,141 +1945,392 @@ describe('the frame: sidebar lists, tab bar and status bar', () => {
     nodes.forEach(visit)
     return out
   }
+  const mixed = inbox({
+    recentTruncated: false,
+    needsYou: [
+      item({ id: 1, kind: 'draft_ready', counts: { blocker: 1, major: 2 } }),
+      item({ id: 2, number: 7, kind: 'draft_ready', counts: { major: 1 } }),
+      item({ id: 3, number: 8, repo: 'acme/web', kind: 'draft_ready', counts: { blocker: 2 } }),
+      item({ id: 4, number: 9, repo: 'acme/web', kind: 'needs_you', counts: null }),
+    ],
+    recent: [
+      item({ id: 5, number: 20, repo: 'acme/docs', kind: 'approved' }),
+      item({ id: 6, number: 21, kind: 'approved' }),
+      item({ id: 7, number: 22, kind: 'posted' }),
+      item({ id: 8, number: 23, kind: 'no_findings' }),
+      item({ id: 9, number: 24, kind: 'failed' }),
+      item({ id: 10, number: 25, kind: 'failed' }),
+    ],
+  })
 
-  it('lists what needs you and the recent ones with each outcome, and counts them', () => {
-    const view = render.sidebarView(
-      inbox({
-        needsYou: [item({ id: 1 }), item({ id: 2, number: 9, kind: 'needs_you' })],
-        recent: [
-          item({ id: 3, number: 15, kind: 'approved' }),
-          item({ id: 4, number: 16, kind: 'posted' }),
-          item({ id: 5, number: 17, kind: 'failed' }),
+  describe('the sidebar', () => {
+    it('counts each row from the inbox: waiting items split by kind and blockers, the last day by outcome, repositories by waiting items', () => {
+      assert.deepEqual(render.sideCounts(mixed), {
+        needsYou: 4,
+        drafts: 3,
+        blockers: 2,
+        yourCall: 1,
+        approved: 2,
+        changesAsked: 1,
+        noFindings: 1,
+        failed: 2,
+        repos: [
+          { repo: 'acme/api', count: 2 },
+          { repo: 'acme/web', count: 2 },
+          { repo: 'acme/docs', count: 0 },
         ],
-      }),
-      '#/',
-    )
-    const { texts, elements } = build(view)
-    const headings = elements.filter((e) => e.name === 'h2')
-    assert.deepEqual(
-      headings.map((e) => [e.kids[0], (e.kids[1] as Fake).kids[0]]),
-      [
-        ['Needs you', '2'],
-        ['Recent', '3'],
-      ],
-    )
-    const all = texts.join('|')
-    for (const word of ['acme/api', '#412', '#9', 'Approved', 'Comment posted', 'Review failed']) {
-      assert.ok(all.includes(word), word)
-    }
-    const links = elements.filter((e) => e.name === 'a')
-    assert.deepEqual(
-      links.map((e) => e.attrs['href']),
-      [
-        '#/pull/acme/api/412',
-        '#/pull/acme/api/9',
-        '#/pull/acme/api/15',
-        '#/pull/acme/api/16',
-        '#/pull/acme/api/17',
-      ],
-    )
+      })
+    })
+
+    it('draws the groups and rows in order, nested rows one level deeper, with the counts in mono on the right', () => {
+      const view = render.sidebarView(mixed)
+      const { elements, texts } = build(view)
+      assert.deepEqual(
+        elements.filter((e) => e.name === 'h2').map((e) => e.kids[0]),
+        ['Waiting on you', 'Posted, last 24 hours', 'Needs you, by author', 'Repositories'],
+      )
+      const rows = elements.filter((e) => e.name === 'a')
+      assert.deepEqual(
+        rows.map((e) => e.attrs['class']),
+        [
+          'side-row l0',
+          'side-row l1',
+          'side-row l2',
+          'side-row l1',
+          ...Array.from({ length: 4 }, () => 'side-row l0'),
+          'side-row l0',
+          'side-row l0',
+          ...Array.from({ length: 3 }, () => 'side-row l0'),
+        ],
+      )
+      const counts = elements
+        .filter((e) => e.name === 'span' && e.attrs['class'] === 'n mono')
+        .map((e) => e.kids[0])
+      assert.deepEqual(counts, ['4', '3', '2', '1', '2', '1', '1', '2', '2', '2', '0'])
+      for (const word of ['Needs you', 'Drafts ready', 'Blockers', 'Your call', 'Approved']) {
+        assert.ok(texts.includes(word), word)
+      }
+      assert.deepEqual(render.unkeyedFocusables(view), [])
+    })
+
+    it('links every row to a screen that exists: Home, or the plain page for author lists, and gives the author rows no count', () => {
+      const links = build(render.sidebarView(mixed)).elements.filter((e) => e.name === 'a')
+      const hrefs = new Set(links.map((e) => e.attrs['href']))
+      assert.deepEqual([...hrefs].sort(), ['#/', '#/next/bots', '#/next/people'])
+      const people = links.find((e) => e.attrs['href'] === '#/next/people')
+      assert.equal(
+        people?.kids.some((k) => typeof k !== 'string' && k.attrs['class'] === 'n mono'),
+        false,
+      )
+      assert.equal(
+        links.filter((e) => e.attrs['aria-current'] !== undefined).length,
+        0,
+        'rows that open Home never claim to be the current page',
+      )
+    })
+
+    it('shows a plus on the last-day counts when the inbox cut older ones, and says so when no repository has anything', () => {
+      const cut = build(render.sidebarView({ ...mixed, recentTruncated: true })).texts
+      assert.ok(cut.includes('2+') && cut.includes('1+'))
+      const empty = build(render.sidebarView(inbox({ needsYou: [], recent: [] }))).texts
+      assert.ok(empty.includes('No repository has anything yet.'))
+      assert.equal(empty.filter((t) => t === '0').length, 8)
+    })
+
+    it('lists at most the cap of repositories and names the rest in one line; a notice about PRowlet itself is no repository', () => {
+      const many = Array.from({ length: render.MAX_SIDE_REPOS + 3 }, (_, i) =>
+        item({ id: i + 1, repo: `acme/r${String(i).padStart(2, '0')}`, number: i + 1 }),
+      )
+      const view = render.sidebarView(
+        inbox({ needsYou: [...many, item({ id: 99, repo: null, number: null })], recent: [] }),
+      )
+      const keys = flat(view)
+        .map((n) => n.attrs['data-key'])
+        .filter((k): k is string => typeof k === 'string' && k.startsWith('side-repo-'))
+      assert.equal(keys.length, render.MAX_SIDE_REPOS)
+      assert.equal(new Set(keys).size, keys.length)
+      assert.ok(build(view).texts.includes('and 3 more'))
+    })
+
+    it('keeps hostile repository names in text and attributes only, and links only to the fixed screens', () => {
+      const view = render.sidebarView(
+        inbox({ needsYou: [item({ repo: HOSTILE, title: HOSTILE })], recent: [] }),
+      )
+      const { elements } = build(view)
+      assert.equal(
+        elements.some((e) => ['img', 'script', 'iframe', 'style'].includes(e.name)),
+        false,
+      )
+      for (const e of elements.filter((x) => x.name === 'a'))
+        assert.ok(e.attrs['href']?.startsWith('#/'))
+    })
   })
 
-  it('marks the open pull request as the current page, and gives each link its full text in a title', () => {
-    const view = render.sidebarView(inbox(), '#/pull/acme/api/412')
-    const links = flat(view).filter((n) => n.tag === 'a')
-    assert.equal(links[0]?.attrs['aria-current'], 'page')
-    assert.equal(links[0]?.attrs['title'], 'acme/api#412: Add retry')
-    const other = render.sidebarView(inbox(), '#/')
-    assert.equal(flat(other).filter((n) => n.attrs['aria-current'] === 'page').length, 0)
+  describe('the tabs', () => {
+    const ref = (n: number, repo = 'acme/api'): Ref => ({ repo, number: n })
+
+    it('opens a pull request once, in the order opened, and keeps the page on that tab when it is opened again', () => {
+      let tabs: Ref[] = []
+      tabs = render.openTab(tabs, ref(1))
+      tabs = render.openTab(tabs, ref(2))
+      assert.deepEqual(tabs, [ref(1), ref(2)])
+      assert.equal(render.openTab(tabs, ref(1)), tabs)
+    })
+
+    it('opens a tab only for a pull request screen', () => {
+      assert.deepEqual(render.tabRef(render.parseRoute('#/pull/acme/api/7')), ref(7))
+      for (const hash of ['#/', '#/usage', '#/next/people']) {
+        assert.equal(render.tabRef(render.parseRoute(hash)), null, hash)
+      }
+    })
+
+    it('closes the oldest tab when the cap is passed, and never holds more than the cap', () => {
+      let tabs: Ref[] = []
+      for (let n = 1; n <= render.MAX_TABS + 2; n++) tabs = render.openTab(tabs, ref(n))
+      assert.equal(tabs.length, render.MAX_TABS)
+      assert.deepEqual(tabs[0], ref(3))
+      assert.deepEqual(tabs[tabs.length - 1], ref(render.MAX_TABS + 2))
+    })
+
+    it('closing a tab that is not on screen only removes it; closing the one on screen goes to its neighbour, else Home', () => {
+      const tabs = [ref(1), ref(2), ref(3)]
+      assert.deepEqual(render.closeTab(tabs, ref(2), ref(3)), { tabs: [ref(1), ref(3)], go: null })
+      assert.deepEqual(render.closeTab(tabs, ref(2), null), { tabs: [ref(1), ref(3)], go: null })
+      assert.deepEqual(render.closeTab(tabs, ref(2), ref(2)), {
+        tabs: [ref(1), ref(3)],
+        go: '#/pull/acme/api/3',
+      })
+      assert.deepEqual(render.closeTab(tabs, ref(3), ref(3)), {
+        tabs: [ref(1), ref(2)],
+        go: '#/pull/acme/api/2',
+      })
+      assert.deepEqual(render.closeTab([ref(1)], ref(1), ref(1)), { tabs: [], go: '#/' })
+      assert.deepEqual(render.closeTab(tabs, ref(9), ref(3)), { tabs, go: null })
+    })
+
+    it('draws Home first and a tab with its reference in mono and a close button for each, the open one marked', () => {
+      const view = render.tabBarView('#/pull/acme/api/2', [ref(1), ref(2)])
+      const { elements, texts } = build(view)
+      const links = elements.filter((e) => e.name === 'a')
+      assert.deepEqual(
+        links.map((e) => [e.attrs['href'], e.attrs['aria-current'] ?? null]),
+        [
+          ['#/', null],
+          ['#/pull/acme/api/1', null],
+          ['#/pull/acme/api/2', 'page'],
+        ],
+      )
+      assert.deepEqual(
+        texts.filter((t) => t.startsWith('#')),
+        ['#1', '#2'],
+      )
+      const closers = elements.filter((e) => e.name === 'button')
+      assert.deepEqual(
+        closers.map((e) => [e.attrs['aria-label'], e.attrs['data-repo'], e.attrs['data-number']]),
+        [
+          ['Close acme/api #1', 'acme/api', '1'],
+          ['Close acme/api #2', 'acme/api', '2'],
+        ],
+      )
+      assert.equal(elements.filter((e) => e.attrs['class'] === 'tab pr on').length, 1)
+      assert.deepEqual(render.unkeyedFocusables(view), [])
+      const home = build(render.tabBarView('#/', [ref(1)])).elements.find((e) => e.name === 'a')
+      assert.equal(home?.attrs['aria-current'], 'page')
+    })
+
+    it('reads a close button only when its data names a pull request', () => {
+      assert.deepEqual(render.parseClose({ repo: 'acme/api', number: '4' }), ref(4))
+      for (const data of [
+        null,
+        {},
+        { repo: 'acme/api', number: '0' },
+        { repo: '../x', number: '1' },
+        { repo: 'x', number: '1' },
+      ]) {
+        assert.equal(render.parseClose(data), null)
+      }
+    })
+
+    it('skips a tab whose address would not be a link', () => {
+      const view = render.tabBarView('#/', [ref(1, '../x')])
+      assert.equal(build(view).elements.filter((e) => e.name === 'button').length, 0)
+    })
   })
 
-  it('stays usable with 40 waiting and 50 recent: every item keyed once, text cut, no link without a key', () => {
-    const view = render.sidebarView(
-      inbox({ needsYou: many(40, 'draft_ready'), recent: many(50, 'approved', 100) }),
-      '#/',
-    )
+  describe('the top bar buttons', () => {
+    it('offers Pause while reviewing runs and Resume while it is paused, both through the confirmation action', () => {
+      const pause = render.topActionsView(health)
+      assert.deepEqual(
+        [pause[0]?.attrs['data-action'], pause[0]?.attrs['data-key']],
+        ['pause', 'action-top'],
+      )
+      const resume = render.topActionsView({ ...health, paused: { by: 'you', since: null } })
+      assert.equal(resume[0]?.attrs['data-action'], 'resume')
+      assert.deepEqual(render.topActionsView(null), [])
+    })
+
+    it('has a search button that, until the palette exists, says what comes later', () => {
+      const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
+      assert.match(
+        html,
+        /id="search"[^>]*>\s*<span>Jump to a pull request or run a command<\/span>\s*<kbd>/,
+      )
+      const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+      assert.match(app, /function openPalette\(\) \{\s*showNotice\(PALETTE_SOON/)
+      assert.match(app, /searchButton\.addEventListener\('click', openPalette\)/)
+      assert.match(
+        app,
+        /event\.key\.toLowerCase\(\) !== 'k' \|\| !\(event\.metaKey \|\| event\.ctrlKey\)/,
+      )
+      assert.match(render.PALETTE_SOON, /later version/)
+    })
+  })
+
+  describe('the status bar', () => {
+    const words = (over: Record<string, unknown>): string =>
+      build(render.statusBarView({ ...health, ...over })).texts.join('|')
+
+    it('says Running, with the queue, failures, an open usage limit and the cost in mono', () => {
+      const text = words({})
+      assert.ok(
+        text.startsWith('Running|1 reviewing|2 queued|0 backlog|0 failed|Usage limit: clear'),
+      )
+      assert.ok(text.endsWith('$1.50 today'))
+      const cost = build(render.statusBarView(health)).elements.find((e) =>
+        e.attrs['class']?.includes('sb-cost'),
+      )
+      assert.equal(cost?.attrs['class'], 'sb-cost mono')
+    })
+
+    it('says each hold in words and its own colour class', () => {
+      const first = (over: Record<string, unknown>): [string, string | undefined] => {
+        const el = build(render.statusBarView({ ...health, ...over })).elements.find((e) =>
+          e.attrs['class']?.startsWith('sb-state'),
+        )
+        return [String((el?.kids[1] as Fake).kids[0]), el?.attrs['class']]
+      }
+      assert.deepEqual(first({}), ['Running', 'sb-state running'])
+      assert.deepEqual(first({ paused: { by: 'you', since: null } }), ['Paused', 'sb-state paused'])
+      assert.deepEqual(first({ service: { running: false, pid: null } }), [
+        'Stopped',
+        'sb-state stopped',
+      ])
+      assert.deepEqual(first({ breaker: { until: null } }), [
+        'Failing in a row',
+        'sb-state problem',
+      ])
+      assert.deepEqual(first({ adminSwitchedOff: true }), [
+        'Switched off by an administrator',
+        'sb-state problem',
+      ])
+      const limit = first({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } })
+      assert.match(limit[0], /^Usage limit until \d\d:\d\d [A-Z]/)
+      assert.equal(limit[1], 'sb-state problem')
+    })
+
+    it('shows the usage limit in the bar too, GitHub requests left only while the record holds them, and no cost when there is none', () => {
+      const limited = words({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } })
+      assert.match(limited, /Usage limit: until \d\d:\d\d [A-Z]/)
+      assert.equal(words({}).includes('GitHub requests'), false)
+      const held = words({
+        reserve: {
+          until: '2026-12-07T15:05:00.000Z',
+          remaining: 1234,
+          limit: 5000,
+          budget: null,
+          dry: false,
+        },
+      })
+      assert.ok(held.includes('GitHub requests left: 1,234'))
+      assert.equal(words({ today: { ...health.today, costUsd: null } }).includes('today'), false)
+      assert.ok(
+        words({ today: { ...health.today, partial: true } }).includes('$1.50 today (partial)'),
+      )
+    })
+
+    it('puts Stopped before every other word, and a hold before Paused', () => {
+      assert.ok(
+        words({ service: { running: false, pid: null }, breaker: { until: null } }).startsWith(
+          'Stopped',
+        ),
+      )
+      assert.ok(
+        words({ paused: { by: 'you', since: null }, breaker: { until: null } }).startsWith(
+          'Failing in a row',
+        ),
+      )
+    })
+  })
+
+  describe('the owl', () => {
+    const state = (over: Record<string, unknown>, extra: Record<string, unknown> = {}): string =>
+      render.owlState(inbox({ ...extra, health: { ...health, ...over } }))
+    const quiet = { needsYou: [] }
+
+    it('names a state for each health state, the most serious first', () => {
+      assert.equal(
+        state({ queue: { reviewing: 0, queued: 0, backlog: 0, failed: 0 } }, quiet),
+        'idle',
+      )
+      assert.equal(state({}, quiet), 'reviewing')
+      assert.equal(state({ queue: { reviewing: 0, queued: 0, backlog: 0, failed: 0 } }), 'needs')
+      assert.equal(state({ paused: { by: 'you', since: null } }), 'paused')
+      assert.equal(state({ breaker: { until: null } }), 'problem')
+      assert.equal(state({ usageLimit: { until: '2026-12-07T15:05:00.000Z' } }), 'problem')
+      assert.equal(state({ adminSwitchedOff: true }), 'problem')
+      assert.equal(state({ service: { running: false, pid: null } }), 'problem')
+      assert.equal(
+        state({ breaker: { until: null }, paused: { by: 'you', since: null } }),
+        'problem',
+      )
+      assert.equal(render.owlState(null), 'unknown')
+    })
+
+    it('says the state in words beside the owl for a problem or a pause, and nothing otherwise', () => {
+      assert.equal(
+        render.owlWords(inbox({ health: { ...health, paused: { by: 'you', since: null } } })),
+        'Paused',
+      )
+      assert.equal(
+        render.owlWords(inbox({ health: { ...health, breaker: { until: null } } })),
+        'Failing in a row',
+      )
+      assert.equal(render.owlWords(inbox()), '')
+      assert.equal(render.owlWords(null), '')
+    })
+
+    it('moves only by the stylesheet: each state has its own rule, and none of it runs when less motion is asked for', () => {
+      const css = readFileSync(join(FOLDER, 'window.css'), 'utf8')
+      assert.match(css, /\.owl\[data-state='idle'\] \.eye \{\s*animation: owl-blink/)
+      assert.match(css, /\.owl\[data-state='reviewing'\] \.eye \{\s*animation: owl-scan/)
+      assert.match(css, /\.owl\[data-state='needs'\] \.owl-body \{\s*animation: owl-pulse/)
+      assert.match(css, /\.owl\[data-state='paused'\] \.eye \{\s*transform: scaleY\(0\.12\)/)
+      const problem = /\.owl\[data-state='problem'\][^{]*\{[^}]*\}/.exec(css)?.[0] ?? ''
+      assert.equal(/animation/.test(problem), false, 'a problem is still')
+      const reduced = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'))
+      assert.match(reduced, /animation: none !important;/)
+      for (const name of ['owl-blink', 'owl-scan', 'owl-pulse']) {
+        assert.ok(css.includes(`@keyframes ${name}`), name)
+      }
+    })
+
+    it('is drawn inline in the top bar, from the favicon shape, and the app sets its state from the inbox', () => {
+      const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
+      const favicon = readFileSync(join(FOLDER, 'favicon.svg'), 'utf8')
+      const shape = /d="([^"]+)"/.exec(favicon)?.[1] ?? ''
+      assert.ok(shape.length > 10)
+      assert.ok(html.replace(/\s+/g, ' ').includes(`d="${shape}"`))
+      const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+      assert.match(app, /owl\.dataset\.state = owlState\(inbox\)/)
+    })
+  })
+
+  it('draws a plain page for an author list that is not built yet, with the heading that takes focus', () => {
+    const view = render.comesNextView(render.parseRoute('#/next/bots'))
+    const { elements, texts } = build(view)
+    assert.equal(elements.find((e) => e.name === 'h1')?.attrs['id'], 'title')
+    assert.ok(texts.some((t) => t.includes('comes in a later version')))
     assert.deepEqual(render.unkeyedFocusables(view), [])
-    const keys = flat(view)
-      .map((n) => n.attrs['data-key'])
-      .filter((k): k is string => typeof k === 'string')
-    assert.equal(keys.length, 90)
-    assert.equal(new Set(keys).size, 90)
-    assert.ok(keys.includes('side-need-1') && keys.includes('side-recent-149'))
-    const labels = flat(view).filter((n) => n.attrs['class'] === 'mono label grow')
-    assert.equal(labels.length, 90)
-  })
-
-  it('says so when a list is empty, and shows a notice about PRowlet itself as text, not a link', () => {
-    const empty = build(render.sidebarView(inbox({ needsYou: [], recent: [] }), '#/')).texts.join(
-      '|',
-    )
-    assert.ok(empty.includes('Nothing needs you.'))
-    assert.ok(empty.includes('Nothing recent.'))
-    const own = render.sidebarView(inbox({ needsYou: [item({ repo: null, number: null })] }), '#/')
-    assert.equal(flat(own).filter((n) => n.tag === 'a').length, 0)
-    assert.ok(build(own).texts.includes('PRowlet'))
-  })
-
-  it('keeps hostile repository names and titles in text and attributes only', () => {
-    const view = render.sidebarView(
-      inbox({
-        needsYou: [item({ repo: HOSTILE, title: HOSTILE })],
-        recent: [item({ id: 2, repo: `x/${HOSTILE}`, title: HOSTILE, kind: 'approved' })],
-      }),
-      '#/',
-    )
-    const { elements } = build(view)
-    assert.equal(
-      elements.some((e) => ['img', 'script', 'iframe', 'style'].includes(e.name)),
-      false,
-    )
-    for (const e of elements) assert.equal(e.attrs['href']?.startsWith('#/pull/') ?? true, true)
-  })
-
-  it('has a Home tab and, for any other screen, a tab for it that carries its full name', () => {
-    const home = build(render.tabBarView('#/')).elements.filter((e) => e.name === 'a')
-    assert.deepEqual(
-      home.map((e) => [e.attrs['href'], e.attrs['aria-current']]),
-      [['#/', 'page']],
-    )
-    const pull = build(render.tabBarView('#/pull/acme/api/412')).elements.filter(
-      (e) => e.name === 'a',
-    )
-    assert.deepEqual(
-      pull.map((e) => [e.attrs['href'], e.attrs['aria-current'] ?? null, e.attrs['title'] ?? null]),
-      [
-        ['#/', null, null],
-        ['#/pull/acme/api/412', 'page', 'acme/api #412'],
-      ],
-    )
-    assert.deepEqual(build(render.tabBarView('#/pull/acme/api/412')).texts.slice(1), [
-      'acme/api',
-      '#412',
-    ])
-    const usage = build(render.tabBarView('#/usage')).texts
-    assert.ok(usage.includes('Usage'))
-    assert.deepEqual(render.unkeyedFocusables(render.tabBarView('#/pull/acme/api/412')), [])
-    const odd = build(render.tabBarView('#/pull/../../x/1')).elements.filter((e) => e.name === 'a')
-    assert.equal(odd.length, 1)
-  })
-
-  it("shows the state, the counts and today's cost in the status bar, and no cost when there is none", () => {
-    const running = build(render.statusBarView(health)).texts.join('|')
-    assert.ok(running.includes('Running'))
-    assert.ok(running.includes('1 reviewing · 2 queued · 0 backlog · 0 failed'))
-    assert.ok(running.includes('$1.50 today'))
-    const paused = build(
-      render.statusBarView({ ...health, paused: { by: 'you', since: null } }),
-    ).texts.join('|')
-    assert.ok(paused.includes('Paused'))
-    const noCost = build(
-      render.statusBarView({ ...health, today: { ...health.today, costUsd: null } }),
-    ).texts.join('|')
-    assert.equal(noCost.includes('today'), false)
-    const stopped = build(
-      render.statusBarView({ ...health, service: { running: false, pid: null } }),
-    ).texts.join('|')
-    assert.ok(stopped.includes('Stopped'))
   })
 })
 
@@ -2137,12 +2418,6 @@ describe('empty titles and the wiring of app.js', () => {
     assert.equal(render.canSelectTab(home, '#/', 'detail', 'ask'), false)
   })
 
-  it('decides what Esc does to the Menu: nothing when closed, close when open, focus Menu only from inside the sidebar', () => {
-    assert.deepEqual(render.escapeAction(false, true), { close: false, focusMenu: false })
-    assert.deepEqual(render.escapeAction(true, false), { close: true, focusMenu: false })
-    assert.deepEqual(render.escapeAction(true, true), { close: true, focusMenu: true })
-  })
-
   it('Copy link: shows the box with the address, focuses and selects it, and ignores a late answer for another address', () => {
     const copy = body('async function copy(')
     assert.match(copy, /copyField\.hidden = result\.copied \|\| url === null/)
@@ -2166,32 +2441,11 @@ describe('empty titles and the wiring of app.js', () => {
     assert.match(body('function selectTab('), /VIEWS\.pull\(last\.data, now\)/)
   })
 
-  it('the Menu: opens and closes the sidebar, Esc and an outside click close it, Esc returns focus to the button, and widening clears it', () => {
-    assert.match(app, /toggleAttribute\('data-side-open'\)/)
-    assert.match(app, /event\.key !== 'Escape'/)
-    const esc = app.slice(app.indexOf("event.key !== 'Escape'"))
-    assert.ok(
-      esc.indexOf('escapeAction(') < esc.indexOf('closeSide()'),
-      'the decision is read before the overlay closes',
-    )
-    assert.match(esc, /if \(act\.focusMenu\) sideToggle\.focus\(\)/)
-    assert.match(app, /closest\('#side, #side-toggle'\) === null\) closeSide\(\)/)
-    assert.match(app, /\(min-width: 900px\)[\s\S]*closeSide\(\)/)
-  })
-
   it('a redraw of a frame region puts focus back on the same key, else on a fallback', () => {
     const redraw = body('function redraw(')
     assert.match(redraw, /container\.contains\(focused\)/)
     assert.match(redraw, /data-key="\$\{CSS\.escape\(key\)\}"/)
     assert.match(redraw, /\(target \?\? fallback\(\)\)\?\.focus\(\)/)
-  })
-})
-
-describe('a tooltip for an empty title', () => {
-  it('is the label alone, with no trailing colon', () => {
-    const view = render.sidebarView(inbox({ needsYou: [item({ title: '' })], recent: [] }), '#/')
-    const link = build(view).elements.find((e) => e.name === 'a')
-    assert.equal(link?.attrs['title'], 'acme/api#412')
   })
 })
 

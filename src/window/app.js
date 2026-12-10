@@ -1,7 +1,7 @@
 // The PRowlet window's shell: connects the page to the local API (read-only apart from four actions) and to the pure functions in render.js
 // (which screen an address names, what to announce, the banner, the stale-reply counter). It shows one screen at a
 // time and reads again every 10 seconds while the window is visible. Around the screen it keeps the frame drawn from
-// the same inbox reply: the tab bar, the sidebar's two lists and the status bar. It changes nothing by itself: the only
+// the same inbox reply: the owl and tab bar, the sidebar's lists and the status bar. It changes nothing by itself: the only
 // writes are the four buttons (pause or resume, review again, dismiss), each behind a confirmation dialog that names
 // what will happen, each one request to the service's own endpoint, built from the button's checked data. Copy link and
 // the pull request's Detail and Ask tabs write nothing: they only use the clipboard and redraw the screen.
@@ -22,7 +22,8 @@ import {
   copyLink,
   copyTarget,
   canSelectTab,
-  escapeAction,
+  closeTab,
+  comesNextView,
   fetchJson,
   frameErrorView,
   hashAction,
@@ -34,8 +35,13 @@ import {
   newRefreshState,
   newRequestCounter,
   nextTab,
+  openTab,
+  owlState,
+  owlWords,
+  PALETTE_SOON,
   noticeLifetime,
   parseAction,
+  parseClose,
   parseRoute,
   parseTab,
   pullView,
@@ -47,7 +53,9 @@ import {
   statusBarView,
   tabAfterLoad,
   tabBarView,
+  tabRef,
   toDom,
+  topActionsView,
   usageView,
 } from './render.js'
 
@@ -60,6 +68,7 @@ const VIEWS = {
   activity: activityView,
   usage: usageView,
   settings: (doc) => settingsView(doc),
+  next: (_doc, _now, route) => comesNextView(route),
   pull: (doc, now) => pullView(doc, now, tab),
 }
 
@@ -72,7 +81,10 @@ const tabbar = document.getElementById('tabbar')
 const sideLists = document.getElementById('side-lists')
 const statusbar = document.getElementById('statusbar')
 const copyField = document.getElementById('copy-field')
-const sideToggle = document.getElementById('side-toggle')
+const topActions = document.getElementById('top-actions')
+const owl = document.getElementById('owl')
+const owlWord = document.getElementById('owl-word')
+const searchButton = document.getElementById('search')
 const gate = newActionGate()
 const requests = newRequestCounter()
 const navigation = newNavigationFocus()
@@ -80,6 +92,9 @@ let timer = null
 let signedIn = true
 let shown = null
 let frameShown = null
+let lastInbox = null
+// The pull requests opened as tabs; kept for the life of the page only, never stored.
+let tabs = []
 let tab = 'detail'
 let last = null
 let state = newRefreshState()
@@ -137,12 +152,14 @@ function markNav(name) {
 function markBusy() {
   const busy = gate.busy()
   screen.toggleAttribute('aria-busy', busy)
-  for (const button of screen.querySelectorAll('button[data-action]')) button.disabled = busy
+  for (const button of document.querySelectorAll('main button[data-action], #top-actions button'))
+    button.disabled = busy
 }
 
 /** Puts focus back on the element with this key, or on the screen's title when a redraw removed it. */
 function focusKey(key) {
-  const target = key === undefined ? null : screen.querySelector(`[data-key="${CSS.escape(key)}"]`)
+  const target =
+    key === undefined ? null : document.querySelector(`[data-key="${CSS.escape(key)}"]`)
   ;(target ?? document.getElementById('title'))?.focus()
 }
 
@@ -170,22 +187,34 @@ function redraw(container, nodes, fallback) {
   ;(target ?? fallback())?.focus()
 }
 
-/** The tab bar, the sidebar's lists and the status bar, drawn from the inbox; again only when they would look different. */
+/** The owl's state and, for a state that holds reviewing back, its words beside it. */
+function drawOwl(inbox) {
+  owl.dataset.state = owlState(inbox)
+  owlWord.textContent = owlWords(inbox)
+}
+
+/** The top bar, the sidebar's lists and the status bar, drawn from the inbox; again only when they would look different. */
 function drawFrame(inbox, now) {
+  lastInbox = inbox
+  const open = JSON.stringify(tabs)
   if (inbox === null) {
-    const failed = `error${location.hash}`
+    const failed = `error${location.hash}${open}`
     if (frameShown === failed) return
     frameShown = failed
-    redraw(tabbar, tabBarView(location.hash), () => tabbar.querySelector('a'))
+    drawOwl(null)
+    redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
+    redraw(topActions, topActionsView(null), () => document.getElementById('refresh'))
     redraw(sideLists, frameErrorView(), () => document.querySelector('#side nav a'))
     redraw(statusbar, frameErrorView(), () => document.getElementById('title'))
     return
   }
-  const signature = signatureOf(inbox, now) + location.hash
+  const signature = signatureOf(inbox, now) + location.hash + open
   if (signature === frameShown) return
   frameShown = signature
-  redraw(tabbar, tabBarView(location.hash), () => tabbar.querySelector('a'))
-  redraw(sideLists, sidebarView(inbox, location.hash), () => document.querySelector('#side nav a'))
+  drawOwl(inbox)
+  redraw(tabbar, tabBarView(location.hash, tabs), () => tabbar.querySelector('a'))
+  redraw(topActions, topActionsView(inbox.health), () => document.getElementById('refresh'))
+  redraw(sideLists, sidebarView(inbox), () => document.querySelector('#side nav a'))
   redraw(statusbar, statusBarView(inbox.health), () => document.getElementById('title'))
 }
 
@@ -241,10 +270,12 @@ async function render({ moveFocus, manual, quiet = false }) {
     markNav(route.name)
     document.title = `${route.title} - PRowlet`
     if (moveFocus || signature !== shown) {
-      show(VIEWS[route.name](data, now), { moveFocus })
+      show(VIEWS[route.name](data, now, route), { moveFocus })
       shown = signature
     }
     last = loadedScreen(route, data, hash)
+    const ref = tabRef(route)
+    if (ref !== null) tabs = openTab(tabs, ref)
     drawFrame(inbox, now)
     const result = refreshSucceeded(state, route, data, now, { manual })
     state = result.state
@@ -276,7 +307,6 @@ function schedule() {
 async function navigate() {
   shown = null
   last = null
-  closeSide()
   copyField.hidden = true
   showNotice(null)
   await render({ moveFocus: navigation.next(), manual: false })
@@ -357,35 +387,33 @@ async function copy(button) {
   showNotice(result.say, result.copied ? COPIED_LIFETIME_MS : null)
 }
 
-function closeSide() {
-  document.body.removeAttribute('data-side-open')
-  sideToggle.setAttribute('aria-expanded', 'false')
+/** Closes a pull request's tab; when it was the one on screen, goes to the tab next to it, or Home. */
+function closeTabFor(button) {
+  const ref = parseClose(button.dataset)
+  if (ref === null) return
+  const result = closeTab(tabs, ref, tabRef(parseRoute(location.hash)))
+  tabs = result.tabs
+  frameShown = null
+  if (result.go !== null) location.hash = result.go
+  else drawFrame(lastInbox, Date.now())
 }
-sideToggle.addEventListener('click', () => {
-  const open = document.body.toggleAttribute('data-side-open')
-  sideToggle.setAttribute('aria-expanded', String(open))
+tabbar.addEventListener('click', (event) => {
+  const close = event.target instanceof window.Element ? event.target.closest('button.tab-x') : null
+  if (close instanceof HTMLElement) closeTabFor(close)
 })
-document.getElementById('side').addEventListener('click', (event) => {
-  if (event.target instanceof window.Element && event.target.closest('a') !== null) closeSide()
-})
+
+/** The hook for the command palette (jump to a pull request, run a command): until it exists, the page says so. */
+function openPalette() {
+  showNotice(PALETTE_SOON, COPIED_LIFETIME_MS)
+}
+searchButton.addEventListener('click', openPalette)
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape') return
-  const act = escapeAction(
-    document.body.hasAttribute('data-side-open') && !dialog.open,
-    document.getElementById('side').contains(document.activeElement),
-  )
-  if (!act.close) return
-  closeSide()
-  if (act.focusMenu) sideToggle.focus()
+  if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) return
+  if (event.altKey || event.shiftKey) return
+  event.preventDefault()
+  openPalette()
 })
-document.addEventListener('click', (event) => {
-  if (!document.body.hasAttribute('data-side-open') || !(event.target instanceof window.Element))
-    return
-  if (event.target.closest('#side, #side-toggle') === null) closeSide()
-})
-window.matchMedia('(min-width: 900px)').addEventListener('change', (event) => {
-  if (event.matches) closeSide()
-})
+
 screen.addEventListener('keydown', (event) => {
   const target = event.target
   if (!(target instanceof HTMLElement) || target.getAttribute('role') !== 'tab') return
@@ -404,11 +432,19 @@ screen.addEventListener('click', (event) => {
     copy(copyButton)
     return
   }
-  const button = target?.closest('button[data-action]') ?? null
+  askFor(target?.closest('button[data-action]') ?? null)
+})
+topActions.addEventListener('click', (event) => {
+  const target = event.target instanceof HTMLElement ? event.target : null
+  askFor(target?.closest('button[data-action]') ?? null)
+})
+
+/** Opens the confirmation for an action button, unless another action is still running. */
+function askFor(button) {
   if (!(button instanceof HTMLElement) || gate.busy()) return
   const action = parseAction(button.dataset)
   if (action !== null) ask(action, button.dataset.key)
-})
+}
 
 document.getElementById('refresh').addEventListener('click', async () => {
   await render({ moveFocus: false, manual: true })

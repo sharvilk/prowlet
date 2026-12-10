@@ -38,6 +38,8 @@ const REPOSITORY_FIELDS = {
 
 const ALLOWED_TOP = new Set(['README.md', 'LICENSE', 'NOTICE', 'package.json'])
 const ALLOWED_DIRS = ['bin/', 'dist/']
+/** The window's bundled fonts: binary files, so the text rules (ids, pointers, needles) cannot read them; their licences are text and are scanned. */
+const BINARY_FILE = /^dist\/window\/fonts\/[A-Za-z0-9-]+\.woff2$/
 
 /**
  * Planning ids and private pointers. `skip` lists files where the pattern is expected: the owner's
@@ -318,7 +320,7 @@ export function checkPackage({ files, read, manifest, needles = [] }) {
     if (path.startsWith('dist/') && /\.map$|\.d\.[cm]?ts$|\.ts$|\.md$/.test(path)) {
       add('dist', `${path} is a source map, a declaration or a source file`)
     }
-    const raw = read(path)
+    const raw = BINARY_FILE.test(path) ? '' : read(path)
     const text = path === 'package.json' ? withoutRepositoryFields(raw) : raw
     const hits = matcher(path, text)
     for (let i = 0; i < hits.pathHits; i++) {

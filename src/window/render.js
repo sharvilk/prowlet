@@ -659,117 +659,321 @@ export function liveSummary(inbox) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// the frame around every screen: the sidebar's lists, the status bar and the tab bar. They are drawn from the same
-// inbox reply as Home, on every screen, and sit outside the screen that is redrawn.
+// the frame around every screen: the top bar's tabs and buttons, the sidebar, the status bar and the owl. They are drawn
+// from the same inbox reply as Home, on every screen, and sit outside the screen that is redrawn.
 
-const SQUARE_CLASS = {
-  draft_ready: 'ok',
-  needs_you: 'need',
-  approved: 'ok',
-  no_findings: 'ok',
-  posted: 'ok',
-  failed: 'bad',
-  reminder: 'neu',
+/** The most pull request tabs open at once: past this the tab opened longest ago closes, so the bar never has to scroll. */
+export const MAX_TABS = 8
+/** The most repositories the sidebar lists; the rest are named in one line. */
+export const MAX_SIDE_REPOS = 12
+
+/** The pull request a route names as a tab entry, `{ repo, number }`; null for any other screen. */
+export function tabRef(route) {
+  return route.name === 'pull' ? { repo: route.repo, number: route.number } : null
 }
 
-function sideItem(item, key, hash, withOutcome) {
-  const label = pullLabel(item.repo, item.number)
-  const href = pullHref(item.repo, item.number)
-  const full = item.title === '' ? label : `${label}: ${item.title}`
-  const inside = [
-    h('span', { class: `sq ${SQUARE_CLASS[item.kind] ?? 'neu'}` }),
-    pullTag(item.repo, item.number, 'grow'),
-    withOutcome ? h('span', { class: 'oc' }, KIND_WORDS[item.kind] ?? 'Update') : null,
+const sameRef = (a, b) => a.repo === b.repo && a.number === b.number
+
+/** The tabs after `ref` is opened: unchanged when it is already open, else added last; the oldest goes when the cap is passed. */
+export function openTab(tabs, ref) {
+  if (tabs.some((t) => sameRef(t, ref))) return tabs
+  const next = [...tabs, { repo: ref.repo, number: ref.number }]
+  return next.slice(Math.max(0, next.length - MAX_TABS))
+}
+
+/**
+ * Closing `ref`: the tabs without it, and where to go. `go` is null when the closed tab was not the one on screen;
+ * else the tab that was next to it (the one before it when it was last), or Home when none is left.
+ */
+export function closeTab(tabs, ref, activeRef) {
+  const at = tabs.findIndex((t) => sameRef(t, ref))
+  if (at < 0) return { tabs, go: null }
+  const rest = tabs.filter((_, i) => i !== at)
+  if (activeRef === null || !sameRef(activeRef, ref)) return { tabs: rest, go: null }
+  const neighbour = rest[at] ?? rest[at - 1]
+  return {
+    tabs: rest,
+    go: neighbour === undefined ? '#/' : (pullHref(neighbour.repo, neighbour.number) ?? '#/'),
+  }
+}
+
+/** The top bar's tabs: Home, then one closable tab for each pull request opened, the one on screen marked. */
+export function tabBarView(hash, tabs = []) {
+  const route = parseRoute(hash)
+  const active = tabRef(route)
+  return [
+    h(
+      'a',
+      {
+        class: 'tab home',
+        href: '#/',
+        'data-key': 'tab-home',
+        'aria-current': route.name === 'home' ? 'page' : null,
+      },
+      'Home',
+    ),
+    ...tabs.map((t) => {
+      const href = pullHref(t.repo, t.number)
+      if (href === null) return null
+      const full = `${t.repo} #${t.number}`
+      const on = active !== null && sameRef(active, t)
+      return h(
+        'span',
+        { class: on ? 'tab pr on' : 'tab pr' },
+        h(
+          'a',
+          {
+            href,
+            title: full,
+            'data-key': `tab-${t.repo}#${t.number}`,
+            'aria-current': on ? 'page' : null,
+          },
+          pullTag(t.repo, t.number),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'tab-x',
+            'data-repo': t.repo,
+            'data-number': String(t.number),
+            'data-key': `tab-x-${t.repo}#${t.number}`,
+            'aria-label': `Close ${full}`,
+            title: `Close ${full}`,
+          },
+          '×',
+        ),
+      )
+    }),
+  ].filter((n) => n !== null)
+}
+
+/** The pull request a tab's close button stands for, from its data attributes; null for anything that is not one. */
+export function parseClose(data) {
+  if (data === null || typeof data !== 'object') return null
+  const repo = data['repo']
+  const text = data['number']
+  if (typeof repo !== 'string' || typeof text !== 'string' || !NUMBER_TEXT.test(text)) return null
+  return githubUrl(repo, Number(text)) === null ? null : { repo, number: Number(text) }
+}
+
+/** The top bar's right side: Pause or Resume (through the same confirmation as before), from the health reply. */
+export function topActionsView(health) {
+  if (health === null) return []
+  return [
+    health.paused === null
+      ? actionButton('pause', TOP_BUTTON_KEY)
+      : actionButton('resume', TOP_BUTTON_KEY),
   ]
+}
+export const TOP_BUTTON_KEY = 'action-top'
+
+/** What the search button and the keyboard shortcut say until the command palette exists. */
+export const PALETTE_SOON =
+  'Jumping to a pull request and running a command from here comes in a later version.'
+
+/**
+ * The owl's state, from the inbox reply: `problem` when reviewing cannot run (the service is stopped, reviews are held
+ * after failing in a row, the usage limit is on, or an administrator switched Claude off), `paused`, `reviewing`,
+ * `needs` when something waits on you, else `idle`. `unknown` when the inbox could not be read. The status bar always
+ * says the same in words.
+ */
+export function owlState(inbox) {
+  if (inbox === null) return 'unknown'
+  const health = inbox.health
+  if (
+    !health.service.running ||
+    health.breaker !== null ||
+    health.usageLimit !== null ||
+    health.adminSwitchedOff
+  )
+    return 'problem'
+  if (health.paused !== null) return 'paused'
+  if (health.queue.reviewing > 0) return 'reviewing'
+  return inbox.needsYou.length > 0 ? 'needs' : 'idle'
+}
+
+/** The words beside the owl while it is still for a reason: the status bar's state word for a problem or a pause; empty otherwise. */
+export function owlWords(inbox) {
+  const state = owlState(inbox)
+  return state === 'problem' || state === 'paused' ? barState(inbox.health).word : ''
+}
+
+/** What the sidebar's counts are, computed from one inbox reply: the pull requests waiting on you, split, and the last day's outcomes. */
+export function sideCounts(inbox) {
+  const waiting = inbox.needsYou
+  const recent = (kind) => inbox.recent.filter((i) => i.kind === kind).length
+  const repos = new Map()
+  for (const item of [...waiting, ...inbox.recent]) {
+    if (item.repo === null || item.repo === undefined) continue
+    if (!repos.has(item.repo)) repos.set(item.repo, 0)
+  }
+  for (const item of waiting) {
+    if (item.repo !== null && item.repo !== undefined)
+      repos.set(item.repo, repos.get(item.repo) + 1)
+  }
+  return {
+    needsYou: waiting.length,
+    drafts: waiting.filter((i) => i.kind === 'draft_ready').length,
+    blockers: waiting.filter((i) => i.kind === 'draft_ready' && (i.counts?.blocker ?? 0) > 0)
+      .length,
+    yourCall: waiting.filter((i) => i.kind === 'needs_you').length,
+    approved: recent('approved'),
+    changesAsked: recent('posted'),
+    noFindings: recent('no_findings'),
+    failed: recent('failed'),
+    repos: [...repos.entries()]
+      .map(([repo, count]) => ({ repo, count }))
+      .sort((a, b) => b.count - a.count || (a.repo < b.repo ? -1 : 1)),
+  }
+}
+
+/** One sidebar row: a link, its words, and a count (or none) in mono on the right. `level` indents nested rows. */
+function sideRow(key, href, words, count, level) {
   return h(
     'li',
     {},
-    href === null
-      ? h('span', { class: 'side-row', title: full }, inside)
-      : h(
-          'a',
-          {
-            class: 'side-row',
-            href,
-            title: full,
-            'data-key': key,
-            'aria-current': href === hash ? 'page' : null,
-          },
-          inside,
-        ),
+    h(
+      'a',
+      { class: `side-row l${level}`, href, 'data-key': key },
+      h('span', { class: 'cut grow' }, words),
+      count === null ? null : h('span', { class: 'n mono' }, count),
+    ),
   )
 }
 
-/** The sidebar's two lists: the pull requests that need you and the recent ones with how each ended. */
-export function sidebarView(inbox, hash) {
-  const list = (id, title, items, prefix, withOutcome, none) => [
-    h('h2', { id, class: 'sh' }, title, h('span', { class: 'count' }, String(items.length))),
-    items.length === 0
-      ? h('p', { class: 'side-none' }, none)
+/** The route of a list that has no screen yet; its page says so. */
+export const NEXT_HREF = { people: '#/next/people', bots: '#/next/bots' }
+
+/**
+ * The sidebar's lists: what waits on you, what PRowlet posted in the last day, the same waiting items by author (not
+ * built yet), and the repositories. A list that has no screen of its own links to Home, which draws the same items.
+ * The counts of the outcomes are of the newest finished reviews the inbox returns, so one that is cut shows a plus.
+ */
+export function sidebarView(inbox) {
+  const c = sideCounts(inbox)
+  const cut = inbox.recentTruncated ? '+' : ''
+  const group = (id, title, ...rows) => [
+    h('h2', { id, class: 'sh' }, title),
+    h('ul', { class: 'side-list', 'aria-labelledby': id }, ...rows),
+  ]
+  const shown = c.repos.slice(0, MAX_SIDE_REPOS)
+  const more = c.repos.length - shown.length
+  return [
+    ...group(
+      'side-wait-h',
+      'Waiting on you',
+      sideRow('side-needs', '#/', 'Needs you', String(c.needsYou), 0),
+      sideRow('side-drafts', '#/', 'Drafts ready', String(c.drafts), 1),
+      sideRow('side-blockers', '#/', 'Blockers', String(c.blockers), 2),
+      sideRow('side-call', '#/', 'Your call', String(c.yourCall), 1),
+    ),
+    ...group(
+      'side-posted-h',
+      'Posted, last 24 hours',
+      sideRow('side-approved', '#/', 'Approved', `${c.approved}${cut}`, 0),
+      sideRow('side-changes', '#/', 'Changes asked', `${c.changesAsked}${cut}`, 0),
+      sideRow('side-none', '#/', 'No findings', `${c.noFindings}${cut}`, 0),
+      sideRow('side-failed', '#/', 'Failed', `${c.failed}${cut}`, 0),
+    ),
+    ...group(
+      'side-author-h',
+      'Needs you, by author',
+      sideRow('side-people', NEXT_HREF.people, 'People', null, 0),
+      sideRow('side-bots', NEXT_HREF.bots, 'Bots', null, 0),
+    ),
+    h('h2', { id: 'side-repos-h', class: 'sh' }, 'Repositories'),
+    shown.length === 0
+      ? h('p', { class: 'side-none' }, 'No repository has anything yet.')
       : h(
           'ul',
-          { class: 'side-list', 'aria-labelledby': id },
-          items.map((i) => sideItem(i, `${prefix}-${i.id}`, hash, withOutcome)),
+          { class: 'side-list', 'aria-labelledby': 'side-repos-h' },
+          shown.map((r) => sideRow(`side-repo-${r.repo}`, '#/', r.repo, String(r.count), 0)),
         ),
-  ]
+    more > 0 ? h('p', { class: 'side-none' }, `and ${more} more`) : null,
+  ].filter((n) => n !== null)
+}
+
+/** The page a list without a screen opens: one plain sentence, and where the same items are today. */
+export function comesNextView(route) {
+  const what = route.what === 'bots' ? 'Bots' : 'People'
   return [
-    ...list('side-need-h', 'Needs you', inbox.needsYou, 'side-need', false, 'Nothing needs you.'),
-    ...list('side-recent-h', 'Recent', inbox.recent, 'side-recent', true, 'Nothing recent.'),
+    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, what),
+    h(
+      'p',
+      { class: 'big' },
+      `Waiting pull requests grouped by author, ${what.toLowerCase()} first, comes in a later version.`,
+    ),
+    h('p', { class: 'quiet' }, 'Home lists every pull request that needs you today.'),
   ]
 }
 
-/** The status bar: whether PRowlet runs, the queue and today's cost at API prices. */
+/** A time of day with its zone's short name, in the browser's own zone: "15:05 PST". */
+function clockWithZone(ms) {
+  return new Date(ms).toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'short',
+  })
+}
+
+/** What the status bar's first word and colour are: the first thing that holds reviewing back, else Paused or Running. */
+function barState(health) {
+  if (!health.service.running) return { word: 'Stopped', class: 'stopped' }
+  if (health.breaker !== null) return { word: 'Failing in a row', class: 'problem' }
+  if (health.usageLimit !== null)
+    return {
+      word: `Usage limit until ${clockWithZone(Date.parse(health.usageLimit.until))}`,
+      class: 'problem',
+    }
+  if (health.adminSwitchedOff) return { word: 'Switched off by an administrator', class: 'problem' }
+  if (health.paused !== null) return { word: 'Paused', class: 'paused' }
+  return { word: 'Running', class: 'running' }
+}
+
+/**
+ * The status bar, from the health reply: the state in words, the queue, failures, the GitHub requests left (only while
+ * PRowlet holds background checks back for them: it records the figure only then), the usage-limit state and today's cost.
+ */
 export function statusBarView(health) {
-  const state = stateLine(health)
+  const state = barState(health)
   const q = health.queue
   const cost = health.today.costUsd
-  return compact([
+  const seg = (text) => h('span', { class: 'sb-seg' }, text)
+  return [
     h(
       'span',
       { class: `sb-state ${state.class}` },
       h('span', { class: 'dot' }),
       h('span', {}, state.word),
     ),
-    h(
-      'span',
-      { class: 'sb-counts' },
-      `${q.reviewing} reviewing · ${q.queued} queued · ${q.backlog} backlog · ${q.failed} failed`,
+    seg(`${q.reviewing} reviewing`),
+    seg(`${q.queued} queued`),
+    seg(`${q.backlog} backlog`),
+    seg(`${q.failed} failed`),
+    health.reserve === null
+      ? null
+      : seg(`GitHub requests left: ${number(health.reserve.remaining)}`),
+    seg(
+      health.usageLimit === null
+        ? 'Usage limit: clear'
+        : `Usage limit: until ${clockWithZone(Date.parse(health.usageLimit.until))}`,
     ),
     h('span', { class: 'sp' }),
-    cost === null ? null : h('span', { class: 'sb-cost' }, `${dollars(cost)} today`),
-  ])
+    cost === null
+      ? null
+      : h(
+          'span',
+          { class: 'sb-cost mono' },
+          `${dollars(cost)} today${health.today.partial ? ' (partial)' : ''}`,
+        ),
+  ].filter((n) => n !== null)
 }
 
 /** What the sidebar lists and the status bar say when the inbox could not be read but the screen's own data could. */
 export function frameErrorView() {
   return [h('p', { class: 'side-none' }, 'Could not read the lists.')]
-}
-
-/** The top tabs: Home, and the screen that is open when it is not Home. */
-export function tabBarView(hash) {
-  const route = parseRoute(hash)
-  const home = route.name === 'home'
-  const [repo, num] = route.title.split(' #')
-  return compact([
-    h(
-      'a',
-      { class: 'tab', href: '#/', 'data-key': 'tab-home', 'aria-current': home ? 'page' : null },
-      'Home',
-    ),
-    home || !safeHref(hash)
-      ? null
-      : h(
-          'a',
-          {
-            class: 'tab',
-            href: hash,
-            title: route.title,
-            'data-key': 'tab-open',
-            'aria-current': 'page',
-          },
-          route.name === 'pull' ? pullTag(repo, Number(num)) : route.title,
-        ),
-  ])
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -814,14 +1018,6 @@ export function tabAfterLoad(last, hash, tab) {
 /** Whether a tab may be chosen now: a pull request screen is loaded for this very address, and `name` is another tab. */
 export function canSelectTab(last, hash, tab, name) {
   return name !== tab && last !== null && last.route.name === 'pull' && last.hash === hash
-}
-
-/**
- * What Esc does to the Menu overlay: nothing unless it is open (and no dialog is); else it closes, and focus goes to the
- * Menu button when it was inside the sidebar (which is about to be hidden).
- */
-export function escapeAction(open, focusInside) {
-  return { close: open, focusMenu: open && focusInside }
 }
 
 /**
@@ -1325,8 +1521,17 @@ export function parseRoute(hash) {
       name: 'pull',
       title: `${owner}/${name} #${num}`,
       api: `/api/pull/${owner}/${name}/${num}`,
+      repo: `${owner}/${name}`,
+      number: Number(num),
     }
   }
+  if (hash === '#/next/people' || hash === '#/next/bots')
+    return {
+      name: 'next',
+      title: hash === '#/next/bots' ? 'Bots' : 'People',
+      api: '/api/inbox',
+      what: hash === '#/next/bots' ? 'bots' : 'people',
+    }
   if (hash === '#/activity') return { name: 'activity', title: 'Activity', api: '/api/activity' }
   if (hash === '#/usage') return { name: 'usage', title: 'Usage', api: '/api/usage' }
   if (hash === '#/settings') return { name: 'settings', title: 'Settings', api: '/api/settings' }

@@ -22,6 +22,7 @@ import { join, relative } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
+import { FONT_FILES, FONT_LICENCES } from '../../src/core/localApi.js'
 import { NODE_MINIMUM } from '../../src/core/nodeVersion.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 
@@ -138,6 +139,26 @@ describe('the tarball gate rules', () => {
       )
     }
     assert.deepEqual(gate.checkPackage(pkg({ files: { 'dist/core/help.js': '// ok\n' } })), [])
+  })
+
+  it('does not read a bundled font as text, and still reads a licence, a font anywhere else and a font whose name is not plain', () => {
+    const bytes = '\u0000R3 P6 D-020 \u00ff'
+    assert.deepEqual(
+      gate.checkPackage(pkg({ files: { 'dist/window/fonts/Mono-Bold.woff2': bytes } })),
+      [],
+    )
+    for (const path of [
+      'dist/window/other.woff2',
+      'dist/window/fonts/sub/a.woff2',
+      'dist/core/a.woff2',
+      'dist/window/fonts/LICENSE-Inter.txt',
+    ]) {
+      const problems = gate.checkPackage(pkg({ files: { [path]: bytes } }))
+      assert.ok(
+        problems.some((p) => p.startsWith('leak:') && p.includes(path)),
+        path,
+      )
+    }
   })
 
   it('rejects a planning id or a private pointer in any packed text file', () => {
@@ -626,7 +647,15 @@ describe('the staged package', () => {
     assert.ok(expected.includes('bin/prowlet.mjs') && expected.includes('bin/node-version.mjs'))
     assert.ok(expected.some((f) => f.startsWith('dist/core/')))
     // The window's page ships: each file the service reads, in the folder it reads from.
-    for (const file of ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']) {
+    for (const file of [
+      'index.html',
+      'window.css',
+      'app.js',
+      'render.js',
+      'favicon.svg',
+      ...FONT_FILES,
+      ...FONT_LICENCES,
+    ]) {
       assert.ok(expected.includes(`dist/window/${file}`), `dist/window/${file} is packed`)
     }
     assert.ok(

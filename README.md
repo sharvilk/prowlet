@@ -622,13 +622,18 @@ say it has true colour gets the nearest 256-colour palette. Posting a draft from
 
 `prowlet open` opens the PRowlet window: a page that your own PRowlet service serves on your Mac, in Chrome or Microsoft
 Edge as an app window (no tabs, no address bar) when one is installed, else in your default browser. It is a
-near-black page in phosphor greens, laid out like an editor, and shows what the terminal's `prowlet inbox`,
-`prowlet tui` and `prowlet usage` show. Tabs run along the top (Home, and the screen that is open), a sidebar on the left
-holds the screens (Home, Activity, Usage, Settings) and two lists, **Needs you** and **Recent** (each recent pull request
-with how it ended: Approved, Comment posted, Review failed), and a status bar along the bottom shows whether PRowlet is
-running, the queue and today's cost at API prices. The tabs, the sidebar and the status bar stay in place: the sidebar
-scrolls on its own when its lists are long and so does the main area. In a window narrower than about 900 pixels the
-sidebar folds behind a **Menu** button (Esc, a click outside or widening the window closes it). Long titles and repository names in lists are cut with an ellipsis, with the full text on
+page in OLED black, laid out like a console, with Inter and JetBrains Mono bundled into the package (nothing is loaded
+from another host), and shows what the terminal's `prowlet inbox`, `prowlet tui` and `prowlet usage` show. A top bar
+holds the PRowlet owl, a Home tab and one closable tab for each pull request you open (up to 8), a search button that is
+the place the command palette will go (⌘K), and Pause or Resume. A sidebar on the left holds the screens (Home,
+Activity, Usage, Settings) and counts: what is **waiting on you** (Needs you, Drafts ready, Blockers, Your call), what
+PRowlet **posted** in the last 24 hours (Approved, Changes asked, No findings, Failed) and the repositories, every count
+read from the same inbox as Home. A status bar along the bottom says whether PRowlet is running, paused, stopped, held
+by the usage limit or failing in a row, the queue, and today's cost at API prices. The owl blinks when idle, scans while
+a review runs, pulses when something needs you, closes its eyes when paused and is still for a problem; with "reduce
+motion" set in the system nothing moves, and the state is always in words too. The top bar, the sidebar and the status
+bar stay in place: the sidebar scrolls on its own when its lists are long and so does the main area. In a window
+narrower than about 900 pixels the sidebar sits above the content and tables scroll sideways. Long titles and repository names in lists are cut with an ellipsis, with the full text on
 hover; the pull request heading wraps instead, and a title that is empty shows the repository and number (`acme/api#412` in lists, `acme/api #412` in the heading).
 
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
@@ -860,3 +865,6 @@ remove` deletes it.
 ## License
 
 Apache-2.0, as in the LICENSE file in this package.
+
+The window bundles two fonts, Inter (SIL Open Font License 1.1, copyright The Inter Project Authors) and JetBrains
+Mono, each with the licence file it came with, kept beside it in the package (`dist/window/fonts/`).

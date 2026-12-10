@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto'
 
+import { FONT_FILES, FONT_LICENCES } from '../src/core/localApi.js'
 import type {
   ActionResult,
   LocalApiHandle,
@@ -176,13 +177,14 @@ export type FakeWindow = WindowPort & {
 }
 
 /** Page files that say nothing; a test that reads the real ones passes a folder to `nodeWindow`. */
-export const FAKE_PAGES: PageFiles = {
+export const FAKE_PAGES = {
   'index.html': '<!doctype html><title>fake</title>',
   'window.css': 'body{}',
   'app.js': '',
   'render.js': '',
   'favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
-}
+  ...Object.fromEntries([...FONT_FILES, ...FONT_LICENCES].map((file) => [file, `fake ${file}`])),
+} as PageFiles
 
 /** Actions that must never run: a test that is not about them hands the handler these. */
 export const NO_ACTIONS: WindowActions = {

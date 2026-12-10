@@ -20,6 +20,8 @@ import {
   CODE_TTL_MS,
   MAX_CODES,
   PAGE_HEADERS,
+  FONT_FILES,
+  FONT_LICENCES,
   PAGE_ROUTES,
   PROOF_LABEL,
   REFUSAL_LINES,
@@ -950,6 +952,12 @@ describe('the page', () => {
       ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
       ['/render.js', 'render.js', 'text/javascript; charset=utf-8'],
       ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
+      ...FONT_FILES.map((f): [string, string, string] => [`/${f}`, f, 'font/woff2']),
+      ...FONT_LICENCES.map((f): [string, string, string] => [
+        `/${f}`,
+        f,
+        'text/plain; charset=utf-8',
+      ]),
     ]
     assert.equal(PAGE_ROUTES.size, expected.length)
     for (const [path, file, type] of expected) {
@@ -957,11 +965,12 @@ describe('the page', () => {
       assert.equal(answer.status, 200, path)
       assert.equal(answer.body, FAKE_PAGES[file as keyof PageFiles])
       assert.equal(answer.contentType, type, path)
+      assert.equal(answer.binary, type === 'font/woff2' ? true : undefined, path)
       assert.equal(answer.headers, PAGE_HEADERS)
     }
     assert.deepEqual(PAGE_HEADERS, {
       'Content-Security-Policy':
-        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "default-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       'Referrer-Policy': 'no-referrer',
     })
     assert.equal((await r.handle(request({ target: '/?x=1', cookie: undefined }))).status, 200)

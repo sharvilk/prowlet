@@ -114,6 +114,19 @@ export const ACTIVITY_ROWS = 200
 /** What `/api/pull` reads of one pull request: its newest jobs, the newest notification rows and the newest history rows. */
 export const PULL_JOBS = 100
 
+/** The bundled fonts (woff2) and their licences, by their path under the page's folder. */
+export const FONT_FILES = [
+  'fonts/inter-latin-400-normal.woff2',
+  'fonts/inter-latin-500-normal.woff2',
+  'fonts/inter-latin-600-normal.woff2',
+  'fonts/inter-latin-700-normal.woff2',
+  'fonts/JetBrainsMono-Regular.woff2',
+  'fonts/JetBrainsMono-Medium.woff2',
+  'fonts/JetBrainsMono-Bold.woff2',
+] as const
+/** The two font licences that travel with the fonts. */
+export const FONT_LICENCES = ['fonts/LICENSE-Inter.txt', 'fonts/LICENSE-JetBrainsMono.txt'] as const
+
 /** The page's files by name; the shell reads them once. Nothing in a request ever names a file. */
 export const PAGE_FILES = [
   'index.html',
@@ -121,28 +134,42 @@ export const PAGE_FILES = [
   'app.js',
   'render.js',
   'favicon.svg',
+  ...FONT_FILES,
+  ...FONT_LICENCES,
 ] as const
 export type PageFile = (typeof PAGE_FILES)[number]
 export type PageFiles = Readonly<Record<PageFile, string>>
+
+/** Whether a page file is binary: it is held as a latin1 string (one character per byte) and sent as its bytes. */
+export const isBinaryPageFile = (file: PageFile): boolean => file.endsWith('.woff2')
 
 const HTML = 'text/html; charset=utf-8'
 const CSS = 'text/css; charset=utf-8'
 const JS = 'text/javascript; charset=utf-8'
 const SVG = 'image/svg+xml'
+const WOFF2 = 'font/woff2'
+const TEXT = 'text/plain; charset=utf-8'
 
 /** The only paths that serve a page file: each maps to one file and its content type. */
-export const PAGE_ROUTES: ReadonlyMap<string, { file: PageFile; type: string }> = new Map([
+type PageRoute = { file: PageFile; type: string }
+const fontRoute = (file: PageFile, type: string): [string, PageRoute] => [
+  `/${file}`,
+  { file, type },
+]
+export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageRoute>([
   ['/', { file: 'index.html', type: HTML }],
   ['/window.css', { file: 'window.css', type: CSS }],
   ['/app.js', { file: 'app.js', type: JS }],
   ['/render.js', { file: 'render.js', type: JS }],
   ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
+  ...FONT_FILES.map((file) => fontRoute(file, WOFF2)),
+  ...FONT_LICENCES.map((file) => fontRoute(file, TEXT)),
 ])
 
-/** The headers a page file carries beyond the ones every answer has: no inline script or style, no framing, no other origin. */
+/** The headers a page file carries beyond the ones every answer has: no inline script or style, no framing, only this origin (fonts included). */
 export const PAGE_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy':
-    "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "default-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'Referrer-Policy': 'no-referrer',
 }
 
@@ -174,8 +201,10 @@ export type LocalApiRequest = {
 
 export type LocalApiResponse = {
   status: number
-  /** The JSON text. */
+  /** The JSON text (or the page file's text; for a binary page file, one character per byte). */
   body: string
+  /** The body's characters are bytes (latin1), sent as they are. */
+  binary?: boolean
   /** The whole `Set-Cookie` value, only for a session. */
   setCookie?: string
   /** The content type; JSON when absent. */
@@ -576,6 +605,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     return {
       status: 200,
       body: deps.pages[route.file],
+      ...(isBinaryPageFile(route.file) ? { binary: true } : {}),
       contentType: route.type,
       headers: PAGE_HEADERS,
     }
