@@ -443,6 +443,59 @@ describe('folding through the panel verdict', () => {
     assert.equal(v.verdict.blockingMinors, 0)
   })
 
+  it('leaves a nit tagged as an unmet claim a nit: it holds nothing, like an intent-lens nit', () => {
+    for (const lens of ['correctness', 'intent'] as const) {
+      const v = panelVerdict(
+        outcomeOf({ kept: [onLens(finding('N1', { severity: 'nit', claim: true }), lens)] }).panel,
+      )
+      assert.ok(v.ok, lens)
+      assert.equal(v.verdict.blocking, 0, lens)
+      assert.equal(v.verdict.blockingIntent, 0, lens)
+    }
+  })
+
+  it('counts a tagged finding in the security category or from the security lens as security, not intent', () => {
+    const byCategory = panelVerdict(
+      outcomeOf({
+        kept: [
+          onLens(
+            finding('F1', { severity: 'minor', category: 'security', claim: true }),
+            'correctness',
+          ),
+        ],
+      }).panel,
+    )
+    assert.ok(byCategory.ok)
+    assert.equal(byCategory.verdict.blockingSecurity, 1)
+    assert.equal(byCategory.verdict.blockingIntent, 0)
+    const byLens = panelVerdict(
+      outcomeOf({
+        kept: [
+          onLens(
+            finding('F1', { severity: 'minor', category: 'correctness', claim: true }),
+            'security',
+          ),
+        ],
+      }).panel,
+    )
+    assert.ok(byLens.ok)
+    assert.equal(byLens.verdict.blockingSecurity, 1)
+    assert.equal(byLens.verdict.blockingIntent, 0)
+  })
+
+  it('moves a tagged major or blocker from the major count to the intent count, keeping the total', () => {
+    for (const severity of ['major', 'blocker'] as const) {
+      const v = panelVerdict(
+        outcomeOf({ kept: [onLens(finding('F1', { severity, claim: true }), 'correctness')] })
+          .panel,
+      )
+      assert.ok(v.ok, severity)
+      assert.equal(v.verdict.blocking, 1, severity)
+      assert.equal(v.verdict.blockingIntent, 1, severity)
+      assert.equal(v.verdict.blockingMajors, 0, severity)
+    }
+  })
+
   it('posts both when the examiner linked nothing, even on overlapping lines', () => {
     const v = panelVerdict(overlapping(false))
     assert.ok(v.ok)

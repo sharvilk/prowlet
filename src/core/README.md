@@ -1231,7 +1231,8 @@ above a nit are minors.
 problem (in one file or several) are folded into one entry, so five findings of one root cause are one minor. An entry that
 absorbed others weighs as the most serious of itself and them, in the order security, intent, major or blocker, minor,
 so folding never hides a security finding from the mode. A finding is a security finding when its category is
-`security` or the security lens reported it, an intent finding when its lens is `intent`; the verdict keeps the four
+`security` or the security lens reported it, an intent finding when its lens is `intent` or any pass tagged it `claim`
+(the change does not do, or only partly does, what the pull request says) and it is not a security finding; the verdict keeps the four
 parts apart, so a security finding at minor severity counts as security, not as a minor. Only entries above a nit are
 counted, so a nit never holds an approval, whatever its category or lens. `[publishing] fold_duplicates = false` counts every finding. A
 verdict whose parts are missing, fractional, negative or do not add up to `blocking` is a malformed verdict (row 5), so

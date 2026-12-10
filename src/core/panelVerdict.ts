@@ -110,7 +110,11 @@ function notOpenedOf(panel: PanelResult): string[] {
 type Weight = 'security' | 'intent' | 'major' | 'minor'
 const WEIGHTS: readonly Weight[] = ['security', 'intent', 'major', 'minor']
 
-/** What an approval mode sees in one finding: a security finding (one in the security category, or one the security lens reported) first, then one from the intent lens or tagged as an unmet claim of the pull request's text, then a major or blocker, then a minor. */
+/**
+ * What an approval mode sees in one finding: a security finding (one in the security category, or one the security
+ * lens reported) first, then one from the intent lens or tagged as an unmet claim of the pull request's text, then a
+ * major or blocker, then a minor.
+ */
 function weightOf(finding: PanelFinding): Weight {
   if (finding.category === 'security' || finding.lens === 'security') return 'security'
   if (finding.lens === 'intent' || finding.claim === true) return 'intent'
