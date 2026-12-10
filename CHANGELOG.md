@@ -21,9 +21,10 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - A list that was cut now says so: Recent on Home (more than 10 finished reviews in a day), Activity (200 rows) and the
   attempts list on Usage (100 rows, with a note that the totals count all of them) say "Older entries are not shown."; the
   terminal's activity screen and Recent say it too.
-- When a newer commit replaces an item that needed you, Home says that it was replaced and is no longer listed (on every
-  refresh while the count is above zero), instead of the card disappearing with no word. A condition raised twice is not
-  counted as replaced.
+- When a newer commit or a newer review replaces an item that needed you, Home says that it was replaced and is no
+  longer listed (on every refresh while the count is above zero), instead of the card disappearing with no word. A
+  condition raised twice is not counted as replaced. `prowlet inbox --json` and the window's inbox reply gain
+  `counts.replaced` for this count and `recentTruncated`; `counts.superseded` keeps its meaning.
 - A pull request's page now sees every item waiting on you, as Home does: Dismiss no longer goes missing on a busy
   store, and "Older records are not shown." appears only when that pull request's own records were cut (its jobs
   included), not because other pull requests are busy. The terminal's detail screen reads the same way and says when its

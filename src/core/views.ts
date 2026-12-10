@@ -58,6 +58,7 @@ export const PULL_EVENT_ROWS = 500
  * row shows that older ones were left out.
  */
 export function newestWithCut<T>(rows: T[], cap: number): { rows: T[]; cut: boolean } {
+  if (cap <= 0) return { rows: [], cut: rows.length > 0 }
   return { rows: rows.slice(-cap), cut: rows.length > cap }
 }
 /**
@@ -308,11 +309,13 @@ export type InboxView = {
   generatedAt: number
   counts: {
     needsYou: number
-    /**
-     * Items that wait on nobody any more because their pull request has a newer head or a newer notice. A condition
-     * raised twice shows once and is not counted here: nothing replaced it.
-     */
+    /** Items not listed: their pull request moved on, or a newer notice for the same condition stands. */
     superseded: number
+    /**
+     * The part of `superseded` that a newer commit or a newer review replaced. A condition raised twice shows once and
+     * is not counted here: nothing replaced it.
+     */
+    replaced: number
   }
   /** More candidates than `INBOX_CANDIDATE_LIMIT` exist: the oldest are not looked at, so not shown. */
   truncated: boolean
@@ -429,7 +432,11 @@ export function inboxView(input: InboxInput, health: HealthView): InboxView {
   return {
     version: INBOX_VERSION,
     generatedAt: now,
-    counts: { needsYou: live.length, superseded: deduped.length - live.length },
+    counts: {
+      needsYou: live.length,
+      superseded: waiting.length - live.length,
+      replaced: deduped.length - live.length,
+    },
     truncated: input.waiting.length > INBOX_CANDIDATE_LIMIT,
     recentTruncated: recentAll.length > RECENT_MAX,
     needsYou: live.map((n) => itemOf(n, now, jobs, hold)),

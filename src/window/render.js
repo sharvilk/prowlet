@@ -597,14 +597,14 @@ function recentRow(item, now) {
 /** What a list says when its cap cut older entries off. */
 export const OLDER_NOT_SHOWN = 'Older entries are not shown.'
 
-/** One quiet line for the items that left Needs you because a newer commit replaced them; null when none did. */
+/** One quiet line for the items that left Needs you because a newer commit or review replaced them; null when none did. */
 function replacedLine(count) {
   if (!Number.isInteger(count) || count < 1) return null
   const [which, verb] = count === 1 ? ['item was', 'it is'] : ['items were', 'they are']
   return h(
     'p',
     { class: 'panel-text quiet' },
-    `${count} older ${which} replaced by a newer commit, so ${verb} no longer listed.`,
+    `${count} older ${which} replaced by a newer commit or a newer review, so ${verb} no longer listed.`,
   )
 }
 
@@ -632,7 +632,7 @@ export function homeView(inbox, now) {
             'Older items are not shown: only the newest 1000 are looked at.',
           )
         : null,
-      replacedLine(inbox.counts.superseded),
+      replacedLine(inbox.counts.replaced),
     ),
     panel(
       'recent-h',

@@ -772,9 +772,24 @@ describe('prowlet tui keys that act, through the same commands', () => {
     await shows(rig, 'waiting')
     rig.screen.press('d')
     await shows(rig, '(y/n)')
+    let reads = 0
+    const real = store.listInboxCandidates.bind(store)
+    store.listInboxCandidates = ((...args: Parameters<typeof real>) => {
+      reads++
+      return real(...args)
+    }) as typeof real
     rig.screen.press('y')
     await shows(rig, 'dismissed acme/api#412 from your inbox on this Mac only')
+    const before = reads
+    rig.sleeper.tick()
+    await waitFor(() => reads > before, 'a refresh after the answer')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.ok(
+      frameHas(rig, 'dismissed acme/api#412 from your inbox on this Mac only'),
+      rig.screen.frame().join('\n'),
+    )
     assert.ok(!frameHas(rig, 'no longer on the list'), 'the answer was not replaced')
+    store.listInboxCandidates = real
     await rig.stop()
   })
 

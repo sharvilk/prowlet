@@ -186,7 +186,7 @@ describe('prowlet inbox', () => {
     ])
     assert.equal(doc['version'], 1)
     assert.equal(doc['generatedAt'], '2026-11-25T21:00:00.000Z')
-    assert.deepEqual(doc['counts'], { needsYou: 1, superseded: 0 })
+    assert.deepEqual(doc['counts'], { needsYou: 1, superseded: 0, replaced: 0 })
     assert.equal(doc['truncated'], false)
     assert.equal(doc['recentTruncated'], false)
     const [item] = doc['needsYou'] as Record<string, unknown>[]
@@ -211,7 +211,7 @@ describe('prowlet inbox', () => {
 
   it('prints an empty document for an empty store', async () => {
     const doc = JSON.parse((await run('inbox', '--json')).out) as Record<string, unknown>
-    assert.deepEqual(doc['counts'], { needsYou: 0, superseded: 0 })
+    assert.deepEqual(doc['counts'], { needsYou: 0, superseded: 0, replaced: 0 })
     assert.deepEqual(doc['needsYou'], [])
   })
 
@@ -314,7 +314,7 @@ describe('prowlet inbox', () => {
       counts: unknown
       needsYou: unknown[]
     }
-    assert.deepEqual(doc.counts, { needsYou: 0, superseded: 1 })
+    assert.deepEqual(doc.counts, { needsYou: 0, superseded: 1, replaced: 1 })
     assert.deepEqual(doc.needsYou, [])
   })
 

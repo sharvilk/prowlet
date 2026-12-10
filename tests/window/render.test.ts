@@ -187,7 +187,7 @@ const item = (over: Record<string, unknown> = {}) => ({
 const inbox = (over: Record<string, unknown> = {}) => ({
   version: 1,
   generatedAt: ago(0),
-  counts: { needsYou: 1, superseded: 0 },
+  counts: { needsYou: 1, superseded: 0, replaced: 0 },
   truncated: false,
   needsYou: [item()],
   recent: [],
@@ -2304,16 +2304,31 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     )
   })
 
-  it('says that items were replaced by a newer commit, and nothing when none were', () => {
-    const one = said(render.homeView(inbox({ counts: { needsYou: 1, superseded: 1 } }), NOW))
-    assert.ok(
-      one.includes('1 older item was replaced by a newer commit, so it is no longer listed.'),
+  it('says that items were replaced by a newer commit or review, and nothing when none were or only repeats were dropped', () => {
+    const one = said(
+      render.homeView(inbox({ counts: { needsYou: 1, superseded: 1, replaced: 1 } }), NOW),
     )
-    const many = said(render.homeView(inbox({ counts: { needsYou: 1, superseded: 3 } }), NOW))
     assert.ok(
-      many.includes('3 older items were replaced by a newer commit, so they are no longer listed.'),
+      one.includes(
+        '1 older item was replaced by a newer commit or a newer review, so it is no longer listed.',
+      ),
     )
-    assert.ok(!said(render.homeView(inbox(), NOW)).includes('replaced by a newer commit'))
+    const many = said(
+      render.homeView(inbox({ counts: { needsYou: 1, superseded: 3, replaced: 3 } }), NOW),
+    )
+    assert.ok(
+      many.includes(
+        '3 older items were replaced by a newer commit or a newer review, so they are no longer listed.',
+      ),
+    )
+    assert.ok(!said(render.homeView(inbox(), NOW)).includes('replaced by a newer'))
+    const repeatsOnly = said(
+      render.homeView(inbox({ counts: { needsYou: 1, superseded: 2, replaced: 0 } }), NOW),
+    )
+    assert.ok(
+      !repeatsOnly.includes('replaced by a newer'),
+      'a condition raised twice is not a replacement',
+    )
   })
 
   it('says the Home list is cut at 1000 waiting items', () => {
