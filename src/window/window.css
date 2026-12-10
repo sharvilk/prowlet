@@ -1769,6 +1769,24 @@ h1.lh {
 .lrow.frow.plain {
   grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) 48px auto;
 }
+.lrow.frow.with-now {
+  grid-template-columns:
+    minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) minmax(0, 110px)
+    48px auto;
+}
+.lrow.frow.plain.with-now {
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 130px) 48px auto;
+}
+.now {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.now.quiet {
+  color: var(--text-3);
+}
+.since-tiles {
+  margin-bottom: var(--space-16);
+}
 .split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 420px;
@@ -1914,7 +1932,9 @@ h1.lh {
   .lrow,
   .lrow.grow-row,
   .lrow.frow,
-  .lrow.frow.plain {
+  .lrow.frow.plain,
+  .lrow.frow.with-now,
+  .lrow.frow.plain.with-now {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-2) var(--space-12);
   }
@@ -2695,6 +2715,47 @@ dialog.palette .palette-keys {
 }
 .fill.pct-20 {
   width: 100%;
+}
+
+/* A finding that holds the approval, and the dialog's fields for dismissing it */
+.finding-actions {
+  display: flex;
+  gap: var(--space-8);
+  margin-top: var(--space-10);
+}
+.finding.hold.dismissed .finding-title {
+  color: var(--text-3);
+}
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  margin: var(--space-12) 0 0;
+}
+.dialog-field label {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.dialog-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: 13px var(--font-sans);
+  color: var(--text);
+  background: var(--control);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  padding: var(--space-8) var(--space-10);
+}
+.dialog-check label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+}
+.dialog-error {
+  margin: var(--space-10) 0 0;
+  color: var(--text-strong);
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: reduce) {

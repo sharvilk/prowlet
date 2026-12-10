@@ -946,3 +946,56 @@ describe('the carried request down a chain of follow-ups', () => {
     assert.equal(followUps().filter((j) => j.headSha === sha(0xe2)).length, 0)
   })
 })
+
+describe('the state the pass read is kept for the window', () => {
+  const seen = (n: number) => store.pullSince('acme/api', n).seen
+
+  it('stores open, closed and merged with the time of the read, even when the outcomes are then forgotten', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 10 })
+    speak(40, 'posted')
+    speak(41, 'posted')
+    speak(42, 'posted')
+    heads[41] = { state: 'closed' }
+    heads[42] = { state: 'closed', merged: true }
+    const report = await headMovePass(r.deps)
+    assert.equal(report.forgotten, 2)
+    assert.deepEqual(
+      [40, 41, 42].map((n) => [seen(n)?.state, seen(n)?.stateAt]),
+      [
+        ['open', T0],
+        ['closed', T0],
+        ['merged', T0],
+      ],
+    )
+    assert.deepEqual(store.listOutcomes('acme/api', 42), [])
+  })
+
+  it('moves a stored state on when a later read says something else, and the head with it', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 10 })
+    speak(43, 'approved')
+    await headMovePass(r.deps)
+    assert.equal(seen(43)?.state, 'open')
+    heads[43] = { head: sha(0xee) }
+    r.clock.set(T0 + 3 * MIN)
+    await headMovePass(r.deps)
+    assert.deepEqual(
+      [seen(43)?.head, seen(43)?.state, seen(43)?.stateAt],
+      [sha(0xee), 'open', T0 + 3 * MIN],
+    )
+  })
+
+  it('a dry run stores no state', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    speak(44, 'posted')
+    await headMovePass({ ...r.deps, dry: true })
+    assert.equal(seen(44)?.state ?? null, null)
+  })
+
+  it('a pull request that is not read (follow-ups off, a Comment) has no state to say', async () => {
+    const r = rig(undefined)
+    r.deps.onNewCommits = false
+    speak(45, 'posted')
+    await headMovePass(r.deps)
+    assert.equal(seen(45), null)
+  })
+})

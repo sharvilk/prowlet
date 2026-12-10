@@ -58,6 +58,8 @@ import {
   isGroupKey,
   needsYouDocument,
 } from './listsView.js'
+import { sinceOf as sinceNow } from './sinceNow.js'
+import type { Since, SinceRow } from './sinceNow.js'
 import type { ListDeps } from './listsView.js'
 import {
   DAY_MS,
@@ -90,8 +92,10 @@ import { pullDetail, waitingDraft } from './pullDetail.js'
 export const SESSION_COOKIE = 'prowlet_session'
 /** The token file's name in the state folder. */
 export const WINDOW_TOKEN_NAME = 'window-token'
-/** The largest body any POST reads: a code or a nonce is under 200 characters. */
+/** The largest body a POST reads unless its route says more: a code, a nonce or an action's `{}` is under 200 characters. */
 export const MAX_SESSION_BODY_BYTES = 1024
+/** The largest body of a finding dismissal or undo: a reason of `MAX_REASON_CHARS` characters in UTF-8 (up to 3 bytes each) and the other fields. */
+export const MAX_FINDING_BODY_BYTES = 8 * 1024
 /** How long a one-time code works after it is made. */
 export const CODE_TTL_MS = 60_000
 /** The most codes waiting at once; another request is refused until one is used or has expired. */
@@ -232,8 +236,8 @@ export type LocalApiRequest = {
   /** Whether the request carries any `Sec-Fetch-*` header. */
   fetchMetadata: boolean
   authorization: string | undefined
-  /** The body as text, read only when asked for; null when it is larger than `MAX_SESSION_BODY_BYTES`. */
-  body(): Promise<string | null>
+  /** The body as text, read only when asked for; null when it is larger than `limit` (`MAX_SESSION_BODY_BYTES` when no limit is given). */
+  body(limit?: number): Promise<string | null>
 }
 
 export type LocalApiResponse = {
@@ -300,6 +304,7 @@ export type ApiStore = Pick<
   | 'listPullEvents'
   | 'listOutcomes'
   | 'listPullJobs'
+  | 'pullSince'
   | 'listArrivals'
   | 'listFinishedReviews'
   | 'countNotificationsSince'
@@ -613,8 +618,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
 
   const readJson = async (
     request: LocalApiRequest,
+    limit: number = MAX_SESSION_BODY_BYTES,
   ): Promise<Record<string, unknown> | LocalApiResponse> => {
-    const text = await request.body()
+    const text = await request.body(limit)
     if (text === null) return answer(413, TOO_LARGE)
     try {
       const value = JSON.parse(text) as unknown
@@ -755,7 +761,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       const posted = store.listNotificationsOfKindSince('posted', since, FINISHED_ROWS)
       held = heldFrom(posted, counts.posted)
     }
-    return json(finishedDocument(name, rows, counts, listDeps.authorOf, now, held))
+    const sinceOf = (row: SinceRow & { repo: string; number: number }): Since | null =>
+      sinceNow(row, store.pullSince(row.repo, row.number))
+    return json(finishedDocument(name, rows, counts, listDeps.authorOf, now, held, sinceOf))
   }
 
   /** A list document, reused for `INBOX_CACHE_MS` while the store's `changeMark()` is unchanged: a window polls every 10 seconds and each document reads a record and an author per row. */
@@ -956,7 +964,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     request: LocalApiRequest,
     path: string,
   ): Promise<LocalApiResponse> => {
-    const body = await readJson(request)
+    const body = await readJson(request, MAX_FINDING_BODY_BYTES)
     if (isAnswer(body)) return body
     const dismiss = path === '/api/findings/dismiss'
     const allowed = dismiss

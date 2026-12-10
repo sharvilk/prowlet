@@ -419,6 +419,216 @@ flow(
   /status of 422/,
 )
 
+flow('what happened since', async ({ page }, step) => {
+  const nowWords = (): Promise<string[]> =>
+    page.eval<string[]>(
+      `[...document.querySelectorAll('#screen .lrow .now')].map((n) => n.innerText.replace(/^Now:\\s*/, '').trim())`,
+    )
+  await step(
+    'Approved says what became of each approval, with tiles counted from them',
+    async () => {
+      await go(page, '#/posted/approved', title('Approved'))
+      assert.deepEqual((await nowWords()).sort(), ['merged', 'no change'])
+      for (const text of ['Standing', 'Merged', 'Withdrawn', 'Kept'])
+        assert.ok(await visible(page, text, '.since-tiles'), `the tile ${text}`)
+      const tiles = await page.eval<string[]>(
+        `[...document.querySelectorAll('.since-tiles .kpi')].map((n) => n.querySelector('.kpi-v').innerText)`,
+      )
+      assert.deepEqual(tiles, ['1', '1', '0', '1'])
+      await page.shot('approved-now')
+    },
+  )
+  await step('Commented says new commits and closed, from what the pass read', async () => {
+    await go(page, '#/posted/comments', title('Commented'))
+    assert.deepEqual((await nowWords()).sort(), ['closed', 'new commits since'])
+    assert.equal(await page.count('.since-tiles'), 0)
+  })
+  await step('a list without the column has no Now cell and no tiles', async () => {
+    await go(page, '#/posted/failed', title('Failed'))
+    assert.equal(await page.count('#screen .now'), 0)
+    assert.equal(await page.count('.since-tiles'), 0)
+  })
+})
+
+flow(
+  'dismiss a finding',
+  async ({ page, server }, step) => {
+    const card = (id: string): string => `article[data-finding-card="${id}"]`
+    const dismissals = (n: number) => server.store.listDismissals('acme/api', n)
+    const ask = async (button: string): Promise<void> => {
+      await page.click(button)
+      await page.waitFor("document.getElementById('confirm').open", 'the dialog')
+    }
+    const reasonError = (): Promise<string> =>
+      page.eval<string>(
+        "document.getElementById('confirm-error').hidden ? '' : document.getElementById('confirm-error').innerText",
+      )
+    await step(
+      'the holding findings are cards with Dismiss, each with its id and file',
+      async () => {
+        await go(page, '#/pull/acme/api/101', title('Add retry to the uploader'))
+        await has(page, 'Findings holding the approval')
+        assert.equal(await page.count('article[data-finding-card]'), 2)
+        assert.equal(await page.count(`${card('F1')} button[data-action="dismiss-finding"]`), 1)
+        await has(page, 'src/queue/retry.ts')
+        await page.shot('holding-findings')
+      },
+    )
+    await step('Cancel changes nothing, and a reason is required', async () => {
+      await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
+      assert.ok((await page.text('#confirm')).includes('Dismiss this finding?'))
+      assert.equal(await page.eval('document.activeElement.id'), 'confirm-reason')
+      await page.click('#confirm-no')
+      await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+      assert.equal(dismissals(101).length, 0)
+      await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
+      await page.click('#confirm-yes')
+      assert.match(await reasonError(), /Say why this is not a problem/)
+      assert.ok(await confirmOpen(page), 'the dialog stays open')
+      await page.shot('dismiss-needs-reason')
+      assert.equal(dismissals(101).length, 0, 'nothing was asked for')
+    })
+    await step(
+      'with a reason it dismisses, says so, and the card shows the reason and Undo',
+      async () => {
+        await page.click('#confirm-reason')
+        await page.type('Intended: the loop is bounded by the caller')
+        await page.click('#confirm-yes')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        const said = await waitNotice(page, 'dismissed F1')
+        assert.match(said, /on this Mac only/)
+        const [kept] = dismissals(101)
+        assert.equal(kept?.reason, 'Intended: the loop is bounded by the caller')
+        await page.waitFor(
+          `document.querySelector('${card('F1')}')?.dataset.dismissed === 'yes'`,
+          'the card to show the dismissal',
+        )
+        await has(page, 'Dismissed by you')
+        await has(page, 'Intended: the loop is bounded by the caller')
+        assert.equal(await page.count(`${card('F1')} button[data-action="undismiss-finding"]`), 1)
+        await page.shot('dismissed')
+      },
+    )
+    await step('Undo asks first, then the finding holds the approval again', async () => {
+      await ask(`${card('F1')} button[data-action="undismiss-finding"]`)
+      assert.ok((await page.text('#confirm')).includes('Undo the dismissal?'))
+      assert.equal(await page.eval("document.getElementById('confirm-reason-box').hidden"), true)
+      await confirmAndWait(page)
+      await waitNotice(page, 'undid the dismissal')
+      await page.waitFor(
+        `document.querySelector('${card('F1')}')?.dataset.dismissed === 'no'`,
+        'the card to hold again',
+      )
+      assert.equal(dismissals(101).filter((d) => d.revokedAt === null).length, 0)
+    })
+    await step('findings with the same title need the owner to include them', async () => {
+      await go(page, '#/pull/acme/api/104', title('Format the audit log lines'))
+      assert.equal(await page.count('article[data-finding-card]'), 2)
+      await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
+      assert.ok(await visible(page, 'Also dismiss F2', '#confirm'), 'the dialog names the sibling')
+      await page.click('#confirm-reason')
+      await page.type('Both are the same log call')
+      await page.click('#confirm-yes')
+      assert.match(await reasonError(), /Tick the box/)
+      assert.ok(await confirmOpen(page), 'the dialog stays open')
+      assert.equal(dismissals(104).length, 0)
+      await page.shot('dismiss-siblings')
+      await page.click('#confirm-include')
+      await page.click('#confirm-yes')
+      await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+      const said = await waitNotice(page, 'dismissed F1')
+      assert.match(said, /also covers F2/)
+      await page.waitFor(
+        `document.querySelectorAll('article[data-dismissed="yes"]').length === 2`,
+        'both cards to show the dismissal',
+      )
+    })
+    await step(
+      'a finding set that changed under the page is refused in words, and nothing is dismissed',
+      async () => {
+        await go(page, '#/pull/acme/api/102', title('Move the job runner to a pool'))
+        assert.equal(await page.count('article[data-finding-card]'), 1)
+        const record = server.store.getLatestReviewRecord('acme/api', 102)
+        assert.ok(record)
+        // a later review of the pull request, at another head, becomes the newest record
+        const later = headOf(999)
+        server.store.saveCheck(
+          {
+            repo: 'acme/api',
+            number: 102,
+            seenUpdatedAt: null,
+            verdict: 'accepted',
+            reason: null,
+            baseline: false,
+            checkedAt: Date.now(),
+            fingerprint: null,
+            detail: null,
+          },
+          {
+            repo: 'acme/api',
+            number: 102,
+            headSha: later,
+            baseSha: record.baseSha,
+            baseRef: 'main',
+            title: 'Move the job runner to a pool',
+            author: 'kai-m',
+            via: 'user',
+            state: 'queued',
+            source: 'search',
+            rereview: true,
+          },
+        )
+        const newest = server.store.listPullJobs('acme/api', 102, 1)[0]
+        assert.ok(newest && newest.headSha === later)
+        server.store.saveReviewRecord({
+          ...record,
+          jobId: newest.id,
+          headSha: later,
+          createdAt: Date.now() + 1000,
+        })
+        await ask(`${card('F1')} button[data-action="dismiss-finding"]`)
+        await page.click('#confirm-reason')
+        await page.type('Not a problem')
+        await page.click('#confirm-yes')
+        await page.waitFor("!document.getElementById('confirm').open", 'the dialog to close')
+        const said = await waitNotice(page, 'Could not do that')
+        assert.match(said, /changed since you looked/)
+        assert.ok(!said.includes('prowlet findings'), 'no terminal command in the window')
+        assert.equal(dismissals(102).length, 0)
+        await page.shot('dismiss-refused')
+      },
+    )
+    await step(
+      'the palette offers Dismiss finding only while a finding has focus, and asks first',
+      async () => {
+        await go(page, '#/pull/acme/web/103', title('Cache the settings page'))
+        const items = (): Promise<string> =>
+          page.eval<string>(
+            "[...document.querySelectorAll('#palette-list .palette-item')].map((n) => n.innerText).join('|')",
+          )
+        await page.press('k', { meta: true })
+        await page.waitFor("document.getElementById('palette').open", 'the palette')
+        await page.type('dismiss finding')
+        assert.ok(!(await items()).includes('Dismiss finding'), 'no finding has focus')
+        await page.press('Escape')
+        await page.waitFor("!document.getElementById('palette').open", 'the palette to close')
+        await page.eval(`document.querySelector('${card('F1')} button').focus()`)
+        await page.press('k', { meta: true })
+        await page.waitFor("document.getElementById('palette').open", 'the palette')
+        await page.type('dismiss finding')
+        assert.ok((await items()).includes('Dismiss finding F1'))
+        await page.press('Enter')
+        await page.waitFor("document.getElementById('confirm').open", 'the confirmation')
+        assert.ok((await page.text('#confirm')).includes('Dismiss this finding?'))
+        await page.click('#confirm-no')
+        assert.equal(server.store.listDismissals('acme/web', 103).length, 0)
+      },
+    )
+  },
+  false,
+  /status of 422/,
+)
+
 flow('tabs', async ({ page }, step) => {
   const tabs = (): Promise<string[]> =>
     page.eval<string[]>(

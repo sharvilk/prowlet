@@ -70,6 +70,17 @@
       <h2 id="confirm-title">Please confirm</h2>
       <p id="confirm-text"></p>
       <dl id="confirm-facts" class="facts" hidden></dl>
+      <div id="confirm-reason-box" class="dialog-field" hidden>
+        <label for="confirm-reason">Why is this not a problem?</label>
+        <textarea id="confirm-reason" rows="3" required></textarea>
+      </div>
+      <div id="confirm-include-box" class="dialog-field dialog-check" hidden>
+        <label for="confirm-include">
+          <input type="checkbox" id="confirm-include" />
+          <span id="confirm-include-text"></span>
+        </label>
+      </div>
+      <p id="confirm-error" class="dialog-error" role="alert" hidden></p>
       <div class="dialog-buttons">
         <button type="button" id="confirm-no" class="btn" autofocus>Cancel</button>
         <button type="button" id="confirm-yes" class="btn"></button>

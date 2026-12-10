@@ -96,7 +96,14 @@ const FINDINGS: Record<number, KeptFinding[]> = {
   ],
   102: [finding('b2', 'blocker', 'A missing await drops the error', 'src/jobs/run.ts', 90)],
   103: [finding('m3', 'major', 'The cache key ignores the locale', 'src/cache/key.ts', 18)],
-  104: [finding('n4', 'minor', 'A log line prints the whole object', 'src/log/format.ts', 33)],
+  // two findings with one title in one file and different bodies: dismissing one also reaches the other
+  104: [
+    finding('n4', 'minor', 'A log line prints the whole object', 'src/log/format.ts', 33),
+    {
+      ...finding('n6', 'minor', 'A log line prints the whole object', 'src/log/format.ts', 58),
+      text: 'A log line prints the whole object\nThe second call site does the same with the request.',
+    },
+  ],
   105: [finding('n5', 'nit', 'A trailing comma is missing', 'src/util/list.ts', 5)],
   106: [],
 }
@@ -453,6 +460,12 @@ export async function seed(store: WatchStore, now: number): Promise<void> {
   event('review_failed', 126, 'the review failed', 20 * MIN)
   event('notification', 101, 'a draft is ready', 5 * HOUR)
   event('usage_limit', null, 'Claude said its usage limit was reached; waiting', 6 * HOUR)
+
+  // What the head-move pass last read of the pull requests PRowlet spoke on (the window's "Now" column).
+  store.noteHeadSeen('acme/api', 121, headOf(121), now - 5 * MIN, 'merged')
+  store.noteHeadSeen('acme/web', 122, headOf(122), now - 5 * MIN, 'open')
+  store.noteHeadSeen('acme/api', 124, headOf(1124), now - 5 * MIN, 'open')
+  store.noteHeadSeen('acme/web', 125, headOf(125), now - 5 * MIN, 'closed')
 
   // What the notifications still to send do not matter here: mark every row sent.
   for (const row of store.listUnsent(now + HOUR, 1000)) store.markSent(row.id, row.createdAt)

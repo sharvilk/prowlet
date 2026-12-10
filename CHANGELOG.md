@@ -10,6 +10,28 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- The window's **Commented** and **Approved** lists have a **Now** column that says what happened to the pull request
+  since PRowlet spoke: "new commits since", "follow-up queued", "follow-up reviewed", "approved after the fix",
+  "merged", "closed", "approval withdrawn" or "no change". The words come from what the background pass stored the last
+  time it read the pull request (a hover says when), so drawing the list asks GitHub nothing; a pull request the pass has
+  not read shows a dash. Approved also has tiles over its rows: Standing, Merged, Withdrawn and Kept from approval. The
+  pass now keeps the state it read (open, closed or merged) with a new `pull_state` and `state_at` on its `head_seen` row
+  (state database version 21; an older PRowlet refuses a version 21 file). `/api/lists/changes` and `/api/lists/approved`
+  rows gain `since`, and Approved gains `tiles`.
+- **Dismiss finding** in the window: the pull request page lists the findings that hold the approval, each with a
+  button that asks why in a dialog (a reason is required), names any findings with the same title in the same file that
+  the dismissal would also reach and needs them ticked, and then dismisses on this Mac exactly as
+  `prowlet dismiss-finding` does; a dismissed finding shows the reason and **Undo dismissal**. The command palette
+  offers both for the finding that has keyboard focus.
+
+### Fixed
+
+- A finding dismissal with a reason longer than about 800 characters (fewer in multibyte text) was refused as too large
+  before it was read. The two findings paths of the local API now take a body of up to 8 KiB; every other POST stays at
+  1 KiB.
+
 ## [0.1.0-beta.11] - 2026-12-10
 
 ### Added

@@ -25,7 +25,11 @@ PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
 - `seed.ts` makes every kind of item with invented data: drafts whose worst finding is a blocker, a major, a minor, a nit
   or nothing; one waiting item for each group of reasons (sensitive files, too big, verdict disagreed, fork, other);
   approved, no-findings, Comment and held-approval outcomes; a failure; a running review, a queued job and a backlog
-  entry; usage rows over 20 days; history rows. Times are relative to the start of the run.
+  entry; usage rows over 20 days; history rows; what the head-move pass last read of four pull requests (merged, open at
+  the same head, open at a newer head, closed: the "Now" column); a draft whose review has two findings with one title in
+  one file, for the same-title box of Dismiss finding. Times are relative to the start of the run. One server and store
+  serve every flow in turn, so a flow that changes the store (the dismissals, a later review record) leaves that for the
+  flows after it.
 - `server.ts` signs the page in the way `prowlet open --print` does (a one-time code in the address, posted by the page).
   The actions are the service's own command handlers; the fake GitHub answers the reads and the fake review writer
   records every write, so the flows can show that Post the draft submits one Comment and nothing else. No request leaves

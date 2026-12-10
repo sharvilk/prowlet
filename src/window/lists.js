@@ -617,14 +617,40 @@ function postedCell(row) {
   )
 }
 
-function finishedRow(row, now, ui, withAuthor) {
+/** What happened to the pull request since PRowlet spoke, as the head-move pass last read it; a dash when it never has. */
+function nowCell(row) {
+  const since = row.since
+  if (since === null || since === undefined) {
+    return h(
+      'span',
+      { class: 'now cut quiet', title: 'PRowlet has not read this pull request since it spoke.' },
+      h('span', { class: 'sr' }, 'Now: '),
+      '–',
+    )
+  }
+  const read = absoluteTime(since.asOf)
+  return h(
+    'span',
+    {
+      class: `now cut now-${since.word.replaceAll(' ', '-')}`,
+      title: `As PRowlet last read it, ${read}`,
+    },
+    h('span', { class: 'sr' }, 'Now: '),
+    since.word,
+  )
+}
+
+function finishedRow(row, now, ui, withAuthor, withNow) {
   const age = Date.parse(row.at)
   return h(
     'li',
-    { class: withAuthor ? 'lrow frow' : 'lrow frow plain' },
+    {
+      class: `lrow frow${withAuthor ? '' : ' plain'}${withNow ? ' with-now' : ''}`,
+    },
     pullName(row.repo, row.number, `ref-${row.id}`),
     h('span', { class: 'cut ttl', title: titleOf(row) }, titleOf(row)),
     postedCell(row),
+    withNow ? nowCell(row) : null,
     withAuthor ? h('span', { class: 'who cut' }, row.author ?? '') : null,
     h('time', { class: 'when', datetime: row.at, title: absoluteTime(row.at) }, rowAge(now - age)),
     rowMenu(row.repo, row.number, row.id, { dismiss: false, menu: ui.menu }),
@@ -672,6 +698,28 @@ function heldPanel(held) {
   )
 }
 
+/** The Approved list's tiles: what became of the listed approvals, and how many pull requests were kept from approval. */
+function sinceTiles(doc) {
+  if (doc.tiles === undefined) return null
+  const kept = doc.held === undefined ? 0 : doc.held.count
+  const tile = (label, value, line) =>
+    h(
+      'li',
+      { class: 'kpi', 'data-key': `tile-${label.toLowerCase()}` },
+      h('p', { class: 'kpi-l' }, label),
+      h('p', { class: 'kpi-row' }, h('span', { class: 'kpi-v' }, number(value))),
+      h('p', { class: 'kpi-s' }, line),
+    )
+  return h(
+    'ul',
+    { class: 'kpis since-tiles', 'aria-label': 'What became of these approvals' },
+    tile('Standing', doc.tiles.standing, 'approval still stands'),
+    tile('Merged', doc.tiles.merged, 'merged since'),
+    tile('Withdrawn', doc.tiles.withdrawn, 'approval taken back'),
+    tile('Kept', kept, 'kept from approval'),
+  )
+}
+
 /** One of the lists of what ended in the last 24 hours, from `/api/lists/<name>`; `route.list` says which. */
 export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'comments' }) {
   const { title, tone } = FINISHED_ROUTES[route.list]
@@ -682,6 +730,7 @@ export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'c
       { class: 'lists-screen' },
       h('p', { class: 'lintro' }, FINISHED_INTRO[route.list]),
       finishedTabs(route.list, doc.outcomes),
+      sinceTiles(doc),
       h(
         'div',
         { class: 'fgrid' },
@@ -699,6 +748,7 @@ export function finishedView(doc, now, ui = newListsUi(null), route = { list: 'c
                     now,
                     ui,
                     doc.rows.some((x) => x.author !== null),
+                    doc.rows.some((x) => x.since !== undefined),
                   ),
                 ),
               ),

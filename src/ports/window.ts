@@ -7,7 +7,7 @@
 //
 //   socket (127.0.0.1 only, at most 32 open) ─► requestListener ─► handle(request) ─► status, headers, JSON body
 //     │ idle 5 s (nothing, or half a header), else destroyed      │ 5 s from arrival to answer, else 503 and the socket is dropped
-//                                                                 └ POST body: read only when the handler asks, at most 1 KiB
+//                                                                 └ POST body: read only when the handler asks, at most 1 KiB (8 KiB for a finding dismissal)
 //
 // Every answer carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`, and never a CORS header: a
 // page on another origin cannot read a reply. Its content type is JSON unless the handler names another (the page's
@@ -175,15 +175,18 @@ function send(response: ServerResponse, answer: LocalApiResponse): void {
   response.end(bytes ?? answer.body)
 }
 
-function readBody(request: IncomingMessage): Promise<string | null> {
+function readBody(
+  request: IncomingMessage,
+  limit: number = MAX_SESSION_BODY_BYTES,
+): Promise<string | null> {
   const declared = Number(request.headers['content-length'] ?? 0)
-  if (declared > MAX_SESSION_BODY_BYTES) return Promise.resolve(null)
+  if (declared > limit) return Promise.resolve(null)
   return new Promise((resolve) => {
     const chunks: Buffer[] = []
     let size = 0
     request.on('data', (chunk: Buffer) => {
       size += chunk.length
-      if (size > MAX_SESSION_BODY_BYTES) {
+      if (size > limit) {
         chunks.length = 0
         resolve(null)
         return
@@ -224,7 +227,7 @@ function describe(request: IncomingMessage): LocalApiRequest {
     contentType: headers['content-type'],
     fetchMetadata: Object.keys(headers).some((name) => name.startsWith('sec-fetch-')),
     authorization: headers.authorization,
-    body: () => readBody(request),
+    body: (limit) => readBody(request, limit),
   }
 }
 

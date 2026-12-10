@@ -646,7 +646,7 @@ function withFollowUpFacts(
   const now = deps.clock.now()
   const seen = deps.dry
     ? (deps.store.headSeenAt(repo, pull.number, pull.headSha) ?? now)
-    : deps.store.noteHeadSeen(repo, pull.number, pull.headSha, now)
+    : deps.store.noteHeadSeen(repo, pull.number, pull.headSha, now, facts.state)
   if (deps.onNewCommits !== true) return facts
   return {
     ...facts,

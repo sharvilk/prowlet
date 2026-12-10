@@ -10,6 +10,7 @@ import {
   compact,
   dollars,
   durationWords,
+  findingButton,
   githubLink,
   githubUrl,
   h,
@@ -109,6 +110,138 @@ export function findingCard(finding) {
           { class: 'finding-note' },
           `The tie-break settled it as ${finding.tiebreak.severity}: ${finding.tiebreak.reason}`,
         ),
+  )
+}
+
+const RAISED_WORDS = {
+  severity: 'A dismissal of this finding no longer reaches it: it is rated higher now.',
+  security: 'A dismissal of this finding no longer reaches it: it is a security finding now.',
+}
+
+/** One finding that holds the approval, with the button that dismisses it or undoes its dismissal. */
+function holdingCard(f, doc, head, now) {
+  const severity = Object.hasOwn(SEVERITY_WORDS, f.severity) ? f.severity : 'nit'
+  const pull = { repo: doc.repo, number: doc.number }
+  const seen = { id: f.id, head, ref: f.ref }
+  const dismissed = f.dismissed !== null
+  return h(
+    'article',
+    {
+      class: `finding hold sev-${severity}${dismissed ? ' dismissed' : ''}`,
+      'data-finding-card': f.id,
+      'data-repo': doc.repo,
+      'data-number': String(doc.number),
+      'data-finding': f.id,
+      'data-head': head,
+      'data-ref': f.ref,
+      'data-dismissed': dismissed ? 'yes' : 'no',
+    },
+    h(
+      'div',
+      { class: 'finding-head' },
+      h('span', { class: `sq sev-${severity}`, 'aria-hidden': 'true' }),
+      h('b', { class: 'sev' }, SEVERITY_WORDS[severity]),
+      h('code', { class: 'where' }, f.path),
+      h('span', { class: 'found-by' }, f.security ? `${f.id} · security` : f.id),
+    ),
+    h('h3', { class: 'finding-title' }, f.title),
+    dismissed
+      ? h(
+          'p',
+          { class: 'finding-note' },
+          'Dismissed by you ',
+          timeNode(f.dismissed.at, now, undefined, true),
+          `: ${f.dismissed.reason}`,
+        )
+      : null,
+    f.raised === null ? null : h('p', { class: 'finding-note' }, RAISED_WORDS[f.raised]),
+    h(
+      'div',
+      { class: 'finding-actions' },
+      githubUrl(doc.repo, doc.number) === null
+        ? null
+        : findingButton(
+            dismissed ? 'undismiss-finding' : 'dismiss-finding',
+            `${dismissed ? 'undismiss' : 'dismiss'}-${f.id}`,
+            pull,
+            seen,
+          ),
+    ),
+  )
+}
+
+/** A dismissal the newest review no longer shows: it can still be undone. */
+function goneCard(g, doc, head, now) {
+  return h(
+    'article',
+    {
+      class: 'finding hold dismissed',
+      'data-finding-card': g.id,
+      'data-repo': doc.repo,
+      'data-number': String(doc.number),
+      'data-finding': g.id,
+      'data-head': head,
+      'data-ref': g.ref,
+      'data-dismissed': 'yes',
+    },
+    h('h3', { class: 'finding-title' }, g.title),
+    h(
+      'p',
+      { class: 'finding-note' },
+      'Dismissed by you ',
+      timeNode(g.at, now, undefined, true),
+      `: ${g.reason}. The newest review did not report it again.`,
+    ),
+    h(
+      'div',
+      { class: 'finding-actions' },
+      githubUrl(doc.repo, doc.number) === null
+        ? null
+        : findingButton(
+            'undismiss-finding',
+            `undismiss-${g.id}`,
+            { repo: doc.repo, number: doc.number },
+            {
+              id: g.id,
+              head,
+              ref: g.ref,
+            },
+          ),
+    ),
+  )
+}
+
+/**
+ * The findings that hold the approval in the newest review, each with Dismiss (or Undo when it is dismissed), and the
+ * dismissals the newest review no longer shows. Null when the pull request has none of either.
+ */
+function holdingBlock(doc, now) {
+  const found = doc.findings ?? null
+  if (found === null || !Array.isArray(found.holding) || !Array.isArray(found.gone)) return null
+  if (found.holding.length === 0 && found.gone.length === 0) return null
+  const open = found.holding.filter((f) => f.dismissed === null).length
+  return h(
+    'section',
+    { class: 'panel holding-block', 'aria-labelledby': 'holding-h' },
+    h(
+      'div',
+      { class: 'review-title' },
+      h('h2', { id: 'holding-h' }, 'Findings holding the approval'),
+      h(
+        'span',
+        { class: 'note' },
+        found.holding.length === 0
+          ? 'none in the newest review'
+          : `${open} of ${found.holding.length} still hold it · commit ${short(found.head)}`,
+      ),
+    ),
+    found.holding.map((f) => holdingCard(f, doc, found.head, now)),
+    found.gone.length === 0
+      ? null
+      : [
+          h('p', { class: 'panel-text quiet' }, 'Dismissed, and not in the newest review:'),
+          found.gone.map((g) => goneCard(g, doc, found.head, now)),
+        ],
   )
 }
 
@@ -443,6 +576,7 @@ function detailPanels(doc, now, empty, waiting) {
               ),
         ),
         detail === null ? null : reviewBlock(doc, detail),
+        holdingBlock(doc, now),
         records,
       ),
       detail === null
