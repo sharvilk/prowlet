@@ -17,7 +17,12 @@ import type { PrState } from '../../src/core/prState.js'
 import { readPrState } from '../../src/core/prStateReader.js'
 import type { PostSettings } from '../../src/core/watch-scope.js'
 import { WITHDRAW_MESSAGES } from '../../src/core/withdraw.js'
-import type { NewJob, OutcomeKind, WatchStore } from '../../src/core/watch-ports.js'
+import type {
+  NewJob,
+  NewReviewRecord,
+  OutcomeKind,
+  WatchStore,
+} from '../../src/core/watch-ports.js'
 import { openWatchStore } from '../../src/ports/watch-store.js'
 import { fixedClock } from '../fakes.js'
 import { clearState } from '../approvalFixtures.js'
@@ -49,6 +54,8 @@ const SETTINGS: PostSettings = {
   acceptStaleApproval: false,
   holdForOthers: true,
   approveRequiresFullRead: true,
+  loweredHoldsApproval: false,
+  refutedHoldsApproval: 'lens',
   skipLabels: ['no-ai-review'],
   skipAuthors: [],
 }
@@ -552,6 +559,113 @@ describe('re-deciding a review held back by the state alone', () => {
     assert.equal(after.approved, 0)
     assert.deepEqual(r.w.approved(), [])
     assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+  })
+
+  describe('a hold whose review set a dismissed finding aside', () => {
+    const KEY = 'src/a.ts|correctness|the loop skips the last row'
+    /** The record a review that set one dismissed finding aside leaves: the finding, kept. */
+    const recordFor = (jobId: number): NewReviewRecord => ({
+      jobId,
+      repo: REPO,
+      number: 2,
+      headSha: OLD,
+      baseSha: sha(0xb1),
+      gate: 'PASS',
+      reasons: [],
+      findingsText: '',
+      findings: [
+        {
+          id: 'f1',
+          severity: 'major',
+          category: 'correctness',
+          file: 'src/a.ts',
+          line: 11,
+          endLine: null,
+          text: 'The loop skips the last row\nThe final page is never shown.',
+          kept: true,
+          lens: 'correctness',
+          verdict: 'confirmed',
+        },
+      ],
+      draftText: null,
+      coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+      lenses: [],
+      postedKind: 'comment',
+      reviewId: 3131,
+      model: null,
+      costUsd: null,
+      costPartial: false,
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      createdAt: T0 - 40_000,
+    })
+    const dismiss = (): void =>
+      void store.dismissFinding({
+        repo: REPO,
+        number: 2,
+        fingerprint: KEY,
+        title: 'The loop skips the last row',
+        reason: 'by design',
+        severity: 'major',
+        security: false,
+        headSha: OLD,
+        now: T0 - 45_000,
+      })
+
+    it('control: with the dismissal standing, the held approval goes out once the checks pass', async () => {
+      const r = rig()
+      const job = hold()
+      store.saveReviewRecord(recordFor(job))
+      dismiss()
+      r.mutable.state = clearState(OLD, { checks: 'pending' })
+      await headMovePass(r.deps)
+      r.mutable.state = clearState(OLD)
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 1)
+    })
+
+    it('an undone dismissal ends the hold: no approval once the checks pass, and the hold is settled', async () => {
+      const r = rig()
+      const job = hold()
+      store.saveReviewRecord(recordFor(job))
+      dismiss()
+      r.mutable.state = clearState(OLD, { checks: 'pending' })
+      await headMovePass(r.deps)
+      assert.equal(store.revokeDismissal(REPO, 2, KEY, T0 - 1000), true)
+      r.mutable.state = clearState(OLD)
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 0)
+      assert.deepEqual(r.w.approved(), [])
+      assert.equal(store.listApprovalHolds(null, Number.MAX_SAFE_INTEGER).length, 0)
+      assert.ok(
+        store
+          .listEvents(20)
+          .some((e) => e.detail.includes('a finding you had dismissed no longer is dismissed')),
+      )
+    })
+
+    it('a dismissal that no longer reaches its finding (dismissed as a minor, a major now) ends the hold too', async () => {
+      const r = rig()
+      const job = hold()
+      store.saveReviewRecord(recordFor(job))
+      store.dismissFinding({
+        repo: REPO,
+        number: 2,
+        fingerprint: KEY,
+        title: 'The loop skips the last row',
+        reason: 'it was minor',
+        severity: 'minor',
+        security: false,
+        headSha: OLD,
+        now: T0 - 45_000,
+      })
+      r.mutable.state = clearState(OLD)
+      const done = await headMovePass(r.deps)
+      assert.equal(done.approved, 0)
+      assert.deepEqual(r.w.approved(), [])
+    })
   })
 
   it('a conflict resolved on the same head approves; a conflict that stays does not', async () => {

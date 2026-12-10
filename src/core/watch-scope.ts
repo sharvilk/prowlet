@@ -86,6 +86,10 @@ export type PostSettings = {
   holdForOthers: boolean
   /** The repository's `approve_requires_full_read` (default true). */
   approveRequiresFullRead: boolean
+  /** The repository's `lowered_holds_approval`: which earlier findings held an approval back (read again for a held approval). */
+  loweredHoldsApproval: boolean
+  /** The repository's `refuted_holds_approval`. */
+  refutedHoldsApproval: RefutedHolds
   skipLabels: readonly string[]
   skipAuthors: readonly string[]
 }

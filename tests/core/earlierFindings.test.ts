@@ -2241,6 +2241,27 @@ describe('a finding the owner dismissed', () => {
       assert.equal(panel.dismissed?.length, 1)
     })
 
+    it('is kept when the review reports only a nit with the same title and another body, so an undo makes the major hold again', async () => {
+      const { panel } = await review({
+        earlier: split().open,
+        followup: { answers: [] },
+        found: [{ ...sameProblem, severity: 'nit', body: 'A different remark about wording.' }],
+        options: { dismissed: dismissedMajor, dismissedEarlier: split().aside },
+      })
+      assert.equal(panel.dismissed?.length, 1, 'the dismissed major is still in the review')
+      assert.equal(panel.dismissed?.[0]?.finding.severity, 'major')
+      const stored = recordOf(panel)
+      // undone: nothing dismissed any more
+      const earlier = earlierFindingsOf({ findings: stored.findings, coverage: stored.coverage })
+      assert.ok(
+        earlier.some((finding) => finding.severity === 'major'),
+        'the major is an earlier finding again',
+      )
+      const next = await review({ earlier, followup: { answers: [] } })
+      assert.equal(next.panel.blocking.length, 1)
+      assert.equal(decisionOf(next.panel).kind, 'comment')
+    })
+
     it('is not added beside a finding of this review that the dismissal does not reach', async () => {
       const minor = new Map([
         [KEY, { at: DISMISSED_AT, severity: 'minor' as const, security: false }],
@@ -2313,7 +2334,7 @@ describe('what is posted about a dismissed finding', () => {
     assert.doesNotMatch(body, /Since the last review/)
     assert.match(
       step.notification?.summary ?? '',
-      /You dismissed a finding this review met again; it does not hold the approval\./,
+      /A finding you dismissed is listed; it does not hold the approval\./,
     )
   })
 
@@ -2328,7 +2349,7 @@ describe('what is posted about a dismissed finding', () => {
     const step = await t.step()
     assert.match(
       step.notification?.summary ?? '',
-      /You dismissed 2 findings this review met again, including a blocker and a security finding; they do not hold the approval\./,
+      /2 findings you dismissed are listed, including a blocker and a security finding; they do not hold the approval\./,
     )
   })
 
@@ -2363,7 +2384,7 @@ describe('what is posted about a dismissed finding', () => {
     assert.match(body, /- and 3 more/)
     assert.match(
       step.notification?.summary ?? '',
-      new RegExp(`You dismissed ${MAX_DISMISSED_LISTED + 3} findings this review met again`),
+      new RegExp(`${MAX_DISMISSED_LISTED + 3} findings you dismissed are listed`),
     )
   })
 
@@ -2385,7 +2406,7 @@ describe('what is posted about a dismissed finding', () => {
     const step = await t.step()
     assert.match(
       step.notification?.summary ?? '',
-      /You dismissed 3 findings this review met again, including 2 blockers and 2 security findings; they do not hold the approval\./,
+      /3 findings you dismissed are listed, including 2 blockers and 2 security findings; they do not hold the approval\./,
     )
   })
 

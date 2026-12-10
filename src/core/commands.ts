@@ -132,7 +132,8 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: 'dismiss-finding',
-    synopsis: 'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>]',
+    synopsis:
+      'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]',
     summary:
       "say one finding is not a problem: it stops holding that pull request's approval, on this Mac only, and a review of it is queued",
     handler: dismissFindingCommand,

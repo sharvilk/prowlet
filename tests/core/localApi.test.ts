@@ -140,7 +140,11 @@ function rig(options: { login?: boolean; pages?: PageFiles | null; lock?: LockPo
       id: string,
       reason: string,
       seen: { head: string; ref: string },
-    ) => recorded.actions.dismissFinding(repo, number, id, reason, seen).then(() => actionResult),
+      includeSameTitle: boolean,
+    ) =>
+      recorded.actions
+        .dismissFinding(repo, number, id, reason, seen, includeSameTitle)
+        .then(() => actionResult),
     undismissFinding: (
       repo: string,
       number: number,
@@ -2290,6 +2294,25 @@ describe('the finding actions', () => {
       `undismiss-finding acme/api#412 D1 ${SEEN}`,
     ])
     assert.deepEqual(r.refusals, [])
+  })
+
+  it('passes includeSameTitle on to the command, and refuses a value that is not a boolean', async () => {
+    const r = rig()
+    const on = await r.handle(act(DISMISS, { ...GOOD, includeSameTitle: true }))
+    assert.equal(on.status, 200)
+    const off = await r.handle(act(DISMISS, { ...GOOD, includeSameTitle: false }))
+    assert.equal(off.status, 200)
+    assert.deepEqual(r.actionCalls, [
+      `dismiss-finding acme/api#412 F1 by design ${SEEN} include-same-title`,
+      `dismiss-finding acme/api#412 F1 by design ${SEEN}`,
+    ])
+    for (const bad of ['yes', 1, null]) {
+      const refused = await r.handle(act(DISMISS, { ...GOOD, includeSameTitle: bad }))
+      assert.equal(refused.status, 400, String(bad))
+    }
+    const undo = await r.handle(act(UNDISMISS, { ...UNDO, includeSameTitle: true }))
+    assert.equal(undo.status, 400, 'an undo takes no such field')
+    assert.equal(r.actionCalls.length, 2)
   })
 
   it('finds the repository by its lower-case key, and answers a refusing command with 422', async () => {

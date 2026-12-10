@@ -159,6 +159,11 @@ export type PublishStepInput = {
   pausedNow: () => boolean
   /** The configuration file read afresh for this repository; null when it cannot be read. Asked right before a Comment or an approval is posted. */
   readPostSettings: () => Promise<PostSettings | null>
+  /**
+   * Whether every finding this review set aside as dismissed is still dismissed now; asked again right before an
+   * approval is written, so an undo made while the review ran stops the approval. Absent when nothing was set aside.
+   */
+  dismissalsStandNow?: () => boolean
   /** What an approval needs besides the review. */
   approval: ApprovalStepInput
   /** Builds the review writer. Called only when a review is about to be written, never in a dry run. */
@@ -281,7 +286,7 @@ function reachedClause(reached: readonly DismissedNote[], total: number): string
       ? [security === 1 ? 'a security finding' : `${security} security findings`]
       : []),
   ]
-  return `You dismissed ${total === 1 ? 'a finding' : `${total} findings`} this review met again${named.length === 0 ? '' : `, including ${named.join(' and ')}`}; ${total === 1 ? 'it does' : 'they do'} not hold the approval.`
+  return `${total === 1 ? 'A finding you dismissed is' : `${total} findings you dismissed are`} listed${named.length === 0 ? '' : `, including ${named.join(' and ')}`}; ${total === 1 ? 'it does' : 'they do'} not hold the approval.`
 }
 
 function raisedClause(raised: readonly DismissedNote[]): string {
@@ -794,6 +799,15 @@ async function approvalLook(
   live: LivePull,
 ): Promise<ApprovalHold | null> {
   if (!look.readable || look.ownerSwitch === null) return { why: 'unreadable' }
+  if (input.dismissalsStandNow !== undefined) {
+    let stands = false
+    try {
+      stands = input.dismissalsStandNow()
+    } catch {
+      // dismissals that cannot be read count as not standing: the approval waits
+    }
+    if (!stands) return { why: 'dismissal_undone' }
+  }
   let pin: string | null
   try {
     pin = input.approval.pinNow()

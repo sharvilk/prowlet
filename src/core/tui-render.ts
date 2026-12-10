@@ -603,8 +603,12 @@ function findingConfirmText(
   confirm: Extract<NonNullable<UiState['confirm']>, { id: string }>,
   width: number,
 ): string {
+  const also =
+    confirm.action === 'dismiss-finding' && confirm.siblings.length > 0
+      ? ` and ${confirm.siblings.join(', ')} (the same title)`
+      : ''
   const name = safe(
-    `${confirm.id} (${clip(safe(confirm.title), 40)}) of ${confirm.repo}#${confirm.number}`,
+    `${confirm.id} (${clip(safe(confirm.title), 40)})${also} of ${confirm.repo}#${confirm.number}`,
   )
   const room = Math.max(0, width - 2)
   const ending =

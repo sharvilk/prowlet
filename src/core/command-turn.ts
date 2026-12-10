@@ -48,7 +48,7 @@ import { APPROVAL_RESTART_SUMMARY, publishStep, stepEvents } from './publishStep
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { earlierFindingsOf, splitDismissedEarlier } from './earlierFindings.js'
 import type { DismissedFacts } from './earlierFindings.js'
-import { liveDismissals } from './findingDismissals.js'
+import { liveDismissals, stillSetAside } from './findingDismissals.js'
 import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
@@ -394,6 +394,8 @@ export async function postSettingsNow(
       acceptStaleApproval: settings.acceptStaleApproval,
       holdForOthers: settings.holdForOthers,
       approveRequiresFullRead: settings.approveRequiresFullRead,
+      loweredHoldsApproval: settings.loweredHoldsApproval,
+      refutedHoldsApproval: settings.refutedHoldsApproval,
       skipLabels: watch.skipLabels,
       skipAuthors: watch.skipAuthors,
     }
@@ -725,6 +727,15 @@ export async function claimAndReview(
         readPrState(publishHttp, repo, number, (ms) => context.ports.sleeper.sleep(ms, stop)),
       pausedNow: () => pausedNow(store),
       readPostSettings: () => postSettingsNow(state, target.repo),
+      ...((record.panel.dismissed ?? []).length === 0
+        ? {}
+        : {
+            dismissalsStandNow: () =>
+              stillSetAside(
+                record.panel.dismissed ?? [],
+                store.listDismissals(target.repo, job.number),
+              ),
+          }),
       notified,
       now: clock.now(),
       http: publishHttp,

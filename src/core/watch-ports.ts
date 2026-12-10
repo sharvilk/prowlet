@@ -453,6 +453,8 @@ export type WatchStore = NotificationStore & {
   approvalLogged(repo: string, number: number, headSha: string): boolean
   /** The holds that are due (`nextCheckAt` at or before `now`) and not settled, in due order; `limit` is a positive integer. */
   listApprovalHolds(limit: number | null, now: number): StoredApprovalHold[]
+  /** The pull request's holds that are not settled, due or not. */
+  listOpenApprovalHolds(repo: string, number: number): StoredApprovalHold[]
   /**
    * Whether the pull request has an open hold whose approval may be live, due or not: an `unconfirmed` one, or a `held`
    * one whose head already has its approval record (an earlier attempt that may have landed).

@@ -306,6 +306,8 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
           target.head,
           '--ref',
           target.ref,
+          // the question named the findings with the same title, so the answer covers them
+          ...(target.siblings.length > 0 ? ['--include-same-title'] : []),
         ])
         return
       }

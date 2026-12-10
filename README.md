@@ -659,8 +659,9 @@ What a dismissal does, for that pull request only:
 
 - The finding stops holding the approval. The next review does not carry it from the earlier review, and a finding of
   that review with the same fingerprint (the same file, category and title) does not hold either; the review still
-  posts it, with the day you dismissed it, so nothing is hidden: a posted Comment says "Dismissed by @<your login>"
-  and a private draft says "Dismissed by you". Your reason stays on this Mac and is never posted.
+  lists it, as one line with its severity, its path, its title and the day you dismissed it (never its explanation or
+  your reason): a posted Comment says "Dismissed by @<your login>" and a private draft says "Dismissed by you". Your
+  reason stays on this Mac and is never posted.
 - A dismissal remembers the severity of the finding you dismissed, whether it was a security finding (a security
   category, or a security lens reported it) and the head of the review it was made at. It reaches a later finding with
   the same fingerprint only when that one is rated the same or lower and is not a security finding unless the
@@ -671,20 +672,28 @@ What a dismissal does, for that pull request only:
 - A dismissal outlives a review that does not report the finding: the next review keeps it in the record it leaves
   (and a review that stops early does too), so undoing the dismissal makes the finding hold again at the next review.
 - Known limit: a different problem under the same title, in the same file and category, rated the same or lower, is set
-  aside by a dismissal of the first. It is still posted under the dismissed heading with its own text, so it is never
-  hidden.
+  aside by a dismissal of the first, and the review lists it only as the one dismissed line (severity, path, title), not
+  with its own text. So the command shows such findings beside the one you chose ("this also covers F1, which has the
+  same title in the same file") and refuses until you confirm with `--include-same-title`; the terminal UI names them
+  in its question and the local API takes `includeSameTitle`.
 - It queues a review of the head PRowlet knows, exactly as Review again does (`prowlet review`), so the pull request can
   be approved without waiting for a push. That review runs under every gate and setting an approval needs; a dismissal
-  never approves by itself. (Re-deciding from the stored review with no model pass is a later improvement.)
+  never approves by itself. (Re-deciding from the stored review with no model pass is a later improvement.) A review
+  that is already running when you dismiss reads the dismissals when it starts, so it does not use the change; the
+  command says so, and you ask again once it has finished.
 - A security finding or a blocker can be dismissed too. The posted text lists it as dismissed, and the notice you get
   names it ("You dismissed a blocker ...").
 - It is recorded in PRowlet's own state database with your reason, cleaned to one line, with secrets and home paths
   replaced and cut to 300 characters. Nothing is written on GitHub until the next review posts. Each dismissal and each
   undo is a line in `prowlet log`.
 
-`prowlet undismiss-finding acme/api#412 F2` undoes it: the next review holds the approval on that finding again. The
+`prowlet undismiss-finding acme/api#412 F2` undoes it: the next review holds the approval on that finding again. Like a
+dismissal it queues a review, and it settles any approval held back for the review that had set the finding aside, so a
+pull request whose checks later pass is not approved on a dismissal that is gone (the same is checked again when the
+held approval is re-decided, and right before a review that was already running writes its approval: it posts its
+Comment instead). It undoes a live dismissal even when that no longer reaches its finding. The
 ids are positions in the newest review record, so the terminal UI and the window send the head of that record and the
-finding's own code (`ref`, a short code of its fingerprint) with the id, and the command refuses, changing nothing,
+finding's own code (`ref`, a short code of its fingerprint, severity and security flag, so a finding re-rated since refuses) with the id, and the command refuses, changing nothing,
 when either no longer matches: "the findings of acme/api#412 changed since you looked; run `prowlet findings
 acme/api#412` again". By hand, `--head <sha>` and `--ref <code>` can be added to either command; both are optional. The
 terminal UI also closes an open question or a reason being typed when the record's head changes. A
@@ -699,7 +708,7 @@ with the "changed since you looked" sentence; dismissing a `D` id exits 1 with `
 longer shows; undo it with `prowlet undismiss-finding acme/api#412 D1``; dismissing a finding that is already
 dismissed changes nothing; undoing one that is not dismissed exits 1. In the terminal UI, open a pull request and press `[` or `]` to choose a finding, `x` to dismiss
 it (type why on one line, press Enter, then answer `y`/`n`) and `u` to undo (asks `y`/`n`); the window's button follows
-the new window designs and calls the local API below.
+the new window designs and will call the local API below (the button is not built yet).
 
 ## The terminal UI
 

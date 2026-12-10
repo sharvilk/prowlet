@@ -4,11 +4,14 @@
 //
 //   findings <owner/repo#N>                          the newest review record's holding findings, F1, F2, ... and the dismissed ones
 //   dismiss-finding <owner/repo#N> F2 --reason "..." F2 stops holding the approval of that pull request; a review of it is queued
-//   undismiss-finding <owner/repo#N> F2              F2 holds again (an id D1 names a dismissal the newest record no longer shows)
+//   undismiss-finding <owner/repo#N> F2              F2 holds again (an id D1 names a dismissal the newest record no longer shows);
+//                                                    a review of it is queued and any approval held back for it is settled
 //
 // Ids are positions in the newest review record, so the terminal and the window also send `--head <sha>` (the head of
-// that record) and `--ref <code>` (the finding's `ref`, a short code of its fingerprint) with the id; when either no
-// longer matches, the command refuses and changes nothing. Typed by hand, both are optional.
+// that record) and `--ref <code>` (the finding's `ref`, a short code of its fingerprint, severity and security flag)
+// with the id; when either no longer matches, the command refuses and changes nothing. Typed by hand, both are optional.
+// A dismissal reaches every holding finding with the same title in the same file; when it would reach others than the
+// one chosen, the command names them and refuses unless `--include-same-title` says the owner saw that.
 //
 // A dismissal is for that pull request only. Each dismissal and each undo writes one line to `prowlet log` (fixed
 // words and the id, never the finding's text).
@@ -24,7 +27,13 @@ import {
   usage,
   withState,
 } from './command-common.js'
-import { cleanReason, entryById, findingsViewOf, holdSettingsOf } from './findingDismissals.js'
+import {
+  cleanReason,
+  entryById,
+  findingsViewOf,
+  holdSettingsOf,
+  holdingKeysOf,
+} from './findingDismissals.js'
 import type { FindingsView, GoneDismissal, HoldingFinding } from './findingDismissals.js'
 import { shortSha } from './history.js'
 import { cleanLine } from './notifyEvent.js'
@@ -33,7 +42,7 @@ import { formatLocal } from './zonedTime.js'
 
 const FINDINGS_SYNOPSIS = 'findings <owner/repo#N>'
 const DISMISS_SYNOPSIS =
-  'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>]'
+  'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]'
 const UNDISMISS_SYNOPSIS = 'undismiss-finding <owner/repo#N> <id> [--head <sha> --ref <code>]'
 
 export const FINDING_DISMISSED_LOG = (id: string): string =>
@@ -117,18 +126,34 @@ type Seen = { head?: string; ref?: string }
 
 type Parsed = { ref: Pull; id: string; flags: Map<string, string> }
 
-/** The pull request, the id and the `--flag value` pairs after them, or null when the arguments are anything else. */
-function parseFindingArgs(args: readonly string[], flags: readonly string[]): Parsed | null {
+const INCLUDE_SAME_TITLE = '--include-same-title'
+
+/**
+ * The pull request, the id and the flags after them: `--flag value` pairs, and the `bare` flags that stand alone.
+ * Null when the arguments are anything else.
+ */
+function parseFindingArgs(
+  args: readonly string[],
+  flags: readonly string[],
+  bare: readonly string[] = [],
+): Parsed | null {
   const [text, id, ...rest] = args
-  if (text === undefined || id === undefined || rest.length % 2 !== 0) return null
+  if (text === undefined || id === undefined) return null
   const ref = parsePullRef(text)
   if (ref === null) return null
   const given = new Map<string, string>()
-  for (let at = 0; at < rest.length; at += 2) {
+  for (let at = 0; at < rest.length;) {
     const flag = rest[at] as string
-    const value = rest[at + 1] as string
-    if (!flags.includes(flag) || given.has(flag)) return null
+    if (given.has(flag)) return null
+    if (bare.includes(flag)) {
+      given.set(flag, 'yes')
+      at += 1
+      continue
+    }
+    const value = rest[at + 1]
+    if (!flags.includes(flag) || value === undefined) return null
     given.set(flag, value)
+    at += 2
   }
   return { ref, id, flags: given }
 }
@@ -179,8 +204,47 @@ const seenOf = (flags: ReadonlyMap<string, string>): Seen => ({
   ...(flags.has('--ref') ? { ref: flags.get('--ref') as string } : {}),
 })
 
+/** Asks for a review of the pull request as the owner's ask, and says in one clause what came of it. */
+async function queueReview(
+  context: CommandContext,
+  config: ProwletConfig,
+  store: WatchStore,
+  ref: Pull,
+): Promise<string> {
+  const running = store
+    .listJobs()
+    .some((job) => job.repo === ref.repo && job.number === ref.number && job.state === 'reviewing')
+  const answered: string[] = []
+  const code = await askReview(
+    {
+      ...context,
+      args: [],
+      io: { out: (text) => answered.push(text), err: (text) => answered.push(text) },
+    },
+    config,
+    store,
+    ref,
+  )
+  const review = answered
+    .join(' ')
+    .replace(/^prowlet: /, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  // A review reads the dismissals when it starts, so one already running does not use this change.
+  const note = running
+    ? `; that review started before this change and does not use it, so ask again with \`prowlet review ${label(ref)}\` once it has finished`
+    : ''
+  return code === EXIT_OK
+    ? `asking for a review of it: ${review}${note}`
+    : `no review could be queued (${review}); ask for one with \`prowlet review ${label(ref)}\``
+}
+
 export async function dismissFindingCommand(context: CommandContext): Promise<number> {
-  const given = parseFindingArgs(context.args, ['--reason', '--head', '--ref'])
+  const given = parseFindingArgs(
+    context.args,
+    ['--reason', '--head', '--ref'],
+    [INCLUDE_SAME_TITLE],
+  )
   const text = given?.flags.get('--reason')
   if (given === null || text === undefined) return usage(context, DISMISS_SYNOPSIS)
   const { ref, id } = given
@@ -206,6 +270,13 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
         context.io.out(`${shown} is already dismissed; nothing changed\n`)
         return EXIT_OK
       }
+      const alsoCovers = `${finding.siblings.join(', ')}, which ${finding.siblings.length === 1 ? 'has' : 'have'} the same title in the same file`
+      if (finding.siblings.length > 0 && !given.flags.has(INCLUDE_SAME_TITLE)) {
+        context.io.err(
+          `prowlet: ${shown}: this dismissal also covers ${alsoCovers}; if that is what you mean, add ${INCLUDE_SAME_TITLE}\n`,
+        )
+        return EXIT_FAILED
+      }
       // An earlier dismissal that no longer reaches this finding is replaced by one at its present rating.
       if (finding.raised !== null) store.revokeDismissal(ref.repo, ref.number, finding.key, now)
       store.dismissFinding({
@@ -229,61 +300,74 @@ export async function dismissFindingCommand(context: CommandContext): Promise<nu
         },
         now,
       )
-      const answered: string[] = []
-      const code = await askReview(
-        {
-          ...context,
-          args: [],
-          io: { out: (text) => answered.push(text), err: (text) => answered.push(text) },
-        },
-        config,
-        store,
-        ref,
-      )
-      const review = answered
-        .join(' ')
-        .replace(/^prowlet: /, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-      const queued =
-        code === EXIT_OK
-          ? `asking for a review of it: ${review}`
-          : `no review could be queued (${review}); ask for one with \`prowlet review ${label(ref)}\``
+      const queued = await queueReview(context, config, store, ref)
+      const covers = finding.siblings.length > 0 ? ` (it also covers ${alsoCovers})` : ''
       context.io.out(
-        `dismissed ${shown} on this Mac only: the next review of it will not hold the approval on it; ${NOT_ON_GITHUB}; ${queued}\n`,
+        `dismissed ${shown}${covers} on this Mac only: the next review of it will not hold the approval on it; ${NOT_ON_GITHUB}; ${queued}\n`,
       )
       return EXIT_OK
     },
   )
 }
 
+/** Settles the held approvals of a pull request whose review set the finding aside: the dismissal that let it approve is gone. */
+function settleHeldApprovals(
+  config: ProwletConfig,
+  store: WatchStore,
+  ref: Pull,
+  key: string,
+  now: number,
+): void {
+  const record = store.getLatestReviewRecord(ref.repo, ref.number)
+  if (record === null || !holdingKeysOf(record, holdSettingsOf(config, ref.repo)).has(key)) return
+  for (const hold of store.listOpenApprovalHolds(ref.repo, ref.number)) {
+    // A hold whose approval record exists may already be on GitHub: the head-move pass looks for it and posts no other.
+    if (
+      hold.kind === 'held' &&
+      hold.jobId === record.jobId &&
+      !store.approvalLogged(hold.repo, hold.number, hold.headSha)
+    ) {
+      store.settleApprovalHold(hold.jobId, now)
+    }
+  }
+}
+
 export async function undismissFindingCommand(context: CommandContext): Promise<number> {
   const given = parseFindingArgs(context.args, ['--head', '--ref'])
   if (given === null) return usage(context, UNDISMISS_SYNOPSIS)
   const { ref, id } = given
-  return withEntry(context, ref, id, seenOf(given.flags), true, async ({ store, view, entry }) => {
-    const key = entry.kind === 'holding' ? entry.finding.key : entry.entry.key
-    const shownId = entry.kind === 'holding' ? entry.finding.id : entry.entry.id
-    const title = entry.kind === 'holding' ? entry.finding.title : entry.entry.title
-    const dismissed = entry.kind === 'holding' ? entry.finding.dismissed !== null : true
-    const now = context.ports.clock.now()
-    if (!dismissed || !store.revokeDismissal(ref.repo, ref.number, key, now)) {
-      context.io.err(`prowlet: ${shownId} (${title}) of ${label(ref)} is not dismissed\n`)
-      return EXIT_FAILED
-    }
-    store.addEvent(
-      {
-        kind: 'finding_undismissed',
-        repo: ref.repo,
-        number: ref.number,
-        headSha: view.head,
-        detail: FINDING_UNDISMISSED_LOG(shownId),
-      },
-      now,
-    )
-    context.io.out(
-      `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: the next review of it holds the approval on it again; ${NOT_ON_GITHUB}\n`,
-    )
-    return EXIT_OK
-  })
+  return withEntry(
+    context,
+    ref,
+    id,
+    seenOf(given.flags),
+    true,
+    async ({ config, store, view, entry }) => {
+      const key = entry.kind === 'holding' ? entry.finding.key : entry.entry.key
+      const shownId = entry.kind === 'holding' ? entry.finding.id : entry.entry.id
+      const title = entry.kind === 'holding' ? entry.finding.title : entry.entry.title
+      const now = context.ports.clock.now()
+      // A live row is undone whether or not it still reaches its finding: one that does not reach it is still in the way.
+      if (!store.revokeDismissal(ref.repo, ref.number, key, now)) {
+        context.io.err(`prowlet: ${shownId} (${title}) of ${label(ref)} is not dismissed\n`)
+        return EXIT_FAILED
+      }
+      store.addEvent(
+        {
+          kind: 'finding_undismissed',
+          repo: ref.repo,
+          number: ref.number,
+          headSha: view.head,
+          detail: FINDING_UNDISMISSED_LOG(shownId),
+        },
+        now,
+      )
+      settleHeldApprovals(config, store, ref, key, now)
+      const queued = await queueReview(context, config, store, ref)
+      context.io.out(
+        `undid the dismissal of ${shownId} (${title}) of ${label(ref)}: the next review of it holds the approval on it again; ${NOT_ON_GITHUB}; ${queued}\n`,
+      )
+      return EXIT_OK
+    },
+  )
 }

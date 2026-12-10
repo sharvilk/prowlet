@@ -157,7 +157,7 @@ export type HoldSettings = {
  * their bodies are the same; otherwise they stay separate, so each needs its own cited fix. That is the
  * findings above a nit that stood, the questions, the findings the verifier refuted when `refuted_holds_approval` says a
  * refuted one still holds (the publication policy's own rule), and the nits a correction lowered when
- * `lowered_holds_approval` says they hold. Each fingerprint is listed once, most severe first. The owner's dismissals
+ * `lowered_holds_approval` says they hold. Most severe first. A fingerprint can be listed more than once, when two findings with it have different bodies. The owner's dismissals
  * are not applied here (see `splitDismissedEarlier`), so the findings view can still list a dismissed finding.
  */
 export function earlierFindingsOf(
@@ -490,18 +490,26 @@ export function splitDismissedEarlier(
   return { open: open.map((finding, index) => ({ ...finding, id: `E${index + 1}` })), aside }
 }
 
-/** The dismissed earlier findings that this review did not meet again: one that shares a fingerprint with a finding already in the lists or set aside is left out, so the record keeps each once. */
+/**
+ * The dismissed earlier findings that this review did not meet again: one is left out only when a finding already in
+ * the lists or set aside has its fingerprint and its body, so the record keeps each once. A finding with the same title
+ * and another body (a nit, a lowered nit that does not hold, a different problem) is not the same finding, and the
+ * dismissed one stays in the record, so undoing the dismissal makes it hold at the next review.
+ */
 export function unmetDismissedEarlier(
   aside: readonly DismissedFinding[],
   lists: ReviewLists,
   already: readonly DismissedFinding[],
 ): DismissedFinding[] {
-  const seen = new Set(
-    [...lists.blocking, ...lists.dropped, ...lists.nits, ...already.map((one) => one.finding)].map(
-      fingerprintOfFinding,
-    ),
-  )
-  return aside.filter((one) => !seen.has(fingerprintOfFinding(one.finding)))
+  const sameThing = (a: PanelFinding, b: PanelFinding): boolean =>
+    fingerprintOfFinding(a) === fingerprintOfFinding(b) && bodyWords(a.body) === bodyWords(b.body)
+  const seen = [
+    ...lists.blocking,
+    ...lists.dropped,
+    ...lists.nits,
+    ...already.map((one) => one.finding),
+  ]
+  return aside.filter((one) => !seen.some((finding) => sameThing(finding, one.finding)))
 }
 
 /**

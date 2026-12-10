@@ -12,11 +12,12 @@
 // higher than the one dismissed, or a security finding the dismissed one was not, is not reached and holds as usual.
 // Undoing it (`revokedAt` set) puts both back.
 
-import { dismissalReach, earlierFindingsOf } from './earlierFindings.js'
+import { dismissalReach, earlierFindingsOf, fingerprintOf } from './earlierFindings.js'
 import type { ProwletConfig } from './config.js'
 import type { EarlierKind, HoldSettings } from './earlierFindings.js'
 import { isSecurityFinding } from './findings.js'
 import type { Category, Severity } from './findings.js'
+import type { DismissedFinding } from './panelResult.js'
 import { cleanLine } from './notifyEvent.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
 import type { StoredDismissal, StoredReviewRecord } from './watch-ports.js'
@@ -33,11 +34,16 @@ export const isFindingId = (text: string): boolean => FINDING_ID_TEXT.test(text)
 
 const FINDING_ID = /^[Ff]([1-9][0-9]{0,3})$/
 
-/** A short code for a finding's fingerprint (32-bit FNV-1a, 8 hex digits): what an action carries to say which finding the owner was looking at. It guards against a changed list, not against anyone. */
-export function refOf(fingerprint: string): string {
+/**
+ * A short code for a finding as the owner saw it (32-bit FNV-1a, 8 hex digits, over its fingerprint, severity and
+ * security flag): what an action carries to say which finding the owner was looking at, so a finding re-rated or
+ * flagged as security since refuses. It guards against a changed list, not against anyone.
+ */
+export function refOf(fingerprint: string, severity: Severity, security: boolean): string {
+  const text = `${fingerprint}|${severity}|${security ? 'security' : 'plain'}`
   let hash = 0x811c9dc5
-  for (let i = 0; i < fingerprint.length; i++) {
-    hash = Math.imul(hash ^ fingerprint.charCodeAt(i), 0x01000193) >>> 0
+  for (let i = 0; i < text.length; i++) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0
   }
   return hash.toString(16).padStart(8, '0')
 }
@@ -54,12 +60,14 @@ export type HoldingFinding = {
   kind: EarlierKind
   /** It is a security finding (security category or lens). */
   security: boolean
-  /** `refOf` its fingerprint. */
+  /** `refOf` its fingerprint, severity and security flag. */
   ref: string
   /** The live dismissal that reaches this finding, or null. */
   dismissed: { reason: string; at: number } | null
   /** A live dismissal exists but does not reach it: this finding is rated higher than the one dismissed, or is a security finding the dismissed one was not. */
   raised: 'severity' | 'security' | null
+  /** The ids of the other holding findings a dismissal of this one would also reach: the same title in the same file and category, rated the same or lower, with another body. */
+  siblings: string[]
 }
 
 /** The dismissals that stand: the ones not undone, by fingerprint. */
@@ -80,7 +88,8 @@ export function holdingFindingsOf(
   dismissals: readonly StoredDismissal[],
 ): HoldingFinding[] {
   const live = liveDismissals(dismissals)
-  return earlierFindingsOf(record, settings).map((finding, index) => {
+  const earlier = earlierFindingsOf(record, settings)
+  return earlier.map((finding, index) => {
     const dismissal = live.get(finding.key)
     const security = isSecurityFinding(finding.category, finding.lens)
     const reach =
@@ -96,21 +105,74 @@ export function holdingFindingsOf(
       title: finding.title,
       kind: finding.kind,
       security,
-      ref: refOf(finding.key),
+      ref: refOf(finding.key, finding.severity, security),
       dismissed:
         dismissal === undefined || reach !== 'covers'
           ? null
           : { reason: dismissal.reason, at: dismissal.dismissedAt },
       raised: reach === 'covers' ? null : reach,
+      siblings: earlier
+        .map((other, at) => ({ other, id: `F${at + 1}` }))
+        .filter(
+          ({ other, id }) =>
+            other.key === finding.key &&
+            id !== `F${index + 1}` &&
+            dismissalReach(
+              { severity: finding.severity, security },
+              { severity: other.severity, security: isSecurityFinding(other.category, other.lens) },
+            ) === 'covers',
+        )
+        .map(({ id }) => id),
     }
   })
+}
+
+/**
+ * Whether a review record has a finding that holds the approval and that no live dismissal reaches now. A review that
+ * approved (or would have) because the owner dismissed every finding it holds leaves a record like that once one of
+ * the dismissals is undone, or no longer reaches its finding.
+ */
+export function holdsWithoutDismissal(
+  record: Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>,
+  settings: HoldSettings,
+  dismissals: readonly StoredDismissal[],
+): boolean {
+  return holdingFindingsOf(record, settings, dismissals).some(
+    (finding) => finding.dismissed === null,
+  )
+}
+
+/** Whether every finding a review set aside is still dismissed, and the dismissal still reaches it, in the dismissals as they are now. */
+export function stillSetAside(
+  aside: readonly DismissedFinding[],
+  dismissals: readonly StoredDismissal[],
+): boolean {
+  const live = liveDismissals(dismissals)
+  return aside.every(({ finding }) => {
+    const dismissal = live.get(fingerprintOf(finding.path, finding.category, finding.title))
+    return (
+      dismissal !== undefined &&
+      dismissalReach(dismissal, {
+        severity: finding.severity,
+        security: isSecurityFinding(finding.category, finding.lens),
+      }) === 'covers'
+    )
+  })
+}
+
+/** The fingerprints of the findings that hold the approval in a review record: the ones a review that approved set aside. */
+export function holdingKeysOf(
+  record: Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>,
+  settings: HoldSettings,
+): Set<string> {
+  return new Set(earlierFindingsOf(record, settings).map((finding) => finding.key))
 }
 
 /** A live dismissal whose finding is no longer in the newest review record (a later review did not report it again). */
 export type GoneDismissal = {
   id: string
   key: string
-  /** `refOf` its fingerprint. */
+  /** `refOf` its fingerprint and the severity and security flag it was dismissed at. */
   ref: string
   title: string
   reason: string
@@ -154,7 +216,7 @@ export function findingsViewOf(
     .map((entry, index): GoneDismissal => ({
       id: `D${index + 1}`,
       key: entry.fingerprint,
-      ref: refOf(entry.fingerprint),
+      ref: refOf(entry.fingerprint, entry.severity, entry.security),
       title: cleanLine(entry.title, SHOWN_MAX),
       reason: cleanLine(entry.reason, REASON_MAX),
       at: entry.dismissedAt,

@@ -1007,6 +1007,36 @@ describe('prowlet tui: dismissing a finding', () => {
     await rig.stop()
   })
 
+  it('names the findings with the same title in the question, and a y dismisses them together', async () => {
+    seedPull()
+    store.saveReviewRecord({
+      ...record,
+      jobId: 99,
+      createdAt: T0 - HOUR + 1000,
+      findings: [
+        finding({ id: 'a' }),
+        finding({ id: 'b', text: 'The loop skips the last row\nA second, separate problem.' }),
+      ],
+    })
+    const rig = await start()
+    await opened(rig)
+    rig.screen.resize(120, 40)
+    rig.screen.press('\r')
+    await shows(rig, 'F2 major')
+    rig.screen.press(']')
+    rig.screen.press('x')
+    rig.screen.press('twins')
+    rig.screen.press('\r')
+    await shows(
+      rig,
+      'Dismiss F2 (The loop skips the last row) and F1 (the same title) of acme/api#412',
+    )
+    rig.screen.press('y')
+    await shows(rig, '(it also covers F1, which has the same title in the same file)')
+    assert.equal(store.listDismissals('acme/api', 412).length, 1)
+    await rig.stop()
+  })
+
   it('a reason pasted with its newline and a y in one read opens the question and does not run it', async () => {
     seedPull()
     const rig = await start()

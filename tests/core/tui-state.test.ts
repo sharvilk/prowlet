@@ -342,6 +342,7 @@ describe('the finding keys of the detail screen', () => {
       title: 'The loop skips the last row',
       head: FINDINGS.head,
       ref: FINDINGS.holding[0]?.ref,
+      siblings: [],
       text: '',
     })
     const typed = press(asking, 'q', 'd', ' ', 'o', 'k', 'x').state
@@ -389,6 +390,7 @@ describe('the finding keys of the detail screen', () => {
         title: 'The loop skips the last row',
         head: FINDINGS.head,
         ref: FINDINGS.holding[0]?.ref,
+        siblings: [],
       },
       reason: 'by design',
     })
@@ -418,6 +420,7 @@ describe('the finding keys of the detail screen', () => {
         title: 'The retry charges twice',
         head: FINDINGS.head,
         ref: FINDINGS.holding[1]?.ref,
+        siblings: [],
       },
     })
     assert.match(press(detail(), 'u').state.notice ?? '', /F1 is not dismissed/)

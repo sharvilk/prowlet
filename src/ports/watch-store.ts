@@ -27,6 +27,7 @@ import type {
   PullRetention,
   RepoPin,
   SaveResult,
+  StoredApprovalHold,
   StoredDismissal,
   StoredOutcome,
   StoredReviewRecord,
@@ -485,6 +486,23 @@ const FOLLOW_UP_OUTCOMES = "'approved', 'needs_you', 'draft', 'posted'"
 
 function nullable(value: unknown): number | null {
   return typeof value === 'number' ? value : null
+}
+
+/** One row of the hold queries (`approval_holds` joined to its job) as a hold. */
+function holdOf(r: Record<string, unknown>): StoredApprovalHold {
+  return {
+    jobId: r['job_id'] as number,
+    kind: r['kind'] as 'held' | 'unconfirmed',
+    repo: r['repo'] as string,
+    number: r['number'] as number,
+    headSha: r['head_sha'] as string,
+    baseRef: r['base_ref'] as string,
+    repositoryId: r['repository_id'] as string,
+    heldAt: r['held_at'] as number,
+    nextCheckAt: r['next_check_at'] as number,
+    unread: r['unread'] !== 0,
+    reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
+  }
 }
 
 /** The stored per-model JSON, read back defensively: an entry of the wrong shape is dropped. */
@@ -1473,19 +1491,21 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
          ORDER BY h.next_check_at, h.job_id LIMIT ?`,
         now,
         limit ?? -1,
-      ).map((r) => ({
-        jobId: r['job_id'] as number,
-        kind: r['kind'] as 'held' | 'unconfirmed',
-        repo: r['repo'] as string,
-        number: r['number'] as number,
-        headSha: r['head_sha'] as string,
-        baseRef: r['base_ref'] as string,
-        repositoryId: r['repository_id'] as string,
-        heldAt: r['held_at'] as number,
-        nextCheckAt: r['next_check_at'] as number,
-        unread: r['unread'] !== 0,
-        reviewId: typeof r['review_id'] === 'number' ? r['review_id'] : null,
-      }))
+      ).map(holdOf)
+    },
+
+    listOpenApprovalHolds(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      return all(
+        `SELECT h.job_id, h.kind, h.repo, h.number, h.head_sha, h.base_ref, h.repository_id, h.held_at, h.next_check_at, h.unread,
+                j.review_id AS review_id
+         FROM approval_holds h JOIN jobs j ON j.id = h.job_id
+         WHERE h.settled_at IS NULL AND lower(h.repo) = lower(?) AND h.number = ?
+         ORDER BY h.job_id`,
+        repo,
+        number,
+      ).map(holdOf)
     },
 
     hasLiveApprovalHold(repo, number) {
@@ -1872,7 +1892,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         fingerprint: row['fingerprint'] as string,
         title: row['title'] as string,
         reason: row['reason'] as string,
-        severity: SEVERITIES.find((one) => one === row['severity']) ?? 'blocker',
+        // A severity this version does not know reads as the narrowest reach, so the dismissal fails closed.
+        severity: SEVERITIES.find((one) => one === row['severity']) ?? 'nit',
         security: row['security'] === 1,
         headSha: row['head_sha'] as string,
         dismissedAt: row['dismissed_at'] as number,

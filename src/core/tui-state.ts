@@ -38,6 +38,8 @@ export type FindingTarget = {
   title: string
   head: string
   ref: string
+  /** The ids of the other findings the dismissal would also reach (the same title in the same file); the question names them. */
+  siblings: string[]
 }
 
 export type Confirm =
@@ -49,7 +51,13 @@ export type Confirm =
 export type ReasonInput = FindingTarget & { text: string }
 
 /** One finding a detail screen can select: a holding one (`F1`) or a dismissal the newest record no longer shows (`D1`). */
-export type FindingEntry = { id: string; title: string; ref: string; dismissed: boolean }
+export type FindingEntry = {
+  id: string
+  title: string
+  ref: string
+  dismissed: boolean
+  siblings: string[]
+}
 
 export type UiState = {
   screen: ScreenName
@@ -124,8 +132,15 @@ export function findingEntries(state: UiState): FindingEntry[] {
       title: f.title,
       ref: f.ref,
       dismissed: f.dismissed !== null,
+      siblings: f.siblings,
     })),
-    ...findings.gone.map((f) => ({ id: f.id, title: f.title, ref: f.ref, dismissed: true })),
+    ...findings.gone.map((f) => ({
+      id: f.id,
+      title: f.title,
+      ref: f.ref,
+      dismissed: true,
+      siblings: [],
+    })),
   ]
 }
 
@@ -250,13 +265,22 @@ function onItem(state: UiState, key: Key): Step | undefined {
 }
 
 /** The pull request and finding a question or a typed reason is about. */
-const targetOf = ({ repo, number, id, title, head, ref }: FindingTarget): FindingTarget => ({
+const targetOf = ({
   repo,
   number,
   id,
   title,
   head,
   ref,
+  siblings,
+}: FindingTarget): FindingTarget => ({
+  repo,
+  number,
+  id,
+  title,
+  head,
+  ref,
+  siblings,
 })
 
 function answer(state: UiState, key: Key, confirm: Confirm): Step {
@@ -326,6 +350,7 @@ function onFinding(state: UiState, key: Key): Step {
     title: entry.title,
     head: pull.view.findings?.head ?? '',
     ref: entry.ref,
+    siblings: entry.siblings,
   }
   if (key === 'x') {
     if (entry.dismissed) {

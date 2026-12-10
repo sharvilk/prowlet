@@ -1590,6 +1590,9 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
         `hold_for_others` off
   16    no state blocker              state                     the first clause about the pull request, or neutral     (same)
                                                                   when only PRowlet's reading limits block (below)
+        (added by the publish step, right before the write:)
+        every finding the review set     dismissal_undone          approving is left to the reviewer                      a finding you dismissed is no longer dismissed, so it holds the approval
+        aside is still dismissed
         (also, added by the policy and the publisher:)
         verifier dropped a finding    dropped                   approving is left to the reviewer                      the verifier dropped a finding it could not confirm, which PRowlet leaves to you
         no reason given               unspecified               approving is left to the reviewer                      PRowlet leaves approving this pull request to you
@@ -1603,7 +1606,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
 `author`, so a new reason fails to compile until someone decides who reads it. Only reasons about the pull request
 itself (`author`) keep their exact sentence, so its author can act; reasons about the owner's settings (`settings`) and
 about PRowlet's own workings the author cannot act on (`left_to_reviewer`: `dropped`, `unspecified`, `lens`,
-`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`, `sensitive_files`, `deletions_unsearched`) post one fixed clause that names no setting and never says "you". The
+`unreadable`, `not_logged`, `approval_failed`, `dismissal_undone`, `others_changes_requested`, `sensitive_files`, `deletions_unsearched`) post one fixed clause that names no setting and never says "you". The
 owner still gets the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact
 sentence>.` as its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A
 `posted` notification for a Comment that was found already posted carries no summary, because the reason is not known on
@@ -2609,7 +2612,7 @@ What each decision does:
 | `needs_you` | one `needs_you` notification, marked dry in a dry run | one history line: `the head moved and PRowlet could not act on its own: it needs you` |
 | `wait`, `none` | nothing | nothing |
 | `withdraw` | one dismissal (`head moved`, `told to stop`, `closed` message, fixed sentences); a closed pull request is then forgotten. In a dry run only counted | one history line (`the head moved after PRowlet approved: its approval was dismissed`, `you told PRowlet to stop approving this pull request: its approval was dismissed`, `the pull request was closed without merging: PRowlet dismissed its approval`); a failure: `PRowlet could not dismiss its approval on this pull request; it tries again at the next pass` and one needs-you notice |
-| a hold, re-decided | the approval and its record when every gate holds; nothing while one does not; the hold ends for a closed, merged, moved or no longer requested pull request | a history line `what held the approval back has cleared: PRowlet approved the reviewed commit`; a failed post or an unconfirmed record: one needs-you notice |
+| a hold, re-decided | the approval and its record when every gate holds; nothing while one does not; the hold ends for a closed, merged, moved or no longer requested pull request, or when its review set aside a finding the owner dismissed and that dismissal is gone or no longer reaches the finding | a history line `what held the approval back has cleared: PRowlet approved the reviewed commit` (or `the held approval ended: a finding you had dismissed no longer is dismissed, so it holds the approval again`); a failed post or an unconfirmed record: one needs-you notice |
 
 Every `needs_you` has a fixed sentence by reason, and none carries text from GitHub or the model; the notification's
 title field carries the pull request's title, as every pull request notification does. The sentences:
@@ -3075,11 +3078,26 @@ problem, so it stops holding. It is recorded on this Mac only; nothing is writte
         ▼                                                                       ▼
  prowlet findings ◄── holdingFindingsOf / findingsViewOf ──► the terminal UI's detail screen and GET /api/pull/...
 
- prowlet dismiss-finding <pull> F2 --reason "..." [--head <sha> --ref <code>]
+ prowlet dismiss-finding <pull> F2 --reason "..." [--head <sha> --ref <code>] [--include-same-title]
         │ refuses: bad arguments, a blank reason (exit 2) · no record, an unknown id, a D id, a head or ref that
-        │ changed since the owner looked (exit 1)
+        │ changed since the owner looked, other findings with the same title the dismissal would also reach and
+        │ no --include-same-title (exit 1)
         ▼
    store.dismissFinding ─► addEvent('finding_dismissed') ─► askReview (the same ask as `prowlet review`)
+
+ prowlet undismiss-finding <pull> F2 [--head <sha> --ref <code>]
+        ▼
+   store.revokeDismissal (any live row of that fingerprint, reaching its finding or not) ─► addEvent('finding_undismissed')
+        ─► settle the open held approvals whose review (the newest record's job) had that finding set aside
+        ─► askReview (the same ask as a dismissal)
+
+ a held approval, when the head-move pass re-decides it (approvalHolds.ts):
+   the hold's review record has a finding that holds and no live dismissal reaches it now ─► the hold is settled,
+   nothing is approved (defence in depth for an undo that raced the hold)
+
+ a review already running (command-turn.ts → publishStep.ts):
+   it read the dismissals when it started; right before it writes an approval it reads them again, and when a finding
+   it set aside is no longer dismissed it posts its Comment instead (reason `dismissal_undone`, no hold is made)
 
  the next review of that pull request (command-turn.ts):
    splitDismissedEarlier(earlierFindingsOf(record), live dismissals) ─► the dismissed earlier findings the dismissal
@@ -3104,9 +3122,10 @@ the commands always read the newest record of the pull request named.
 
 **Binding an action to what the owner saw.** An id is a position in the newest record, which a review can replace
 between looking and acting. So the terminal UI and the window send, with the id, the head of the record they read
-(`--head`) and the finding's `ref` (`--ref`, a 32-bit FNV-1a hash of its fingerprint as 8 hex digits; `refOf`), and
-both commands refuse with the "changed since you looked" sentence when either differs from the newest record. Typed by
-hand, both flags are optional. The terminal UI also closes an open reason or question when a refresh brings another
+(`--head`) and the finding's `ref` (`--ref`, a 32-bit FNV-1a hash of its fingerprint, severity and security flag as 8 hex
+digits; `refOf`, so a finding re-rated or flagged as security since the owner looked refuses), and both commands refuse
+with the "changed since you looked" sentence when either differs from the newest record. Typed by hand, both flags are
+optional. The terminal UI also closes an open reason or question when a refresh brings another
 head for that pull request (`withData`).
 
 **What a dismissal remembers and reaches.** The `dismissed_findings` row stores the dismissed finding's severity,
@@ -3117,24 +3136,28 @@ When it is not reached (a minor dismissed and a major now; a non-security findin
 holds as any finding does, is listed under "Dismissed by you, but not any more" with the severity it was dismissed at,
 and the owner's notice says so; dismissing it again revokes the old row and stores one at the present rating.
 Known limit: a different problem with the same title, in the same file and category, rated the same or lower than
-the dismissed finding is set aside; it is still posted under the dismissed heading with its own text, so it is never
-hidden.
+the dismissed finding is set aside by the dismissal, and the posted dismissed list holds only a severity, a path, a title
+and the day, never a finding's explanation or the owner's reason. So `holdingFindingsOf` gives each finding `siblings`
+(the other holding findings the dismissal would also reach, rated the same or lower); the command refuses to dismiss
+one that has any until the owner confirms with `--include-same-title` (the terminal UI names them in its question and
+sends the flag on `y`; the local API takes `includeSameTitle`), and its line says which findings it also covered.
 
 **What the owner sees, every refusal** (standard error unless said; the window shows the same sentence):
 
 | Cause | Line | Exit |
 | --- | --- | --- |
-| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>]` (or the `findings` or `undismiss-finding` usage line) | 2 |
+| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
 | a reason that is blank after cleaning | `prowlet: a reason is needed: say why the finding is not a problem (--reason "<text>")` | 2 |
 | a pull request with no review record on this Mac | `prowlet: <repo>#<N> has no review record on this Mac, so it has no findings` | 1 |
 | an id the newest record does not have, or a malformed one | `prowlet: <repo>#<N> has no finding <ID>; `prowlet findings <repo>#<N>` lists them` | 1 |
 | a `--head` or `--ref` that no longer matches the newest record | `prowlet: the findings of <repo>#<N> changed since you looked; run `prowlet findings <repo>#<N>` again` | 1 |
 | dismissing a `D` id | `prowlet: <D-ID> is a dismissal the newest review no longer shows; undo it with `prowlet undismiss-finding <repo>#<N> <D-ID>`` | 1 |
-| undoing a finding that is not dismissed | `prowlet: <ID> (<title>) of <repo>#<N> is not dismissed` | 1 |
+| undoing a finding that has no live dismissal row | `prowlet: <ID> (<title>) of <repo>#<N> is not dismissed` | 1 |
+| dismissing a finding that others with its title would also be covered by, without `--include-same-title` | `prowlet: <ID> (<title>) of <repo>#<N>: this dismissal also covers <ids>, which has/have the same title in the same file; if that is what you mean, add --include-same-title` | 1 |
 | dismissing one that is already dismissed | `<ID> (<title>) of <repo>#<N> is already dismissed; nothing changed` (stdout) | 0 |
-| a dismissal that went through | `dismissed <ID> (<title>) of <repo>#<N> on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (stdout, one line) | 0 |
+| a dismissal that went through | `dismissed <ID> (<title>) of <repo>#<N> on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (stdout, one line; with `(it also covers <ids>, ...)` after the title when it reached findings with the same title, and, when a review of the pull request is running, a clause saying that review started before the change and does not use it) | 0 |
 | a dismissal when the review ask is refused (the repository is not on the allow-list, nothing to queue) | the same, ending `no review could be queued (<the reason>); ask for one with `prowlet review <repo>#<N>``; the dismissal is recorded | 0 |
-| an undo that went through | `undid the dismissal of <ID> (<title>) of <repo>#<N>: the next review of it holds the approval on it again; nothing changes on GitHub until the next review posts` (no review is queued) | 0 |
+| an undo that went through | `undid the dismissal of <ID> (<title>) of <repo>#<N>: the next review of it holds the approval on it again; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (or `no review could be queued (...)`; the held approvals are settled either way) | 0 |
 
 A bad configuration or a state database that cannot be opened prints the same lines as every stateful command.
 
@@ -3167,9 +3190,9 @@ limit or an empty one is a `bad_input`) and writes them under `**Dismissed by yo
 notes of a dismissal that no longer reaches its finding come first, under `**Dismissed by you, but not any more**, so they
 hold the approval:`, each with the severity it was dismissed at (or "a security finding now"); past 20 notes the rest are
 counted as `- and N more`. The section stands alone when the pull request had no earlier findings, with no "Since the last
-review" counts. `publishStep.ts` adds sentences to the notice the owner gets: `You dismissed a finding this review met
-again; it does not hold the approval.`, or with counts and, for blockers or security findings, `, including 2 blockers and
-2 security findings`; and for a dismissal that no longer reaches its finding, `You dismissed a finding earlier that this
+review" counts. `publishStep.ts` adds sentences to the notice the owner gets: `A finding you dismissed is listed; it does
+not hold the approval.`, or `2 findings you dismissed are listed` with, for blockers or security findings, `, including
+2 blockers and 2 security findings`; and for a dismissal that no longer reaches its finding, `You dismissed a finding earlier that this
 review met again rated higher now; the dismissal does not reach it, so it holds the approval.` (with counts when there are
 several).
 

@@ -314,7 +314,9 @@ number, a negative time, an empty fingerprint, reason or head, a severity that i
 that is not a boolean throws a `StoreError`. The severity and the flag are what a later finding with that fingerprint is
 compared against: the dismissal reaches it only when it is not rated higher and not a security finding the dismissed one
 was not. `revokeDismissal(repo, number, fingerprint, now)` sets `revoked_at`
-on the live row and answers whether there was one; the row stays, and the finding can be dismissed again as a new row.
+on the live row and answers whether there was one; the row stays, and the finding can be dismissed again as a new row. A row
+whose stored severity is not one of the four (a value a later version wrote) reads as `nit`, the narrowest reach, so the
+dismissal fails closed.
 `listDismissals(repo, number)` returns every row of the pull request, revoked ones included, newest first. A finding of
 another pull request, or of another repository, never matches. The rows are read by the next review of the pull request
 (which leaves a dismissed finding the dismissal reaches out of what it carries and does not let it hold the approval), by `prowlet findings`,
@@ -461,6 +463,7 @@ logApproval(repo, number, headSha, now)   INSERT OR IGNORE: 'logged' the first t
                                           the row back (under WAL with `NORMAL` a committed transaction may be lost).
 approvalLogged(repo, number, headSha)     whether the head has a row
 listApprovalHolds(limit, now)             the open holds that are due, in due order (next_check_at, then job id), at most `limit`
+listOpenApprovalHolds(repo, number)       the pull request's holds that are not settled, due or not, by job id (an undo of a dismissal settles the ones whose review set the finding aside)
 hasLiveApprovalHold(repo, number)         whether the pull request has an open hold whose approval may be live, due or not: `unconfirmed`, or `held` with an approval record for its head
                                           A bad repo or number is a StoreError before any SQL.
 deferApprovalHold(jobId, nextCheckAt)     postpones a hold; it stays open (the pass backs off: every pass for the first hour, then every 30 minutes)

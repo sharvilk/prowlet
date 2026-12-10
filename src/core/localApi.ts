@@ -26,7 +26,7 @@
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
 //                      be in the store (else 404). Each runs the very command the terminal runs, through
 //                      `WindowActions`, and answers with that command's own sentence.
-//   POST /api/findings/dismiss    { repository, number, id, head, ref, reason }   the same guards; the pull request must
+//   POST /api/findings/dismiss    { repository, number, id, head, ref, reason, includeSameTitle? }   the same guards; the pull request must
 //   POST /api/findings/undismiss  { repository, number, id, head, ref }           be in the store (else 404); a field of
 //                      another shape or any other field is a 400. `head` is the head of the review record the finding was
 //                      read from and `ref` the finding's own code in the findings list; the command refuses when either no
@@ -266,6 +266,7 @@ export type WindowActions = {
     id: string,
     reason: string,
     seen: FindingSeen,
+    includeSameTitle: boolean,
   ): Promise<ActionResult>
   /** `prowlet undismiss-finding`. */
   undismissFinding(
@@ -778,10 +779,10 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (isAnswer(body)) return body
     const dismiss = path === '/api/findings/dismiss'
     const allowed = dismiss
-      ? ['repository', 'number', 'id', 'head', 'ref', 'reason']
+      ? ['repository', 'number', 'id', 'head', 'ref', 'reason', 'includeSameTitle']
       : ['repository', 'number', 'id', 'head', 'ref']
     if (Object.keys(body).some((key) => !allowed.includes(key))) return answer(400, BAD_REQUEST)
-    const { repository, number, id, head, ref, reason } = body
+    const { repository, number, id, head, ref, reason, includeSameTitle } = body
     if (typeof repository !== 'string' || !isPlainRepo(repository)) return answer(400, BAD_REQUEST)
     if (typeof number !== 'number' || !PULL_NUMBER.test(String(number))) {
       return answer(400, BAD_REQUEST)
@@ -792,11 +793,21 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (dismiss && (typeof reason !== 'string' || reason.length > MAX_REASON_CHARS)) {
       return answer(400, BAD_REQUEST)
     }
+    if (includeSameTitle !== undefined && typeof includeSameTitle !== 'boolean') {
+      return answer(400, BAD_REQUEST)
+    }
     const repo = repository.toLowerCase()
     if (!knownPull(deps.read().store, repo, number)) return answer(404, NOT_FOUND)
     return carryOut(() =>
       dismiss
-        ? deps.actions.dismissFinding(repo, number, id, reason as string, { head, ref })
+        ? deps.actions.dismissFinding(
+            repo,
+            number,
+            id,
+            reason as string,
+            { head, ref },
+            includeSameTitle === true,
+          )
         : deps.actions.undismissFinding(repo, number, id, { head, ref }),
     )
   }

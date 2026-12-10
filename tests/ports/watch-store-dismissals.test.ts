@@ -132,6 +132,22 @@ describe('dismissed findings in the store', () => {
     raw.close()
   })
 
+  it('reads a severity this version does not know as the narrowest one, so the dismissal reaches the least', async () => {
+    const path = join(dir, 'unknown.db')
+    const store = await openWatchStore(path)
+    store.close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    raw.exec(
+      `INSERT INTO dismissed_findings (repo, number, fingerprint, title, reason, severity, security, head_sha, dismissed_at)
+       VALUES ('acme/api', 7, '${KEY}', 't', 'r', 'catastrophic', 0, 'h', 5)`,
+    )
+    raw.close()
+    const again = await openWatchStore(path)
+    assert.equal(again.listDismissals('acme/api', 7)[0]?.severity, 'nit')
+    again.close()
+  })
+
   it('a database from before the table gets it empty, and keeps its other rows', async () => {
     const path = join(dir, 'v18.db')
     const { DatabaseSync } = await loadSqlite()
