@@ -37,9 +37,11 @@ import type { ColorMode } from './tui-render.js'
 import { maxScroll, render } from './tui-render.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from './tui-sequences.js'
 import type { Action, Snapshot, UiState } from './tui-state.js'
+import { dashboardData } from './tui-data.js'
 import { initialState, pullKey, reduce, withData, withNotice } from './tui-state.js'
 import {
   PULL_EVENT_ROWS,
+  INBOX_ROWS,
   PULL_NOTIFICATION_ROWS,
   activityView,
   newestWithCut,
@@ -104,7 +106,14 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
   let snapshot: Snapshot | undefined
   const code = await withState({ args: [], io: printed.io, ports }, async ({ config, store }) => {
     const now = ports.clock.now()
-    const inbox = readInbox(store, await ports.app.lock.inspect(), config.schedule.timeZone, now)
+    const rows = store.listRecent(INBOX_ROWS)
+    const inbox = readInbox(
+      store,
+      await ports.app.lock.inspect(),
+      config.schedule.timeZone,
+      now,
+      rows,
+    )
     // One row past the cap tells whether older history was left out.
     const events = store.listEvents(ACTIVITY_ROWS + 1)
     const jobs = store.listJobs()
@@ -146,6 +155,14 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
       activityTruncated: events.length > ACTIVITY_ROWS,
       pulls,
       pullsTruncated,
+      dashboard: dashboardData({
+        jobs,
+        notifications: rows,
+        rowLimit: INBOX_ROWS,
+        dailyCap: config.schedule.dailyCap,
+        zone: config.schedule.timeZone,
+        now,
+      }),
     }
     return 0
   })

@@ -3256,8 +3256,9 @@ screen is three pure pieces and a thin runner:
 | File | What it is |
 | --- | --- |
 | `tui-keys.ts` | `parseKeys(chunk)`: arrows (both encodings), page, home, end, Enter, Esc, Backspace, Ctrl-C and printable characters become key names (`up`, `enter`, `escape`, `backspace`, `ctrl-c`, `j`, `R`, ...); other sequences give no key. |
-| `tui-state.ts` | `UiState`, `reduce(state, key)` (the whole key table), `withData` (fresh data; the selection follows the item's id, a detail whose item is gone closes), `initialState`. No clock, no I/O. |
-| `tui-render.ts` | `render(state, view)`: the inbox, the pull request detail, the activity and the help as exactly `rows` strings, wrapped or cut to `columns` cells (wide characters count two). `view.color` is `none`, `256` or `truecolor`; the words are identical in all three, colour only styles them. |
+| `tui-state.ts` | `UiState`, `reduce(state, key)` (the whole key table), `withData` (fresh data; the selection follows the item's id or the group's id, a detail whose item is gone closes), `initialState` (every group open, the cursor on the first item), `entriesOf` (the lines the cursor can stand on). No clock, no I/O. |
+| `tui-data.ts` | `groupsOf` (needs-you items into groups by reason) and `dashboardData` (reviewing now, today's outcomes, arrivals and finished reviews per hour). Pure: records in, figures out. |
+| `tui-render.ts` | `render(state, view)`: the inbox, the dashboard, the pull request detail, the activity and the help as exactly `rows` strings, wrapped or cut to `columns` cells (wide characters count two). `view.color` is `none`, `256` or `truecolor`; the words are identical in all three, colour only styles them. |
 | `tui-sequences.ts` | The fixed escape sequences: enter the alternate screen and hide the cursor, leave it and show the cursor, home, erase to the end of the line. |
 | `command-ui.ts` | `uiCommand`: the no-terminal check, the first read, the session (draw, keys, timer, signals, restore) and the actions. |
 | `ports/screen.ts` | the real terminal: raw mode on a TTY, key bytes in, text out, resize, and an exit handler that restores the terminal. |
@@ -3265,21 +3266,68 @@ screen is three pure pieces and a thin runner:
 ### The screens
 
 ```text
- inbox        needs you (selected row shows why under it) · recent (last 24 h) · the health line (healthLine, shared with `prowlet inbox`)
+ inbox        needs you grouped by reason (a header per group: fold marker, title, count, the repositories with their counts, oldest age; its items under it when open;
+              the selected item shows why under it) · reviewing now · recent (last 24 h) · the health line (healthLine, shared with `prowlet inbox`)
+ dashboard    `t`: boxes (queue · today · outcomes today · needs you by reason · arrived and reviewed per hour); `t` or Esc goes back
  detail       Enter on a row: repo#N, kind and age, the cleaned title, the link, why, finding counts, whether it waits on you,
               what PRowlet read (each job's head and state, each outcome's head and what it did), the pull request's history
  activity     `a`: the newest 200 history rows, newest first (the same rows `prowlet log` reads)
  help         `?`: every key
 ```
 
-The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too), `pullView` for each
+#### The inbox groups
+
+`groupsOf` (`tui-data.ts`) reads only what the records hold, in this order; a group with no item is not drawn.
+
+| Group | An item is in it when | Computed from |
+| --- | --- | --- |
+| blockers in drafts | kind `draft_ready` and `counts.blocker > 0` | the item's finding counts |
+| majors in drafts | a draft, no blocker, `counts.major > 0` | the same |
+| minor and nits only | a draft with minors or nits and nothing worse | the same |
+| drafts with no severity recorded | a draft whose counts are missing or only questions | the same |
+| sensitive files | its `why` starts with the fixed sensitive-files sentence (a note about the kind of file follows it) | `NEEDS_YOU_SUMMARIES.sensitive_files` |
+| too big to review in full | its `why` is the too-big sentence of the policy, or the engine's too-big or prompt-too-large sentence | `NEEDS_YOU_SUMMARIES.too_big`, `failureSentence` |
+| forks and hidden text | its `why` is the fork or hidden-text sentence of the policy, or the REVIEW.md steering sentence | `NEEDS_YOU_SUMMARIES`, `failureSentence` |
+| needs you, other reasons | any other item with a pull request | everything else |
+| about PRowlet itself | no pull request (the usage-limit, breaker and account notices) | the item has no link |
+
+The reason of an item that needs you is not a stored field: it is the fixed sentence PRowlet wrote, so the match is an
+exact comparison with the sentence constants (the sensitive one by its start), made on the sentence as the inbox shows it,
+after `cleanText` and its 300-character cap. An item whose sentence matches no constant falls into "other reasons". The
+real guard is a test (`tui-dashboard.test.ts`): it builds a notification from every needs-you sentence and every engine
+failure sentence, runs it through `inboxView`, and asserts the group, with "other" an explicit choice per reason; a
+reason added later fails to compile there until it is placed, and a second test fails if any such sentence is longer
+than the cleaning cap. The header of a group carries a one-line summary from the items: the repositories with how many
+items each (the most first), clipped to the window so the oldest age after it stays. Every group starts open (the board
+this screen follows starts them folded; that difference is deliberate). After a refresh a group that was not in the
+previous snapshot opens, and the ids of groups that vanished leave the open list, so a group that empties and returns
+opens like a new one. The design also offers a "passes
+disagreed" group; no record carries that reason (a disagreement between passes is settled by the tie-break or noted in
+the draft), so there is no such group.
+
+#### The dashboard
+
+| Box | Shows | Computed from |
+| --- | --- | --- |
+| queue | reviewing, queued, backlog, failed | `health.queue`, the jobs in those states |
+| today | reviews (of `max_reviews_per_day` when set, else "no daily cap"), attempts, output tokens, cost (`*` when a figure is partial) | `health.today` (the review days row and today's usage rows), `config.schedule.dailyCap` |
+| outcomes today | approved, comment (a posted Comment review), no findings, failed; a legend in the box says it counts those four, and that drafts and needs-you items are counted in the needs you box | the notifications that are not dry runs, sent today in the owner's time zone, among the newest 500; "at least" is shown when those 500 may not reach back to the start of today |
+| needs you by reason | each inbox group and how many items it holds (`groupsOf` over the needs-you items) | the same groups as the inbox |
+| arrived and reviewed, last 12 h | per hour, oldest first: jobs that arrived (`createdAt`) and reviews that finished (`done`, not a dry run, `updatedAt`) | all jobs, in rolling hours ending now |
+
+The "reviewing now" lines are the jobs in state `reviewing`. A box the records could not fill is left out rather than
+filled with an example: the design's lane meter, spend history, GitHub request meter, repository and author tallies are
+not drawn, because the store has no lanes (one review runs at a time), no per-day spend history, and no author or
+repository counts for today's results. A refresh keeps the screen the person is on.
+
+The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too; the refresh reads the newest 500 notification rows once and hands them to both `readInbox` and the dashboard), `pullView` for each
 pull request on the inbox, and `activityView`. Nothing else is read: the store only, never GitHub and never the token (a
 test counts the token reads over a whole session, actions included). A pull request's detail is drawn from its own newest 500 notification rows and 500 history rows (one row past each
 is read), and says "older records are not shown" when either was cut; the activity screen reads the newest 200 history rows and says so when it was cut; Recent says it when more than 10 finished in the day. The top line says how many need you; the bottom has the
 health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
 question while one is open. The key line always ends with its tail: `? help  q quit` on the inbox, detail and activity screens, `esc back  q quit` on
 the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
-`o link`, `c copy link`, `a activity`, `p pause`, and so on); the tail itself always fits, because the window is never
+`space fold`, `o link`, `c copy link`, `a activity`, `t dashboard`, `p pause`, and so on); the tail itself always fits, because the window is never
 narrower than 20 columns. The question for `d` and `R` always ends with `(y/n)`: when space is short it drops its
 explanation first (`It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`, shortened on a narrow terminal to `It costs one review of the latest commit.`, or `from your inbox on this Mac only`), then cuts the pull request name
 from its start, so the number stays (`…dashboard-web#1234`). Both lines stay one cell short of the window's width, so a
@@ -3290,16 +3338,19 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | Key | Where | Does |
 | --- | --- | --- |
 | up, down, `j`, `k` | inbox | move the selection (it stays on the same item across refreshes, by the item's id) |
-| up, down, `j`, `k` | detail, activity, help | scroll |
-| page up, page down | every screen | move the selection (inbox) or scroll (detail, activity, help) ten |
-| Enter | inbox | open the detail of the selected row |
-| Esc, Backspace | detail, activity | back to the inbox; from help back to where it came from |
-| `a` | inbox, detail, activity | the activity screen |
+| up, down, `j`, `k` | detail, activity, dashboard, help | scroll |
+| page up, page down | every screen | move the selection (inbox) or scroll (detail, activity, dashboard, help) ten |
+| Enter | inbox | open the detail of the selected row; on a group header, fold or open the group |
+| `space` | inbox | fold or open the group the selection is in (the cursor goes to its header) |
+| `t` | every screen but help | the dashboard; from the dashboard back to the inbox |
+| Esc, Backspace | detail, activity, dashboard | back to the inbox; from help back to where it came from |
+| `a` | inbox, detail, activity, dashboard | the activity screen (it leaves the dashboard) |
 | `?` | everywhere | help; `?` or Esc leaves it |
 | `r` | not on help | refresh now |
+| `d`, `R`, `c`, `o` | inbox, on a group header | a notice, "choose a pull request first"; nothing is asked and nothing runs |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
 | `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
-| `[`, `]` | detail | choose the previous or next finding of the pull request's holding findings, then its dismissals the newest review no longer shows (`findingCursor`); a pull request with none says so |
+| `[`, `]` | detail | choose the previous or next finding of the pull request's holding findings, then its dismissals the newest review no longer shows (`findingCursor`, back at the first finding each time a detail opens, whichever group the row was in); a pull request with none says so. They do nothing outside a detail screen, and a group header selects no pull request |
 | `x` | detail | on the chosen holding finding: opens the reason line (every key is text until Enter or Esc), then asks `y`/`n`, then `dismiss-finding`. On a finding already dismissed: a notice (`u` undoes it) |
 | `u` | detail | on the chosen dismissed finding: asks `y`/`n`, then `undismiss-finding`. On one that is not dismissed: a notice |
 | `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
@@ -3346,7 +3397,9 @@ flicker. Colour mode pads each line to the full width so the background has no g
 draws again at the new size; a window under 20 columns or 6 rows shows "the window is too small for PRowlet". In a window too short for the header and footer, the notice lines and then the health lines are dropped; the last footer line (the question or the keys) always stays. Scrolling stops at the last screenful: `draw` limits the scroll to `maxScroll` (from the render module) before it renders, so one Up moves the view at once after holding Down. Colour is
 off for `--plain`, a non-empty `NO_COLOR` and `TERM=dumb`; otherwise true colour when `COLORTERM` is `truecolor` or
 `24bit`, and the nearest 256 colours when it is not. The palette: #0B0E14 background, #5CF25C bright (title, marker, what
-needs you), #2FB84A secondary text, #17702F rules and hints (and the selection bar's background), #D8FFD8 text.
+needs you), #2FB84A secondary text, #17702F rules and box borders (and the selection bar's background), #3E9A55 key hints
+(256-colour 65; 5.5:1 on the background, where the dim green is 3.1:1), #D8FFD8 text. These values are the design
+handoff's published ones; its README left the colour table empty, so they are taken from its spec page.
 
 ### Outside text
 
@@ -3369,7 +3422,7 @@ the fixed ones in `tui-sequences.ts` and the palette's colour codes.
 
 No alert watches it: it runs only when someone opens it.
 
-Tests: `tests/core/tui-keys.test.ts`, `tui-state.test.ts` (every key), `tui-render.test.ts` (snapshots at 80 and 120 columns in
+Tests: `tests/core/tui-keys.test.ts`, `tui-state.test.ts` (every key), `tui-dashboard.test.ts` (the groups, the dashboard figures and boxes, the `t` key, small windows, the hint colour), `tui-render.test.ts` (snapshots at 80 and 120 columns in
 plain, true colour and 256 colours, widths, cleaning), `ui-command.test.ts` (a fake terminal over a real in-memory
 store: the actions through the commands, the no-terminal exit, restore on `q`, Ctrl-C, each signal and an exception,
 the timer, the token never read) and `tests/ports/screen.test.ts`.

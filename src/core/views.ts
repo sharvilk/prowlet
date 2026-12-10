@@ -456,12 +456,14 @@ export function readInbox(
   lock: HealthInput['lock'],
   zone: string,
   now: number,
+  /** The newest `INBOX_ROWS` notification rows when the caller has read them already. */
+  rows: readonly StoredNotification[] = store.listRecent(INBOX_ROWS),
 ): InboxView {
   const health = readHealth(store, lock, zone, now)
   const waiting = store.listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)
   return inboxView(
     {
-      notifications: store.listRecent(INBOX_ROWS),
+      notifications: rows,
       waiting,
       superseding: store.listSupersedingNotifications(waiting),
       jobs: store.listJobs(['queued', 'backlog', 'reviewing']),

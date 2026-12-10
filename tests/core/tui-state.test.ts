@@ -3,7 +3,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { initialState, reduce, selectedRow, withData } from '../../src/core/tui-state.js'
+import {
+  entriesOf,
+  findingEntries,
+  initialState,
+  reduce,
+  selectedRow,
+  withData,
+} from '../../src/core/tui-state.js'
 import type { Snapshot, Step, UiState } from '../../src/core/tui-state.js'
 import {
   FINDINGS,
@@ -30,13 +37,14 @@ describe('moving', () => {
     assert.equal(selectedRow(at('down'))?.item.id, 43)
     assert.equal(selectedRow(at('j', 'j'))?.item.id, 40)
     assert.equal(selectedRow(at('down', 'down', 'down', 'down', 'down', 'down'))?.item.id, 39)
-    assert.equal(selectedRow(at('up'))?.item.id, 42)
+    assert.equal(selectedRow(at('up')), undefined, 'the group header is above the first item')
+    assert.equal(at('up').cursor, 0)
     assert.equal(selectedRow(at('j', 'k'))?.item.id, 42)
   })
 
   it('pages the selection', () => {
     assert.equal(selectedRow(at('pagedown'))?.item.id, 39)
-    assert.equal(selectedRow(at('pagedown', 'pageup'))?.item.id, 42)
+    assert.equal(at('pagedown', 'pageup').cursor, 0)
   })
 
   it('has nothing to select on an empty inbox, and Enter does nothing there', () => {
@@ -60,7 +68,7 @@ describe('screens', () => {
     const detail = at('enter')
     const down = reduce(detail, 'j').state
     assert.equal(down.scroll, 1)
-    assert.equal(down.cursor, 0)
+    assert.equal(down.cursor, 1)
     assert.equal(reduce(down, 'k').state.scroll, 0)
     assert.equal(reduce(detail, 'up').state.scroll, 0)
   })
@@ -187,6 +195,19 @@ describe('dismiss (d)', () => {
   })
 })
 
+describe('item keys on a group header', () => {
+  it('say to choose a pull request first, and act on nothing', () => {
+    const onHeader = press(initialState(snapshot()), 'k').state
+    assert.equal(selectedRow(onHeader), undefined, 'control: the cursor is on the header')
+    for (const key of ['d', 'R', 'c', 'o']) {
+      const step = reduce(onHeader, key)
+      assert.equal(step.action, undefined, key)
+      assert.equal(step.state.confirm, null, key)
+      assert.equal(step.state.notice, 'choose a pull request first', key)
+    }
+  })
+})
+
 describe('review again (R)', () => {
   it('asks first, and y runs it', () => {
     const asking = reduce(at(), 'R')
@@ -259,7 +280,7 @@ describe('unknown keys and notices', () => {
     const step = reduce(noticed, 'x')
     assert.equal(step.action, undefined)
     assert.equal(step.state.notice, null)
-    assert.equal(step.state.cursor, 0)
+    assert.equal(step.state.cursor, 1)
   })
 })
 
@@ -273,6 +294,46 @@ describe('new data', () => {
     )
     assert.equal(selectedRow(next)?.item.id, 43)
     assert.equal(next.cursor, 2)
+  })
+
+  it('opens a group that was not in the previous snapshot and leaves the folded ones folded', () => {
+    const folded = press(initialState(snapshot()), 'k', 'enter').state
+    assert.deepEqual(folded.open, [])
+    const blocker = item({
+      id: 90,
+      number: 90,
+      kind: 'draft_ready',
+      why: null,
+      counts: { blocker: 1 },
+    })
+    const next = withData(folded, snapshot({ needsYou: [blocker, NEEDS_FIRST, NEEDS_SECOND] }))
+    assert.deepEqual(next.open, ['blockers'])
+    assert.equal(
+      entriesOf(next.snapshot, next.open).filter(
+        (e) => e.kind === 'row' && e.row.section === 'needs',
+      ).length,
+      1,
+      'the new group lists its item, the folded one does not',
+    )
+  })
+
+  it('forgets a group that vanished, so one that empties and returns comes back open', () => {
+    const blocker = item({
+      id: 90,
+      number: 90,
+      kind: 'draft_ready',
+      why: null,
+      counts: { blocker: 1 },
+    })
+    const both = snapshot({ needsYou: [blocker, NEEDS_FIRST, NEEDS_SECOND] })
+    const open = initialState(both)
+    assert.deepEqual(open.open, ['blockers', 'majors'])
+    const folded = press(open, 'k', 'enter').state
+    assert.deepEqual(folded.open, ['majors'], 'control: the blockers group is folded')
+    const gone = withData(folded, snapshot({ needsYou: [NEEDS_FIRST, NEEDS_SECOND] }))
+    assert.deepEqual(gone.open, ['majors'])
+    const back = withData(gone, both)
+    assert.deepEqual(back.open, ['blockers', 'majors'])
   })
 
   it('clamps the selection when the list shrinks, and closes a detail whose item is gone', () => {
@@ -477,5 +538,82 @@ describe('the finding keys of the detail screen', () => {
     const far = press(detail(), ']', ']').state
     const shrunk = withData(far, snapshot())
     assert.equal(shrunk.findingCursor, 0)
+  })
+})
+
+describe('the finding keys from a grouped inbox', () => {
+  // the second item of the group: the cursor passes the first item to reach it
+  const second = (): UiState => {
+    const base = snapshotWithFindings('acme/api#9')
+    const [first, ...rest] = FINDINGS.holding
+    assert.ok(first)
+    const findings = { ...FINDINGS, holding: [{ ...first, siblings: ['F2'] }, ...rest] }
+    const pull = base.pulls['acme/api#9']
+    assert.ok(pull)
+    const snap = { ...base, pulls: { ...base.pulls, 'acme/api#9': { ...pull, findings } } }
+    return press(initialState(snap), 'down', 'enter').state
+  }
+
+  it('dismisses a finding of a pull request opened from a row inside a group, sending its head and ref', () => {
+    const opened = second()
+    assert.equal(opened.screen, 'detail')
+    assert.equal(selectedRow(opened)?.item.id, 43)
+    assert.deepEqual(
+      findingEntries(opened).map((f) => f.id),
+      ['F1', 'F2', 'D1'],
+    )
+    const asking = press(opened, 'x').state
+    assert.equal(asking.reasonInput?.number, 9)
+    const confirmed = press(asking, ...'by design'.split(''), 'enter').state
+    assert.deepEqual(confirmed.confirm, {
+      action: 'dismiss-finding',
+      reason: 'by design',
+      repo: 'acme/api',
+      number: 9,
+      id: 'F1',
+      title: 'The loop skips the last row',
+      head: FINDINGS.head,
+      ref: FINDINGS.holding[0]?.ref,
+      siblings: ['F2'],
+    })
+    assert.deepEqual(reduce(confirmed, 'y').action, {
+      kind: 'dismiss-finding',
+      target: {
+        repo: 'acme/api',
+        number: 9,
+        id: 'F1',
+        title: 'The loop skips the last row',
+        head: FINDINGS.head,
+        ref: FINDINGS.holding[0]?.ref,
+        siblings: ['F2'],
+      },
+      reason: 'by design',
+    })
+  })
+
+  it('starts at the first finding each time a detail is opened', () => {
+    const moved = press(second(), ']', ']').state
+    assert.equal(moved.findingCursor, 2)
+    const again = press(moved, 'escape', 'k', 'j', 'enter').state
+    assert.equal(again.screen, 'detail')
+    assert.equal(again.findingCursor, 0)
+  })
+
+  it('offers no finding on a group header: it selects no pull request', () => {
+    const header = press(initialState(snapshotWithFindings()), 'up').state
+    assert.equal(selectedRow(header), undefined)
+    assert.deepEqual(findingEntries(header), [])
+    for (const key of ['x', 'u', '[', ']']) {
+      const step = press(header, key)
+      assert.equal(step.state.reasonInput, null)
+      assert.equal(step.state.confirm, null)
+      assert.equal(step.action, undefined)
+      assert.equal(step.state.findingCursor, 0)
+    }
+    assert.equal(
+      press(header, 'enter').state.screen,
+      'inbox',
+      'Enter on a header folds it, it opens no detail',
+    )
   })
 })

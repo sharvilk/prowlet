@@ -2,6 +2,7 @@
 // at a fixed instant, so renders and key presses are the same on every run.
 
 import { refOf } from '../src/core/findingDismissals.js'
+import type { DashboardData } from '../src/core/tui-data.js'
 import type { Snapshot } from '../src/core/tui-state.js'
 import type { HealthView, InboxItem, PullView } from '../src/core/views.js'
 
@@ -24,6 +25,20 @@ export const health = (over: Partial<HealthView> = {}): HealthView => ({
   ...over,
 })
 
+export const dashboard = (over: Partial<DashboardData> = {}): DashboardData => ({
+  reviewing: [{ repo: 'acme/api', number: 77, since: NOW - 4 * MIN }],
+  dailyCap: 20,
+  outcomes: { approved: 3, comment: 2, noFindings: 1, failed: 1 },
+  outcomesPartial: false,
+  hours: [
+    ...Array.from({ length: 9 }, () => ({ arrived: 0, reviewed: 0 })),
+    { arrived: 2, reviewed: 1 },
+    { arrived: 5, reviewed: 3 },
+    { arrived: 1, reviewed: 2 },
+  ],
+  ...over,
+})
+
 export const item = (over: Partial<InboxItem> & Pick<InboxItem, 'id'>): InboxItem => ({
   kind: 'needs_you',
   repo: 'acme/api',
@@ -38,7 +53,12 @@ export const item = (over: Partial<InboxItem> & Pick<InboxItem, 'id'>): InboxIte
   ...over,
 })
 
-export const NEEDS_FIRST = item({ id: 42 })
+export const NEEDS_FIRST = item({
+  id: 42,
+  kind: 'draft_ready',
+  why: null,
+  counts: { major: 2 },
+})
 export const NEEDS_SECOND = item({
   id: 43,
   kind: 'draft_ready',
@@ -105,7 +125,12 @@ const pull = (repo: string, number: number, title: string): PullView => ({
 })
 
 export function snapshot(
-  over: { needsYou?: InboxItem[]; recent?: InboxItem[]; health?: HealthView } = {},
+  over: {
+    needsYou?: InboxItem[]
+    recent?: InboxItem[]
+    health?: HealthView
+    dashboard?: DashboardData
+  } = {},
 ): Snapshot {
   const needsYou = over.needsYou ?? [NEEDS_FIRST, NEEDS_SECOND]
   const recent = over.recent ?? [RECENT_FIRST, RECENT_SECOND]
@@ -154,6 +179,7 @@ export function snapshot(
     activityTruncated: false,
     pulls,
     pullsTruncated: {},
+    dashboard: over.dashboard ?? dashboard(),
   }
 }
 
@@ -252,9 +278,9 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
 }
 
 /** The snapshot with the findings of acme/api#412 filled in. */
-export function snapshotWithFindings(): Snapshot {
+export function snapshotWithFindings(key = 'acme/api#412'): Snapshot {
   const base = snapshot()
-  const pull = base.pulls['acme/api#412']
-  if (pull === undefined) throw new Error('the fixture has no acme/api#412')
-  return { ...base, pulls: { ...base.pulls, 'acme/api#412': { ...pull, findings: FINDINGS } } }
+  const pull = base.pulls[key]
+  if (pull === undefined) throw new Error(`the fixture has no ${key}`)
+  return { ...base, pulls: { ...base.pulls, [key]: { ...pull, findings: FINDINGS } } }
 }

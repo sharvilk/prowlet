@@ -12,6 +12,14 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- `prowlet tui` groups what needs you by reason (drafts by their worst finding; items that need your own call because of
+  sensitive files, a change too big to review, or a fork or hidden text), each group with its count and opening or
+  folding in place with `enter` or `space`, then shows the review being run and the recent results. `t` switches to a
+  dashboard of boxes made from your records: the queue, today (reviews against your daily cap, attempts, tokens, cost),
+  today's outcomes (approved, comment, no findings, failed; drafts and items that need you are counted under needs
+  you), what needs you by reason, and what arrived against what was reviewed per hour. Each group header names the
+  repositories in it. Key hints are drawn in a lighter green that
+  reads at 5.5:1 instead of the 3.1:1 dim green, which stays for rules and borders.
 - The menu bar, on macOS: an owl in the menu bar with the number of pull requests that need you beside it, a menu with the
   ones that wait (two clicks to any of them, opened where `open_links_with` says), the latest finished reviews, "Open
   PRowlet", "Pause reviewing" or "Resume reviewing", and "Quit (reviews keep running)". `prowlet init` offers it (default
