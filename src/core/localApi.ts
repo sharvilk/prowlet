@@ -52,6 +52,9 @@ import {
   readInbox,
   settingsDocument,
   INBOX_CANDIDATE_LIMIT,
+  PULL_EVENT_ROWS,
+  PULL_NOTIFICATION_ROWS,
+  newestWithCut,
   usageAttemptDocument,
   usageView,
 } from './views.js'
@@ -110,8 +113,6 @@ export const USAGE_ATTEMPTS_SHOWN = 100
 export const ACTIVITY_ROWS = 200
 /** What `/api/pull` reads of one pull request: its newest jobs, the newest notification rows and the newest history rows. */
 export const PULL_JOBS = 100
-export const PULL_NOTIFICATION_ROWS = 500
-export const PULL_EVENT_ROWS = 500
 
 /** The page's files by name; the shell reads them once. Nothing in a request ever names a file. */
 export const PAGE_FILES = [
@@ -228,6 +229,8 @@ export type ApiStore = Pick<
   | 'listInboxCandidates'
   | 'listSupersedingNotifications'
   | 'listEvents'
+  | 'listPullNotifications'
+  | 'listPullEvents'
   | 'listOutcomes'
   | 'listPullJobs'
   | 'changeMark'
@@ -606,6 +609,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         const view = usageView(store.listUsage(now - USAGE_WINDOW_DAYS * DAY_MS), zone, now)
         return json({
           windowDays: USAGE_WINDOW_DAYS,
+          truncated: view.attempts.length > USAGE_ATTEMPTS_SHOWN,
           attempts: view.attempts.slice(0, USAGE_ATTEMPTS_SHOWN).map(usageAttemptDocument),
           totals: {
             today: view.totals.today,
@@ -616,10 +620,14 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       }
       case '/api/settings':
         return json(settingsDocument(config))
-      case '/api/activity':
+      case '/api/activity': {
+        // One row past the cap tells whether older rows were left out.
+        const events = store.listEvents(ACTIVITY_ROWS + 1)
         return json({
-          activity: activityDocument(activityView(store.listEvents(ACTIVITY_ROWS), ACTIVITY_ROWS)),
+          activity: activityDocument(activityView(events, ACTIVITY_ROWS)),
+          truncated: events.length > ACTIVITY_ROWS,
         })
+      }
     }
     const pull = PULL_PATH.exec(path)
     if (pull === null) return answer(404, NOT_FOUND)
@@ -628,23 +636,30 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (!isPlainRepo(repo) || !PULL_NUMBER.test(digits)) return answer(404, NOT_FOUND)
     const number = Number(digits)
     const key = repo.toLowerCase()
-    // One row past each cap tells whether older rows were left out; the store lists oldest first.
-    const notifications = store.listRecent(PULL_NOTIFICATION_ROWS + 1)
-    const events = store.listEvents(PULL_EVENT_ROWS + 1)
+    // This pull request's own rows, one past each cap to tell whether older ones were left out; oldest first.
+    const notifications = newestWithCut(
+      store.listPullNotifications(key, number, PULL_NOTIFICATION_ROWS + 1),
+      PULL_NOTIFICATION_ROWS,
+    )
+    const events = newestWithCut(
+      store.listPullEvents(key, number, PULL_EVENT_ROWS + 1),
+      PULL_EVENT_ROWS,
+    )
+    const jobs = store.listPullJobs(key, number, PULL_JOBS + 1)
     const view = pullView({
       repo: key,
       number,
-      notifications: notifications.slice(-PULL_NOTIFICATION_ROWS),
-      jobs: store.listPullJobs(key, number, PULL_JOBS),
+      notifications: notifications.rows,
+      jobs: jobs.slice(0, PULL_JOBS),
       queue: store.listJobs(['queued', 'reviewing']),
       outcomes: store.listOutcomes(key, number),
-      events: events.slice(-PULL_EVENT_ROWS),
+      events: events.rows,
       state: store.getState(),
       now,
     })
     return json({
       ...pullDocument(view),
-      truncated: notifications.length > PULL_NOTIFICATION_ROWS || events.length > PULL_EVENT_ROWS,
+      truncated: notifications.cut || events.cut || jobs.length > PULL_JOBS,
     })
   }
 

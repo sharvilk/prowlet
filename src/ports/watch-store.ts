@@ -418,6 +418,11 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE jobs ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
   `,
+  // Version 17: one pull request's own notification and history rows, newest first, without walking the table.
+  `
+  CREATE INDEX notifications_by_pull ON notifications (repo, number, id);
+  CREATE INDEX events_by_pull ON events (repo, number, id);
+  `,
 ]
 
 function nullable(value: unknown): number | null {
@@ -542,6 +547,11 @@ export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, p
 /** The statement behind `listPullJobs`; exported so a test can read its query plan. */
 export const LIST_PULL_JOBS_SQL =
   'SELECT * FROM jobs WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
+
+/** The statements behind `listPullNotifications` and `listPullEvents`; exported so a test can read their query plans. */
+export const LIST_PULL_NOTIFICATIONS_SQL =
+  'SELECT * FROM notifications WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
+export const LIST_PULL_EVENTS_SQL = `SELECT * FROM (SELECT * FROM events WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?) ORDER BY id`
 
 export const FORGET_OUTCOMES_SQL = `UPDATE jobs SET outcome_forgotten_at = ?
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL`
@@ -739,6 +749,18 @@ function toJob(row: Row): QueuedJob {
     lastFailedAt: (row['last_failed_at'] as number | null) ?? null,
     createdAt: row['created_at'] as number,
     updatedAt: row['updated_at'] as number,
+  }
+}
+
+function toEvent(r: Row): StoredEvent {
+  return {
+    id: r['id'] as number,
+    at: r['at'] as number,
+    kind: r['kind'] as EventKind,
+    repo: (r['repo'] as string | null) ?? null,
+    number: (r['number'] as number | null) ?? null,
+    headSha: (r['head_sha'] as string | null) ?? null,
+    detail: r['detail'] as string,
   }
 }
 
@@ -1814,6 +1836,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         .reverse()
     },
 
+    listPullNotifications(repo, number, limit) {
+      return all(LIST_PULL_NOTIFICATIONS_SQL, repo, number, Math.max(0, Math.floor(limit)))
+        .map(toNotification)
+        .reverse()
+    },
+
     listInboxCandidates(limit) {
       // Rows can wait a long time (the service marks one touched only once a check sees it handled, and never
       // while it is not running), so the table can hold more than any screen could show; the newest `limit`
@@ -2029,15 +2057,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(
         `SELECT * FROM (SELECT * FROM events ORDER BY id DESC LIMIT ?) ORDER BY id`,
         Math.max(0, Math.floor(limit)),
-      ).map((r) => ({
-        id: r['id'] as number,
-        at: r['at'] as number,
-        kind: r['kind'] as EventKind,
-        repo: (r['repo'] as string | null) ?? null,
-        number: (r['number'] as number | null) ?? null,
-        headSha: (r['head_sha'] as string | null) ?? null,
-        detail: r['detail'] as string,
-      }))
+      ).map(toEvent)
+    },
+
+    listPullEvents(repo: string, number: number, limit: number): StoredEvent[] {
+      return all(LIST_PULL_EVENTS_SQL, repo, number, Math.max(0, Math.floor(limit))).map(toEvent)
     },
 
     releaseInterrupted(now, dayOf) {

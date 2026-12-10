@@ -94,6 +94,52 @@ describe('the inbox screen, plain', () => {
     )
   })
 
+  it('says the older items are not shown when the inbox was cut', () => {
+    const cut = snapshot()
+    const lines = render(
+      initialState({ ...cut, inbox: { ...cut.inbox, truncated: true } }),
+      plainView(100, 20),
+    )
+    assert.ok(lines.some((l) => l.includes('older items are not shown: only the newest 1000')))
+    assert.ok(!render(inbox(), plainView(100, 20)).some((l) => l.includes('older items')))
+  })
+
+  it('says older history is not shown on the activity screen only when it was cut', () => {
+    const cut = snapshot()
+    const text = (truncated: boolean): string[] =>
+      render(keys(initialState({ ...cut, activityTruncated: truncated }), 'a'), plainView(100, 20))
+    assert.ok(text(true).some((l) => l.includes('older entries are not shown')))
+    assert.ok(!text(false).some((l) => l.includes('older entries')))
+  })
+
+  it('says older entries are not shown under Recent only when the last 24 hours held more', () => {
+    const cut = snapshot()
+    const text = (recentTruncated: boolean): string[] =>
+      render(initialState({ ...cut, inbox: { ...cut.inbox, recentTruncated } }), plainView(100, 20))
+    assert.ok(text(true).some((l) => l.includes('older entries are not shown')))
+    assert.ok(!text(false).some((l) => l.includes('older entries')))
+  })
+
+  it("says older records are not shown on a pull request's detail only when its records were cut", () => {
+    const cut = snapshot()
+    const key = Object.keys(cut.pulls)[0] ?? ''
+    const text = (truncated: boolean): string[] =>
+      render(
+        keys(initialState({ ...cut, pullsTruncated: { [key]: truncated } }), 'enter'),
+        plainView(100, 40),
+      )
+    assert.ok(text(true).some((l) => l.includes('older records are not shown')))
+    assert.ok(!text(false).some((l) => l.includes('older records')))
+  })
+
+  it('says there is no history yet on an empty activity screen', () => {
+    const lines = render(
+      keys(initialState({ ...snapshot(), activity: [] }), 'a'),
+      plainView(100, 20),
+    )
+    assert.ok(lines.some((l) => l.includes('nothing has happened yet')))
+  })
+
   it('keeps the selected item on screen in a short window', () => {
     const lines = render(keys(inbox(), 'j', 'j', 'j'), plainView(80, 8))
     assert.equal(lines.length, 8)

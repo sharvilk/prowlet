@@ -9,11 +9,14 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** Replaces `<dist>/window` with a copy of `src/window`; returns the folder written. */
+/** Replaces `<dist>/window` with a copy of the page's files in `src/window` (its README stays in the source); returns the folder written. */
 export function copyWindow(dist = join(root, 'dist')) {
   const target = join(dist, 'window')
   rmSync(target, { recursive: true, force: true })
-  cpSync(join(root, 'src', 'window'), target, { recursive: true })
+  cpSync(join(root, 'src', 'window'), target, {
+    recursive: true,
+    filter: (from) => !from.endsWith('.md'),
+  })
   return target
 }
 

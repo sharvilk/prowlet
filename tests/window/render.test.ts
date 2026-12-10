@@ -26,9 +26,13 @@ type Render = {
   pullHref(repo: unknown, number: unknown): string | null
   durationWords(ms: number): string
   agoWords(iso: unknown, now: number): string
-  absoluteTime(iso: unknown, zone?: string): string
+  absoluteTime(iso: unknown, options?: { zone?: string; withZoneName?: boolean }): string
   findingWords(counts: unknown): string | null
   homeView(inbox: unknown, now: number): Node[]
+  statusStrip(health: unknown, now: number): Node
+  reviewWords(review: unknown): string | null
+  OLDER_NOT_SHOWN: string
+  STRIP_BUTTON_KEY: string
   pullView(doc: unknown, now: number, tab?: string): Node[]
   activityView(doc: unknown, now: number): Node[]
   usageView(doc: unknown, now: number): Node[]
@@ -53,8 +57,18 @@ type Render = {
   refreshFailed(
     state: State,
     now: number,
-    options?: { manual?: boolean },
+    options?: { manual?: boolean; answered?: boolean },
   ): { state: State; say: string[] }
+  NeedsOpen: new () => Error
+  Unreachable: new () => Error
+  fetchJson(
+    fetchFn: (
+      path: string,
+      init: unknown,
+    ) => Promise<{ status: number; ok: boolean; json(): Promise<unknown> }>,
+    path: string,
+  ): Promise<unknown>
+  answeredBadly(error: unknown): boolean
   newRequestCounter(): { next(): number; isCurrent(id: number): boolean }
   unkeyedFocusables(nodes: Node[]): Node[]
   ACTION_KINDS: string[]
@@ -91,7 +105,12 @@ type Render = {
   frameErrorView(): Node[]
   newNavigationFocus(): { next(): boolean }
 }
-type State = { failedSince: number | null; needs: number | null; service: string | null }
+type State = {
+  failedSince: number | null
+  failedAnswered: boolean
+  needs: number | null
+  service: string | null
+}
 
 let render: Render
 before(async () => {
@@ -168,7 +187,7 @@ const item = (over: Record<string, unknown> = {}) => ({
 const inbox = (over: Record<string, unknown> = {}) => ({
   version: 1,
   generatedAt: ago(0),
-  counts: { needsYou: 1, superseded: 0 },
+  counts: { needsYou: 1, superseded: 0, replaced: 0 },
   truncated: false,
   needsYou: [item()],
   recent: [],
@@ -357,7 +376,13 @@ describe('outside text is text', () => {
   })
 })
 
-const t = () => ({ attempts: 1, passes: 1, outputTokens: 10, costUsd: 0.1 })
+const t = (over: Record<string, unknown> = {}) => ({
+  attempts: 1,
+  passes: 1,
+  outputTokens: 10,
+  costUsd: 0.1,
+  ...over,
+})
 
 describe('links', () => {
   it('builds the GitHub address from a plain repository and a positive number only', () => {
@@ -445,7 +470,10 @@ describe('words, not glyphs', () => {
     assert.equal(render.agoWords(ago(5 * 60_000), NOW), '5 minutes ago')
     assert.equal(render.agoWords('yesterday', NOW), '')
     assert.equal(render.agoWords(5, NOW), '')
-    assert.equal(render.absoluteTime('2026-12-07T15:04:00.000Z', 'UTC'), 'Dec 7, 2026, 3:04 PM')
+    assert.equal(
+      render.absoluteTime('2026-12-07T15:04:00.000Z', { zone: 'UTC' }),
+      'Dec 7, 2026, 3:04 PM',
+    )
   })
 
   it('puts the exact time on each time element for programs, and the date beside the words in lists', () => {
@@ -864,15 +892,12 @@ describe('the refresh: the banner, what is announced, and the counter that drops
     assert.equal(pressed.say.length, 1)
   })
 
-  it('recovers by itself after a refused connection: the service restarting is "could not reach", never "needs a new link"', () => {
-    const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
-    // only a 403 answer stops the window; a fetch that rejects (connection refused) goes to the failed-refresh path
-    assert.equal((script.match(/new NeedsOpen\(\)/g) ?? []).length, 1)
-    assert.match(script, /if \(reply\.status === 403\) throw new NeedsOpen\(\)/)
-    assert.match(
-      script,
-      /if \(error instanceof NeedsOpen\) return stop\(NEEDS_OPEN\)\n\s+const result = refreshFailed\(/,
-    )
+  it('recovers by itself after a refused connection: the service restarting is "could not reach", never "needs a new link"', async () => {
+    // only a 403 answer stops the window; a fetch that rejects (connection refused) is a failed refresh
+    const refused = await render
+      .fetchJson(() => Promise.reject(new TypeError('connection refused')), '/api/inbox')
+      .catch((error: unknown) => error)
+    assert.ok(refused instanceof render.Unreachable && !(refused instanceof render.NeedsOpen))
     let state = render.newRefreshState()
     for (const at of [T, T + 10_000, T + 20_000]) state = render.refreshFailed(state, at).state
     assert.equal(render.bannerText(state, 'UTC'), 'Could not reach PRowlet since 15:05')
@@ -1253,7 +1278,7 @@ describe('the action buttons', () => {
     const running = buttonsOf(render.homeView(inbox({ needsYou: [] }), NOW))
     assert.deepEqual(
       running.map((b) => [b.attrs['data-action'], b.attrs['data-key'], textOf(b)]),
-      [['pause', 'action-pause', 'Pause']],
+      [['pause', 'action-strip', 'Pause']],
     )
     const paused = buttonsOf(
       render.homeView(
@@ -1263,7 +1288,7 @@ describe('the action buttons', () => {
     )
     assert.deepEqual(
       paused.map((b) => [b.attrs['data-action'], b.attrs['data-key'], textOf(b)]),
-      [['resume', 'action-resume', 'Resume']],
+      [['resume', 'action-strip', 'Resume']],
     )
   })
 
@@ -2182,5 +2207,358 @@ describe('focus on the page heading', () => {
   it('asks the first navigation of the page script for no focus move, and later ones for one', () => {
     const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
     assert.match(script, /render\(\{ moveFocus: navigation\.next\(\), manual: false \}\)/)
+  })
+})
+
+describe('what each state says, in words (the case map in src/window/README.md)', () => {
+  const T0 = Date.parse('2026-12-07T15:05:00.000Z')
+  const said = (nodes: Node[]): string => build(nodes).texts.join('|')
+  const usageDoc = (over: Record<string, unknown> = {}) => ({
+    windowDays: 30,
+    totals: { today: t(), last7Days: t(), last30Days: t() },
+    attempts: [],
+    truncated: false,
+    ...over,
+  })
+  const pullDoc = (over: Record<string, unknown> = {}) => ({
+    repo: 'acme/api',
+    number: 412,
+    url: null,
+    title: 'T',
+    review: null,
+    jobs: [],
+    outcomes: [],
+    notifications: [],
+    activity: [],
+    truncated: false,
+    ...over,
+  })
+
+  it('counts attempts in the singular and the plural', () => {
+    const one = said(
+      render.usageView(
+        usageDoc({ totals: { ...usageDoc().totals, today: t({ attempts: 1 }) } }),
+        NOW,
+      ),
+    )
+    assert.match(one, /\|1 attempt\|/)
+    assert.doesNotMatch(one, /1 attempts/)
+    for (const [n, words] of [
+      [0, '0 attempts'],
+      [2, '2 attempts'],
+    ] as const) {
+      const text = said(
+        render.usageView(
+          usageDoc({ totals: { ...usageDoc().totals, today: t({ attempts: n }) } }),
+          NOW,
+        ),
+      )
+      assert.ok(text.includes(words), words)
+    }
+  })
+
+  it('says what an empty Usage and an empty Activity are', () => {
+    assert.ok(said(render.usageView(usageDoc(), NOW)).includes('No review has run in this period.'))
+    assert.ok(
+      said(render.activityView({ activity: [], truncated: false }, NOW)).includes(
+        'Nothing has happened yet.',
+      ),
+    )
+  })
+
+  it('says older entries are not shown when a cap cut Activity, Usage or Recent, and only then', () => {
+    const attempt = {
+      at: ago(1000),
+      repo: 'acme/api',
+      number: 2,
+      attempt: 1,
+      outcome: 'done',
+      totals: t(),
+    }
+    const act = { id: 1, at: ago(1000), repo: null, number: null, headSha: null, detail: 'x' }
+    assert.ok(
+      said(render.activityView({ activity: [act], truncated: true }, NOW)).includes(
+        render.OLDER_NOT_SHOWN,
+      ),
+    )
+    assert.ok(
+      !said(render.activityView({ activity: [act], truncated: false }, NOW)).includes(
+        'Older entries',
+      ),
+    )
+    const usage = said(render.usageView(usageDoc({ attempts: [attempt], truncated: true }), NOW))
+    assert.ok(usage.includes('Older entries are not shown. The totals above count all of them.'))
+    assert.ok(
+      !said(render.usageView(usageDoc({ attempts: [attempt] }), NOW)).includes('Older entries'),
+    )
+    const recent = [item({ id: 5, kind: 'approved' })]
+    assert.ok(
+      said(render.homeView(inbox({ recent, recentTruncated: true }), NOW)).includes(
+        render.OLDER_NOT_SHOWN,
+      ),
+    )
+    assert.ok(
+      !said(render.homeView(inbox({ recent, recentTruncated: false }), NOW)).includes(
+        'Older entries',
+      ),
+    )
+  })
+
+  it('says that items were replaced by a newer commit or review, and nothing when none were or only repeats were dropped', () => {
+    const one = said(
+      render.homeView(inbox({ counts: { needsYou: 1, superseded: 1, replaced: 1 } }), NOW),
+    )
+    assert.ok(
+      one.includes(
+        '1 older item was replaced by a newer commit or a newer review, so it is no longer listed.',
+      ),
+    )
+    const many = said(
+      render.homeView(inbox({ counts: { needsYou: 1, superseded: 3, replaced: 3 } }), NOW),
+    )
+    assert.ok(
+      many.includes(
+        '3 older items were replaced by a newer commit or a newer review, so they are no longer listed.',
+      ),
+    )
+    assert.ok(!said(render.homeView(inbox(), NOW)).includes('replaced by a newer'))
+    const repeatsOnly = said(
+      render.homeView(inbox({ counts: { needsYou: 1, superseded: 2, replaced: 0 } }), NOW),
+    )
+    assert.ok(
+      !repeatsOnly.includes('replaced by a newer'),
+      'a condition raised twice is not a replacement',
+    )
+  })
+
+  it('says the Home list is cut at 1000 waiting items', () => {
+    assert.ok(
+      said(render.homeView(inbox({ truncated: true }), NOW)).includes(
+        'Older items are not shown: only the newest 1000 are looked at.',
+      ),
+    )
+  })
+
+  it('names every hold on the strip, the usage-limit end with its zone, and the figures that are missing', () => {
+    const until = ago(-3_600_000)
+    const strip = said([
+      render.statusStrip(
+        {
+          ...health,
+          adminSwitchedOff: true,
+          breaker: { until: null },
+          usageLimit: { until },
+          throttle: { until },
+          reserve: { until },
+          interrupted: true,
+          today: { ...health.today, partial: true },
+        },
+        NOW,
+      ),
+    ])
+    for (const words of [
+      'An administrator switched Claude off for this account.',
+      'Reviews are held after failing several times in a row.',
+      `Reviews wait for the Claude usage limit to end (${render.absoluteTime(until, { withZoneName: true })}).`,
+      'Reviews wait out a rate limit.',
+      'Background checks wait for GitHub requests to come back.',
+      'The service stopped while a review was running.',
+      '(some figures missing)',
+    ]) {
+      assert.ok(strip.includes(words), words)
+    }
+  })
+
+  it("names the time zone of an absolute time, so a browser zone that differs from the owner's is visible", () => {
+    const iso = '2026-12-09T17:00:00.000Z'
+    assert.match(
+      render.absoluteTime(iso, { zone: 'America/Los_Angeles', withZoneName: true }),
+      /9:00.AM PST$/,
+    )
+    assert.match(
+      render.absoluteTime(iso, { zone: 'Asia/Kolkata', withZoneName: true }),
+      /10:30.PM GMT\+5:30$/,
+    )
+    assert.doesNotMatch(render.absoluteTime(iso, { zone: 'America/Los_Angeles' }), /PST/)
+  })
+
+  it('says a review is queued with its place, held, or running, and nothing otherwise', () => {
+    assert.equal(render.reviewWords(null), null)
+    assert.equal(render.reviewWords({ state: 'reviewing' }), 'Reviewing now')
+    assert.equal(
+      render.reviewWords({ state: 'queued', place: 2, held: null }),
+      'Queued for review · place 2',
+    )
+    assert.equal(
+      render.reviewWords({ state: 'queued', place: null, held: null }),
+      'Queued for review',
+    )
+    assert.equal(
+      render.reviewWords({ state: 'queued', place: 1, held: 'paused' }),
+      'Queued for review · place 1 (reviews are paused)',
+    )
+    assert.equal(
+      render.reviewWords({ state: 'queued', place: 1, held: 'usage_limit' }),
+      'Queued for review · place 1 (waiting for the usage limit to reset)',
+    )
+  })
+
+  it('words every job state on the pull request page', () => {
+    const states: [string, string][] = [
+      ['queued', 'Waiting in the queue'],
+      ['backlog', 'In the backlog'],
+      ['reviewing', 'Reviewing now'],
+      ['done', 'Finished'],
+      ['failed', 'Failed'],
+      ['superseded', 'Replaced by a newer commit'],
+      ['dropped', 'Dropped'],
+    ]
+    const text = said(
+      render.pullView(
+        pullDoc({
+          jobs: states.map(([state], id) => ({
+            id,
+            state,
+            headSha: 'a'.repeat(40),
+            at: ago(1000),
+          })),
+        }),
+        NOW,
+      ),
+    )
+    for (const [, words] of states) assert.ok(text.includes(`${words} · commit aaaaaaa`), words)
+  })
+
+  it('says nothing waits on the owner here, and offers no Dismiss then', () => {
+    const doc = pullDoc({ notifications: [{ ...item({ kind: 'approved' }), waiting: false }] })
+    const view = render.pullView(doc, NOW)
+    assert.ok(said(view).includes('Nothing is waiting on you here.'))
+    assert.deepEqual(
+      build(view).elements.filter((e) => e.attrs['data-action'] === 'dismiss'),
+      [],
+    )
+  })
+
+  it('shows a reminder only under Notices on the pull request page', () => {
+    const view = render.pullView(
+      pullDoc({ notifications: [{ ...item({ kind: 'reminder', why: null }), waiting: false }] }),
+      NOW,
+    )
+    const text = said(view)
+    const notices = text.indexOf('Notices')
+    assert.ok(notices >= 0, 'the page has a Notices section')
+    assert.ok(text.indexOf('Reminder') > notices, 'the reminder is listed under Notices')
+    assert.ok(!text.includes('Needs you'), 'there is no Needs you section for it')
+    assert.deepEqual(
+      build(view).elements.filter((e) => e.attrs['data-action'] === 'dismiss'),
+      [],
+      'no Dismiss is offered for it',
+    )
+  })
+
+  it('says "Older records are not shown." on a pull request page only when its own records were cut', () => {
+    const base = { jobs: [{ id: 1, state: 'done', headSha: 'a'.repeat(40), at: ago(1) }] }
+    assert.ok(
+      said(render.pullView(pullDoc({ ...base, truncated: true }), NOW)).includes(
+        'Older records are not shown.',
+      ),
+    )
+    assert.ok(!said(render.pullView(pullDoc(base), NOW)).includes('Older records'))
+  })
+
+  it('words a reply with an error apart from a service that cannot be reached', () => {
+    const lost = render.refreshFailed(render.newRefreshState(), T0)
+    assert.equal(render.bannerText(lost.state, 'UTC'), 'Could not reach PRowlet since 15:05')
+    const answered = render.refreshFailed(render.newRefreshState(), T0, { answered: true })
+    assert.match(
+      render.bannerText(answered.state, 'UTC') ?? '',
+      /^PRowlet answered with an error since 15:05\./,
+    )
+    assert.match(answered.say[0] ?? '', /answered with an error/)
+    assert.doesNotMatch(answered.say[0] ?? '', /Could not reach/)
+    const back = render.refreshSucceeded(
+      answered.state,
+      { name: 'home', title: 'Home' },
+      inbox(),
+      T0 + 1000,
+    )
+    assert.equal(render.bannerText(back.state), null)
+    assert.equal(back.state.failedAnswered, false)
+  })
+
+  it('keeps Pause and Resume on one key, so focus stays on the strip button when one becomes the other', () => {
+    const keyOf = (paused: boolean): unknown =>
+      build([
+        render.statusStrip({ ...health, paused: paused ? { by: 'you', since: null } : null }, NOW),
+      ]).elements.find((e) => e.attrs['data-action'] !== undefined)?.attrs['data-key']
+    assert.equal(keyOf(false), render.STRIP_BUTTON_KEY)
+    assert.equal(keyOf(true), render.STRIP_BUTTON_KEY)
+  })
+
+  describe('which failures are "could not reach"', () => {
+    type Reply = { status: number; ok: boolean; json(): Promise<unknown> }
+    const reply = (status: number, json: () => Promise<unknown>): Reply => ({
+      status,
+      ok: status >= 200 && status < 300,
+      json,
+    })
+    const failure = async (fetchFn: () => Promise<Reply>): Promise<unknown> => {
+      try {
+        await render.fetchJson(fetchFn, '/api/inbox')
+      } catch (error) {
+        return error
+      }
+      return undefined
+    }
+
+    it('counts only a fetch that rejects as unreachable', async () => {
+      const error = await failure(() => Promise.reject(new TypeError('fetch failed')))
+      assert.ok(error instanceof render.Unreachable)
+      assert.equal(render.answeredBadly(error), false)
+    })
+
+    it('counts a status that is not ok as an answer', async () => {
+      const error = await failure(() => Promise.resolve(reply(500, () => Promise.resolve({}))))
+      assert.ok(error instanceof Error && !(error instanceof render.Unreachable))
+      assert.equal(render.answeredBadly(error), true)
+    })
+
+    it('counts a 200 with a body that is not JSON as an answer', async () => {
+      const error = await failure(() =>
+        Promise.resolve(reply(200, () => Promise.reject(new SyntaxError('Unexpected token')))),
+      )
+      assert.ok(error instanceof SyntaxError)
+      assert.equal(render.answeredBadly(error), true)
+    })
+
+    it('counts a 200 that the page then cannot draw as an answer', async () => {
+      const data = await render.fetchJson(
+        () => Promise.resolve(reply(200, () => Promise.resolve({ unexpected: true }))),
+        '/api/inbox',
+      )
+      let thrown: unknown
+      try {
+        render.homeView(data, NOW)
+      } catch (error) {
+        thrown = error
+      }
+      assert.ok(thrown instanceof TypeError, 'the view cannot draw the wrong shape')
+      assert.equal(render.answeredBadly(thrown), true)
+    })
+
+    it('stops the window only on a 403, and returns the JSON otherwise', async () => {
+      const refused = await failure(() => Promise.resolve(reply(403, () => Promise.resolve({}))))
+      assert.ok(refused instanceof render.NeedsOpen)
+      const body = await render.fetchJson(
+        () => Promise.resolve(reply(200, () => Promise.resolve({ ok: 1 }))),
+        '/api/inbox',
+      )
+      assert.deepEqual(body, { ok: 1 })
+    })
+
+    it('is wired: app.js classes the failure with the helper', () => {
+      const script = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+      assert.match(script, /answered: answeredBadly\(error\)/)
+    })
   })
 })

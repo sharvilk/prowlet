@@ -104,13 +104,20 @@ export function agoWords(iso, now) {
 }
 
 /** A date and time for people, in the zone given (the browser's own when absent). */
-export function absoluteTime(iso, zone) {
+export function absoluteTime(iso, { zone, withZoneName = false } = {}) {
   if (typeof iso !== 'string' || !ISO.test(iso)) return ''
-  const options = {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-    ...(zone === undefined ? {} : { timeZone: zone }),
-  }
+  // `dateStyle` cannot be combined with a zone name, so the same look is spelled out when the zone is named.
+  const look = withZoneName
+    ? {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZoneName: 'short',
+      }
+    : { dateStyle: 'medium', timeStyle: 'short' }
+  const options = { ...look, ...(zone === undefined ? {} : { timeZone: zone }) }
   return new Date(iso).toLocaleString('en-US', options)
 }
 
@@ -118,7 +125,7 @@ export function absoluteTime(iso, zone) {
 export function timeNode(iso, now, zone, withDate) {
   const words = agoWords(iso, now)
   if (words === '') return null
-  const text = withDate ? `${words} (${absoluteTime(iso, zone)})` : words
+  const text = withDate ? `${words} (${absoluteTime(iso, { zone })})` : words
   return h('time', { datetime: iso }, text)
 }
 
@@ -451,6 +458,9 @@ function stateLine(health) {
   return { word: 'Running', note: null, class: 'running' }
 }
 
+/** Pause and Resume are one place on the strip, so they share a key: focus stays on it when one becomes the other. */
+export const STRIP_BUTTON_KEY = 'action-strip'
+
 /** The status strip: whether PRowlet is running, what holds reviewing back, the queue and today's work. */
 export function statusStrip(health, now) {
   const state = stateLine(health)
@@ -459,7 +469,7 @@ export function statusStrip(health, now) {
   if (health.breaker !== null) holds.push('Reviews are held after failing several times in a row.')
   if (health.usageLimit !== null)
     holds.push(
-      `Reviews wait for the Claude usage limit to end (${absoluteTime(health.usageLimit.until)}).`,
+      `Reviews wait for the Claude usage limit to end (${absoluteTime(health.usageLimit.until, { withZoneName: true })}).`,
     )
   if (health.throttle !== null) holds.push('Reviews wait out a rate limit.')
   if (health.reserve !== null)
@@ -496,8 +506,8 @@ export function statusStrip(health, now) {
       h('p', { class: 'meta' }, `Today: ${plural(today.reviews, 'review', 'reviews')}${cost}`),
       holds.map((text) => h('p', { class: 'meta hold' }, text)),
       health.paused === null
-        ? actionButton('pause', 'action-pause')
-        : actionButton('resume', 'action-resume'),
+        ? actionButton('pause', STRIP_BUTTON_KEY)
+        : actionButton('resume', STRIP_BUTTON_KEY),
     ),
   )
 }
@@ -584,6 +594,20 @@ function recentRow(item, now) {
   )
 }
 
+/** What a list says when its cap cut older entries off. */
+export const OLDER_NOT_SHOWN = 'Older entries are not shown.'
+
+/** One quiet line for the items that left Needs you because a newer commit or review replaced them; null when none did. */
+function replacedLine(count) {
+  if (!Number.isInteger(count) || count < 1) return null
+  const [which, verb] = count === 1 ? ['item was', 'it is'] : ['items were', 'they are']
+  return h(
+    'p',
+    { class: 'panel-text quiet' },
+    `${count} older ${which} replaced by a newer commit or a newer review, so ${verb} no longer listed.`,
+  )
+}
+
 /** The Home screen from `/api/inbox`. */
 export function homeView(inbox, now) {
   const waiting = inbox.needsYou
@@ -608,6 +632,7 @@ export function homeView(inbox, now) {
             'Older items are not shown: only the newest 1000 are looked at.',
           )
         : null,
+      replacedLine(inbox.counts.replaced),
     ),
     panel(
       'recent-h',
@@ -620,6 +645,7 @@ export function homeView(inbox, now) {
             { class: 'list recent' },
             inbox.recent.map((i) => recentRow(i, now)),
           ),
+      inbox.recentTruncated ? h('p', { class: 'panel-text quiet' }, OLDER_NOT_SHOWN) : null,
     ),
   ]
 }
@@ -1041,6 +1067,7 @@ export function activityView(doc, now) {
               ),
             ),
           ),
+      doc.truncated ? h('p', { class: 'panel-text quiet' }, OLDER_NOT_SHOWN) : null,
     ),
   ]
 }
@@ -1052,7 +1079,7 @@ function totalsRow(label, t) {
     'tr',
     {},
     h('th', { scope: 'row' }, label),
-    h('td', {}, `${t.attempts} attempts`),
+    h('td', {}, plural(t.attempts, 'attempt', 'attempts')),
     h('td', {}, tokens),
     h('td', {}, cost),
   )
@@ -1170,6 +1197,13 @@ export function usageView(doc, now) {
               ),
             ),
           ),
+      doc.truncated
+        ? h(
+            'p',
+            { class: 'panel-text quiet' },
+            `${OLDER_NOT_SHOWN} The totals above count all of them.`,
+          )
+        : null,
     ),
   ]
 }
@@ -1319,14 +1353,16 @@ export function clockWords(ms, zone) {
 
 /** What the page remembers between refreshes: when contact was lost, and the last Home figures it announced against. */
 export function newRefreshState() {
-  return { failedSince: null, needs: null, service: null }
+  return { failedSince: null, failedAnswered: false, needs: null, service: null }
 }
 
 /** The text of the persistent banner while PRowlet cannot be reached; null when it can. */
 export function bannerText(state, zone) {
-  return state.failedSince === null
-    ? null
-    : `Could not reach PRowlet since ${clockWords(state.failedSince, zone)}`
+  if (state.failedSince === null) return null
+  const since = clockWords(state.failedSince, zone)
+  return state.failedAnswered
+    ? `PRowlet answered with an error since ${since}. The figures shown are the last it gave.`
+    : `Could not reach PRowlet since ${since}`
 }
 
 /** What a reply of Home says about the service itself: Running, Paused or Stopped. */
@@ -1339,7 +1375,7 @@ const serviceWord = (inbox) => stateLine(inbox.health).word
  */
 export function refreshSucceeded(state, route, data, now, { manual, zone } = {}) {
   const say = []
-  const next = { ...state, failedSince: null }
+  const next = { ...state, failedSince: null, failedAnswered: false }
   if (state.failedSince !== null) say.push('PRowlet is reachable again.')
   if (route.name === 'home') {
     const needs = data.needsYou.length
@@ -1364,14 +1400,50 @@ export function refreshSucceeded(state, route, data, now, { manual, zone } = {})
   return { state: next, say }
 }
 
+/** The service did not answer at all: the connection was refused or lost. */
+export class Unreachable extends Error {}
+
+/** The service answered 403: the window's session is no longer accepted. */
+export class NeedsOpen extends Error {}
+
+/**
+ * One GET of JSON from the service. Only a `fetch` that rejects is `Unreachable`; a refusal (`NeedsOpen`), any other
+ * status, and a body that is not JSON all mean the service answered.
+ */
+export async function fetchJson(fetchFn, path) {
+  let reply
+  try {
+    reply = await fetchFn(path, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+  } catch {
+    throw new Unreachable('no answer')
+  }
+  if (reply.status === 403) throw new NeedsOpen()
+  if (!reply.ok) throw new Error(`status ${reply.status}`)
+  return reply.json()
+}
+
+/** Whether a failed refresh was the service answering badly: anything but a connection that never answered. */
+export function answeredBadly(error) {
+  return !(error instanceof Unreachable)
+}
+
 /** A refresh that failed: the banner stays until one works, and the live region hears of it once (or when the button asks). */
-export function refreshFailed(state, now, { manual } = {}) {
+export function refreshFailed(state, now, { manual, answered = false } = {}) {
   const first = state.failedSince === null
-  const say =
-    first || manual
-      ? ['Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.']
-      : []
-  return { state: { ...state, failedSince: state.failedSince ?? now }, say }
+  const words = answered
+    ? 'PRowlet answered with an error. Try Refresh again; if it stays, the terminal shows prowlet status.'
+    : 'Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.'
+  return {
+    state: {
+      ...state,
+      failedSince: state.failedSince ?? now,
+      failedAnswered: answered,
+    },
+    say: first || manual ? [words] : [],
+  }
 }
 
 /** A counter for requests: only the newest one's reply may be drawn. */
