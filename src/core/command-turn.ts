@@ -46,6 +46,7 @@ import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
 import { APPROVAL_RESTART_SUMMARY, publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
+import { earlierFindingsOf } from './earlierFindings.js'
 import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
@@ -86,6 +87,20 @@ export const stopCode = (signal: StopSignal): number =>
 const RECENT_EVENTS = 1000
 
 export const DRY_NOTE = 'dry run: nothing posted'
+
+/** The closing words about a pass that did not finish and that the review went on without. */
+export function unfinishedNote(lenses: readonly { lens: string; ran: boolean }[]): string {
+  const failed = (name: string): boolean => lenses.some((lens) => lens.lens === name && !lens.ran)
+  return (
+    (failed('trace') ? '; the trace pass did not finish, so this review went on without it' : '') +
+    (failed('tiebreak')
+      ? '; the tie-break pass did not finish, so the findings the lenses rated differently stayed split'
+      : '') +
+    (failed('followup')
+      ? '; the follow-up pass did not finish, so every earlier finding stayed open'
+      : '')
+  )
+}
 
 export function logEvent({ store, context }: State, event: HistoryEvent): void {
   store.addEvent(event, context.ports.clock.now())
@@ -603,10 +618,15 @@ export async function claimAndReview(
   log({ kind: 'review_started', ...target, detail: 'review started' })
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
+  const earlier = earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
+    refutedHoldsApproval: repoSettings.refutedHoldsApproval,
+    loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+  })
   const result = await app.reviewer(config)(
     job,
     {
       ...scheduling.panelOptions(),
+      ...(earlier.length === 0 ? {} : { earlier }),
       topup: repoSettings.topup,
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,
@@ -733,14 +753,7 @@ export async function claimAndReview(
     )
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
     const dryNote = dry ? ` (${DRY_NOTE})` : ''
-    const traceFailed = record.panel.lenses.some((lens) => lens.lens === 'trace' && !lens.ran)
-    const tiebreakFailed = record.panel.lenses.some((lens) => lens.lens === 'tiebreak' && !lens.ran)
-    const note =
-      (step.note === '' ? '' : `; ${step.note}`) +
-      (traceFailed ? '; the trace pass did not finish, so this review went on without it' : '') +
-      (tiebreakFailed
-        ? '; the tie-break pass did not finish, so the findings the lenses rated differently stayed split'
-        : '')
+    const note = (step.note === '' ? '' : `; ${step.note}`) + unfinishedNote(record.panel.lenses)
     settle(() => {
       scheduling.recordSuccess()
       store.patchState({ lastReview: { at: doneAt, dry } })

@@ -43,6 +43,14 @@ export type ReviewVerdict = {
    */
   questions: number
   nits: number
+  /**
+   * What the follow-up check settled about the findings of earlier reviews of this pull request: cited as fixed, still
+   * there (counted in `blocking` like any finding), and not settled (counted in `questions`). All 0 when there were none.
+   * Required: a verdict without them is malformed.
+   */
+  earlierFixed: number
+  earlierStill: number
+  earlierUnsure: number
   /** Nits the verifier corrected down from a finding above a nit, or the tie-break settled as one: they are in `nits`, and like a dropped finding they keep a review from being approved. */
   lowered: number
   /** Files the review did not open (binary files, hashes-only lockfiles). */

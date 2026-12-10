@@ -317,7 +317,7 @@ whatever cleaning it had earlier. The `coverage` JSON also carries `redactionKin
 | `head_sha`, `base_sha` | the commit the panel read, and the base commit its diff was taken against (40 hex digits each) |
 | `gate`, `reasons` | the panel's `PASS`, `REVISE` or `STOP`, and the closed list of reasons for it (JSON list of text) |
 | `findings_text` | the findings as readable cleaned text, one block each: `[severity] file:line`, then title and explanation; a finding the verifier refuted is marked |
-| `findings` | the same findings as JSON: `id`, `severity`, `category`, `file`, `line`, `endLine`, `text`, `kept` (false for a refuted one), `lens`, `verdict` |
+| `findings` | the same findings as JSON: `id`, `severity`, `category`, `file`, `line`, `endLine`, `text`, `kept` (false for a refuted one), `lens`, `verdict`, and when present `claim` (`true`: the finding said the change does not do what the pull request claims; the next review reads it so a carried finding keeps counting as intent; a record without it reads as not a claim), `lowered` (`true`: the finding was corrected down to a nit; the next review carries it when `lowered_holds_approval` makes it hold), `group` (the id of the overlapping-lines group it belongs to) and `sameAs` (the id of the finding the cross-examiner said it repeats) |
 | `draft_text` | the review body PRowlet sent to GitHub (a draft, a Comment or an approval), cleaned again; null when it wrote none |
 | `coverage` | JSON: `readInFull` (files a Read opened with every changed hunk inside it), `diffOnly` (read in part or not opened), `deleted`, `binary` |
 | `lenses` | JSON: each lens, whether it ran, how many findings it reported, or why it did not run |

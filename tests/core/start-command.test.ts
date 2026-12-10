@@ -4361,7 +4361,7 @@ describe('approval through the real run loop', () => {
     assert.deepEqual(r.writerDouble.approved(), [])
   })
 
-  it('a review asked for again never approves, though GitHub lists the owner as requested again and the review is clean: one Comment, no approval call, no record, no hold', async () => {
+  it('a review asked for again is a second opinion: clean this time, it approves although the owner is no longer listed as requested, and leaves no hold', async () => {
     const { r, flags } = setup({ conflict: true })
     r.writerDouble.commentWith(() => ({
       ok: true,
@@ -4381,13 +4381,93 @@ describe('approval through the real run loop', () => {
       }),
     )
     assert.match((await r.run('review', 'acme/api#1')).out, /to be reviewed again/)
+    r.writerDouble.approveWith(() => ({ ok: true, reviewId: 4242 }))
     await r.run('run', '--once')
-    assert.equal(r.writerDouble.commented().length, 2, 'the asked review posts its own Comment')
-    assert.ok(r.writerDouble.commented()[1]?.body.startsWith('Reviewed again at your request.'))
-    assert.deepEqual(r.writerDouble.approved(), [])
-    assert.equal(store.approvalLogged('acme/api', 1, HEAD1), false)
+    assert.equal(
+      r.writerDouble.commented().length,
+      1,
+      'no second Comment: the second opinion approves',
+    )
+    assert.equal(r.writerDouble.approved().length, 1)
+    assert.ok(r.writerDouble.approved()[0]?.body.includes('Reviewed again at your request.'))
+    assert.equal(store.approvalLogged('acme/api', 1, HEAD1), true)
     assert.deepEqual(store.listApprovalHolds(10, Number.MAX_SAFE_INTEGER), [])
     assert.deepEqual(kinds().slice(0, 1), ['posted'])
+  })
+
+  it('a review asked for again is handed the findings of the review before it, and the review before it was recorded with them', async () => {
+    const { r } = setup()
+    const options: PanelOptions[] = []
+    r.state.reviewer = (_job, given) => {
+      options.push(given)
+      return Promise.resolve(
+        atHead(
+          HEAD1,
+          options.length === 1
+            ? panelReview({
+                kept: [finding('f1', { severity: 'major', title: 'The retry charges twice' })],
+              })
+            : panelReview({}),
+        ),
+      )
+    }
+    r.writerDouble.commentWith(() => ({
+      ok: true,
+      reviewId: 4141 + r.writerDouble.commented().length,
+    }))
+    await r.run('run', '--once')
+    assert.equal(options[0]?.earlier, undefined, 'a first review has nothing to check')
+    assert.match((await r.run('review', 'acme/api#1')).out, /to be reviewed again/)
+    await r.run('run', '--once')
+    assert.deepEqual(
+      options[1]?.earlier?.map((e) => [e.id, e.severity, e.title, e.path]),
+      [['E1', 'major', 'The retry charges twice', 'src/a.ts']],
+    )
+  })
+
+  it('an ask overtaken by a push leaves the pull request queued for the new head, and that review runs the follow-up check on the findings of the review before it', async () => {
+    const { r } = setup()
+    const seen: { head: string; asked: number; earlier: string[] }[] = []
+    r.state.reviewer = (given, options) => {
+      seen.push({
+        head: given.headSha,
+        asked: given.asked,
+        earlier: (options.earlier ?? []).map((e) => e.title),
+      })
+      return Promise.resolve(
+        seen.length === 1
+          ? panelReview({
+              kept: [finding('f1', { severity: 'major', title: 'The retry charges twice' })],
+            })
+          : panelReview({}),
+      )
+    }
+    r.writerDouble.commentWith(() => ({
+      ok: true,
+      reviewId: 4141 + r.writerDouble.commented().length,
+    }))
+    await r.run('run', '--once')
+    assert.match((await r.run('review', 'acme/api#1')).out, /to be reviewed again/)
+    const pushed = sha(0xa2)
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 1,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - 1 * MIN,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job(1), headSha: pushed },
+    )
+    r.gh.on('/repos/acme/api/pulls/1$', () =>
+      json(200, { ...(pullJson({ number: 1, head: pushed, users: [OWNER] }) as object) }),
+    )
+    await r.run('run', '--once')
+    assert.deepEqual(seen[1], { head: pushed, asked: 0, earlier: ['The retry charges twice'] })
   })
 
   it('a review held back by a conflict is approved by the watch loop once the conflict is gone, with no new review', async () => {

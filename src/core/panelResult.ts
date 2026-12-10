@@ -26,7 +26,7 @@ import { isAboveNit } from './findings.js'
 import type { Finding, Severity, TextSignals } from './findings.js'
 
 export type LensName =
-  'trace' | 'correctness' | 'intent' | 'security' | 'scrutiny' | 'top-up' | 'tiebreak'
+  'trace' | 'correctness' | 'intent' | 'security' | 'scrutiny' | 'top-up' | 'followup' | 'tiebreak'
 export type Gate = 'PASS' | 'REVISE' | 'STOP'
 
 /** Why the gate is not PASS. Closed list. */
@@ -125,6 +125,25 @@ export type PassRecord = {
   outsideRefused: number
 }
 
+/** What the follow-up check settled about an earlier finding: cited as fixed, still there, or not settled (a question). */
+export type EarlierStatus = 'fixed' | 'still' | 'unsure'
+
+/** One earlier finding and how the follow-up check settled it. */
+export type EarlierEntry = {
+  /** The finding's stable fingerprint: path, category and normalised title, never a line number. */
+  key: string
+  title: string
+  path: string
+  /** The severity it had in the earlier review. */
+  severity: Severity
+  status: EarlierStatus
+  /** Where the check found it fixed or still there, cleaned; always set for `fixed`. */
+  cited: string
+}
+
+/** The earlier findings a review checked, each once. Absent when the pull request had none. */
+export type EarlierOutcome = { entries: EarlierEntry[] }
+
 export type PanelResult = {
   gate: Gate
   /** Empty exactly when the gate is PASS. */
@@ -165,6 +184,11 @@ export type PanelResult = {
   costUsd: number
   /** Everything the cleaners removed from model text. A redaction above zero needs a person. */
   signals: TextSignals
+  /**
+   * How each earlier finding stands at this commit. A finding that is not `fixed` is also in `blocking` (still) or in
+   * `dropped` as a question (unsure), or folded into a finding of this review that reports the same thing.
+   */
+  earlier?: EarlierOutcome
 }
 
 export type { FileKind, RiskFile }
@@ -249,7 +273,9 @@ export function inconsistencies(result: PanelResult): string[] {
     if (result.groups.some((group) => group.split && group.status === 'blocking'))
       problems.push('PASS with a severity split')
     if (result.forbiddenRefused > 0) problems.push('PASS after a forbidden-tool attempt')
-    if (result.passes < 2) problems.push('PASS with fewer than two passes')
+    // The follow-up check is not a review pass: it never stands in for one.
+    const followups = result.passRecords.filter((record) => record.pass === 'followup').length
+    if (result.passes - followups < 2) problems.push('PASS with fewer than two passes')
   }
   if (result.blocking.length > 0 && result.gate === 'PASS')
     problems.push('blocking findings on a PASS')

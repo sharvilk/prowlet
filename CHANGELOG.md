@@ -10,7 +10,28 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Added
+
+- A review of a pull request PRowlet has reviewed before first checks that review's findings. A follow-up pass reads the
+  code at the commit now reviewed and marks each earlier finding fixed (with the line or change that fixes it quoted),
+  still there, or unsure. Only a cited fix clears a finding; the others stay in the new review at their earlier severity
+  (or as a question), so an earlier finding is cleared only by a cited fix and otherwise carried, and the pull
+  request's own text saying it is fixed is never evidence. That includes a finding the verifier refuted or lowered to a
+  nit that held the approval under your `refuted_holds_approval` and `lowered_holds_approval` settings, and a review that
+  stops before any pass. A hard failure of the follow-up pass ends the review with no record, so the earlier record
+  stays. The Comment, the approval and the draft say "Since the last review: fixed N, still open M"
+  with each earlier finding by title, and the notice you get says the same in one line. Two different problems under
+  one title in one file stay two earlier findings, each needing its own cited fix; a fix for a file the earlier review
+  already saw deleted is not accepted without opening it. Review records now write `lowered` on every nit; a nit in a
+  record from before that reads as lowered when `lowered_holds_approval` is true, so an upgrade never drops a hold.
+
 ### Changed
+
+- A review you asked for again is now a second opinion that may approve: it runs the same check at the same commit, and
+  approves when every earlier finding that blocks is a cited fix and its own findings pass the repository's approval
+  mode and every gate. It used to post its Comment and never approve. It still leaves no approval hold. When the head
+  moves before an asked review runs, the pull request stays queued for the new head and the ask is carried onto it, so
+  that review counts as asked, runs the same check and may approve.
 
 - A finding that says the change does not do, or only partly does, what the pull request's title, description or
   commit messages claim now blocks a balanced approval whichever pass reported it, not only the intent lens. Every

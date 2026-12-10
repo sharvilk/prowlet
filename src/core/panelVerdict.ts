@@ -29,6 +29,11 @@
 //                               problem, in one file or several, are one entry in these lists (the others are named by
 //                               the publisher); `blocking` and its four parts are counted from these lists, and
 //                               `questions`, `dropped` and `nits` from every finding
+//                   earlierFixed / earlierStill / earlierUnsure   how the follow-up check settled the earlier findings
+//                               (earlierFindings.ts); a still one is already counted in `blocking` and an unsure one in
+//                               `questions`. An entry that is not one of the three, or a `fixed` that cites nothing, is
+//                               not trusted and gives no verdict
+//                   since       the same, as the titles a review's body and notice list (null when there were no earlier findings)
 //                   redactions  secrets and home paths the cleaning replaced with markers in the model's text, with
 //                               the same count by kind (`redactionKinds`); neither changes the decision
 //                   tooBig      false: a diff too big for a review ends before the panel runs
@@ -39,8 +44,9 @@
 
 import { foldDuplicates } from './foldDuplicates.js'
 import type { SamePair } from './foldDuplicates.js'
-import { asCleanedFinding } from './publisher.js'
-import type { CleanedFinding, PublishFindings } from './publisher.js'
+import { MAX_SINCE_LISTED, asCleanedFinding } from './publisher.js'
+import type { CleanedFinding, PublishFindings, Since } from './publisher.js'
+import { scrubText } from './findings.js'
 import type { Finding } from './findings.js'
 import { inconsistencies } from './panelResult.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
@@ -55,6 +61,8 @@ export type PanelVerdict =
       /** How many surviving findings the checks rated on both sides of the nit line; 0 when there was none. */
       splitCount: number
       findings: PublishFindings
+      /** How the earlier findings stand, for the body's "since the last review" section and the owner's notice; null when there were none. */
+      since: Since | null
       /** The parts of `verdict.notOpened`, for the review's footer: required files no Read covered in full, deleted files, and exempt binary files. */
       notRead: string[]
       deleted: string[]
@@ -156,6 +164,44 @@ function splitSeverityOf(panel: PanelResult): 'minor' | 'major' | 'blocker' | nu
   return severities.includes('major') ? 'major' : 'minor'
 }
 
+const EARLIER_STATUSES: readonly string[] = ['fixed', 'still', 'unsure']
+
+/**
+ * The earlier findings' entries as the titles the body lists (at most `MAX_SINCE_LISTED`, the open ones first, the rest
+ * counted), or undefined when the entries cannot be trusted: a status that is not one of the three, a title that is
+ * empty or does not settle, a fixed one that cites nothing, or open ones that are not among the findings carried into
+ * this review's lists. Null when there were no earlier findings.
+ */
+function sinceOf(panel: PanelResult): Since | null | undefined {
+  const entries = panel.earlier?.entries ?? []
+  if (entries.length === 0) return null
+  const fixed: { title: string; cited: string }[] = []
+  const open: { title: string; status: 'still' | 'unsure' }[] = []
+  for (const entry of entries) {
+    if (!EARLIER_STATUSES.includes(entry.status)) return undefined
+    const title = scrubText(entry.title, 'line')
+    if (title === null || title.text === '') return undefined
+    if (entry.status === 'fixed') {
+      if (entry.cited.trim() === '') return undefined
+      fixed.push({ title: title.text, cited: entry.cited })
+    } else {
+      open.push({ title: title.text, status: entry.status as 'still' | 'unsure' })
+    }
+  }
+  const unsure = open.filter((entry) => entry.status === 'unsure').length
+  const questions = panel.dropped.filter(isQuestion).length
+  const carried = panel.blocking.length + panel.dropped.length + panel.nits.length
+  if (open.length > carried || unsure > questions + panel.blocking.length) return undefined
+  const listedOpen = open.slice(0, MAX_SINCE_LISTED)
+  const listedFixed = fixed.slice(0, MAX_SINCE_LISTED - listedOpen.length)
+  return {
+    fixed: listedFixed,
+    open: listedOpen,
+    moreFixed: fixed.length - listedFixed.length,
+    moreOpen: open.length - listedOpen.length,
+  }
+}
+
 const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
 
 /** Every "this is the same problem as that" the cross-examiner gave, as pairs of finding ids. */
@@ -178,6 +224,14 @@ export function panelVerdict(
   options: { foldDuplicates?: boolean } = {},
 ): PanelVerdict {
   if (inconsistencies(panel).length > 0) return { ok: false }
+  const since = sinceOf(panel)
+  if (since === undefined) return { ok: false }
+  const entries = panel.earlier?.entries ?? []
+  const counts = {
+    fixed: entries.filter((entry) => entry.status === 'fixed').length,
+    still: entries.filter((entry) => entry.status === 'still').length,
+    unsure: entries.filter((entry) => entry.status === 'unsure').length,
+  }
   const blocking = cleaned(panel.blocking)
   const questions = cleaned(panel.dropped.filter(isQuestion))
   const dropped = cleaned(panel.dropped.filter((finding) => !isQuestion(finding)))
@@ -206,6 +260,7 @@ export function panelVerdict(
     splitSeverity: splitSeverityOf(panel),
     splitCount: splitFindingsOf(panel).length,
     findings,
+    since,
     notRead: unique([...panel.coverage.filesNotRead, ...panel.coverage.filesPartial]),
     deleted: unique(
       panel.coverage.notOpened.filter((file) => file.reason === 'deleted').map((file) => file.path),
@@ -229,6 +284,9 @@ export function panelVerdict(
       ).length,
       questions: questions.length,
       nits: nits.length,
+      earlierFixed: counts.fixed,
+      earlierStill: counts.still,
+      earlierUnsure: counts.unsure,
       lowered: panel.nits.filter((finding) => finding.lowered).length,
       notOpened: notOpenedOf(panel),
       unreadFiles: panel.coverage.required.filter((file) => !file.covered).length,

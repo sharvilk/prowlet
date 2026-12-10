@@ -127,6 +127,28 @@ export type LivePull = Pick<
 
 export type PullReader = (repo: string, number: number) => Promise<LivePull | null>
 
+/**
+ * How the findings of earlier reviews of this pull request stand now, for the body's "since the last review" section.
+ * Titles and citations are cleaned text; a fixed one says where it was found fixed.
+ */
+export type Since = {
+  /** The entries listed, at most `MAX_SINCE_LISTED` in all (open ones first). */
+  fixed: readonly { title: string; cited: string }[]
+  open: readonly { title: string; status: 'still' | 'unsure' }[]
+  /** How many more fixed and open entries there were than are listed. */
+  moreFixed: number
+  moreOpen: number
+}
+
+/** The most earlier findings the body lists by title; the rest are counted ("and N more"). The publish input is read against the same limit. */
+export const MAX_SINCE_LISTED = 50
+
+/** How many findings of earlier reviews are fixed and how many are still open, listed or not. */
+export const sinceCounts = (since: Since): { fixed: number; open: number } => ({
+  fixed: since.fixed.length + since.moreFixed,
+  open: since.open.length + since.moreOpen,
+})
+
 type Shared = {
   /** The commit the review read: 40 lower-case hex digits (or 64). */
   reviewedHead: string
@@ -158,6 +180,8 @@ type Shared = {
   viewerLogin: string
   /** The pull request's state, read at publish time; empty when there is nothing to say. */
   stateNotes: readonly StateNote[]
+  /** How the earlier findings stand; absent when the pull request had none. */
+  since?: Since
   /** Set when the owner was asked only through a team: that team's plain slug, or null when there is none to name. */
   team?: { slug: string | null }
   readPull: PullReader
@@ -673,6 +697,21 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   return [`PRowlet found ${countLine(input.findings)}; ${where}`]
 }
 
+/** The "since the last review" section: the counts, then each earlier finding by title with its status. */
+export function sinceLines(since: Since): string[] {
+  const counts = sinceCounts(since)
+  const more = since.moreFixed + since.moreOpen
+  return [
+    `Since the last review: fixed ${counts.fixed}, still open ${counts.open}.`,
+    ...since.fixed.map((entry) => `- Fixed: ${shown(entry.title)}, ${shown(entry.cited)}`),
+    ...since.open.map(
+      (entry) =>
+        `- ${entry.status === 'still' ? 'Still open' : 'Not settled, a question'}: ${shown(entry.title)}`,
+    ),
+    ...(more > 0 ? [`- and ${more} more`] : []),
+  ]
+}
+
 /** The groups in the order the body lists them, with how each item is labelled. */
 function groups(
   sections: Sections,
@@ -701,6 +740,7 @@ function render(
 ): string {
   const lines: string[] = firstLines(input, sections, posted)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
+  if (input.since !== undefined) lines.push('', ...sinceLines(input.since))
   if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
   if (input.team !== undefined) lines.push('', teamLine(input.team))
   // A posted Comment lists only the notes that stop an approval and are about the pull request, and words PRowlet's own reading limits neutrally; the rest matter to the owner alone.
@@ -862,6 +902,34 @@ function readNotes(value: unknown): StateNote[] | null {
   return notes
 }
 
+/** The "since the last review" facts tested the same way: undefined when absent, null when malformed. */
+function readSince(value: unknown): Since | undefined | null {
+  if (value === undefined) return undefined
+  if (!isRecord(value) || !Array.isArray(value.fixed) || !Array.isArray(value.open)) return null
+  const fixedIn: unknown[] = [...value.fixed]
+  const openIn: unknown[] = [...value.open]
+  if (fixedIn.length + openIn.length > MAX_SINCE_LISTED) return null
+  const more = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0
+  if (!more(value.moreFixed) || !more(value.moreOpen)) return null
+  const stable = (text: unknown): text is string => {
+    if (!isText(text)) return false
+    const done = scrubText(text, 'line')
+    return done !== null && done.text === text
+  }
+  const fixed: { title: string; cited: string }[] = []
+  for (const entry of fixedIn) {
+    if (!isRecord(entry) || !stable(entry.title) || !stable(entry.cited)) return null
+    fixed.push({ title: entry.title, cited: entry.cited })
+  }
+  const open: { title: string; status: 'still' | 'unsure' }[] = []
+  for (const entry of openIn) {
+    if (!isRecord(entry) || !stable(entry.title)) return null
+    if (entry.status !== 'still' && entry.status !== 'unsure') return null
+    open.push({ title: entry.title, status: entry.status })
+  }
+  return { fixed, open, moreFixed: value.moreFixed, moreOpen: value.moreOpen }
+}
+
 /** A copy of a list whose entries are all strings, or null. */
 function stringList(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null
@@ -918,6 +986,7 @@ function readInput(given: PublishInput): ReadInput | null {
       nitDetail,
       diagrams,
       stateNotes,
+      since,
       team,
       beforeSubmit,
       lookUpPosted,
@@ -988,6 +1057,8 @@ function readInput(given: PublishInput): ReadInput | null {
     const gone = stringList(deleted)
     const media = stringList(binary)
     const notes = readNotes(stateNotes)
+    const sinceIn = readSince(since)
+    if (sinceIn === null) return null
     if (lenses === null || skipped === null || gone === null || media === null || notes === null) {
       return null
     }
@@ -1050,6 +1121,7 @@ function readInput(given: PublishInput): ReadInput | null {
       diagrams: diagrams ?? true,
       redacted: redacted === true,
       stateNotes: notes,
+      ...(sinceIn === undefined ? {} : { since: sinceIn }),
       ...(teamNote === undefined ? {} : { team: teamNote }),
       ownerLogin,
       viewerLogin,

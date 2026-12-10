@@ -108,6 +108,10 @@ export type KeptFinding = {
   kept: boolean
   lens: string
   verdict: string
+  /** Set when the finding said the change does not do what the pull request claims: a later review keeps it counting as intent. */
+  claim?: true
+  /** Written on every nit: whether the verifier or the tie-break corrected the finding down to a nit, which a later review keeps holding an approval when the repository's `lowered_holds_approval` says so. A nit with no such field comes from an older record and is read as lowered. */
+  lowered?: boolean
   /** Set when other lenses reported on overlapping lines of the same path: the group's id, shared by every member. Posting folds only the members of a group that the examiner linked as one problem; the record keeps every finding. */
   group?: string
   /** Set when the cross-examiner said this finding reports the same problem as another one: that finding's id. Only linked findings of one group are posted as one entry. */

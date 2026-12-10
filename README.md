@@ -140,7 +140,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
  checkout of the head commit in a fresh, sanitized folder (never your own clone)
    │
    ▼
- the review panel: up to 9 `claude -p` passes, one after another, each read-only (Read, Grep, Glob)
+ the review panel: up to 10 `claude -p` passes, one after another, each read-only (Read, Grep, Glob)
    │
    ▼
  the gate (code): PASS · REVISE · STOP
@@ -162,6 +162,9 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
    ▼
  top-up            only when an approval could follow and a changed file is still unread
    ▼
+ follow-up         only when an earlier review of this pull request left findings: each one is checked at this
+   │               commit and is fixed (with the code that fixes it quoted) or still there
+   ▼
  cross-examination every finding, shuffled and anonymous: agree or dispute, its own severity, and which findings
    │               share one root cause, in any file
    ▼
@@ -179,6 +182,7 @@ PRowlet runs on your Mac. It finds the pull requests waiting for your review, re
 | correctness, intent, security | every review | your default, or `review_model` | `[schedule] review_model`; `[timeouts] lens_minutes` |
 | scrutiny | a changed file on the risk list | as the lenses | `[timeouts] lens_minutes` |
 | top-up | an approval could follow and files are unread | as the lenses | `topup` per repository; `[timeouts] topup_minutes` |
+| follow-up | an earlier review of the pull request left a finding above a nit, or a question | as the lenses | `[timeouts] verify_minutes` |
 | cross-examination | some finding above a nit | as the lenses | `[timeouts] cross_minutes` |
 | refuter | some finding above a nit | as the lenses | `[limits] max_verified_findings`; `[timeouts] verify_minutes` |
 | tie-break | the passes disagree across the nit line | `opus` | `[needs_you] lenses_disagree`; `[review] tiebreak_model`; `[timeouts] tiebreak_minutes` |
@@ -242,6 +246,46 @@ mode. An approval with comments is posted as one approval whose first line is "A
 with the minors and nits as inline comments on the changed lines (and in the body where a finding has no line), and you
 are told "Approved with N minor findings (balanced mode)." A value PRowlet does not know acts as `strict`, and
 `config.toml` refuses it. `prowlet approvals status` and `prowlet doctor` show a mode that is not `balanced`.
+
+### Earlier findings, new commits and asking again
+
+A review of a pull request PRowlet has reviewed before starts by checking what that review found. It takes the newest
+earlier review's findings above a nit and its open questions, and a follow-up pass reads the code at the commit now being
+reviewed and answers each one: **fixed**, with the line or the change that fixes it quoted (or the code it described is
+gone), **still** there, with where, or **unsure**. The pull request's own text saying a finding is fixed is never
+evidence: only code the pass has read clears a finding.
+
+```text
+ earlier review ─► its findings above a nit + its questions
+                        │   at the commit now reviewed, the follow-up pass answers each one
+                        ▼
+   fixed, citing a file it opened, in a file it opened (or a deleted file) ─► cleared, listed as fixed
+   still · unsure · no answer · fixed with no citation ─► stays: still = a finding at its earlier severity,
+                                                           unsure = an open question
+                        ▼
+ the review's own findings + the ones that stayed ─► the gate and the approval mode decide as for any review
+```
+
+A finding that stays is counted like any other finding (a security or an unmet-claim finding keeps that weight), and one
+that reports the same problem as a new finding of the review is one entry at the higher severity. So an earlier finding
+is cleared only by a cited fix and otherwise carried: it is listed again. Two different problems under one title in one
+file are two earlier findings, each with its own cited fix. A nit from a record written before PRowlet kept whether a nit
+was lowered counts as lowered when `lowered_holds_approval` is true. The Comment or approval says so under
+"Since the last review: fixed N, still open M." with each earlier finding by title and its status, and the notice you
+get says the same in one line. If the follow-up pass cannot finish, every earlier finding stays open and the review goes
+on; a hard failure of the pass ends the review with no record, so the earlier record stays. A finding the verifier
+refuted or lowered to a nit counts too when your `refuted_holds_approval` or `lowered_holds_approval` setting made it
+hold the approval, and a review that stops before any pass (a cut-off diff, a file list that does not match) carries
+every earlier finding as still open. At most 50 earlier findings, the most severe first, are put to the pass; the rest
+are carried without asking, and the posted list names at most 50 and says "and N more".
+
+Asking for a review again (`prowlet review`, or Review again in the window) runs this same check at the same commit: a
+second opinion. When every earlier finding that blocks is a cited fix and nothing new stops the approval, the review may
+approve, behind every gate above (GitHub no longer lists you as a requested reviewer once you reviewed, and the request
+you made counts instead). A finding the second look does not repeat is not cleared by that: it stays unless the check
+cites a fix. A review you asked for again never leaves an approval hold for a later pass to act on. If the head moves
+before an asked review runs, the pull request stays queued for the new head and the ask goes with it, so that review
+counts as asked (no approval hold) and runs the same check: a push brings it back for a review that may approve.
 
 ## What it costs
 
@@ -603,7 +647,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
 | **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the page's own sentence ("Paused. No review starts until you resume; ...", "Already paused ...", "Not paused") |
-| **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ..." (also "queued ... to be reviewed again" for a head that was already reviewed), or "being reviewed now", or "already reviewed at its current head ... and approved", or "already has an approval from PRowlet ... or one may be live", or "has a PRowlet draft waiting on GitHub at its current head (or an earlier commit); submit or delete it there, then ask again." when a PRowlet draft is still pending there, or "may still have a PRowlet draft ... GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor." when GitHub could not be asked; a review asked for again posts its Comment and never approves; the card and the pull request screen then show "Queued for review · place N" and, once it starts, "Reviewing now" |
+| **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ..." (also "queued ... to be reviewed again" for a head that was already reviewed), or "being reviewed now", or "already reviewed at its current head ... and approved", or "already has an approval from PRowlet ... or one may be live", or "has a PRowlet draft waiting on GitHub at its current head (or an earlier commit); submit or delete it there, then ask again." when a PRowlet draft is still pending there, or "may still have a PRowlet draft ... GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor." when GitHub could not be asked; a review asked for again is a second opinion that may approve (see "Earlier findings, new commits and asking again"); the card and the pull request screen then show "Queued for review · place N" and, once it starts, "Reviewing now" |
 | **Dismiss** | each card on Home (everything there waits on you), and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
 
 **Copy link** and the two tabs are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
