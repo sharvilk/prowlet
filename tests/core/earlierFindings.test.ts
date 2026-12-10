@@ -13,8 +13,10 @@ import {
   fateOf,
   fingerprintOf,
   fixStands,
+  restatusGroups,
   setAsideDismissed,
   settleEarlier,
+  splitDismissedEarlier,
 } from '../../src/core/earlierFindings.js'
 import type { EarlierFinding } from '../../src/core/earlierFindings.js'
 import { unfinishedNote } from '../../src/core/command-turn.js'
@@ -39,7 +41,9 @@ import { clearState, openApproval } from '../approvalFixtures.js'
 import { plainFile } from '../fakes.js'
 import { panelRun } from '../panelFixtures.js'
 import { SMALL_DIFF, finding } from '../findingFixtures.js'
-import { MAX_SINCE_LISTED } from '../../src/core/publisher.js'
+import { MAX_DISMISSED_LISTED, MAX_SINCE_LISTED } from '../../src/core/publisher.js'
+import { json } from '../fake-github.js'
+import { OWNER, TEAM_CORE, TEAM_OTHER } from '../fixtures/github.js'
 import { HEAD, build, outcomeOf } from '../publishStepRig.js'
 
 const ROOT = '/tmp/prowlet-ab12'
@@ -465,11 +469,9 @@ describe('earlierFindingsOf: what the newest review record hands the next review
     )
   })
 
-  it('leaves out a dismissed fingerprint, and has nothing without a record', () => {
+  it('has nothing without a record, and does not apply a dismissal itself', () => {
     const record = { findings: [keptOf()] }
-    const [one] = earlierFindingsOf(record)
-    assert.ok(one)
-    assert.deepEqual(earlierFindingsOf(record, {}, new Set([one.key])), [])
+    assert.equal(earlierFindingsOf(record).length, 1)
     assert.deepEqual(earlierFindingsOf(null), [])
   })
 })
@@ -1030,6 +1032,16 @@ describe('what is posted about the earlier findings', () => {
   })
 
   const unlisted = { head: HEAD, users: ['someone-else'] }
+  /** PRowlet's own Comment on the earlier head, the owner's latest review: the follow-up may stand on the request. */
+  const earlierComment = [
+    {
+      id: 11,
+      user: { login: OWNER },
+      state: 'COMMENTED',
+      body: `an earlier review\n\n<!-- prowlet:reviewed-head=${'1'.repeat(40)} -->`,
+      submitted_at: '2026-11-27T19:00:00Z',
+    },
+  ]
 
   it('a follow-up after new commits approves when every earlier blocking finding is cited as fixed and nothing new blocks, though GitHub no longer lists the owner', async () => {
     const t = build({
@@ -1037,6 +1049,7 @@ describe('what is posted about the earlier findings', () => {
       approve: true,
       followUp: true,
       pull: unlisted,
+      reviews: earlierComment,
       outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
     })
     t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
@@ -1052,6 +1065,7 @@ describe('what is posted about the earlier findings', () => {
       approve: true,
       followUp: true,
       pull: unlisted,
+      reviews: earlierComment,
       outcome: outcomeOf({ kept: [stillOpen], earlier: { entries } }),
     })
     t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
@@ -1071,6 +1085,7 @@ describe('what is posted about the earlier findings', () => {
       approve: true,
       followUp: true,
       pull: unlisted,
+      reviews: earlierComment,
       prState: clearState(HEAD, { conflicts: 'conflicting' }),
       outcome: outcomeOf({ earlier: { entries: [entries[0] as (typeof entries)[0]] } }),
     })
@@ -1079,6 +1094,102 @@ describe('what is posted about the earlier findings', () => {
     assert.deepEqual(t.w.approved(), [])
     assert.equal(step.outcome?.kind, 'posted')
     assert.equal(step.outcome?.holdsApproval, true)
+  })
+
+  describe('a follow-up that stands on the earlier request while the owner is off the list', () => {
+    const one = [entries[0] as (typeof entries)[0]]
+    const prowletApproval = {
+      id: 12,
+      user: { login: OWNER },
+      state: 'DISMISSED',
+      body: `Approved by PRowlet: no blocking findings.\n\n<!-- prowlet:reviewed-head=${'2'.repeat(40)} -->`,
+      submitted_at: '2026-11-27T19:30:00Z',
+    }
+    const byHand = (state: string, at: string): unknown => ({
+      id: 13,
+      user: { login: OWNER },
+      state,
+      body: 'my own look at it',
+      submitted_at: at,
+    })
+
+    async function result(reviews: unknown) {
+      const t = build({
+        publish: 'post',
+        approve: true,
+        followUp: true,
+        pull: unlisted,
+        reviews,
+        outcome: outcomeOf({ earlier: { entries: one } }),
+      })
+      t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
+      t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
+      await t.step()
+      return { approved: t.w.approved().length, commented: t.w.commented().length }
+    }
+
+    it("approves when the owner has only PRowlet's own reviews, a dismissed approval of it included", async () => {
+      assert.deepEqual(await result([...earlierComment, prowletApproval]), {
+        approved: 1,
+        commented: 0,
+      })
+    })
+
+    for (const state of ['CHANGES_REQUESTED', 'COMMENTED', 'APPROVED']) {
+      it(`neither approves nor posts when the owner reviewed by hand (${state}) after PRowlet's Comment`, async () => {
+        const reviews = [...earlierComment, byHand(state, '2026-11-27T20:30:00Z')]
+        assert.deepEqual(await result(reviews), { approved: 0, commented: 0 })
+      })
+    }
+
+    it("goes on when the owner's hand review is older than PRowlet's latest one", async () => {
+      const reviews = [byHand('COMMENTED', '2026-11-27T18:00:00Z'), ...earlierComment]
+      assert.deepEqual(await result(reviews), { approved: 1, commented: 0 })
+    })
+
+    it('does not stand in when the owner has no review of theirs at all, or the reviews cannot be read', async () => {
+      assert.deepEqual(await result([]), { approved: 0, commented: 0 })
+      const t = build({
+        publish: 'post',
+        approve: true,
+        followUp: true,
+        pull: unlisted,
+        outcome: outcomeOf({ earlier: { entries: one } }),
+      })
+      t.gh.on('/repos/acme/api/pulls/1/reviews', json(500, { message: 'x' }))
+      t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
+      await t.step()
+      assert.deepEqual(t.w.approved(), [])
+    })
+  })
+
+  describe("a team request while the owner's teams cannot be listed", () => {
+    const otherTeam = [{ id: TEAM_OTHER, slug: 'other', name: 'Other' }]
+    const run = async (teamIds: number[] | null, teams: unknown[]) => {
+      const t = build({
+        publish: 'post',
+        approve: false,
+        teamIds,
+        pull: { head: HEAD, users: ['someone-else'] },
+        requestedTeams: teams,
+        outcome: outcomeOf({ kept: [stillOpen], earlier: { entries } }),
+      })
+      t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
+      await t.step()
+      return t.w.commented().length
+    }
+
+    it('does not stand for the owner: the review is kept as a draft, not posted', async () => {
+      assert.equal(await run(null, otherTeam), 0)
+    })
+
+    it("still counts when the owner's own team is requested and the teams are listed", async () => {
+      assert.equal(await run([TEAM_CORE], [{ id: TEAM_CORE, slug: 'core', name: 'Core' }]), 1)
+    })
+
+    it('does not count an unrelated team when the teams are listed', async () => {
+      assert.equal(await run([TEAM_CORE], otherTeam), 0)
+    })
   })
 
   it('a review that no stored fact says the owner asked for does not approve', async () => {
@@ -1830,6 +1941,10 @@ describe('a finding the owner dismissed', () => {
   const [theFinding] = earlierFindingsOf(record)
   const KEY = theFinding?.key ?? ''
   const DISMISSED_AT = Date.parse('2026-12-09T10:05:00Z')
+  /** What the owner dismissed: a major finding, not a security one. */
+  const dismissedMajor = new Map([
+    [KEY, { at: DISMISSED_AT, severity: 'major' as const, security: false }],
+  ])
   const sameProblem = {
     id: 'n1',
     severity: 'major',
@@ -1839,42 +1954,8 @@ describe('a finding the owner dismissed', () => {
     title: 'The loop skips the last row',
     body: 'The final page is never shown when the count is exact.',
   }
-
-  it('control: without the dismissal the earlier finding is asked about, carried when nothing is cited, and the review does not approve', async () => {
-    const { panel, passes } = await review({
-      earlier: earlierFindingsOf(record),
-      followup: { answers: [] },
-    })
-    assert.ok(passes.includes('followup'))
-    assert.equal(panel.blocking.length, 1)
-    assert.equal(decisionOf(panel).kind, 'comment')
-  })
-
-  it('a dismissed earlier finding is left out: no follow-up pass, nothing carried, and a re-ask approves', async () => {
-    const earlier = earlierFindingsOf(record, {}, new Set([KEY]))
-    assert.deepEqual(earlier, [])
-    const { panel, passes } = await review({ earlier, followup: { answers: [] } })
-    assert.ok(!passes.includes('followup'))
-    assert.equal(panel.gate, 'PASS')
-    assert.equal(panel.dismissed, undefined)
-    assert.equal(decisionOf(panel).kind, 'approve')
-  })
-
-  it('a later review that reports the same fingerprint does not hold: it is set aside, kept in the record, and the review approves', async () => {
-    const { panel } = await review({
-      earlier: [],
-      followup: { answers: [] },
-      found: [sameProblem],
-      options: { dismissed: new Map([[KEY, DISMISSED_AT]]) },
-    })
-    assert.deepEqual(panel.blocking, [])
-    assert.equal(panel.gate, 'PASS')
-    assert.equal(panel.dismissed?.length, 1)
-    assert.equal(panel.dismissed?.[0]?.held, 'blocking')
-    assert.equal(panel.dismissed?.[0]?.at, DISMISSED_AT)
-    assert.deepEqual(inconsistencies(panel), [])
-    assert.equal(decisionOf(panel).kind, 'approve')
-    const record2 = buildReviewRecord({
+  const recordOf = (panel: PanelResult) =>
+    buildReviewRecord({
       job: {
         jobId: 1,
         repo: { owner: 'acme', name: 'api' },
@@ -1887,8 +1968,78 @@ describe('a finding the owner dismissed', () => {
       step: {},
       now: 5,
     })
-    assert.equal(record2.findings.length, 1, 'the record keeps it as it stood')
-    assert.equal(record2.findings[0]?.kept, true)
+
+  it('control: without the dismissal the earlier finding is asked about, carried when nothing is cited, and the review does not approve', async () => {
+    const { panel, passes } = await review({
+      earlier: earlierFindingsOf(record),
+      followup: { answers: [] },
+    })
+    assert.ok(passes.includes('followup'))
+    assert.equal(panel.blocking.length, 1)
+    assert.equal(decisionOf(panel).kind, 'comment')
+  })
+
+  it('a dismissed earlier finding is not asked about and holds nothing, and a re-ask approves', async () => {
+    const split = splitDismissedEarlier(earlierFindingsOf(record), dismissedMajor)
+    assert.deepEqual(split.open, [])
+    assert.equal(split.aside.length, 1)
+    const { panel, passes } = await review({
+      earlier: split.open,
+      followup: { answers: [] },
+      options: { dismissed: dismissedMajor, dismissedEarlier: split.aside },
+    })
+    assert.ok(!passes.includes('followup'))
+    assert.equal(panel.gate, 'PASS')
+    assert.equal(decisionOf(panel).kind, 'approve')
+  })
+
+  it('a later review that reports the same fingerprint at the same severity does not hold: it is set aside, kept in the record, and the review approves', async () => {
+    const { panel } = await review({
+      earlier: [],
+      followup: { answers: [] },
+      found: [sameProblem],
+      options: { dismissed: dismissedMajor },
+    })
+    assert.deepEqual(panel.blocking, [])
+    assert.equal(panel.gate, 'PASS')
+    assert.equal(panel.dismissed?.length, 1)
+    assert.equal(panel.dismissed?.[0]?.held, 'blocking')
+    assert.equal(panel.dismissed?.[0]?.at, DISMISSED_AT)
+    assert.equal(panel.dismissedRaised, undefined)
+    assert.deepEqual(inconsistencies(panel), [])
+    assert.equal(decisionOf(panel).kind, 'approve')
+    const kept = recordOf(panel)
+    assert.equal(kept.findings.length, 1, 'the record keeps it as it stood')
+    assert.equal(kept.findings[0]?.kept, true)
+  })
+
+  it('a dismissed minor and a later major under the same title: the major holds and is listed as raised', async () => {
+    const minor = new Map([
+      [KEY, { at: DISMISSED_AT, severity: 'minor' as const, security: false }],
+    ])
+    const { panel } = await review({
+      earlier: [],
+      followup: { answers: [] },
+      found: [sameProblem],
+      options: { dismissed: minor },
+    })
+    assert.equal(panel.blocking.length, 1)
+    assert.equal(panel.dismissed, undefined)
+    assert.equal(panel.dismissedRaised?.length, 1)
+    assert.equal(panel.dismissedRaised?.[0]?.why, 'severity')
+    assert.equal(panel.dismissedRaised?.[0]?.was, 'minor')
+    assert.equal(decisionOf(panel).kind, 'comment')
+  })
+
+  it('a dismissed major and a later minor under the same title: the minor is set aside', async () => {
+    const { panel } = await review({
+      earlier: [],
+      followup: { answers: [] },
+      found: [{ ...sameProblem, severity: 'minor' }],
+      options: { dismissed: dismissedMajor },
+    })
+    assert.equal(panel.dismissed?.length, 1)
+    assert.equal(panel.gate, 'PASS')
   })
 
   it('without the dismissal the same re-reported finding holds (control)', async () => {
@@ -1903,13 +2054,14 @@ describe('a finding the owner dismissed', () => {
       earlier: [],
       followup: { answers: [] },
       found: [{ ...sameProblem, title: 'A different problem entirely' }],
-      options: { dismissed: new Map([[KEY, DISMISSED_AT]]) },
+      options: { dismissed: dismissedMajor },
     })
     assert.equal(panel.blocking.length, 1)
     assert.equal(panel.dismissed, undefined)
+    assert.equal(panel.dismissedRaised, undefined)
   })
 
-  it('setAsideDismissed takes a standing finding, a refuted one and a lowered nit, and leaves a plain nit', () => {
+  describe('what a dismissal reaches', () => {
     const base = (over: Record<string, unknown>) =>
       ({
         ...finding('E1', { severity: 'major', title: 'Same', path: 'src/a.ts' }),
@@ -1918,20 +2070,225 @@ describe('a finding the owner dismissed', () => {
         ...over,
       }) as never
     const key = fingerprintOf('src/a.ts', 'correctness', 'Same')
-    const dismissed = new Map([[key, 7]])
-    const lists = {
-      blocking: [base({})],
-      dropped: [base({ verdict: 'refuted' })],
-      nits: [base({ severity: 'nit', lowered: true }), base({ severity: 'nit', lowered: false })],
-    }
-    const out = setAsideDismissed(lists, dismissed)
-    assert.deepEqual(
-      out.aside.map((a) => a.held),
-      ['blocking', 'dropped', 'nit'],
-    )
-    assert.equal(out.lists.blocking.length + out.lists.dropped.length, 0)
-    assert.equal(out.lists.nits.length, 1, 'a plain nit never held, so it is left')
-    assert.equal(setAsideDismissed(lists, undefined).aside.length, 0)
+    const facts = (severity: 'nit' | 'minor' | 'major' | 'blocker', security: boolean) =>
+      new Map([[key, { at: 7, severity, security }]])
+    const lists = (over: Record<string, unknown>) => ({
+      blocking: [base(over)],
+      dropped: [],
+      nits: [],
+    })
+
+    it('a dismissed security major sets aside a later security minor, and the same severity', () => {
+      const lowerSecurity = setAsideDismissed(
+        lists({ severity: 'minor', lens: 'security' }),
+        facts('major', true),
+      )
+      assert.equal(lowerSecurity.aside.length, 1)
+      assert.equal(lowerSecurity.raised.length, 0)
+      const same = setAsideDismissed(lists({ lens: 'security' }), facts('major', true))
+      assert.equal(same.aside.length, 1)
+    })
+
+    it('a dismissed minor does not reach a later security minor: it holds, raised as security', () => {
+      const out = setAsideDismissed(
+        lists({ severity: 'minor', lens: 'security' }),
+        facts('minor', false),
+      )
+      assert.equal(out.aside.length, 0)
+      assert.equal(out.lists.blocking.length, 1)
+      assert.equal(out.raised[0]?.why, 'security')
+    })
+
+    it('a security category counts as a security finding too', () => {
+      const bySecurityCategory = base({ severity: 'minor', category: 'security' })
+      const securityKey = fingerprintOf('src/a.ts', 'security', 'Same')
+      const out = setAsideDismissed(
+        { blocking: [bySecurityCategory], dropped: [], nits: [] },
+        new Map([[securityKey, { at: 7, severity: 'minor' as const, security: false }]]),
+      )
+      assert.equal(out.raised[0]?.why, 'security')
+      const covered = setAsideDismissed(
+        { blocking: [bySecurityCategory], dropped: [], nits: [] },
+        new Map([[securityKey, { at: 7, severity: 'minor' as const, security: true }]]),
+      )
+      assert.equal(covered.aside.length, 1)
+    })
+
+    it('a dismissed major sets aside a later minor and a later major, and not a blocker', () => {
+      assert.equal(
+        setAsideDismissed(lists({ severity: 'minor' }), facts('major', false)).aside.length,
+        1,
+      )
+      assert.equal(setAsideDismissed(lists({}), facts('major', false)).aside.length, 1)
+      const blocker = setAsideDismissed(lists({ severity: 'blocker' }), facts('major', false))
+      assert.equal(blocker.aside.length, 0)
+      assert.equal(blocker.raised[0]?.why, 'severity')
+    })
+
+    it('takes a standing finding, a refuted one and a lowered nit, and leaves a plain nit', () => {
+      const dismissed = facts('major', false)
+      const all = {
+        blocking: [base({})],
+        dropped: [base({ verdict: 'refuted' })],
+        nits: [base({ severity: 'nit', lowered: true }), base({ severity: 'nit', lowered: false })],
+      }
+      const out = setAsideDismissed(all, dismissed)
+      assert.deepEqual(
+        out.aside.map((a) => a.held),
+        ['blocking', 'dropped', 'nit'],
+      )
+      assert.equal(out.lists.blocking.length + out.lists.dropped.length, 0)
+      assert.equal(out.lists.nits.length, 1, 'a plain nit never held, so it is left')
+      assert.equal(setAsideDismissed(all, undefined).aside.length, 0)
+    })
+
+    it('the earlier findings split the same way: a dismissed minor does not reach an earlier major', () => {
+      const earlier = earlierFindingsOf(record)
+      const minor = new Map([[KEY, { at: 7, severity: 'minor' as const, security: false }]])
+      const split = splitDismissedEarlier(earlier, minor)
+      assert.equal(split.open.length, 1, 'the major is asked about as before')
+      assert.deepEqual(split.aside, [])
+    })
+
+    it('an earlier question, a refuted finding and a lowered nit keep where they stood', () => {
+      const all = earlierFindingsOf(
+        {
+          findings: [
+            keptOf({ id: 'a', text: 'One\nx', kept: false, verdict: 'unsure' }),
+            keptOf({
+              id: 'b',
+              text: 'Two\ny',
+              kept: false,
+              verdict: 'refuted',
+              lens: 'correctness',
+            }),
+            keptOf({ id: 'c', text: 'Three\nz', severity: 'nit', lowered: true }),
+          ],
+        },
+        { refutedHoldsApproval: 'all', loweredHoldsApproval: true },
+      )
+      assert.equal(all.length, 3)
+      const dismissedAll = new Map(
+        all.map((one) => [one.key, { at: 3, severity: 'major' as const, security: false }]),
+      )
+      const split = splitDismissedEarlier(all, dismissedAll)
+      assert.equal(split.open.length, 0)
+      assert.deepEqual(split.aside.map((one) => one.held).sort(), ['dropped', 'dropped', 'nit'])
+    })
+  })
+
+  describe('a dismissed earlier finding the next review does not report again', () => {
+    const split = () => splitDismissedEarlier(earlierFindingsOf(record), dismissedMajor)
+
+    it('is still in the review (and so in the record it leaves) when the review runs its passes', async () => {
+      const { panel } = await review({
+        earlier: split().open,
+        followup: { answers: [] },
+        options: { dismissed: dismissedMajor, dismissedEarlier: split().aside },
+      })
+      assert.equal(panel.dismissed?.length, 1)
+      assert.equal(panel.dismissed?.[0]?.held, 'blocking')
+      assert.equal(panel.dismissed?.[0]?.at, DISMISSED_AT)
+      assert.equal(panel.gate, 'PASS')
+      const kept = recordOf(panel)
+      assert.equal(kept.findings.length, 1)
+      assert.equal(kept.findings[0]?.kept, true)
+      assert.equal(kept.findings[0]?.file, 'src/a.ts')
+    })
+
+    it('is still in the review when it stops early, with no pass run', async () => {
+      const { panel, passes } = await review({
+        earlier: split().open,
+        followup: { answers: [] },
+        request: { diffTruncated: true },
+        options: { dismissed: dismissedMajor, dismissedEarlier: split().aside },
+      })
+      assert.deepEqual(passes, [])
+      assert.equal(panel.dismissed?.length, 1)
+      assert.equal(recordOf(panel).findings.length, 1)
+    })
+
+    it('holds again at the next review once the dismissal is undone, whichever way the review before it ended', async () => {
+      const first = await review({
+        earlier: split().open,
+        followup: { answers: [] },
+        options: { dismissed: dismissedMajor, dismissedEarlier: split().aside },
+      })
+      const early = await review({
+        earlier: split().open,
+        followup: { answers: [] },
+        request: { diffTruncated: true },
+        options: { dismissed: dismissedMajor, dismissedEarlier: split().aside },
+      })
+      for (const panel of [first.panel, early.panel]) {
+        const stored = recordOf(panel)
+        // undone: nothing dismissed any more
+        const earlier = earlierFindingsOf({ findings: stored.findings, coverage: stored.coverage })
+        assert.equal(earlier.length, 1, 'the finding is an earlier finding again')
+        const next = await review({ earlier, followup: { answers: [] } })
+        assert.equal(next.panel.blocking.length, 1)
+        assert.equal(decisionOf(next.panel).kind, 'comment')
+      }
+    })
+
+    it('is listed once when the review also reports it', async () => {
+      const { panel } = await review({
+        earlier: split().open,
+        followup: { answers: [] },
+        found: [sameProblem],
+        options: { dismissed: dismissedMajor, dismissedEarlier: split().aside },
+      })
+      assert.equal(panel.dismissed?.length, 1)
+    })
+
+    it('is not added beside a finding of this review that the dismissal does not reach', async () => {
+      const minor = new Map([
+        [KEY, { at: DISMISSED_AT, severity: 'minor' as const, security: false }],
+      ])
+      const { panel } = await review({
+        earlier: [],
+        followup: { answers: [] },
+        found: [sameProblem],
+        options: { dismissed: minor, dismissedEarlier: split().aside },
+      })
+      assert.equal(panel.blocking.length, 1)
+      assert.equal(panel.dismissed, undefined)
+    })
+  })
+
+  describe('the groups after a finding was set aside', () => {
+    const grp = (status: 'blocking' | 'dropped' | 'clear', members: string[]) => ({
+      id: 'G1',
+      path: 'src/a.ts',
+      members,
+      status,
+      split: false,
+    })
+    const bare = (id: string) => ({ id }) as never
+
+    it('a group whose only blocking member was set aside no longer blocks, and the gate has nothing left to hold', () => {
+      const out = restatusGroups([grp('blocking', ['F1', 'F2'])], { blocking: [], dropped: [] })
+      assert.equal(out[0]?.status, 'clear')
+    })
+
+    it('is dropped when every member is a dropped finding, and keeps blocking while a member stands', () => {
+      assert.equal(
+        restatusGroups([grp('blocking', ['F1', 'F2'])], {
+          blocking: [],
+          dropped: [bare('F1'), bare('F2')],
+        })[0]?.status,
+        'dropped',
+      )
+      assert.equal(
+        restatusGroups([grp('blocking', ['F1', 'F2'])], { blocking: [bare('F2')], dropped: [] })[0]
+          ?.status,
+        'blocking',
+      )
+      assert.equal(
+        restatusGroups([grp('dropped', ['F1', 'F2'])], { blocking: [], dropped: [] })[0]?.status,
+        'dropped',
+      )
+    })
   })
 })
 
@@ -1972,6 +2329,142 @@ describe('what is posted about a dismissed finding', () => {
     assert.match(
       step.notification?.summary ?? '',
       /You dismissed 2 findings this review met again, including a blocker and a security finding; they do not hold the approval\./,
+    )
+  })
+
+  it('a draft lists it under "Dismissed by you", the heading of a draft', async () => {
+    const t = build({
+      outcome: outcomeOf({
+        kept: [finding('F9', { severity: 'major', title: 'Another problem', path: 'src/b.ts' })],
+        dismissed: [dismissedFinding('major')],
+      }),
+    })
+    await t.step()
+    const body = t.w.created()[0]?.body ?? ''
+    assert.match(body, /\*\*Dismissed by you\*\*, so they do not hold the approval:/)
+    assert.match(body, /- major, `src\/a\.ts`: `The retry charges twice` \(dismissed 2026-12-09\)/)
+    assert.doesNotMatch(body, /Dismissed by @/)
+  })
+
+  it('past the listing cap the rest are counted: "- and N more"', async () => {
+    const many = Array.from({ length: MAX_DISMISSED_LISTED + 3 }, (_, i) => ({
+      finding: finding(`F${i + 1}`, {
+        severity: 'major',
+        title: `Problem number ${i + 1}`,
+        path: 'src/a.ts',
+      }),
+      at: AT,
+    }))
+    const t = build({ publish: 'post', outcome: outcomeOf({ dismissed: many }) })
+    t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
+    const step = await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.equal((body.match(/\(dismissed 2026-12-09\)/g) ?? []).length, MAX_DISMISSED_LISTED)
+    assert.match(body, /- and 3 more/)
+    assert.match(
+      step.notification?.summary ?? '',
+      new RegExp(`You dismissed ${MAX_DISMISSED_LISTED + 3} findings this review met again`),
+    )
+  })
+
+  it('names two blockers and two security findings in the owner notice', async () => {
+    const t = build({
+      publish: 'post',
+      outcome: outcomeOf({
+        dismissed: [
+          dismissedFinding('blocker', 'security'),
+          {
+            ...dismissedFinding('blocker', 'security'),
+            finding: finding('F2', { severity: 'blocker', title: 'Another', path: 'src/b.ts' }),
+          },
+          dismissedFinding('major'),
+        ],
+      }),
+    })
+    t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
+    const step = await t.step()
+    assert.match(
+      step.notification?.summary ?? '',
+      /You dismissed 3 findings this review met again, including 2 blockers and 2 security findings; they do not hold the approval\./,
+    )
+  })
+
+  it('a dismissal the finding has outgrown is listed as holding, with the severity it was dismissed at, and the owner is told', async () => {
+    const t = build({
+      publish: 'post',
+      outcome: outcomeOf({
+        kept: [
+          finding('F1', { severity: 'major', title: 'The retry charges twice', path: 'src/a.ts' }),
+        ],
+        raised: [
+          {
+            finding: finding('F1', {
+              severity: 'major',
+              title: 'The retry charges twice',
+              path: 'src/a.ts',
+            }),
+            at: AT,
+            why: 'severity',
+            was: 'minor',
+          },
+          {
+            finding: finding('F2', { severity: 'minor', title: 'A weak check', path: 'src/b.ts' }),
+            at: AT,
+            why: 'security',
+            was: 'minor',
+            lens: 'security',
+          },
+        ],
+      }),
+    })
+    t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
+    const step = await t.step()
+    const body = t.w.commented()[0]?.body ?? ''
+    assert.match(
+      body,
+      /\*\*Dismissed by @[A-Za-z0-9-]+, but not any more\*\*, so they hold the approval:/,
+    )
+    assert.match(
+      body,
+      /- major, `src\/a\.ts`: `The retry charges twice` \(dismissed 2026-12-09 as a minor; rated major now\)/,
+    )
+    assert.match(
+      body,
+      /- minor, `src\/b\.ts`: `A weak check` \(dismissed 2026-12-09; a security finding now\)/,
+    )
+    assert.doesNotMatch(body, /so they do not hold the approval/)
+    assert.match(
+      step.notification?.summary ?? '',
+      /You dismissed 2 findings earlier that this review met again \(1 rated higher now and 1 now a security finding\); the dismissal does not reach them, so they hold the approval\./,
+    )
+  })
+
+  it('a single raised dismissal reads in the singular', async () => {
+    const t = build({
+      publish: 'post',
+      outcome: outcomeOf({
+        kept: [
+          finding('F1', { severity: 'major', title: 'The retry charges twice', path: 'src/a.ts' }),
+        ],
+        raised: [
+          {
+            finding: finding('F1', {
+              severity: 'major',
+              title: 'The retry charges twice',
+              path: 'src/a.ts',
+            }),
+            at: AT,
+            why: 'severity',
+            was: 'minor',
+          },
+        ],
+      }),
+    })
+    t.w.commentWith(() => ({ ok: true, reviewId: 77 }))
+    const step = await t.step()
+    assert.match(
+      step.notification?.summary ?? '',
+      /You dismissed a finding earlier that this review met again rated higher now; the dismissal does not reach it, so it holds the approval\./,
     )
   })
 

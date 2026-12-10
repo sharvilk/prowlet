@@ -322,8 +322,14 @@ head's own first sight.
 A follow-up may approve although GitHub no longer lists you as a requested reviewer, but only when the review it follows
 was requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet
 review`) and that review's Comment or approval is what took you off the list. After a draft or a needs-you outcome you
-are still on the list, so the follow-up needs you on it when it publishes: if you remove yourself while it waits, it
-posts and approves nothing. PRowlet stores the request on each job and carries it to the follow-ups queued from it. Jobs
+are still on the list, so the follow-up needs you on it when it publishes: if you remove yourself while it waits, the
+review is still paid for and is kept as a private draft; it posts and approves nothing. After a Comment the follow-up also
+needs that no review of yours came after PRowlet's own: if you reviewed by hand since (Request changes, Comment or
+Approve), no follow-up is queued, and one already queued is kept as a private draft. A request that was spent by an earlier
+Comment is carried down a chain of follow-ups. Known limits: if the author asks you again after the Comment and you remove
+yourself without reviewing, nothing shows it and a later push may approve on the original request; and a follow-up that was
+queued and then refused (the pull request went draft or got a skip label) does not come back when that is undone without a
+push: ask with `prowlet review`. PRowlet stores the request on each job and carries it to the follow-ups queued from it. Jobs
 from before it was stored are back-filled when PRowlet upgrades: a job that was not a re-review passed the
 requested-reviewer gate before it was saved, so it counts as requested; a re-review that was not asked for with
 `prowlet review` cannot prove it. When a follow-up would have no proof and you are not on the list now, none is queued
@@ -336,7 +342,9 @@ what changed since the last review.
 The cost of watching. With follow-ups on, the pass reads every open pull request PRowlet has an outcome on, once per
 pass (12 passes an hour): N pull requests are up to 12 × N reads an hour, from the same `pulls_per_pass` budget as the
 approvals (`reserved_non_approval_pulls` keeps places for the others). When the budget is smaller than N, the pull
-requests are taken in turn, the one read longest ago first, so none is starved however old its outcome is. These reads
+requests are taken in turn, the one tried longest ago first (a failed read counts as tried), so none is starved however old
+its outcome is. The reviews are read every pass while a draft is pending, and once more when a follow-up needs your request
+to stand in for the list; each re-review decision also scans the job table, a database read, not GitHub. These reads
 are plain requests: PRowlet does not use conditional requests (ETag) for pull requests yet, so a 304 does not make them
 free.
 
@@ -538,9 +546,10 @@ prowlet inbox   2 need you
   notice about another head, a later item for the same pull request, or a review queued later for another head; an
   older notice for a condition that a newer notice stands for is hidden the same way. The count of hidden items is
   `counts.superseded`: items whose pull request moved on, or for which a newer notice for the same condition stands.
-  Those lookups read the store by pull request, so a superseded item does not come back however many newer rows exist.
+  `counts.replaced` is the part of it that a newer commit or a newer review replaced (a condition raised twice is not
+  counted there), and Home shows one quiet line with it. Those lookups read the store by pull request, so a superseded item does not come back however many newer rows exist.
 - **Recent** is the approved, "no findings", posted (a Comment review PRowlet posted) and failed outcomes of the last 24
-  hours, newest first, at most 10. Dry runs are never listed.
+  hours, newest first, at most 10; `recentTruncated` says more fell in that day. Dry runs are never listed.
 - A pull request's title is written by someone else, so it is shown cleaned (one line, no invisible or control
   characters, secrets replaced with `REDACTED-...`, cut to 150 characters) and in quotation marks. The link is built from
   the stored repository and number only. Every other sentence is PRowlet's own fixed wording.
@@ -552,7 +561,7 @@ ISO 8601 text (`2026-11-25T21:00:00.000Z`, as in `prowlet usage --json`) for eve
 - `"version": 1` changes only when a field is removed or its meaning changes.
 - Consumers must ignore fields and `kind` values they do not know.
 - An item's `counts` lists only the severities found (a missing key means none) and is null when it has none; the
-  top-level `counts` always has `needsYou` and `superseded`.
+  top-level `counts` always has `needsYou`, `superseded` and `replaced`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -560,7 +569,9 @@ ISO 8601 text (`2026-11-25T21:00:00.000Z`, as in `prowlet usage --json`) for eve
 | `generatedAt` | text | when it was made, ISO 8601 |
 | `counts.needsYou` | number | the length of `needsYou` |
 | `counts.superseded` | number | waiting items hidden because their pull request moved on or a newer notice for the same condition stands |
+| `counts.replaced` | number | the part of `counts.superseded` that a newer commit or a newer review replaced; a condition raised twice is not counted |
 | `truncated` | boolean | true when the list was cut at the newest 1000 untouched draft-ready and needs-you rows; older ones are not shown |
+| `recentTruncated` | boolean | true when more than 10 outcomes fell in the last day, so the older ones are not in `recent` |
 | `needsYou` | list | what waits on you, newest first (items below) |
 | `recent` | list | the last day's outcomes, newest first, at most 10 (items below) |
 | `health` | object | PRowlet's own state (below) |
@@ -599,7 +610,7 @@ An item of `needsYou` or `recent`:
 An example, with invented repositories:
 
 ```json
-{"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0},"truncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
+{"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0,"replaced":0},"truncated":false,"recentTruncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
 ```
 
 ## Dismissing an item
@@ -635,7 +646,7 @@ acme/api#412: 2 of 2 findings hold the approval in its newest review (head 3fa91
   F2  minor  src/upload.ts  The loop skips the last row
 
 $ prowlet dismiss-finding acme/api#412 F2 --reason "the last row is a footer by design"
-dismissed F2 of acme/api#412 on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: queued acme/api#412 (head 3fa91c0) to be reviewed again: it is reviewed when the next review may start
+dismissed F2 (The loop skips the last row) of acme/api#412 on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: queued acme/api#412 (head 3fa91c0) to be reviewed again: it is reviewed when the next review may start
 
 $ prowlet findings acme/api#412
 acme/api#412: 1 of 2 findings hold the approval in its newest review (head 3fa91c0)
@@ -648,8 +659,20 @@ What a dismissal does, for that pull request only:
 
 - The finding stops holding the approval. The next review does not carry it from the earlier review, and a finding of
   that review with the same fingerprint (the same file, category and title) does not hold either; the review still
-  posts it, under "Dismissed by you" with the day you dismissed it, so nothing is hidden. Your reason stays on this
-  Mac and is never posted.
+  posts it, with the day you dismissed it, so nothing is hidden: a posted Comment says "Dismissed by @<your login>"
+  and a private draft says "Dismissed by you". Your reason stays on this Mac and is never posted.
+- A dismissal remembers the severity of the finding you dismissed, whether it was a security finding (a security
+  category, or a security lens reported it) and the head of the review it was made at. It reaches a later finding with
+  the same fingerprint only when that one is rated the same or lower and is not a security finding unless the
+  dismissed one was. A finding rated higher than you dismissed it (a minor you dismissed, a major now), or a security
+  finding now when the one you dismissed was not, holds as any finding does; the review posts it under "Dismissed by
+  you, but not any more", with the severity you dismissed it at, and the notice you get says so. Dismiss it again to
+  accept it at its present rating.
+- A dismissal outlives a review that does not report the finding: the next review keeps it in the record it leaves
+  (and a review that stops early does too), so undoing the dismissal makes the finding hold again at the next review.
+- Known limit: a different problem under the same title, in the same file and category, rated the same or lower, is set
+  aside by a dismissal of the first. It is still posted under the dismissed heading with its own text, so it is never
+  hidden.
 - It queues a review of the head PRowlet knows, exactly as Review again does (`prowlet review`), so the pull request can
   be approved without waiting for a push. That review runs under every gate and setting an approval needs; a dismissal
   never approves by itself. (Re-deciding from the stored review with no model pass is a later improvement.)
@@ -659,14 +682,22 @@ What a dismissal does, for that pull request only:
   replaced and cut to 300 characters. Nothing is written on GitHub until the next review posts. Each dismissal and each
   undo is a line in `prowlet log`.
 
-`prowlet undismiss-finding acme/api#412 F2` undoes it: the next review holds the approval on that finding again. A
+`prowlet undismiss-finding acme/api#412 F2` undoes it: the next review holds the approval on that finding again. The
+ids are positions in the newest review record, so the terminal UI and the window send the head of that record and the
+finding's own code (`ref`, a short code of its fingerprint) with the id, and the command refuses, changing nothing,
+when either no longer matches: "the findings of acme/api#412 changed since you looked; run `prowlet findings
+acme/api#412` again". By hand, `--head <sha>` and `--ref <code>` can be added to either command; both are optional. The
+terminal UI also closes an open question or a reason being typed when the record's head changes. A
 dismissal whose finding the newest review no longer reports is listed by `prowlet findings` as `D1`, `D2`, ... under
 "dismissed, and not in the newest review", and `prowlet undismiss-finding acme/api#412 D1` undoes that one.
 
-Refusals, each on standard error: a missing or blank `--reason`, or a wrong set of arguments, prints the usage line and
-exits 2; a pull request with no review record on this Mac, or an id it does not have (an id belongs to its own pull
-request), exits 1 and says which; dismissing a finding that is already dismissed changes nothing; undoing one that is
-not dismissed exits 1. In the terminal UI, open a pull request and press `[` or `]` to choose a finding, `x` to dismiss
+Refusals, each on standard error: a missing `--reason`, or a wrong set of arguments, prints the usage line and exits 2; a
+blank `--reason` (nothing left after it is cleaned) prints `prowlet: a reason is needed: say why the finding is not a
+problem (--reason "<text>")` and exits 2; a pull request with no review record on this Mac, or an id it does not have
+(an id belongs to its own pull request), exits 1 and says which; a `--head` or `--ref` that no longer matches exits 1
+with the "changed since you looked" sentence; dismissing a `D` id exits 1 with `D1 is a dismissal the newest review no
+longer shows; undo it with `prowlet undismiss-finding acme/api#412 D1``; dismissing a finding that is already
+dismissed changes nothing; undoing one that is not dismissed exits 1. In the terminal UI, open a pull request and press `[` or `]` to choose a finding, `x` to dismiss
 it (type why on one line, press Enter, then answer `y`/`n`) and `u` to undo (asks `y`/`n`); the window's button follows
 the new window designs and calls the local API below.
 
@@ -883,8 +914,9 @@ This is what the window (above) reads, and what the menu-bar icon described unde
   command as `prowlet pause`, `resume`, `review` and `dismiss`, needs the session, the page's own origin and a JSON
   body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`. The other two,
   `POST /api/findings/dismiss` and `POST /api/findings/undismiss`, take a JSON body
-  `{ "repository": "acme/api", "number": 412, "id": "F2", "reason": "..." }` (no `reason` to undo; any other field is
-  refused), run `prowlet dismiss-finding` and `undismiss-finding`, and answer the same way; `GET /api/pull/<owner>/<repo>/<number>`
+  `{ "repository": "acme/api", "number": 412, "id": "F2", "head": "<40 hex>", "ref": "<8 hex>", "reason": "..." }` (no
+  `reason` to undo; `head` and `ref` are the record's head and the finding's `ref` from the pull request's `findings`;
+  any other field is refused), run `prowlet dismiss-finding` and `undismiss-finding`, and answer the same way; `GET /api/pull/<owner>/<repo>/<number>`
   gains `findings`: the holding findings with their ids and whether each is dismissed (and why, and when), and the
   dismissals the newest review no longer shows.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no

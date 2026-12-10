@@ -211,9 +211,10 @@ export function recordingActions(result: ActionResult = { exit: 0, message: 'don
       resume: () => note('resume'),
       reviewAgain: (repo, number) => note(`review ${repo}#${number}`),
       dismiss: (repo, number) => note(`dismiss ${repo}#${number}`),
-      dismissFinding: (repo, number, id, reason) =>
-        note(`dismiss-finding ${repo}#${number} ${id} ${reason}`),
-      undismissFinding: (repo, number, id) => note(`undismiss-finding ${repo}#${number} ${id}`),
+      dismissFinding: (repo, number, id, reason, seen) =>
+        note(`dismiss-finding ${repo}#${number} ${id} ${reason} head=${seen.head} ref=${seen.ref}`),
+      undismissFinding: (repo, number, id, seen) =>
+        note(`undismiss-finding ${repo}#${number} ${id} head=${seen.head} ref=${seen.ref}`),
     },
   }
 }

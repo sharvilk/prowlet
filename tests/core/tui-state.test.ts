@@ -4,8 +4,9 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { initialState, reduce, selectedRow, withData } from '../../src/core/tui-state.js'
-import type { Step, UiState } from '../../src/core/tui-state.js'
+import type { Snapshot, Step, UiState } from '../../src/core/tui-state.js'
 import {
+  FINDINGS,
   NEEDS_FIRST,
   NEEDS_SECOND,
   RECENT_FIRST,
@@ -282,6 +283,20 @@ describe('new data', () => {
     assert.match(next.notice ?? '', /no longer on the list/)
   })
 
+  it("keeps a command's answer when its item left the list while the detail was open", () => {
+    const answered = {
+      ...at('j', 'enter'),
+      notice: 'dismissed acme/auth#31 from your inbox on this Mac only',
+    }
+    const next = withData(
+      answered,
+      snapshot({ needsYou: [NEEDS_FIRST], recent: [RECENT_SECOND] }),
+      true,
+    )
+    assert.equal(next.screen, 'inbox', 'the detail still closes')
+    assert.equal(next.notice, 'dismissed acme/auth#31 from your inbox on this Mac only')
+  })
+
   it('sends Esc from help to the inbox when the detail it was opened over lost its item', () => {
     const help = at('j', 'enter', '?')
     const next = withData(help, snapshot({ needsYou: [NEEDS_FIRST], recent: [RECENT_SECOND] }))
@@ -325,6 +340,8 @@ describe('the finding keys of the detail screen', () => {
       number: 412,
       id: 'F1',
       title: 'The loop skips the last row',
+      head: FINDINGS.head,
+      ref: FINDINGS.holding[0]?.ref,
       text: '',
     })
     const typed = press(asking, 'q', 'd', ' ', 'o', 'k', 'x').state
@@ -365,7 +382,14 @@ describe('the finding keys of the detail screen', () => {
     const yes = reduce(confirmed, 'y')
     assert.deepEqual(yes.action, {
       kind: 'dismiss-finding',
-      target: { repo: 'acme/api', number: 412, id: 'F1', title: 'The loop skips the last row' },
+      target: {
+        repo: 'acme/api',
+        number: 412,
+        id: 'F1',
+        title: 'The loop skips the last row',
+        head: FINDINGS.head,
+        ref: FINDINGS.holding[0]?.ref,
+      },
       reason: 'by design',
     })
     assert.equal(yes.state.confirm, null)
@@ -387,7 +411,14 @@ describe('the finding keys of the detail screen', () => {
     assert.equal(undo.confirm?.action, 'undismiss-finding')
     assert.deepEqual(reduce(undo, 'y').action, {
       kind: 'undismiss-finding',
-      target: { repo: 'acme/api', number: 412, id: 'F2', title: 'The retry charges twice' },
+      target: {
+        repo: 'acme/api',
+        number: 412,
+        id: 'F2',
+        title: 'The retry charges twice',
+        head: FINDINGS.head,
+        ref: FINDINGS.holding[1]?.ref,
+      },
     })
     assert.match(press(detail(), 'u').state.notice ?? '', /F1 is not dismissed/)
   })
@@ -405,6 +436,35 @@ describe('the finding keys of the detail screen', () => {
     const none = press(initialState(snapshot()), 'enter', 'x').state
     assert.equal(none.reasonInput, null)
     assert.match(none.notice ?? '', /no finding to choose/)
+  })
+
+  it('Ctrl-C while a reason is being typed quits with 130, and while a question is open too', () => {
+    const asking = press(detail(), 'x', 'a').state
+    assert.deepEqual(reduce(asking, 'ctrl-c').action, { kind: 'quit', code: 130 })
+    const confirming = press(asking, 'enter').state
+    assert.ok(confirming.confirm !== null)
+    assert.deepEqual(reduce(confirming, 'ctrl-c').action, { kind: 'quit', code: 130 })
+  })
+
+  it('a refresh that moves the record to another head closes the reason and the question: the findings are not the ones the owner saw', () => {
+    const moved = (): Snapshot => {
+      const next = snapshotWithFindings()
+      const view = next.pulls['acme/api#412']
+      assert.ok(view?.findings)
+      view.findings = { ...view.findings, head: 'f'.repeat(40) }
+      return next
+    }
+    const asking = press(detail(), 'x', 'a').state
+    const reasonClosed = withData(asking, moved())
+    assert.equal(reasonClosed.reasonInput, null)
+    assert.match(reasonClosed.notice ?? '', /the findings changed/)
+    const confirming = press(asking, 'enter').state
+    const questionClosed = withData(confirming, moved())
+    assert.equal(questionClosed.confirm, null)
+    const same = withData(confirming, snapshotWithFindings())
+    assert.ok(same.confirm !== null, 'the same head keeps the question')
+    const typing = withData(asking, snapshotWithFindings())
+    assert.ok(typing.reasonInput !== null, 'the same head keeps the reason')
   })
 
   it('a refresh that removes the item closes the reason and the question; one that shrinks the list keeps the cursor inside it', () => {

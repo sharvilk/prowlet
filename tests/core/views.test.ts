@@ -16,6 +16,7 @@ import {
   healthView,
   inboxDocument,
   inboxView,
+  newestWithCut,
   pullRequestLink,
   pullView,
   reviewHold,
@@ -249,10 +250,41 @@ describe('inboxView: recent', () => {
   })
 })
 
+describe('inboxView: recentTruncated', () => {
+  const finished = (count: number) =>
+    Array.from({ length: count }, (_, i) =>
+      note({ kind: 'approved', number: 100 + i, notifiedAt: NOW - (i + 1) * MIN }),
+    )
+  it('is false at exactly the cap and true one past it', () => {
+    assert.equal(inbox(finished(RECENT_MAX)).recentTruncated, false)
+    assert.equal(inbox(finished(RECENT_MAX + 1)).recentTruncated, true)
+  })
+
+  it('does not count a finished review older than the window', () => {
+    const rows = [
+      ...finished(RECENT_MAX),
+      note({ kind: 'approved', number: 900, notifiedAt: NOW - RECENT_WINDOW_MS - 1 }),
+    ]
+    assert.equal(inbox(rows).recentTruncated, false)
+  })
+})
+
+describe('newestWithCut', () => {
+  it('keeps the newest rows up to the cap and says when it cut', () => {
+    assert.deepEqual(newestWithCut([1, 2, 3], 2), { rows: [2, 3], cut: true })
+    assert.deepEqual(newestWithCut([1, 2], 2), { rows: [1, 2], cut: false })
+  })
+
+  it('keeps nothing at a cap of zero or below', () => {
+    assert.deepEqual(newestWithCut([1, 2], 0), { rows: [], cut: true })
+    assert.deepEqual(newestWithCut([], 0), { rows: [], cut: false })
+  })
+})
+
 describe('inboxView: an empty store', () => {
   it('is all zeros and empty lists', () => {
     const view = inbox([])
-    assert.deepEqual(view.counts, { needsYou: 0, superseded: 0 })
+    assert.deepEqual(view.counts, { needsYou: 0, superseded: 0, replaced: 0 })
     assert.deepEqual(view.needsYou, [])
     assert.deepEqual(view.recent, [])
     assert.equal(view.health.service.running, false)
@@ -264,7 +296,7 @@ describe('inboxView: a superseded item', () => {
     const old = note()
     const later = note({ kind: 'approved', headSha: 'c'.repeat(40) })
     const view = inbox([old, later])
-    assert.deepEqual(view.counts, { needsYou: 0, superseded: 1 })
+    assert.deepEqual(view.counts, { needsYou: 0, superseded: 1, replaced: 1 })
   })
 
   it('keeps only the newest of two waiting items for the same pull request', () => {
@@ -276,6 +308,7 @@ describe('inboxView: a superseded item', () => {
       [fresh.id],
     )
     assert.equal(view.counts.superseded, 1)
+    assert.equal(view.counts.replaced, 1)
   })
 
   it('is not hidden by a later reminder row for another head', () => {
@@ -308,12 +341,12 @@ describe('inboxView: a superseded item', () => {
       },
       healthView(healthInput()),
     )
-    assert.deepEqual(view.counts, { needsYou: 0, superseded: 1 })
+    assert.deepEqual(view.counts, { needsYou: 0, superseded: 1, replaced: 1 })
   })
 
   it('is hidden when a job for another head was queued after it', () => {
     const view = inbox([note()], [job({ headSha: 'd'.repeat(40), createdAt: NOW - HOUR })])
-    assert.deepEqual(view.counts, { needsYou: 0, superseded: 1 })
+    assert.deepEqual(view.counts, { needsYou: 0, superseded: 1, replaced: 1 })
   })
 
   it('is not hidden by a job for the same head, an older job, or another pull request', () => {
@@ -330,14 +363,20 @@ describe('inboxView: a superseded item', () => {
 
   it('is hidden by a later review result for the same head (a review asked for again), not by a failure or a reminder', () => {
     const old = note({ kind: 'needs_you' })
-    assert.deepEqual(inbox([old, note({ kind: 'posted' })]).counts, { needsYou: 0, superseded: 1 })
+    assert.deepEqual(inbox([old, note({ kind: 'posted' })]).counts, {
+      needsYou: 0,
+      superseded: 1,
+      replaced: 1,
+    })
     assert.deepEqual(inbox([old, note({ kind: 'approved' })]).counts, {
       needsYou: 0,
       superseded: 1,
+      replaced: 1,
     })
     assert.deepEqual(inbox([old, note({ kind: 'no_findings' })]).counts, {
       needsYou: 0,
       superseded: 1,
+      replaced: 1,
     })
     assert.equal(inbox([old, note({ kind: 'failed' })]).counts.needsYou, 1)
   })
@@ -383,7 +422,7 @@ describe('inboxView: a condition raised twice', () => {
       ...over,
     })
 
-  it('shows one notice per condition, the newest, and counts the other as superseded', () => {
+  it('shows one notice per condition, the newest, and counts the repeat as superseded but not as replaced', () => {
     const state = {
       ...INITIAL_WATCH_STATE,
       breaker: { ...INITIAL_BREAKER, raised: true },
@@ -399,7 +438,7 @@ describe('inboxView: a condition raised twice', () => {
       view.needsYou.map((i) => i.id),
       [newer.id],
     )
-    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
+    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1, replaced: 0 })
   })
 
   it('lists the account notice while GitHub still answers as another account, once, and drops it when that clears', () => {
@@ -426,7 +465,7 @@ describe('inboxView: a condition raised twice', () => {
       view.needsYou.map((i) => i.id),
       [newer.id],
     )
-    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
+    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1, replaced: 0 })
     const cleared = inbox([older, newer], [], INITIAL_WATCH_STATE)
     assert.deepEqual(cleared.needsYou, [], 'no longer standing, though never marked touched')
   })
@@ -455,7 +494,7 @@ describe('inboxView: a condition raised twice', () => {
       view.needsYou.map((i) => i.id),
       [newer.id],
     )
-    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1 })
+    assert.deepEqual(view.counts, { needsYou: 1, superseded: 1, replaced: 0 })
     assert.deepEqual(inbox([newer], [], INITIAL_WATCH_STATE).needsYou, [], 'a pass worked')
     const mismatch = {
       ...down,

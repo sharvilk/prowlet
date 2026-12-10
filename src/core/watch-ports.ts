@@ -14,6 +14,7 @@ import type {
   StoredPassUsage,
   WatchState,
 } from './watch-types.js'
+import type { Severity } from './findings.js'
 import type { Limits } from './limits.js'
 import type { PassUsage } from './usage.js'
 import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
@@ -187,6 +188,12 @@ export type StoredDismissal = {
   fingerprint: string
   title: string
   reason: string
+  /** The severity the dismissed finding had. */
+  severity: Severity
+  /** The finding was a security finding (security category or lens). */
+  security: boolean
+  /** The head of the review record it was dismissed at. */
+  headSha: string
   dismissedAt: number
   revokedAt: number | null
 }
@@ -241,6 +248,8 @@ export type NotificationStore = {
   listUnsent(now: number, limit: number): StoredNotification[]
   /** The newest `limit` rows of every kind, dry ones included, oldest first. */
   listRecent(limit: number): StoredNotification[]
+  /** The newest `limit` rows of every kind about one pull request, dry ones included, oldest first. */
+  listPullNotifications(repo: string, number: number, limit: number): StoredNotification[]
   /**
    * The rows the inbox may list as waiting on its owner, newest first: `draft_ready` and `needs_you` (a
    * notice about PRowlet itself included), not a dry run, and not touched since sent (or since created,
@@ -410,6 +419,8 @@ export type WatchStore = NotificationStore & {
    * head the store has not held for this pull request, else the time stored. A different head replaces the row's head and time.
    */
   noteHeadSeen(repo: string, number: number, head: string, now: number): number
+  /** Notes that the head-move pass tried to read the pull request at `now`, whether or not the read worked: the pull requests are read in turn, the one tried longest ago first. Names that differ only in case are one pull request. */
+  noteRead(repo: string, number: number, now: number): void
   /** When PRowlet first saw `head` as the pull request's head, or null when the stored head is another one or none is stored. Writes nothing. */
   headSeenAt(repo: string, number: number, head: string): number | null
   /**
@@ -422,6 +433,9 @@ export type WatchStore = NotificationStore & {
     fingerprint: string
     title: string
     reason: string
+    severity: Severity
+    security: boolean
+    headSha: string
     now: number
   }): 'dismissed' | 'already'
   /** Undoes the live dismissal of a finding (sets `revoked_at`, keeps the row); false when there is none. */
@@ -546,6 +560,8 @@ export type WatchStore = NotificationStore & {
   addEvent(event: HistoryEvent, now: number): void
   /** The newest `limit` rows, oldest first. */
   listEvents(limit: number): StoredEvent[]
+  /** The newest `limit` history rows about one pull request, oldest first. */
+  listPullEvents(repo: string, number: number, limit: number): StoredEvent[]
   /**
    * After a crash: jobs left marked as being reviewed go back to the queue. Returns how many. With
    * `dayOf` (the local day a time falls on) each one's review is also taken back off the day's

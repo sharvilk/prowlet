@@ -26,19 +26,21 @@
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
 //                      be in the store (else 404). Each runs the very command the terminal runs, through
 //                      `WindowActions`, and answers with that command's own sentence.
-//   POST /api/findings/dismiss    { repository, number, id, reason }    the same guards; the pull request must be in
-//   POST /api/findings/undismiss  { repository, number, id }            the store (else 404); a field of another
-//                      shape or any other field is a 400. They run `prowlet dismiss-finding` and `undismiss-finding`.
+//   POST /api/findings/dismiss    { repository, number, id, head, ref, reason }   the same guards; the pull request must
+//   POST /api/findings/undismiss  { repository, number, id, head, ref }           be in the store (else 404); a field of
+//                      another shape or any other field is a 400. `head` is the head of the review record the finding was
+//                      read from and `ref` the finding's own code in the findings list; the command refuses when either no
+//                      longer matches. They run `prowlet dismiss-finding` and `undismiss-finding`.
 //   anything else      404 or 405
 //
 // The handler holds a read-only slice of the store (`ApiStore`: no method that writes), so no endpoint can change a
-// setting, the approvals switch or a repository's publish or approve. The four actions are the only writes a session
-// can ask for (the two finding actions included), and they are carried out by `WindowActions`, which the shell builds from the terminal's own commands;
+// setting, the approvals switch or a repository's publish or approve. The six actions (pause, resume, review again, dismiss, dismiss a finding, undo a dismissal) are the only writes a session
+// can ask for, and they are carried out by `WindowActions`, which the shell builds from the terminal's own commands;
 // nothing from a body or a query is ever a repository, a number, a command or a path. Every refusal is a fixed 403
 // body, and each kind is logged as one fixed line at most once a minute.
 
 import type { ProwletConfig } from './config.js'
-import { findingsViewOf, holdSettingsOf } from './findingDismissals.js'
+import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
 import type { LockPort } from './lockfile.js'
 import type { Clock, TokenRead } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
@@ -56,6 +58,9 @@ import {
   readInbox,
   settingsDocument,
   INBOX_CANDIDATE_LIMIT,
+  PULL_EVENT_ROWS,
+  PULL_NOTIFICATION_ROWS,
+  newestWithCut,
   usageAttemptDocument,
   usageView,
 } from './views.js'
@@ -114,8 +119,6 @@ export const USAGE_ATTEMPTS_SHOWN = 100
 export const ACTIVITY_ROWS = 200
 /** What `/api/pull` reads of one pull request: its newest jobs, the newest notification rows and the newest history rows. */
 export const PULL_JOBS = 100
-export const PULL_NOTIFICATION_ROWS = 500
-export const PULL_EVENT_ROWS = 500
 
 /** The page's files by name; the shell reads them once. Nothing in a request ever names a file. */
 export const PAGE_FILES = [
@@ -232,6 +235,8 @@ export type ApiStore = Pick<
   | 'listInboxCandidates'
   | 'listSupersedingNotifications'
   | 'listEvents'
+  | 'listPullNotifications'
+  | 'listPullEvents'
   | 'listOutcomes'
   | 'listPullJobs'
   | 'changeMark'
@@ -246,15 +251,29 @@ export type ActionResult = { exit: number; message: string }
  * The four things a session may ask for, each the very command the terminal runs (`prowlet pause`, `resume`,
  * `review`, `dismiss`) with the same checks. `repo` is the lower-case `owner/name` the path named.
  */
+/** The head of the review record and the finding's `ref` an action was chosen from. */
+export type FindingSeen = { head: string; ref: string }
+
 export type WindowActions = {
   pause(): Promise<ActionResult>
   resume(): Promise<ActionResult>
   reviewAgain(repo: string, number: number): Promise<ActionResult>
   dismiss(repo: string, number: number): Promise<ActionResult>
-  /** `prowlet dismiss-finding`: one finding of the pull request stops holding its approval, and a review of it is queued. */
-  dismissFinding(repo: string, number: number, id: string, reason: string): Promise<ActionResult>
+  /** `prowlet dismiss-finding`: one finding of the pull request stops holding its approval, and a review of it is queued. `seen` is what the owner was looking at; the command refuses when it no longer matches. */
+  dismissFinding(
+    repo: string,
+    number: number,
+    id: string,
+    reason: string,
+    seen: FindingSeen,
+  ): Promise<ActionResult>
   /** `prowlet undismiss-finding`. */
-  undismissFinding(repo: string, number: number, id: string): Promise<ActionResult>
+  undismissFinding(
+    repo: string,
+    number: number,
+    id: string,
+    seen: FindingSeen,
+  ): Promise<ActionResult>
 }
 
 export type LocalApiDeps = {
@@ -309,7 +328,8 @@ const FINDING_PATHS: ReadonlySet<string> = new Set([
   '/api/findings/dismiss',
   '/api/findings/undismiss',
 ])
-const FINDING_ID_TEXT = /^[FfDd][1-9][0-9]{0,3}$/
+const HEAD_TEXT = /^[0-9a-f]{40}$/
+const REF_TEXT = /^[0-9a-f]{8}$/
 /** The longest reason a request may carry; the command keeps far fewer characters of it. */
 const MAX_REASON_CHARS = 2_000
 const ACTION_PATH = /^\/api\/(review-again|dismiss)\/([^/]+)\/([^/]+)\/([^/]+)$/
@@ -623,6 +643,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         const view = usageView(store.listUsage(now - USAGE_WINDOW_DAYS * DAY_MS), zone, now)
         return json({
           windowDays: USAGE_WINDOW_DAYS,
+          truncated: view.attempts.length > USAGE_ATTEMPTS_SHOWN,
           attempts: view.attempts.slice(0, USAGE_ATTEMPTS_SHOWN).map(usageAttemptDocument),
           totals: {
             today: view.totals.today,
@@ -633,10 +654,14 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       }
       case '/api/settings':
         return json(settingsDocument(config))
-      case '/api/activity':
+      case '/api/activity': {
+        // One row past the cap tells whether older rows were left out.
+        const events = store.listEvents(ACTIVITY_ROWS + 1)
         return json({
-          activity: activityDocument(activityView(store.listEvents(ACTIVITY_ROWS), ACTIVITY_ROWS)),
+          activity: activityDocument(activityView(events, ACTIVITY_ROWS)),
+          truncated: events.length > ACTIVITY_ROWS,
         })
+      }
     }
     const pull = PULL_PATH.exec(path)
     if (pull === null) return answer(404, NOT_FOUND)
@@ -645,17 +670,24 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (!isPlainRepo(repo) || !PULL_NUMBER.test(digits)) return answer(404, NOT_FOUND)
     const number = Number(digits)
     const key = repo.toLowerCase()
-    // One row past each cap tells whether older rows were left out; the store lists oldest first.
-    const notifications = store.listRecent(PULL_NOTIFICATION_ROWS + 1)
-    const events = store.listEvents(PULL_EVENT_ROWS + 1)
+    // This pull request's own rows, one past each cap to tell whether older ones were left out; oldest first.
+    const notifications = newestWithCut(
+      store.listPullNotifications(key, number, PULL_NOTIFICATION_ROWS + 1),
+      PULL_NOTIFICATION_ROWS,
+    )
+    const events = newestWithCut(
+      store.listPullEvents(key, number, PULL_EVENT_ROWS + 1),
+      PULL_EVENT_ROWS,
+    )
+    const jobs = store.listPullJobs(key, number, PULL_JOBS + 1)
     const view = pullView({
       repo: key,
       number,
-      notifications: notifications.slice(-PULL_NOTIFICATION_ROWS),
-      jobs: store.listPullJobs(key, number, PULL_JOBS),
+      notifications: notifications.rows,
+      jobs: jobs.slice(0, PULL_JOBS),
       queue: store.listJobs(['queued', 'reviewing']),
       outcomes: store.listOutcomes(key, number),
-      events: events.slice(-PULL_EVENT_ROWS),
+      events: events.rows,
       state: store.getState(),
       now,
       findings: findingsViewOf(
@@ -666,7 +698,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     })
     return json({
       ...pullDocument(view),
-      truncated: notifications.length > PULL_NOTIFICATION_ROWS || events.length > PULL_EVENT_ROWS,
+      truncated: notifications.cut || events.cut || jobs.length > PULL_JOBS,
     })
   }
 
@@ -746,15 +778,17 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (isAnswer(body)) return body
     const dismiss = path === '/api/findings/dismiss'
     const allowed = dismiss
-      ? ['repository', 'number', 'id', 'reason']
-      : ['repository', 'number', 'id']
+      ? ['repository', 'number', 'id', 'head', 'ref', 'reason']
+      : ['repository', 'number', 'id', 'head', 'ref']
     if (Object.keys(body).some((key) => !allowed.includes(key))) return answer(400, BAD_REQUEST)
-    const { repository, number, id, reason } = body
+    const { repository, number, id, head, ref, reason } = body
     if (typeof repository !== 'string' || !isPlainRepo(repository)) return answer(400, BAD_REQUEST)
     if (typeof number !== 'number' || !PULL_NUMBER.test(String(number))) {
       return answer(400, BAD_REQUEST)
     }
-    if (typeof id !== 'string' || !FINDING_ID_TEXT.test(id)) return answer(400, BAD_REQUEST)
+    if (typeof id !== 'string' || !isFindingId(id)) return answer(400, BAD_REQUEST)
+    if (typeof head !== 'string' || !HEAD_TEXT.test(head)) return answer(400, BAD_REQUEST)
+    if (typeof ref !== 'string' || !REF_TEXT.test(ref)) return answer(400, BAD_REQUEST)
     if (dismiss && (typeof reason !== 'string' || reason.length > MAX_REASON_CHARS)) {
       return answer(400, BAD_REQUEST)
     }
@@ -762,8 +796,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (!knownPull(deps.read().store, repo, number)) return answer(404, NOT_FOUND)
     return carryOut(() =>
       dismiss
-        ? deps.actions.dismissFinding(repo, number, id, reason as string)
-        : deps.actions.undismissFinding(repo, number, id),
+        ? deps.actions.dismissFinding(repo, number, id, reason as string, { head, ref })
+        : deps.actions.undismissFinding(repo, number, id, { head, ref }),
     )
   }
 

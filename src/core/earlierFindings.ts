@@ -16,15 +16,24 @@
 
 import { comparablePath, findDiffFile, findRenamedAway } from './diffParse.js'
 import type { ParsedDiff } from './diffParse.js'
-import { CATEGORIES, NO_SIGNALS, SEVERITIES, isAboveNit, scrubText } from './findings.js'
+import {
+  CATEGORIES,
+  NO_SIGNALS,
+  SEVERITIES,
+  isAboveNit,
+  isSecurityFinding,
+  scrubText,
+} from './findings.js'
 import type { Category, Severity } from './findings.js'
 import type { FollowupAnswer } from './passOutput.js'
 import type {
   DismissedFinding,
   EarlierEntry,
   EarlierStatus,
+  FindingGroup,
   LensName,
   PanelFinding,
+  RaisedDismissal,
 } from './panelResult.js'
 import { loweredNitsHold, refutedTraceHolds } from './publication-policy.js'
 import type { StoredReviewRecord } from './watch-ports.js'
@@ -148,14 +157,13 @@ export type HoldSettings = {
  * their bodies are the same; otherwise they stay separate, so each needs its own cited fix. That is the
  * findings above a nit that stood, the questions, the findings the verifier refuted when `refuted_holds_approval` says a
  * refuted one still holds (the publication policy's own rule), and the nits a correction lowered when
- * `lowered_holds_approval` says they hold. Each fingerprint is listed once, most severe first. A fingerprint in
- * `dismissed` (the live dismissals of this pull request) is left out.
+ * `lowered_holds_approval` says they hold. Each fingerprint is listed once, most severe first. The owner's dismissals
+ * are not applied here (see `splitDismissedEarlier`), so the findings view can still list a dismissed finding.
  */
 export function earlierFindingsOf(
   record:
     (Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>) | null,
   settings: HoldSettings = {},
-  dismissed: ReadonlySet<string> = new Set(),
 ): EarlierFinding[] {
   if (record === null) return []
   const deleted = new Set((record.coverage?.deleted ?? []).map(comparablePath))
@@ -170,7 +178,6 @@ export function earlierFindingsOf(
     const [first = '', ...rest] = kept.text.split('\n')
     const title = line(first, FALLBACK_TITLE)
     const key = fingerprintOf(kept.file, category, title)
-    if (dismissed.has(key)) continue
     const earlier: EarlierFinding = {
       id: '',
       key,
@@ -340,7 +347,7 @@ export function settleEarlier(input: {
 }
 
 /** The earlier finding as a finding of this review: at its earlier severity, in the body's list, not inline (its line has moved). */
-function carriedFinding(earlier: EarlierFinding, question: boolean): PanelFinding {
+export function carriedFinding(earlier: EarlierFinding, question: boolean): PanelFinding {
   const verdict =
     question || earlier.kind === 'question'
       ? 'unsure'
@@ -420,24 +427,129 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
   return out
 }
 
+/** What the owner's live dismissal of a fingerprint says about the finding they dismissed. */
+export type DismissedFacts = {
+  /** When the owner dismissed it. */
+  at: number
+  /** The severity the dismissed finding had. */
+  severity: Severity
+  /** It was a security finding (security category or lens). */
+  security: boolean
+}
+
 /**
- * Takes out of the lists the findings whose fingerprint the owner dismissed on this pull request (`dismissed` maps a
- * fingerprint to when it was dismissed): a standing finding, a refuted or question finding that holds, and a nit the
- * correction lowered (the ones that can hold an approval). They no longer hold it; they are returned with where they
- * stood, so the review still lists them as dismissed and the record keeps them.
+ * Whether a dismissal reaches a finding with its fingerprint: only when the finding is not rated higher than the one
+ * dismissed and is not a security finding unless the dismissed one was. Otherwise the answer says what went up.
+ */
+export function dismissalReach(
+  dismissal: Pick<DismissedFacts, 'severity' | 'security'>,
+  finding: { severity: Severity; security: boolean },
+): 'covers' | 'severity' | 'security' {
+  if (SEVERITIES.indexOf(finding.severity) > SEVERITIES.indexOf(dismissal.severity))
+    return 'severity'
+  return finding.security && !dismissal.security ? 'security' : 'covers'
+}
+
+const HELD_OF_KIND: Record<EarlierKind, DismissedFinding['held']> = {
+  blocking: 'blocking',
+  question: 'dropped',
+  refuted: 'dropped',
+  lowered: 'nit',
+}
+
+/**
+ * Splits the earlier findings into the ones the follow-up pass is asked about and the ones the owner dismissed that the
+ * dismissal still reaches. The dismissed ones are not asked about and hold nothing; they come back as findings of this
+ * review, set aside, so the record the review leaves keeps them whether or not the review reports them again, and
+ * undoing the dismissal makes them hold at the next review. A finding rated higher than the dismissed one stays open.
+ */
+export function splitDismissedEarlier(
+  earlier: readonly EarlierFinding[],
+  dismissed: ReadonlyMap<string, DismissedFacts> | undefined,
+): { open: EarlierFinding[]; aside: DismissedFinding[] } {
+  const open: EarlierFinding[] = []
+  const aside: DismissedFinding[] = []
+  for (const finding of earlier) {
+    const facts = dismissed?.get(finding.key)
+    const reaches =
+      facts !== undefined &&
+      dismissalReach(facts, {
+        severity: finding.severity,
+        security: isSecurityFinding(finding.category, finding.lens),
+      }) === 'covers'
+    if (facts === undefined || !reaches) {
+      open.push(finding)
+      continue
+    }
+    aside.push({
+      finding: { ...carriedFinding(finding, false), id: `D${aside.length + 1}` },
+      held: HELD_OF_KIND[finding.kind],
+      at: facts.at,
+    })
+  }
+  return { open: open.map((finding, index) => ({ ...finding, id: `E${index + 1}` })), aside }
+}
+
+/** The dismissed earlier findings that this review did not meet again: one that shares a fingerprint with a finding already in the lists or set aside is left out, so the record keeps each once. */
+export function unmetDismissedEarlier(
+  aside: readonly DismissedFinding[],
+  lists: ReviewLists,
+  already: readonly DismissedFinding[],
+): DismissedFinding[] {
+  const seen = new Set(
+    [...lists.blocking, ...lists.dropped, ...lists.nits, ...already.map((one) => one.finding)].map(
+      fingerprintOfFinding,
+    ),
+  )
+  return aside.filter((one) => !seen.has(fingerprintOfFinding(one.finding)))
+}
+
+/**
+ * The groups again after findings were set aside: a group whose only blocking members were set aside no longer blocks
+ * (it is `dropped` when every member is a dropped finding, `clear` otherwise).
+ */
+export function restatusGroups(
+  groups: readonly FindingGroup[],
+  lists: Pick<ReviewLists, 'blocking' | 'dropped'>,
+): FindingGroup[] {
+  const standing = new Set(lists.blocking.map((finding) => finding.id))
+  const parked = new Set(lists.dropped.map((finding) => finding.id))
+  return groups.map((group) =>
+    group.status !== 'blocking' || group.members.some((id) => standing.has(id))
+      ? group
+      : { ...group, status: group.members.every((id) => parked.has(id)) ? 'dropped' : 'clear' },
+  )
+}
+
+/**
+ * Takes out of the lists the findings whose fingerprint the owner dismissed on this pull request and whose dismissal
+ * reaches them (`dismissed` maps a fingerprint to what was dismissed): a standing finding, a refuted or question finding
+ * that holds, and a nit the correction lowered (the ones that can hold an approval). They no longer hold it; they are
+ * returned with where they stood, so the review still lists them as dismissed and the record keeps them. A finding the
+ * dismissal does not reach (rated higher, or a security finding the dismissed one was not) stays in its list and is
+ * returned in `raised`.
  */
 export function setAsideDismissed(
   lists: ReviewLists,
-  dismissed: ReadonlyMap<string, number> | undefined,
-): { lists: ReviewLists; aside: DismissedFinding[] } {
-  if (dismissed === undefined || dismissed.size === 0) return { lists, aside: [] }
+  dismissed: ReadonlyMap<string, DismissedFacts> | undefined,
+): { lists: ReviewLists; aside: DismissedFinding[]; raised: RaisedDismissal[] } {
+  if (dismissed === undefined || dismissed.size === 0) return { lists, aside: [], raised: [] }
   const aside: DismissedFinding[] = []
+  const raised: RaisedDismissal[] = []
   const keep = (list: readonly PanelFinding[], held: DismissedFinding['held']): PanelFinding[] =>
     list.filter((finding) => {
-      const at = dismissed.get(fingerprintOfFinding(finding))
-      if (at === undefined || (held === 'nit' && finding.lowered !== true)) return true
-      aside.push({ finding, held, at })
-      return false
+      const facts = dismissed.get(fingerprintOfFinding(finding))
+      if (facts === undefined || (held === 'nit' && finding.lowered !== true)) return true
+      const reach = dismissalReach(facts, {
+        severity: finding.severity,
+        security: isSecurityFinding(finding.category, finding.lens),
+      })
+      if (reach === 'covers') {
+        aside.push({ finding, held, at: facts.at })
+        return false
+      }
+      raised.push({ finding, at: facts.at, why: reach, was: facts.severity })
+      return true
     })
   return {
     lists: {
@@ -446,5 +558,6 @@ export function setAsideDismissed(
       nits: keep(lists.nits, 'nit'),
     },
     aside,
+    raised,
   }
 }

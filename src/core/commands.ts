@@ -132,14 +132,14 @@ export const COMMANDS: readonly Command[] = [
   },
   {
     name: 'dismiss-finding',
-    synopsis: 'dismiss-finding <owner/repo#N> <id> --reason "<text>"',
+    synopsis: 'dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>]',
     summary:
       "say one finding is not a problem: it stops holding that pull request's approval, on this Mac only, and a review of it is queued",
     handler: dismissFindingCommand,
   },
   {
     name: 'undismiss-finding',
-    synopsis: 'undismiss-finding <owner/repo#N> <id>',
+    synopsis: 'undismiss-finding <owner/repo#N> <id> [--head <sha> --ref <code>]',
     summary: 'undo a dismissal: the finding holds the approval again at the next review',
     handler: undismissFindingCommand,
   },

@@ -646,6 +646,14 @@ describe('prowlet status', () => {
     }
   })
 
+  it('says "1 review" for one review today and "reviews" for none or many', async () => {
+    const h = harness()
+    for (const words of ['1 review, no daily cap', '2 reviews, no daily cap']) {
+      store.addReviews('2026-11-25', 1)
+      assert.match((await h.run('status')).out, new RegExp(`\\n {2}today {8}${words}\\n`))
+    }
+  })
+
   it('shows a running service, the queue by state, today’s count and what comes next', async () => {
     const h = harness()
     h.setLock({ held: true, pid: 4123 })
@@ -1644,7 +1652,7 @@ describe('prowlet run --once', () => {
     assert.deepEqual([store.listJobs()[0]?.state, store.listJobs()[0]?.attempts], ['failed', 1])
     assert.match(
       store.listEvents(20).at(-1)?.detail ?? '',
-      /review failed: ran out of time; given up after 1 attempts/,
+      /review failed: ran out of time; given up after 1 attempt(?!s)/,
     )
   })
 
@@ -2279,6 +2287,9 @@ describe('a review of a pull request whose findings the owner dismissed', () => 
       fingerprint: KEY,
       title: 'The loop skips the last row',
       reason: 'by design',
+      severity: 'major',
+      security: false,
+      headSha: 'a'.repeat(40),
       now: T0 - 30 * MIN,
     })
   }
@@ -2297,7 +2308,16 @@ describe('a review of a pull request whose findings the owner dismissed', () => 
     dismiss()
     const options = await optionsOfReview()
     assert.equal(options.earlier, undefined)
-    assert.deepEqual([...(options.dismissed ?? [])], [[KEY, T0 - 30 * MIN]])
+    assert.deepEqual(
+      [...(options.dismissed ?? [])],
+      [[KEY, { at: T0 - 30 * MIN, severity: 'major', security: false }]],
+    )
+    assert.equal(
+      options.dismissedEarlier?.length,
+      1,
+      'the dismissed earlier finding goes on to the record',
+    )
+    assert.equal(options.dismissedEarlier?.[0]?.held, 'blocking')
   })
 
   it('a dismissal that was undone holds again', async () => {
@@ -2319,6 +2339,9 @@ describe('a review of a pull request whose findings the owner dismissed', () => 
       fingerprint: KEY,
       title: 't',
       reason: 'r',
+      severity: 'major',
+      security: false,
+      headSha: 'a'.repeat(40),
       now: T0 - 30 * MIN,
     })
     const options = await optionsOfReview()

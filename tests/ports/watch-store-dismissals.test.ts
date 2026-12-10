@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { loadSqlite } from '../../src/ports/sqlite.js'
+import type { WatchStore } from '../../src/core/watch-ports.js'
 import { MIGRATIONS, StoreError, openWatchStore } from '../../src/ports/watch-store.js'
 
 let dir: string
@@ -19,15 +20,19 @@ afterEach(async () => {
 })
 
 const KEY = 'src/a.ts|correctness|the loop skips the last row'
-const input = (over: Record<string, unknown> = {}) => ({
-  repo: 'acme/api',
-  number: 7,
-  fingerprint: KEY,
-  title: 'The loop skips the last row',
-  reason: 'the last row is a footer by design',
-  now: 1000,
-  ...over,
-})
+const input = (over: Record<string, unknown> = {}): Parameters<WatchStore['dismissFinding']>[0] =>
+  ({
+    repo: 'acme/api',
+    number: 7,
+    fingerprint: KEY,
+    title: 'The loop skips the last row',
+    reason: 'the last row is a footer by design',
+    severity: 'minor' as const,
+    security: false,
+    headSha: 'a'.repeat(40),
+    now: 1000,
+    ...over,
+  }) as Parameters<WatchStore['dismissFinding']>[0]
 
 describe('dismissed findings in the store', () => {
   it('records a dismissal once, and reads it back', async () => {
@@ -39,6 +44,9 @@ describe('dismissed findings in the store', () => {
         fingerprint: KEY,
         title: 'The loop skips the last row',
         reason: 'the last row is a footer by design',
+        severity: 'minor',
+        security: false,
+        headSha: 'a'.repeat(40),
         dismissedAt: 1000,
         revokedAt: null,
       },
@@ -98,6 +106,9 @@ describe('dismissed findings in the store', () => {
       { fingerprint: '' },
       { reason: '' },
       { title: 3 },
+      { severity: 'huge' },
+      { security: 'yes' },
+      { headSha: '' },
     ]) {
       assert.throws(() => store.dismissFinding(input(bad)), StoreError, JSON.stringify(bad))
     }
@@ -114,19 +125,19 @@ describe('dismissed findings in the store', () => {
     const raw = new DatabaseSync(path)
     assert.throws(() =>
       raw.exec(
-        `INSERT INTO dismissed_findings (repo, number, fingerprint, title, reason, dismissed_at)
-         VALUES ('acme/api', 7, '${KEY}', 't', 'r', 5)`,
+        `INSERT INTO dismissed_findings (repo, number, fingerprint, title, reason, severity, security, head_sha, dismissed_at)
+         VALUES ('acme/api', 7, '${KEY}', 't', 'r', 'minor', 0, 'h', 5)`,
       ),
     )
     raw.close()
   })
 
   it('a database from before the table gets it empty, and keeps its other rows', async () => {
-    const path = join(dir, 'v17.db')
+    const path = join(dir, 'v18.db')
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
-    for (const migration of MIGRATIONS.slice(0, 17)) raw.exec(migration)
-    raw.exec('PRAGMA user_version = 17')
+    for (const migration of MIGRATIONS.slice(0, 18)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 18')
     raw.exec(
       `INSERT INTO head_seen (repo, number, head_sha, first_seen_at, last_read_at) VALUES ('acme/api', 1, '${'a'.repeat(40)}', 5, 6)`,
     )
@@ -139,7 +150,7 @@ describe('dismissed findings in the store', () => {
   })
 
   it('the migration holds the table alone', () => {
-    assert.ok((MIGRATIONS[17] ?? '').includes('CREATE TABLE dismissed_findings'))
-    assert.ok(!MIGRATIONS.slice(0, 17).join('\n').includes('dismissed_findings'))
+    assert.ok((MIGRATIONS[18] ?? '').includes('CREATE TABLE dismissed_findings'))
+    assert.ok(!MIGRATIONS.slice(0, 18).join('\n').includes('dismissed_findings'))
   })
 })

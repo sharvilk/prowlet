@@ -20,7 +20,9 @@ import { stateFolder } from '../../src/ports/app.js'
 import {
   FORGET_OUTCOMES_SQL,
   LIST_OUTCOMES_SQL,
+  LIST_PULL_EVENTS_SQL,
   LIST_PULL_JOBS_SQL,
+  LIST_PULL_NOTIFICATIONS_SQL,
   MIGRATIONS,
   STATE_DB_NAME,
   StoreError,
@@ -1918,19 +1920,19 @@ describe('the outcome columns', () => {
   })
 
   it('reaches the current version on a fresh file, and a file from a newer version is still refused', async () => {
-    assert.equal(MIGRATIONS.length, 18)
+    assert.equal(MIGRATIONS.length, 19)
     const path = join(dir, 'fresh.db')
     ;(await openWatchStore(path)).close()
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
     assert.equal(
       (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
-      18,
+      19,
     )
     raw.close()
-    const newer = join(dir, 'newer19.db')
+    const newer = join(dir, 'newer20.db')
     const other = new DatabaseSync(newer)
-    other.exec('PRAGMA user_version = 19')
+    other.exec('PRAGMA user_version = 20')
     other.close()
     await assert.rejects(
       openWatchStore(newer),
@@ -2876,6 +2878,26 @@ describe('listPullJobs', () => {
     assert.match(plan, /USING (COVERING )?INDEX \w+ \(repo=\? AND number=\?/)
     assert.doesNotMatch(plan, /SCAN jobs/)
   })
+
+  it("reads one pull request's notifications and history through their own indexes, not a table walk", async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    store.close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const plan = (sql: string): string =>
+      JSON.stringify(raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all('a', 1, 100))
+    const notifications = plan(LIST_PULL_NOTIFICATIONS_SQL)
+    const events = plan(LIST_PULL_EVENTS_SQL)
+    raw.close()
+    assert.match(
+      notifications,
+      /USING (COVERING )?INDEX notifications_by_pull \(repo=\? AND number=\?/,
+    )
+    assert.doesNotMatch(notifications, /SCAN notifications/)
+    assert.match(events, /USING (COVERING )?INDEX events_by_pull \(repo=\? AND number=\?/)
+    assert.doesNotMatch(events, /SCAN events/)
+  })
 })
 
 describe('changeMark', () => {
@@ -3119,7 +3141,7 @@ describe('the approval record and the holds', () => {
 
   it('is its own migration 13: migration 12 is as it was, and 15 only adds the unread column', async () => {
     const store = await openWatchStore(':memory:')
-    assert.equal(MIGRATIONS.length, 18)
+    assert.equal(MIGRATIONS.length, 19)
     assert.ok(!(MIGRATIONS[11] ?? '').includes('approval_'), 'the approval tables are not in 12')
     assert.ok((MIGRATIONS[12] ?? '').includes('approval_log'))
     assert.ok((MIGRATIONS[14] ?? '').includes('ADD COLUMN unread'))
@@ -3542,7 +3564,7 @@ describe('review records, questions and retention rows (migration 14)', () => {
       .sort()
 
   it('is migration 14 and the three tables are in it alone', () => {
-    assert.equal(MIGRATIONS.length, 18)
+    assert.equal(MIGRATIONS.length, 19)
     for (const name of ['review_records', 'chat_turns', 'pull_retention']) {
       assert.ok((MIGRATIONS[13] ?? '').includes(`CREATE TABLE ${name}`))
       assert.ok(!MIGRATIONS.slice(0, 13).join('\n').includes(name))

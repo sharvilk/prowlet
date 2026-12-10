@@ -95,6 +95,52 @@ describe('the inbox screen, plain', () => {
     )
   })
 
+  it('says the older items are not shown when the inbox was cut', () => {
+    const cut = snapshot()
+    const lines = render(
+      initialState({ ...cut, inbox: { ...cut.inbox, truncated: true } }),
+      plainView(100, 20),
+    )
+    assert.ok(lines.some((l) => l.includes('older items are not shown: only the newest 1000')))
+    assert.ok(!render(inbox(), plainView(100, 20)).some((l) => l.includes('older items')))
+  })
+
+  it('says older history is not shown on the activity screen only when it was cut', () => {
+    const cut = snapshot()
+    const text = (truncated: boolean): string[] =>
+      render(keys(initialState({ ...cut, activityTruncated: truncated }), 'a'), plainView(100, 20))
+    assert.ok(text(true).some((l) => l.includes('older entries are not shown')))
+    assert.ok(!text(false).some((l) => l.includes('older entries')))
+  })
+
+  it('says older entries are not shown under Recent only when the last 24 hours held more', () => {
+    const cut = snapshot()
+    const text = (recentTruncated: boolean): string[] =>
+      render(initialState({ ...cut, inbox: { ...cut.inbox, recentTruncated } }), plainView(100, 20))
+    assert.ok(text(true).some((l) => l.includes('older entries are not shown')))
+    assert.ok(!text(false).some((l) => l.includes('older entries')))
+  })
+
+  it("says older records are not shown on a pull request's detail only when its records were cut", () => {
+    const cut = snapshot()
+    const key = Object.keys(cut.pulls)[0] ?? ''
+    const text = (truncated: boolean): string[] =>
+      render(
+        keys(initialState({ ...cut, pullsTruncated: { [key]: truncated } }), 'enter'),
+        plainView(100, 40),
+      )
+    assert.ok(text(true).some((l) => l.includes('older records are not shown')))
+    assert.ok(!text(false).some((l) => l.includes('older records')))
+  })
+
+  it('says there is no history yet on an empty activity screen', () => {
+    const lines = render(
+      keys(initialState({ ...snapshot(), activity: [] }), 'a'),
+      plainView(100, 20),
+    )
+    assert.ok(lines.some((l) => l.includes('nothing has happened yet')))
+  })
+
   it('keeps the selected item on screen in a short window', () => {
     const lines = render(keys(inbox(), 'j', 'j', 'j'), plainView(80, 8))
     assert.equal(lines.length, 8)
@@ -588,10 +634,10 @@ describe('the findings on the detail screen', () => {
     const prompt = render(asking, plainView(100, 40)).at(-1) ?? ''
     assert.equal(prompt, ' Why is F1 of acme/api#412 not a problem? by design\u2581 (enter, esc)')
     const confirming = keys(asking, 'enter')
-    const line = render(confirming, plainView(100, 40)).at(-1) ?? ''
+    const line = render(confirming, plainView(140, 40)).at(-1) ?? ''
     assert.equal(
       line,
-      ' Dismiss F1 of acme/api#412 because "by design" on this Mac only? A review of it is queued. (y/n)',
+      ' Dismiss F1 (The loop skips the last row) of acme/api#412 because "by design" on this Mac only? A review of it is queued. (y/n)',
     )
     for (const columns of [30, 50, 70]) {
       const narrow = render(confirming, plainView(columns, 40)).at(-1) ?? ''
@@ -615,10 +661,10 @@ describe('the findings on the detail screen', () => {
   })
 
   it('asks before undoing a dismissal', () => {
-    const line = render(detail(']', 'u'), plainView(100, 40)).at(-1) ?? ''
+    const line = render(detail(']', 'u'), plainView(140, 40)).at(-1) ?? ''
     assert.equal(
       line,
-      ' Undo the dismissal of F2 of acme/api#412? The next review holds the approval on it again. (y/n)',
+      ' Undo the dismissal of F2 (The retry charges twice) of acme/api#412? The next review holds the approval on it again. (y/n)',
     )
   })
 

@@ -40,6 +40,15 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
+/** PRowlet's own submitted Comment on the pull request, the last review of the owner's on it unless a test says otherwise. */
+const ownReview = (n: number, head = sha(0xa0 + n), at = '2026-11-27T19:00:00Z'): unknown => ({
+  id: 900 + n,
+  user: { login: OWNER },
+  state: 'COMMENTED',
+  body: `a review\n\n<!-- prowlet:reviewed-head=${head} -->`,
+  submitted_at: at,
+})
+
 type Pull = Parameters<typeof pullJson>[0]
 const heads: Record<number, Pull> = {}
 
@@ -57,7 +66,10 @@ function rig(
   gh.on('/user/teams', json(200, teamsJson([TEAM_CORE])))
   gh.on('/repos/acme/api$', json(200, { default_branch: 'main' }))
   gh.on('/repos/acme/api/pulls/', (p) => {
-    if (p.includes('/reviews')) return json(200, reviews[Number(p.split('/')[5])] ?? [])
+    if (p.includes('/reviews')) {
+      const n = Number(p.split('/')[5])
+      return json(200, reviews[n] ?? [ownReview(n)])
+    }
     const n = Number(p.split('/').pop())
     return json(200, pullJson({ number: n, head: sha(0xa0 + n), users: [], ...heads[n] }))
   })
@@ -142,8 +154,8 @@ describe('a push after a Comment', () => {
     )
     assert.equal(
       r.gh.paths('/repos/acme/api/pulls/1/reviews').length,
-      0,
-      'a Comment needs no reviews read',
+      1,
+      'the owner is off the list: one read of the reviews shows nothing of theirs came after the Comment',
     )
   })
 
@@ -345,6 +357,7 @@ async function publishes(
   gh: FakeGithub,
   claimed: Parameters<typeof prepareReviewJob>[1],
   ownerListed: boolean,
+  reviews: unknown[] = [ownReview(0, sha(0xa0))],
 ): Promise<{ followUp: boolean | undefined; approved: number; commented: number }> {
   const job = await prepareReviewJob(gh, claimed)
   const t = build({
@@ -353,6 +366,7 @@ async function publishes(
     asked: job.asked,
     ...(job.followUp === true ? { followUp: true } : {}),
     pull: { head: HEAD, users: ownerListed ? [OWNER] : [OTHERS] },
+    reviews,
   })
   t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
   t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
@@ -475,11 +489,11 @@ describe('the stored proof reaches the approval, through the real store and the 
   })
 
   it('a job row from before the proof was stored: a plain job is back-filled and approves, a re-review row that cannot prove it queues no follow-up', async () => {
-    const path = join(dir, 'v16.db')
+    const path = join(dir, 'v17.db')
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
-    for (const migration of MIGRATIONS.slice(0, 16)) raw.exec(migration)
-    raw.exec('PRAGMA user_version = 16')
+    for (const migration of MIGRATIONS.slice(0, 17)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 17')
     const row = (n: number, rereview: number): void => {
       raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, rereview, asked, created_at, updated_at, outcome, review_id, posted_head, repository_id, outcome_at)
                 VALUES ('acme/api', ${n}, '${sha(0xa0 + n)}', '${sha(0xb1)}', 'main', 't', 'sam-author', 'user', 'done', 'search', ${rereview}, 0, 5, 6, 'posted', 4242, '${sha(0xa0 + n)}', '5001', ${T0 - 40_000})`)
@@ -573,7 +587,10 @@ describe('which job the proof comes from', () => {
       [report.queued, followUps().filter((j) => j.headSha === sha(0xee)).length],
       [0, 0],
     )
-    assert.equal(lines().filter((l) => l.includes('nothing shows you asked')).length, 1)
+    assert.equal(
+      lines().filter((l) => l.includes('nothing shows the review was yours to ask for')).length,
+      1,
+    )
     await headMovePass(r.deps)
   })
 
@@ -734,5 +751,198 @@ describe('reading every pull request in turn', () => {
       'every pull request was read once in three passes',
     )
     assert.equal(followUps().length, 3)
+  })
+})
+
+describe('pull requests that cannot be read do not starve the others', () => {
+  it('N pull requests that fail to read, with N places per pass, still let a readable one have its turn', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    const limited = { ...r.deps, limits: { ...NO_LIMITS, pullsPerPass: 2 } }
+    for (const n of [91, 92, 93]) speak(n, 'posted')
+    heads[93] = { head: sha(0xee), users: [OWNER] }
+    // one answers 404, one answers with another repository's name (a renamed repository)
+    r.gh.on('/repos/acme/api/pulls/91$', json(404, { message: 'Not Found' }))
+    r.gh.on('/repos/acme/api/pulls/92$', json(200, pullJson({ number: 92, repo: 'acme/renamed' })))
+    const first = await headMovePass(limited)
+    assert.equal(first.queued, 0, 'the two that cannot be read take both places')
+    r.clock.set(T0 + 1000)
+    const second = await headMovePass(limited)
+    assert.equal(second.queued, 1, 'the readable one is read on the second pass')
+    assert.equal(followUps()[0]?.number, 93)
+  })
+
+  it('with one place per pass, a 404 and a renamed repository that come first by never being read do not starve a readable one', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    const limited = { ...r.deps, limits: { ...NO_LIMITS, pullsPerPass: 1 } }
+    for (const n of [91, 92, 93]) speak(n, 'posted')
+    heads[93] = { head: sha(0xee), users: [OWNER] }
+    r.gh.on('/repos/acme/api/pulls/91$', json(404, { message: 'Not Found' }))
+    r.gh.on('/repos/acme/api/pulls/92$', json(200, pullJson({ number: 92, repo: 'acme/renamed' })))
+    assert.deepEqual(
+      store.listOutcomePulls(1, 0, true).map((p) => p.number),
+      [91],
+      'pull requests never read tie, and the lowest number comes first',
+    )
+    let queued = 0
+    for (let i = 0; i < 3; i++) {
+      r.clock.set(T0 + i * 1000)
+      queued += (await headMovePass(limited)).queued
+    }
+    assert.equal(queued, 1, 'the readable pull request is read within three passes')
+    assert.equal(followUps()[0]?.number, 93)
+  })
+
+  it('a pull request that was read moves behind one that never was', () => {
+    speak(96, 'posted')
+    speak(97, 'posted')
+    assert.deepEqual(
+      store.listOutcomePulls(null, 0, true).map((p) => p.number),
+      [96, 97],
+      'neither read: the lowest number first',
+    )
+    store.noteRead('acme/api', 96, T0 + 5)
+    assert.deepEqual(
+      store.listOutcomePulls(null, 0, true).map((p) => p.number),
+      [97, 96],
+      'the one read now waits behind the one never read',
+    )
+    assert.deepEqual(
+      store.listOutcomePulls(1, 0, true).map((p) => p.number),
+      [97],
+    )
+  })
+
+  it('the turn and the first sight are kept by the repository name without regard to case', () => {
+    store.noteRead('ACME/API', 94, T0 + 5)
+    assert.equal(
+      store.headSeenAt('acme/api', 94, sha(0xee)),
+      null,
+      'a pull request read but never seen has no head',
+    )
+    assert.equal(store.noteHeadSeen('Acme/Api', 94, sha(0xee), T0 + 6), T0 + 6)
+    assert.equal(store.headSeenAt('acme/API', 94, sha(0xee)), T0 + 6)
+    store.noteRead('ACME/api', 94, T0 + 9)
+    assert.equal(
+      store.headSeenAt('acme/api', 94, sha(0xee)),
+      T0 + 6,
+      'a read keeps the first sight',
+    )
+  })
+
+  it('a dry run does not stamp a turn', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    speak(95, 'posted')
+    heads[95] = { head: sha(0xee), users: [OWNER] }
+    await headMovePass({ ...r.deps, dry: true })
+    assert.equal(store.headSeenAt('acme/api', 95, sha(0xee)), null)
+    const stamped = store.listOutcomePulls(null, 0, true)
+    assert.deepEqual(stamped, [{ repo: 'acme/api', number: 95 }])
+  })
+})
+
+describe('the owner reviewed by hand after PRowlet spoke', () => {
+  const byHand = (n: number, state: string, at = '2026-11-27T20:00:00Z'): unknown => ({
+    id: 700 + n,
+    user: { login: OWNER },
+    state,
+    body: 'my own look',
+    submitted_at: at,
+  })
+
+  for (const state of ['CHANGES_REQUESTED', 'COMMENTED']) {
+    it(`no follow-up is queued after a hand review (${state}) that came after PRowlet's Comment`, async () => {
+      const reviews: Record<number, unknown[]> = { 110: [ownReview(110), byHand(110, state)] }
+      const r = rig({ onNewCommits: true, quietMinutes: 0 }, reviews)
+      speak(110, 'posted')
+      heads[110] = { head: sha(0xee), users: [] }
+      const report = await headMovePass(r.deps)
+      assert.deepEqual([report.queued, followUps().length], [0, 0])
+      assert.ok(lines().some((l) => l.includes('you reviewed it yourself since')))
+    })
+  }
+
+  it('a follow-up is queued when the owner has only PRowlet’s own reviews, an approval of it that was dismissed included', async () => {
+    const dismissed = {
+      ...(ownReview(111, sha(0xa0 + 111), '2026-11-27T19:30:00Z') as object),
+      id: 5,
+      state: 'DISMISSED',
+    }
+    const reviews: Record<number, unknown[]> = { 111: [ownReview(111), dismissed] }
+    const r = rig({ onNewCommits: true, quietMinutes: 0 }, reviews)
+    speak(111, 'posted')
+    heads[111] = { head: sha(0xee), users: [] }
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+  })
+
+  it('an unreadable review list queues nothing and counts the pull request as unchecked', async () => {
+    const reviews: Record<number, unknown[]> = { 112: [ownReview(112)] }
+    const r = rig({ onNewCommits: true, quietMinutes: 0 }, reviews)
+    speak(112, 'posted')
+    heads[112] = { head: sha(0xee), users: [] }
+    r.gh.on('/repos/acme/api/pulls/112/reviews', json(500, { message: 'x' }))
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.queued, report.unread], [0, 1])
+  })
+
+  it('a dry run counts no follow-up either', async () => {
+    const reviews: Record<number, unknown[]> = {
+      113: [ownReview(113), byHand(113, 'CHANGES_REQUESTED')],
+    }
+    const r = rig({ onNewCommits: true, quietMinutes: 0 }, reviews)
+    speak(113, 'posted')
+    heads[113] = { head: sha(0xee), users: [] }
+    const report = await headMovePass({ ...r.deps, dry: true })
+    assert.deepEqual([report.wouldQueue, lines().length], [0, 0])
+  })
+})
+
+describe('the carried request down a chain of follow-ups', () => {
+  it('a Comment, then a follow-up that ended as a draft, then a push: the next follow-up carries the request and its spent word', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    speak(120, 'posted')
+    heads[120] = { head: sha(0xe1), users: [] }
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+    const first = store.claimNext(T0 + 1)
+    assert.ok(first)
+    // the follow-up ended as a private draft: the owner is still off the list
+    store.finish(first.id, 'done', T0 + 2, 1, false, undefined, {
+      kind: 'draft',
+      reviewId: 4343,
+      postedHead: sha(0xe1),
+      repositoryId: '5001',
+    })
+    r.gh.on('/repos/acme/api/pulls/120/reviews', json(200, [ownReview(120)]))
+    heads[120] = { head: sha(0xe2), users: [] }
+    r.clock.set(T0 + 1000)
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+    const second = followUps().find((j) => j.headSha === sha(0xe2))
+    assert.deepEqual([second?.ownerRequested, second?.requestSpent], [true, true])
+  })
+
+  it('a chain whose request is spent but whose owner reviewed by hand since queues nothing', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    speak(121, 'posted')
+    heads[121] = { head: sha(0xe1), users: [] }
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+    const first = store.claimNext(T0 + 1)
+    assert.ok(first)
+    store.finish(first.id, 'done', T0 + 2, 1, false, undefined, {
+      kind: 'needs_you',
+      reviewId: null,
+      postedHead: sha(0xe1),
+      repositoryId: '5001',
+    })
+    const byHand = {
+      id: 77,
+      user: { login: OWNER },
+      state: 'CHANGES_REQUESTED',
+      body: 'no',
+      submitted_at: '2026-11-27T20:30:00Z',
+    }
+    r.gh.on('/repos/acme/api/pulls/121/reviews', json(200, [ownReview(121), byHand]))
+    heads[121] = { head: sha(0xe2), users: [] }
+    r.clock.set(T0 + 1000)
+    assert.equal((await headMovePass(r.deps)).queued, 0)
+    assert.equal(followUps().filter((j) => j.headSha === sha(0xe2)).length, 0)
   })
 })

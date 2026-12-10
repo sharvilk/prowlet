@@ -6,13 +6,16 @@
 //        ▼                                                                 ▼
 //   dismissals of the pull request (live ones, by fingerprint) ──► holdingFindingsOf ──► HoldingFinding[] (each with its dismissal, if any)
 //
-// A dismissal is for one fingerprint of one pull request. While it is live, the earlier findings leave it out and a
-// finding of a later review with the same fingerprint does not hold the approval (it is still posted, as dismissed).
+// A dismissal is for one fingerprint of one pull request, and it remembers the severity of the finding dismissed and
+// whether it was a security finding. While it is live, the earlier findings leave a finding it reaches out and a finding of
+// a later review with the same fingerprint does not hold the approval (it is still posted, as dismissed); a finding rated
+// higher than the one dismissed, or a security finding the dismissed one was not, is not reached and holds as usual.
 // Undoing it (`revokedAt` set) puts both back.
 
-import { earlierFindingsOf } from './earlierFindings.js'
+import { dismissalReach, earlierFindingsOf } from './earlierFindings.js'
 import type { ProwletConfig } from './config.js'
 import type { EarlierKind, HoldSettings } from './earlierFindings.js'
+import { isSecurityFinding } from './findings.js'
 import type { Category, Severity } from './findings.js'
 import { cleanLine } from './notifyEvent.js'
 import { redactHomePaths, redactSecrets } from './redact.js'
@@ -22,8 +25,22 @@ import { resolveRepo } from './watch-scope.js'
 /** The most characters of an owner's reason that are kept. */
 export const REASON_MAX = 300
 
-/** A finding id as the owner types it: `F` and a number. */
+/** A finding id as the owner types it: `F` (a holding finding) or `D` (a dismissal the newest record no longer shows) and a number. */
+const FINDING_ID_TEXT = /^[FfDd][1-9][0-9]{0,3}$/
+
+/** Whether text is shaped like a finding id. */
+export const isFindingId = (text: string): boolean => FINDING_ID_TEXT.test(text)
+
 const FINDING_ID = /^[Ff]([1-9][0-9]{0,3})$/
+
+/** A short code for a finding's fingerprint (32-bit FNV-1a, 8 hex digits): what an action carries to say which finding the owner was looking at. It guards against a changed list, not against anyone. */
+export function refOf(fingerprint: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < fingerprint.length; i++) {
+    hash = Math.imul(hash ^ fingerprint.charCodeAt(i), 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}
 
 /** One finding that holds the approval in the newest review record, with the owner's dismissal of it when there is one. */
 export type HoldingFinding = {
@@ -35,8 +52,14 @@ export type HoldingFinding = {
   path: string
   title: string
   kind: EarlierKind
-  /** The live dismissal of this finding, or null. */
+  /** It is a security finding (security category or lens). */
+  security: boolean
+  /** `refOf` its fingerprint. */
+  ref: string
+  /** The live dismissal that reaches this finding, or null. */
   dismissed: { reason: string; at: number } | null
+  /** A live dismissal exists but does not reach it: this finding is rated higher than the one dismissed, or is a security finding the dismissed one was not. */
+  raised: 'severity' | 'security' | null
 }
 
 /** The dismissals that stand: the ones not undone, by fingerprint. */
@@ -59,6 +82,11 @@ export function holdingFindingsOf(
   const live = liveDismissals(dismissals)
   return earlierFindingsOf(record, settings).map((finding, index) => {
     const dismissal = live.get(finding.key)
+    const security = isSecurityFinding(finding.category, finding.lens)
+    const reach =
+      dismissal === undefined
+        ? 'covers'
+        : dismissalReach(dismissal, { severity: finding.severity, security })
     return {
       id: `F${index + 1}`,
       key: finding.key,
@@ -67,14 +95,27 @@ export function holdingFindingsOf(
       path: finding.path,
       title: finding.title,
       kind: finding.kind,
+      security,
+      ref: refOf(finding.key),
       dismissed:
-        dismissal === undefined ? null : { reason: dismissal.reason, at: dismissal.dismissedAt },
+        dismissal === undefined || reach !== 'covers'
+          ? null
+          : { reason: dismissal.reason, at: dismissal.dismissedAt },
+      raised: reach === 'covers' ? null : reach,
     }
   })
 }
 
 /** A live dismissal whose finding is no longer in the newest review record (a later review did not report it again). */
-export type GoneDismissal = { id: string; key: string; title: string; reason: string; at: number }
+export type GoneDismissal = {
+  id: string
+  key: string
+  /** `refOf` its fingerprint. */
+  ref: string
+  title: string
+  reason: string
+  at: number
+}
 
 /** What the owner sees of one pull request's findings: the holding ones and the dismissals the newest record no longer shows. */
 export type FindingsView = {
@@ -113,6 +154,7 @@ export function findingsViewOf(
     .map((entry, index): GoneDismissal => ({
       id: `D${index + 1}`,
       key: entry.fingerprint,
+      ref: refOf(entry.fingerprint),
       title: cleanLine(entry.title, SHOWN_MAX),
       reason: cleanLine(entry.reason, REASON_MAX),
       at: entry.dismissedAt,
@@ -146,9 +188,13 @@ export function entryById(
   return entry === undefined ? undefined : { kind: 'gone', entry }
 }
 
-/** An owner's reason as it is kept: one line, no control characters, secrets and home paths replaced, cut short; empty when nothing is left. */
+/**
+ * An owner's reason as it is kept: one line, no control characters, secrets and home paths replaced, then cut short;
+ * empty when nothing is left. The text is redacted before it is cut, so a secret that straddles the cut is still replaced.
+ */
 export function cleanReason(text: string): string {
-  return redactHomePaths(redactSecrets(cleanLine(text, REASON_MAX)).text).text
+  const redacted = redactHomePaths(redactSecrets(cleanLine(text, REASON_MAX * 20)).text).text
+  return cleanLine(redacted, REASON_MAX)
 }
 
 /** The repository's settings that decide which earlier findings held an approval. */

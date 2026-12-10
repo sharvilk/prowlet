@@ -1,6 +1,7 @@
 // Hand-made data for the terminal UI's pure functions: a snapshot with two items that need you and two recent ones,
 // at a fixed instant, so renders and key presses are the same on every run.
 
+import { refOf } from '../src/core/findingDismissals.js'
 import type { Snapshot } from '../src/core/tui-state.js'
 import type { HealthView, InboxItem, PullView } from '../src/core/views.js'
 
@@ -117,8 +118,9 @@ export function snapshot(
     inbox: {
       version: 1,
       generatedAt: NOW,
-      counts: { needsYou: needsYou.length, superseded: 0 },
+      counts: { needsYou: needsYou.length, superseded: 0, replaced: 0 },
       truncated: false,
+      recentTruncated: false,
       needsYou,
       recent,
       health: over.health ?? health(),
@@ -149,7 +151,9 @@ export function snapshot(
         detail: 'you resumed reviewing',
       },
     ],
+    activityTruncated: false,
     pulls,
+    pullsTruncated: {},
   }
 }
 
@@ -214,7 +218,10 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       path: 'src/a.ts',
       title: 'The loop skips the last row',
       kind: 'blocking',
+      security: false,
+      ref: refOf('src/a.ts|correctness|the loop skips the last row'),
       dismissed: null,
+      raised: null,
     },
     {
       id: 'F2',
@@ -224,13 +231,17 @@ export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
       path: 'src/b.ts',
       title: 'The retry charges twice',
       kind: 'blocking',
+      security: false,
+      ref: refOf('src/b.ts|correctness|the retry charges twice'),
       dismissed: { reason: 'the retry is idempotent', at: NOW - 30 * 60_000 },
+      raised: null,
     },
   ],
   gone: [
     {
       id: 'D1',
       key: 'src/c.ts|correctness|a fixed thing',
+      ref: refOf('src/c.ts|correctness|a fixed thing'),
       title: 'A thing that was fixed',
       reason: 'test code',
       at: NOW - 2 * 60 * 60_000,

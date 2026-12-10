@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import { main } from '../../src/core/cli.js'
 import { FINDING_DISMISSED_LOG, FINDING_UNDISMISSED_LOG } from '../../src/core/command-findings.js'
 import { windowActions } from '../../src/core/command-window.js'
-import { REASON_MAX } from '../../src/core/findingDismissals.js'
+import { REASON_MAX, refOf } from '../../src/core/findingDismissals.js'
 import type { Ports } from '../../src/core/ports.js'
 import type {
   KeptFinding,
@@ -200,7 +200,10 @@ describe('prowlet dismiss-finding', () => {
     )
     assert.equal(code, 0)
     assert.equal(err, '')
-    assert.match(out, /^dismissed F1 of acme\/api#412 on this Mac only: /)
+    assert.match(
+      out,
+      /^dismissed F1 \(The loop skips the last row\) of acme\/api#412 on this Mac only: /,
+    )
     assert.match(out, /the next review of it will not hold the approval on it/)
     assert.match(out, /nothing changes on GitHub until the next review posts/)
     assert.match(
@@ -321,7 +324,10 @@ describe('prowlet dismiss-finding', () => {
     await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', 'first')
     const again = await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', 'second')
     assert.equal(again.code, 0)
-    assert.equal(again.out, 'F1 of acme/api#412 is already dismissed; nothing changed\n')
+    assert.equal(
+      again.out,
+      'F1 (The loop skips the last row) of acme/api#412 is already dismissed; nothing changed\n',
+    )
     assert.equal(store.listDismissals('acme/api', 412).length, 1)
     assert.equal(store.listDismissals('acme/api', 412)[0]?.reason, 'first')
   })
@@ -348,7 +354,7 @@ describe('prowlet dismiss-finding', () => {
       'a test key',
     )
     assert.equal(code, 0)
-    assert.match(out, /^dismissed F1 of acme\/api#412/)
+    assert.match(out, /^dismissed F1 \(A key is committed\) of acme\/api#412/)
   })
 
   it('says the review could not be queued when the repository is not on the allow-list, and still records the dismissal', async () => {
@@ -378,7 +384,7 @@ describe('prowlet undismiss-finding', () => {
     assert.equal(undone.code, 0)
     assert.match(
       undone.out,
-      /^undid the dismissal of F1 of acme\/api#412: the next review of it holds the approval on it again/,
+      /^undid the dismissal of F1 \(The loop skips the last row\) of acme\/api#412: the next review of it holds the approval on it again/,
     )
     const [row] = store.listDismissals('acme/api', 412)
     assert.equal(row?.revokedAt, T0)
@@ -396,7 +402,10 @@ describe('prowlet undismiss-finding', () => {
     seedPull()
     const notDismissed = await run('undismiss-finding', 'acme/api#412', 'F1')
     assert.equal(notDismissed.code, 1)
-    assert.equal(notDismissed.err, 'prowlet: F1 of acme/api#412 is not dismissed\n')
+    assert.equal(
+      notDismissed.err,
+      'prowlet: F1 (The loop skips the last row) of acme/api#412 is not dismissed\n',
+    )
     assert.equal((await run('undismiss-finding', 'acme/api#412', 'F7')).code, 1)
     assert.equal((await run('undismiss-finding', 'acme/api#999', 'F1')).code, 1)
     for (const argv of [
@@ -448,15 +457,239 @@ describe('the window actions run the same commands', () => {
       io: { out: () => undefined, err: () => undefined },
       ports: ports(),
     })
-    const dismissed = await actions.dismissFinding('acme/api', 412, 'F1', 'by design')
+    const seen = { head: HEAD, ref: refOf('src/a.ts|correctness|the loop skips the last row') }
+    const dismissed = await actions.dismissFinding('acme/api', 412, 'F1', 'by design', seen)
     assert.equal(dismissed.exit, 0)
-    assert.match(dismissed.message, /^dismissed F1 of acme\/api#412 on this Mac only/)
+    assert.match(
+      dismissed.message,
+      /^dismissed F1 \(The loop skips the last row\) of acme\/api#412 on this Mac only/,
+    )
     assert.equal(store.listDismissals('acme/api', 412).length, 1)
-    const refused = await actions.dismissFinding('acme/api', 412, 'F9', 'x')
+    const refused = await actions.dismissFinding('acme/api', 412, 'F9', 'x', seen)
     assert.equal(refused.exit, 1)
     assert.match(refused.message, /has no finding F9/)
-    const undone = await actions.undismissFinding('acme/api', 412, 'F1')
+    const undone = await actions.undismissFinding('acme/api', 412, 'F1', seen)
     assert.equal(undone.exit, 0)
     assert.equal(store.listDismissals('acme/api', 412)[0]?.revokedAt, T0)
+  })
+})
+
+const REF_A = refOf('src/a.ts|correctness|the loop skips the last row')
+
+describe('a finding action is bound to what the owner was looking at', () => {
+  it("echoes the dismissed finding's title and runs when the head and the finding are the ones the owner saw", async () => {
+    seedPull()
+    const { code, out } = await run(
+      'dismiss-finding',
+      'acme/api#412',
+      'F1',
+      '--reason',
+      'by design',
+      '--head',
+      HEAD,
+      '--ref',
+      REF_A,
+    )
+    assert.equal(code, 0)
+    assert.match(out, /^dismissed F1 \(The loop skips the last row\) of acme\/api#412/)
+    assert.equal(store.listDismissals('acme/api', 412).length, 1)
+  })
+
+  it('refuses when the newest record is at another head than the one the owner looked at, and writes nothing', async () => {
+    seedPull()
+    const { code, err } = await run(
+      'dismiss-finding',
+      'acme/api#412',
+      'F1',
+      '--reason',
+      'by design',
+      '--head',
+      'b'.repeat(40),
+      '--ref',
+      REF_A,
+    )
+    assert.equal(code, 1)
+    assert.equal(
+      err,
+      'prowlet: the findings of acme/api#412 changed since you looked; run `prowlet findings acme/api#412` again\n',
+    )
+    assert.deepEqual(store.listDismissals('acme/api', 412), [])
+    assert.deepEqual(
+      store.listJobs().filter((j) => j.promoted),
+      [],
+    )
+  })
+
+  it('refuses when F1 is another finding now: the same position, a different fingerprint', async () => {
+    seedPull()
+    const { code, err } = await run(
+      'dismiss-finding',
+      'acme/api#412',
+      'F1',
+      '--reason',
+      'by design',
+      '--head',
+      HEAD,
+      '--ref',
+      refOf('src/z.ts|correctness|something else'),
+    )
+    assert.equal(code, 1)
+    assert.match(err, /changed since you looked; run `prowlet findings acme\/api#412` again/)
+    assert.deepEqual(store.listDismissals('acme/api', 412), [])
+  })
+
+  it('an undo is bound the same way', async () => {
+    seedPull()
+    await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', 'by design')
+    const stale = await run(
+      'undismiss-finding',
+      'acme/api#412',
+      'F1',
+      '--head',
+      'b'.repeat(40),
+      '--ref',
+      REF_A,
+    )
+    assert.equal(stale.code, 1)
+    assert.match(stale.err, /changed since you looked/)
+    assert.equal(store.listDismissals('acme/api', 412)[0]?.revokedAt, null)
+    const fresh = await run(
+      'undismiss-finding',
+      'acme/api#412',
+      'F1',
+      '--head',
+      HEAD,
+      '--ref',
+      REF_A,
+    )
+    assert.equal(fresh.code, 0)
+    assert.match(fresh.out, /^undid the dismissal of F1 \(The loop skips the last row\)/)
+  })
+
+  it('a flag given twice, or one that is not known, is the usage line', async () => {
+    seedPull()
+    for (const argv of [
+      ['dismiss-finding', 'acme/api#412', 'F1', '--reason', 'x', '--head', HEAD, '--head', HEAD],
+      ['dismiss-finding', 'acme/api#412', 'F1', '--reason', 'x', '--force', '1'],
+      ['undismiss-finding', 'acme/api#412', 'F1', '--reason', 'x'],
+    ]) {
+      const { code, err } = await run(...argv)
+      assert.equal(code, 2, argv.join(' '))
+      assert.match(err, /^prowlet: usage: prowlet (dismiss|undismiss)-finding /)
+    }
+  })
+})
+
+describe('a dismissal and the severity it was made at', () => {
+  it('stores the severity, the security flag and the head of the finding dismissed', async () => {
+    enqueue(412)
+    store.saveReviewRecord(
+      record({
+        findings: [
+          kept({
+            id: 's1',
+            severity: 'minor',
+            lens: 'security',
+            text: 'A weak check\nIt is loose.',
+          }),
+        ],
+      }),
+    )
+    await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', 'by design')
+    const [row] = store.listDismissals('acme/api', 412)
+    assert.equal(row?.severity, 'minor')
+    assert.equal(row?.security, true)
+    assert.equal(row?.headSha, HEAD)
+  })
+
+  it('a dismissal that no longer reaches its finding (now rated higher) is listed as holding, and a new dismissal replaces it', async () => {
+    seedPull()
+    store.dismissFinding({
+      repo: 'acme/api',
+      number: 412,
+      fingerprint: 'src/a.ts|correctness|the loop skips the last row',
+      title: 'The loop skips the last row',
+      reason: 'it was minor',
+      severity: 'minor',
+      security: false,
+      headSha: HEAD,
+      now: T0 - 1000,
+    })
+    const list = await run('findings', 'acme/api#412')
+    assert.match(list.out, /2 of 2 findings hold the approval/)
+    assert.match(list.out, /F1 {2}major/)
+    const again = await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', 'still fine')
+    assert.equal(again.code, 0)
+    assert.match(again.out, /^dismissed F1/)
+    const rows = store.listDismissals('acme/api', 412)
+    assert.equal(rows.length, 2, 'the old row is kept')
+    assert.equal(rows.filter((r) => r.revokedAt === null).length, 1)
+    assert.equal(rows.find((r) => r.revokedAt === null)?.severity, 'major')
+  })
+})
+
+describe('dismissing an id of a dismissal the newest review no longer shows', () => {
+  it('says what a D id is and how to undo it, and writes nothing', async () => {
+    seedPull()
+    await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', 'by design')
+    store.saveReviewRecord(
+      record({
+        jobId: 3,
+        createdAt: T0 + 1000,
+        findings: [kept({ id: 'z', file: 'src/c.ts', text: 'Another\nproblem.' })],
+      }),
+    )
+    const { code, err } = await run('dismiss-finding', 'acme/api#412', 'D1', '--reason', 'x')
+    assert.equal(code, 1)
+    assert.equal(
+      err,
+      'prowlet: D1 is a dismissal the newest review no longer shows; undo it with `prowlet undismiss-finding acme/api#412 D1`\n',
+    )
+    assert.equal(store.listDismissals('acme/api', 412).length, 1)
+  })
+})
+
+describe("a dismissal asks for a review as the owner's ask", () => {
+  it('on a pull request nothing is queued for, it queues the review, promoted, with a requested event', async () => {
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 412,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: true,
+        checkedAt: T0 - 60_000,
+        fingerprint: null,
+        detail: null,
+      },
+      { ...job(412), state: 'backlog' },
+    )
+    store.saveReviewRecord(record())
+    const { code, out } = await run(
+      'dismiss-finding',
+      'acme/api#412',
+      'F1',
+      '--reason',
+      'by design',
+    )
+    assert.equal(code, 0)
+    assert.match(out, /asking for a review of it: queued acme\/api#412/)
+    const queued = store.listJobs().filter((j) => j.repo === 'acme/api' && j.number === 412)
+    assert.equal(queued[0]?.state, 'queued')
+    assert.equal(queued[0]?.promoted, true)
+    assert.equal(store.listEvents(10).filter((e) => e.kind === 'requested').length, 1)
+  })
+})
+
+describe('the reason is redacted before it is cut', () => {
+  it('a secret that straddles the cap is still replaced', async () => {
+    seedPull()
+    const padding = 'x'.repeat(REASON_MAX - 10)
+    await run('dismiss-finding', 'acme/api#412', 'F1', '--reason', `${padding} ${FAKE_TOKEN} after`)
+    const stored = store.listDismissals('acme/api', 412)[0]?.reason ?? ''
+    assert.ok(!stored.includes('ghp_'), 'no part of the token is kept')
+    assert.ok(!stored.includes('0123456789abcdef'), 'no part of the token is kept')
+    assert.ok([...stored].length <= REASON_MAX)
   })
 })

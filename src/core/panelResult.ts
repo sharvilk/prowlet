@@ -153,6 +153,19 @@ export type DismissedFinding = {
   at: number
 }
 
+/**
+ * A finding of this review that the owner dismissed earlier, but that is rated higher now than the one they dismissed
+ * (`severity`), or is a security finding when that one was not (`security`): the dismissal does not reach it, so it stays
+ * in its list and holds as any finding does. `was` is the severity the owner dismissed.
+ */
+export type RaisedDismissal = {
+  finding: PanelFinding
+  /** When the owner dismissed the finding. */
+  at: number
+  why: 'severity' | 'security'
+  was: Severity
+}
+
 export type PanelResult = {
   gate: Gate
   /** Empty exactly when the gate is PASS. */
@@ -200,6 +213,8 @@ export type PanelResult = {
   earlier?: EarlierOutcome
   /** The findings of this review the owner had dismissed; they are in none of `blocking`, `dropped` and `nits`. Absent when there were none. */
   dismissed?: DismissedFinding[]
+  /** Findings of this review the owner dismissed earlier that are rated higher now (or are security findings now): they are in their lists and hold. Absent when there were none. */
+  dismissedRaised?: RaisedDismissal[]
 }
 
 export type { FileKind, RiskFile }

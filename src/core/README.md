@@ -2449,8 +2449,8 @@ request's reviews once: PRowlet's own pending review holds the follow-up (histor
 pull request the owner was taken off without reviewing it gets none. A posted Comment reads nothing.
 
 **The quiet period.** `headMovePass` calls `store.noteHeadSeen(repo, number, head, now)` for every pull request it reads
-(whatever the setting; a dry run does not). The `head_seen` table (store version 17) has one row per pull request: the head,
-when this store first saw it on PRowlet's clock, and when the pass last read the pull request. The same head returns the
+(whatever the setting; a dry run does not). The `head_seen` table (store version 18) has one row per pull request: the head,
+when this store first saw it on PRowlet's clock, and when the pass last tried to read the pull request (`store.noteRead`, stamped before every read the pass attempts, whether it works or not, under the stored repository name, lower-cased). The same head returns the
 stored time (and refreshes the read time); a different head replaces head and first-seen time, so a head that goes A, B, A is
 a new sighting of A at the return. `headSettled` is `now - firstSeen >= quiet_minutes * 60000`. A commit's own date is never
 read. A dry run only reads (`headSeenAt`), counts an unstored head as first seen now, and writes nothing. A head first seen
@@ -2459,29 +2459,52 @@ pass (5 minutes) plus the queue; a pull request whose head moves more often than
 it settles, and a head that returns to the commit that was reviewed is not moved, so it queues nothing. An approval is
 withdrawn in the pass that sees the move, not after the quiet period (the table above).
 
-**What proves the earlier review was requested.** Two columns on `jobs` (store version 17):
+**What proves the earlier review was requested.** Two columns on `jobs` (store version 18):
 
 - `owner_requested`: the owner's request stands behind the job. A job the watcher queued passed the requested-reviewer gate,
   so it is 1; a job asked for again (`prowlet review`, including on a follow-up still waiting in the queue) is set to 1; a
   re-review job takes it from the job its newest outcome record came from (`earlier.ownerRequested || earlier.asked > 0`), and
   0 when that job is missing or superseded. Revived and promoted rows keep the strongest value (`MAX`, or 1 on promotion).
-  Rows from before version 17 are back-filled by the migration: `rereview = 0 OR asked > 0` become 1 (a job that was not a
+  Rows from before version 18 are back-filled by the migration: `rereview = 0 OR asked > 0` become 1 (a job that was not a
   re-review, backlog rows included, passed the gate before it was saved; a dry-run job never records an outcome, so never
   sources a follow-up); a head-move re-review that was not asked for stays 0, because nothing shows its request.
 - `request_spent`: the review this job follows took the owner off GitHub's requested-reviewer list, that is its outcome was
   `posted` or `approved`, or the owner asked for the head directly. After a `draft` or `needs_you` the owner is still on the
   list, so the follow-up is queued with 0.
 
-`prepareReviewJob` hands the publish step `followUp = rereview && ownerRequested && requestSpent`; `askedFor(job)`
-(`publishStep.ts`) is `asked > 0 || followUp`, and it replaces "asked again" in both the Comment's last look and the approval's
-`requested` gate, which is why a follow-up after a Comment or an approval can post and approve with GitHub no longer listing
-the owner. A follow-up after a draft or a needs-you has `followUp = false` and needs the owner on the list live at publish, as
+`prepareReviewJob` hands the publish step `followUp = rereview && ownerRequested && requestSpent`; `standsInFor(input)`
+(`publishStep.ts`, read once into the `Look`) is `asked > 0`, or `followUp` while the owner's own history allows it, and it
+replaces "asked again" in both the Comment's last look and the approval's `requested` gate, which is why a follow-up after a
+Comment or an approval can post and approve with GitHub no longer listing the owner. The history allowance is
+`ownerHasNotReviewedSince` (`publishFacts.ts`, built on `viewerHistory`, the helper the approval holds use): the owner's
+latest submitted review must be PRowlet's own (its marker, any head: a Comment, an approval, or an approval since dismissed),
+so a review the owner wrote by hand afterwards, of any kind, ends the stand-in. A review list that cannot be read ends it
+too. Without the stand-in the review is a private draft, as for an unrequested review. A follow-up after a draft or a
+needs-you whose request was spent by an earlier Comment carries that word down the chain (`request_spent` is copied from the
+job it follows); one whose request was never spent has `followUp = false` and needs the owner on the list live at publish, as
 a review always did: if they remove themselves in the quiet period or the queue it posts and approves nothing.
 
-**No follow-up that cannot post.** After a `posted` or `approved` outcome, with `on_new_commits` on, the pass queues no
-follow-up when the earlier job cannot prove the request and the pull request does not list the owner now (a paid review would
-end `not_requested`). It writes one history line per pull request and head ("... nothing shows you asked for that review ...");
-a dry run writes nothing. With the setting off the re-review after an approval is queued as it was before.
+A team request counts as the owner's only when the owner's teams can be listed, both when a follow-up is queued and in the
+publish step's last look (`stillRequested` with `teamsMustBeListed`); with the teams unreadable an unrelated team never
+stands in for the owner.
+
+Known limit: the stand-in is refused only for a hand review. If after PRowlet's Comment the author asks the owner for a
+review again and the owner removes themselves without reviewing, nothing in the reviews shows it, and a later push brings a
+follow-up that may approve on the original request. GitHub records the removal as a `review_request_removed` event on the
+pull request's issue events, but reading it needs a route PRowlet does not read today, so it is not checked.
+
+Known limit: when a follow-up was queued and then refused (the pull request went draft or got a skip label before it ran)
+and the refusal is lifted without a push, no new follow-up comes back, because any job for a head stops a new one. The
+owner asks with `prowlet review` in that case. It is not fixed: queueing again for a head that already has a job would
+break the rule that a head is reviewed once.
+
+**No follow-up that cannot post.** After any outcome, with `on_new_commits` on, the pass queues no follow-up when the pull
+request does not list the owner now and there is no stand-in: the job the record came from proves the request
+(`ownerRequested` or asked again), its request was spent (the record is `posted` or `approved`, or the earlier job's
+`request_spent` is carried), and the owner has no review of their own after PRowlet's latest (one read of the reviews, only
+then). A paid review would end `not_requested`. It writes one history line per pull request and head ("... nothing shows
+the review was yours to ask for, or you reviewed it yourself since ..."); a dry run writes nothing, and a review list that
+cannot be read counts the pull request as unchecked. With the setting off the re-review after an approval is queued as it was before.
 
 **Holds.** A follow-up is not an owner's re-ask, so a Comment it posts that was held back by the pull request's state alone
 (or another reviewer's request for changes) leaves an approval hold, as a normal review does. The hold's re-decision does not
@@ -2489,11 +2512,14 @@ need the owner on the requested list: it ends only when the owner's latest revie
 reviewed by hand since.
 
 **Cost.** A follow-up is an ordinary queued job: `max_reviews_per_day` and the usage limit stop it like any review
-(`tests/core/scheduling.test.ts`). With follow-ups on, every open pull request with a recorded outcome is read once per pass:
+(`tests/core/scheduling.test.ts`). A follow-up that cannot post is paid for and kept as a private draft, not posted; the
+checks above keep most of them from being queued. Besides the pull request read, a pass reads the pull request's reviews
+every pass while a draft is pending (the draft holds the follow-up) and once per follow-up the owner's request is needed
+for; each re-review decision scans the job table (a database read, not GitHub). With follow-ups on, every open pull request with a recorded outcome is read once per pass:
 N pull requests are up to 12 N reads an hour (a pass every 5 minutes), out of the same `pulls_per_pass` budget the approvals
 use; `reserved_non_approval_pulls` keeps places for pull requests with no unsettled approval. When the budget is smaller than N,
 `listOutcomePulls` orders the pull requests with an unsettled approval first and the rest by least recently read
-(`head_seen.last_read_at`, a pull request never read first, then the newest outcome), so every pull request is read in turn
+(`head_seen.last_read_at`, a pull request never tried first, then the newest outcome; the attempt is stamped even when the read fails or names another repository, so one that cannot be read does not come first on every pass), so every pull request is read in turn
 and an old outcome that gets a push is not starved. The reads are plain requests: the GitHub reader supports ETag only for
 the notifications listing, and conditional requests for pull requests are not built.
 
@@ -2953,8 +2979,8 @@ What each function decides, from the code:
 | Function | Decides |
 | --- | --- |
 | `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts and today's reviews and usage. |
-| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition, or an account notice, which `conditionKey` names from its episode) waits while `conditionStands` says it still stands; the mismatch notice stands while the last pass failed as `account_mismatch`, the unavailable-account notice while it failed as `account_unavailable`. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most. |
-| superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, a later review result for it (`approved`, `no_findings` or `posted`, which settles an item even for the same head, as a review asked for again does), or a job queued later for another head) or a newer notice for the same condition stands. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (it scans the notifications table, which keeps every row unless `notifications_kept` is set; no index, schema stays at 13; about 1-2 ms for 50 candidate pull requests over 50,000 rows, about half a second for 1000 over 100,000), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's check at the 4-hour reminder or its touch sweep (hourly for a day after the notice, then every 6 hours); the inbox never calls GitHub. |
+| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition, or an account notice, which `conditionKey` names from its episode) waits while `conditionStands` says it still stands; the mismatch notice stands while the last pass failed as `account_mismatch`, the unavailable-account notice while it failed as `account_unavailable`. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most; `recentTruncated` is true when more than 10 fell in the window, and the window and the terminal say older entries are not shown. |
+| superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, a later review result for it (`approved`, `no_findings` or `posted`, which settles an item even for the same head, as a review asked for again does), or a job queued later for another head). A condition raised twice shows once; its older row counts in `counts.superseded` but not in `counts.replaced`, the part a newer commit or a newer review replaced, which is what Home's quiet line shows. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (its join on repository and number can use the `notifications_by_pull (repo, number, id)` index of store version 17; the notifications table keeps every row unless `notifications_kept` is set; the timings measured before that index, about 1-2 ms for 50 candidate pull requests over 50,000 rows and about half a second for 1000 over 100,000, are an upper bound), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's check at the 4-hour reminder or its touch sweep (hourly for a day after the notice, then every 6 hours); the inbox never calls GitHub. |
 | `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first, and `review`: `{ state: 'queued', place }` (with `held: 'paused'` or `'usage_limit'` while reviews are paused or the usage limit has not reset, which the screens show as "(reviews are paused)" or "(waiting for the usage limit to reset)") or `{ state: 'reviewing' }` while the pull request has a queued or running job, else null (`reviewNow`). The place is the job's turn in the claim order over every queued job (`PullInput.queue`; the local API passes `listJobs(['queued', 'reviewing'])`), so an asked-for job is ahead of the ones nobody asked for. Every `inboxView` item carries the same `review`. A waiting item is also hidden by a later `approved`, `no_findings` or `posted` notice of the same pull request, even for the same head: that is how a needs-you item settles when a review asked for again posts, while a newer needs-you or draft item replaces it. |
 | `activityView`, `usageView` | The history, newest first and cut to a limit; the attempts with the sums for today, 7 days and all time. `prowlet usage` takes its sums from `usageView`. |
 
@@ -2984,14 +3010,14 @@ prowlet inbox   1 needs you
 and `prowlet inbox --json` prints `inboxDocument(view)` on one line: the view with every absolute time as ISO 8601 text
 (`generatedAt`, each item's `at`, `lastCheckAt`, every `until` and `since`), as `prowlet usage --json` writes times;
 `ageMs` stays a number. The conversion lives in `inboxDocument`, so `healthView` keeps numbers for `prowlet status`. The
-document, version 1, is `{ version, generatedAt, counts: { needsYou, superseded }, truncated, needsYou: Item[], recent: Item[],
-health }`, with `Item = { id, kind, repo, number, title, why, counts, at, ageMs, url }`; every field is described in
+document, version 1, is `{ version, generatedAt, counts: { needsYou, superseded, replaced }, truncated, recentTruncated, needsYou: Item[],
+recent: Item[], health }`, with `Item = { id, kind, repo, number, title, why, counts, at, ageMs, url }`; every field is described in
 [../../README.md](../../README.md#the-inbox-and-its-json), with an example. The keys are camelCase.
 
 - `"version": 1` changes only when a field is removed or its meaning changes.
 - Consumers must ignore fields and `kind` values they do not know.
 - An item's `counts` lists only the severities found (a missing key means none) and is null when it has none; the
-  top-level `counts` always has `needsYou` and `superseded`.
+  top-level `counts` always has `needsYou`, `superseded` and `replaced`.
 
 `readHealth(store, lock, zone, now)` reads the rows `healthView` needs (the jobs, today's reviews, two days of usage), so
 `status` and `inbox` build health the same way.
@@ -3049,22 +3075,26 @@ problem, so it stops holding. It is recorded on this Mac only; nothing is writte
         ▼                                                                       ▼
  prowlet findings ◄── holdingFindingsOf / findingsViewOf ──► the terminal UI's detail screen and GET /api/pull/...
 
- prowlet dismiss-finding <pull> F2 --reason "..."
-        │ refuses: bad arguments, a blank reason (exit 2) · no record, an unknown id (exit 1)
+ prowlet dismiss-finding <pull> F2 --reason "..." [--head <sha> --ref <code>]
+        │ refuses: bad arguments, a blank reason (exit 2) · no record, an unknown id, a D id, a head or ref that
+        │ changed since the owner looked (exit 1)
         ▼
    store.dismissFinding ─► addEvent('finding_dismissed') ─► askReview (the same ask as `prowlet review`)
 
  the next review of that pull request (command-turn.ts):
-   earlierFindingsOf(record, settings, live fingerprints) ─► the dismissed finding is not asked about, not carried
-   panel options `dismissed` (fingerprint ─► time) ─► setAsideDismissed(blocking, dropped, nits)
-        ├─ a standing finding, a refuted or question finding that holds, a nit that was lowered: taken out of its list
+   splitDismissedEarlier(earlierFindingsOf(record), live dismissals) ─► the dismissed earlier findings the dismissal
+        reaches are not asked about and not carried; they go to the panel as `dismissedEarlier`, set aside
+   panel options `dismissed` (fingerprint ─► time, severity, security) ─► setAsideDismissed(blocking, dropped, nits)
+        ├─ reached (not rated higher, not a security finding the dismissed one was not): taken out of its list
         │   (panel.dismissed keeps it, `held` says where it stood); the gate, the counts and the approval never see it
-        └─ the record keeps it as it stood, so an undo makes it hold again
+        ├─ not reached: stays in its list and holds; panel.dismissedRaised names it
+        └─ the record keeps every set-aside finding as it stood (also the ones this review never met again, and on an
+            early stop), so an undo makes it hold again
    the posted text: "Dismissed by you" (a posted Comment: "Dismissed by @owner") lists it with the day (UTC); the
-   notice names a blocker or a security finding that was dismissed
+   notice names a blocker or a security finding that was dismissed, and a dismissal that no longer reaches its finding
 ```
 
-**Ids.** `holdingFindingsOf` runs `earlierFindingsOf` on the newest record with nothing dismissed and renames `E1`, `E2`,
+**Ids.** `holdingFindingsOf` runs `earlierFindingsOf` on the newest record (dismissals are not applied there) and renames `E1`, `E2`,
 ... to `F1`, `F2`, ...: the order is the severity order the follow-up pass uses, so an id is stable for as long as that
 record is the newest and the repository's `refuted_holds_approval` and `lowered_holds_approval` do not change. A
 dismissed finding keeps its id and shows its reason and date. A live dismissal whose finding the newest record does not
@@ -3072,19 +3102,39 @@ have (a later review did not report it) is listed as `D1`, `D2`, ... so it can s
 again. An id of the wrong shape, or one the pull request does not have, is refused. An id belongs to its own pull request:
 the commands always read the newest record of the pull request named.
 
+**Binding an action to what the owner saw.** An id is a position in the newest record, which a review can replace
+between looking and acting. So the terminal UI and the window send, with the id, the head of the record they read
+(`--head`) and the finding's `ref` (`--ref`, a 32-bit FNV-1a hash of its fingerprint as 8 hex digits; `refOf`), and
+both commands refuse with the "changed since you looked" sentence when either differs from the newest record. Typed by
+hand, both flags are optional. The terminal UI also closes an open reason or question when a refresh brings another
+head for that pull request (`withData`).
+
+**What a dismissal remembers and reaches.** The `dismissed_findings` row stores the dismissed finding's severity,
+whether it was a security finding (`isSecurityFinding`: the category is `security` or the lens that reported it is
+`security`) and the head of the record. `dismissalReach` says whether a later finding with the same fingerprint is
+reached: its severity must be the same or lower and it must not be a security finding unless the dismissed one was.
+When it is not reached (a minor dismissed and a major now; a non-security finding dismissed and a security one now) it
+holds as any finding does, is listed under "Dismissed by you, but not any more" with the severity it was dismissed at,
+and the owner's notice says so; dismissing it again revokes the old row and stores one at the present rating.
+Known limit: a different problem with the same title, in the same file and category, rated the same or lower than
+the dismissed finding is set aside; it is still posted under the dismissed heading with its own text, so it is never
+hidden.
+
 **What the owner sees, every refusal** (standard error unless said; the window shows the same sentence):
 
 | Cause | Line | Exit |
 | --- | --- | --- |
-| a missing pull request, id or `--reason`, a flag in the wrong place, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>"` (or the `findings` or `undismiss-finding` usage line) | 2 |
+| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>]` (or the `findings` or `undismiss-finding` usage line) | 2 |
 | a reason that is blank after cleaning | `prowlet: a reason is needed: say why the finding is not a problem (--reason "<text>")` | 2 |
 | a pull request with no review record on this Mac | `prowlet: <repo>#<N> has no review record on this Mac, so it has no findings` | 1 |
 | an id the newest record does not have, or a malformed one | `prowlet: <repo>#<N> has no finding <ID>; `prowlet findings <repo>#<N>` lists them` | 1 |
-| undoing a finding that is not dismissed | `prowlet: <ID> of <repo>#<N> is not dismissed` | 1 |
-| dismissing one that is already dismissed | `<ID> of <repo>#<N> is already dismissed; nothing changed` (stdout) | 0 |
-| a dismissal that went through | `dismissed <ID> of <repo>#<N> on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (stdout, one line) | 0 |
+| a `--head` or `--ref` that no longer matches the newest record | `prowlet: the findings of <repo>#<N> changed since you looked; run `prowlet findings <repo>#<N>` again` | 1 |
+| dismissing a `D` id | `prowlet: <D-ID> is a dismissal the newest review no longer shows; undo it with `prowlet undismiss-finding <repo>#<N> <D-ID>`` | 1 |
+| undoing a finding that is not dismissed | `prowlet: <ID> (<title>) of <repo>#<N> is not dismissed` | 1 |
+| dismissing one that is already dismissed | `<ID> (<title>) of <repo>#<N> is already dismissed; nothing changed` (stdout) | 0 |
+| a dismissal that went through | `dismissed <ID> (<title>) of <repo>#<N> on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (stdout, one line) | 0 |
 | a dismissal when the review ask is refused (the repository is not on the allow-list, nothing to queue) | the same, ending `no review could be queued (<the reason>); ask for one with `prowlet review <repo>#<N>``; the dismissal is recorded | 0 |
-| an undo that went through | `undid the dismissal of <ID> of <repo>#<N>: the next review of it holds the approval on it again; nothing changes on GitHub until the next review posts` (no review is queued) | 0 |
+| an undo that went through | `undid the dismissal of <ID> (<title>) of <repo>#<N>: the next review of it holds the approval on it again; nothing changes on GitHub until the next review posts` (no review is queued) | 0 |
 
 A bad configuration or a state database that cannot be opened prints the same lines as every stateful command.
 
@@ -3097,40 +3147,51 @@ pull request is looked at again at the head PRowlet knows as the owner's own ask
 again may approve; a dismissal never approves by itself). The command's one line ends with what that ask said. A
 re-decision from the stored review with no model pass would be quicker and cost nothing; it is not built.
 
-**In a review.** `command-turn.ts` reads the live dismissals of the pull request before each review. The set goes to
-`earlierFindingsOf` (so the pass is not asked about a dismissed finding and nothing is carried for it) and, as a map
-from fingerprint to time, to the panel as `dismissed`. At the end of the panel `setAsideDismissed` takes a finding with
-a dismissed fingerprint out of `blocking`, `dropped` (the refuted or question findings that hold) and the lowered nits
-(a plain nit never held, so it is left), and returns them in `PanelResult.dismissed`; a group whose only blocking members
-were set aside is no longer `blocking`. Because they are in none of the lists, the gate, the verdict counts, the
+**In a review.** `command-turn.ts` reads the live dismissals of the pull request before each review. They go through
+`splitDismissedEarlier`, which keeps the earlier findings a dismissal reaches out of the follow-up pass (nothing is asked
+or carried for them) and hands them to the panel as `dismissedEarlier`; the same dismissals, as a map from fingerprint to
+time, severity and security flag, go to the panel as `dismissed`. At the end of the panel `setAsideDismissed` takes a
+finding the dismissal reaches out of `blocking`, `dropped` (the refuted or question findings that hold) and the lowered
+nits (a plain nit never held, so it is left), and returns them in `PanelResult.dismissed`; one it does not reach stays
+and is returned in `PanelResult.dismissedRaised`. The dismissed earlier findings the review did not meet again are added
+to `PanelResult.dismissed` too, on every path including an early stop (a review that stops before any pass), so the
+record always keeps them. A group whose only blocking members were set aside is no longer `blocking`
+(`restatusGroups`). Because they are in none of the lists, the gate, the verdict counts, the
 publication policy and the approval gates never see them. `keptReview.ts` writes them to the review record as they stood
 (`kept` true for a standing finding or a nit, false for a refuted one), so undoing the dismissal makes the next review
 carry them again. `panelVerdict.ts` turns them into `Since.dismissed` (at most 20 listed, the rest counted; most severe
 first; the title and path cleaned; the day as `YYYY-MM-DD` in UTC), `publisher.ts` re-checks them like every other text
 in a publish input (a note that is not already clean, a date that is not a day, an unknown severity, a list over the
 limit or an empty one is a `bad_input`) and writes them under `**Dismissed by you**, so they do not hold the approval:`
-(a posted Comment, which the pull request's author reads, says `Dismissed by @<owner>`); the section stands alone when
-the pull request had no earlier findings, with no "Since the last review" counts. `publishStep.ts` adds one sentence to
-the notice the owner gets: `You dismissed a finding this review met again; it does not hold the approval.`, or with
-counts and, for a blocker or a security finding, `, including a blocker and a security finding`.
+(a private draft) or `**Dismissed by @<owner>**, ...` (a posted Comment, which the pull request's author reads); the
+notes of a dismissal that no longer reaches its finding come first, under `**Dismissed by you, but not any more**, so they
+hold the approval:`, each with the severity it was dismissed at (or "a security finding now"); past 20 notes the rest are
+counted as `- and N more`. The section stands alone when the pull request had no earlier findings, with no "Since the last
+review" counts. `publishStep.ts` adds sentences to the notice the owner gets: `You dismissed a finding this review met
+again; it does not hold the approval.`, or with counts and, for blockers or security findings, `, including 2 blockers and
+2 security findings`; and for a dismissal that no longer reaches its finding, `You dismissed a finding earlier that this
+review met again rated higher now; the dismissal does not reach it, so it holds the approval.` (with counts when there are
+several).
 
 **The terminal UI.** The detail screen of a pull request with a review record lists "what holds the approval": each
 finding with its id, the chosen one marked `>`, a dismissed one with its reason and age, and the `D` ones. `[` and `]`
 choose, `x` dismisses the chosen holding finding: the footer becomes `Why is F1 of <pull> not a problem? <text>`, every
 key is text (`q` is not quit; only Ctrl-C leaves), Backspace deletes, Esc cancels, Enter with no text says a reason is
-needed, Enter with text asks `Dismiss F1 of <pull> because "<reason>" on this Mac only? A review of it is queued.
-(y/n)`; `y` runs `dismissFindingCommand` with the same arguments the command line takes. `u` asks before running
+needed, Enter with text asks `Dismiss F1 (<title>) of <pull> because "<reason>" on this Mac only? A review of it is queued.
+(y/n)`; `y` runs `dismissFindingCommand` with the same arguments the command line takes, `--head` and `--ref` included.
+A `y` or `n` that arrives in the same read of input as the Enter (a paste of "reason", Enter and `y`) is not an answer:
+the question needs its own key press (the runner's typed-ahead guard). `u` asks before running
 `undismissFindingCommand`. The reason is held in `UiState.reasonInput` and the question in `UiState.confirm`; both close
 when the item leaves the list. `loadSnapshot` reads the record and the dismissals with the store's own reads.
 
-**The local API.** `POST /api/findings/dismiss` with `{ "repository", "number", "id", "reason" }` and
-`POST /api/findings/undismiss` with `{ "repository", "number", "id" }` pass every guard of an action (a session, `Sec-Fetch-Site`
+**The local API.** `POST /api/findings/dismiss` with `{ "repository", "number", "id", "head", "ref", "reason" }` and
+`POST /api/findings/undismiss` with `{ "repository", "number", "id", "head", "ref" }` pass every guard of an action (a session, `Sec-Fetch-Site`
 `same-origin`, a JSON type, the page's own origin; guards 8 and 9 below), then each field is checked: the repository is a
-plain `owner/name`, the number a whole number written without a leading zero, the id `F` or `D` and a number, the reason a
+plain `owner/name`, the number a whole number written without a leading zero, the id `F` or `D` and a number (`isFindingId`, the one check), `head` 40 lower-case hex digits, `ref` 8, the reason a
 text of at most 2,000 characters, and any other field is a 400; a pull request the store has never seen is a 404. The
 handler runs the command through `WindowActions.dismissFinding` and `undismissFinding` and answers
 `{ ok, result, message }` as for the other actions (a refusing command is a 422). The pull request page's JSON
-(`/api/pull/...`) gains `findings`: `{ head, holding: [{ id, severity, category, path, title, kind, dismissed: { reason, at } | null }], gone: [{ id, title, reason, at }] }`
+(`/api/pull/...`) gains `findings`: `{ head, holding: [{ id, ref, severity, category, security, path, title, kind, dismissed: { reason, at } | null, raised: 'severity' | 'security' | null }], gone: [{ id, ref, title, reason, at }] }`
 with times as ISO text and no fingerprint, or `null` when the pull request has no record. The window's button is not built;
 it waits for the new window designs.
 
@@ -3144,9 +3205,10 @@ actions), `tests/ports/watch-store-dismissals.test.ts` (the table), `tests/core/
 earlier finding does not hold and a re-ask approves; a later review that reports it again sets it aside and approves;
 the posted text and the notice), `tests/core/commands-state.test.ts` (what a review is handed), `tests/core/tui-state.test.ts`,
 `tui-render.test.ts`, `ui-command.test.ts` (the terminal action end to end), `tests/core/localApi.test.ts` (the
-endpoints, the guards, the page's JSON) and `publisher.test.ts` (the dismissed notes are re-checked). Three mutations
-were run by hand against them: ignoring the dismissed set in `earlierFindingsOf`, letting a dismissal on one pull request
-apply to another, and ignoring `revoked_at`; each fails a test.
+endpoints, the guards, the page's JSON) and `publisher.test.ts` (the dismissed notes are re-checked). Mutations run by hand
+against them, each failing a test: dropping the severity floor of `dismissalReach`; dropping its security rule; not
+carrying the dismissed earlier findings into the review; dropping the head and ref check of the commands; dropping the
+same-read guard of the terminal runner; letting a dismissal on one pull request apply to another; ignoring `revoked_at`.
 
 ## `prowlet tui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
 
@@ -3188,8 +3250,8 @@ screen is three pure pieces and a thin runner:
 
 The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too), `pullView` for each
 pull request on the inbox, and `activityView`. Nothing else is read: the store only, never GitHub and never the token (a
-test counts the token reads over a whole session, actions included). The history of one pull request is drawn from the
-newest 200 history rows, so an older row is not shown there. The top line says how many need you; the bottom has the
+test counts the token reads over a whole session, actions included). A pull request's detail is drawn from its own newest 500 notification rows and 500 history rows (one row past each
+is read), and says "older records are not shown" when either was cut; the activity screen reads the newest 200 history rows and says so when it was cut; Recent says it when more than 10 finished in the day. The top line says how many need you; the bottom has the
 health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
 question while one is open. The key line always ends with its tail: `? help  q quit` on the inbox, detail and activity screens, `esc back  q quit` on
 the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
@@ -3465,9 +3527,9 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET /api/settings` | `settingsDocument(config)`: `{ account, watch, schedule, notify, clonesMaxGib, windowPort, other }`, the settings in force for the window to show. A webhook is only `"webhook": true or false`; no token and no path is in it |
 | `GET /api/inbox` | exactly `prowlet inbox --json`: `inboxDocument(readInbox(...))`, one shared function (`readInbox` in `views.ts`). The body is reused for 1.5 s (`INBOX_CACHE_MS`) while the store's `changeMark()` is unchanged, so a polling menu bar or several tabs cost one read; a change in the store, or the end of the 1.5 s, reads again (the `ageMs` values are at most 1.5 s old) |
 | `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, today }`, instants as ISO text |
-| `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `truncated`: `{ repo, number, url, title, review, jobs, outcomes, notifications, activity, truncated }`; `truncated` is true when the store held more notification rows or history rows than the 500 each that are read (one row past the cap is read to know), so older ones are not shown. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), the newest 500 notification rows and the newest 500 history rows, so an older one is not shown |
-| `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, attempts, totals: { today, last7Days, last30Days } }`; `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
-| `GET /api/activity` | `{ "activity": ActivityDocument[] }`: the newest 200 history rows, newest first, each cleaned like `prowlet log`, `at` as ISO text |
+| `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `truncated`: `{ repo, number, url, title, review, jobs, outcomes, notifications, activity, truncated }`; `truncated` is true when this pull request has more notification rows or history rows than the 500 each that are read, or more jobs than the 100 listed (one row past each cap is read to know), so older ones are not shown; other pull requests' rows never set it. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), its own newest 500 notification rows (`listPullNotifications`) and its own newest 500 history rows (`listPullEvents`), so an older one is not shown and a busy store cannot hide this pull request's waiting item: the page's Dismiss shows whenever the Home card has it |
+| `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, truncated, attempts, totals: { today, last7Days, last30Days } }`; `truncated` is true when more than 100 attempts fell in the window (the totals still count all of them); `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
+| `GET /api/activity` | `{ "activity": ActivityDocument[], "truncated": boolean }`: the newest 200 history rows, newest first, each cleaned like `prowlet log`, `at` as ISO text; `truncated` is true when older rows exist |
 | `POST /api/pause`, `POST /api/resume` | the command's answer (below). Body exactly `{}` |
 | `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` | the command's answer (below). The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
 | anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
@@ -3642,7 +3704,7 @@ every screen title has the key `title` (so focus on it survives the minute redra
 back on the element with the key it had. The skip link ("Skip to the content") moves focus to the main region and leaves
 the address alone: its `#screen` would otherwise be read as an unknown screen and show Home.
 
-*Actions.* A button (`pause`, `resume`, `review-again`, `dismiss`; keys `action-pause`, `action-resume`,
+*Actions.* A button (`pause`, `resume`, `review-again`, `dismiss`; key `action-strip`, shared by Pause and Resume so focus stays on it when one becomes the other,
 `review-<id>`, `dismiss-<id>` on each Home card, `review-pull`, `dismiss-pull`; a card's buttons carry that card's own
 repository and number and a card with no usable pull request has none) carries only its action and, for a pull request, the repository and number
 it was drawn for. A click is read by one delegated listener on the screen, checked again by `parseAction`, and opens the
@@ -3660,12 +3722,15 @@ from a signed-in window passed every guard, and nothing was refused or logged.
 need you. Updated at 15:05."). An automatic refresh announces only these, once each: the "Needs you" count went up ("3 pull
 requests need you now (was 1)."), the service changed between Running and Paused ("PRowlet is now paused."; a page cannot see Stopped, because the window is served by the running PRowlet and a stopped one shows as lost contact),
 contact was lost ("Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.", not again on each
-retry) and contact is back ("PRowlet is reachable again."). The first load, an unchanged refresh and a fall in the count say
+retry), PRowlet answered with an error ("PRowlet answered with an error. Try Refresh again; if it stays, the terminal
+shows prowlet status.", once) and contact is back ("PRowlet is reachable again."). The first load, an unchanged refresh and a fall in the count say
 nothing.
 
-*The banner.* While a refresh cannot reach the service (a network error or a status other than 403), the page shows
-`Could not reach PRowlet since HH:MM` (24-hour local time of the first failure) in a persistent paragraph above the
-screen, and keeps the last screen under it. The next success clears it. A 403 is different: the session is gone, the
+*The banner.* While a refresh fails, the page shows a persistent paragraph above the screen and keeps the last screen
+under it: `Could not reach PRowlet since HH:MM` when the request never reached the service (`fetch` itself was
+rejected), and `PRowlet answered with an error since HH:MM. The figures shown are the last it gave.` when it answered
+with a status other than 403, with a reply that is not JSON, or with one the page could not draw (`fetchJson` and
+`answeredBadly` in `render.js`). HH:MM is the 24-hour local time of the first failure. The next success clears it. A 403 is different: the session is gone, the
 screen is replaced by "Open PRowlet again" and the navigation and Refresh are hidden.
 
 ```text
@@ -4095,7 +4160,7 @@ pass. Under `all` the trace's candidates count, as every refuted finding holds t
 
 ## The follow-up check (`earlierFindings.ts`, `panel.ts`)
 
-A finding the owner dismissed on the pull request is left out at the start: `earlierFindingsOf` takes the set of live dismissed fingerprints as its third argument, so such a finding is not asked about and not carried. `setAsideDismissed` does the same for a finding of the review itself, at the end of the panel; see `prowlet findings`, `dismiss-finding` and `undismiss-finding`, above.
+A finding the owner dismissed on the pull request is left out at the start: `splitDismissedEarlier` takes the earlier findings a live dismissal reaches out of the list (they are not asked about and not carried, and the review keeps them as set aside). `setAsideDismissed` does the same for a finding of the review itself, at the end of the panel; see `prowlet findings`, `dismiss-finding` and `undismiss-finding`, above.
 
 A review of a pull request that has an earlier PRowlet review record checks that review's findings before it says
 anything new. The check is part of the full review, never a replacement for it: every review reads the whole head, and an
@@ -4107,8 +4172,8 @@ the owner asked for again at the same head.
         │  earlierFindingsOf: every finding that held the approval: kept findings above a nit, questions (verdict
         ▼                      unsure), refuted ones that hold and lowered nits that hold under the repository's settings;
                                one entry per problem (same fingerprint = path + category + normalised title, and linked or identical body), most severe first
- PanelOptions.earlier  [E1 .. En]       command-turn.ts reads the record; the owner's dismissals will be a set
-        │                                of fingerprints left out here (empty today)
+ PanelOptions.earlier  [E1 .. En]       command-turn.ts reads the record; the earlier findings an owner's
+        │                                dismissal reaches are split off (splitDismissedEarlier)
         ▼
  lenses ─► top-up ─► FOLLOW-UP PASS ─► cross-examination ─► refuter ─► tie-break
                          │   one `claude -p`, read-only, `verify_minutes`; budget weight 1.5; before the
@@ -4229,7 +4294,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
-| `earlierFindings.ts` | `earlierFindingsOf(record, settings, dismissed)`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
+| `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |

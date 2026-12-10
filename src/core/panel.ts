@@ -46,13 +46,15 @@ import type { ParsedDiff } from './diffParse.js'
 import {
   askedOf,
   carryEarlier,
-  setAsideDismissed,
   fateOf,
   fixStands,
   forFollowup,
+  restatusGroups,
+  setAsideDismissed,
   settleEarlier,
+  unmetDismissedEarlier,
 } from './earlierFindings.js'
-import type { EarlierFinding } from './earlierFindings.js'
+import type { DismissedFacts, EarlierFinding } from './earlierFindings.js'
 import { fail } from './engineTypes.js'
 import type { EngineFailure, FailureKind, Result } from './engineTypes.js'
 import { riskFiles } from './fileKinds.js'
@@ -63,6 +65,7 @@ import { parseFindings, parseFollowup, parseTiebreak, parseVerdicts } from './pa
 import type { FollowupAnswer } from './passOutput.js'
 import { makePanelResult } from './panelResult.js'
 import type {
+  DismissedFinding,
   Examiner,
   FindingGroup,
   LensName,
@@ -152,10 +155,18 @@ export type PanelOptions = {
    */
   earlier?: readonly EarlierFinding[]
   /**
-   * The fingerprints of the findings the owner dismissed on this pull request, each with the time it was dismissed. A
-   * finding of this review with one of them does not hold the approval: it is set aside in `dismissed`.
+   * The findings the owner dismissed on this pull request, by fingerprint, each with when it was dismissed and the
+   * severity and security flag it had. A finding of this review with one of them that the dismissal reaches does not hold
+   * the approval: it is set aside in `dismissed`. One rated higher, or a security finding the dismissed one was not,
+   * holds and is listed in `dismissedRaised`.
    */
-  dismissed?: ReadonlyMap<string, number>
+  dismissed?: ReadonlyMap<string, DismissedFacts>
+  /**
+   * The earlier findings the owner dismissed, taken out of `earlier` (see `splitDismissedEarlier`). They are not asked
+   * about; they are set aside in `dismissed` when this review did not report them again, on every path including an
+   * early stop, so the record keeps them and undoing the dismissal makes them hold at the next review.
+   */
+  dismissedEarlier?: readonly DismissedFinding[]
 }
 
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
@@ -517,6 +528,9 @@ export async function runPanel(
         costUsd: 0,
         signals: NO_SIGNALS,
         ...(settled.entries.length === 0 ? {} : { earlier: { entries: settled.entries } }),
+        ...((options.dismissedEarlier ?? []).length === 0
+          ? {}
+          : { dismissed: [...(options.dismissedEarlier ?? [])] }),
       }),
     }
   }
@@ -1147,18 +1161,12 @@ async function runPasses(
     nits: all.filter((finding) => !isAboveNit(finding.severity)),
   })
   const aside = setAsideDismissed(carried, options.dismissed)
+  const unmet = unmetDismissedEarlier(options.dismissedEarlier ?? [], aside.lists, aside.aside)
+  const setAside = [...aside.aside, ...unmet]
   blocking = aside.lists.blocking
   dropped = aside.lists.dropped
-  if (aside.aside.length > 0) {
-    // A group that held only because of a dismissed finding no longer holds.
-    const standing = new Set(blocking.map((finding) => finding.id))
-    const parked = new Set(dropped.map((finding) => finding.id))
-    groups = groups.map((group) =>
-      group.status !== 'blocking' || group.members.some((id) => standing.has(id))
-        ? group
-        : { ...group, status: group.members.every((id) => parked.has(id)) ? 'dropped' : 'clear' },
-    )
-  }
+  // A group that held only because of a dismissed finding no longer holds.
+  if (setAside.length > 0) groups = restatusGroups(groups, { blocking, dropped })
   const coverage = coverageOf(coverageCalls)
   return {
     ok: true,
@@ -1185,7 +1193,8 @@ async function runPasses(
       costUsd: spentUsd,
       signals,
       ...(settled.entries.length === 0 ? {} : { earlier: { entries: settled.entries } }),
-      ...(aside.aside.length === 0 ? {} : { dismissed: aside.aside }),
+      ...(setAside.length === 0 ? {} : { dismissed: setAside }),
+      ...(aside.raised.length === 0 ? {} : { dismissedRaised: aside.raised }),
     }),
   }
 }

@@ -144,19 +144,27 @@ export type Since = {
   moreDismissed?: number
 }
 
-/** A dismissed finding as the body lists it. `date` is the day the owner dismissed it, `YYYY-MM-DD` (UTC). `security` is true when a security lens reported it. */
+/**
+ * A dismissed finding as the body lists it. `date` is the day the owner dismissed it, `YYYY-MM-DD` (UTC). `security` is
+ * true when it is a security finding (security category or lens). `raised` is set when the dismissal does not reach the
+ * finding this review reported (rated higher than the one dismissed, or a security finding the dismissed one was not):
+ * it holds the approval as any finding does, and `was` is the severity the owner dismissed.
+ */
 export type DismissedNote = {
   severity: Severity
   path: string
   title: string
   date: string
   security: boolean
+  raised?: 'severity' | 'security'
+  was?: Severity
 }
 
 /** The most dismissed findings the body lists; the rest are counted. */
 export const MAX_DISMISSED_LISTED = 20
 
 const DATE_TEXT = /^\d{4}-\d{2}-\d{2}$/
+const RAISED = ['severity', 'security'] as const
 
 /** The most earlier findings the body lists by title; the rest are counted ("and N more"). The publish input is read against the same limit. */
 export const MAX_SINCE_LISTED = 50
@@ -735,15 +743,31 @@ export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'):
           ...(more > 0 ? [`- and ${more} more`] : []),
         ]
   const dismissed = since.dismissed ?? []
-  if (dismissed.length > 0) {
-    const left = since.moreDismissed ?? 0
+  const left = since.moreDismissed ?? 0
+  const reached = dismissed.filter((entry) => entry.raised === undefined)
+  const raised = dismissed.filter((entry) => entry.raised !== undefined)
+  const listing = (entry: DismissedNote): string =>
+    `- ${entry.severity}, ${shown(entry.path)}: ${shown(entry.title)}`
+  if (raised.length > 0) {
+    if (lines.length > 0) lines.push('')
+    lines.push(
+      `**${dismissedHeading}, but not any more**, so they hold the approval:`,
+      ...raised.map(
+        (entry) =>
+          `${listing(entry)} (dismissed ${entry.date}${
+            entry.raised === 'security'
+              ? '; a security finding now'
+              : `${entry.was === undefined ? '' : ` as a ${entry.was}`}; rated ${entry.severity} now`
+          })`,
+      ),
+      ...(reached.length === 0 && left > 0 ? [`- and ${left} more`] : []),
+    )
+  }
+  if (reached.length > 0) {
     if (lines.length > 0) lines.push('')
     lines.push(
       `**${dismissedHeading}**, so they do not hold the approval:`,
-      ...dismissed.map(
-        (entry) =>
-          `- ${entry.severity}, ${shown(entry.path)}: ${shown(entry.title)} (dismissed ${entry.date})`,
-      ),
+      ...reached.map((entry) => `${listing(entry)} (dismissed ${entry.date})`),
       ...(left > 0 ? [`- and ${left} more`] : []),
     )
   }
@@ -1001,12 +1025,20 @@ function readDismissed(
     if (typeof entry.security !== 'boolean') return null
     const severity = SEVERITIES.find((candidate) => candidate === entry.severity)
     if (severity === undefined) return null
+    const raised =
+      entry.raised === undefined ? undefined : RAISED.find((one) => one === entry.raised)
+    if (entry.raised !== undefined && raised === undefined) return null
+    const was =
+      entry.was === undefined ? undefined : SEVERITIES.find((candidate) => candidate === entry.was)
+    if (entry.was !== undefined && was === undefined) return null
     notes.push({
       severity,
       path: entry.path,
       title: entry.title,
       date: entry.date,
       security: entry.security,
+      ...(raised === undefined ? {} : { raised }),
+      ...(was === undefined ? {} : { was }),
     })
   }
   return { dismissed: notes, moreDismissed: more }

@@ -38,7 +38,14 @@ import { maxScroll, render } from './tui-render.js'
 import { ENTER_SCREEN, ERASE_LINE_END, HOME, LEAVE_SCREEN } from './tui-sequences.js'
 import type { Action, Snapshot, UiState } from './tui-state.js'
 import { initialState, pullKey, reduce, withData, withNotice } from './tui-state.js'
-import { INBOX_ROWS, activityView, pullView, readInbox } from './views.js'
+import {
+  PULL_EVENT_ROWS,
+  PULL_NOTIFICATION_ROWS,
+  activityView,
+  newestWithCut,
+  pullView,
+  readInbox,
+} from './views.js'
 import type { PullView } from './views.js'
 
 const SYNOPSIS = 'tui [--plain]'
@@ -98,21 +105,31 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
   const code = await withState({ args: [], io: printed.io, ports }, async ({ config, store }) => {
     const now = ports.clock.now()
     const inbox = readInbox(store, await ports.app.lock.inspect(), config.schedule.timeZone, now)
-    const events = store.listEvents(ACTIVITY_ROWS)
-    const notifications = store.listRecent(INBOX_ROWS)
+    // One row past the cap tells whether older history was left out.
+    const events = store.listEvents(ACTIVITY_ROWS + 1)
     const jobs = store.listJobs()
     const state = store.getState()
     const pulls: Record<string, PullView> = {}
+    const pullsTruncated: Record<string, boolean> = {}
     for (const item of [...inbox.needsYou, ...inbox.recent]) {
       if (item.repo === null || item.number === null || item.url === null) continue
       const key = pullKey(item.repo, item.number)
-      pulls[key] ??= pullView({
+      if (pulls[key] !== undefined) continue
+      const notifications = newestWithCut(
+        store.listPullNotifications(item.repo, item.number, PULL_NOTIFICATION_ROWS + 1),
+        PULL_NOTIFICATION_ROWS,
+      )
+      const pullEvents = newestWithCut(
+        store.listPullEvents(item.repo, item.number, PULL_EVENT_ROWS + 1),
+        PULL_EVENT_ROWS,
+      )
+      pulls[key] = pullView({
         repo: item.repo,
         number: item.number,
-        notifications,
+        notifications: notifications.rows,
         jobs,
         outcomes: store.listOutcomes(item.repo, item.number),
-        events,
+        events: pullEvents.rows,
         state,
         now,
         findings: findingsViewOf(
@@ -121,8 +138,15 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
           store.listDismissals(item.repo, item.number),
         ),
       })
+      pullsTruncated[key] = notifications.cut || pullEvents.cut
     }
-    snapshot = { inbox, activity: activityView(events, ACTIVITY_ROWS), pulls }
+    snapshot = {
+      inbox,
+      activity: activityView(events, ACTIVITY_ROWS),
+      activityTruncated: events.length > ACTIVITY_ROWS,
+      pulls,
+      pullsTruncated,
+    }
     return 0
   })
   if (code === 0 && snapshot !== undefined) return { ok: true, snapshot }
@@ -196,7 +220,7 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
     const loaded = await loadSnapshot(ports)
     if (closed) return
     if (loaded.ok) {
-      state = withData(state, loaded.snapshot)
+      state = withData(state, loaded.snapshot, kept !== null)
     } else {
       const failure = lastLine(loaded.message) || 'could not read the records'
       state = withNotice(state, kept === null ? failure : `${kept}  (then: ${failure})`)
@@ -278,12 +302,23 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
           target.id,
           '--reason',
           reason,
+          '--head',
+          target.head,
+          '--ref',
+          target.ref,
         ])
         return
       }
       case 'undismiss-finding': {
         const { target } = action
-        await runCommand(undismissFindingCommand, [pullKey(target.repo, target.number), target.id])
+        await runCommand(undismissFindingCommand, [
+          pullKey(target.repo, target.number),
+          target.id,
+          '--head',
+          target.head,
+          '--ref',
+          target.ref,
+        ])
         return
       }
       case 'review': {

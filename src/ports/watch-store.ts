@@ -5,6 +5,7 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
+import { SEVERITIES } from '../core/findings.js'
 import { MODEL_NAME_MAX } from '../core/usage.js'
 import type { ModelUsage } from '../core/usage.js'
 import type {
@@ -419,7 +420,12 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE jobs ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
   `,
-  // Version 17: the push follow-up.
+  // Version 17: one pull request's own notification and history rows, newest first, without walking the table.
+  `
+  CREATE INDEX notifications_by_pull ON notifications (repo, number, id);
+  CREATE INDEX events_by_pull ON events (repo, number, id);
+  `,
+  // Version 18: the push follow-up.
   // `jobs.owner_requested` is 1 when GitHub listed the owner as a requested reviewer when the job was queued, or the
   // owner asked for the review (`prowlet review`), and is carried onto the follow-up jobs queued from it.
   // `jobs.request_spent` is 1 when the review this job follows took the owner off the requested-reviewer list (it was
@@ -431,7 +437,8 @@ export const MIGRATIONS: readonly string[] = [
   // it and read 0. `request_spent` reads 0 on all of them.
   // `head_seen` has one row per pull request: the head PRowlet last saw, when it first saw it (what the quiet period
   // before a follow-up is measured from; a different head replaces the head and the time) and when the head-move pass
-  // last read the pull request (what makes the pass read every pull request in turn).
+  // last tried to read the pull request, whether or not the read worked (what makes the pass read every pull request in
+  // turn). `repo` is stored lower-cased; a pull request never read yet has the empty head.
   `
   ALTER TABLE jobs ADD COLUMN owner_requested INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE jobs ADD COLUMN request_spent INTEGER NOT NULL DEFAULT 0;
@@ -446,10 +453,13 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (repo, number)
   );
   `,
-  // Version 18: findings the owner dismissed. One row per dismissal of one finding (its fingerprint: path, category
-  // and normalised title) of one pull request, with the finding's title as it was shown, the owner's reason and the
-  // time. An undo sets `revoked_at` and keeps the row; nothing is deleted. Only one live (not revoked) row may exist
-  // for a finding of a pull request, so asking twice is one dismissal.
+  // Version 19: findings the owner dismissed. One row per dismissal of one finding (its fingerprint: path, category
+  // and normalised title) of one pull request, with the finding's title as it was shown, the owner's reason, the
+  // time, and what was dismissed: the finding's severity, whether it was a security finding (security category or
+  // lens) and the head of the review record it was made at. A later finding with the fingerprint is set aside only
+  // when it is not more severe and not a security finding the dismissed one was not. An undo sets `revoked_at` and
+  // keeps the row; nothing is deleted. Only one live (not revoked) row may exist for a finding of a pull request, so
+  // asking twice is one dismissal.
   `
   CREATE TABLE dismissed_findings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -458,6 +468,9 @@ export const MIGRATIONS: readonly string[] = [
     fingerprint TEXT NOT NULL,
     title TEXT NOT NULL,
     reason TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    security INTEGER NOT NULL,
+    head_sha TEXT NOT NULL,
     dismissed_at INTEGER NOT NULL,
     revoked_at INTEGER
   );
@@ -592,6 +605,11 @@ export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, p
 /** The statement behind `listPullJobs`; exported so a test can read its query plan. */
 export const LIST_PULL_JOBS_SQL =
   'SELECT * FROM jobs WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
+
+/** The statements behind `listPullNotifications` and `listPullEvents`; exported so a test can read their query plans. */
+export const LIST_PULL_NOTIFICATIONS_SQL =
+  'SELECT * FROM notifications WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?'
+export const LIST_PULL_EVENTS_SQL = `SELECT * FROM (SELECT * FROM events WHERE repo = ? AND number = ? ORDER BY id DESC LIMIT ?) ORDER BY id`
 
 export const FORGET_OUTCOMES_SQL = `UPDATE jobs SET outcome_forgotten_at = ?
          WHERE repo = ? AND number = ? AND outcome IS NOT NULL AND outcome_forgotten_at IS NULL`
@@ -791,6 +809,18 @@ function toJob(row: Row): QueuedJob {
     lastFailedAt: (row['last_failed_at'] as number | null) ?? null,
     createdAt: row['created_at'] as number,
     updatedAt: row['updated_at'] as number,
+  }
+}
+
+function toEvent(r: Row): StoredEvent {
+  return {
+    id: r['id'] as number,
+    at: r['at'] as number,
+    kind: r['kind'] as EventKind,
+    repo: (r['repo'] as string | null) ?? null,
+    number: (r['number'] as number | null) ?? null,
+    headSha: (r['head_sha'] as string | null) ?? null,
+    detail: r['detail'] as string,
   }
 }
 
@@ -1679,7 +1709,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
            GROUP BY repo, number
            ${having}
            ORDER BY MAX(outcome = 'approved' AND approval_settled_at IS NULL) DESC,
-             COALESCE((SELECT last_read_at FROM head_seen WHERE head_seen.repo = jobs.repo AND head_seen.number = jobs.number), 0),
+             COALESCE((SELECT last_read_at FROM head_seen WHERE head_seen.repo = lower(jobs.repo) AND head_seen.number = jobs.number), 0),
              MAX(outcome_at) DESC, repo, number
            LIMIT ?`,
           max,
@@ -1710,10 +1740,26 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return result
     },
 
+    noteRead(repo, number, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      // a pull request never read has no head yet: the empty head matches no commit and the first read replaces it
+      run(
+        `INSERT INTO head_seen (repo, number, head_sha, first_seen_at, last_read_at) VALUES (?, ?, '', ?, ?)
+         ON CONFLICT (repo, number) DO UPDATE SET last_read_at = excluded.last_read_at`,
+        repo.toLowerCase(),
+        number,
+        now,
+        now,
+      )
+    },
+
     noteHeadSeen(repo, number, head, now) {
       checkRepo(repo)
       checkNumber(number)
       checkNow(now)
+      repo = repo.toLowerCase()
       return transaction(() => {
         const row = get(
           'SELECT head_sha, first_seen_at FROM head_seen WHERE repo = ? AND number = ?',
@@ -1747,7 +1793,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       checkNumber(number)
       const row = get(
         'SELECT head_sha, first_seen_at FROM head_seen WHERE repo = ? AND number = ?',
-        repo,
+        repo.toLowerCase(),
         number,
       )
       return row !== undefined && row['head_sha'] === head ? (row['first_seen_at'] as number) : null
@@ -1767,6 +1813,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       ) {
         throw new StoreError('a dismissal needs a title and a reason')
       }
+      if (!SEVERITIES.includes(input.severity) || typeof input.security !== 'boolean') {
+        throw new StoreError('a dismissal needs the severity and the security flag of the finding')
+      }
+      if (typeof input.headSha !== 'string' || input.headSha === '') {
+        throw new StoreError('a dismissal needs the head it was made at')
+      }
       return transaction(() => {
         const live = get(
           'SELECT id FROM dismissed_findings WHERE repo = ? AND number = ? AND fingerprint = ? AND revoked_at IS NULL',
@@ -1776,13 +1828,17 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         )
         if (live !== undefined) return 'already'
         run(
-          `INSERT INTO dismissed_findings (repo, number, fingerprint, title, reason, dismissed_at)
-           VALUES (?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO dismissed_findings
+             (repo, number, fingerprint, title, reason, severity, security, head_sha, dismissed_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           input.repo,
           input.number,
           input.fingerprint,
           input.title,
           input.reason,
+          input.severity,
+          input.security ? 1 : 0,
+          input.headSha,
           input.now,
         )
         return 'dismissed'
@@ -1816,6 +1872,9 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         fingerprint: row['fingerprint'] as string,
         title: row['title'] as string,
         reason: row['reason'] as string,
+        severity: SEVERITIES.find((one) => one === row['severity']) ?? 'blocker',
+        security: row['security'] === 1,
+        headSha: row['head_sha'] as string,
         dismissedAt: row['dismissed_at'] as number,
         revokedAt: nullable(row['revoked_at']),
       }))
@@ -1986,6 +2045,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     listRecent(limit) {
       return all('SELECT * FROM notifications ORDER BY id DESC LIMIT ?', limit)
+        .map(toNotification)
+        .reverse()
+    },
+
+    listPullNotifications(repo, number, limit) {
+      return all(LIST_PULL_NOTIFICATIONS_SQL, repo, number, Math.max(0, Math.floor(limit)))
         .map(toNotification)
         .reverse()
     },
@@ -2205,15 +2270,11 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return all(
         `SELECT * FROM (SELECT * FROM events ORDER BY id DESC LIMIT ?) ORDER BY id`,
         Math.max(0, Math.floor(limit)),
-      ).map((r) => ({
-        id: r['id'] as number,
-        at: r['at'] as number,
-        kind: r['kind'] as EventKind,
-        repo: (r['repo'] as string | null) ?? null,
-        number: (r['number'] as number | null) ?? null,
-        headSha: (r['head_sha'] as string | null) ?? null,
-        detail: r['detail'] as string,
-      }))
+      ).map(toEvent)
+    },
+
+    listPullEvents(repo: string, number: number, limit: number): StoredEvent[] {
+      return all(LIST_PULL_EVENTS_SQL, repo, number, Math.max(0, Math.floor(limit))).map(toEvent)
     },
 
     releaseInterrupted(now, dayOf) {

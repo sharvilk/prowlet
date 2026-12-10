@@ -14,8 +14,7 @@ import type { ProwletConfig } from '../../src/core/config.js'
 import {
   ACTIVITY_ROWS,
   INBOX_CACHE_MS,
-  PULL_EVENT_ROWS,
-  PULL_NOTIFICATION_ROWS,
+  PULL_JOBS,
   MAX_RESPONSE_CHARS,
   MAX_SESSION_BODY_BYTES,
   CODE_TTL_MS,
@@ -55,6 +54,8 @@ import {
   pullDocument,
   pullView,
   readHealth,
+  PULL_EVENT_ROWS,
+  PULL_NOTIFICATION_ROWS,
   readInbox,
   settingsDocument,
   usageView,
@@ -133,10 +134,19 @@ function rig(options: { login?: boolean; pages?: PageFiles | null; lock?: LockPo
       recorded.actions.reviewAgain(repo, number).then(() => actionResult),
     dismiss: (repo: string, number: number) =>
       recorded.actions.dismiss(repo, number).then(() => actionResult),
-    dismissFinding: (repo: string, number: number, id: string, reason: string) =>
-      recorded.actions.dismissFinding(repo, number, id, reason).then(() => actionResult),
-    undismissFinding: (repo: string, number: number, id: string) =>
-      recorded.actions.undismissFinding(repo, number, id).then(() => actionResult),
+    dismissFinding: (
+      repo: string,
+      number: number,
+      id: string,
+      reason: string,
+      seen: { head: string; ref: string },
+    ) => recorded.actions.dismissFinding(repo, number, id, reason, seen).then(() => actionResult),
+    undismissFinding: (
+      repo: string,
+      number: number,
+      id: string,
+      seen: { head: string; ref: string },
+    ) => recorded.actions.undismissFinding(repo, number, id, seen).then(() => actionResult),
   }
   const count = (inner: WatchStore): WatchStore =>
     new Proxy(inner, {
@@ -294,6 +304,24 @@ const enqueue = (n: number): void => {
       detail: null,
     },
     job(n),
+  )
+}
+
+/** A job for the head given, so one pull request can hold many jobs (a new head replaces the older job). */
+const enqueueHead = (n: number, headSha: string): void => {
+  store.saveCheck(
+    {
+      repo: 'acme/api',
+      number: n,
+      seenUpdatedAt: null,
+      verdict: 'accepted',
+      reason: null,
+      baseline: false,
+      checkedAt: T0 - 5 * MIN,
+      fingerprint: null,
+      detail: null,
+    },
+    { ...job(n), headSha },
   )
 }
 
@@ -1208,11 +1236,11 @@ describe('the endpoints', () => {
     const expected = pullView({
       repo: 'acme/api',
       number: 412,
-      notifications: store.listRecent(500),
+      notifications: store.listPullNotifications('acme/api', 412, 500),
       jobs: store.listPullJobs('acme/api', 412, 100),
       queue: store.listJobs(['queued', 'reviewing']),
       outcomes: store.listOutcomes('acme/api', 412),
-      events: store.listEvents(500),
+      events: store.listPullEvents('acme/api', 412, 500),
       state: store.getState(),
       now: T0,
     })
@@ -1350,6 +1378,7 @@ describe('the endpoints', () => {
       last30Days: JSON.parse(JSON.stringify(view.totals.allTime)),
     })
     assert.equal(body.totals['last30Days']?.attempts, USAGE_ATTEMPTS_SHOWN + 5)
+    assert.equal((body as unknown as { truncated: boolean }).truncated, true, 'the cut is said')
     assert.equal(
       body.attempts.some((a) => a.repo === 'acme/old'),
       false,
@@ -1366,6 +1395,7 @@ describe('the endpoints', () => {
     const answer = await rig().handle(request({ target: '/api/activity' }))
     const body = parse(answer) as { activity: { id: number; at: string; detail: string }[] }
     assert.equal(body.activity.length, ACTIVITY_ROWS)
+    assert.equal((body as unknown as { truncated: boolean }).truncated, true, 'the cut is said')
     assert.equal(body.activity[0]?.detail, `row ${ACTIVITY_ROWS + 20}`)
     assert.deepEqual(
       body.activity,
@@ -1378,28 +1408,83 @@ describe('the endpoints', () => {
     assert.ok(body.activity.every((a) => ISO.test(a.at)))
   })
 
-  it('/api/pull says `truncated` when the notification or event read hit its cap, and not at the cap', async () => {
+  it('/api/pull says `truncated` when this pull request has more history rows than the cap, and not at the cap', async () => {
     const r = rig()
     const flag = async (): Promise<boolean> =>
       (parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as { truncated: boolean })
         .truncated
-    for (let n = 1; n <= PULL_EVENT_ROWS; n++) {
-      store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: 'x' }, T0 + n)
-    }
+    const add = (at: number, number = 1): void =>
+      store.addEvent({ kind: 'pass', repo: 'acme/api', number, headSha: null, detail: 'x' }, at)
+    for (let n = 1; n <= PULL_EVENT_ROWS; n++) add(T0 + n)
     assert.equal(await flag(), false, 'exactly the cap is everything there is')
-    store.addEvent({ kind: 'pass', repo: null, number: null, headSha: null, detail: 'x' }, T0)
+    add(T0)
     assert.equal(await flag(), true)
   })
 
-  it('/api/pull says `truncated` for the notification read too', async () => {
+  it("/api/pull says `truncated` for this pull request's notification rows too", async () => {
     const r = rig()
-    for (let n = 1; n <= PULL_NOTIFICATION_ROWS; n++) sent({ number: n + 1000 })
+    for (let n = 1; n <= PULL_NOTIFICATION_ROWS; n++)
+      sent({ kind: 'approved', number: 1, headSha: String(n) })
     const read = async (): Promise<boolean> =>
       (parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as { truncated: boolean })
         .truncated
     assert.equal(await read(), false)
-    sent({ number: 5000 })
+    sent({ kind: 'approved', number: 1, headSha: 'extra' })
     assert.equal(await read(), true)
+  })
+
+  it('/api/pull does not say `truncated` because other pull requests are busy', async () => {
+    const r = rig()
+    sent({ number: 1 })
+    for (let n = 1; n <= PULL_NOTIFICATION_ROWS + 5; n++) sent({ number: n + 1000 })
+    for (let n = 1; n <= PULL_EVENT_ROWS + 5; n++) {
+      store.addEvent(
+        { kind: 'pass', repo: 'acme/api', number: 2000 + n, headSha: null, detail: 'x' },
+        T0 + n,
+      )
+    }
+    const body = parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as {
+      truncated: boolean
+      notifications: unknown[]
+    }
+    assert.equal(body.truncated, false)
+    assert.equal(body.notifications.length, 1)
+  })
+
+  it('/api/pull says `truncated` when the pull request has more jobs than it lists', async () => {
+    const r = rig()
+    for (let n = 0; n < PULL_JOBS; n++) enqueueHead(1, `${n}`.padStart(40, '0'))
+    const read = async (): Promise<{ truncated: boolean; jobs: unknown[] }> =>
+      parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as {
+        truncated: boolean
+        jobs: unknown[]
+      }
+    assert.equal((await read()).truncated, false)
+    enqueueHead(1, 'f'.repeat(40))
+    const over = await read()
+    assert.equal(over.truncated, true)
+    assert.equal(over.jobs.length, PULL_JOBS)
+  })
+
+  it('/api/pull still shows an item that waits on the owner when more than 500 newer rows of other pull requests exist, the way the inbox does', async () => {
+    const r = rig()
+    sent({ number: 1 })
+    for (let n = 1; n <= PULL_NOTIFICATION_ROWS + 5; n++) sent({ number: n + 1000 })
+    const home = parse(await r.handle(request({ target: '/api/inbox' }))) as {
+      needsYou: { number: number }[]
+    }
+    assert.ok(
+      home.needsYou.some((i) => i.number === 1),
+      'the inbox lists it',
+    )
+    const page = parse(await r.handle(request({ target: '/api/pull/acme/api/1' }))) as {
+      notifications: { waiting: boolean }[]
+    }
+    assert.deepEqual(
+      page.notifications.map((n) => n.waiting),
+      [true],
+      'so does its page, with the Dismiss that follows',
+    )
   })
 
   it('answers 404 with a fixed body for a path that is not an endpoint', async () => {
@@ -2132,7 +2217,18 @@ describe('the finding actions', () => {
       body: () => Promise.resolve(typeof body === 'string' ? body : JSON.stringify(body)),
       ...over,
     })
-  const GOOD = { repository: 'acme/api', number: 412, id: 'F1', reason: 'by design' }
+  const HEAD = 'a'.repeat(40)
+  const REF = '0123abcd'
+  const GOOD = {
+    repository: 'acme/api',
+    number: 412,
+    id: 'F1',
+    head: HEAD,
+    ref: REF,
+    reason: 'by design',
+  }
+  const UNDO = { repository: 'acme/api', number: 412, id: 'F1', head: HEAD, ref: REF }
+  const SEEN = `head=${HEAD} ref=${REF}`
 
   const record = (): NewReviewRecord => ({
     jobId: 1,
@@ -2187,11 +2283,11 @@ describe('the finding actions', () => {
       result: 'done',
       message: 'the sentence of the command',
     })
-    const undone = await r.handle(act(UNDISMISS, { repository: 'acme/api', number: 412, id: 'D1' }))
+    const undone = await r.handle(act(UNDISMISS, { ...UNDO, id: 'D1' }))
     assert.equal(undone.status, 200)
     assert.deepEqual(r.actionCalls, [
-      'dismiss-finding acme/api#412 F1 by design',
-      'undismiss-finding acme/api#412 D1',
+      `dismiss-finding acme/api#412 F1 by design ${SEEN}`,
+      `undismiss-finding acme/api#412 D1 ${SEEN}`,
     ])
     assert.deepEqual(r.refusals, [])
   })
@@ -2206,13 +2302,13 @@ describe('the finding actions', () => {
       result: 'failed',
       message: 'acme/api#412 has no finding F9',
     })
-    assert.deepEqual(r.actionCalls, ['dismiss-finding acme/api#412 f9 by design'])
+    assert.deepEqual(r.actionCalls, [`dismiss-finding acme/api#412 f9 by design ${SEEN}`])
   })
 
   it('has the guards of every action: a session, same-origin, a JSON body, this page’s origin, POST only', async () => {
     const r = rig()
     for (const target of [DISMISS, UNDISMISS]) {
-      const body = target === DISMISS ? GOOD : { repository: 'acme/api', number: 412, id: 'F1' }
+      const body = target === DISMISS ? GOOD : UNDO
       assert.equal(
         (await r.handle(act(target, body, { cookie: undefined }))).status,
         403,
@@ -2273,7 +2369,7 @@ describe('the finding actions', () => {
     )
   })
 
-  it('takes only a repository, a number, an id and (to dismiss) a reason, each of the right kind', async () => {
+  it('takes only a repository, a number, an id, the head and ref it was chosen from and (to dismiss) a reason, each of the right kind', async () => {
     const r = rig()
     const bad: [string, unknown][] = [
       [DISMISS, { ...GOOD, reason: undefined }],
@@ -2288,7 +2384,13 @@ describe('the finding actions', () => {
       [DISMISS, { ...GOOD, number: 0 }],
       [DISMISS, { ...GOOD, number: 1.5 }],
       [DISMISS, { ...GOOD, extra: 1 }],
-      [UNDISMISS, { repository: 'acme/api', number: 412, id: 'F1', reason: 'x' }],
+      [DISMISS, { ...GOOD, head: undefined }],
+      [DISMISS, { ...GOOD, head: 'abc' }],
+      [DISMISS, { ...GOOD, ref: undefined }],
+      [DISMISS, { ...GOOD, ref: 'ZZZZZZZZ' }],
+      [UNDISMISS, { ...UNDO, head: undefined }],
+      [UNDISMISS, { ...UNDO, ref: 3 }],
+      [UNDISMISS, { ...UNDO, reason: 'x' }],
       [UNDISMISS, { repository: 'acme/api', number: 412 }],
       [DISMISS, []],
       [DISMISS, 'not json'],
@@ -2318,7 +2420,7 @@ describe('the finding actions', () => {
     const r = rig()
     const answer = await r.handle(act(`${DISMISS}?repository=evil/x&id=F9`, GOOD))
     assert.equal(answer.status, 200)
-    assert.deepEqual(r.actionCalls, ['dismiss-finding acme/api#412 F1 by design'])
+    assert.deepEqual(r.actionCalls, [`dismiss-finding acme/api#412 F1 by design ${SEEN}`])
   })
 
   it('the pull request page lists the holding findings with their ids and dismissed state, with times as text and no fingerprint', async () => {
@@ -2340,6 +2442,9 @@ describe('the finding actions', () => {
       fingerprint: 'src/a.ts|correctness|the loop skips the last row',
       title: 'The loop skips the last row',
       reason: 'by design',
+      severity: 'major',
+      security: false,
+      headSha: 'a'.repeat(40),
       now: T0 - 5 * MIN,
     })
     store.dismissFinding({
@@ -2348,6 +2453,9 @@ describe('the finding actions', () => {
       fingerprint: 'src/z.ts|correctness|gone',
       title: 'Gone',
       reason: 'fixed elsewhere',
+      severity: 'major',
+      security: false,
+      headSha: 'a'.repeat(40),
       now: T0 - 4 * MIN,
     })
     const answer = await rig().handle(request({ target: '/api/pull/acme/api/412' }))

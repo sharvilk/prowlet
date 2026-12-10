@@ -6,7 +6,7 @@ import { computeCoverage } from '../src/core/coverage.js'
 import type { Coverage } from '../src/core/coverage.js'
 import { parseDiff } from '../src/core/diffParse.js'
 import { NO_SIGNALS, isAboveNit } from '../src/core/findings.js'
-import type { Finding, TextSignals } from '../src/core/findings.js'
+import type { Finding, Severity, TextSignals } from '../src/core/findings.js'
 import type { PanelReviewResult } from '../src/core/panel.js'
 import { makePanelResult } from '../src/core/panelResult.js'
 import type {
@@ -58,6 +58,14 @@ export type PanelRunSpec = {
   earlier?: EarlierOutcome
   /** Findings of this review the owner had dismissed: set aside, in none of the lists, each with the time it was dismissed. */
   dismissed?: { finding: Finding; at: number; lens?: LensName }[]
+  /** Findings of this review the owner dismissed earlier that the dismissal no longer reaches; also give them in `kept`. */
+  raised?: {
+    finding: Finding
+    at: number
+    why: 'severity' | 'security'
+    was: Severity
+    lens?: LensName
+  }[]
 }
 
 const asPanelFinding = (
@@ -171,6 +179,16 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
             finding: asPanelFinding(d.finding, 'confirmed', d.lens ?? 'correctness'),
             held: 'blocking' as const,
             at: d.at,
+          })),
+        }),
+    ...(spec.raised === undefined
+      ? {}
+      : {
+          dismissedRaised: spec.raised.map((d) => ({
+            finding: asPanelFinding(d.finding, 'confirmed', d.lens ?? 'correctness'),
+            at: d.at,
+            why: d.why,
+            was: d.was,
           })),
         }),
   })

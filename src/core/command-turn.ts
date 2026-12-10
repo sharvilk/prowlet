@@ -46,7 +46,8 @@ import { approvalsOn } from './approvalSwitch.js'
 import { readPrState } from './prStateReader.js'
 import { APPROVAL_RESTART_SUMMARY, publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
-import { earlierFindingsOf } from './earlierFindings.js'
+import { earlierFindingsOf, splitDismissedEarlier } from './earlierFindings.js'
+import type { DismissedFacts } from './earlierFindings.js'
 import { liveDismissals } from './findingDismissals.js'
 import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
@@ -72,6 +73,8 @@ import {
 } from './command-common.js'
 import type { State } from './command-common.js'
 import { attemptGate } from './stopGate.js'
+
+const attemptCount = (n: number): string => `${n} ${n === 1 ? 'attempt' : 'attempts'}`
 
 /** `start` exits with this when another PRowlet holds the lock: a service manager reads it as a failure and tries again. */
 export const EXIT_BUSY = 75
@@ -617,22 +620,27 @@ export async function claimAndReview(
   log({ kind: 'review_started', ...target, detail: 'review started' })
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
-  const dismissals = liveDismissals(store.listDismissals(target.repo, job.number))
-  const dismissed = new Map([...dismissals].map(([key, entry]) => [key, entry.dismissedAt]))
-  const earlier = earlierFindingsOf(
-    store.getLatestReviewRecord(target.repo, job.number),
-    {
+  const dismissed = new Map<string, DismissedFacts>(
+    [...liveDismissals(store.listDismissals(target.repo, job.number))].map(([key, entry]) => [
+      key,
+      { at: entry.dismissedAt, severity: entry.severity, security: entry.security },
+    ]),
+  )
+  const split = splitDismissedEarlier(
+    earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,
-    },
-    new Set(dismissals.keys()),
+    }),
+    dismissed,
   )
+  const earlier = split.open
   const result = await app.reviewer(config)(
     job,
     {
       ...scheduling.panelOptions(),
       ...(earlier.length === 0 ? {} : { earlier }),
       ...(dismissed.size === 0 ? {} : { dismissed }),
+      ...(split.aside.length === 0 ? {} : { dismissedEarlier: split.aside }),
       topup: repoSettings.topup,
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,
@@ -876,7 +884,7 @@ export async function claimAndReview(
       kind: 'review_failed',
       ...target,
       detail: givenUp
-        ? `review failed: ${failure.detail}; given up after ${config.retries.claimAttempts} attempts; reviews are paused${until}`
+        ? `review failed: ${failure.detail}; given up after ${attemptCount(config.retries.claimAttempts)}; reviews are paused${until}`
         : `review failed: ${failure.detail}; reviews are paused${until}`,
     })
     if (scheduling.takeBreakerAlert()) {
@@ -895,7 +903,7 @@ export async function claimAndReview(
     return { code: EXIT_FAILED, ran: true }
   }
   const final = store.releaseClaim(job.jobId, now, reason, config.retries.claimAttempts, failed)
-  const detail = `review failed: ${failure.detail}${final === 'failed' ? `; given up after ${config.retries.claimAttempts} attempts` : ''}`
+  const detail = `review failed: ${failure.detail}${final === 'failed' ? `; given up after ${attemptCount(config.retries.claimAttempts)}` : ''}`
   log({ kind: 'review_failed', ...target, detail })
   say(
     `${prefix}; review: ${label} failed: ${failureSentence(reason)}${final === 'failed' ? '; given up' : '; it stays queued'}`,

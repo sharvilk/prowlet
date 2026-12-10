@@ -15,16 +15,30 @@ import type { ActivityRow, InboxItem, InboxView, PullView } from './views.js'
 export type Snapshot = {
   inbox: InboxView
   activity: ActivityRow[]
+  /** More history rows exist than `activity` holds: the older ones are not shown. */
+  activityTruncated: boolean
   /** The record of each pull request on the inbox, by `owner/name#number`. */
   pulls: Record<string, PullView>
+  /** Which of those pull requests have more records than were read: their older ones are not shown. */
+  pullsTruncated: Record<string, boolean>
 }
 
 export type ScreenName = 'inbox' | 'detail' | 'activity' | 'help'
 
 export type Row = { section: 'needs' | 'recent'; item: InboxItem }
 
-/** The pull request a finding action is about, and the finding's id and title as shown. */
-export type FindingTarget = { repo: string; number: number; id: string; title: string }
+/**
+ * The pull request a finding action is about, and the finding's id and title as shown, with what the owner was looking
+ * at: the head of the review record and the finding's `ref`, which the action sends so it can be refused when they changed.
+ */
+export type FindingTarget = {
+  repo: string
+  number: number
+  id: string
+  title: string
+  head: string
+  ref: string
+}
 
 export type Confirm =
   | { action: 'dismiss' | 'review'; item: InboxItem }
@@ -35,7 +49,7 @@ export type Confirm =
 export type ReasonInput = FindingTarget & { text: string }
 
 /** One finding a detail screen can select: a holding one (`F1`) or a dismissal the newest record no longer shows (`D1`). */
-export type FindingEntry = { id: string; title: string; dismissed: boolean }
+export type FindingEntry = { id: string; title: string; ref: string; dismissed: boolean }
 
 export type UiState = {
   screen: ScreenName
@@ -105,8 +119,13 @@ export function findingEntries(state: UiState): FindingEntry[] {
   const findings = selectedPull(state)?.view.findings ?? null
   if (findings === null) return []
   return [
-    ...findings.holding.map((f) => ({ id: f.id, title: f.title, dismissed: f.dismissed !== null })),
-    ...findings.gone.map((f) => ({ id: f.id, title: f.title, dismissed: true })),
+    ...findings.holding.map((f) => ({
+      id: f.id,
+      title: f.title,
+      ref: f.ref,
+      dismissed: f.dismissed !== null,
+    })),
+    ...findings.gone.map((f) => ({ id: f.id, title: f.title, ref: f.ref, dismissed: true })),
   ]
 }
 
@@ -128,8 +147,11 @@ export function initialState(snapshot: Snapshot): UiState {
   )
 }
 
-/** Fresh data in: the selection stays on the same item when it is still there; detail (or help over it) leaves it when its item is gone. */
-export function withData(state: UiState, snapshot: Snapshot): UiState {
+/**
+ * Fresh data in: the selection stays on the same item when it is still there; detail (or help over it) leaves it when
+ * its item is gone, with a notice, unless `keepNotice` (the notice already shown is a command's answer, which stays).
+ */
+export function withData(state: UiState, snapshot: Snapshot, keepNotice = false): UiState {
   const rows = rowsOf(snapshot)
   const found =
     state.selectedId === null ? -1 : rows.findIndex((r) => r.item.id === state.selectedId)
@@ -143,6 +165,20 @@ export function withData(state: UiState, snapshot: Snapshot): UiState {
   }
   const entries = findingEntries(next)
   next.findingCursor = clamp(next.findingCursor, 0, Math.max(0, entries.length - 1))
+  // A question or a typed reason is about the findings the owner saw: when the record's head moved, they are not those any more.
+  const asking =
+    next.reasonInput ?? (next.confirm !== null && 'id' in next.confirm ? next.confirm : null)
+  if (asking !== null && !gone) {
+    const head = next.snapshot.pulls[pullKey(asking.repo, asking.number)]?.findings?.head
+    if (head !== asking.head) {
+      return {
+        ...next,
+        confirm: null,
+        reasonInput: null,
+        notice: keepNotice ? next.notice : 'the findings changed; choose the finding again',
+      }
+    }
+  }
   if (!gone) return next
   // detail, or help opened over a detail, is about the item that is gone: both go back to the inbox
   const onItem = next.screen === 'detail' || (next.screen === 'help' && next.back === 'detail')
@@ -155,7 +191,7 @@ export function withData(state: UiState, snapshot: Snapshot): UiState {
     screen: next.screen === 'detail' ? 'inbox' : next.screen,
     back: next.screen === 'help' && next.back === 'detail' ? 'inbox' : next.back,
     scroll: next.screen === 'detail' ? 0 : next.scroll,
-    notice: closed ? 'that item is no longer on the list' : next.notice,
+    notice: closed && !keepNotice ? 'that item is no longer on the list' : next.notice,
   }
 }
 
@@ -214,11 +250,13 @@ function onItem(state: UiState, key: Key): Step | undefined {
 }
 
 /** The pull request and finding a question or a typed reason is about. */
-const targetOf = ({ repo, number, id, title }: FindingTarget): FindingTarget => ({
+const targetOf = ({ repo, number, id, title, head, ref }: FindingTarget): FindingTarget => ({
   repo,
   number,
   id,
   title,
+  head,
+  ref,
 })
 
 function answer(state: UiState, key: Key, confirm: Confirm): Step {
@@ -281,7 +319,14 @@ function onFinding(state: UiState, key: Key): Step {
   if (pull === undefined || entry === undefined) {
     return { state: withNotice(state, 'this pull request has no finding to choose') }
   }
-  const target = { repo: pull.repo, number: pull.number, id: entry.id, title: entry.title }
+  const target = {
+    repo: pull.repo,
+    number: pull.number,
+    id: entry.id,
+    title: entry.title,
+    head: pull.view.findings?.head ?? '',
+    ref: entry.ref,
+  }
   if (key === 'x') {
     if (entry.dismissed) {
       return { state: withNotice(state, `${entry.id} is already dismissed; u undoes it`) }

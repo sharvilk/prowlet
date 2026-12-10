@@ -260,6 +260,7 @@ function inboxBody(state: UiState, width: number, height: number): Line[] {
   if (recent.length > 0) {
     section('recent (last 24 h)')
     addRows(recent, needs.length)
+    if (inbox.recentTruncated) lines.push([span(`${MARGIN}older entries are not shown`, 'dim')])
   }
   let start = 0
   if (selectedAt + selectedLength > height) start = selectedAt + selectedLength - height
@@ -401,13 +402,19 @@ function detailLines(state: UiState, width: number): Line[] {
       )
     }
   }
+  if (
+    pull !== undefined &&
+    state.snapshot.pullsTruncated[pullKey(pull.repo, pull.number)] === true
+  ) {
+    lines.push(blank(), [span(`${MARGIN}older records are not shown`, 'dim')])
+  }
   return lines.map((l) => clipLine(l, width))
 }
 
 function activityLines(state: UiState, width: number): Line[] {
   const { activity, inbox } = state.snapshot
   if (activity.length === 0) return [blank(), [span(`${MARGIN}nothing has happened yet`, 'normal')]]
-  return activity.map((a) => {
+  const rows = activity.map((a) => {
     const pull = a.repo === null || a.number === null ? '' : pullKey(a.repo, a.number)
     return clipLine(
       [
@@ -418,6 +425,9 @@ function activityLines(state: UiState, width: number): Line[] {
       width,
     )
   })
+  return state.snapshot.activityTruncated
+    ? [...rows, [span(`${MARGIN}older entries are not shown`, 'dim')]]
+    : rows
 }
 
 const HELP: readonly (readonly [string, string])[] = [
@@ -593,7 +603,9 @@ function findingConfirmText(
   confirm: Extract<NonNullable<UiState['confirm']>, { id: string }>,
   width: number,
 ): string {
-  const name = safe(`${confirm.id} of ${confirm.repo}#${confirm.number}`)
+  const name = safe(
+    `${confirm.id} (${clip(safe(confirm.title), 40)}) of ${confirm.repo}#${confirm.number}`,
+  )
   const room = Math.max(0, width - 2)
   const ending =
     confirm.action === 'dismiss-finding'

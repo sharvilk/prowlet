@@ -6,8 +6,9 @@
 //   page files missing: the API still listens (the menu-bar icon reads it), but the status is "no_page", so `status`
 //   and `prowlet open` say the window cannot open.
 //
-// The window's four actions (pause, resume, review again, dismiss) run the terminal's own command handlers
-// (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`) with the same ports, each with an `Io` that
+// The window's six actions (pause, resume, review again, dismiss, dismiss a finding, undo a dismissal) run the terminal's
+// own command handlers (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`, `dismissFindingCommand`,
+// `undismissFindingCommand`) with the same ports, each with an `Io` that
 // keeps what the command printed; the answer is the command's last line, cleaned like the terminal UI's notice.
 //
 // With `[window] enabled = false` none of that happens: no token file, no port, and the status is "off". The setting
@@ -43,9 +44,12 @@ const ANSWER_MAX = 400
  * sit beside the old stored login until the next pass. So the context given to the handlers has a `pinAccount`
  * that does nothing. This is safe because pause, resume and dismiss only read the clock and write the state
  * database, and review makes one read-only GitHub call (whether PRowlet's draft is still pending) with the
- * service's own port and stored login, which change together in `turn()`. Dismissing a finding reads and writes the state database and then makes the same ask as `review`. An action therefore still runs when
- * config.toml names another account than the one the service runs with, and never pairs a new token with the old
- * login.
+ * service's own port and stored login, which change together in `turn()`.
+ *
+ * Dismissing a finding reads and writes the state database and then makes the same ask as `review`.
+ *
+ * An action therefore still runs when config.toml names another account than the one the service runs with, and never
+ * pairs a new token with the old login.
  */
 export function windowActions(serviceContext: CommandContext): WindowActions {
   const context: CommandContext = {
@@ -73,9 +77,26 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
     resume: () => run(resumeCommand, []),
     reviewAgain: (repo, number) => run(reviewCommand, [`${repo}#${number}`]),
     dismiss: (repo, number) => run(dismissCommand, [`${repo}#${number}`]),
-    dismissFinding: (repo, number, id, reason) =>
-      run(dismissFindingCommand, [`${repo}#${number}`, id, '--reason', reason]),
-    undismissFinding: (repo, number, id) => run(undismissFindingCommand, [`${repo}#${number}`, id]),
+    dismissFinding: (repo, number, id, reason, seen) =>
+      run(dismissFindingCommand, [
+        `${repo}#${number}`,
+        id,
+        '--reason',
+        reason,
+        '--head',
+        seen.head,
+        '--ref',
+        seen.ref,
+      ]),
+    undismissFinding: (repo, number, id, seen) =>
+      run(undismissFindingCommand, [
+        `${repo}#${number}`,
+        id,
+        '--head',
+        seen.head,
+        '--ref',
+        seen.ref,
+      ]),
   }
 }
 

@@ -87,5 +87,6 @@ export function healthLine(health: HealthView, now: number): string {
   if (health.usageLimit !== null) parts.push('waiting for the Claude usage limit')
   if (health.throttle !== null) parts.push('waiting out a rate limit')
   if (health.reserve !== null) parts.push('background checks are waiting for GitHub requests')
+  if (health.interrupted) parts.push('the service stopped while a review was running')
   return parts.join(' · ')
 }

@@ -46,7 +46,7 @@ import { foldDuplicates } from './foldDuplicates.js'
 import type { SamePair } from './foldDuplicates.js'
 import { MAX_DISMISSED_LISTED, MAX_SINCE_LISTED, asCleanedFinding } from './publisher.js'
 import type { CleanedFinding, DismissedNote, PublishFindings, Since } from './publisher.js'
-import { SEVERITIES, scrubText } from './findings.js'
+import { SEVERITIES, isSecurityFinding, scrubText } from './findings.js'
 import type { Finding } from './findings.js'
 import { inconsistencies } from './panelResult.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
@@ -216,15 +216,23 @@ function dismissedNotes(panel: PanelResult): DismissedNote[] {
     const done = scrubText(text, 'line')
     return done === null || done.text === '' ? fallback : done.text
   }
-  return (panel.dismissed ?? [])
-    .map(({ finding, at }): DismissedNote => ({
-      severity: finding.severity,
-      path: line(finding.path, 'a file'),
-      title: line(finding.title, 'a finding'),
-      date: new Date(at).toISOString().slice(0, 10),
-      security: finding.lens === 'security',
-    }))
-    .sort((a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity))
+  const note = (finding: PanelFinding, at: number): DismissedNote => ({
+    severity: finding.severity,
+    path: line(finding.path, 'a file'),
+    title: line(finding.title, 'a finding'),
+    date: new Date(at).toISOString().slice(0, 10),
+    security: isSecurityFinding(finding.category, finding.lens),
+  })
+  const bySeverity = (a: DismissedNote, b: DismissedNote): number =>
+    SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity)
+  // The dismissals that no longer reach their finding come first: they hold the approval.
+  const raised = (panel.dismissedRaised ?? [])
+    .map(({ finding, at, why, was }): DismissedNote => ({ ...note(finding, at), raised: why, was }))
+    .sort(bySeverity)
+  const reached = (panel.dismissed ?? [])
+    .map(({ finding, at }) => note(finding, at))
+    .sort(bySeverity)
+  return [...raised, ...reached]
 }
 
 const unique = (paths: readonly string[]): string[] => [...new Set(paths)]
