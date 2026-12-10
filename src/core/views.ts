@@ -277,6 +277,8 @@ export function reviewNow(
 export type InboxItem = {
   /** The notification row's id; stable for as long as the row is kept. */
   id: number
+  /** The job whose review wrote the row; null for a notice with none. Not part of `/api/inbox`. */
+  jobId: number | null
   kind: NotifyKind
   /** The repository name as stored (cleaned when it is not a plain `owner/name`); null for a notice about PRowlet itself. */
   repo: string | null
@@ -363,7 +365,8 @@ export type InboxView = {
 
 const stamp = (n: StoredNotification): number => n.notifiedAt ?? n.createdAt
 
-function itemOf(
+/** One notification as an inbox item; `jobs` and `held` add the pull request's review state. */
+export function itemOf(
   n: StoredNotification,
   now: number,
   jobs: readonly QueuedJob[] = [],
@@ -372,6 +375,7 @@ function itemOf(
   const at = stamp(n)
   return {
     id: n.id,
+    jobId: n.jobId,
     kind: n.kind,
     repo: cleanRepo(n.repo),
     number: n.number,
@@ -601,20 +605,32 @@ export function healthDocument(health: HealthView): HealthDocument {
 }
 
 /** The document `prowlet inbox --json` prints: the view with every absolute time as ISO 8601 text; `ageMs` stays a number. */
+/** An item as `/api/inbox` shows it: the time as ISO 8601 text, and no job. */
+type ItemDocument = Omit<InboxItem, 'at' | 'jobId'> & { at: string }
+
 export type InboxDocument = Omit<
   InboxView,
   'generatedAt' | 'needsYou' | 'recent' | 'health' | 'home'
 > & {
   generatedAt: string
   home: HomeDocument
-  needsYou: (Omit<InboxItem, 'at'> & { at: string })[]
-  recent: (Omit<InboxItem, 'at'> & { at: string })[]
+  needsYou: ItemDocument[]
+  recent: ItemDocument[]
   health: HealthDocument
 }
 
-const itemDocument = (i: InboxItem): Omit<InboxItem, 'at'> & { at: string } => ({
-  ...i,
+const itemDocument = (i: InboxItem): ItemDocument => ({
+  id: i.id,
+  kind: i.kind,
+  repo: i.repo,
+  number: i.number,
+  title: i.title,
+  why: i.why,
+  counts: i.counts,
   at: iso(i.at),
+  ageMs: i.ageMs,
+  url: i.url,
+  review: i.review,
 })
 
 export function inboxDocument(view: InboxView): InboxDocument {

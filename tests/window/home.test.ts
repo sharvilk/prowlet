@@ -398,9 +398,9 @@ describe('the lists panel', () => {
     assert.equal(tabs(inbox()).length, 5)
   })
 
-  it('links View all with its count to Activity, the closest screen there is', () => {
+  it('links View all with its count to the screen of the list on show', () => {
     const view = flat(render.homeView(inbox(), NOW)).find((n) => n.attrs['class'] === 'view-all')
-    assert.equal(view?.attrs['href'], '#/activity')
+    assert.equal(view?.attrs['href'], '#/needs-you')
     assert.match(textOf(view ?? null), /^View all 5/)
   })
 

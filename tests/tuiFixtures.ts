@@ -42,6 +42,7 @@ export const dashboard = (over: Partial<DashboardData> = {}): DashboardData => (
 })
 
 export const item = (over: Partial<InboxItem> & Pick<InboxItem, 'id'>): InboxItem => ({
+  jobId: null,
   kind: 'needs_you',
   repo: 'acme/api',
   number: 412,

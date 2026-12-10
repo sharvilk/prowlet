@@ -8,15 +8,16 @@ guards work is in `src/core/README.md`, "The local API"; this file is about what
 ```
  address (home, a pull request, activity, usage or settings)
         |
-  parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js, home.js) ──► nodes ──► DOM (app.js)
+  parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js, home.js, lists.js) ──► nodes ──► DOM (app.js)
         |                                           ^
         |                                           └─ pure: tests build the nodes and read their text
         └─ every 10 s while visible, on Refresh, and after each action
 ```
 
-- `render.js` holds the shared helpers, the frame (tabs, sidebar, status bar) and every screen but Home as pure
-  functions, so a test calls them from node; `home.js` holds Home and imports the helpers from `render.js` (never the
-  other way). Both are page files the service serves, and both ship in the package.
+- `render.js` holds the shared helpers, the frame (tabs, sidebar, status bar) and every screen but Home and the lists
+  as pure functions, so a test calls them from node; `home.js` holds Home and `lists.js` the list screens, and both
+  import the helpers from `render.js` (never the other way; `lists.js` also takes the row menu and the age words from
+  `home.js`). All are page files the service serves, and all ship in the package.
 - `app.js` only connects them to the page: fetch, focus, the dialog, the timer. It has no behavioural test of its own.
   What it decides is in `render.js` and tested there: `fetchJson` (only a `fetch` that rejects is `Unreachable`; a 403 is
   `NeedsOpen`; any other status, unreadable JSON, or a reply the view cannot draw means the service answered, so the banner
@@ -75,15 +76,15 @@ every repository count shows a plus; the outcome counts are true counts and neve
 
 | Row | Count is | Opens |
 | --- | --- | --- |
-| Needs you | the items in `needsYou` | Home |
-| Drafts ready | `needsYou` items of kind `draft_ready` | Home |
-| Blockers | the drafts whose `counts.blocker` is above zero | Home |
-| Your call | `needsYou` items of kind `needs_you` | Home |
-| Approved, Changes asked, No findings, Failed | `home.outcomes24h`: the true count of each outcome in the last 24 hours (a store count, not the length of `recent`) | Home |
+| Needs you | the items in `needsYou` | Needs you (`#/needs-you`) |
+| Drafts ready | `needsYou` items of kind `draft_ready` | Needs you, with the Drafts ready chip chosen (`#/needs-you/drafts`) |
+| Blockers | the drafts whose `counts.blocker` is above zero | the Blockers page (`#/needs-you/blockers`) |
+| Your call | `needsYou` items of kind `needs_you` | Needs you, with the Your call chip chosen (`#/needs-you/your-call`) |
+| Approved, Changes asked, No findings, Failed | `home.outcomes24h`: the true count of each outcome in the last 24 hours (a store count, not the length of `recent`) | `#/posted/approved`, `#/posted/comments`, `#/posted/no-findings`, `#/posted/failed` |
 | People, Bots (by author) | no count: the inbox does not say who wrote a pull request | a plain page that says it comes in a later version |
 | Each repository | its `needsYou` items; a repository that has only finished items shows 0; at most 12 are listed, the rest in one line | Home |
 
-A row for a list that has no screen yet opens Home, which draws the same waiting and finished items. No count is ever
+The row of the list on screen is the current page (`aria-current`). A repository row opens Home. No count is ever
 made up: when the inbox cannot be read the lists say "Could not read the lists."
 
 **Status bar.** From `health`, in this order: the state word (regular weight), then reviewing, queued, backlog and failed counts
@@ -121,8 +122,7 @@ with `font-src 'self'`: the page never asks another host for a font or anything 
 latin1 string and sent as its bytes (`binary` in the response); the package gate does not read the font files as text but
 still reads their licences.
 
-**Not here yet.** The lists behind Drafts ready, Blockers, Your call, the outcomes and the repositories (W3), the author
-split, and the command palette. The sidebar rows and the list tabs open the closest screen that exists.
+**Not here yet.** The author split, the command palette, and a list of one repository (a repository row opens Home).
 
 ## Home
 
@@ -162,8 +162,7 @@ Pause stays in the top bar.
 
 **Lists.** Five buttons (a toggle group, `aria-pressed`) with the true counts of the last 24 hours (Needs you is the
 number waiting now). Needs you shows the groups; the others list the finished reviews of that kind from the newest 10
-(`recent`), with "Older entries are not shown." when more fell in the day. "View all N" opens Activity, the closest screen
-until the list screens exist. The page keeps the chosen list and the groups opened until it is closed
+(`recent`), with "Older entries are not shown." when more fell in the day. "View all N" opens the screen of the list on show (see "The list screens"). The page keeps the chosen list and the groups opened until it is closed
 (`newHomeUi`, `chooseList`, `toggleGroup`).
 
 **Groups.** Drafts by worst finding: Blockers in drafts, Majors in drafts, "Minor, nits and questions only" (a draft
@@ -199,6 +198,79 @@ two never share a class.
 **Done today.** Changes asked, Approved, Drafts left, No findings, Your call and Failed with the counts of what ended each
 way since the owner's day began (not what waits now), and the total in the heading.
 
+## The list screens
+
+Five screens, drawn by `lists.js` from `/api/lists/...` (the documents are described in `src/core/README.md`, "The list
+screens"). They share a header (a focusable title with the true count, the one the frame moves focus to), a sentence
+under it and, where it helps, chips. Every figure is from PRowlet's own records; a column the records cannot fill is
+not drawn.
+
+```text
+ #/needs-you ........... chips (group, repository)
+     |                    Drafts ready ─ Blockers ┐ rows: ref, title, top finding / reason, author, age, Actions
+     |                                  Majors ...┤ "Open group" ─► #/needs-you/<group>
+     |                    Your call ──── Sensitive, Too big, Disagreed, Forks, Other
+     v
+ #/needs-you/<group> ... rows (ref, title, top finding, severities, author, age) | preview of the selected row
+ #/posted/<list> ....... tabs (the four lists, true counts) | rows: ref, title, what PRowlet posted, author, when, Actions
+```
+
+| Screen | Shows | From | Keys | Empty |
+| --- | --- | --- | --- | --- |
+| Needs you | every waiting item in two sections, Drafts ready (by worst finding) and Your call (by recorded reason), oldest first in a group; chips with true counts (All, Drafts ready, Your call, each group, each repository); each row has the reference (a link to its page here), the title on one line, under it the worst kept finding of a draft (severity, title, file and line) or the reason, the author, the age and Actions (Open in GitHub, Review again, Dismiss) | `/api/lists/needs-you`; the group of an item is `groupOf` in core, the one Home uses | none (chips are buttons) | "Nothing needs you right now." |
+| A group's page | the rows of one group with their severities, and a preview of the selected pull request: its kind and finding count, title, author, the recorded reason, the kept findings of its newest review record (a severity square and word, `file:line`, title, the pass that found it), "N more findings not shown" past eight, and Open pull request, Open in GitHub, Review again and Dismiss; a chip per repository | `/api/lists/needs-you/<group>` | `j` or Down and `k` or Up move the selection, Enter opens the selected pull request's page here; a click on a row selects it; the movement keys are ignored while a field or the dialog has focus, and Enter while a link or a button has focus (it keeps its own meaning) | "Nothing in this group right now." |
+| Changes asked, Approved, No findings, Failed | the last 24 hours, newest first, each row with the reference, title, what PRowlet posted (a Comment's findings by severity, or "Comment posted" with its reason; "Approved" or "Approved with comments"; "Nothing found, nothing posted"; "Review did not finish" with the reason), author when PRowlet has a job for it, when, and Actions (Open in GitHub, Review again); tabs between the four lists with true counts. Approved adds "Kept from approval": how many Comment reviews say "Not approved because ..." and the distinct reasons | `/api/lists/<name>` | none | "Nothing finished in the last 24 hours." |
+
+- **Counts.** The number in a title, in a tab and in the sidebar are one number: the store's count of the last 24 hours
+  (`countNotificationsSince`), and the list is read with the same predicate, so a list shorter than its count says
+  "Older entries are not shown. Showing the newest N of M." (at most 200 rows). Needs you counts every waiting item
+  (a plus when the inbox cut its waiting list) and carries at most the first 300 rows (group order, oldest first) and
+  says "Showing N of M." when it cut; a group's page carries 50. A chip filters the rows the page holds; its count is the
+  true count.
+- **Left out on purpose.** What happened since PRowlet posted (new commits, merged, closed, an approval taken back) is
+  not recorded yet, so no column, tab or total for it is drawn. There is no bulk selection and no "Post all". "Most common
+  findings" is not drawn: each kept finding has a category, so a count could be honest, but `review_records` has no index
+  by time, so reading a window of records would scan the table and parse every record's findings on each refresh. It
+  would need a migration and its own query plan; that is left for a phase that asks for it.
+- **What the page remembers** while it is open: the chosen chips, the groups folded to their heading, the selected row and
+  the open Actions menu (`newListsUi`); a new address starts again (Needs you opens with the chip its address names).
+  A chosen repository or group that the next read no longer lists (its last item left) is dropped (`settleUi`), so the
+  list is never stranded behind a chip that has gone; Needs you has an "All repositories" chip, as a group's page does.
+  The state and the guards are pure functions in `lists.js` (`chooseChip`, `filterRows`, `toggleFold`, `settleUi`,
+  `selectRow`, `pressKey`, `keyAction`, `clickedRowId`, `selectionWords`), each tested from node; `app.js` only wires them
+  to the page's events.
+- **Keys.** `keyAction` decides every key on a group's page: nothing happens while a field (input, textarea, select,
+  editable element) has focus, while the confirmation dialog is open, with Control, Meta, Alt or Shift held, and for Enter
+  while a link, button or summary has focus. When the selection moves, the page's polite live region says which pull
+  request is now selected, its place in the list and that Enter opens it.
+- **Whose findings.** A preview says "Findings from this review" when the newest review record is the one that wrote the
+  draft, "Findings from the newest review" when it is another review's (or the draft names none), and "No record kept of a
+  review of this pull request." when no record exists, which is different from a record that recorded no findings.
+- **Built from the design in this phase, because the data was there:** the "All repositories" chip on Needs you, folding a
+  group to its heading (a Hide or Show button in each group's heading; the group's count and "Open group" stay), and the
+  "and K more reasons" line under Kept from approval.
+- **Left out of the design, and why.** Each of these needs a record or a control the store or the page does not have yet,
+  or is large enough to be its own piece of work:
+  - the "Why things land here" and "Not in this list" panels: they explain the rules that sort a pull request, which the
+    documents do not carry per row (the group is derived, not a recorded rule);
+  - the group-by control (reason, repository, author): the documents are built by group and re-sectioning by repository
+    or author is a different document shape and its own ordering and counts, so it is left for its own piece;
+  - the per-group "N more" expander: each group shows all its rows of the first 300 and folds as a whole, so a partial
+    expander would hide rows the cap already limits;
+  - the sort control: the order (oldest first in a group) is the one the documents are made in;
+  - the People and Bots chips and the "Needs you, by author" sidebar rows: nothing records whether an author is a bot, so
+    they stay "comes next" pages;
+  - "Open first" on a group's page: it would only select the first row, which is already selected;
+  - Approved's summary tiles and "Now" column: they need what happened since the approval (merged, closed, taken back),
+    which is not recorded;
+  - the Approval rules panel: the rules live in the settings, not in this list's document;
+  - the breadcrumb: a group's page has a one-line "Needs you / group" with a link back; the design's fuller breadcrumb is
+    not drawn.
+- **Errors.** A list that cannot be read shows the same banner as any screen ("PRowlet answered with an error since ...").
+  An address that names a group or list that does not exist (`#/needs-you/nonsense`) is not a screen of this page: the
+  client's route returns nothing for it, so it opens Home and nothing is fetched. Only a direct call to the API for a
+  group or list that does not exist gets the `404`.
+
 ## What each screen shows
 
 | Screen and state                                                 | What it shows                                                                                                                                                                                                                | Test (`tests/window/render.test.ts` unless named)                       |
@@ -209,6 +281,7 @@ way since the owner's day began (not what waits now), and the total in the headi
 | Home, a review queued or running | in "Reviewing now" and "Next in line"; the words "Queued for review" and "Reviewing now" stay on the pull request page | `tests/window/home.test.ts` (`what is being reviewed`); `says Queued for review...` |
 | Home, more than 1000 waiting | "Older items are not shown: only the newest 1000 are looked at." | `says the Home list is cut at 1000 waiting items` |
 | Home, items replaced by a newer commit or review (**fixed**) | one quiet line from `counts.replaced`: "N older item(s) was/were replaced by a newer commit or a newer review, so it is / they are no longer listed." while the count is above zero; nothing when none were. A condition raised twice is not counted | `says that items were replaced by a newer commit or review...`; `tests/core/views.test.ts` |
+| Needs you, a group's page and the four lists | see "The list screens" | `tests/window/lists.test.ts`, `tests/core/listsApi.test.ts` |
 | Home, a finished list cut at 10 (**fixed**) | "Older entries are not shown." under the list | `says older entries are not shown when a cap cut...` |
 | Home, the one alert | the first hold that applies, else growth, else nothing; at most two actions | `tests/window/home.test.ts` (`the one alert`); `names one hold in the alert...` |
 | Home, Pause and Resume | Pause only in the top bar; Resume (key `action-alert`) in the alert while paused | `puts no Pause on Home...`; `gives the alert one Resume button only while reviewing is paused` |

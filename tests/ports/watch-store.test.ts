@@ -19,6 +19,8 @@ import { INITIAL_WATCH_STATE } from '../../src/core/watch-types.js'
 import { stateFolder } from '../../src/ports/app.js'
 import {
   COUNT_NOTIFICATIONS_SQL,
+  LATEST_RECORD_FINDINGS_SQL,
+  LIST_KIND_SINCE_SQL,
   FORGET_OUTCOMES_SQL,
   LIST_ARRIVALS_SQL,
   LIST_FINISHED_REVIEWS_SQL,
@@ -3692,6 +3694,60 @@ describe('review records, questions and retention rows (migration 14)', () => {
     store.close()
   })
 
+  it('reads the job and findings of the newest record only, and null when a pull request has none', async () => {
+    const store = await openWatchStore(':memory:')
+    const finding = (id: string, kept: boolean) => ({ ...record().findings[0]!, id, kept })
+    store.saveReviewRecord(
+      record({
+        jobId: 1,
+        createdAt: 1000,
+        findings: [finding('old', true)],
+        draftText: 'old draft',
+      }),
+    )
+    store.saveReviewRecord(
+      record({
+        jobId: 2,
+        createdAt: 3000,
+        findings: [finding('new', true), finding('refuted', false)],
+        draftText: 'x'.repeat(10_000),
+      }),
+    )
+    store.saveReviewRecord(record({ jobId: 3, createdAt: 2000, findings: [finding('mid', true)] }))
+    store.saveReviewRecord(record({ jobId: 4, number: 8, createdAt: 9000 }))
+    const found = store.getLatestRecordFindings('acme/api', 7)
+    assert.deepEqual(Object.keys(found ?? {}).sort(), ['findings', 'jobId'])
+    assert.equal(found?.jobId, 2)
+    assert.deepEqual(
+      found?.findings.map((f) => [f.id, f.kept]),
+      [
+        ['new', true],
+        ['refuted', false],
+      ],
+    )
+    assert.equal(found?.jobId, store.getLatestReviewRecord('acme/api', 7)?.jobId)
+    assert.equal(store.getLatestRecordFindings('acme/api', 99), null)
+    store.close()
+  })
+
+  it('reads the newest record by its pull request index, selecting two columns and sorting nothing', async () => {
+    assert.match(LATEST_RECORD_FINDINGS_SQL, /^SELECT job_id, findings FROM review_records/)
+    const path = join(dir, 'latest.db')
+    ;(await openWatchStore(path)).close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const plan = (
+      raw.prepare(`EXPLAIN QUERY PLAN ${LATEST_RECORD_FINDINGS_SQL}`).all('acme/api', 7) as {
+        detail: string
+      }[]
+    )
+      .map((r) => r.detail)
+      .join(' ')
+    assert.match(plan, /SEARCH review_records USING INDEX review_records_by_pull/)
+    assert.doesNotMatch(plan, /SCAN|TEMP B-TREE/)
+    raw.close()
+  })
+
   it('replaces the record of a job reviewed again, and refuses a second record of any other job', async () => {
     const store = await openWatchStore(':memory:')
     store.saveCheck(check({ number: 7 }), job({ number: 7 }))
@@ -3876,9 +3932,55 @@ describe('what Home reads of the last day (migration 20)', () => {
     store.close()
   })
 
+  it('lists the notifications of one kind newest first, with the same rows the count counts and none a count leaves out', async () => {
+    const store = await openWatchStore(':memory:')
+    const raise = (over: Partial<NewNotification>, n: number): void => {
+      store.raiseNotification({
+        kind: 'posted',
+        jobId: null,
+        repo: 'acme/api',
+        number: n,
+        headSha: null,
+        title: `t${n}`,
+        summary: null,
+        counts: null,
+        reviewId: null,
+        condition: null,
+        episode: null,
+        dry: false,
+        createdAt: 5000 + n,
+        ...over,
+      })
+    }
+    raise({}, 1)
+    raise({}, 2)
+    raise({}, 3)
+    raise({ createdAt: 100 }, 4)
+    raise({ dry: true }, 5)
+    raise({ kind: 'approved' }, 6)
+    raise({ repo: null, number: null, title: 'PRowlet', episode: 'e1' }, 7)
+    raise({ kind: 'reminder' }, 8)
+    const posted = store.listNotificationsOfKindSince('posted', 1000, 10)
+    assert.deepEqual(
+      posted.map((n) => n.number),
+      [3, 2, 1],
+    )
+    assert.equal(posted.length, store.countNotificationsSince(1000).posted)
+    assert.deepEqual(
+      store.listNotificationsOfKindSince('posted', 1000, 2).map((n) => n.number),
+      [3, 2],
+    )
+    assert.deepEqual(
+      store.listNotificationsOfKindSince('approved', 1000, 10).map((n) => n.number),
+      [6],
+    )
+    assert.deepEqual(store.listNotificationsOfKindSince('failed', 1000, 10), [])
+    store.close()
+  })
+
   it('reads each of the three by an index, not by walking the table', async () => {
     const { store, raw } = await seed()
-    const plan = (sql: string, ...args: number[]): string =>
+    const plan = (sql: string, ...args: (number | string)[]): string =>
       (raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as { detail: string }[])
         .map((r) => r.detail)
         .join(' ')
@@ -3893,6 +3995,10 @@ describe('what Home reads of the last day (migration 20)', () => {
     assert.match(counted, /SEARCH notifications USING INDEX notifications_by_time/)
     assert.doesNotMatch(counted, /SCAN/)
     assert.equal((counted.match(/TEMP B-TREE/g) ?? []).length, 1)
+    // A list of one kind follows the same index, in the order it is read, so no sort is made.
+    const listed = plan(LIST_KIND_SINCE_SQL, 0, 'posted', 10)
+    assert.match(listed, /SEARCH notifications USING INDEX notifications_by_time/)
+    assert.doesNotMatch(listed, /SCAN|TEMP B-TREE/)
     raw.close()
     store.close()
   })

@@ -19,6 +19,7 @@ import type { Limits } from './limits.js'
 import type { PassUsage } from './usage.js'
 import type { NewNotification, StoredNotification, WaitingNotification } from './notifications.js'
 import type { UsagePause } from './usageLimit.js'
+import type { NotifyKind } from './notifyEvent.js'
 
 /** What GitHub answered. Header names are lower case. `body` is parsed JSON, or text when text was asked for. */
 export type HttpResponse = {
@@ -197,6 +198,9 @@ export type StoredDismissal = {
   dismissedAt: number
   revokedAt: number | null
 }
+
+/** The part of a review record a list needs: the job that made it and the findings it kept or refuted. */
+export type RecordFindings = Pick<StoredReviewRecord, 'jobId' | 'findings'>
 
 /** A pull request that has a review record or a question: when it was found closed, and when its state was last read. Both are null until read. */
 export type PullRetention = {
@@ -414,6 +418,8 @@ export type WatchStore = NotificationStore & {
   listPullRetention(): PullRetention[]
   /** The newest record of the pull request (by `createdAt`, then job id); null when there is none. */
   getLatestReviewRecord(repo: string, number: number): StoredReviewRecord | null
+  /** The job and findings of the pull request's newest record (the order of `getLatestReviewRecord`), reading only those two columns; null when there is none. */
+  getLatestRecordFindings(repo: string, number: number): RecordFindings | null
   /** Every record of the pull request, newest first. */
   listReviewRecords(repo: string, number: number): StoredReviewRecord[]
   /** The pull request's recorded outcomes that were not forgotten, oldest first (by `outcomeAt`, then job id). */
@@ -582,6 +588,12 @@ export type WatchStore = NotificationStore & {
   listFinishedReviews(since: number): { at: number; waitMs: number | null }[]
   /** How many notifications of each kind about a pull request were written at or after `since`, dry runs and reminders left out. */
   countNotificationsSince(since: number): NotificationCounts
+  /**
+   * The newest `limit` notifications of one kind about a pull request written at or after `since`, newest first, dry
+   * runs and notices about PRowlet itself left out: the rows `countNotificationsSince` counts for that kind. Reads the
+   * `notifications_by_time` index, so a read follows its window and not the table.
+   */
+  listNotificationsOfKindSince(kind: NotifyKind, since: number, limit: number): StoredNotification[]
   /** Adds one row to the history `prowlet log` shows; with `history_rows_kept` set, only the newest that many rows are kept. */
   addEvent(event: HistoryEvent, now: number): void
   /** The newest `limit` rows, oldest first. */

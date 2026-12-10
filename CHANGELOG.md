@@ -12,6 +12,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- The window has its list screens: **Needs you** (every waiting item in Drafts ready and Your call, by group, with
+  filter chips by group and repository, each row with the top finding or the reason, author and age), **a group's
+  page** (Blockers and the others) with a preview of the selected pull request's findings from its newest review
+  record and j/k/arrow/Enter keys, and **Changes asked, Approved, No findings and Failed** for the last 24 hours with
+  the same true counts as Home and the sidebar. Approved also says how many Comment reviews were held back from
+  approval and why, when the records say so. The sidebar and Home's "View all" open these screens. The local API gains
+  `GET /api/lists/needs-you`, `/api/lists/needs-you/<group>` and `/api/lists/<changes|approved|no-findings|failed>`
+  (new documents, each with its own `version: 1`; `/api/inbox` is unchanged), and the state database is read by one
+  more bounded query on the existing `notifications_by_time` index (no schema change).
 - The window's Home shows five numbers (Needs you, Queue, Reviewed in the last hour, Median wait, Today's cost against
   your daily cap), the one alert only when something is off (a hold, or requests arriving at twice the rate reviews
   finish), lists with their true counts for the last 24 hours, Needs you grouped by reason (drafts by worst finding;
