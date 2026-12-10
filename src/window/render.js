@@ -260,12 +260,12 @@ const BUTTON_WORDS = {
 }
 
 /** A button for an action; for a pull request action, its repository and number ride along and a hidden phrase names them. */
-export function actionButton(kind, key, pull, extraClass = '') {
+export function actionButton(kind, key, pull) {
   return h(
     'button',
     {
       type: 'button',
-      class: `btn small ${extraClass}`.trim(),
+      class: 'btn small',
       'data-key': key,
       'data-action': kind,
       'data-repo': pull === undefined ? null : pull.repo,
@@ -305,9 +305,10 @@ export function parseAction(data) {
 /**
  * What the one confirmation dialog says for an action: a title, the question in words, a few facts as label and value
  * pairs, and the label of its confirm button. `doc` is the pull request document the screen shows, when it is for this
- * very pull request; a fact it cannot give is left out rather than guessed.
+ * very pull request, and `today` is Home's count of the day's reviews with the daily cap; a fact it cannot give is
+ * left out rather than guessed.
  */
-export function confirmView(action, doc, now = Date.now()) {
+export function confirmView(action, doc, now = Date.now(), today = null) {
   const name = `${action.repo}#${action.number}`
   const mine =
     doc !== undefined && doc !== null && doc.repo === action.repo && doc.number === action.number
@@ -335,6 +336,12 @@ export function confirmView(action, doc, now = Date.now()) {
             commit === null ? null : `${commit} · reviewed ${agoWords(detail.reviewedAt, now)}`,
           ],
           ['Starts', 'when a lane is free'],
+          [
+            'Uses',
+            today === null || today.dailyCap === null
+              ? null
+              : `one review of today's ${today.dailyCap} (${today.reviews} started so far)`,
+          ],
           [
             'Last review used',
             detail === null || detail.costUsd === null
@@ -403,7 +410,7 @@ const ANSWER_MAX = 400
 export const NOTICE_FADE_MS = 15000
 
 /**
- * The window's own sentence for each known result of the four actions; the commands print these for a terminal, where
+ * The window's own sentence for each known result of the five actions; the commands print these for a terminal, where
  * they point at other terminal commands. Each entry is a test on the command's sentence and the window's version.
  */
 const WINDOW_SENTENCES = {

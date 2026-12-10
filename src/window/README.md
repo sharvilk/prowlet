@@ -369,6 +369,49 @@ the same facts, and nothing happens until it is confirmed. Focus returns to wher
 | Any action                   | the answer is slow (503) or the connection drops | "PRowlet may still be doing that; the screen will show it shortly."                                                                      | `treats a 503 and a dropped connection as an action that may still be running` |
 | Any action                   | the session is gone (403)                       | "Open PRowlet again"                                                                                                                     | `shows the command sentence on success and a lead in words on failure; a refused session signs out` |
 
+### Post as a Comment review
+
+The button sits beside the draft only while PRowlet's private draft is the newest thing it did on the pull request. It
+posts that draft as a Comment from the owner's account, on the commit the draft was written on (a pending review always
+posts on the commit it was written on, and the writer refuses an answer that names another commit). The refusals are
+quoted whole in the root `README.md`; `src/core/postDraft.ts` holds them and `src/core/README.md` explains the order.
+
+Which switches stop it, because a reader will ask:
+
+| Switch | Stops Post? | Why |
+| --- | --- | --- |
+| The repository is not on the allow-list ("PRowlet is switched off for this repository; add it under [repos] in config.toml first") | yes | PRowlet writes nothing to a repository the owner has not named |
+| An administrator switched Claude off for the account | yes ("Claude is switched off for this account by an administrator, so PRowlet is held; ...") | PRowlet is held until a review works again |
+| PRowlet is paused | yes ("PRowlet is paused; resume it first") | the pause switch means no write |
+| `publish = "draft"` on the repository | no | the owner's own click is the choice to send their own draft |
+| `prowlet approvals off`, the no-approve label, `approve = false` | no | a Comment is not an approval |
+
+### What each confirmation dialog shows
+
+Every action asks first, in one dialog: a title, a question in words, a few facts, Cancel and the action. A fact the page
+cannot give is left out, not guessed.
+
+| Action | Facts |
+| --- | --- |
+| Post as a Comment review | Commit, Findings (the kept ones), Posts as ("a Comment review, from your GitHub account"), Checked first ("the pull request is open at this commit and the draft is still there") |
+| Review again | Latest commit (and when it was reviewed), Starts ("when a lane is free"), Uses ("one review of today's N (M started so far)", only when a daily cap is set; read from Home's counts), Last review used (the cost, at API prices) |
+| Dismiss | On this Mac, On GitHub |
+| Pause, Resume | none |
+
+The Review again question reads "Review acme/api#412 again? It costs one review and posts a new review of the latest
+commit. A head PRowlet already approved stays as it is."
+
+### Design pieces left out, and why
+
+| Piece | Why it is not drawn |
+| --- | --- |
+| The "From a person" or "From a bot" tag on the pull request page | PRowlet stores the author's login only, not whether it is a bot |
+| "wants to merge N files +x -y into main · requested N ago" | the store keeps no changed-line counts; the request time is on the Reviews list |
+| "Copy as Markdown" on the draft | the draft's text lives on GitHub, not in the store |
+| The group step of the crumb ("Home / Blockers / ...") | the pull request page opens from any list and carries no group; the crumb is "Home / name" |
+| The tie-break row "not needed" | a pass that did not run for no recorded reason is not drawn, so no row says why |
+| The Review again dialog's "On GitHub: a new private draft" row | what a repository publishes is a setting the pull request document does not carry |
+
 ## The terminal UI and the commands that feed the same states
 
 The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so the counts agree.

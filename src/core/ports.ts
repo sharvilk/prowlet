@@ -159,7 +159,11 @@ export type AppPorts = {
    * `refused_after_stop` and sends nothing; once it has said yes, a stop changes nothing.
    */
   approvalWriter(gate: AttemptGate): ApprovalWriter & WithdrawWriter
-  /** The window's post action's writer: submits PRowlet's own pending review as a Comment, behind the same gate; the same token source. */
+  /**
+   * The window's post action's writer: submits PRowlet's own pending review as a Comment, behind the gate it is given;
+   * the same token source. The window's confirmed action is not part of a review attempt, so it passes a gate that
+   * admits every call.
+   */
   submitWriter(gate: AttemptGate): SubmitWriter
   /** Looks for the owner's open Claude Code sessions. */
   sessions(): SessionDetector

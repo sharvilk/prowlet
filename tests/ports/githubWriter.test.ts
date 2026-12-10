@@ -607,7 +607,7 @@ describe('deletePendingReview', () => {
 })
 
 describe('submitPendingReview', () => {
-  const ids = { repo: 'Octo/Hello-World', number: 12, reviewId: 80 }
+  const ids = { repo: 'Octo/Hello-World', number: 12, reviewId: 80, commitId: SHA }
 
   it('posts to the review events path with the event fixed to COMMENT and nothing else', async () => {
     const { writer, seen } = setup(reply(200, commentedBody))
@@ -642,6 +642,16 @@ describe('submitPendingReview', () => {
     }
   })
 
+  it('refuses an answer for another commit than the one named, and one with no commit', async () => {
+    const bare = { id: 80, state: 'COMMENTED' }
+    for (const body of [{ ...commentedBody, commit_id: 'b'.repeat(40) }, bare]) {
+      const { writer } = setup(reply(200, body))
+      assertFailure(await writer.submitPendingReview(ids), 'bad_response')
+    }
+    const upper = setup(reply(200, { ...commentedBody, commit_id: SHA.toUpperCase() }))
+    assert.deepEqual(await upper.writer.submitPendingReview(ids), { ok: true, reviewId: 80 })
+  })
+
   it('maps a review that was already submitted (422) to rejected and a missing one to not_found', async () => {
     assertFailure(
       await setup(reply(422, { message: 'Unprocessable' })).writer.submitPendingReview(ids),
@@ -661,6 +671,8 @@ describe('submitPendingReview', () => {
       { ...ids, number: 0 },
       { ...ids, reviewId: -1 },
       { repo: ids.repo, number: ids.number },
+      { ...ids, commitId: 'abc' },
+      { repo: ids.repo, number: ids.number, reviewId: 80 },
     ]) {
       assertFailure(await writer.submitPendingReview(bad as never), 'bad_request')
     }

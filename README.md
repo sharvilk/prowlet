@@ -209,7 +209,7 @@ nearby lines keeps its own entry. Folding changes the entries a review lists and
 ## What it posts
 
 - One private pending draft review per pull request. Only you can see it until you edit it and send it.
-- On a repository where you set `publish = "post"` in `config.toml`, a Comment review submitted in your name instead: findings above a nit (inline where they anchor), questions for findings it could not settle, or a short "No blocking findings" Comment. Nothing is posted anywhere you have not named, and a needs-you pull request (a fork, hidden text, and the rest) still gets only a private draft and a notice. A pull request that changes sensitive files (CI workflows, dependency manifests and lockfiles, CODEOWNERS and repository settings, AI review instructions, migrations, secrets, infrastructure, access policies (IAM, RBAC, OPA, Cedar and Sentinel files that say who may do what, found by path or by an IAM, Kubernetes RBAC, GCP binding or Azure role shape in the changed lines; Markdown, TSV and test files beside them are ordinary; a change that only edits a `Resource`, `Principal` or `Condition` line inside a policy at a path no rule matches, a policy written in program code and one kept as an escaped JSON string are not caught), and files that run code by themselves: editor tasks, dev containers, direnv and build scripts) is reviewed and posted like any other, but PRowlet never approves it: where it would have approved, the short Comment says approving is left to the reviewer, and you are told which kind of file it touched. A pull request that changes a file that is neither source nor docs is posted too, and may be approved when nothing else holds. `sensitive_files = "hold"` and `unusual_files = "hold"` in a repository's entry hand such pull requests to you instead, always, with a draft when the review has findings.
+- On a repository where you set `publish = "post"` in `config.toml`, a Comment review submitted in your name instead: findings above a nit (inline where they anchor), questions for findings it could not settle, or a short "No blocking findings" Comment. Nothing is posted anywhere you have not named, except by your own click on **Post as a Comment review** in the window (below), and a needs-you pull request (a fork, hidden text, and the rest) still gets only a private draft and a notice. A pull request that changes sensitive files (CI workflows, dependency manifests and lockfiles, CODEOWNERS and repository settings, AI review instructions, migrations, secrets, infrastructure, access policies (IAM, RBAC, OPA, Cedar and Sentinel files that say who may do what, found by path or by an IAM, Kubernetes RBAC, GCP binding or Azure role shape in the changed lines; Markdown, TSV and test files beside them are ordinary; a change that only edits a `Resource`, `Principal` or `Condition` line inside a policy at a path no rule matches, a policy written in program code and one kept as an escaped JSON string are not caught), and files that run code by themselves: editor tasks, dev containers, direnv and build scripts) is reviewed and posted like any other, but PRowlet never approves it: where it would have approved, the short Comment says approving is left to the reviewer, and you are told which kind of file it touched. A pull request that changes a file that is neither source nor docs is posted too, and may be approved when nothing else holds. `sensitive_files = "hold"` and `unusual_files = "hold"` in a repository's entry hand such pull requests to you instead, always, with a draft when the review has findings.
 - Redacted text with markers, not a hand-over. Before anything is posted, text that looks like a secret or a home-folder path is replaced by a `REDACTED-...` marker, so the value never leaves your Mac. A review where that happened still posts (or drafts) and may be approved when every other gate passes; the Comment ends with one neutral line saying some text was replaced, only when a marker shows in the text it posts (the line names no kind and no count; each marker in the text shows its own kind, such as `REDACTED-github-token`), and your notice says how many values and which kinds. Quoted values that are plainly placeholders (a lone word such as `fake-token-for-tests`, a `${PLACEHOLDER}`, a date) are not treated as secrets; a value that mixes such a word with a digit or punctuation is.
 - Short findings. A title is one line and a body is at most three short sentences; a posted nit shows its place, title and the first sentence of its body, and the places a folded nit also shows at (`[publishing] nit_detail = "title"` drops the sentence, `"full"` posts the whole body), and a finding where a flow, an ordering or a race is clearer as a picture carries a small plain-text diagram in a fenced block (`[publishing] diagrams = false` leaves it out). Your private draft always has the whole text.
 - Each issue once. When the cross-examiner says findings share one root cause (the same mechanism and the same fix), in one file or in several, the review lists them as one entry (the highest-ranked of them, with its own wording, and the highest severity of the set in a blocking or question entry), and if the others point at other places its text ends with one sentence such as "The same problem also shows at `src/a.ts:40`, `src/b.ts:77` and `src/c.ts:90`." (three places are named; more are counted and, when they are in three or fewer files, those files are named, as in "... and 2 more places in `src/a.ts`."). Findings are folded only when the cross-examiner linked them; distinct issues on overlapping lines or in one file are posted separately, and with no cross-examination (a review of nits only) nothing folds. A refuted finding folded into an entry is not named. Folding changes the entries posted and, under `approval_mode = "balanced"`, the number of minors counted against its cap of 5; the gate, every hold and every other approval check are worked out from every finding, folded or not, and PRowlet's own record of the review keeps each finding. `[publishing] fold_duplicates = false` posts every finding separately.
@@ -662,7 +662,7 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
   **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
 - **A pull request**: its title, who wrote it, the head commit, its state, and four buttons (**Open in GitHub**, **Copy
-  link**, **Review again**, **Dismiss**), then two tabs. **Detail** shows why it needs you; the newest review PRowlet kept,
+  link**, **Review again**, **Dismiss**; **Post as a Comment review** appears in the draft's block, not here), then two tabs. **Detail** shows why it needs you; the newest review PRowlet kept,
   with each finding as a card (severity, file and line, title, the explanation, which passes found it and what the verifier
   said; a finding the verifier refuted sits in a closed list below); **The review panel**, one row per pass with what it
   found, how long it took and what it cost, then the gate and what PRowlet did about it; what the review used; the files
@@ -694,11 +694,14 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 address on your clipboard and says "Copied"; when the browser will not allow that, it shows the address in a small
 read-only box, already selected, to copy by hand, and says so. **Open in GitHub** is a plain link.
 
-**Post as a Comment review** submits the private draft PRowlet left, from your account, as a Comment. It never approves
-and never requests changes (the writer's call has the event fixed to COMMENT). Before it writes, PRowlet looks again at
+**Post as a Comment review** submits the private draft PRowlet left, from your account, as a Comment, on the commit the
+draft was written on (a pending review always posts on that commit). It never approves and never requests changes (the
+writer's call has the event fixed to COMMENT). It is allowed on a repository left on `publish = "draft"`, because it is
+your own click. `prowlet approvals off`, the no-approve label and `approve = false` do not stop it, since a Comment is not
+an approval; an administrator's switch-off of Claude for your account does (below). Before it writes, PRowlet looks again at
 everything that could have changed since the draft, and refuses, writing nothing, with one of these sentences:
-"there is no PRowlet draft waiting on this pull request"; "PRowlet is switched off for this repository" (it is not on the
-allow-list); "PRowlet is paused; resume it first"; "PRowlet has not signed in to GitHub yet, so it cannot tell whose draft
+"there is no PRowlet draft waiting on this pull request"; "PRowlet is switched off for this repository" (the whole sentence is "PRowlet is switched off for this repository; add it under [repos] in config.toml first": the
+repository is not on the allow-list, or an administrator's switch-off covers it); "Claude is switched off for this account by an administrator, so PRowlet is held; post the draft on GitHub or try again once a review works"; "PRowlet is paused; resume it first"; "PRowlet has not signed in to GitHub yet, so it cannot tell whose draft
 this is"; "GitHub is answering as another account than the one PRowlet is pinned to"; "GitHub could not be asked just now;
 try again in a minute"; "the pull request no longer exists on GitHub"; "the pull request is closed or merged, so the draft
 is not posted"; "the pull request has a newer commit than the draft; review it again instead"; "the draft is no longer on
@@ -706,12 +709,14 @@ GitHub (it was posted or deleted)"; "the pending review on GitHub is not the dra
 no PRowlet marker for this head, is not the recorded review, or was not written by your account). When GitHub's answer to
 the write itself is unclear (a network error, a server error), the sentence adds "look at the pull request on GitHub before
 trying again". After a post the newest outcome becomes "Posted a comment review", the item leaves Needs you, and the
-history says "you posted the draft as a Comment review from the window".
+history says "you posted the draft as a Comment review from the window". If the post went out but the record on this
+Mac could not be updated, the answer still says it posted and adds that the record could not be updated, so the pull
+request may stay in your inbox until PRowlet next looks.
 
 Every action button first asks in a dialog that names the pull request and says what will happen ("Dismiss acme/api#412 from
 your inbox on this Mac? Nothing changes on GitHub."; "Review acme/api#412 again? It costs one review and
-posts a new review at the commit PRowlet last read. A head it already approved stays as it is."; "Post this draft review on
-acme/api#412? It posts the findings as a Comment review from your account; it never approves."). The one dialog has a title, the question, a few facts (the commit, the finding count, the last review's cost, as far as PRowlet has them), Cancel and the action. Focus moves into the dialog on Cancel, Esc cancels
+posts a new review of the latest commit. A head PRowlet already approved stays as it is."; "Post this draft review on
+acme/api#412? It posts the findings as a Comment review from your account; it never approves."). The one dialog has a title, the question, a few facts, Cancel and the action. The facts differ by action, and one PRowlet cannot give is left out: Post shows the commit, the findings (the kept ones), "Posts as" (a Comment review, from your GitHub account) and "Checked first" (the pull request is open at this commit and the draft is still there); Review again shows the latest commit and when it was reviewed, when it starts, "Uses" (one review of today's daily cap and how many have started, only when a cap is set) and what the last review used at API prices; Dismiss shows what changes on this Mac and that nothing changes on GitHub; Pause and Resume show none. Focus moves into the dialog on Cancel, Esc cancels
 and returns focus to the button, and Enter on the confirm button confirms. While a request is running every action
 button is disabled; afterwards the answer is shown at the top and announced once, and the screen reads again. The page words the
 answers of Pause and Resume itself ("Paused. No review starts until you resume; ..."), and the other answers are the
@@ -766,8 +771,10 @@ figures it had, not "Stopped". If only the lists in the sidebar and the status b
 - If the service is not running, or the window could not start (the port is in use, or its page files are missing from
   the install), `prowlet open` says so in one sentence and opens nothing; `prowlet status` shows the same. If another program is answering on the port, it says that and sends it nothing.
 - **What the window never does:** it never changes a setting, the approvals switch or a repository's publish or approve,
-  never posts a review or a comment or approves anything on GitHub, and never takes a command, a path or an address from
-  the page: the four buttons name a pull request only by the repository and number PRowlet drew them for, and the
+  never approves or requests changes on GitHub, never writes a review of its own, and never takes a command, a path or an
+  address from the page. Its one write to GitHub is **Post as a Comment review**, which submits the draft PRowlet already
+  left, as a Comment, from your account, on the commit it was written on. A stolen window session could therefore post a
+  draft that is waiting, as a Comment, in your name; it could not post anything else. The buttons name a pull request only by the repository and number PRowlet drew them for, and the
   service looks that pull request up in its own records (an unknown one is refused). It makes no request to any other
   site, loads no font, script or image from outside, and never shows your GitHub token. Titles and other text that come from pull requests are
   shown as text, never as page markup.
@@ -837,7 +844,7 @@ This is what the window (above) reads, and what the menu-bar icon described unde
   `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` and
   `POST /api/post-draft/<owner>/<repo>/<number>`: the first four run the same command as `prowlet pause`, `resume`,
   `review` and `dismiss`; the last submits PRowlet's own pending review as a Comment (the only one that writes to GitHub).
-  Each needs the session, the page's own origin, the page's own same-origin request and a JSON
+  Each needs the session, the page's own origin, the page's own request (`Sec-Fetch-Site: same-origin`) and a JSON
   body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no
   local API and opens no port, makes no `window-token` file (and removes one an earlier start left), `prowlet open` says in one

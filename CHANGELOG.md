@@ -26,7 +26,9 @@ release. This file is not part of the npm package; each GitHub release quotes it
   found, how long it took and what it cost, then the gate and what PRowlet did), what the review used, and the files it
   read. A value PRowlet did not store is left out. **Post as a Comment review** posts a waiting private draft from the
   window, from your account, as a Comment (never an approval), after PRowlet checks again that the draft is still
-  its own, the pull request is open at the same commit, PRowlet is not paused and the account is the pinned one; this
+  its own, the pull request is open at the same commit, PRowlet is neither paused nor held by an administrator's
+  switch-off of Claude and the account is the pinned one (it works on a `publish = "draft"` repository too, being
+  your own click); this
   is a new GitHub write (`POST .../reviews/{id}/events` with the event fixed to COMMENT) and a fifth local API action,
   `POST /api/post-draft/<owner>/<repo>/<number>`. Review again, Dismiss, Pause and Post share one confirmation dialog
   that lists the facts. `/api/pull` gains `author`, `detail` and `draft`.

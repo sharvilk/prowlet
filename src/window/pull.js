@@ -81,9 +81,9 @@ const lineText = (finding) => {
 
 /**
  * One finding as a card: the severity square and word, where it is, who found it and what the verifier said, then its
- * title and explanation. `actions` are nodes a later feature puts at the card's right edge (none today).
+ * title and explanation.
  */
-export function findingCard(finding, actions = []) {
+export function findingCard(finding) {
   const severity = Object.hasOwn(SEVERITY_WORDS, finding.severity) ? finding.severity : 'nit'
   return h(
     'article',
@@ -99,7 +99,6 @@ export function findingCard(finding, actions = []) {
         { class: 'found-by' },
         `${finding.foundBy.map(passWord).join(', ')} · ${verdictWords(finding)}`,
       ),
-      actions.length === 0 ? null : h('span', { class: 'finding-acts' }, actions),
     ),
     h('h3', { class: 'finding-title' }, finding.title),
     finding.body === '' ? null : h('p', { class: 'finding-body' }, finding.body),
@@ -113,14 +112,14 @@ export function findingCard(finding, actions = []) {
   )
 }
 
-/** Minutes and seconds, "0:41"; a dash when the time was not recorded. */
+/** Minutes and seconds, "0:37"; a dash when the time was not recorded. */
 export function clock(ms) {
   if (!Number.isFinite(ms) || ms === null) return '–'
   const total = Math.round(ms / 1000)
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`
 }
 
-/** A whole time for the header of the panel: "6 m 12 s". */
+/** A whole time for the header of the panel: "4 m 7 s". */
 export function totalWords(ms) {
   const total = Math.round(ms / 1000)
   return total < 60 ? `${total} s` : `${Math.floor(total / 60)} m ${total % 60} s`
@@ -352,7 +351,10 @@ function waitNode(iso, now) {
   )
 }
 
-/** The Detail tab: why it needs you and the review in the left column, the panel and the review's figures on the right, then PRowlet's records. */
+/**
+ * The Detail tab: why it needs you and the review in the left column, the panel and the review's figures on the
+ * right, then PRowlet's records.
+ */
 function detailPanels(doc, now, empty, waiting) {
   const rows = (id, title, items) => panel(id, title, null, h('ul', { class: 'rows' }, items))
   const detail = doc.detail ?? null

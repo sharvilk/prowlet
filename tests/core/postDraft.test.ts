@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { windowActions } from '../../src/core/command-window.js'
 import { markerFor } from '../../src/core/marker.js'
-import { POST_REFUSALS } from '../../src/core/postDraft.js'
+import { POST_REFUSALS, POSTED_SENTENCE, RECORD_LAG } from '../../src/core/postDraft.js'
 import type { Ports } from '../../src/core/ports.js'
 import type { WriteFailure } from '../../src/core/review-writer-types.js'
 import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
@@ -28,10 +28,12 @@ let store: WatchStore
 let gh: FakeGithub
 let writer: FakeWriter
 let config: string
+let storeOver: Partial<WatchStore>
 beforeEach(async () => {
   store = await openWatchStore(':memory:')
   gh = new FakeGithub()
   writer = fakeWriter()
+  storeOver = {}
   config = `[github]\naccount = "${ME}"\n[watch]\nallow = "all"\n`
 })
 afterEach(() => store.close())
@@ -43,7 +45,7 @@ const ports = (): Ports => {
     app: {
       ...base.app,
       readConfig: () => Promise.resolve({ kind: 'text' as const, text: config }),
-      openStore: () => Promise.resolve({ ...store, close: () => undefined }),
+      openStore: () => Promise.resolve({ ...store, ...storeOver, close: () => undefined }),
       github: () => gh,
       submitWriter: () => writer.writer,
     },
@@ -174,6 +176,22 @@ describe('Post the draft: every refusal writes nothing', () => {
     await refusedWith(POST_REFUSALS.notListed)
   })
 
+  it("refuses while an administrator's switch-off of Claude holds PRowlet", async () => {
+    reviewed()
+    github()
+    store.patchState({ adminPause: { at: T0 } })
+    await refusedWith(POST_REFUSALS.adminOff)
+  })
+
+  it('does not ask for an approval to be on: a Comment is not an approval', async () => {
+    reviewed()
+    github()
+    store.patchState({ approvalsOff: true })
+    config = `[github]\naccount = "${ME}"\n[watch]\nallow = "all"\n[repos."acme/api"]\napprove = false\npublish = "draft"\n`
+    assert.equal((await post()).exit, 0)
+    assert.equal(writer.submitted().length, 1)
+  })
+
   it('refuses while PRowlet is paused', async () => {
     reviewed()
     github()
@@ -268,6 +286,24 @@ describe('Post the draft: every refusal writes nothing', () => {
   })
 })
 
+describe('Post the draft: the local refusals come first and ask GitHub nothing', () => {
+  // Each case sets its own fault and every later one, plus a moved head that only a GitHub read would find.
+  const order = ['noDraft', 'notListed', 'adminOff', 'paused', 'noLogin', 'wrongAccount'] as const
+  for (const [at, name] of order.entries()) {
+    it(`says ${name} before any later fault, and makes no GitHub request`, async () => {
+      reviewed(at === 0 ? 'posted' : 'draft')
+      github({ pull: { head: sha(0xc3) } })
+      if (at <= 1) config = `[github]\naccount = "${ME}"\n[watch]\nallow = "list"\n`
+      if (at <= 2) store.patchState({ adminPause: { at: T0 } })
+      if (at <= 3) store.patchState({ paused: true, pausedAt: T0 })
+      if (at <= 4) store.patchState({ login: null })
+      if (at === 5) store.patchState({ login: 'someone-else' })
+      await refusedWith(POST_REFUSALS[name])
+      assert.deepEqual(gh.calls, [], 'GitHub was not asked')
+    })
+  }
+})
+
 describe('Post the draft: the success path', () => {
   it('submits the recorded review as a Comment, records the outcome, touches the notice and logs it', async () => {
     const jobId = reviewed()
@@ -278,7 +314,9 @@ describe('Post the draft: the success path', () => {
       result.message,
       `posted the draft on acme/api#412 as a Comment review (commit ${HEAD.slice(0, 7)})`,
     )
-    assert.deepEqual(writer.submitted(), [{ repo: 'acme/api', number: 412, reviewId: DRAFT_ID }])
+    assert.deepEqual(writer.submitted(), [
+      { repo: 'acme/api', number: 412, reviewId: DRAFT_ID, commitId: HEAD },
+    ])
     // the writer's only calls: one submit, nothing that approves, creates or deletes
     assert.deepEqual(
       writer.calls.map((c) => c.method),
@@ -291,6 +329,49 @@ describe('Post the draft: the success path', () => {
     assert.equal(store.listInboxCandidates(10).length, 0, 'the item left Needs you')
     const event = store.listEvents(10).find((e) => e.kind === 'posted_draft')
     assert.equal(event?.number, 412)
+    assert.equal(event?.detail, 'you posted the draft as a Comment review from the window')
+    assert.equal(event?.headSha, HEAD)
+  })
+
+  it('still says it posted when the local record cannot be updated, and says the record lagged', async () => {
+    const expected = `${POSTED_SENTENCE('acme/api', 412, HEAD)}${RECORD_LAG}`
+    for (const broken of [
+      () => {
+        throw new Error('database is locked')
+      },
+      () => false,
+    ]) {
+      store.close()
+      store = await openWatchStore(':memory:')
+      reviewed()
+      github()
+      writer = fakeWriter()
+      storeOver = { markDraftPosted: broken }
+      const result = await post()
+      assert.equal(result.exit, 0)
+      assert.equal(result.message, expected)
+      assert.equal(writer.submitted().length, 1)
+    }
+  })
+
+  it('treats a reply PRowlet cannot understand as ambiguous: look on GitHub first', async () => {
+    reviewed()
+    github()
+    writer.submitWith(
+      () =>
+        ({
+          ok: false,
+          kind: 'bad_response',
+          message: 'GitHub sent a reply that was not what was expected',
+        }) as WriteFailure,
+    )
+    const result = await post()
+    assert.equal(result.exit, 1)
+    assert.equal(
+      result.message,
+      'GitHub sent a reply that was not what was expected; look at the pull request on GitHub before trying again',
+    )
+    assert.equal(store.listOutcomes('acme/api', 412)[0]?.kind, 'draft')
   })
 
   it('also posts a needs-you item that left a draft', async () => {

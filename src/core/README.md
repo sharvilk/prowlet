@@ -2603,7 +2603,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
- localApi.ts         the local API (reads, plus the window's four actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
+ localApi.ts         the local API (reads, plus the window's five actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
  command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
@@ -3213,8 +3213,8 @@ service started with and what config.toml says now:
 | off | unreadable | not affected | off since the start; `config.toml` cannot be read, so whether it is on now is not known | follows `loadConfig`'s own error |
 
 **Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
-reviews, the settings and the GitHub token, and the faces read from it. The window can also do four fixed things (pause,
-resume, review again, dismiss), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
+reviews, the settings and the GitHub token, and the faces read from it. The window can also do five fixed things (pause,
+resume, review again, dismiss, and post a waiting draft as a Comment), the first four by running the terminal's own command and the fifth its own (below); it can do nothing else. The window is the page in `src/window/`
 that the same server serves (below); the icon does not exist yet. It runs inside `prowlet start`, beside the loop.
 
 ```text
@@ -3245,7 +3245,7 @@ that the same server serves (below); the icon does not exist yet. It runs inside
                                               │ body exactly {}                                      400, 413
                                               │ the store knows the pull request                     404
                                               ▼ WindowActions (command-window.ts), one at a time
-                                          pauseCommand | resumeCommand | reviewCommand | dismissCommand
+                                          pauseCommand | resumeCommand | reviewCommand | dismissCommand | postDraftCommand
                                               ─► the command's last line ─► { ok, result, message }
 ```
 
@@ -3257,7 +3257,7 @@ for it), and it holds no token source, so the GitHub token cannot reach a body. 
 The five actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
 (`WindowActions`), which `command-window.ts` builds from `pauseCommand`, `resumeCommand`, `reviewCommand`,
 `dismissCommand` (the same functions `prowlet pause`, `resume`, `review` and `dismiss` and the terminal UI call) and
-`postDraftCommand` (the window's own, `postDraft.ts`, below). Each
+`postDraftCommand` (the window's own, `postDraft.ts`; see "Post the draft" below). Each
 runs with an `Io` that keeps what the command printed, and its answer is the command's last line without a leading
 `prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. Four of the five never write to GitHub
 (`dismiss`, `pause` and `resume` only write the state database, `review` only queues a job, and asks GitHub once, read only,
@@ -3284,7 +3284,7 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
 | 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
 | 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to be a session signed with the install's token and not expired, its MAC compared in constant time | 403, kind `cookie` | the page swaps a code for a session once; the token is not sent again, and the cookie is worthless after 12 hours without use, or once the token is replaced (by sign-out, or by the service when the file goes missing or loses its privacy) |
-| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
+| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`, `/api/post-draft/...`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
 | 9 | An action's `Content-Type` is `application/json` (any case, an optional `; charset=...`) | 403, kind `type` | a cross-site HTML form can send only a form, multipart or text type, so it can never be a JSON body, and a script that sends JSON from another site needs a preflight that nothing answers |
 
 Guards 1 to 4 run before any route, body read or token check, so a refused request reads nothing and learns the caller
@@ -3396,8 +3396,51 @@ the window and the terminal always say the same thing:
 | pause | `paused: no review starts until ...`; `already paused (since ...)` |
 | resume | `resumed: reviews start again when the schedule allows`; `not paused` |
 | review again | `queued acme/api#412 (head abc1234): it is reviewed when the next review may start`; `acme/api#412 was already queued; it now goes ahead of every review you did not ask for`; `acme/api#412 is being reviewed now`; `queued acme/api#412 (head abc1234) to be reviewed again: it is reviewed when the next review may start`; `acme/api#412 was already reviewed at its current head (abc1234) and approved; a new commit queues it again`; `acme/api#412 already has an approval from PRowlet at its current head (abc1234), or one may be live; a new commit queues it again`; `acme/api#412 has a PRowlet draft waiting on GitHub at its current head (abc1234); submit or delete it there, then ask again.` (or `... at an earlier commit; ...`); `acme/api#412 may still have a PRowlet draft on GitHub at its current head (abc1234), and GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor.`; refused (422): `acme/api#412 has not been seen asking for your review, so there is nothing to queue`; `acme/api is not on the allow-list; add it under [repos] in config.toml first` |
-| post draft | `posted the draft on acme/api#412 as a Comment review (commit abc1234)`; refused (422), one fixed sentence each and nothing written: `there is no PRowlet draft waiting on this pull request`; `PRowlet is switched off for this repository; add it under [repos] in config.toml first`; `PRowlet is paused; resume it first`; `PRowlet has not signed in to GitHub yet, so it cannot tell whose draft this is`; `GitHub is answering as another account than the one PRowlet is pinned to`; `GitHub could not be asked just now; try again in a minute`; `the pull request no longer exists on GitHub`; `the pull request is closed or merged, so the draft is not posted`; `the pull request has a newer commit than the draft; review it again instead`; `the draft is no longer on GitHub (it was posted or deleted)`; `the pending review on GitHub is not the draft PRowlet left for this commit`; or the writer's own fixed sentence for a failed write (with `; look at the pull request on GitHub before trying again` when GitHub may have made the change) |
+| post draft | `posted the draft on acme/api#412 as a Comment review (commit abc1234)`; refused (422), one fixed sentence each and nothing written: `there is no PRowlet draft waiting on this pull request`; `PRowlet is switched off for this repository; add it under [repos] in config.toml first`; `Claude is switched off for this account by an administrator, so PRowlet is held; post the draft on GitHub or try again once a review works`; `PRowlet is paused; resume it first`; `PRowlet has not signed in to GitHub yet, so it cannot tell whose draft this is`; `GitHub is answering as another account than the one PRowlet is pinned to`; `GitHub could not be asked just now; try again in a minute`; `the pull request no longer exists on GitHub`; `the pull request is closed or merged, so the draft is not posted`; `the pull request has a newer commit than the draft; review it again instead`; `the draft is no longer on GitHub (it was posted or deleted)`; `the pending review on GitHub is not the draft PRowlet left for this commit`; or the writer's own fixed sentence for a failed write (with `; look at the pull request on GitHub before trying again` when GitHub may have made the change) |
 | dismiss | `dismissed acme/api#412 from your inbox on this Mac only; nothing changed on GitHub` (with `(N waiting items, older ones included)` when several went); `nothing to dismiss for acme/api#412: no item of it is waiting on you`; `item N is a notice about PRowlet itself ...` cannot occur from the window (the path names a pull request) |
+
+### Post the draft
+
+`postDraft.ts` is the one code that submits a draft PRowlet already left. It is the window's own action (there is no
+terminal command for it), the only write to GitHub the window can cause, and it is the owner's own click: it is allowed
+on a repository left on `publish = "draft"`.
+
+```text
+ pull request ─► store: newest outcome is a draft (or a needs-you item that left one) with a review id
+      │   1 the repository is on the allow-list          else  "PRowlet is switched off for this repository; ..."
+      │   2 no administrator's switch-off of Claude      else  "Claude is switched off for this account by an administrator, ..."
+      │   3 PRowlet is not paused                        else  "PRowlet is paused; resume it first"
+      │   4 the service has a stored login               else  "PRowlet has not signed in to GitHub yet, ..."
+      │   5 the stored login is the pinned account       else  "GitHub is answering as another account than ..."
+      │            (1 to 5 ask GitHub nothing; the first that fails is the sentence, and an earlier one never gives way to a later one)
+      ▼
+ GitHub, read only:  the pull request is open and still at the draft's commit
+                     the viewer's pending review for that commit carries PRowlet's marker and is the recorded review
+      ▼
+ writer.submitPendingReview({ repo, number, reviewId, commitId })     event fixed to COMMENT
+      │   ok, and GitHub says this review is now commented, on the commit named
+      ▼
+ outcome ─► `posted`, the waiting notices touched, one history line ("you posted the draft as a Comment review from the window")
+```
+
+- **What does not stop it.** The approvals switch (`prowlet approvals off`), the no-approve label and a repository's
+  `approve = false` do not: a Comment is not an approval, and this path has no approval in it. The window's confirmed
+  action is not part of a review attempt, so the writer it is handed passes a gate that admits every call.
+- **The commit.** A pending review always posts on the commit it was written on. The writer is told that commit and
+  refuses (`bad_response`) an answer that names another one, as it does for another review id or a state that is not
+  `COMMENTED`.
+- **Errors and what the owner sees.** Every refusal is one fixed sentence (listed in the table above and in
+  `POST_REFUSALS`); none carries text from GitHub or from the pull request. A failed write shows the writer's own fixed
+  sentence, and for `network`, `server`, `bad_response` and `internal` (GitHub may have made the change) adds
+  "; look at the pull request on GitHub before trying again". If the post went out and the local record then cannot be
+  updated (the store throws, or the outcome is no longer a draft), the answer still says it posted and adds that the
+  record on this Mac could not be updated, so the pull request may stay in the inbox until PRowlet next looks.
+- **Blast radius.** A holder of a window session can post a draft that is waiting, as a Comment, in the owner's name,
+  once per waiting draft; it cannot write the text, name another review, or approve.
+- **Tests.** `tests/core/postDraft.test.ts` (every refusal and its order, the zero GitHub requests before the local
+  refusals, the success, the ambiguous failures, the record that cannot be updated; the writer is always a fake),
+  `tests/ports/githubWriter.test.ts` (the route, the fixed event, the commit comparison) and
+  `tests/lint/writer-calls.test.ts` (only `postDraft.ts` and the port may name the submit call).
 
 Every other error is a fixed one: `403 {"error":"forbidden"}` (no session, another site, another origin, a missing
 `Sec-Fetch-Site`, a content type that is not JSON; one log line each, above), `404 {"error":"not found"}` (a path that is
