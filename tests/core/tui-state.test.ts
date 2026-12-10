@@ -281,6 +281,20 @@ describe('new data', () => {
     assert.match(next.notice ?? '', /no longer on the list/)
   })
 
+  it("keeps a command's answer when its item left the list while the detail was open", () => {
+    const answered = {
+      ...at('j', 'enter'),
+      notice: 'dismissed acme/auth#31 from your inbox on this Mac only',
+    }
+    const next = withData(
+      answered,
+      snapshot({ needsYou: [NEEDS_FIRST], recent: [RECENT_SECOND] }),
+      true,
+    )
+    assert.equal(next.screen, 'inbox', 'the detail still closes')
+    assert.equal(next.notice, 'dismissed acme/auth#31 from your inbox on this Mac only')
+  })
+
   it('sends Esc from help to the inbox when the detail it was opened over lost its item', () => {
     const help = at('j', 'enter', '?')
     const next = withData(help, snapshot({ needsYou: [NEEDS_FIRST], recent: [RECENT_SECOND] }))

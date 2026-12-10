@@ -629,6 +629,10 @@ describe('the staged package', () => {
     for (const file of ['index.html', 'window.css', 'app.js', 'render.js', 'favicon.svg']) {
       assert.ok(expected.includes(`dist/window/${file}`), `dist/window/${file} is packed`)
     }
+    assert.ok(
+      !expected.some((file) => file.startsWith('dist/window/') && file.endsWith('.md')),
+      'the window folder README stays in the source, not the package',
+    )
   })
 
   it('fails when a planning id, a source map or a stray file is planted in what would ship', () => {

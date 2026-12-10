@@ -54,7 +54,7 @@ import type {
 } from './headMoves.js'
 import type { Limits } from './limits.js'
 import { asciiLower } from './marker.js'
-import { findViewerReviews, listReviews } from './publishFacts.js'
+import { findViewerReviews, listReviews, ownerHasNotReviewedSince } from './publishFacts.js'
 import { needsYouNotification } from './notifications.js'
 import type { Clock } from './ports.js'
 import type { PostSettings } from './watch-scope.js'
@@ -94,6 +94,7 @@ export type HeadMovePassDeps = {
     | 'saveCheck'
     | 'listJobs'
     | 'noteHeadSeen'
+    | 'noteRead'
     | 'headSeenAt'
     | 'raiseNotification'
     | 'addEvent'
@@ -217,7 +218,7 @@ const FORGOT_LINE = 'the pull request is closed or merged: PRowlet stopped watch
 const REMOVED_LINE =
   'the head moved after a needs-you, but you are no longer a requested reviewer and did not review it: no re-review is queued'
 const UNPROVEN_LINE =
-  'the head moved after PRowlet spoke, but nothing shows you asked for that review and you are not a requested reviewer now: no follow-up is queued'
+  'the head moved after PRowlet spoke, but you are not a requested reviewer now and nothing shows the review was yours to ask for, or you reviewed it yourself since: no follow-up is queued'
 const NO_LOGIN_LINE = 'head moves: the signed-in login is not known yet, so the pass waited'
 
 function toRecord(o: StoredOutcome): HeadMoveRecord {
@@ -299,7 +300,7 @@ function jobIdOf(c: PullContext, record: unknown): number | null {
 
 /** Whether GitHub still lists the owner as a requested reviewer, directly or through one of their teams. */
 function stillAsked(c: PullContext): boolean {
-  return stillRequested(c.pull, { login: c.login, teamIds: c.deps.store.getState().teamIds })
+  return stillRequested(c.pull, { login: c.login, teamIds: c.deps.store.getState().teamIds }, true)
 }
 
 /**
@@ -338,7 +339,7 @@ async function reReviewAllowed(
     return false
   }
   if (asked || found.submitted) return true
-  logOnce(c, head, REMOVED_LINE)
+  if (!c.deps.dry) logOnce(c, head, REMOVED_LINE)
   return false
 }
 
@@ -371,14 +372,24 @@ async function queueReReview(c: PullContext, head: string, record: HeadMoveRecor
   const earlierId = jobIdOf(c, record)
   const earlier = existing.find((j) => j.id === earlierId && j.state !== 'superseded')
   const proven = earlier !== undefined && (earlier.ownerRequested || earlier.asked > 0)
-  // A Comment or an approval took the owner off the requested reviewers, so the follow-up counts as requested only on
-  // the proof that the earlier review was. After a draft or a needs-you the owner is still on the list, so the
-  // follow-up needs them there live and carries no stand-in.
-  const spent = record.kind === 'posted' || record.kind === 'approved'
-  if (c.onNewCommits && spent && !proven && !stillAsked(c)) {
-    // a review that could not post would be paid for for nothing
-    if (!c.deps.dry) logOnce(c, head, UNPROVEN_LINE, ':unproven')
-    return
+  // A Comment or an approval took the owner off the requested reviewers, and a follow-up that ended as a draft or a
+  // needs-you carries that on from the job it followed. The follow-up counts as requested only on the proof that the
+  // earlier review was, and only while the owner has not reviewed by hand since PRowlet's last review of theirs.
+  const spent =
+    record.kind === 'posted' || record.kind === 'approved' || earlier?.requestSpent === true
+  if (c.onNewCommits && spent && !stillAsked(c)) {
+    // without a stand-in the review could not post: it would be paid for for nothing
+    const standsIn = proven
+      ? await ownerHasNotReviewedSince(c.deps.http, repo, number, c.login, pull.headSha)
+      : false
+    if (standsIn === null) {
+      c.unread.push(`${repo}#${number}`)
+      return
+    }
+    if (!standsIn) {
+      if (!c.deps.dry) logOnce(c, head, UNPROVEN_LINE, ':unproven')
+      return
+    }
   }
   if (c.deps.dry) {
     c.report.wouldQueue++
@@ -628,11 +639,12 @@ function withFollowUpFacts(
   deps: HeadMovePassDeps,
   pull: PullFacts,
   facts: HeadMoveFacts,
+  repo: string,
 ): HeadMoveFacts {
   const now = deps.clock.now()
   const seen = deps.dry
-    ? (deps.store.headSeenAt(pull.repo, pull.number, pull.headSha) ?? now)
-    : deps.store.noteHeadSeen(pull.repo, pull.number, pull.headSha, now)
+    ? (deps.store.headSeenAt(repo, pull.number, pull.headSha) ?? now)
+    : deps.store.noteHeadSeen(repo, pull.number, pull.headSha, now)
   if (deps.onNewCommits !== true) return facts
   return {
     ...facts,
@@ -774,9 +786,13 @@ export async function headMovePass(deps: HeadMovePassDeps): Promise<HeadMovePass
         unread.push(`${repo}#${number}`)
         continue
       }
+      // The turn is kept by the stored name, whether the read works or not, so a pull request that cannot be read does
+      // not come first on every pass.
+      if (!deps.dry) store.noteRead(repo, number, clock.now())
       const got = await read(passDeps.http, repo, number)
       const base = got.ok ? toFacts(got.pull) : null
-      const facts = got.ok && base !== null ? withFollowUpFacts(passDeps, got.pull, base) : null
+      const facts =
+        got.ok && base !== null ? withFollowUpFacts(passDeps, got.pull, base, repo) : null
       if (!got.ok || facts === null || asciiLower(got.pull.repo) !== asciiLower(repo)) {
         unread.push(`${repo}#${number}`)
         if (!got.ok && got.stopPass) {

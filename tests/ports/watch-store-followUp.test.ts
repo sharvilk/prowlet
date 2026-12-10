@@ -189,11 +189,11 @@ describe('the proof that the owner asked for the review', () => {
 
 describe('a database from before the proof was stored', () => {
   it('back-fills the jobs that passed the requested-reviewer gate, and no re-review that cannot prove it', async () => {
-    const path = join(dir, 'v16.db')
+    const path = join(dir, 'v17.db')
     const { DatabaseSync } = await loadSqlite()
     const raw = new DatabaseSync(path)
-    for (const migration of MIGRATIONS.slice(0, 16)) raw.exec(migration)
-    raw.exec('PRAGMA user_version = 16')
+    for (const migration of MIGRATIONS.slice(0, 17)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 17')
     const insert = (n: number, state: string, rereview: number, asked: number): void => {
       raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, rereview, asked, created_at, updated_at)
                 VALUES ('acme/api', ${n}, '${A}', '${B}', 'main', 't', 'sam', 'user', '${state}', 'search', ${rereview}, ${asked}, 5, 6)`)
@@ -216,6 +216,6 @@ describe('a database from before the proof was stored', () => {
       [false, false, false, false, false],
     )
     store.close()
-    assert.ok((MIGRATIONS[16] ?? '').includes('UPDATE jobs SET owner_requested = 1'))
+    assert.ok((MIGRATIONS[17] ?? '').includes('UPDATE jobs SET owner_requested = 1'))
   })
 })

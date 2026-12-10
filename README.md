@@ -320,8 +320,14 @@ head's own first sight.
 A follow-up may approve although GitHub no longer lists you as a requested reviewer, but only when the review it follows
 was requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet
 review`) and that review's Comment or approval is what took you off the list. After a draft or a needs-you outcome you
-are still on the list, so the follow-up needs you on it when it publishes: if you remove yourself while it waits, it
-posts and approves nothing. PRowlet stores the request on each job and carries it to the follow-ups queued from it. Jobs
+are still on the list, so the follow-up needs you on it when it publishes: if you remove yourself while it waits, the
+review is still paid for and is kept as a private draft; it posts and approves nothing. After a Comment the follow-up also
+needs that no review of yours came after PRowlet's own: if you reviewed by hand since (Request changes, Comment or
+Approve), no follow-up is queued, and one already queued is kept as a private draft. A request that was spent by an earlier
+Comment is carried down a chain of follow-ups. Known limits: if the author asks you again after the Comment and you remove
+yourself without reviewing, nothing shows it and a later push may approve on the original request; and a follow-up that was
+queued and then refused (the pull request went draft or got a skip label) does not come back when that is undone without a
+push: ask with `prowlet review`. PRowlet stores the request on each job and carries it to the follow-ups queued from it. Jobs
 from before it was stored are back-filled when PRowlet upgrades: a job that was not a re-review passed the
 requested-reviewer gate before it was saved, so it counts as requested; a re-review that was not asked for with
 `prowlet review` cannot prove it. When a follow-up would have no proof and you are not on the list now, none is queued
@@ -334,7 +340,9 @@ what changed since the last review.
 The cost of watching. With follow-ups on, the pass reads every open pull request PRowlet has an outcome on, once per
 pass (12 passes an hour): N pull requests are up to 12 × N reads an hour, from the same `pulls_per_pass` budget as the
 approvals (`reserved_non_approval_pulls` keeps places for the others). When the budget is smaller than N, the pull
-requests are taken in turn, the one read longest ago first, so none is starved however old its outcome is. These reads
+requests are taken in turn, the one tried longest ago first (a failed read counts as tried), so none is starved however old
+its outcome is. The reviews are read every pass while a draft is pending, and once more when a follow-up needs your request
+to stand in for the list; each re-review decision also scans the job table, a database read, not GitHub. These reads
 are plain requests: PRowlet does not use conditional requests (ETag) for pull requests yet, so a 304 does not make them
 free.
 
@@ -536,9 +544,10 @@ prowlet inbox   2 need you
   notice about another head, a later item for the same pull request, or a review queued later for another head; an
   older notice for a condition that a newer notice stands for is hidden the same way. The count of hidden items is
   `counts.superseded`: items whose pull request moved on, or for which a newer notice for the same condition stands.
-  Those lookups read the store by pull request, so a superseded item does not come back however many newer rows exist.
+  `counts.replaced` is the part of it that a newer commit or a newer review replaced (a condition raised twice is not
+  counted there), and Home shows one quiet line with it. Those lookups read the store by pull request, so a superseded item does not come back however many newer rows exist.
 - **Recent** is the approved, "no findings", posted (a Comment review PRowlet posted) and failed outcomes of the last 24
-  hours, newest first, at most 10. Dry runs are never listed.
+  hours, newest first, at most 10; `recentTruncated` says more fell in that day. Dry runs are never listed.
 - A pull request's title is written by someone else, so it is shown cleaned (one line, no invisible or control
   characters, secrets replaced with `REDACTED-...`, cut to 150 characters) and in quotation marks. The link is built from
   the stored repository and number only. Every other sentence is PRowlet's own fixed wording.
@@ -550,7 +559,7 @@ ISO 8601 text (`2026-11-25T21:00:00.000Z`, as in `prowlet usage --json`) for eve
 - `"version": 1` changes only when a field is removed or its meaning changes.
 - Consumers must ignore fields and `kind` values they do not know.
 - An item's `counts` lists only the severities found (a missing key means none) and is null when it has none; the
-  top-level `counts` always has `needsYou` and `superseded`.
+  top-level `counts` always has `needsYou`, `superseded` and `replaced`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -558,7 +567,9 @@ ISO 8601 text (`2026-11-25T21:00:00.000Z`, as in `prowlet usage --json`) for eve
 | `generatedAt` | text | when it was made, ISO 8601 |
 | `counts.needsYou` | number | the length of `needsYou` |
 | `counts.superseded` | number | waiting items hidden because their pull request moved on or a newer notice for the same condition stands |
+| `counts.replaced` | number | the part of `counts.superseded` that a newer commit or a newer review replaced; a condition raised twice is not counted |
 | `truncated` | boolean | true when the list was cut at the newest 1000 untouched draft-ready and needs-you rows; older ones are not shown |
+| `recentTruncated` | boolean | true when more than 10 outcomes fell in the last day, so the older ones are not in `recent` |
 | `needsYou` | list | what waits on you, newest first (items below) |
 | `recent` | list | the last day's outcomes, newest first, at most 10 (items below) |
 | `health` | object | PRowlet's own state (below) |
@@ -597,7 +608,7 @@ An item of `needsYou` or `recent`:
 An example, with invented repositories:
 
 ```json
-{"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0},"truncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
+{"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0,"replaced":0},"truncated":false,"recentTruncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}
 ```
 
 ## Dismissing an item

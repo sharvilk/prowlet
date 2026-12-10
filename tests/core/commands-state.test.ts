@@ -646,6 +646,14 @@ describe('prowlet status', () => {
     }
   })
 
+  it('says "1 review" for one review today and "reviews" for none or many', async () => {
+    const h = harness()
+    for (const words of ['1 review, no daily cap', '2 reviews, no daily cap']) {
+      store.addReviews('2026-11-25', 1)
+      assert.match((await h.run('status')).out, new RegExp(`\\n {2}today {8}${words}\\n`))
+    }
+  })
+
   it('shows a running service, the queue by state, today’s count and what comes next', async () => {
     const h = harness()
     h.setLock({ held: true, pid: 4123 })
@@ -1644,7 +1652,7 @@ describe('prowlet run --once', () => {
     assert.deepEqual([store.listJobs()[0]?.state, store.listJobs()[0]?.attempts], ['failed', 1])
     assert.match(
       store.listEvents(20).at(-1)?.detail ?? '',
-      /review failed: ran out of time; given up after 1 attempts/,
+      /review failed: ran out of time; given up after 1 attempt(?!s)/,
     )
   })
 

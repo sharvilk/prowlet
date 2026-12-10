@@ -73,6 +73,7 @@ import {
   GITHUB_COMMIT_LIST_MAX,
   RETRY_AFTER_MS,
   findViewerReviews,
+  ownerHasNotReviewedSince,
   readCommitMessages,
   readLivePull,
   readPullDetails,
@@ -671,6 +672,8 @@ type Look =
       ownerSwitch: boolean | null
       settings: PostSettings
       requested: boolean
+      /** The owner's own request stands behind this review although GitHub does not list them: see `standsInFor`. */
+      standsIn: boolean
     }
 
 /**
@@ -693,12 +696,24 @@ async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> 
     // an unreadable switch is off for an approval
   }
   const owner = { login: input.state.login, teamIds: input.state.teamIds }
-  return { readable: true, paused, ownerSwitch, settings, requested: stillRequested(live, owner) }
+  // a team counts as the owner's request only when the owner's teams can be listed
+  const requested = stillRequested(live, owner, true)
+  const standsIn = requested ? false : await standsInFor(input, input.state.login)
+  return { readable: true, paused, ownerSwitch, settings, requested, standsIn }
 }
 
-/** Whether the owner's own request stands behind this review although GitHub no longer lists them: they asked again, or this is a follow-up to a review they had asked for whose Comment or approval took them off the list. */
-function askedFor(job: { asked: number; followUp?: boolean }): boolean {
-  return job.asked > 0 || job.followUp === true
+/**
+ * Whether the owner's own request stands behind this review although GitHub no longer lists them: they asked again,
+ * or this is a follow-up to a review they had asked for whose Comment or approval took them off the list. The second
+ * holds only while nothing of the owner's own came after PRowlet's last review of theirs: a review they wrote by hand
+ * since ends it, as does a history that cannot be read. It is read once, and only when a follow-up needs it.
+ */
+async function standsInFor(input: PublishStepInput, owner: string): Promise<boolean> {
+  const { job } = input
+  if (job.asked > 0) return true
+  if (job.followUp !== true) return false
+  const repo = `${job.repo.owner}/${job.repo.name}`.toLowerCase()
+  return (await ownerHasNotReviewedSince(input.http, repo, job.number, owner, job.headSha)) === true
 }
 
 /**
@@ -706,14 +721,14 @@ function askedFor(job: { asked: number; followUp?: boolean }): boolean {
  * asked. A review the owner asked for again is asked for by that very request: GitHub drops the owner from the
  * requested reviewers once they have reviewed, so being off the list does not hold it back.
  */
-function commentLook(look: Look, live: LivePull, askedAgain: boolean): NotPostedWhy | null {
+function commentLook(look: Look, live: LivePull): NotPostedWhy | null {
   if (!look.readable) return 'unreadable'
   if (look.paused) return 'paused'
   if (look.settings.publish !== 'post') return 'setting_changed'
   if (onSkipList(look.settings, { labels: live.labels, authorLogin: live.author.login })) {
     return 'skipped'
   }
-  return look.requested || askedAgain ? null : 'not_requested'
+  return look.requested || look.standsIn ? null : 'not_requested'
 }
 
 /**
@@ -751,9 +766,9 @@ async function approvalLook(
         closed: live.state !== 'open' || live.merged,
       },
       // A review the owner asked for again is asked for by that very request, and a follow-up to a review the owner had
-      // asked for stands on that earlier request: GitHub drops the owner from the requested reviewers once they have
-      // reviewed, so being off the list does not hold the approval back.
-      requested: look.requested || askedFor(input.job),
+      // asked for stands on that earlier request while they have not reviewed since: GitHub drops the owner from the
+      // requested reviewers once they have reviewed, so being off the list does not hold the approval back.
+      requested: look.requested || look.standsIn,
       viewerLogin: input.state.login,
       // the review's own lenses were part of the decision this look follows
       intentRan: true,
@@ -1012,7 +1027,7 @@ async function liveEffect(
     let looked: Promise<Look> | undefined
     const look = (live: LivePull): Promise<Look> => (looked ??= readLook(input, live))
     const beforeSubmitLook = async (live: LivePull): Promise<NotPostedWhy | null> =>
-      commentLook(await look(live), live, askedFor(job))
+      commentLook(await look(live), live)
     result =
       decision.kind === 'approve'
         ? await publish({

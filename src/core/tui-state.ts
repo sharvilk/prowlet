@@ -14,8 +14,12 @@ import type { ActivityRow, InboxItem, InboxView, PullView } from './views.js'
 export type Snapshot = {
   inbox: InboxView
   activity: ActivityRow[]
+  /** More history rows exist than `activity` holds: the older ones are not shown. */
+  activityTruncated: boolean
   /** The record of each pull request on the inbox, by `owner/name#number`. */
   pulls: Record<string, PullView>
+  /** Which of those pull requests have more records than were read: their older ones are not shown. */
+  pullsTruncated: Record<string, boolean>
 }
 
 export type ScreenName = 'inbox' | 'detail' | 'activity' | 'help'
@@ -87,8 +91,11 @@ export function initialState(snapshot: Snapshot): UiState {
   )
 }
 
-/** Fresh data in: the selection stays on the same item when it is still there; detail (or help over it) leaves it when its item is gone. */
-export function withData(state: UiState, snapshot: Snapshot): UiState {
+/**
+ * Fresh data in: the selection stays on the same item when it is still there; detail (or help over it) leaves it when
+ * its item is gone, with a notice, unless `keepNotice` (the notice already shown is a command's answer, which stays).
+ */
+export function withData(state: UiState, snapshot: Snapshot, keepNotice = false): UiState {
   const rows = rowsOf(snapshot)
   const found =
     state.selectedId === null ? -1 : rows.findIndex((r) => r.item.id === state.selectedId)
@@ -110,7 +117,7 @@ export function withData(state: UiState, snapshot: Snapshot): UiState {
     screen: next.screen === 'detail' ? 'inbox' : next.screen,
     back: next.screen === 'help' && next.back === 'detail' ? 'inbox' : next.back,
     scroll: next.screen === 'detail' ? 0 : next.scroll,
-    notice: closed ? 'that item is no longer on the list' : next.notice,
+    notice: closed && !keepNotice ? 'that item is no longer on the list' : next.notice,
   }
 }
 

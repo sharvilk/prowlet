@@ -2449,8 +2449,8 @@ request's reviews once: PRowlet's own pending review holds the follow-up (histor
 pull request the owner was taken off without reviewing it gets none. A posted Comment reads nothing.
 
 **The quiet period.** `headMovePass` calls `store.noteHeadSeen(repo, number, head, now)` for every pull request it reads
-(whatever the setting; a dry run does not). The `head_seen` table (store version 17) has one row per pull request: the head,
-when this store first saw it on PRowlet's clock, and when the pass last read the pull request. The same head returns the
+(whatever the setting; a dry run does not). The `head_seen` table (store version 18) has one row per pull request: the head,
+when this store first saw it on PRowlet's clock, and when the pass last tried to read the pull request (`store.noteRead`, stamped before every read the pass attempts, whether it works or not, under the stored repository name, lower-cased). The same head returns the
 stored time (and refreshes the read time); a different head replaces head and first-seen time, so a head that goes A, B, A is
 a new sighting of A at the return. `headSettled` is `now - firstSeen >= quiet_minutes * 60000`. A commit's own date is never
 read. A dry run only reads (`headSeenAt`), counts an unstored head as first seen now, and writes nothing. A head first seen
@@ -2459,29 +2459,52 @@ pass (5 minutes) plus the queue; a pull request whose head moves more often than
 it settles, and a head that returns to the commit that was reviewed is not moved, so it queues nothing. An approval is
 withdrawn in the pass that sees the move, not after the quiet period (the table above).
 
-**What proves the earlier review was requested.** Two columns on `jobs` (store version 17):
+**What proves the earlier review was requested.** Two columns on `jobs` (store version 18):
 
 - `owner_requested`: the owner's request stands behind the job. A job the watcher queued passed the requested-reviewer gate,
   so it is 1; a job asked for again (`prowlet review`, including on a follow-up still waiting in the queue) is set to 1; a
   re-review job takes it from the job its newest outcome record came from (`earlier.ownerRequested || earlier.asked > 0`), and
   0 when that job is missing or superseded. Revived and promoted rows keep the strongest value (`MAX`, or 1 on promotion).
-  Rows from before version 17 are back-filled by the migration: `rereview = 0 OR asked > 0` become 1 (a job that was not a
+  Rows from before version 18 are back-filled by the migration: `rereview = 0 OR asked > 0` become 1 (a job that was not a
   re-review, backlog rows included, passed the gate before it was saved; a dry-run job never records an outcome, so never
   sources a follow-up); a head-move re-review that was not asked for stays 0, because nothing shows its request.
 - `request_spent`: the review this job follows took the owner off GitHub's requested-reviewer list, that is its outcome was
   `posted` or `approved`, or the owner asked for the head directly. After a `draft` or `needs_you` the owner is still on the
   list, so the follow-up is queued with 0.
 
-`prepareReviewJob` hands the publish step `followUp = rereview && ownerRequested && requestSpent`; `askedFor(job)`
-(`publishStep.ts`) is `asked > 0 || followUp`, and it replaces "asked again" in both the Comment's last look and the approval's
-`requested` gate, which is why a follow-up after a Comment or an approval can post and approve with GitHub no longer listing
-the owner. A follow-up after a draft or a needs-you has `followUp = false` and needs the owner on the list live at publish, as
+`prepareReviewJob` hands the publish step `followUp = rereview && ownerRequested && requestSpent`; `standsInFor(input)`
+(`publishStep.ts`, read once into the `Look`) is `asked > 0`, or `followUp` while the owner's own history allows it, and it
+replaces "asked again" in both the Comment's last look and the approval's `requested` gate, which is why a follow-up after a
+Comment or an approval can post and approve with GitHub no longer listing the owner. The history allowance is
+`ownerHasNotReviewedSince` (`publishFacts.ts`, built on `viewerHistory`, the helper the approval holds use): the owner's
+latest submitted review must be PRowlet's own (its marker, any head: a Comment, an approval, or an approval since dismissed),
+so a review the owner wrote by hand afterwards, of any kind, ends the stand-in. A review list that cannot be read ends it
+too. Without the stand-in the review is a private draft, as for an unrequested review. A follow-up after a draft or a
+needs-you whose request was spent by an earlier Comment carries that word down the chain (`request_spent` is copied from the
+job it follows); one whose request was never spent has `followUp = false` and needs the owner on the list live at publish, as
 a review always did: if they remove themselves in the quiet period or the queue it posts and approves nothing.
 
-**No follow-up that cannot post.** After a `posted` or `approved` outcome, with `on_new_commits` on, the pass queues no
-follow-up when the earlier job cannot prove the request and the pull request does not list the owner now (a paid review would
-end `not_requested`). It writes one history line per pull request and head ("... nothing shows you asked for that review ...");
-a dry run writes nothing. With the setting off the re-review after an approval is queued as it was before.
+A team request counts as the owner's only when the owner's teams can be listed, both when a follow-up is queued and in the
+publish step's last look (`stillRequested` with `teamsMustBeListed`); with the teams unreadable an unrelated team never
+stands in for the owner.
+
+Known limit: the stand-in is refused only for a hand review. If after PRowlet's Comment the author asks the owner for a
+review again and the owner removes themselves without reviewing, nothing in the reviews shows it, and a later push brings a
+follow-up that may approve on the original request. GitHub records the removal as a `review_request_removed` event on the
+pull request's issue events, but reading it needs a route PRowlet does not read today, so it is not checked.
+
+Known limit: when a follow-up was queued and then refused (the pull request went draft or got a skip label before it ran)
+and the refusal is lifted without a push, no new follow-up comes back, because any job for a head stops a new one. The
+owner asks with `prowlet review` in that case. It is not fixed: queueing again for a head that already has a job would
+break the rule that a head is reviewed once.
+
+**No follow-up that cannot post.** After any outcome, with `on_new_commits` on, the pass queues no follow-up when the pull
+request does not list the owner now and there is no stand-in: the job the record came from proves the request
+(`ownerRequested` or asked again), its request was spent (the record is `posted` or `approved`, or the earlier job's
+`request_spent` is carried), and the owner has no review of their own after PRowlet's latest (one read of the reviews, only
+then). A paid review would end `not_requested`. It writes one history line per pull request and head ("... nothing shows
+the review was yours to ask for, or you reviewed it yourself since ..."); a dry run writes nothing, and a review list that
+cannot be read counts the pull request as unchecked. With the setting off the re-review after an approval is queued as it was before.
 
 **Holds.** A follow-up is not an owner's re-ask, so a Comment it posts that was held back by the pull request's state alone
 (or another reviewer's request for changes) leaves an approval hold, as a normal review does. The hold's re-decision does not
@@ -2489,11 +2512,14 @@ need the owner on the requested list: it ends only when the owner's latest revie
 reviewed by hand since.
 
 **Cost.** A follow-up is an ordinary queued job: `max_reviews_per_day` and the usage limit stop it like any review
-(`tests/core/scheduling.test.ts`). With follow-ups on, every open pull request with a recorded outcome is read once per pass:
+(`tests/core/scheduling.test.ts`). A follow-up that cannot post is paid for and kept as a private draft, not posted; the
+checks above keep most of them from being queued. Besides the pull request read, a pass reads the pull request's reviews
+every pass while a draft is pending (the draft holds the follow-up) and once per follow-up the owner's request is needed
+for; each re-review decision scans the job table (a database read, not GitHub). With follow-ups on, every open pull request with a recorded outcome is read once per pass:
 N pull requests are up to 12 N reads an hour (a pass every 5 minutes), out of the same `pulls_per_pass` budget the approvals
 use; `reserved_non_approval_pulls` keeps places for pull requests with no unsettled approval. When the budget is smaller than N,
 `listOutcomePulls` orders the pull requests with an unsettled approval first and the rest by least recently read
-(`head_seen.last_read_at`, a pull request never read first, then the newest outcome), so every pull request is read in turn
+(`head_seen.last_read_at`, a pull request never tried first, then the newest outcome; the attempt is stamped even when the read fails or names another repository, so one that cannot be read does not come first on every pass), so every pull request is read in turn
 and an old outcome that gets a push is not starved. The reads are plain requests: the GitHub reader supports ETag only for
 the notifications listing, and conditional requests for pull requests are not built.
 
@@ -2953,8 +2979,8 @@ What each function decides, from the code:
 | Function | Decides |
 | --- | --- |
 | `healthView` | The service (the lock), the last check, the pause (`you` or `prowlet`), an administrator's switch-off, the breaker hold, a usage-limit or throttle hold still ahead of `now`, the request reserve (only while a service runs), an interrupted review (no service and a job `reviewing`), the queue counts and today's reviews and usage. |
-| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition, or an account notice, which `conditionKey` names from its episode) waits while `conditionStands` says it still stands; the mismatch notice stands while the last pass failed as `account_mismatch`, the unavailable-account notice while it failed as `account_unavailable`. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most. |
-| superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, a later review result for it (`approved`, `no_findings` or `posted`, which settles an item even for the same head, as a review asked for again does), or a job queued later for another head) or a newer notice for the same condition stands. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (it scans the notifications table, which keeps every row unless `notifications_kept` is set; no index, schema stays at 13; about 1-2 ms for 50 candidate pull requests over 50,000 rows, about half a second for 1000 over 100,000), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's check at the 4-hour reminder or its touch sweep (hourly for a day after the notice, then every 6 hours); the inbox never calls GitHub. |
+| `inboxView` | `needsYou`: sent-or-created, not dry, kind `draft_ready` or `needs_you`, and untouched as far as PRowlet has checked (`lastTouchedAt` null or earlier than when it was sent). The service writes `lastTouchedAt` only from the sender's pass (`notifySender.ts`, `markTouched`), in two places: the reminder step reads GitHub for the rows `listWaiting` returns (`reminded = 0`, 4 hours old), and the touch sweep reads the untouched rows the reminder no longer covers (`listTouchSweep`: `reminded = 1` because the reminder went out, there was nothing to send to (`markHandled`) or a send was given up). The sweep looks at an untouched item again an hour later during the first day after it was sent and 6 hours later after that (`SWEEP_EARLY_MS`, `SWEEP_LATE_MS`), an unreadable one after `TOUCH_RETRY_MS`; both steps share `MAX_TOUCH_READS` per pass, reminders first. An item leaves `needsYou` at the next look after its pull request closed, merged or got a new head, or its pending review was sent or deleted; a row with no review id is judged by the pull request alone (`readTouch`), so a review the owner wrote by hand on it is not seen and the item stays until a newer head, a newer notice (the supersede rules) or the pull request closes. The inbox itself never calls GitHub, and nothing is looked at while the service is not running. A notice about PRowlet itself (a condition, or an account notice, which `conditionKey` names from its episode) waits while `conditionStands` says it still stands; the mismatch notice stands while the last pass failed as `account_mismatch`, the unavailable-account notice while it failed as `account_unavailable`. Newest first, row id breaking a tie. The candidates come from `listInboxCandidates(INBOX_CANDIDATE_LIMIT + 1)` (SQL: the two waiting kinds, not dry, not touched since sent or created; the newest 1000), not from the newest-500 window; reminders and touch-retry times do not hide a row. `truncated` is true only when more than 1000 came back (the extra row only says older ones exist): the oldest are not shown, and the screen says so. Rows that no longer wait still take a place: a superseded one, and a condition notice that no longer stands but was reminded or had nobody to send to (the state that says a condition stands is not in the table). When the same condition stands in two rows, only the newest is shown. `recent`: `approved`, `no_findings`, `posted` and `failed`, not dry, within 24 hours (inclusive), newest first, 10 at most; `recentTruncated` is true when more than 10 fell in the window, and the window and the terminal say older entries are not shown. |
+| superseded | A waiting item is dropped from `needsYou` and counted in `counts.superseded` when the store shows its pull request moved on (a later non-reminder notice about it for another head, a later waiting item for it, a later review result for it (`approved`, `no_findings` or `posted`, which settles an item even for the same head, as a review asked for again does), or a job queued later for another head). A condition raised twice shows once; its older row counts in `counts.superseded` but not in `counts.replaced`, the part a newer commit or a newer review replaced, which is what Home's quiet line shows. The facts come from `listSupersedingNotifications(candidates)`: for each candidate's pull request, the non-dry, non-reminder rows newer than that pull request's oldest candidate, read by SQL (its join on repository and number can use the `notifications_by_pull (repo, number, id)` index of store version 17; the notifications table keeps every row unless `notifications_kept` is set; the timings measured before that index, about 1-2 ms for 50 candidate pull requests over 50,000 rows and about half a second for 1000 over 100,000, are an upper bound), so a superseding row does not drop out once 500 newer rows exist. A closed pull request is known only through `lastTouchedAt`, written by the service's check at the 4-hour reminder or its touch sweep (hourly for a day after the notice, then every 6 hours); the inbox never calls GitHub. |
 | `pullView` | Jobs, outcomes, notifications (each with `waiting`) and history rows of one repository and number, newest first, and `review`: `{ state: 'queued', place }` (with `held: 'paused'` or `'usage_limit'` while reviews are paused or the usage limit has not reset, which the screens show as "(reviews are paused)" or "(waiting for the usage limit to reset)") or `{ state: 'reviewing' }` while the pull request has a queued or running job, else null (`reviewNow`). The place is the job's turn in the claim order over every queued job (`PullInput.queue`; the local API passes `listJobs(['queued', 'reviewing'])`), so an asked-for job is ahead of the ones nobody asked for. Every `inboxView` item carries the same `review`. A waiting item is also hidden by a later `approved`, `no_findings` or `posted` notice of the same pull request, even for the same head: that is how a needs-you item settles when a review asked for again posts, while a newer needs-you or draft item replaces it. |
 | `activityView`, `usageView` | The history, newest first and cut to a limit; the attempts with the sums for today, 7 days and all time. `prowlet usage` takes its sums from `usageView`. |
 
@@ -2984,14 +3010,14 @@ prowlet inbox   1 needs you
 and `prowlet inbox --json` prints `inboxDocument(view)` on one line: the view with every absolute time as ISO 8601 text
 (`generatedAt`, each item's `at`, `lastCheckAt`, every `until` and `since`), as `prowlet usage --json` writes times;
 `ageMs` stays a number. The conversion lives in `inboxDocument`, so `healthView` keeps numbers for `prowlet status`. The
-document, version 1, is `{ version, generatedAt, counts: { needsYou, superseded }, truncated, needsYou: Item[], recent: Item[],
-health }`, with `Item = { id, kind, repo, number, title, why, counts, at, ageMs, url }`; every field is described in
+document, version 1, is `{ version, generatedAt, counts: { needsYou, superseded, replaced }, truncated, recentTruncated, needsYou: Item[],
+recent: Item[], health }`, with `Item = { id, kind, repo, number, title, why, counts, at, ageMs, url }`; every field is described in
 [../../README.md](../../README.md#the-inbox-and-its-json), with an example. The keys are camelCase.
 
 - `"version": 1` changes only when a field is removed or its meaning changes.
 - Consumers must ignore fields and `kind` values they do not know.
 - An item's `counts` lists only the severities found (a missing key means none) and is null when it has none; the
-  top-level `counts` always has `needsYou` and `superseded`.
+  top-level `counts` always has `needsYou`, `superseded` and `replaced`.
 
 `readHealth(store, lock, zone, now)` reads the rows `healthView` needs (the jobs, today's reviews, two days of usage), so
 `status` and `inbox` build health the same way.
@@ -3075,8 +3101,8 @@ screen is three pure pieces and a thin runner:
 
 The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too), `pullView` for each
 pull request on the inbox, and `activityView`. Nothing else is read: the store only, never GitHub and never the token (a
-test counts the token reads over a whole session, actions included). The history of one pull request is drawn from the
-newest 200 history rows, so an older row is not shown there. The top line says how many need you; the bottom has the
+test counts the token reads over a whole session, actions included). A pull request's detail is drawn from its own newest 500 notification rows and 500 history rows (one row past each
+is read), and says "older records are not shown" when either was cut; the activity screen reads the newest 200 history rows and says so when it was cut; Recent says it when more than 10 finished in the day. The top line says how many need you; the bottom has the
 health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
 question while one is open. The key line always ends with its tail: `? help  q quit` on the inbox, detail and activity screens, `esc back  q quit` on
 the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
@@ -3347,9 +3373,9 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `GET /api/settings` | `settingsDocument(config)`: `{ account, watch, schedule, notify, clonesMaxGib, windowPort, other }`, the settings in force for the window to show. A webhook is only `"webhook": true or false`; no token and no path is in it |
 | `GET /api/inbox` | exactly `prowlet inbox --json`: `inboxDocument(readInbox(...))`, one shared function (`readInbox` in `views.ts`). The body is reused for 1.5 s (`INBOX_CACHE_MS`) while the store's `changeMark()` is unchanged, so a polling menu bar or several tabs cost one read; a change in the store, or the end of the 1.5 s, reads again (the `ageMs` values are at most 1.5 s old) |
 | `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, today }`, instants as ISO text |
-| `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `truncated`: `{ repo, number, url, title, review, jobs, outcomes, notifications, activity, truncated }`; `truncated` is true when the store held more notification rows or history rows than the 500 each that are read (one row past the cap is read to know), so older ones are not shown. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), the newest 500 notification rows and the newest 500 history rows, so an older one is not shown |
-| `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, attempts, totals: { today, last7Days, last30Days } }`; `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
-| `GET /api/activity` | `{ "activity": ActivityDocument[] }`: the newest 200 history rows, newest first, each cleaned like `prowlet log`, `at` as ISO text |
+| `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `truncated`: `{ repo, number, url, title, review, jobs, outcomes, notifications, activity, truncated }`; `truncated` is true when this pull request has more notification rows or history rows than the 500 each that are read, or more jobs than the 100 listed (one row past each cap is read to know), so older ones are not shown; other pull requests' rows never set it. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), its own newest 500 notification rows (`listPullNotifications`) and its own newest 500 history rows (`listPullEvents`), so an older one is not shown and a busy store cannot hide this pull request's waiting item: the page's Dismiss shows whenever the Home card has it |
+| `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, truncated, attempts, totals: { today, last7Days, last30Days } }`; `truncated` is true when more than 100 attempts fell in the window (the totals still count all of them); `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
+| `GET /api/activity` | `{ "activity": ActivityDocument[], "truncated": boolean }`: the newest 200 history rows, newest first, each cleaned like `prowlet log`, `at` as ISO text; `truncated` is true when older rows exist |
 | `POST /api/pause`, `POST /api/resume` | the command's answer (below). Body exactly `{}` |
 | `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` | the command's answer (below). The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
 | anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
@@ -3524,7 +3550,7 @@ every screen title has the key `title` (so focus on it survives the minute redra
 back on the element with the key it had. The skip link ("Skip to the content") moves focus to the main region and leaves
 the address alone: its `#screen` would otherwise be read as an unknown screen and show Home.
 
-*Actions.* A button (`pause`, `resume`, `review-again`, `dismiss`; keys `action-pause`, `action-resume`,
+*Actions.* A button (`pause`, `resume`, `review-again`, `dismiss`; key `action-strip`, shared by Pause and Resume so focus stays on it when one becomes the other,
 `review-<id>`, `dismiss-<id>` on each Home card, `review-pull`, `dismiss-pull`; a card's buttons carry that card's own
 repository and number and a card with no usable pull request has none) carries only its action and, for a pull request, the repository and number
 it was drawn for. A click is read by one delegated listener on the screen, checked again by `parseAction`, and opens the
@@ -3542,12 +3568,15 @@ from a signed-in window passed every guard, and nothing was refused or logged.
 need you. Updated at 15:05."). An automatic refresh announces only these, once each: the "Needs you" count went up ("3 pull
 requests need you now (was 1)."), the service changed between Running and Paused ("PRowlet is now paused."; a page cannot see Stopped, because the window is served by the running PRowlet and a stopped one shows as lost contact),
 contact was lost ("Could not reach PRowlet. It may have stopped; the terminal shows prowlet status.", not again on each
-retry) and contact is back ("PRowlet is reachable again."). The first load, an unchanged refresh and a fall in the count say
+retry), PRowlet answered with an error ("PRowlet answered with an error. Try Refresh again; if it stays, the terminal
+shows prowlet status.", once) and contact is back ("PRowlet is reachable again."). The first load, an unchanged refresh and a fall in the count say
 nothing.
 
-*The banner.* While a refresh cannot reach the service (a network error or a status other than 403), the page shows
-`Could not reach PRowlet since HH:MM` (24-hour local time of the first failure) in a persistent paragraph above the
-screen, and keeps the last screen under it. The next success clears it. A 403 is different: the session is gone, the
+*The banner.* While a refresh fails, the page shows a persistent paragraph above the screen and keeps the last screen
+under it: `Could not reach PRowlet since HH:MM` when the request never reached the service (`fetch` itself was
+rejected), and `PRowlet answered with an error since HH:MM. The figures shown are the last it gave.` when it answered
+with a status other than 403, with a reply that is not JSON, or with one the page could not draw (`fetchJson` and
+`answeredBadly` in `render.js`). HH:MM is the 24-hour local time of the first failure. The next success clears it. A 403 is different: the session is gone, the
 screen is replaced by "Open PRowlet again" and the navigation and Refresh are hidden.
 
 ```text
