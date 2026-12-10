@@ -144,6 +144,15 @@ export type EarlierEntry = {
 /** The earlier findings a review checked, each once. Absent when the pull request had none. */
 export type EarlierOutcome = { entries: EarlierEntry[] }
 
+/** A finding of this review that the owner had dismissed on this pull request: it does not hold the approval, and the review lists it as dismissed. */
+export type DismissedFinding = {
+  finding: PanelFinding
+  /** Where it stood before it was set aside: a standing finding, a refuted or question finding, or a lowered nit. */
+  held: 'blocking' | 'dropped' | 'nit'
+  /** When the owner dismissed it. */
+  at: number
+}
+
 export type PanelResult = {
   gate: Gate
   /** Empty exactly when the gate is PASS. */
@@ -189,6 +198,8 @@ export type PanelResult = {
    * `dropped` as a question (unsure), or folded into a finding of this review that reports the same thing.
    */
   earlier?: EarlierOutcome
+  /** The findings of this review the owner had dismissed; they are in none of `blocking`, `dropped` and `nits`. Absent when there were none. */
+  dismissed?: DismissedFinding[]
 }
 
 export type { FileKind, RiskFile }

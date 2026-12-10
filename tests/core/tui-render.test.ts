@@ -17,6 +17,7 @@ import {
   hasControl,
   item,
   snapshot,
+  snapshotWithFindings,
   stripEscapes,
 } from '../tuiFixtures.js'
 
@@ -554,5 +555,93 @@ describe('how far a screen scrolls', () => {
 
   it('is zero in a window too small to draw', () => {
     assert.equal(maxScroll(keys(inbox(), '?'), plainView(10, 3)), 0)
+  })
+})
+
+describe('the findings on the detail screen', () => {
+  const detail = (...pressed: string[]): UiState =>
+    keys(initialState(snapshotWithFindings()), 'enter', ...pressed)
+  const text = (state: UiState, columns = 100, rows = 40): string =>
+    render(state, plainView(columns, rows)).join('\n')
+
+  it('lists each finding with its id, marks the chosen one, and shows a dismissal with its reason', () => {
+    const shown = text(detail(']'))
+    assert.match(shown, /what holds the approval/)
+    assert.match(shown, /^ {4}F1 major src\/a\.ts The loop skips the last row$/m)
+    assert.match(shown, /^ {2}> F2 minor src\/b\.ts The retry charges twice$/m)
+    assert.match(shown, /dismissed by you 30 min ago: the retry is idempotent/)
+    assert.match(shown, /D1 A thing that was fixed \(not in the newest review\)/)
+    assert.match(shown, /dismissed by you 2 h ago: test code/)
+  })
+
+  it('a pull request with no record has no such section', () => {
+    const none = keys(inbox(), 'enter')
+    assert.doesNotMatch(text(none), /what holds the approval/)
+  })
+
+  it('the key line names the finding keys on the detail screen', () => {
+    assert.match(text(detail(), 140, 40), /\[ \] finding {2}x dismiss finding {2}u undo/)
+  })
+
+  it('asks for the reason on one line, then confirms with the reason shown, always ending in (y/n)', () => {
+    const asking = detail('x', 'b', 'y', ' ', 'd', 'e', 's', 'i', 'g', 'n')
+    const prompt = render(asking, plainView(100, 40)).at(-1) ?? ''
+    assert.equal(prompt, ' Why is F1 of acme/api#412 not a problem? by design\u2581 (enter, esc)')
+    const confirming = keys(asking, 'enter')
+    const line = render(confirming, plainView(100, 40)).at(-1) ?? ''
+    assert.equal(
+      line,
+      ' Dismiss F1 of acme/api#412 because "by design" on this Mac only? A review of it is queued. (y/n)',
+    )
+    for (const columns of [30, 50, 70]) {
+      const narrow = render(confirming, plainView(columns, 40)).at(-1) ?? ''
+      assert.ok(narrow.endsWith('(y/n)'), narrow)
+      assert.ok(widthOf(narrow) <= columns - 1, narrow)
+    }
+  })
+
+  it('a long reason shows its end while typing and is cut with a quote kept when confirming', () => {
+    const typed = keys(
+      detail('x'),
+      ...'a very long reason that does not fit on a narrow screen at all'.split(''),
+    )
+    const prompt = render(typed, plainView(40, 30)).at(-1) ?? ''
+    assert.ok(widthOf(prompt) <= 39, prompt)
+    assert.ok(prompt.includes('\u2581'), 'the cursor is on screen')
+    assert.match(prompt, /all/)
+    const confirming = keys(typed, 'enter')
+    const line = render(confirming, plainView(60, 30)).at(-1) ?? ''
+    assert.ok(line.endsWith('(y/n)') && widthOf(line) <= 59, line)
+  })
+
+  it('asks before undoing a dismissal', () => {
+    const line = render(detail(']', 'u'), plainView(100, 40)).at(-1) ?? ''
+    assert.equal(
+      line,
+      ' Undo the dismissal of F2 of acme/api#412? The next review holds the approval on it again. (y/n)',
+    )
+  })
+
+  it('text a stranger wrote in a title or a reason cannot put a control sequence on the screen', () => {
+    const state = detail()
+    const pull = state.snapshot.pulls['acme/api#412']
+    assert.ok(pull?.findings)
+    const hostile = `${ESC}[31mred${ESC}]0;x\u0007`
+    const findings = {
+      ...pull.findings,
+      holding: pull.findings.holding.map((f) => ({
+        ...f,
+        title: hostile,
+        dismissed: f.dismissed === null ? null : { ...f.dismissed, reason: hostile },
+      })),
+    }
+    const rigged: UiState = {
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        pulls: { ...state.snapshot.pulls, 'acme/api#412': { ...pull, findings } },
+      },
+    }
+    assert.equal(hasControl(strip(text(rigged))), false)
   })
 })

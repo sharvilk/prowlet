@@ -1,0 +1,161 @@
+// A finding the owner dismissed: what the owner sees of the findings that hold a pull request's approval, and the
+// pure rules behind a dismissal. Nothing here reads a store, a clock or GitHub.
+//
+//   newest review record ──earlierFindingsOf (nothing dismissed)──► every finding that holds the approval, E1, E2, ...
+//        │                                                                 │ renamed F1, F2, ... (stable for that record)
+//        ▼                                                                 ▼
+//   dismissals of the pull request (live ones, by fingerprint) ──► holdingFindingsOf ──► HoldingFinding[] (each with its dismissal, if any)
+//
+// A dismissal is for one fingerprint of one pull request. While it is live, the earlier findings leave it out and a
+// finding of a later review with the same fingerprint does not hold the approval (it is still posted, as dismissed).
+// Undoing it (`revokedAt` set) puts both back.
+
+import { earlierFindingsOf } from './earlierFindings.js'
+import type { ProwletConfig } from './config.js'
+import type { EarlierKind, HoldSettings } from './earlierFindings.js'
+import type { Category, Severity } from './findings.js'
+import { cleanLine } from './notifyEvent.js'
+import { redactHomePaths, redactSecrets } from './redact.js'
+import type { StoredDismissal, StoredReviewRecord } from './watch-ports.js'
+import { resolveRepo } from './watch-scope.js'
+
+/** The most characters of an owner's reason that are kept. */
+export const REASON_MAX = 300
+
+/** A finding id as the owner types it: `F` and a number. */
+const FINDING_ID = /^[Ff]([1-9][0-9]{0,3})$/
+
+/** One finding that holds the approval in the newest review record, with the owner's dismissal of it when there is one. */
+export type HoldingFinding = {
+  /** `F1`, `F2`, ...: the position in that record's list of holding findings, most severe first. */
+  id: string
+  key: string
+  severity: Severity
+  category: Category
+  path: string
+  title: string
+  kind: EarlierKind
+  /** The live dismissal of this finding, or null. */
+  dismissed: { reason: string; at: number } | null
+}
+
+/** The dismissals that stand: the ones not undone, by fingerprint. */
+export function liveDismissals(all: readonly StoredDismissal[]): Map<string, StoredDismissal> {
+  const live = new Map<string, StoredDismissal>()
+  for (const entry of all)
+    if (entry.revokedAt === null && !live.has(entry.fingerprint)) live.set(entry.fingerprint, entry)
+  return live
+}
+
+/**
+ * The findings that hold the approval in a pull request's newest review record, with their ids, most severe first.
+ * A dismissed one stays in the list (with its dismissal), so the owner can see it and undo it, and keeps its id.
+ */
+export function holdingFindingsOf(
+  record: Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>,
+  settings: HoldSettings,
+  dismissals: readonly StoredDismissal[],
+): HoldingFinding[] {
+  const live = liveDismissals(dismissals)
+  return earlierFindingsOf(record, settings).map((finding, index) => {
+    const dismissal = live.get(finding.key)
+    return {
+      id: `F${index + 1}`,
+      key: finding.key,
+      severity: finding.severity,
+      category: finding.category,
+      path: finding.path,
+      title: finding.title,
+      kind: finding.kind,
+      dismissed:
+        dismissal === undefined ? null : { reason: dismissal.reason, at: dismissal.dismissedAt },
+    }
+  })
+}
+
+/** A live dismissal whose finding is no longer in the newest review record (a later review did not report it again). */
+export type GoneDismissal = { id: string; key: string; title: string; reason: string; at: number }
+
+/** What the owner sees of one pull request's findings: the holding ones and the dismissals the newest record no longer shows. */
+export type FindingsView = {
+  /** The head the newest review record was made at. */
+  head: string
+  holding: HoldingFinding[]
+  /** `D1`, `D2`, ...: live dismissals of findings the newest record does not have, oldest first; they can still be undone. */
+  gone: GoneDismissal[]
+}
+
+const SHOWN_MAX = 200
+
+/** The findings view of a pull request, with every text cleaned for a screen or a page; null when there is no review record. */
+export function findingsViewOf(
+  record:
+    | (Pick<StoredReviewRecord, 'findings' | 'headSha'> &
+        Partial<Pick<StoredReviewRecord, 'coverage'>>)
+    | null,
+  settings: HoldSettings,
+  dismissals: readonly StoredDismissal[],
+): FindingsView | null {
+  if (record === null) return null
+  const holding = holdingFindingsOf(record, settings, dismissals).map((finding) => ({
+    ...finding,
+    path: cleanLine(finding.path, SHOWN_MAX),
+    title: cleanLine(finding.title, SHOWN_MAX),
+    dismissed:
+      finding.dismissed === null
+        ? null
+        : { ...finding.dismissed, reason: cleanLine(finding.dismissed.reason, REASON_MAX) },
+  }))
+  const shown = new Set(holding.map((finding) => finding.key))
+  const gone = [...liveDismissals(dismissals).values()]
+    .filter((entry) => !shown.has(entry.fingerprint))
+    .sort((a, b) => a.dismissedAt - b.dismissedAt)
+    .map((entry, index): GoneDismissal => ({
+      id: `D${index + 1}`,
+      key: entry.fingerprint,
+      title: cleanLine(entry.title, SHOWN_MAX),
+      reason: cleanLine(entry.reason, REASON_MAX),
+      at: entry.dismissedAt,
+    }))
+  return { head: record.headSha, holding, gone }
+}
+
+/** The finding an id names, or undefined (the id is `F` and a number, in either case). */
+export function findingById(
+  list: readonly HoldingFinding[],
+  id: string,
+): HoldingFinding | undefined {
+  const match = FINDING_ID.exec(id)
+  return match === null ? undefined : list.find((finding) => finding.id === `F${match[1]}`)
+}
+
+const GONE_ID = /^[Dd]([1-9][0-9]{0,3})$/
+
+/** What an id names: a holding finding (`F2`) or a dismissal the newest record no longer shows (`D1`); undefined when it names neither. */
+export function entryById(
+  view: FindingsView,
+  id: string,
+):
+  | { kind: 'holding'; finding: HoldingFinding }
+  | { kind: 'gone'; entry: GoneDismissal }
+  | undefined {
+  const finding = findingById(view.holding, id)
+  if (finding !== undefined) return { kind: 'holding', finding }
+  const match = GONE_ID.exec(id)
+  const entry = match === null ? undefined : view.gone.find((gone) => gone.id === `D${match[1]}`)
+  return entry === undefined ? undefined : { kind: 'gone', entry }
+}
+
+/** An owner's reason as it is kept: one line, no control characters, secrets and home paths replaced, cut short; empty when nothing is left. */
+export function cleanReason(text: string): string {
+  return redactHomePaths(redactSecrets(cleanLine(text, REASON_MAX)).text).text
+}
+
+/** The repository's settings that decide which earlier findings held an approval. */
+export function holdSettingsOf(config: ProwletConfig, repo: string): HoldSettings {
+  const { settings } = resolveRepo(config.watch, repo)
+  return {
+    refutedHoldsApproval: settings.refutedHoldsApproval,
+    loweredHoldsApproval: settings.loweredHoldsApproval,
+  }
+}

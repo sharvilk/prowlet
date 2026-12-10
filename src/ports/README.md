@@ -217,8 +217,8 @@ the work done and does not fail with `duplicate column name`. A
 database from an earlier version is upgraded in place when it is opened; its rows keep their meaning (a version 1
 pending row was listed by the first-start search). Version 2 added the pending-check columns, the claim counters and
 the `dropped` job state (SQLite cannot change a CHECK, so the migration rebuilds the `jobs` table and copies its rows,
-ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). Version 13 added the `approval_log` and `approval_holds` tables and `jobs.approval_settled_at` (the approval path). Version 14 added the `review_records`, `chat_turns` and `pull_retention` tables (the record kept of a finished review; below). Version 15 added `approval_holds.unread` (the held review left required files unread, so the head-move pass checks `approve_requires_full_read` again before it approves; existing holds default to 0). Version 16 added `jobs.asked` (how many times the owner asked for the head to be reviewed again; it goes into the marker of the Comment that review posts; older rows read 0). Version 17 added `jobs.owner_requested` (the owner was a requested reviewer when the job was queued, or asked for the review; a re-review job carries it from the job it follows; the migration sets it to 1 on every row that is not a re-review, or was asked for again, because those passed the requested-reviewer gate before they were saved, and leaves the other re-review rows at 0), `jobs.request_spent` (the review the job follows was posted or approved, which took the owner off the requested reviewers, or the owner asked for the head directly; only then does `owner_requested` stand in for being on the list when a follow-up publishes; older rows read 0) and the `head_seen` table (one row per pull request: `repo`, `number`, `head_sha`, `first_seen_at`, `last_read_at`; `noteHeadSeen` returns the first-seen time of the head and records the read, and a different head replaces the row's head and first-seen time; the quiet period before a follow-up is measured from it, and the head-move pass reads the pull request read longest ago first). A database at version 17 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
-The tables after version 17:
+ids included). Version 3 added `review_days`. Version 4 added `jobs.findings`, `jobs.promoted` and the `events` table. Version 5 added `jobs.last_failed_at` and `jobs.dry`. Version 6 added `jobs.gave_back`. Version 7 added the `notifications` table. Version 8 added the outcome columns on `jobs`. Version 9 added the `repo_pins` table. Version 10 added `jobs.rereview`. Version 11 added the `pass_usage` table. Version 12 added the `posted` kind, for notifications and for a job's outcome (SQLite cannot widen a CHECK: the migration rebuilds the `notifications` table with the same columns and rows and its id counter, and replaces the `outcome` column of `jobs` and its index, keeping every value). Version 13 added the `approval_log` and `approval_holds` tables and `jobs.approval_settled_at` (the approval path). Version 14 added the `review_records`, `chat_turns` and `pull_retention` tables (the record kept of a finished review; below). Version 15 added `approval_holds.unread` (the held review left required files unread, so the head-move pass checks `approve_requires_full_read` again before it approves; existing holds default to 0). Version 16 added `jobs.asked` (how many times the owner asked for the head to be reviewed again; it goes into the marker of the Comment that review posts; older rows read 0). Version 17 added `jobs.owner_requested` (the owner was a requested reviewer when the job was queued, or asked for the review; a re-review job carries it from the job it follows; the migration sets it to 1 on every row that is not a re-review, or was asked for again, because those passed the requested-reviewer gate before they were saved, and leaves the other re-review rows at 0), `jobs.request_spent` (the review the job follows was posted or approved, which took the owner off the requested reviewers, or the owner asked for the head directly; only then does `owner_requested` stand in for being on the list when a follow-up publishes; older rows read 0) and the `head_seen` table (one row per pull request: `repo`, `number`, `head_sha`, `first_seen_at`, `last_read_at`; `noteHeadSeen` returns the first-seen time of the head and records the read, and a different head replaces the row's head and first-seen time; the quiet period before a follow-up is measured from it, and the head-move pass reads the pull request read longest ago first). Version 18 added the `dismissed_findings` table (the findings the owner dismissed; below). A database at version 18 is refused by an older PRowlet ("from a newer PRowlet; update PRowlet").
+The tables after version 18:
 
 ```text
 kv         key, value (JSON)            the watcher's small values, one key per field of the watcher's state, listed
@@ -293,7 +293,24 @@ head_seen  repo, number (primary key),   one row per pull request, never removed
            head_sha, first_seen_at,      first saw it (the quiet period before a follow-up is measured from it; a
            last_read_at                  different head replaces head and time), and when the head-move pass last read
                                          the pull request (it reads the one read longest ago first)
+dismissed_findings
+           id, repo, number,             one row per dismissal of one finding of one pull request, nothing deleted:
+           fingerprint, title, reason,   the finding's fingerprint (path, category and normalised title), its title as
+           dismissed_at, revoked_at      shown, the owner's reason (cleaned, at most 300 characters) and the time; an
+                                         undo sets revoked_at. A unique index allows one live (revoked_at NULL) row
+                                         per finding of a pull request, so asking twice is one dismissal
 ```
+
+### Dismissed findings (version 18)
+
+`dismissFinding({ repo, number, fingerprint, title, reason, now })` answers `dismissed` for the first live dismissal of a
+finding and `already` when one is live (nothing is written the second time); a non-positive number, a negative time, or
+an empty fingerprint or reason throws a `StoreError`. `revokeDismissal(repo, number, fingerprint, now)` sets `revoked_at`
+on the live row and answers whether there was one; the row stays, and the finding can be dismissed again as a new row.
+`listDismissals(repo, number)` returns every row of the pull request, revoked ones included, newest first. A finding of
+another pull request, or of another repository, never matches. The rows are read by the next review of the pull request
+(which leaves a dismissed finding out of what it carries and does not let it hold the approval), by `prowlet findings`,
+the terminal UI and `GET /api/pull/...`; the how is in [../core/README.md](../core/README.md#prowlet-findings-dismiss-finding-and-undismiss-finding-command-findingsts-findingdismissalsts).
 
 ### The review record, the questions and retention (version 14)
 
@@ -600,7 +617,7 @@ A pull request answer with no usable id is still read and queued; it only pins n
 
 ## window.ts: the local API's server
 
-`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from four actions (the pure handler,
+`nodeWindow({ folder, files, pid?, limitMs? })` is the `WindowPort` that `prowlet start` uses for the local API, read-only apart from six actions (the pure handler,
 its guards and every endpoint are in [../core/README.md](../core/README.md#the-local-api-localapits-command-windowts-portswindowts)). It is the only file that imports a network module, and it only accepts connections: it makes no outgoing request (`tests/lint/github-read-only.test.ts` names it as a holder of
 `network` on purpose).
 

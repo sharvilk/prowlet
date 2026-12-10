@@ -47,6 +47,7 @@ import { readPrState } from './prStateReader.js'
 import { APPROVAL_RESTART_SUMMARY, publishStep, stepEvents } from './publishStep.js'
 import type { PublishStepInput, PublishStepResult } from './publishStep.js'
 import { earlierFindingsOf } from './earlierFindings.js'
+import { liveDismissals } from './findingDismissals.js'
 import { buildReviewRecord } from './keptReview.js'
 import { summarizeReview } from './reviewRecord.js'
 import { attemptSentence, sumUsage } from './usage.js'
@@ -616,15 +617,22 @@ export async function claimAndReview(
   log({ kind: 'review_started', ...target, detail: 'review started' })
 
   const repoSettings = resolveRepo(deps.config, target.repo).settings
-  const earlier = earlierFindingsOf(store.getLatestReviewRecord(target.repo, job.number), {
-    refutedHoldsApproval: repoSettings.refutedHoldsApproval,
-    loweredHoldsApproval: repoSettings.loweredHoldsApproval,
-  })
+  const dismissals = liveDismissals(store.listDismissals(target.repo, job.number))
+  const dismissed = new Map([...dismissals].map(([key, entry]) => [key, entry.dismissedAt]))
+  const earlier = earlierFindingsOf(
+    store.getLatestReviewRecord(target.repo, job.number),
+    {
+      refutedHoldsApproval: repoSettings.refutedHoldsApproval,
+      loweredHoldsApproval: repoSettings.loweredHoldsApproval,
+    },
+    new Set(dismissals.keys()),
+  )
   const result = await app.reviewer(config)(
     job,
     {
       ...scheduling.panelOptions(),
       ...(earlier.length === 0 ? {} : { earlier }),
+      ...(dismissed.size === 0 ? {} : { dismissed }),
       topup: repoSettings.topup,
       refutedHoldsApproval: repoSettings.refutedHoldsApproval,
       loweredHoldsApproval: repoSettings.loweredHoldsApproval,

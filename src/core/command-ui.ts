@@ -1,11 +1,13 @@
 // `prowlet tui [--plain]`: the whole of PRowlet in the terminal, full screen. It reads PRowlet's records (never
 // GitHub, never the token), writes only through the actions, and refreshes itself every few seconds; the keys that
-// change anything run the very same commands as `prowlet dismiss`, `prowlet pause`, `prowlet resume` and `prowlet review`.
+// change anything run the very same commands as `prowlet dismiss`, `prowlet pause`, `prowlet resume`, `prowlet review`,
+// `prowlet dismiss-finding` and `prowlet undismiss-finding`.
 //
 //   keys ──► parseKeys ──► reduce (tui-state.ts) ──► state ──► render (tui-render.ts) ──► one write per change
 //                               │ action
 //                               ▼
-//             quit · refresh · dismiss · review · pause · resume · copy · open     (this file runs them)
+//             quit · refresh · dismiss · review · dismiss-finding · undismiss-finding · pause · resume · copy · open
+//                                                                                     (this file runs them)
 //   timer (the sleeper port) ─► refresh: loadSnapshot reads the store, `withData` keeps the selection
 //
 // The terminal is put back on every way out: `q`, Ctrl-C (the key, since raw mode makes it a byte), SIGINT,
@@ -23,9 +25,11 @@ import {
   withState,
 } from './command-common.js'
 import { dismissCommand } from './command-dismiss.js'
+import { dismissFindingCommand, undismissFindingCommand } from './command-findings.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { reviewCommand } from './command-review.js'
 import { errorCodeOf } from './engineTypes.js'
+import { findingsViewOf, holdSettingsOf } from './findingDismissals.js'
 import { cleanLine } from './notifyEvent.js'
 import type { Ports, StopSignal } from './ports.js'
 import { parseKeys } from './tui-keys.js'
@@ -111,6 +115,11 @@ async function loadSnapshot(ports: Ports): Promise<Loaded> {
         events,
         state,
         now,
+        findings: findingsViewOf(
+          store.getLatestReviewRecord(item.repo, item.number),
+          holdSettingsOf(config, item.repo),
+          store.listDismissals(item.repo, item.number),
+        ),
       })
     }
     snapshot = { inbox, activity: activityView(events, ACTIVITY_ROWS), pulls }
@@ -260,6 +269,21 @@ async function session(ports: Ports, color: ColorMode, first: Snapshot): Promise
             ? pullKey(item.repo, item.number)
             : String(item.id)
         await runCommand(dismissCommand, [target])
+        return
+      }
+      case 'dismiss-finding': {
+        const { target, reason } = action
+        await runCommand(dismissFindingCommand, [
+          pullKey(target.repo, target.number),
+          target.id,
+          '--reason',
+          reason,
+        ])
+        return
+      }
+      case 'undismiss-finding': {
+        const { target } = action
+        await runCommand(undismissFindingCommand, [pullKey(target.repo, target.number), target.id])
         return
       }
       case 'review': {

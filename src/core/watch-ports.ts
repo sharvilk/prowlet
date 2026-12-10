@@ -182,6 +182,15 @@ export type NewReviewRecord = {
 
 export type StoredReviewRecord = NewReviewRecord
 
+/** One finding the owner dismissed on one pull request. `revokedAt` is set when the owner undid it. */
+export type StoredDismissal = {
+  fingerprint: string
+  title: string
+  reason: string
+  dismissedAt: number
+  revokedAt: number | null
+}
+
 /** A pull request that has a review record or a question: when it was found closed, and when its state was last read. Both are null until read. */
 export type PullRetention = {
   repo: string
@@ -403,6 +412,22 @@ export type WatchStore = NotificationStore & {
   noteHeadSeen(repo: string, number: number, head: string, now: number): number
   /** When PRowlet first saw `head` as the pull request's head, or null when the stored head is another one or none is stored. Writes nothing. */
   headSeenAt(repo: string, number: number, head: string): number | null
+  /**
+   * Records that the owner dismissed one finding (by fingerprint) of the pull request: `dismissed` the first time,
+   * `already` when a live dismissal of that finding exists. The title and the reason are already cleaned.
+   */
+  dismissFinding(input: {
+    repo: string
+    number: number
+    fingerprint: string
+    title: string
+    reason: string
+    now: number
+  }): 'dismissed' | 'already'
+  /** Undoes the live dismissal of a finding (sets `revoked_at`, keeps the row); false when there is none. */
+  revokeDismissal(repo: string, number: number, fingerprint: string, now: number): boolean
+  /** Every dismissal of the pull request's findings, revoked ones too, newest first. */
+  listDismissals(repo: string, number: number): StoredDismissal[]
   /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
   forgetOutcomes(repo: string, number: number, now: number): number
   /**

@@ -2669,7 +2669,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
- localApi.ts         the local API (reads, plus the window's four actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
+ localApi.ts         the local API (reads, plus the window's six actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
  command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
@@ -3035,6 +3035,119 @@ configuration or an unopenable database prints the same lines as every stateful 
 kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
 kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
 
+## `prowlet findings`, `dismiss-finding` and `undismiss-finding` (`command-findings.ts`, `findingDismissals.ts`)
+
+Where this sits: it is the third step of the approval loop. Every review first checks the earlier findings that held the
+approval and carries any it cannot see fixed (the follow-up check, below); a push brings the pull request back for a
+follow-up review (the push follow-up, above). A dismissal is the owner's way to say that one of those findings is not a
+problem, so it stops holding. It is recorded on this Mac only; nothing is written on GitHub until the next review posts.
+
+```text
+ newest review record ──earlierFindingsOf (nothing dismissed)──► every finding that holds the approval ─► F1, F2, ...
+        │                                                         (most severe first; the id is its place in that list)
+ dismissed_findings (live rows, by fingerprint) ──────────────────────────────┐
+        ▼                                                                       ▼
+ prowlet findings ◄── holdingFindingsOf / findingsViewOf ──► the terminal UI's detail screen and GET /api/pull/...
+
+ prowlet dismiss-finding <pull> F2 --reason "..."
+        │ refuses: bad arguments, a blank reason (exit 2) · no record, an unknown id (exit 1)
+        ▼
+   store.dismissFinding ─► addEvent('finding_dismissed') ─► askReview (the same ask as `prowlet review`)
+
+ the next review of that pull request (command-turn.ts):
+   earlierFindingsOf(record, settings, live fingerprints) ─► the dismissed finding is not asked about, not carried
+   panel options `dismissed` (fingerprint ─► time) ─► setAsideDismissed(blocking, dropped, nits)
+        ├─ a standing finding, a refuted or question finding that holds, a nit that was lowered: taken out of its list
+        │   (panel.dismissed keeps it, `held` says where it stood); the gate, the counts and the approval never see it
+        └─ the record keeps it as it stood, so an undo makes it hold again
+   the posted text: "Dismissed by you" (a posted Comment: "Dismissed by @owner") lists it with the day (UTC); the
+   notice names a blocker or a security finding that was dismissed
+```
+
+**Ids.** `holdingFindingsOf` runs `earlierFindingsOf` on the newest record with nothing dismissed and renames `E1`, `E2`,
+... to `F1`, `F2`, ...: the order is the severity order the follow-up pass uses, so an id is stable for as long as that
+record is the newest and the repository's `refuted_holds_approval` and `lowered_holds_approval` do not change. A
+dismissed finding keeps its id and shows its reason and date. A live dismissal whose finding the newest record does not
+have (a later review did not report it) is listed as `D1`, `D2`, ... so it can still be undone; it cannot be dismissed
+again. An id of the wrong shape, or one the pull request does not have, is refused. An id belongs to its own pull request:
+the commands always read the newest record of the pull request named.
+
+**What the owner sees, every refusal** (standard error unless said; the window shows the same sentence):
+
+| Cause | Line | Exit |
+| --- | --- | --- |
+| a missing pull request, id or `--reason`, a flag in the wrong place, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>"` (or the `findings` or `undismiss-finding` usage line) | 2 |
+| a reason that is blank after cleaning | `prowlet: a reason is needed: say why the finding is not a problem (--reason "<text>")` | 2 |
+| a pull request with no review record on this Mac | `prowlet: <repo>#<N> has no review record on this Mac, so it has no findings` | 1 |
+| an id the newest record does not have, or a malformed one | `prowlet: <repo>#<N> has no finding <ID>; `prowlet findings <repo>#<N>` lists them` | 1 |
+| undoing a finding that is not dismissed | `prowlet: <ID> of <repo>#<N> is not dismissed` | 1 |
+| dismissing one that is already dismissed | `<ID> of <repo>#<N> is already dismissed; nothing changed` (stdout) | 0 |
+| a dismissal that went through | `dismissed <ID> of <repo>#<N> on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (stdout, one line) | 0 |
+| a dismissal when the review ask is refused (the repository is not on the allow-list, nothing to queue) | the same, ending `no review could be queued (<the reason>); ask for one with `prowlet review <repo>#<N>``; the dismissal is recorded | 0 |
+| an undo that went through | `undid the dismissal of <ID> of <repo>#<N>: the next review of it holds the approval on it again; nothing changes on GitHub until the next review posts` (no review is queued) | 0 |
+
+A bad configuration or a state database that cannot be opened prints the same lines as every stateful command.
+
+**The reason** is cleaned by `cleanReason`: `cleanLine` (one line, no control or direction characters) cut to 300
+characters, then secrets and home paths replaced. It is stored with the dismissal, shown by `prowlet findings`, the
+terminal UI and the pull request page, and never posted or sent to a model.
+
+**The review it queues** is `askReview`, the body of `prowlet review` taken out into a function on an open store, so the
+pull request is looked at again at the head PRowlet knows as the owner's own ask, under every gate (a review asked for
+again may approve; a dismissal never approves by itself). The command's one line ends with what that ask said. A
+re-decision from the stored review with no model pass would be quicker and cost nothing; it is not built.
+
+**In a review.** `command-turn.ts` reads the live dismissals of the pull request before each review. The set goes to
+`earlierFindingsOf` (so the pass is not asked about a dismissed finding and nothing is carried for it) and, as a map
+from fingerprint to time, to the panel as `dismissed`. At the end of the panel `setAsideDismissed` takes a finding with
+a dismissed fingerprint out of `blocking`, `dropped` (the refuted or question findings that hold) and the lowered nits
+(a plain nit never held, so it is left), and returns them in `PanelResult.dismissed`; a group whose only blocking members
+were set aside is no longer `blocking`. Because they are in none of the lists, the gate, the verdict counts, the
+publication policy and the approval gates never see them. `keptReview.ts` writes them to the review record as they stood
+(`kept` true for a standing finding or a nit, false for a refuted one), so undoing the dismissal makes the next review
+carry them again. `panelVerdict.ts` turns them into `Since.dismissed` (at most 20 listed, the rest counted; most severe
+first; the title and path cleaned; the day as `YYYY-MM-DD` in UTC), `publisher.ts` re-checks them like every other text
+in a publish input (a note that is not already clean, a date that is not a day, an unknown severity, a list over the
+limit or an empty one is a `bad_input`) and writes them under `**Dismissed by you**, so they do not hold the approval:`
+(a posted Comment, which the pull request's author reads, says `Dismissed by @<owner>`); the section stands alone when
+the pull request had no earlier findings, with no "Since the last review" counts. `publishStep.ts` adds one sentence to
+the notice the owner gets: `You dismissed a finding this review met again; it does not hold the approval.`, or with
+counts and, for a blocker or a security finding, `, including a blocker and a security finding`.
+
+**The terminal UI.** The detail screen of a pull request with a review record lists "what holds the approval": each
+finding with its id, the chosen one marked `>`, a dismissed one with its reason and age, and the `D` ones. `[` and `]`
+choose, `x` dismisses the chosen holding finding: the footer becomes `Why is F1 of <pull> not a problem? <text>`, every
+key is text (`q` is not quit; only Ctrl-C leaves), Backspace deletes, Esc cancels, Enter with no text says a reason is
+needed, Enter with text asks `Dismiss F1 of <pull> because "<reason>" on this Mac only? A review of it is queued.
+(y/n)`; `y` runs `dismissFindingCommand` with the same arguments the command line takes. `u` asks before running
+`undismissFindingCommand`. The reason is held in `UiState.reasonInput` and the question in `UiState.confirm`; both close
+when the item leaves the list. `loadSnapshot` reads the record and the dismissals with the store's own reads.
+
+**The local API.** `POST /api/findings/dismiss` with `{ "repository", "number", "id", "reason" }` and
+`POST /api/findings/undismiss` with `{ "repository", "number", "id" }` pass every guard of an action (a session, `Sec-Fetch-Site`
+`same-origin`, a JSON type, the page's own origin; guards 8 and 9 below), then each field is checked: the repository is a
+plain `owner/name`, the number a whole number written without a leading zero, the id `F` or `D` and a number, the reason a
+text of at most 2,000 characters, and any other field is a 400; a pull request the store has never seen is a 404. The
+handler runs the command through `WindowActions.dismissFinding` and `undismissFinding` and answers
+`{ ok, result, message }` as for the other actions (a refusing command is a 422). The pull request page's JSON
+(`/api/pull/...`) gains `findings`: `{ head, holding: [{ id, severity, category, path, title, kind, dismissed: { reason, at } | null }], gone: [{ id, title, reason, at }] }`
+with times as ISO text and no fingerprint, or `null` when the pull request has no record. The window's button is not built;
+it waits for the new window designs.
+
+**What costs what.** A dismissal is one write to the state database and the same queued review as Review again (one
+review's cost, counted against `max_reviews_per_day` like any). The page's read is one extra indexed read of the newest
+record and the dismissals. Nothing here reaches GitHub or reads the token.
+
+Tests: `tests/core/findings-command.test.ts` (the three commands against a real in-memory store: ids, every refusal,
+the reason cleaned and capped, pull requests kept apart, the log lines, GitHub and the token untouched, the window
+actions), `tests/ports/watch-store-dismissals.test.ts` (the table), `tests/core/earlierFindings.test.ts` (a dismissed
+earlier finding does not hold and a re-ask approves; a later review that reports it again sets it aside and approves;
+the posted text and the notice), `tests/core/commands-state.test.ts` (what a review is handed), `tests/core/tui-state.test.ts`,
+`tui-render.test.ts`, `ui-command.test.ts` (the terminal action end to end), `tests/core/localApi.test.ts` (the
+endpoints, the guards, the page's JSON) and `publisher.test.ts` (the dismissed notes are re-checked). Three mutations
+were run by hand against them: ignoring the dismissed set in `earlierFindingsOf`, letting a dismissal on one pull request
+apply to another, and ignoring `revoked_at`; each fails a test.
+
 ## `prowlet tui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
 
 `prowlet ui` is not this: it is another name for `prowlet open` (the window), with the same flags, and takes `--print`, not `--plain`.
@@ -3100,11 +3213,15 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | `r` | not on help | refresh now |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
 | `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
+| `[`, `]` | detail | choose the previous or next finding of the pull request's holding findings, then its dismissals the newest review no longer shows (`findingCursor`); a pull request with none says so |
+| `x` | detail | on the chosen holding finding: opens the reason line (every key is text until Enter or Esc), then asks `y`/`n`, then `dismiss-finding`. On a finding already dismissed: a notice (`u` undoes it) |
+| `u` | detail | on the chosen dismissed finding: asks `y`/`n`, then `undismiss-finding`. On one that is not dismissed: a notice |
 | `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
 | `c` | inbox, detail | `copy` the link |
 | `o` | inbox, detail | the action `open`: the runner reads `open_links_with` from `config.toml` and gives the item's link to `ports.links.open`; the notice says where it opened ("opened in your default browser: <link>"), or the sentence and the link when it could not; when Chrome was missing the notice is the Chrome-not-installed sentence and the link, once |
+| Enter, Esc, Backspace | while a reason is being typed | Enter asks to confirm (a blank reason is refused with a notice), Esc cancels, Backspace deletes; at most 300 characters |
 | `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only when their input arrived after the question was drawn (input chunks are numbered as they arrive, and the number is noted when the question is drawn): a paste such as `dy`, or a `y` typed while a copy or a refresh was still running, is ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
-| `q` | everywhere but a question | quit, exit 0 |
+| `q` | everywhere but a question or a reason being typed | quit, exit 0 |
 | Ctrl-C | everywhere, even a question | quit, exit 130 |
 
 Any other key does nothing and clears the notice. A refresh that drops the selected item closes its question and a
@@ -3189,8 +3306,8 @@ service started with and what config.toml says now:
 | off | unreadable | not affected | off since the start; `config.toml` cannot be read, so whether it is on now is not known | follows `loadConfig`'s own error |
 
 **Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
-reviews, the settings and the GitHub token, and the faces read from it. The window can also do four fixed things (pause,
-resume, review again, dismiss), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
+reviews, the settings and the GitHub token, and the faces read from it. The window can also do six fixed things (pause,
+resume, review again, dismiss, dismiss a finding, undo that), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
 that the same server serves (below); the icon does not exist yet. It runs inside `prowlet start`, beside the loop.
 
 ```text
@@ -3214,25 +3331,26 @@ that the same server serves (below); the icon does not exist yet. It runs inside
                                                                └─ every other /api path: a signed, unexpired session   403 (cookie)
                                                                ▼
                                           GET ─► ApiStore reads ─► views.ts ─► JSON, Cache-Control: no-store
-                                          POST /api/pause | resume | review-again/… | dismiss/…
+                                          POST /api/pause | resume | review-again/… | dismiss/… | findings/dismiss | findings/undismiss
                                               │ Sec-Fetch-Site same-origin (absent is refused)       403 (site)
                                               │ Content-Type application/json                        403 (type)
                                               │ path: plain owner/name, plain number                 404
-                                              │ body exactly {}                                      400, 413
+                                              │ body exactly {}  (a finding action: its four fields)  400, 413
                                               │ the store knows the pull request                     404
                                               ▼ WindowActions (command-window.ts), one at a time
                                           pauseCommand | resumeCommand | reviewCommand | dismissCommand
+                                            | dismissFindingCommand | undismissFindingCommand
                                               ─► the command's last line ─► { ok, result, message }
 ```
 
 The handler holds an `ApiStore`: a `Pick` of the store's read methods (`getState`, `listJobs`, `reviewsOn`, `listUsage`,
 `listRecent`, `listInboxCandidates`, `listSupersedingNotifications`, `listEvents`, `listOutcomes`, `listPullJobs`,
-`changeMark`), so
+`changeMark`, `getLatestReviewRecord`, `listDismissals`), so
 no endpoint can write a setting, the approvals switch or a repository's `publish` or `approve` (the type has no method
 for it), and it holds no token source, so the GitHub token cannot reach a body. The only state it keeps is the one-time codes `POST /api/code` makes, in the handler's memory; a session is a signed cookie and is kept nowhere.
-The four actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
-(`WindowActions`), which `command-window.ts` builds from `pauseCommand`, `resumeCommand`, `reviewCommand` and
-`dismissCommand` (the same functions `prowlet pause`, `resume`, `review` and `dismiss` and the terminal UI call). Each
+The six actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
+(`WindowActions`), which `command-window.ts` builds from `pauseCommand`, `resumeCommand`, `reviewCommand`,
+`dismissCommand`, `dismissFindingCommand` and `undismissFindingCommand` (the same functions `prowlet pause`, `resume`, `review`, `dismiss`, `dismiss-finding` and `undismiss-finding` and the terminal UI call). Each
 runs with an `Io` that keeps what the command printed, and its answer is the command's last line without a leading
 `prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. None of the four reads the GitHub
 token (`dismiss`, `pause` and `resume` only write the state database, and `review` only queues a job; the process that
@@ -3258,7 +3376,7 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
 | 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
 | 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to be a session signed with the install's token and not expired, its MAC compared in constant time | 403, kind `cookie` | the page swaps a code for a session once; the token is not sent again, and the cookie is worthless after 12 hours without use, or once the token is replaced (by sign-out, or by the service when the file goes missing or loses its privacy) |
-| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
+| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`, `/api/findings/dismiss`, `/api/findings/undismiss`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
 | 9 | An action's `Content-Type` is `application/json` (any case, an optional `; charset=...`) | 403, kind `type` | a cross-site HTML form can send only a form, multipart or text type, so it can never be a JSON body, and a script that sends JSON from another site needs a preflight that nothing answers |
 
 Guards 1 to 4 run before any route, body read or token check, so a refused request reads nothing and learns the caller
@@ -3976,6 +4094,8 @@ pass. Under `all` the trace's candidates count, as every refuted finding holds t
 - Its budget is its weight's share of what the lenses left; it is not reserved ahead of them.
 
 ## The follow-up check (`earlierFindings.ts`, `panel.ts`)
+
+A finding the owner dismissed on the pull request is left out at the start: `earlierFindingsOf` takes the set of live dismissed fingerprints as its third argument, so such a finding is not asked about and not carried. `setAsideDismissed` does the same for a finding of the review itself, at the end of the panel; see `prowlet findings`, `dismiss-finding` and `undismiss-finding`, above.
 
 A review of a pull request that has an earlier PRowlet review record checks that review's findings before it says
 anything new. The check is part of the full review, never a replacement for it: every review reads the whole head, and an

@@ -240,11 +240,35 @@ export function redactionClause(redactions: number, kinds: RedactionKinds): stri
   return `${what} replaced with markers (${list}).`
 }
 
-/** The owner's one line about the earlier findings of the pull request: how many are fixed and how many are still open. */
-const sinceClause = (p: Pick<Plan, 'since'>): string =>
-  p.since === undefined
-    ? ''
-    : `Since the last review: fixed ${sinceCounts(p.since).fixed}, still open ${sinceCounts(p.since).open}.`
+/**
+ * The owner's one line about the earlier findings of the pull request: how many are fixed and how many are still open,
+ * and the findings of this review the owner had dismissed (a blocker or a security finding is named as such).
+ */
+const sinceClause = (p: Pick<Plan, 'since'>): string => {
+  if (p.since === undefined) return ''
+  const counts = sinceCounts(p.since)
+  const earlier =
+    counts.fixed + counts.open === 0
+      ? ''
+      : `Since the last review: fixed ${counts.fixed}, still open ${counts.open}.`
+  return [earlier, dismissedClause(p.since)].filter((part) => part !== '').join(' ')
+}
+
+/** What the owner is told of the findings they dismissed that this review met again: how many, and any blocker or security finding by name. */
+function dismissedClause(since: Since): string {
+  const listed = since.dismissed ?? []
+  const total = listed.length + (since.moreDismissed ?? 0)
+  if (total === 0) return ''
+  const blockers = listed.filter((entry) => entry.severity === 'blocker').length
+  const security = listed.filter((entry) => entry.security).length
+  const named = [
+    ...(blockers > 0 ? [blockers === 1 ? 'a blocker' : `${blockers} blockers`] : []),
+    ...(security > 0
+      ? [security === 1 ? 'a security finding' : `${security} security findings`]
+      : []),
+  ]
+  return `You dismissed ${total === 1 ? 'a finding' : `${total} findings`} this review met again${named.length === 0 ? '' : `, including ${named.join(' and ')}`}; ${total === 1 ? 'it does' : 'they do'} not hold the approval.`
+}
 
 /** The sentence that says a finding the checks rated on both sides of the nit line was counted, not handed over. */
 const splitClause = (p: Plan): string => {

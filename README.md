@@ -19,6 +19,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Day to day](#day-to-day)
 - [The inbox and its JSON](#the-inbox-and-its-json)
 - [Dismissing an item](#dismissing-an-item)
+- [Dismissing a finding](#dismissing-a-finding)
 - [The terminal UI](#the-terminal-ui)
 - [The window](#the-window)
 - [How links open](#how-links-open)
@@ -278,6 +279,7 @@ refuted or lowered to a nit counts too when your `refuted_holds_approval` or `lo
 hold the approval, and a review that stops before any pass (a cut-off diff, a file list that does not match) carries
 every earlier finding as still open. At most 50 earlier findings, the most severe first, are put to the pass; the rest
 are carried without asking, and the posted list names at most 50 and says "and N more".
+A finding you dismissed on that pull request (see [Dismissing a finding](#dismissing-a-finding)) is left out of all of this: it is not asked about and not carried.
 
 Asking for a review again (`prowlet review`, or Review again in the window) runs this same check at the same commit: a
 second opinion. When every earlier finding that blocks is a cited fix and nothing new stops the approval, the review may
@@ -619,6 +621,55 @@ is waiting it says `nothing to dismiss for acme/api#412: no item of it is waitin
 argument prints the usage line and exits 2. A notice about PRowlet itself (the breaker, the usage limit, GitHub
 answering as another account) cannot be dismissed: it clears when the condition clears, and the command says so.
 
+## Dismissing a finding
+
+A finding that holds a pull request's approval can be wrong, or not worth fixing. `prowlet findings acme/api#412` lists
+the ones that hold it in the newest review, each with a short id (`F1`, `F2`, ... in the order printed, most severe
+first, the same for as long as that review is the newest). `prowlet dismiss-finding` marks one as not a problem by your
+decision; `prowlet undismiss-finding` takes that back.
+
+```text
+$ prowlet findings acme/api#412
+acme/api#412: 2 of 2 findings hold the approval in its newest review (head 3fa91c0)
+  F1  major  src/upload.ts  The retry charges twice
+  F2  minor  src/upload.ts  The loop skips the last row
+
+$ prowlet dismiss-finding acme/api#412 F2 --reason "the last row is a footer by design"
+dismissed F2 of acme/api#412 on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: queued acme/api#412 (head 3fa91c0) to be reviewed again: it is reviewed when the next review may start
+
+$ prowlet findings acme/api#412
+acme/api#412: 1 of 2 findings hold the approval in its newest review (head 3fa91c0)
+  F1  major  src/upload.ts  The retry charges twice
+  F2  minor  src/upload.ts  The loop skips the last row
+      dismissed by you 2026-12-09 10:05: the last row is a footer by design
+```
+
+What a dismissal does, for that pull request only:
+
+- The finding stops holding the approval. The next review does not carry it from the earlier review, and a finding of
+  that review with the same fingerprint (the same file, category and title) does not hold either; the review still
+  posts it, under "Dismissed by you" with the day you dismissed it, so nothing is hidden. Your reason stays on this
+  Mac and is never posted.
+- It queues a review of the head PRowlet knows, exactly as Review again does (`prowlet review`), so the pull request can
+  be approved without waiting for a push. That review runs under every gate and setting an approval needs; a dismissal
+  never approves by itself. (Re-deciding from the stored review with no model pass is a later improvement.)
+- A security finding or a blocker can be dismissed too. The posted text lists it as dismissed, and the notice you get
+  names it ("You dismissed a blocker ...").
+- It is recorded in PRowlet's own state database with your reason, cleaned to one line, with secrets and home paths
+  replaced and cut to 300 characters. Nothing is written on GitHub until the next review posts. Each dismissal and each
+  undo is a line in `prowlet log`.
+
+`prowlet undismiss-finding acme/api#412 F2` undoes it: the next review holds the approval on that finding again. A
+dismissal whose finding the newest review no longer reports is listed by `prowlet findings` as `D1`, `D2`, ... under
+"dismissed, and not in the newest review", and `prowlet undismiss-finding acme/api#412 D1` undoes that one.
+
+Refusals, each on standard error: a missing or blank `--reason`, or a wrong set of arguments, prints the usage line and
+exits 2; a pull request with no review record on this Mac, or an id it does not have (an id belongs to its own pull
+request), exits 1 and says which; dismissing a finding that is already dismissed changes nothing; undoing one that is
+not dismissed exits 1. In the terminal UI, open a pull request and press `[` or `]` to choose a finding, `x` to dismiss
+it (type why on one line, press Enter, then answer `y`/`n`) and `u` to undo (asks `y`/`n`); the window's button follows
+the new window designs and calls the local API below.
+
 ## The terminal UI
 
 `prowlet tui` is everything the other commands show, in one full-screen terminal you can move around in. It needs a real
@@ -656,6 +707,9 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
 | `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`: a head that was already reviewed is queued again and the notice says so (a head PRowlet approved stays as it is); the list and the detail then show "Queued for review" and "Reviewing now" |
+| `[` / `]` | on a pull request: choose the previous or next finding of the ones that hold its approval |
+| `x` | on a pull request: dismiss the chosen finding: type why it is not a problem, press Enter, then `y`/`n`; the same as `prowlet dismiss-finding`, which also queues a review |
+| `u` | on a pull request: undo the dismissal of the chosen finding (asks `y`/`n`); the same as `prowlet undismiss-finding` |
 | `c` | copy the pull request link with `pbcopy`; when that fails it shows the link instead |
 | `o` | open the pull request link where `open_links_with` says (your default browser unless set); when it cannot, it shows the link instead |
 | `q`, Ctrl-C | quit |
@@ -806,7 +860,7 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
 ## The local API (for the window and the menu bar)
 
 This is what the window (above) reads, and what the menu-bar icon described under "Coming next" will. While `prowlet start`
-(or the background service) runs, it answers JSON on your own machine (read-only apart from four actions, below), from the same records as `prowlet inbox`.
+(or the background service) runs, it answers JSON on your own machine (read-only apart from six actions, below), from the same records as `prowlet inbox`.
 
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
@@ -823,11 +877,16 @@ This is what the window (above) reads, and what the menu-bar icon described unde
   cookie, every `/api` request is refused. `/api/settings` shows the settings read only, never a token, a path or the
   address of a webhook.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
-- **Read only, apart from four actions:** nothing in it changes a setting, the approvals switch or what a repository
+- **Read only, apart from six actions:** nothing in it changes a setting, the approvals switch or what a repository
   publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,
   `POST /api/review-again/<owner>/<repo>/<number>` and `POST /api/dismiss/<owner>/<repo>/<number>`: each runs the same
   command as `prowlet pause`, `resume`, `review` and `dismiss`, needs the session, the page's own origin and a JSON
-  body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`.
+  body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`. The other two,
+  `POST /api/findings/dismiss` and `POST /api/findings/undismiss`, take a JSON body
+  `{ "repository": "acme/api", "number": 412, "id": "F2", "reason": "..." }` (no `reason` to undo; any other field is
+  refused), run `prowlet dismiss-finding` and `undismiss-finding`, and answer the same way; `GET /api/pull/<owner>/<repo>/<number>`
+  gains `findings`: the holding findings with their ids and whether each is dismissed (and why, and when), and the
+  dismissals the newest review no longer shows.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no
   local API and opens no port, makes no `window-token` file (and removes one an earlier start left), `prowlet open` says in one
   sentence that the window is switched off and how to switch it on, and `prowlet status` and `prowlet doctor` show

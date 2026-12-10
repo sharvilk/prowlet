@@ -19,7 +19,13 @@ import type { ParsedDiff } from './diffParse.js'
 import { CATEGORIES, NO_SIGNALS, SEVERITIES, isAboveNit, scrubText } from './findings.js'
 import type { Category, Severity } from './findings.js'
 import type { FollowupAnswer } from './passOutput.js'
-import type { EarlierEntry, EarlierStatus, LensName, PanelFinding } from './panelResult.js'
+import type {
+  DismissedFinding,
+  EarlierEntry,
+  EarlierStatus,
+  LensName,
+  PanelFinding,
+} from './panelResult.js'
 import { loweredNitsHold, refutedTraceHolds } from './publication-policy.js'
 import type { StoredReviewRecord } from './watch-ports.js'
 
@@ -143,7 +149,7 @@ export type HoldSettings = {
  * findings above a nit that stood, the questions, the findings the verifier refuted when `refuted_holds_approval` says a
  * refuted one still holds (the publication policy's own rule), and the nits a correction lowered when
  * `lowered_holds_approval` says they hold. Each fingerprint is listed once, most severe first. A fingerprint in
- * `dismissed` is left out (nothing dismisses a finding yet, so callers pass none).
+ * `dismissed` (the live dismissals of this pull request) is left out.
  */
 export function earlierFindingsOf(
   record:
@@ -412,4 +418,33 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
     if (earlier.lens === 'security' || earlier.lens === 'intent') same.lens = earlier.lens
   }
   return out
+}
+
+/**
+ * Takes out of the lists the findings whose fingerprint the owner dismissed on this pull request (`dismissed` maps a
+ * fingerprint to when it was dismissed): a standing finding, a refuted or question finding that holds, and a nit the
+ * correction lowered (the ones that can hold an approval). They no longer hold it; they are returned with where they
+ * stood, so the review still lists them as dismissed and the record keeps them.
+ */
+export function setAsideDismissed(
+  lists: ReviewLists,
+  dismissed: ReadonlyMap<string, number> | undefined,
+): { lists: ReviewLists; aside: DismissedFinding[] } {
+  if (dismissed === undefined || dismissed.size === 0) return { lists, aside: [] }
+  const aside: DismissedFinding[] = []
+  const keep = (list: readonly PanelFinding[], held: DismissedFinding['held']): PanelFinding[] =>
+    list.filter((finding) => {
+      const at = dismissed.get(fingerprintOfFinding(finding))
+      if (at === undefined || (held === 'nit' && finding.lowered !== true)) return true
+      aside.push({ finding, held, at })
+      return false
+    })
+  return {
+    lists: {
+      blocking: keep(lists.blocking, 'blocking'),
+      dropped: keep(lists.dropped, 'dropped'),
+      nits: keep(lists.nits, 'nit'),
+    },
+    aside,
+  }
 }

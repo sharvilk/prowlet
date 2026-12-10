@@ -44,9 +44,9 @@
 
 import { foldDuplicates } from './foldDuplicates.js'
 import type { SamePair } from './foldDuplicates.js'
-import { MAX_SINCE_LISTED, asCleanedFinding } from './publisher.js'
-import type { CleanedFinding, PublishFindings, Since } from './publisher.js'
-import { scrubText } from './findings.js'
+import { MAX_DISMISSED_LISTED, MAX_SINCE_LISTED, asCleanedFinding } from './publisher.js'
+import type { CleanedFinding, DismissedNote, PublishFindings, Since } from './publisher.js'
+import { SEVERITIES, scrubText } from './findings.js'
 import type { Finding } from './findings.js'
 import { inconsistencies } from './panelResult.js'
 import type { PanelFinding, PanelResult } from './panelResult.js'
@@ -174,7 +174,8 @@ const EARLIER_STATUSES: readonly string[] = ['fixed', 'still', 'unsure']
  */
 function sinceOf(panel: PanelResult): Since | null | undefined {
   const entries = panel.earlier?.entries ?? []
-  if (entries.length === 0) return null
+  const dismissed = dismissedNotes(panel)
+  if (entries.length === 0 && dismissed.length === 0) return null
   const fixed: { title: string; cited: string }[] = []
   const open: { title: string; status: 'still' | 'unsure' }[] = []
   for (const entry of entries) {
@@ -194,12 +195,36 @@ function sinceOf(panel: PanelResult): Since | null | undefined {
   if (open.length > carried || unsure > questions + panel.blocking.length) return undefined
   const listedOpen = open.slice(0, MAX_SINCE_LISTED)
   const listedFixed = fixed.slice(0, MAX_SINCE_LISTED - listedOpen.length)
+  const listedDismissed = dismissed.slice(0, MAX_DISMISSED_LISTED)
   return {
     fixed: listedFixed,
     open: listedOpen,
     moreFixed: fixed.length - listedFixed.length,
     moreOpen: open.length - listedOpen.length,
+    ...(listedDismissed.length === 0
+      ? {}
+      : {
+          dismissed: listedDismissed,
+          moreDismissed: dismissed.length - listedDismissed.length,
+        }),
   }
+}
+
+/** The findings of this review the owner had dismissed, as the body lists them: the most severe first, each with the day it was dismissed (UTC). */
+function dismissedNotes(panel: PanelResult): DismissedNote[] {
+  const line = (text: string, fallback: string): string => {
+    const done = scrubText(text, 'line')
+    return done === null || done.text === '' ? fallback : done.text
+  }
+  return (panel.dismissed ?? [])
+    .map(({ finding, at }): DismissedNote => ({
+      severity: finding.severity,
+      path: line(finding.path, 'a file'),
+      title: line(finding.title, 'a finding'),
+      date: new Date(at).toISOString().slice(0, 10),
+      security: finding.lens === 'security',
+    }))
+    .sort((a, b) => SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity))
 }
 
 const unique = (paths: readonly string[]): string[] => [...new Set(paths)]

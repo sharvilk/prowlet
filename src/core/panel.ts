@@ -46,6 +46,7 @@ import type { ParsedDiff } from './diffParse.js'
 import {
   askedOf,
   carryEarlier,
+  setAsideDismissed,
   fateOf,
   fixStands,
   forFollowup,
@@ -150,6 +151,11 @@ export type PanelOptions = {
    * pass checks each one at this commit, and the ones it does not cite as fixed stay in this review's findings.
    */
   earlier?: readonly EarlierFinding[]
+  /**
+   * The fingerprints of the findings the owner dismissed on this pull request, each with the time it was dismissed. A
+   * finding of this review with one of them does not hold the approval: it is set aside in `dismissed`.
+   */
+  dismissed?: ReadonlyMap<string, number>
 }
 
 export const DEFAULT_PANEL_OPTIONS: PanelOptions = {
@@ -1140,8 +1146,19 @@ async function runPasses(
     dropped,
     nits: all.filter((finding) => !isAboveNit(finding.severity)),
   })
-  blocking = carried.blocking
-  dropped = carried.dropped
+  const aside = setAsideDismissed(carried, options.dismissed)
+  blocking = aside.lists.blocking
+  dropped = aside.lists.dropped
+  if (aside.aside.length > 0) {
+    // A group that held only because of a dismissed finding no longer holds.
+    const standing = new Set(blocking.map((finding) => finding.id))
+    const parked = new Set(dropped.map((finding) => finding.id))
+    groups = groups.map((group) =>
+      group.status !== 'blocking' || group.members.some((id) => standing.has(id))
+        ? group
+        : { ...group, status: group.members.every((id) => parked.has(id)) ? 'dropped' : 'clear' },
+    )
+  }
   const coverage = coverageOf(coverageCalls)
   return {
     ok: true,
@@ -1150,7 +1167,7 @@ async function runPasses(
       ...gateFacts,
       head: request.commit,
       blocking,
-      nits: carried.nits,
+      nits: aside.lists.nits,
       dropped,
       groups,
       coverage,
@@ -1168,6 +1185,7 @@ async function runPasses(
       costUsd: spentUsd,
       signals,
       ...(settled.entries.length === 0 ? {} : { earlier: { entries: settled.entries } }),
+      ...(aside.aside.length === 0 ? {} : { dismissed: aside.aside }),
     }),
   }
 }

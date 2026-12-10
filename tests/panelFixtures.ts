@@ -56,6 +56,8 @@ export type PanelRunSpec = {
   fileListMismatch?: boolean
   /** How the follow-up check settled the earlier findings; the findings that stayed open are given in `kept` and the questions in `unexamined`. */
   earlier?: EarlierOutcome
+  /** Findings of this review the owner had dismissed: set aside, in none of the lists, each with the time it was dismissed. */
+  dismissed?: { finding: Finding; at: number; lens?: LensName }[]
 }
 
 const asPanelFinding = (
@@ -162,6 +164,15 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
     costUsd: 0.2,
     signals: spec.signals ?? NO_SIGNALS,
     ...(spec.earlier === undefined ? {} : { earlier: spec.earlier }),
+    ...(spec.dismissed === undefined
+      ? {}
+      : {
+          dismissed: spec.dismissed.map((d) => ({
+            finding: asPanelFinding(d.finding, 'confirmed', d.lens ?? 'correctness'),
+            held: 'blocking' as const,
+            at: d.at,
+          })),
+        }),
   })
   return { panel, diff }
 }

@@ -20,6 +20,7 @@
 // The state database's `windowStatus` is what `prowlet status` and `doctor` read, from their own process.
 
 import { dismissCommand } from './command-dismiss.js'
+import { dismissFindingCommand, undismissFindingCommand } from './command-findings.js'
 import { pauseCommand, resumeCommand } from './command-pause.js'
 import { reviewCommand } from './command-review.js'
 import type { CommandContext, Handler } from './commands.js'
@@ -42,7 +43,7 @@ const ANSWER_MAX = 400
  * sit beside the old stored login until the next pass. So the context given to the handlers has a `pinAccount`
  * that does nothing. This is safe because pause, resume and dismiss only read the clock and write the state
  * database, and review makes one read-only GitHub call (whether PRowlet's draft is still pending) with the
- * service's own port and stored login, which change together in `turn()`. An action therefore still runs when
+ * service's own port and stored login, which change together in `turn()`. Dismissing a finding reads and writes the state database and then makes the same ask as `review`. An action therefore still runs when
  * config.toml names another account than the one the service runs with, and never pairs a new token with the old
  * login.
  */
@@ -72,6 +73,9 @@ export function windowActions(serviceContext: CommandContext): WindowActions {
     resume: () => run(resumeCommand, []),
     reviewAgain: (repo, number) => run(reviewCommand, [`${repo}#${number}`]),
     dismiss: (repo, number) => run(dismissCommand, [`${repo}#${number}`]),
+    dismissFinding: (repo, number, id, reason) =>
+      run(dismissFindingCommand, [`${repo}#${number}`, id, '--reason', reason]),
+    undismissFinding: (repo, number, id) => run(undismissFindingCommand, [`${repo}#${number}`, id]),
   }
 }
 

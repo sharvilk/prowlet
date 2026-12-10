@@ -26,6 +26,7 @@ import type {
   PullRetention,
   RepoPin,
   SaveResult,
+  StoredDismissal,
   StoredOutcome,
   StoredReviewRecord,
   WatchStore,
@@ -444,6 +445,24 @@ export const MIGRATIONS: readonly string[] = [
     last_read_at INTEGER NOT NULL,
     PRIMARY KEY (repo, number)
   );
+  `,
+  // Version 18: findings the owner dismissed. One row per dismissal of one finding (its fingerprint: path, category
+  // and normalised title) of one pull request, with the finding's title as it was shown, the owner's reason and the
+  // time. An undo sets `revoked_at` and keeps the row; nothing is deleted. Only one live (not revoked) row may exist
+  // for a finding of a pull request, so asking twice is one dismissal.
+  `
+  CREATE TABLE dismissed_findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    repo TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    title TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    dismissed_at INTEGER NOT NULL,
+    revoked_at INTEGER
+  );
+  CREATE INDEX dismissed_findings_by_pull ON dismissed_findings (repo, number, id);
+  CREATE UNIQUE INDEX dismissed_findings_live ON dismissed_findings (repo, number, fingerprint) WHERE revoked_at IS NULL;
   `,
 ]
 
@@ -1732,6 +1751,74 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         number,
       )
       return row !== undefined && row['head_sha'] === head ? (row['first_seen_at'] as number) : null
+    },
+
+    dismissFinding(input) {
+      checkRepo(input.repo)
+      checkNumber(input.number)
+      checkNow(input.now)
+      if (typeof input.fingerprint !== 'string' || input.fingerprint === '') {
+        throw new StoreError('the fingerprint must be a non-empty string')
+      }
+      if (
+        typeof input.title !== 'string' ||
+        typeof input.reason !== 'string' ||
+        input.reason === ''
+      ) {
+        throw new StoreError('a dismissal needs a title and a reason')
+      }
+      return transaction(() => {
+        const live = get(
+          'SELECT id FROM dismissed_findings WHERE repo = ? AND number = ? AND fingerprint = ? AND revoked_at IS NULL',
+          input.repo,
+          input.number,
+          input.fingerprint,
+        )
+        if (live !== undefined) return 'already'
+        run(
+          `INSERT INTO dismissed_findings (repo, number, fingerprint, title, reason, dismissed_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          input.repo,
+          input.number,
+          input.fingerprint,
+          input.title,
+          input.reason,
+          input.now,
+        )
+        return 'dismissed'
+      })
+    },
+
+    revokeDismissal(repo, number, fingerprint, now) {
+      checkRepo(repo)
+      checkNumber(number)
+      checkNow(now)
+      return (
+        run(
+          `UPDATE dismissed_findings SET revoked_at = ?
+           WHERE repo = ? AND number = ? AND fingerprint = ? AND revoked_at IS NULL`,
+          now,
+          repo,
+          number,
+          fingerprint,
+        ) > 0
+      )
+    },
+
+    listDismissals(repo, number) {
+      checkRepo(repo)
+      checkNumber(number)
+      return all(
+        'SELECT * FROM dismissed_findings WHERE repo = ? AND number = ? ORDER BY id DESC',
+        repo,
+        number,
+      ).map((row): StoredDismissal => ({
+        fingerprint: row['fingerprint'] as string,
+        title: row['title'] as string,
+        reason: row['reason'] as string,
+        dismissedAt: row['dismissed_at'] as number,
+        revokedAt: nullable(row['revoked_at']),
+      }))
     },
 
     forgetOutcomes(repo, number, now) {
