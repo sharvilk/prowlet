@@ -51,6 +51,7 @@ describe('help', () => {
         'open',
         'ui',
         'window',
+        'menubar',
         'queue',
         'usage',
         'review',

@@ -24,7 +24,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [The window](#the-window)
 - [How links open](#how-links-open)
 - [The local API (for the window and the menu bar)](#the-local-api-for-the-window-and-the-menu-bar)
-- [Coming next: the menu bar](#coming-next-the-menu-bar)
+- [The menu bar](#the-menu-bar)
 - [Coming next: a published comparison](#coming-next-a-published-comparison)
 - [Stop and remove](#stop-and-remove)
 - [License](#license)
@@ -68,7 +68,8 @@ prowlet init
 
 `init` checks that `git`, `gh` and `claude` are ready (it writes nothing if one check fails), lists the repositories
 behind your recent review requests and asks which to review, then installs the background service, which starts at
-login. To configure without installing the service, run `prowlet init --no-service`. It also sets the GitHub
+login. To configure without installing the service, run `prowlet init --no-service`. On a Mac it then offers the owl in
+your menu bar (see [The menu bar](#the-menu-bar); `prowlet init --no-menubar` skips the question). It also sets the GitHub
 account PRowlet acts as to the one `gh` has active (see "Which GitHub account" below) and tells you which one. If `gh` names no account it can use
 (it is signed in only through `GH_TOKEN` or `GITHUB_TOKEN`, or it is too old to list its accounts), `init` stops, writes
 nothing and tells you to run `gh auth login` and try again.
@@ -486,6 +487,7 @@ the calendar day in your time zone; the last 7 days and `--days N` are rolling w
 | `prowlet tui` | the whole of PRowlet in a full-screen terminal: inbox, one pull request, activity, and the actions below (`--plain` for no colour) |
 | `prowlet window sign-out` | signs every open PRowlet window out at once (see [The window](#the-window)) |
 | `prowlet open` | opens the PRowlet window (see [The window](#the-window)); `--print` prints its one-use address instead. `prowlet ui` is another name for it |
+| `prowlet menubar install\|remove\|status` | the owl in the macOS menu bar (see [The menu bar](#the-menu-bar)); `init` offers it |
 | `prowlet restart` | restarts the background service, whatever version it is (after an update, or a change to `config.toml`); it says so when no service is installed |
 | `prowlet dismiss <owner/repo#N \| id>` | take an item off "needs you" on this Mac only; nothing changes on GitHub |
 | `prowlet usage` | what each review used of your Claude: tokens and API-equivalent dollars (`--today`, `--days N`, `--all`, `--json`) |
@@ -899,7 +901,7 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
 
 ## The local API (for the window and the menu bar)
 
-This is what the window (above) reads, and what the menu-bar icon described under "Coming next" will. While `prowlet start`
+This is what the window (above) reads. The menu bar owl (see [The menu bar](#the-menu-bar)) reads the same records through `prowlet` itself, not through this port. While `prowlet start`
 (or the background service) runs, it answers JSON on your own machine (read-only apart from six actions, below), from the same records as `prowlet inbox`.
 
 ```text
@@ -943,51 +945,65 @@ This is what the window (above) reads, and what the menu-bar icon described unde
 - **How it is guarded and what every endpoint returns** is written up in `src/core/README.md` of the source
   repository, and the threat model in its `SECURITY.md`.
 
-## Coming next: the menu bar
+## The menu bar
 
-**Planned, not in any release yet** (the window and its local API, above, exist). PRowlet keeps one background service, and everything you see reads the same data
-from it:
-
-```text
-            PRowlet service: one brain (reviews, settings, your GitHub token)
-                          │ the same data to every face
-         ┌────────────────┴──────────────────────┐
-  the terminal = the whole of PRowlet      the PRowlet window = a viewer
-  init · settings · inbox · one pull       see everything · open in your browser
-  request · pause and resume               settings shown read-only, with
-                                           "Change settings in the terminal"
-  menu-bar or tray icon: what needs you, at a glance ─ "Open PRowlet" ─► the window
-```
-
-The planned menu, with invented example repositories:
+**On macOS, from `prowlet init`.** An owl in the menu bar shows at a glance whether anything needs you, and two clicks
+reach any pull request that does. It is a bonus: `prowlet status`, the window and the terminal work the same without it,
+and quitting it never stops a review.
 
 ```text
- menu bar:  [PRowlet owl] 2                           ← the icon and its count: is anything waiting?
- ┌─────────────────────────────────────────────────┐
- │ Running · 7 of 10 reviews today                 │ ← click: opens the window
- │ Needs you (2)                                   │
- │  acme/api #412 · Too big to review in full  2 h │ ← click: opens that pull request in your browser
- │  acme/web #58 · Sensitive files · draft ready   │
- │ Recent                                          │
- │  Approved · acme/auth #31              12 min   │
- │ Open PRowlet                               ⌘O   │ ← the window
- │ Pause reviewing                                 │
- │ Quit (reviews keep running)                     │
- └─────────────────────────────────────────────────┘
+ menu bar:  [PRowlet owl] 2                              ← the icon and its count: is anything waiting?
+ ┌──────────────────────────────────────────────────────┐
+ │ Running · 7 of 10 reviews today                      │ ← click: opens the window
+ │ Needs you (2)                                        │
+ │  acme/api #412 · Too big to review in full · 2 h     │ ← click: opens that pull request in your browser
+ │  acme/web #58 · Sensitive files · draft ready · 2 h  │
+ │ Recent                                               │
+ │  Approved · acme/auth #31 · 12 min                   │
+ │ Open PRowlet                                      ⌘O │ ← the window
+ │ Pause reviewing                                      │ ← "Resume reviewing" while paused
+ │ Quit (reviews keep running)                          │
+ └──────────────────────────────────────────────────────┘
 ```
 
-- **The terminal stays the whole of PRowlet.** Setup (`prowlet init`), every setting and every command keep working,
-  with or without a window, over SSH too.
-- **A menu-bar or tray icon on macOS, Windows and Linux** shows at a glance whether anything needs you. A row opens that
-  pull request in your browser, and "Open PRowlet" opens the window. `prowlet init` sets it up with tools your system
-  already has: nothing to download, nothing to sign, no new dependency. On GNOME without a tray extension, setup says so,
-  and the window and the terminal still work.
-- **Later, in the window:** posting the draft, and the private draft's findings (pause and resume, review again and
-  dismiss are already there). Settings stay in the terminal.
-- **Where links open:** setup asks where you are signed in to GitHub (your default browser, a Chrome profile, Chrome
-  incognito, or a command of your own), and every link PRowlet opens goes there.
+The example uses invented repositories. The owl has a picture per state, and each is a different shape, never a colour
+or a movement alone: the plain face when nothing needs you, a dot when something does (the count is written beside
+it), narrowed eyes while a review runs, closed eyes while reviewing is paused, and crossed eyes when something is wrong.
+Its spoken name, for VoiceOver, says the same in words ("PRowlet, 2 pull requests need you").
+
+```bash
+prowlet menubar install
+prowlet menubar status
+prowlet menubar remove
+```
+
+`install` builds it and starts it at login (`init` offers this), `status` says whether it is installed, current and
+running, and `remove` stops it and deletes it; reviews are not affected by any of them.
+
+- **Nothing to download or sign up for.** PRowlet writes a small AppleScript and compiles it on your Mac with `osacompile`,
+  which macOS already has, signs it with an ad-hoc signature (`codesign -s -`, no developer account) and starts it with
+  a launchd user agent at login. The app lives in `~/.prowlet/menubar/PRowlet.app` and the agent file is
+  `~/Library/LaunchAgents/dev.prowlet.menubar.plist`. If macOS asks, allow PRowlet under System Settings > Menu Bar.
+- **It stores nothing and computes nothing.** Every 30 seconds it asks `prowlet` for the menu, which reads the same
+  state `prowlet inbox` reads, and draws what comes back: the icon, the count and its spoken name at once, the rows
+  each time you open the menu (so an open menu never changes under you or under VoiceOver). A command that does not
+  answer in 10 seconds is ended, and the owl says "Can't reach PRowlet" until the next try. When something moves into
+  needs-you, or a problem starts, it also announces it once. That VoiceOver speaks an announcement posted from a menu-bar
+  app like this one has not been verified yet, and neither has the "Allow in the Menu Bar" prompt macOS may show the
+  first time. A click runs the same commands you would: `prowlet open`,
+  `prowlet pause`, `prowlet resume`, and, for a pull request, a link opened where `open_links_with` says. Only
+  `https://github.com/<owner>/<repo>/pull/<number>` is ever opened.
+- **Your settings apply.** With `[window] enabled = false` the status line says the window is off and no row opens it;
+  the rest of the menu works. Quit ends only the owl until the next login.
+- **If it cannot read PRowlet** it says "Can't reach PRowlet" with a problem owl and still offers Quit. Run
+  `prowlet doctor` (it reports the menu bar) or `prowlet menubar status`.
+- **Windows and Linux** answer `prowlet menubar install` with "the menu bar is not built yet on this system" and nothing
+  is changed. Planned for later versions.
+- **Where links open:** every link PRowlet opens goes where `open_links_with` says (see [How links open](#how-links-open)).
 - **Notifications:** macOS does not let an unsigned app show pop-up notifications, so on macOS the icon's count is the
   signal.
+- **Coming with the window redesign:** posting the private draft from the window, and the draft's findings (pause and
+  resume, review again and dismiss are already there). Settings stay in the terminal.
 
 ## Coming next: a published comparison
 
@@ -1001,6 +1017,9 @@ The planned menu, with invented example repositories:
 prowlet service remove
 npm rm -g prowlet
 ```
+
+`prowlet menubar remove` takes the menu bar owl out the same way (`init` installed it on a Mac); it is separate, so removing
+the service leaves it in place and the other way round.
 
 PRowlet keeps its files in `~/.prowlet` (or in the folder named by `PROWLET_HOME`): `config.toml`, the state
 database `state.db`, `prowlet.log` and `clones/`. Neither command above deletes that folder; delete it by hand to

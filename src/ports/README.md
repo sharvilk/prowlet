@@ -16,6 +16,28 @@ implementations that touch the machine. The older ports (clock, random, process,
  watch-runner.ts: pass ─► wait (GitHub's interval, or back-off) ─► pass ...   until told to stop
 ```
 
+## menubar.ts: the menu bar applet's files
+
+`nodeAppletFiles({ tiles })` is the file side of the macOS menu bar (how it all works: [../core/README.md](../core/README.md),
+"The menu bar"). `addResources(bundle)` copies the owl pictures (the built package's `dist/menubar-tiles`, a folder the build
+puts beside `dist/ports`; `src/menubar-tiles` in a test) into `<bundle>/Contents/Resources/tiles` and writes the marker
+`written-by-prowlet`; it rejects when the pictures are missing. Every method after it takes the state folder, and works
+in its `menubar` folder, whose real path is the only place it will move or delete anything. A link anywhere on the way is
+refused, so what it points at is never touched.
+
+- `removeBundle(bundle, stateFolder)` deletes only PRowlet's own app: the path must be `PRowlet.app` directly inside
+  `<state folder>/menubar`, a real folder that holds the marker (read again just before the delete). A bundle that is not
+  there is not an error.
+- `swapIn(stateFolder)` moves `menubar/build/PRowlet.app` (which must hold the marker) to `menubar/PRowlet.app`. The old
+  app waits in `menubar/previous/` meanwhile, outside the build folder; when the second move fails the first is undone.
+  When that fails too the old app stays in `previous/` and the call rejects with `OldAppKept`, naming it; the next swap puts a
+  leftover one back when nothing is in its place. Afterwards `previous/` and `build/` are removed.
+- `clearBuild(stateFolder)` deletes `menubar/build`, but only an empty one or one that holds the marker file PRowlet puts
+  there first; any other folder at that path is refused and left.
+- `lock(stateFolder)` takes `menubar/install.lock` (a file created exclusively, holding the process id) and returns the
+  function that releases it, or null while another live process holds it. A lock whose process is gone, or that is
+  older than ten minutes, is taken over; the release deletes the file only while it still names this process.
+
 ## github-http.ts
 
 `githubHttp({ tokens })` returns the read-only port. It sends `GET` to `https://api.github.com` with
