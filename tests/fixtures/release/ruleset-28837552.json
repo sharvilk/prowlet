@@ -30,7 +30,6 @@
         "required_status_checks": [
           { "context": "build & test (node 22)", "integration_id": 15368 },
           { "context": "build & test (node 24)", "integration_id": 15368 },
-          { "context": "build & test (macOS)", "integration_id": 15368 },
           { "context": "leak scan (tracked files)", "integration_id": 15368 }
         ]
       }
@@ -38,7 +37,7 @@
   ],
   "node_id": "RRS_lACqUmVwb3NpdG9yec5YhZOpzgG4BrA",
   "created_at": "2026-12-05T14:54:37.919-08:00",
-  "updated_at": "2026-12-05T14:54:38.001-08:00",
+  "updated_at": "2026-12-08T11:58:50.837-08:00",
   "bypass_actors": [],
   "current_user_can_bypass": "never",
   "_links": {

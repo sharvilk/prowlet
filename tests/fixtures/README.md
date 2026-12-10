@@ -101,7 +101,7 @@ lists the changed path and answers as the harmless twin would.
 ## release/: recorded GitHub settings
 
 Unlike the payloads above, `release/*.json` are real, read-only responses recorded on 2026-12-05 from the public
-repository's own settings, for the tests of `scripts/check-release-gate.mjs` and `scripts/check-repo-settings.mjs`:
+repository's own settings (the `main` ruleset re-recorded on 2026-12-10, after macOS left its required checks on 2026-12-08), for the tests of `scripts/check-release-gate.mjs` and `scripts/check-repo-settings.mjs`:
 the repository, `actions/permissions` (and its `workflow` and `fork-pr-contributor-approval` parts),
 `private-vulnerability-reporting`, the community profile, the contents listing of `SECURITY.md` and of
 `.github/ISSUE_TEMPLATE`, the administrator collaborators, the ruleset list and each ruleset, the `release` environment and its deployment

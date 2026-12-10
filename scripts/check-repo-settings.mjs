@@ -18,7 +18,7 @@
  *                  approval required for every external contributor's workflow run
  *   alerts         Dependabot alerts (vulnerability-alerts answers 204) and private vulnerability reporting on
  *   ruleset main   active on the default branch, no bypass, no deletion or force-push, pull requests squash-only,
- *                  the four required checks
+ *                  the three required checks (macOS is not one: the release's ci-gate requires it instead)
  *   ruleset tags   active on refs/tags/v*, no creation, update or deletion, bypass for the Admin role alone
  *   environment    the `release` gate, judged by scripts/check-release-gate.mjs
  *
@@ -36,7 +36,6 @@ export const DEFAULT_REPO = 'sharvilk/prowlet'
 export const REQUIRED_CHECKS = [
   'build & test (node 22)',
   'build & test (node 24)',
-  'build & test (macOS)',
   'leak scan (tracked files)',
 ]
 export const ADMIN_ROLE_ID = 5
