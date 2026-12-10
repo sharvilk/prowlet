@@ -449,6 +449,7 @@ describe('the page on the wire', () => {
     ['/render.js', 'text/javascript; charset=utf-8'],
     ['/home.js', 'text/javascript; charset=utf-8'],
     ['/lists.js', 'text/javascript; charset=utf-8'],
+    ['/pull.js', 'text/javascript; charset=utf-8'],
     ['/favicon.svg', 'image/svg+xml'],
     ...FONT_FILES.map((file): [string, string] => [`/${file}`, 'font/woff2']),
     ...FONT_LICENCES.map((file): [string, string] => [`/${file}`, 'text/plain; charset=utf-8']),

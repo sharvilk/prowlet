@@ -78,7 +78,11 @@ type Render = {
   NOTICE_FADE_MS: number
   noticeLifetime(outcome: { ok?: boolean; pending?: boolean }): number | null
   parseAction(data: unknown): { kind: string; repo?: string; number?: number } | null
-  confirmView(action: unknown): { text: string; confirm: string }
+  confirmView(
+    action: unknown,
+    doc?: unknown,
+    now?: number,
+  ): { title: string; text: string; facts: [string, string][]; confirm: string }
   actionRequest(action: unknown): { path: string; body: string }
   actionOutcome(
     status: number,
@@ -144,7 +148,8 @@ let render: Render
 before(async () => {
   const shared = await import(pathToFileURL(join(FOLDER, 'render.js')).href)
   const home = await import(pathToFileURL(join(FOLDER, 'home.js')).href)
-  render = { ...shared, ...home } as Render
+  const pull = await import(pathToFileURL(join(FOLDER, 'pull.js')).href)
+  render = { ...shared, ...home, ...pull } as Render
 })
 
 const doc: Doc = {
@@ -1578,14 +1583,22 @@ describe('what an action asks and says', () => {
 
   it('names the pull request and what will happen in each confirmation', () => {
     const pull = { repo: 'acme/api', number: 412 }
-    assert.deepEqual(render.confirmView({ kind: 'dismiss', ...pull }), {
-      text: 'Dismiss acme/api#412 from your inbox on this Mac? Nothing changes on GitHub.',
-      confirm: 'Dismiss',
-    })
-    assert.deepEqual(render.confirmView({ kind: 'review-again', ...pull }), {
-      text: 'Review acme/api#412 again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.',
-      confirm: 'Review again',
-    })
+    const dismiss = render.confirmView({ kind: 'dismiss', ...pull })
+    assert.equal(dismiss.title, 'Dismiss?')
+    assert.equal(
+      dismiss.text,
+      'Dismiss acme/api#412 from your inbox on this Mac? Nothing changes on GitHub.',
+    )
+    assert.equal(dismiss.confirm, 'Dismiss')
+    const again = render.confirmView({ kind: 'review-again', ...pull })
+    assert.equal(again.title, 'Review again?')
+    assert.equal(
+      again.text,
+      'Review acme/api#412 again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.',
+    )
+    assert.equal(again.confirm, 'Review again')
+    // With no document for this pull request the facts that need one are left out, never guessed.
+    assert.deepEqual(again.facts, [['Starts', 'when a lane is free']])
     assert.match(
       render.confirmView({ kind: 'pause' }).text,
       /^Pause PRowlet\? No review starts until you resume/,
@@ -1823,7 +1836,7 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
     return found
   }
 
-  it('never draws a draft, even when the data carries one', () => {
+  it('draws only the fields it knows: text in a field the document does not define is never drawn', () => {
     const secret = 'THE-DRAFT-TEXT-SHOULD-NOT-BE-HERE'
     const nodes = render.pullView(
       pullDoc({ draft: secret, findings: [{ body: secret }], read: [secret] }),
@@ -1864,11 +1877,13 @@ describe('the pull request screen: tabs, no draft, Copy link', () => {
   })
 
   it('draws the same title and buttons above the tabs on both tabs', () => {
-    const above = (nodes: Node[]): Node[] =>
-      nodes.slice(
+    const above = (nodes: Node[]): Node[] => {
+      const inner = (nodes[0]?.children ?? []) as Node[]
+      return inner.slice(
         0,
-        nodes.findIndex((n) => n.attrs['role'] === 'tablist'),
+        inner.findIndex((n) => n.attrs['role'] === 'tablist'),
       )
+    }
     const detail = render.pullView(pullDoc(), NOW, 'detail')
     const ask = render.pullView(pullDoc(), NOW, 'ask')
     assert.ok(above(detail).length >= 3)

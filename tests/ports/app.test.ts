@@ -78,6 +78,7 @@ describe('the GitHub reader and the review writer', () => {
           createPendingReview: () => Promise.reject(new Error('no request in this test')),
           createCommentReview: () => Promise.reject(new Error('no request in this test')),
           createApprovalReview: () => Promise.reject(new Error('no request in this test')),
+          submitPendingReview: () => Promise.reject(new Error('no request in this test')),
           dismissReview: () => Promise.reject(new Error('no request in this test')),
           deletePendingReview: () => Promise.reject(new Error('no request in this test')),
         }
@@ -124,6 +125,7 @@ describe('the GitHub reader and the review writer', () => {
         createApprovalReview: ok,
         dismissReview: () => Promise.resolve({ ok: true, reviewId: 1, state: 'DISMISSED' }),
         deletePendingReview: () => Promise.resolve({ ok: true }),
+        submitPendingReview: () => Promise.resolve({ ok: true, reviewId: 1 }),
       }),
     })
     const input = { repo: 'a/b', number: 1, commitId: 'c'.repeat(40), body: '', comments: [] }

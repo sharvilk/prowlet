@@ -194,21 +194,6 @@ export function kindTag(kind, counts) {
   )
 }
 
-const OUTCOME_WORDS = {
-  approved: 'Approved on GitHub',
-  needs_you: 'Left for you to review',
-  draft: 'Left a private draft',
-  posted: 'Posted a comment review',
-}
-const JOB_WORDS = {
-  queued: 'Waiting in the queue',
-  backlog: 'In the backlog',
-  reviewing: 'Reviewing now',
-  done: 'Finished',
-  failed: 'Failed',
-  superseded: 'Replaced by a newer commit',
-  dropped: 'Dropped',
-}
 /** What a pull request's review is doing now: queued (with its place in line) or being reviewed; null when neither. */
 export function reviewWords(review) {
   if (review === null || typeof review !== 'object') return null
@@ -229,15 +214,7 @@ export function reviewWords(review) {
   return null
 }
 
-/** The tag for a review in progress or waiting; null when there is none. */
-function reviewTag(review) {
-  const words = reviewWords(review)
-  return words === null ? null : h('span', { class: 'tag t-neu review-now' }, words)
-}
-
 const ATTEMPT_WORDS = { done: 'Finished', failed: 'Failed', stopped: 'Stopped' }
-
-const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 7) : '')
 
 /**
  * A pull request's name as a link to its screen here; plain text when it cannot be a link. `key` is the link's
@@ -249,17 +226,6 @@ export function pullName(repo, num, key) {
   return href === null
     ? h('span', { class: 'repo' }, label)
     : h('a', { class: 'repo', href, 'data-key': key }, label)
-}
-
-/** "Waiting 5 minutes": how long something has waited, as a time element; null when the time is not one. */
-function waitNode(iso, now) {
-  if (typeof iso !== 'string' || !ISO.test(iso)) return null
-  return h(
-    'span',
-    { class: 'wait' },
-    'Waiting ',
-    h('time', { datetime: iso }, durationWords(now - Date.parse(iso))),
-  )
 }
 
 export function githubLink(repo, num, key, primary = false) {
@@ -274,28 +240,29 @@ export function githubLink(repo, num, key, primary = false) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// actions: the four things the window may ask the service to do. A button carries only which action it is and, for
+// actions: the five things the window may ask the service to do. A button carries only which action it is and, for
 // the two that name a pull request, the repository and number it was drawn for; `parseAction` checks them again before
 // anything is asked, and `actionRequest` builds the one path from them. Nothing else about a request comes from the page.
 
 /** The actions, in the words of the buttons. */
-export const ACTION_KINDS = ['pause', 'resume', 'review-again', 'dismiss']
-const PULL_ACTIONS = ['review-again', 'dismiss']
+export const ACTION_KINDS = ['pause', 'resume', 'review-again', 'dismiss', 'post-draft']
+const PULL_ACTIONS = ['review-again', 'dismiss', 'post-draft']
 const NUMBER_TEXT = /^[1-9][0-9]{0,8}$/
 const BUTTON_WORDS = {
   pause: 'Pause',
   resume: 'Resume',
   'review-again': 'Review again',
   dismiss: 'Dismiss',
+  'post-draft': 'Post as a Comment review',
 }
 
 /** A button for an action; for a pull request action, its repository and number ride along and a hidden phrase names them. */
-export function actionButton(kind, key, pull) {
+export function actionButton(kind, key, pull, extraClass = '') {
   return h(
     'button',
     {
       type: 'button',
-      class: 'btn small',
+      class: `btn small ${extraClass}`.trim(),
       'data-key': key,
       'data-action': kind,
       'data-repo': pull === undefined ? null : pull.repo,
@@ -332,28 +299,75 @@ export function parseAction(data) {
   return { kind, repo, number: Number(text) }
 }
 
-/** What the confirmation dialog says for an action: the question, in words, and the label of its confirm button. */
-export function confirmView(action) {
+/**
+ * What the one confirmation dialog says for an action: a title, the question in words, a few facts as label and value
+ * pairs, and the label of its confirm button. `doc` is the pull request document the screen shows, when it is for this
+ * very pull request; a fact it cannot give is left out rather than guessed.
+ */
+export function confirmView(action, doc, now = Date.now()) {
   const name = `${action.repo}#${action.number}`
+  const mine =
+    doc !== undefined && doc !== null && doc.repo === action.repo && doc.number === action.number
+  const detail = mine && doc.detail !== undefined && doc.detail !== null ? doc.detail : null
+  const commit = detail === null ? null : detail.headSha.slice(0, 7)
+  const facts = (list) => list.filter((row) => row[1] !== null)
   switch (action.kind) {
     case 'dismiss':
       return {
+        title: 'Dismiss?',
         text: `Dismiss ${name} from your inbox on this Mac? Nothing changes on GitHub.`,
+        facts: facts([
+          ['On this Mac', 'it leaves Needs you and gets no reminder'],
+          ['On GitHub', 'nothing changes; a draft PRowlet left stays for you'],
+        ]),
         confirm: 'Dismiss',
       }
     case 'review-again':
       return {
+        title: 'Review again?',
         text: `Review ${name} again? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`,
+        facts: facts([
+          [
+            'Latest commit',
+            commit === null ? null : `${commit} · reviewed ${agoWords(detail.reviewedAt, now)}`,
+          ],
+          ['Starts', 'when a lane is free'],
+          [
+            'Last review used',
+            detail === null || detail.costUsd === null
+              ? null
+              : `${dollars(detail.costUsd)}${detail.costPartial ? ' or more' : ''} at API prices`,
+          ],
+        ]),
         confirm: 'Review again',
+      }
+    case 'post-draft':
+      return {
+        title: 'Post the draft?',
+        text: `Post this draft review on ${name}? It posts the findings as a Comment review from your account; it never approves.`,
+        facts: facts([
+          ['Commit', commit],
+          [
+            'Findings',
+            detail === null ? null : String(detail.findings.filter((f) => f.kept).length),
+          ],
+          ['Posts as', 'a Comment review, from your GitHub account'],
+          ['Checked first', 'the pull request is open at this commit and the draft is still there'],
+        ]),
+        confirm: 'Post the draft',
       }
     case 'pause':
       return {
+        title: 'Pause?',
         text: 'Pause PRowlet? No review starts until you resume; requests are still found and queued.',
+        facts: [],
         confirm: 'Pause',
       }
     default:
       return {
+        title: 'Resume?',
         text: 'Resume PRowlet? Reviews start again when the schedule allows.',
+        facts: [],
         confirm: 'Resume',
       }
   }
@@ -401,6 +415,7 @@ const WINDOW_SENTENCES = {
     [/^resumed: /, 'Resumed. Reviews start again when the schedule allows.'],
     [/^not paused$/, 'Not paused.'],
   ],
+  'post-draft': [[/^posted the draft /, 'Posted the draft as a Comment review.']],
 }
 
 /** The sentence the window shows for a command's sentence: its own for a known result, else the command's without backticks. */
@@ -923,7 +938,7 @@ export function frameErrorView() {
 
 /** The tabs of a pull request screen, in order. */
 export const TABS = ['detail', 'ask']
-const TAB_WORDS = { detail: 'Detail', ask: 'Ask' }
+export const TAB_WORDS = { detail: 'Detail', ask: 'Ask' }
 
 /** What the Ask tab says until asking is built. */
 export const ASK_SOON = 'Asking about this pull request comes in the next version.'
@@ -977,31 +992,6 @@ export function newNavigationFocus() {
   }
 }
 
-/** The tab row: a real tablist, one tab selected and in the tab order, the others reached by the arrow keys. */
-function tabRow(selected) {
-  return h(
-    'div',
-    { class: 'ptabs', role: 'tablist', 'aria-label': 'Pull request' },
-    TABS.map((name) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          role: 'tab',
-          class: 'ptab',
-          id: `tab-${name}`,
-          'aria-selected': name === selected ? 'true' : 'false',
-          'aria-controls': 'tabpanel',
-          tabindex: name === selected ? '0' : '-1',
-          'data-tab': name,
-          'data-key': `tab-${name}`,
-        },
-        TAB_WORDS[name],
-      ),
-    ),
-  )
-}
-
 /** The pull request address to copy from a Copy link button's data; null for anything that is not a pull request on GitHub. */
 export function copyTarget(data) {
   if (data === null || typeof data !== 'object') return null
@@ -1028,151 +1018,6 @@ export async function copyLink(url, writeText) {
     }
   }
   return { copied: false, say: COPY_FAILED }
-}
-
-function copyButton(repo, num) {
-  if (githubUrl(repo, num) === null) return null
-  return h(
-    'button',
-    {
-      type: 'button',
-      class: 'btn small',
-      'data-key': 'copy-pull',
-      'data-copy': 'link',
-      'data-repo': repo,
-      'data-number': String(num),
-    },
-    'Copy link',
-    h('span', { class: 'sr' }, ` (${repo} number ${num})`),
-  )
-}
-
-/** The Detail tab: why it needs you, then what PRowlet's records hold. */
-function detailPanels(doc, now, empty, waiting) {
-  const rows = (id, title, items) => panel(id, title, null, h('ul', { class: 'rows' }, items))
-  return compact([
-    empty ? h('p', { class: 'quiet' }, 'PRowlet has no record of this pull request.') : null,
-    empty
-      ? null
-      : panel(
-          'why-h',
-          'Why it needs you',
-          null,
-          waiting.length === 0
-            ? h('p', { class: 'panel-text quiet' }, 'Nothing is waiting on you here.')
-            : waiting.map((n) =>
-                h(
-                  'div',
-                  { class: 'why' },
-                  kindTag(n.kind, n.counts),
-                  ' ',
-                  n.why === null ? null : h('span', {}, n.why),
-                  ' ',
-                  waitNode(n.at, now),
-                ),
-              ),
-        ),
-    doc.jobs.length === 0
-      ? null
-      : rows(
-          'jobs-h',
-          'Reviews',
-          doc.jobs.map((j) =>
-            h(
-              'li',
-              {},
-              `${JOB_WORDS[j.state] ?? 'Unknown'} · commit ${short(j.headSha)} · `,
-              timeNode(j.at, now, undefined, true),
-            ),
-          ),
-        ),
-    doc.outcomes.length === 0
-      ? null
-      : rows(
-          'out-h',
-          'What PRowlet did',
-          doc.outcomes.map((o) =>
-            h(
-              'li',
-              {},
-              `${OUTCOME_WORDS[o.kind] ?? 'Did something'} · commit ${short(o.headSha)} · `,
-              timeNode(o.at, now, undefined, true),
-            ),
-          ),
-        ),
-    doc.notifications.length === 0
-      ? null
-      : rows(
-          'notes-h',
-          'Notices',
-          doc.notifications.map((n) =>
-            h(
-              'li',
-              {},
-              kindTag(n.kind, n.counts),
-              ' ',
-              n.why === null ? null : h('span', {}, `${n.why} `),
-              timeNode(n.at, now, undefined, true),
-            ),
-          ),
-        ),
-    doc.activity.length === 0
-      ? null
-      : rows(
-          'hist-h',
-          'History',
-          doc.activity.map((a) => h('li', {}, timeNode(a.at, now, undefined, true), ' ', a.detail)),
-        ),
-    doc.truncated ? h('p', { class: 'quiet' }, 'Older records are not shown.') : null,
-  ])
-}
-
-/**
- * The pull request screen from `/api/pull/<owner>/<name>/<number>`: the title and the buttons (Open in GitHub, Copy link,
- * Review again, Dismiss), then the tab row, then the tab that is `tab`. Everything above the tabs is the same for both.
- */
-export function pullView(doc, now, tab = 'detail') {
-  const name = `${doc.repo} #${doc.number}`
-  const title = doc.title || name
-  const empty =
-    doc.jobs.length === 0 &&
-    doc.outcomes.length === 0 &&
-    doc.notifications.length === 0 &&
-    doc.activity.length === 0
-  const waiting = doc.notifications.filter((n) => n.waiting)
-  const selected = parseTab(tab)
-  return compact([
-    h(
-      'p',
-      { class: 'crumb' },
-      h('a', { href: '#/', 'data-key': 'back' }, 'Home'),
-      h('span', {}, name),
-    ),
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'wrap', title }, title),
-    reviewTag(doc.review) === null ? null : h('p', { class: 'meta' }, reviewTag(doc.review)),
-    h(
-      'div',
-      { class: 'acts' },
-      githubLink(doc.repo, doc.number, 'gh-pull', true),
-      copyButton(doc.repo, doc.number),
-      empty
-        ? null
-        : pullActions(
-            doc.repo,
-            doc.number,
-            { review: 'review-pull', dismiss: 'dismiss-pull' },
-            { dismiss: waiting.length > 0 },
-          ),
-    ),
-    tabRow(selected),
-    h(
-      'div',
-      { role: 'tabpanel', id: 'tabpanel', 'aria-labelledby': `tab-${selected}` },
-      selected === 'ask'
-        ? panel('ask-h', 'Ask', null, h('p', { class: 'panel-text' }, ASK_SOON))
-        : detailPanels(doc, now, empty, waiting),
-    ),
-  ])
 }
 
 // ---------------------------------------------------------------------------------------------

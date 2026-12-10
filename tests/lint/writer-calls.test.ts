@@ -6,6 +6,8 @@
 //   deletePendingReview                 the writer and its type only
 //   createApprovalReview                + the publisher (the approval), approvalHolds.ts (a held approval), and the port that hands it out
 //   dismissReview                       + the withdrawal (core/withdraw.ts),                 + the port that hands it out
+//   submitPendingReview                 the writer and its type, the port that hands it out, and the window's post action (core/postDraft.ts)
+//   submitWriter                        the port type, the port, and the post action
 //   postHeldApproval                    approvalHolds.ts only (it defines it and its pass uses it)
 //   approvalWriter                      the port type, the port, and the two commands that give it to the publish step and the pass
 //
@@ -37,6 +39,16 @@ const WRITER_FILES = [join('ports', 'githubWriter.ts'), join('core', 'review-wri
 /** Each guarded call and the files that may name it. */
 export const GUARDED: Record<string, ReadonlySet<string>> = {
   submitReview: new Set(),
+  submitPendingReview: new Set([
+    ...WRITER_FILES,
+    join('core', 'postDraft.ts'),
+    join('ports', 'app.ts'),
+  ]),
+  submitWriter: new Set([
+    join('core', 'ports.ts'),
+    join('ports', 'app.ts'),
+    join('core', 'postDraft.ts'),
+  ]),
   deletePendingReview: new Set(WRITER_FILES),
   createApprovalReview: new Set([
     ...WRITER_FILES,

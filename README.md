@@ -661,29 +661,51 @@ hover; the pull request heading wraps instead, and a title that is empty shows t
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
   **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
-- **A pull request**: its title and four buttons (**Open in GitHub**, **Copy link**, **Review again**, **Dismiss**), then
-  two tabs. **Detail** shows why it needs you, its reviews, what PRowlet did on GitHub, and its history. **Ask** says that
-  asking about a pull request comes in the next version. The window shows no draft: read it on GitHub. The tabs are a
+- **A pull request**: its title, who wrote it, the head commit, its state, and four buttons (**Open in GitHub**, **Copy
+  link**, **Review again**, **Dismiss**), then two tabs. **Detail** shows why it needs you; the newest review PRowlet kept,
+  with each finding as a card (severity, file and line, title, the explanation, which passes found it and what the verifier
+  said; a finding the verifier refuted sits in a closed list below); **The review panel**, one row per pass with what it
+  found, how long it took and what it cost, then the gate and what PRowlet did about it; what the review used; the files
+  it read; and its reviews, what PRowlet did on GitHub, its notices and its history. While a private draft waits, **Post as
+  a Comment review** sits beside it (below). A value PRowlet did not store is left out, never guessed: there is no code
+  excerpt on a finding, no per-pass result for the trace, top-up and follow-up passes, and no changed-line counts.
+  **Ask** says that asking about a pull request comes in the next version. The tabs are a
   real tab list: the arrow keys, Home and End move between them, and the one you chose stays chosen while the page reads again.
 - **Activity** and **Usage**: the history and what reviews used of your Claude (dollars at API prices, not a bill).
 - **Settings**, read only, with "Change settings in the terminal".
 - **Open in GitHub** is a plain link, so it opens in the browser the window runs in. With `open_links_with` set to Chrome incognito or a Chrome profile, `prowlet open` starts the window in that context (see [How links open](#how-links-open)).
 
-**What the window can do** is exactly four things, each one the very command the terminal runs, with the same checks:
+**What the window can do** is exactly five things. Four are the very command the terminal runs, with the same checks; the fifth, **Post as a Comment review**, is the window's own and is the only one that writes to GitHub:
 
 | Button | Where | Does the same as | What it says |
 | --- | --- | --- | --- |
 | **Pause** or **Resume** | the status strip on Home | `prowlet pause`, `prowlet resume` | the page's own sentence ("Paused. No review starts until you resume; ...", "Already paused ...", "Not paused") |
 | **Review again** | each card on Home, and the pull request screen | `prowlet review <owner/repo#N>` | "queued ..." (also "queued ... to be reviewed again" for a head that was already reviewed), or "being reviewed now", or "already reviewed at its current head ... and approved", or "already has an approval from PRowlet ... or one may be live", or "has a PRowlet draft waiting on GitHub at its current head (or an earlier commit); submit or delete it there, then ask again." when a PRowlet draft is still pending there, or "may still have a PRowlet draft ... GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor." when GitHub could not be asked; a review asked for again is a second opinion that may approve (see "Earlier findings, new commits and asking again"); the card and the pull request screen then show "Queued for review · place N" and, once it starts, "Reviewing now" |
 | **Dismiss** | each card on Home (everything there waits on you), and the pull request screen while something waits on you | `prowlet dismiss <owner/repo#N>` | "dismissed ... from your inbox on this Mac only; nothing changed on GitHub" |
+| **Post as a Comment review** | the draft review block on the pull request screen, only while PRowlet's private draft is the newest thing it did there | none (the window only) | "Posted the draft as a Comment review.", or one plain sentence for what stopped it (below) |
 
 **Copy link** and the two tabs are not actions: they ask the service for nothing. Copy link puts the pull request's GitHub
 address on your clipboard and says "Copied"; when the browser will not allow that, it shows the address in a small
 read-only box, already selected, to copy by hand, and says so. **Open in GitHub** is a plain link.
 
+**Post as a Comment review** submits the private draft PRowlet left, from your account, as a Comment. It never approves
+and never requests changes (the writer's call has the event fixed to COMMENT). Before it writes, PRowlet looks again at
+everything that could have changed since the draft, and refuses, writing nothing, with one of these sentences:
+"there is no PRowlet draft waiting on this pull request"; "PRowlet is switched off for this repository" (it is not on the
+allow-list); "PRowlet is paused; resume it first"; "PRowlet has not signed in to GitHub yet, so it cannot tell whose draft
+this is"; "GitHub is answering as another account than the one PRowlet is pinned to"; "GitHub could not be asked just now;
+try again in a minute"; "the pull request no longer exists on GitHub"; "the pull request is closed or merged, so the draft
+is not posted"; "the pull request has a newer commit than the draft; review it again instead"; "the draft is no longer on
+GitHub (it was posted or deleted)"; "the pending review on GitHub is not the draft PRowlet left for this commit" (it has
+no PRowlet marker for this head, is not the recorded review, or was not written by your account). When GitHub's answer to
+the write itself is unclear (a network error, a server error), the sentence adds "look at the pull request on GitHub before
+trying again". After a post the newest outcome becomes "Posted a comment review", the item leaves Needs you, and the
+history says "you posted the draft as a Comment review from the window".
+
 Every action button first asks in a dialog that names the pull request and says what will happen ("Dismiss acme/api#412 from
 your inbox on this Mac? Nothing changes on GitHub."; "Review acme/api#412 again? It costs one review and
-posts a new review at the commit PRowlet last read. A head it already approved stays as it is."). Focus moves into the dialog on Cancel, Esc cancels
+posts a new review at the commit PRowlet last read. A head it already approved stays as it is."; "Post this draft review on
+acme/api#412? It posts the findings as a Comment review from your account; it never approves."). The one dialog has a title, the question, a few facts (the commit, the finding count, the last review's cost, as far as PRowlet has them), Cancel and the action. Focus moves into the dialog on Cancel, Esc cancels
 and returns focus to the button, and Enter on the confirm button confirms. While a request is running every action
 button is disabled; afterwards the answer is shown at the top and announced once, and the screen reads again. The page words the
 answers of Pause and Resume itself ("Paused. No review starts until you resume; ..."), and the other answers are the
@@ -691,9 +713,9 @@ command's own sentence. A success fades after 15 seconds; a failure says why in 
 action or screen. If PRowlet is slow to answer (or the connection drops) the page says it may still be doing that, and the
 screen shows the result shortly. An action never changes which GitHub account the running service uses, even if
 `config.toml` was edited since it started: the service moves its account only at the start of its next watch pass,
-clearing the stored login in the same step, and a window action must not move it earlier. The four actions make no
-GitHub call. A pull request screen that says PRowlet has no record of the pull request has no Review again or Dismiss button (a Home card for a notice about PRowlet itself has none either), and an error
-the page cannot read a sentence from is worded by its status ("PRowlet has no record of this pull request." for a 404). "Post the draft" is not in the window yet.
+clearing the stored login in the same step, and a window action must not move it earlier. Only Post as a Comment review
+calls GitHub (it reads the pull request and its reviews, then makes the one write). A pull request screen that says PRowlet has no record of the pull request has no Review again or Dismiss button (a Home card for a notice about PRowlet itself has none either), and an error
+the page cannot read a sentence from is worded by its status ("PRowlet has no record of this pull request." for a 404).
 
 The page reads again every 10 seconds while it is visible, and stops while it is hidden. It is built for keyboard and
 screen-reader use: headings and landmarks, words instead of symbols ("Approved", not a tick), times also given in
@@ -783,7 +805,7 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
 ## The local API (for the window and the menu bar)
 
 This is what the window (above) reads, and what the menu-bar icon described under "Coming next" will. While `prowlet start`
-(or the background service) runs, it answers JSON on your own machine (read-only apart from four actions, below), from the same records as `prowlet inbox`.
+(or the background service) runs, it answers JSON on your own machine (read-only apart from five actions, below), from the same records as `prowlet inbox`.
 
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
@@ -791,7 +813,7 @@ This is what the window (above) reads, and what the menu-bar icon described unde
         │  2. POST /open  code=<the code>  (a form navigation, never a script's fetch)  ─► a session cookie (12 hours)
         │  3. GET  /api/inbox | /api/lists/... | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity | /api/settings
         ▼
- PRowlet service ──reads──► its state database      (never GitHub, never your GitHub token)
+ PRowlet service ──reads──► its state database      (a read never calls GitHub or sends your GitHub token anywhere; only the post action does, below)
 ```
 
 - **The token** is made once and kept across restarts in `~/.prowlet/window-token` (readable by you only, mode 0600).
@@ -804,10 +826,12 @@ This is what the window (above) reads, and what the menu-bar icon described unde
   `/api/inbox`; their counts are the inbox's (the waiting items, and `home.outcomes24h`), their rows are bounded (300,
   50 and 200) and a cut is said (`truncated`, or `total` above the rows). The fields are in `src/core/README.md`.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
-- **Read only, apart from four actions:** nothing in it changes a setting, the approvals switch or what a repository
+- **Read only, apart from five actions:** nothing in it changes a setting, the approvals switch or what a repository
   publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,
-  `POST /api/review-again/<owner>/<repo>/<number>` and `POST /api/dismiss/<owner>/<repo>/<number>`: each runs the same
-  command as `prowlet pause`, `resume`, `review` and `dismiss`, needs the session, the page's own origin and a JSON
+  `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` and
+  `POST /api/post-draft/<owner>/<repo>/<number>`: the first four run the same command as `prowlet pause`, `resume`,
+  `review` and `dismiss`; the last submits PRowlet's own pending review as a Comment (the only one that writes to GitHub).
+  Each needs the session, the page's own origin, the page's own same-origin request and a JSON
   body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no
   local API and opens no port, makes no `window-token` file (and removes one an earlier start left), `prowlet open` says in one

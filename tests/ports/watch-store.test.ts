@@ -2395,6 +2395,38 @@ describe('the outcome columns', () => {
     store.close()
   })
 
+  it('posting a draft turns only a draft outcome with a review id into posted and touches its notices', async () => {
+    const store = await openWatchStore(':memory:')
+    const draft = claim(store, 1, 100, '1'.repeat(40))
+    store.finish(draft, 'done', 200, 1, false, undefined, outcome({ kind: 'draft', reviewId: 11 }))
+    const approved = claim(store, 2, 110, '2'.repeat(40))
+    store.finish(approved, 'done', 210, 1, false, undefined, outcome({ kind: 'approved' }))
+    const bare = claim(store, 3, 120, '3'.repeat(40))
+    store.finish(
+      bare,
+      'done',
+      220,
+      1,
+      false,
+      undefined,
+      outcome({ kind: 'needs_you', reviewId: null }),
+    )
+    const none = claim(store, 4, 130, '4'.repeat(40))
+    store.finish(none, 'done', 230)
+    assert.equal(store.markDraftPosted(approved, 900), false)
+    assert.equal(store.markDraftPosted(bare, 900), false)
+    assert.equal(store.markDraftPosted(none, 900), false)
+    assert.equal(store.markDraftPosted(999, 900), false)
+    assert.equal(store.listOutcomes('acme/api', 2)[0]?.kind, 'approved')
+    assert.equal(store.markDraftPosted(draft, 900), true)
+    const [posted] = store.listOutcomes('acme/api', 1)
+    assert.deepEqual([posted?.kind, posted?.reviewId, posted?.outcomeAt], ['posted', 11, 900])
+    // a second call finds a posted outcome, not a draft
+    assert.equal(store.markDraftPosted(draft, 950), false)
+    assert.throws(() => store.markDraftPosted(draft, Number.NaN))
+    store.close()
+  })
+
   it('forgetting counts the rows it hid, is idempotent and never deletes a row', async () => {
     const path = join(dir, 'state.db')
     const store = await openWatchStore(path)

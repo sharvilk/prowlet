@@ -44,7 +44,6 @@ import {
   parseClose,
   parseRoute,
   parseTab,
-  pullView,
   refreshFailed,
   refreshSucceeded,
   settingsView,
@@ -58,6 +57,7 @@ import {
   topActionsView,
   usageView,
 } from './render.js'
+import { pullView } from './pull.js'
 import { chooseList, homeView, newHomeUi, setMenu, toggleGroup } from './home.js'
 import {
   chooseChip,
@@ -358,12 +358,31 @@ async function perform(action, key) {
   schedule()
 }
 
+/** The dialog's facts as label and value rows; one pair per row, text only. */
+function showFacts(facts) {
+  const list = document.getElementById('confirm-facts')
+  list.replaceChildren(
+    ...facts.map(([label, value]) => {
+      const row = document.createElement('div')
+      const term = document.createElement('dt')
+      const detail = document.createElement('dd')
+      term.textContent = label
+      detail.textContent = value
+      row.append(term, detail)
+      return row
+    }),
+  )
+  list.hidden = facts.length === 0
+}
+
 /** Opens the confirmation for the button that was pressed; the action runs only if its confirm button is pressed. */
 let asked = null
 function ask(action, key) {
-  const view = confirmView(action)
+  const view = confirmView(action, last?.route.name === 'pull' ? last.data : null)
   asked = { action, key }
+  document.getElementById('confirm-title').textContent = view.title
   document.getElementById('confirm-text').textContent = view.text
+  showFacts(view.facts)
   document.getElementById('confirm-yes').textContent = view.confirm
   dialog.returnValue = ''
   dialog.showModal()

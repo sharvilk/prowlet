@@ -678,6 +678,7 @@ describe('the staged package', () => {
       'render.js',
       'home.js',
       'lists.js',
+      'pull.js',
       'favicon.svg',
       ...FONT_FILES,
       ...FONT_LICENCES,

@@ -136,6 +136,8 @@ function rig(options: { login?: boolean; pages?: PageFiles | null; lock?: LockPo
       recorded.actions.reviewAgain(repo, number).then(() => actionResult),
     dismiss: (repo: string, number: number) =>
       recorded.actions.dismiss(repo, number).then(() => actionResult),
+    postDraft: (repo: string, number: number) =>
+      recorded.actions.postDraft(repo, number).then(() => actionResult),
   }
   const count = (inner: WatchStore): WatchStore =>
     new Proxy(inner, {
@@ -953,6 +955,7 @@ describe('the page', () => {
       ['/render.js', 'render.js', 'text/javascript; charset=utf-8'],
       ['/home.js', 'home.js', 'text/javascript; charset=utf-8'],
       ['/lists.js', 'lists.js', 'text/javascript; charset=utf-8'],
+      ['/pull.js', 'pull.js', 'text/javascript; charset=utf-8'],
       ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
       ...FONT_FILES.map((f): [string, string, string] => [`/${f}`, f, 'font/woff2']),
       ...FONT_LICENCES.map((f): [string, string, string] => [
@@ -1248,7 +1251,16 @@ describe('the endpoints', () => {
       state: store.getState(),
       now: T0,
     })
-    assert.equal(answer.body, JSON.stringify({ ...pullDocument(expected), truncated: false }))
+    assert.equal(
+      answer.body,
+      JSON.stringify({
+        ...pullDocument(expected),
+        author: 'sam',
+        detail: null,
+        draft: null,
+        truncated: false,
+      }),
+    )
     const body = parse(answer) as {
       repo: string
       number: number
@@ -1268,6 +1280,100 @@ describe('the endpoints', () => {
     assert.equal(body.jobs.length, 1)
     assert.equal(body.notifications.length, 1)
     assert.equal(body.activity.length, 1)
+  })
+
+  it('/api/pull carries the author, the newest review with its findings and passes, and the draft waiting for the owner', async () => {
+    enqueue(412)
+    const claimed = store.claimNext(T0 - 3 * HOUR)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', T0 - 2 * HOUR, 1, false, undefined, {
+      kind: 'draft',
+      reviewId: 5150,
+      postedHead: claimed.headSha,
+      repositoryId: '5001',
+    })
+    store.saveReviewRecord({
+      jobId: claimed.id,
+      repo: 'acme/api',
+      number: 412,
+      headSha: claimed.headSha,
+      baseSha: claimed.baseSha,
+      gate: 'REVISE',
+      reasons: ['surviving_finding'],
+      findingsText: '',
+      findings: [
+        {
+          id: 'f1',
+          severity: 'major',
+          category: 'correctness',
+          file: 'src/uploader.ts',
+          line: 12,
+          endLine: null,
+          text: 'The retry runs late\nIt retries after the file is gone.',
+          kept: true,
+          lens: 'correctness',
+          verdict: 'confirmed',
+        },
+      ],
+      draftText: 'body',
+      coverage: { readInFull: ['src/uploader.ts'], diffOnly: [], deleted: [], binary: [] },
+      lenses: [{ lens: 'correctness', ran: true, findings: 1, why: null }],
+      postedKind: 'draft',
+      reviewId: 5150,
+      model: null,
+      costUsd: 0.5,
+      costPartial: false,
+      inputTokens: null,
+      outputTokens: 900,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      createdAt: T0 - 2 * HOUR,
+    })
+    store.recordUsage(
+      { jobId: claimed.id, repo: 'acme/api', number: 412, outcome: 'done' },
+      [
+        {
+          pass: 'correctness',
+          usage: {
+            inputTokens: 1,
+            outputTokens: 900,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costUsd: 0.5,
+            turns: 2,
+            durationMs: 52_000,
+            apiDurationMs: 50_000,
+            models: [],
+          },
+        },
+      ],
+      T0 - 2 * HOUR,
+    )
+    const body = parse(await rig().handle(request({ target: '/api/pull/acme/api/412' }))) as {
+      author: string
+      draft: { reviewId: number; headSha: string }
+      detail: {
+        gate: string
+        findings: { title: string; body: string; line: number }[]
+        passes: { pass: string; result: string; durationMs: number; costUsd: number }[]
+        attempt: number
+      }
+    }
+    assert.equal(body.author, 'sam')
+    assert.deepEqual(body.draft, { reviewId: 5150, headSha: claimed.headSha })
+    assert.equal(body.detail.gate, 'REVISE')
+    assert.deepEqual(
+      [
+        body.detail.findings[0]?.title,
+        body.detail.findings[0]?.body,
+        body.detail.findings[0]?.line,
+      ],
+      ['The retry runs late', 'It retries after the file is gone.', 12],
+    )
+    assert.deepEqual(body.detail.passes, [
+      { pass: 'correctness', ran: true, result: '1 found', durationMs: 52_000, costUsd: 0.5 },
+    ])
+    assert.equal(body.detail.attempt, 1)
   })
 
   it('/api/pull and /api/inbox say a pull request is queued with its place, then reviewing now', async () => {
@@ -1748,6 +1854,7 @@ describe('the actions', () => {
     { target: '/api/resume', call: 'resume' },
     { target: '/api/review-again/acme/api/412', call: 'review acme/api#412' },
     { target: '/api/dismiss/acme/api/412', call: 'dismiss acme/api#412' },
+    { target: '/api/post-draft/acme/api/412', call: 'post acme/api#412' },
   ]
   /** The request the page's own fetch sends. */
   const act = (target: string, over: Partial<LocalApiRequest> = {}): LocalApiRequest =>
@@ -1883,7 +1990,7 @@ describe('the actions', () => {
 
   it('answers 404 for a path with . or .. or anything not plain, and runs nothing', async () => {
     const r = rig()
-    for (const verb of ['review-again', 'dismiss']) {
+    for (const verb of ['review-again', 'dismiss', 'post-draft']) {
       for (const tail of [
         '../api/412',
         './api/412',
@@ -1927,7 +2034,7 @@ describe('the actions', () => {
       'ac%2Fme/api/412',
       'ac me/api/412',
     ]) {
-      for (const verb of ['review-again', 'dismiss']) {
+      for (const verb of ['review-again', 'dismiss', 'post-draft']) {
         const answer = await r.handle(act(`/api/${verb}/${tail}`))
         assert.ok([404, 405].includes(answer.status), `${verb} ${tail} -> ${answer.status}`)
       }
@@ -1938,7 +2045,7 @@ describe('the actions', () => {
 
   it('answers 404 for a pull request the store has never seen, and runs nothing', async () => {
     const r = rig()
-    for (const verb of ['review-again', 'dismiss']) {
+    for (const verb of ['review-again', 'dismiss', 'post-draft']) {
       for (const tail of ['acme/api/413', 'acme/other/412', 'nobody/api/412']) {
         const answer = await r.handle(act(`/api/${verb}/${tail}`))
         assert.equal(answer.status, 404, `${verb} ${tail}`)
@@ -2030,6 +2137,7 @@ describe('the actions', () => {
         },
         reviewAgain: () => Promise.reject(new Error('no')),
         dismiss: () => Promise.reject(new Error('no')),
+        postDraft: () => Promise.reject(new Error('no')),
       },
       clock: fixedClock(T0),
       refused: () => undefined,
