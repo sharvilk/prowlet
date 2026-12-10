@@ -79,6 +79,7 @@ const job = (over: Partial<QueuedJob> = {}): QueuedJob => ({
   lastFailedAt: null,
   rereview: false,
   ownerRequested: false,
+  requestSpent: false,
   asked: 0,
   createdAt: NOW - 2 * HOUR,
   updatedAt: NOW - 2 * HOUR,

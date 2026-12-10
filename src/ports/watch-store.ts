@@ -418,23 +418,38 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE jobs ADD COLUMN asked INTEGER NOT NULL DEFAULT 0;
   `,
-  // Version 17: the push follow-up. `jobs.owner_requested` is 1 when GitHub listed the owner as a requested reviewer
-  // when the job was queued, or the owner asked for the review (`prowlet review`), and is carried onto the follow-up jobs
-  // queued from it; a follow-up may approve only on this word. Rows from before this version read 0, so they never prove
-  // it. `head_seen` has one row per pull request: the head PRowlet last saw and when it first saw it, which is what the
-  // quiet period before a follow-up is measured from (a different head replaces the row's head and time).
+  // Version 17: the push follow-up.
+  // `jobs.owner_requested` is 1 when GitHub listed the owner as a requested reviewer when the job was queued, or the
+  // owner asked for the review (`prowlet review`), and is carried onto the follow-up jobs queued from it.
+  // `jobs.request_spent` is 1 when the review this job follows took the owner off the requested-reviewer list (it was
+  // posted or approved) or the owner asked for it directly: only then may the carried word stand in for the list when
+  // the follow-up comes to post and approve. After a draft or a needs-you the owner is still on the list, so a
+  // follow-up needs them on it live.
+  // Rows from before this version: every job that is not a re-review passed the requested-reviewer gate before it was
+  // saved, so it reads 1; a re-review reads 1 only when the owner asked for it. The other re-review rows cannot prove
+  // it and read 0. `request_spent` reads 0 on all of them.
+  // `head_seen` has one row per pull request: the head PRowlet last saw, when it first saw it (what the quiet period
+  // before a follow-up is measured from; a different head replaces the head and the time) and when the head-move pass
+  // last read the pull request (what makes the pass read every pull request in turn).
   `
   ALTER TABLE jobs ADD COLUMN owner_requested INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE jobs ADD COLUMN request_spent INTEGER NOT NULL DEFAULT 0;
+  UPDATE jobs SET owner_requested = 1 WHERE rereview = 0 OR asked > 0;
 
   CREATE TABLE head_seen (
     repo TEXT NOT NULL,
     number INTEGER NOT NULL,
     head_sha TEXT NOT NULL,
     first_seen_at INTEGER NOT NULL,
+    last_read_at INTEGER NOT NULL,
     PRIMARY KEY (repo, number)
   );
   `,
 ]
+
+/** The outcome kinds the head-move pass reads a pull request for: the ones it decides on, and with follow-ups on every one. */
+const DECIDING_OUTCOMES = "'approved', 'needs_you'"
+const FOLLOW_UP_OUTCOMES = "'approved', 'needs_you', 'draft', 'posted'"
 
 function nullable(value: unknown): number | null {
   return typeof value === 'number' ? value : null
@@ -751,6 +766,7 @@ function toJob(row: Row): QueuedJob {
     dry: row['dry'] === 1,
     rereview: row['rereview'] === 1,
     ownerRequested: row['owner_requested'] === 1,
+    requestSpent: row['request_spent'] === 1,
     asked: row['asked'] as number,
     promoted: row['promoted'] === 1,
     lastFailedAt: (row['last_failed_at'] as number | null) ?? null,
@@ -1044,6 +1060,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         // A job the watcher queued passed the requested-reviewer gate; a re-review only when the job it came from did.
         const ownerRequested =
           job.rereview === true ? (job.ownerRequested === true || carried > 0 ? 1 : 0) : 1
+        const requestSpent = job.rereview === true && job.requestSpent === true ? 1 : 0
         const existing = get(
           'SELECT id, state FROM jobs WHERE repo = ? AND number = ? AND head_sha = ?',
           job.repo,
@@ -1057,7 +1074,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         ) {
           // The head's job has not run: the owner's ask rides on it.
           run(
-            `UPDATE jobs SET state = 'queued', promoted = 1, rereview = 1, owner_requested = 1, asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET state = 'queued', promoted = 1, rereview = 1, owner_requested = 1, request_spent = 1, asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
             carried,
             now,
             existing['id'] as number,
@@ -1099,11 +1116,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           // The head came back (a force-push undone) or a refusal was lifted (a label removed): its
           // old, superseded or dropped row is waiting again.
           run(
-            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, owner_requested = MAX(owner_requested, ?), asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET state = ?, failure = NULL, attempts = 0, promoted = ?, rereview = ?, owner_requested = MAX(owner_requested, ?), request_spent = MAX(request_spent, ?), asked = MAX(asked, ?), updated_at = ? WHERE id = ?`,
             state,
             promoted,
             job.rereview === true ? 1 : 0,
             ownerRequested,
+            requestSpent,
             carried,
             now,
             existing['id'] as number,
@@ -1111,8 +1129,8 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           return { job: 'inserted', dropped: 0 }
         }
         run(
-          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, owner_requested, asked, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, promoted, rereview, owner_requested, request_spent, asked, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           job.repo,
           job.number,
           job.headSha,
@@ -1126,6 +1144,7 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           promoted,
           job.rereview === true ? 1 : 0,
           ownerRequested,
+          requestSpent,
           carried,
           now,
           now,
@@ -1637,10 +1656,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       const rows = (having: string, max: number): { repo: string; number: number }[] =>
         all(
           `SELECT repo, number FROM jobs
-           WHERE outcome IN (${withFollowUps ? "'approved', 'needs_you', 'draft', 'posted'" : "'approved', 'needs_you'"}) AND outcome_forgotten_at IS NULL
+           WHERE outcome IN (${withFollowUps ? FOLLOW_UP_OUTCOMES : DECIDING_OUTCOMES}) AND outcome_forgotten_at IS NULL
            GROUP BY repo, number
            ${having}
-           ORDER BY MAX(outcome = 'approved' AND approval_settled_at IS NULL) DESC, MAX(outcome_at) DESC, repo, number
+           ORDER BY MAX(outcome = 'approved' AND approval_settled_at IS NULL) DESC,
+             COALESCE((SELECT last_read_at FROM head_seen WHERE head_seen.repo = jobs.repo AND head_seen.number = jobs.number), 0),
+             MAX(outcome_at) DESC, repo, number
            LIMIT ?`,
           max,
         ).map((r) => ({ repo: r['repo'] as string, number: r['number'] as number }))
@@ -1680,13 +1701,22 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           repo,
           number,
         )
-        if (row !== undefined && row['head_sha'] === head) return row['first_seen_at'] as number
+        if (row !== undefined && row['head_sha'] === head) {
+          run(
+            'UPDATE head_seen SET last_read_at = ? WHERE repo = ? AND number = ?',
+            now,
+            repo,
+            number,
+          )
+          return row['first_seen_at'] as number
+        }
         run(
-          `INSERT INTO head_seen (repo, number, head_sha, first_seen_at) VALUES (?, ?, ?, ?)
-           ON CONFLICT (repo, number) DO UPDATE SET head_sha = excluded.head_sha, first_seen_at = excluded.first_seen_at`,
+          `INSERT INTO head_seen (repo, number, head_sha, first_seen_at, last_read_at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (repo, number) DO UPDATE SET head_sha = excluded.head_sha, first_seen_at = excluded.first_seen_at, last_read_at = excluded.last_read_at`,
           repo,
           number,
           head,
+          now,
           now,
         )
         return now
@@ -1784,8 +1814,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
         if (row === undefined) return 'none'
         const state = row['state'] as QueueState
         if (state === 'queued') {
+          // The owner asking for a head still waiting to be reviewed is their own request for it, so a follow-up that
+          // waits in the queue counts as requested and as standing in for the list.
           run(
-            `UPDATE jobs SET promoted = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
+            `UPDATE jobs SET promoted = 1, owner_requested = 1, request_spent = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
             now,
             row['id'] as number,
           )
@@ -1842,8 +1874,9 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           )
           return 'again'
         }
+        // The owner asking for this head is their own request for it, so it counts as requested and as standing in for the list.
         run(
-          `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
+          `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, promoted = 1, owner_requested = 1, request_spent = 1, last_failed_at = NULL, gave_back = 0, updated_at = ? WHERE id = ?`,
           now,
           row['id'] as number,
         )

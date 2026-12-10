@@ -202,6 +202,39 @@ describe('withdrawing an approval', () => {
     assert.deepEqual([r.w.approved(), r.w.commented(), r.w.created()], [[], [], []])
   })
 
+  it('with follow-ups off the approval is dismissed and the re-review queued at once; with them on the dismissal is at once and the re-review waits out the quiet period', async () => {
+    const off = rig()
+    off.pulls.set(1, { head: NEW, users: [] })
+    off.reviews.set(1, [approvedReview()])
+    speak(1, 'approved', OLD)
+    const first = await headMovePass({ ...off.deps, onNewCommits: false, quietMinutes: 30 })
+    assert.deepEqual([first.withdrawn, first.queued], [1, 1])
+    store.close()
+    store = await openWatchStore(':memory:')
+    store.patchState({ login: OWNER })
+    const on = rig()
+    on.pulls.set(2, { head: NEW, users: [] })
+    on.reviews.set(2, [approvedReview()])
+    speak(2, 'approved', OLD)
+    const quiet = await headMovePass({ ...on.deps, onNewCommits: true, quietMinutes: 10 })
+    assert.deepEqual([quiet.withdrawn, quiet.queued], [1, 0])
+    assert.equal(on.w.dismissed().length, 1, 'the approval was withdrawn at once')
+  })
+
+  it('a follow-up after an approval that PRowlet withdrew is requested and spent: the approval took the owner off the list', async () => {
+    const r = rig()
+    r.pulls.set(1, { head: NEW, users: [] })
+    r.reviews.set(1, [approvedReview()])
+    speak(1, 'approved', OLD)
+    const report = await headMovePass({ ...r.deps, onNewCommits: true, quietMinutes: 0 })
+    assert.deepEqual([report.withdrawn, report.queued], [1, 1])
+    const queued = store.listJobs().find((j) => j.headSha === NEW)
+    assert.deepEqual(
+      [queued?.rereview, queued?.ownerRequested, queued?.requestSpent],
+      [true, true, true],
+    )
+  })
+
   it('needs the approval proven: another author, a body without the head’s marker, or a state that is not APPROVED', async () => {
     const stale = [
       approvedReview(4242, OLD, 'APPROVED', 'mallory'),

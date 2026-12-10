@@ -2434,7 +2434,7 @@ wiring should report it, not treat it as nothing to do.
 ## The push follow-up (`[rereview] on_new_commits`, `quiet_minutes`)
 
 Decision table for a moved head, newest record of the pull request, pull request open (`headMoves.ts`; the facts
-`followUp` and `headSettled` come from the pass):
+`onNewCommits` and `headSettled` come from the pass):
 
 ```text
  newest outcome   on_new_commits off                 on, draft pull request   on, quiet period not over     on, quiet period over
@@ -2449,20 +2449,39 @@ request's reviews once: PRowlet's own pending review holds the follow-up (histor
 pull request the owner was taken off without reviewing it gets none. A posted Comment reads nothing.
 
 **The quiet period.** `headMovePass` calls `store.noteHeadSeen(repo, number, head, now)` for every pull request it reads
-while `on_new_commits` is on. The `head_seen` table (store version 17) has one row per pull request: the head and when this
-store first saw it, on PRowlet's clock. The same head returns the stored time; a different head replaces head and time.
-`headSettled` is `now - firstSeen >= quiet_minutes * 60000`. A commit's own date is never read. A dry run only reads
-(`headSeenAt`), counts an unstored head as first seen now, and writes nothing. A head first seen after a long outage
-therefore waits one quiet period from the restart.
+(whatever the setting; a dry run does not). The `head_seen` table (store version 17) has one row per pull request: the head,
+when this store first saw it on PRowlet's clock, and when the pass last read the pull request. The same head returns the
+stored time (and refreshes the read time); a different head replaces head and first-seen time, so a head that goes A, B, A is
+a new sighting of A at the return. `headSettled` is `now - firstSeen >= quiet_minutes * 60000`. A commit's own date is never
+read. A dry run only reads (`headSeenAt`), counts an unstored head as first seen now, and writes nothing. A head first seen
+after a long outage therefore waits one quiet period from the restart. The effective delay is up to `quiet_minutes` plus one
+pass (5 minutes) plus the queue; a pull request whose head moves more often than every `quiet_minutes` is not re-reviewed until
+it settles, and a head that returns to the commit that was reviewed is not moved, so it queues nothing. An approval is
+withdrawn in the pass that sees the move, not after the quiet period (the table above).
 
-**What proves the earlier review was requested.** `jobs.owner_requested` (store version 17). A job the watcher queued passed
-the requested-reviewer gate, so it is 1; a job asked for again (`prowlet review` on a finished review) is set to 1; a
-re-review job takes it from the job its outcome came from (`earlier.ownerRequested || earlier.asked > 0`), and 0 when
-that job cannot be found. Rows from before version 17 read 0 and are not back-filled: fail closed. `prepareReviewJob`
-hands the publish step `followUp = rereview && ownerRequested`; `askedFor(job)` (`publishStep.ts`) is `asked > 0 || followUp`,
-and it replaces "asked again" in both the Comment's last look and the approval's `requested` gate, which is why a
-follow-up can post and approve with GitHub no longer listing the owner. Every other gate (opt-in, files read, checks,
-sensitive files, the owner's switch, the no-approve label, the owner's own pull requests, the last look) runs as for any review.
+**What proves the earlier review was requested.** Two columns on `jobs` (store version 17):
+
+- `owner_requested`: the owner's request stands behind the job. A job the watcher queued passed the requested-reviewer gate,
+  so it is 1; a job asked for again (`prowlet review`, including on a follow-up still waiting in the queue) is set to 1; a
+  re-review job takes it from the job its newest outcome record came from (`earlier.ownerRequested || earlier.asked > 0`), and
+  0 when that job is missing or superseded. Revived and promoted rows keep the strongest value (`MAX`, or 1 on promotion).
+  Rows from before version 17 are back-filled by the migration: `rereview = 0 OR asked > 0` become 1 (a job that was not a
+  re-review, backlog rows included, passed the gate before it was saved; a dry-run job never records an outcome, so never
+  sources a follow-up); a head-move re-review that was not asked for stays 0, because nothing shows its request.
+- `request_spent`: the review this job follows took the owner off GitHub's requested-reviewer list, that is its outcome was
+  `posted` or `approved`, or the owner asked for the head directly. After a `draft` or `needs_you` the owner is still on the
+  list, so the follow-up is queued with 0.
+
+`prepareReviewJob` hands the publish step `followUp = rereview && ownerRequested && requestSpent`; `askedFor(job)`
+(`publishStep.ts`) is `asked > 0 || followUp`, and it replaces "asked again" in both the Comment's last look and the approval's
+`requested` gate, which is why a follow-up after a Comment or an approval can post and approve with GitHub no longer listing
+the owner. A follow-up after a draft or a needs-you has `followUp = false` and needs the owner on the list live at publish, as
+a review always did: if they remove themselves in the quiet period or the queue it posts and approves nothing.
+
+**No follow-up that cannot post.** After a `posted` or `approved` outcome, with `on_new_commits` on, the pass queues no
+follow-up when the earlier job cannot prove the request and the pull request does not list the owner now (a paid review would
+end `not_requested`). It writes one history line per pull request and head ("... nothing shows you asked for that review ...");
+a dry run writes nothing. With the setting off the re-review after an approval is queued as it was before.
 
 **Holds.** A follow-up is not an owner's re-ask, so a Comment it posts that was held back by the pull request's state alone
 (or another reviewer's request for changes) leaves an approval hold, as a normal review does. The hold's re-decision does not
@@ -2470,8 +2489,13 @@ need the owner on the requested list: it ends only when the owner's latest revie
 reviewed by hand since.
 
 **Cost.** A follow-up is an ordinary queued job: `max_reviews_per_day` and the usage limit stop it like any review
-(`tests/core/scheduling.test.ts`). Each posted or draft pull request is now read once per pass (5 minutes) while open,
-within `pulls_per_pass`.
+(`tests/core/scheduling.test.ts`). With follow-ups on, every open pull request with a recorded outcome is read once per pass:
+N pull requests are up to 12 N reads an hour (a pass every 5 minutes), out of the same `pulls_per_pass` budget the approvals
+use; `reserved_non_approval_pulls` keeps places for pull requests with no unsettled approval. When the budget is smaller than N,
+`listOutcomePulls` orders the pull requests with an unsettled approval first and the rest by least recently read
+(`head_seen.last_read_at`, a pull request never read first, then the newest outcome), so every pull request is read in turn
+and an old outcome that gets a push is not starved. The reads are plain requests: the GitHub reader supports ETag only for
+the notifications listing, and conditional requests for pull requests are not built.
 
 ## The head-move pass (`headMovePass.ts`)
 
@@ -2486,7 +2510,7 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
 ```text
  start: watch pass worked and ~5 minutes passed ──► headMovePass
    store.listOutcomePulls(pulls_per_pass)  pull requests with a kept approved or needs_you outcome (and, with `on_new_commits` on, draft or posted): a pull request with an approval that has
-                                     not been withdrawn first (so a busy queue cannot starve a withdrawal), then the newest outcome first
+                                     not been withdrawn first (so a busy queue cannot starve a withdrawal), then the one read longest ago, then the newest outcome
    store.listApprovalHolds(holds_per_pass, now)  + pull requests with a hold that is due (at most `holds_per_pass` when set, in due order; a draft outcome is not listed)
         │
         ▼  for each pull request

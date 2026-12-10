@@ -3,17 +3,23 @@
 // The pass against a real in-memory state database and a scripted GitHub.
 
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { headMovePass } from '../../src/core/headMovePass.js'
 import type { HeadMovePassDeps } from '../../src/core/headMovePass.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
+import { prepareReviewJob } from '../../src/core/watcher.js'
 import type { NewJob, OutcomeKind, WatchStore } from '../../src/core/watch-ports.js'
-import { openWatchStore } from '../../src/ports/watch-store.js'
+import { loadSqlite } from '../../src/ports/sqlite.js'
+import { MIGRATIONS, openWatchStore } from '../../src/ports/watch-store.js'
 import { fixedClock } from '../fakes.js'
 import { FakeGithub, json } from '../fake-github.js'
 import { OWNER, pullJson, sha, teamsJson, viewerJson } from '../fixtures/github.js'
 import { TEAM_CORE } from '../fixtures/github.js'
+import { HEAD, build } from '../publishStepRig.js'
 
 const T0 = Date.parse('2026-11-27T20:00:00Z')
 const MIN = 60_000
@@ -25,6 +31,14 @@ beforeEach(async () => {
   store.patchState({ login: OWNER })
 })
 afterEach(() => store.close())
+
+let dir: string
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'prowlet-followup-pass-'))
+})
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
 
 type Pull = Parameters<typeof pullJson>[0]
 const heads: Record<number, Pull> = {}
@@ -54,7 +68,7 @@ function rig(
     dry: false,
     account: OWNER,
     limits: NO_LIMITS,
-    ...(followUp === undefined ? {} : { followUp }),
+    ...(followUp === undefined ? {} : followUp),
   }
   return { gh, clock, deps }
 }
@@ -307,7 +321,7 @@ describe('the proof that the earlier review was requested', () => {
       postedHead: sha(0xa0 + 31),
       repositoryId: '5001',
     })
-    heads[31] = { head: sha(0xee) }
+    heads[31] = { head: sha(0xee), users: [OWNER] }
     await headMovePass(r.deps)
     const queued = followUps().find((j) => j.headSha === sha(0xee))
     assert.equal(queued?.ownerRequested, false)
@@ -320,5 +334,405 @@ describe('the proof that the earlier review was requested', () => {
     assert.equal(again?.id, id)
     assert.equal(again?.ownerRequested, true)
     assert.equal(again?.asked, 1)
+  })
+})
+
+const QUEUED_LINE = 'the head moved after PRowlet spoke: a fresh review is queued'
+const OTHERS = 'someone-else'
+
+/** What the follow-up job does when it comes to publish a clean review, with the owner on or off the requested reviewers. */
+async function publishes(
+  gh: FakeGithub,
+  claimed: Parameters<typeof prepareReviewJob>[1],
+  ownerListed: boolean,
+): Promise<{ followUp: boolean | undefined; approved: number; commented: number }> {
+  const job = await prepareReviewJob(gh, claimed)
+  const t = build({
+    publish: 'post',
+    approve: true,
+    asked: job.asked,
+    ...(job.followUp === true ? { followUp: true } : {}),
+    pull: { head: HEAD, users: ownerListed ? [OWNER] : [OTHERS] },
+  })
+  t.w.approveWith(() => ({ ok: true, reviewId: 4242 }))
+  t.w.commentWith(() => ({ ok: true, reviewId: 78 }))
+  await t.step()
+  return {
+    followUp: job.followUp,
+    approved: t.w.approved().length,
+    commented: t.w.commented().length,
+  }
+}
+
+describe('the owner taking themselves off the list after the follow-up was queued', () => {
+  for (const kind of ['draft', 'needs_you'] as const) {
+    it(`after a ${kind} outcome the follow-up needs the owner on the list when it publishes: off it, nothing posts or approves`, async () => {
+      const r = rig({ onNewCommits: true, quietMinutes: 0 })
+      speak(40, kind)
+      heads[40] = { head: sha(0xee), users: [OWNER] }
+      assert.equal((await headMovePass(r.deps)).queued, 1)
+      const queued = followUps()[0]
+      assert.deepEqual([queued?.ownerRequested, queued?.requestSpent], [true, false])
+      const claimed = store.claimNext(T0 + 1)
+      assert.ok(claimed)
+      const gone = await publishes(r.gh, claimed, false)
+      assert.deepEqual(gone, { followUp: false, approved: 0, commented: 0 })
+      const stays = await publishes(r.gh, claimed, true)
+      assert.equal(stays.approved, 1, 'still on the list: it may approve as before')
+    })
+  }
+
+  for (const kind of ['posted'] as const) {
+    it(`after a ${kind} outcome PRowlet's own review took the owner off the list, so the carried request stands in for it`, async () => {
+      const r = rig({ onNewCommits: true, quietMinutes: 0 })
+      speak(41, kind)
+      heads[41] = { head: sha(0xee), users: [] }
+      assert.equal((await headMovePass(r.deps)).queued, 1)
+      const queued = followUps()[0]
+      assert.deepEqual([queued?.ownerRequested, queued?.requestSpent], [true, true])
+      const claimed = store.claimNext(T0 + 1)
+      assert.ok(claimed)
+      const result = await publishes(r.gh, claimed, false)
+      assert.deepEqual(result, { followUp: true, approved: 1, commented: 0 })
+    })
+  }
+
+  it('the follow-up of a follow-up that was queued after a draft carries the proof, and stands in once its own Comment took the owner off', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    speak(42, 'draft')
+    heads[42] = { head: sha(0xe1), users: [OWNER] }
+    await headMovePass(r.deps)
+    const first = store.claimNext(T0 + 1)
+    assert.ok(first)
+    store.finish(first.id, 'done', T0 + 2, 1, false, undefined, {
+      kind: 'posted',
+      reviewId: 4343,
+      postedHead: sha(0xe1),
+      repositoryId: '5001',
+    })
+    heads[42] = { head: sha(0xe2), users: [] }
+    await headMovePass(r.deps)
+    const second = followUps().find((j) => j.headSha === sha(0xe2))
+    assert.deepEqual([second?.ownerRequested, second?.requestSpent], [true, true])
+  })
+})
+
+describe('the stored proof reaches the approval, through the real store and the real functions', () => {
+  const REVIEWED = sha(0xa0 + 50)
+
+  async function approvesAfterPush(via: 'user' | 'team'): Promise<void> {
+    const r = rig()
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: 50,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - 60_000,
+        fingerprint: null,
+        detail: null,
+      },
+      {
+        repo: 'acme/api',
+        number: 50,
+        headSha: REVIEWED,
+        baseSha: sha(0xb1),
+        baseRef: 'main',
+        title: 'a title',
+        author: 'sam-author',
+        via,
+        state: 'queued',
+        source: 'notification',
+      },
+    )
+    const first = store.claimNext(T0 - 50_000)
+    assert.ok(first)
+    store.finish(first.id, 'done', T0 - 40_000, 1, false, undefined, {
+      kind: 'posted',
+      reviewId: 4242,
+      postedHead: REVIEWED,
+      repositoryId: '5001',
+    })
+    heads[50] = { head: sha(0xee), users: [], teams: via === 'team' ? [] : [] }
+    assert.equal((await headMovePass(r.deps)).queued, 0, 'quiet period')
+    r.clock.set(T0 + 10 * MIN)
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+    const claimed = store.claimNext(T0 + 10 * MIN + 1)
+    assert.ok(claimed)
+    assert.equal(claimed.rereview, true)
+    const result = await publishes(r.gh, claimed, false)
+    assert.deepEqual(result, { followUp: true, approved: 1, commented: 0 })
+  }
+
+  it('a requested review, then a push: the follow-up approves on a clean review although the owner is off the list', async () => {
+    await approvesAfterPush('user')
+  })
+
+  it('the same for a review that was requested through a team', async () => {
+    await approvesAfterPush('team')
+  })
+
+  it('a job row from before the proof was stored: a plain job is back-filled and approves, a re-review row that cannot prove it queues no follow-up', async () => {
+    const path = join(dir, 'v16.db')
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    for (const migration of MIGRATIONS.slice(0, 16)) raw.exec(migration)
+    raw.exec('PRAGMA user_version = 16')
+    const row = (n: number, rereview: number): void => {
+      raw.exec(`INSERT INTO jobs (repo, number, head_sha, base_sha, base_ref, title, author, via, state, source, rereview, asked, created_at, updated_at, outcome, review_id, posted_head, repository_id, outcome_at)
+                VALUES ('acme/api', ${n}, '${sha(0xa0 + n)}', '${sha(0xb1)}', 'main', 't', 'sam-author', 'user', 'done', 'search', ${rereview}, 0, 5, 6, 'posted', 4242, '${sha(0xa0 + n)}', '5001', ${T0 - 40_000})`)
+    }
+    row(51, 0)
+    row(52, 1)
+    raw.close()
+    store.close()
+    store = await openWatchStore(path)
+    store.patchState({ login: OWNER })
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    heads[51] = { head: sha(0xee), users: [] }
+    heads[52] = { head: sha(0xee), users: [] }
+    const report = await headMovePass(r.deps)
+    assert.equal(report.queued, 1)
+    assert.deepEqual(
+      followUps()
+        .filter((j) => j.headSha === sha(0xee))
+        .map((j) => j.number),
+      [51],
+    )
+    const claimed = store.claimNext(T0 + 1)
+    assert.ok(claimed)
+    assert.equal((await publishes(r.gh, claimed, false)).approved, 1)
+    const proofless = { ...claimed, ownerRequested: false }
+    assert.deepEqual(await publishes(r.gh, proofless, false), {
+      followUp: false,
+      approved: 0,
+      commented: 0,
+    })
+  })
+})
+
+describe('which job the proof comes from', () => {
+  /** A second review on pull request `n`, newer than the first, from a re-review job that carries no proof. */
+  function newerWithoutProof(n: number): void {
+    speak(n, 'posted')
+    const head2 = sha(0xd0 + n)
+    store.saveCheck(
+      {
+        repo: 'acme/api',
+        number: n,
+        seenUpdatedAt: null,
+        verdict: 'accepted',
+        reason: null,
+        baseline: false,
+        checkedAt: T0 - 30_000,
+        fingerprint: null,
+        detail: null,
+      },
+      {
+        repo: 'acme/api',
+        number: n,
+        headSha: head2,
+        baseSha: sha(0xb1),
+        baseRef: 'main',
+        title: 'a title',
+        author: 'sam-author',
+        via: 'user',
+        state: 'queued',
+        source: 'search',
+        rereview: true,
+      },
+    )
+    const claimed = store.claimNext(T0 - 25_000)
+    assert.ok(claimed)
+    assert.equal(claimed.ownerRequested, false)
+    store.finish(claimed.id, 'done', T0 - 20_000, 1, false, undefined, {
+      kind: 'posted',
+      reviewId: 4444,
+      postedHead: head2,
+      repositoryId: '5001',
+    })
+    heads[n] = { head: sha(0xee), users: [OWNER] }
+  }
+
+  it('an older requested job and a newer one without the proof: the follow-up has no proof, because the newest outcome decides', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    newerWithoutProof(60)
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+    const queued = followUps().find((j) => j.headSha === sha(0xee))
+    assert.deepEqual([queued?.ownerRequested, queued?.requestSpent], [false, true])
+  })
+
+  it('with no proof and the owner off the list, no follow-up is queued at all', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    newerWithoutProof(61)
+    heads[61] = { head: sha(0xee), users: [] }
+    const report = await headMovePass(r.deps)
+    assert.deepEqual(
+      [report.queued, followUps().filter((j) => j.headSha === sha(0xee)).length],
+      [0, 0],
+    )
+    assert.equal(lines().filter((l) => l.includes('nothing shows you asked')).length, 1)
+    await headMovePass(r.deps)
+  })
+
+  it('a record whose job is missing from the read proves nothing', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    speak(62, 'posted')
+    heads[62] = { head: sha(0xee), users: [OWNER] }
+    const blind = Object.assign(Object.create(store) as WatchStore, {
+      listJobs: () => [],
+    })
+    const report = await headMovePass({ ...r.deps, store: blind })
+    assert.equal(report.queued, 1)
+    const queued = followUps().find((j) => j.headSha === sha(0xee))
+    assert.equal(queued?.ownerRequested, false)
+  })
+
+  it('a superseded job is never the source of the proof', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    const id = speak(63, 'posted')
+    heads[63] = { head: sha(0xee), users: [OWNER] }
+    const jobs = store.listJobs()
+    const asSuperseded = Object.assign(Object.create(store) as WatchStore, {
+      listJobs: () => jobs.map((j) => (j.id === id ? { ...j, state: 'superseded' as const } : j)),
+    })
+    const report = await headMovePass({ ...r.deps, store: asSuperseded })
+    assert.equal(report.queued, 1)
+    assert.equal(followUps().find((j) => j.headSha === sha(0xee))?.ownerRequested, false)
+  })
+
+  it('a follow-up from a job that cannot prove the request is not queued while the owner is off the list, and is while they are on it', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    newerWithoutProof(64)
+    heads[64] = { head: sha(0xee), users: [] }
+    assert.equal((await headMovePass({ ...r.deps, dry: true })).wouldQueue, 0)
+    assert.equal((await headMovePass(r.deps)).queued, 0)
+    heads[64] = { head: sha(0xee), users: [OWNER] }
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+  })
+})
+
+describe('the setting off', () => {
+  it('after a needs-you outcome the re-review is queued at once, with no quiet period and the earlier wording', async () => {
+    const r = rig({ onNewCommits: false, quietMinutes: 30 })
+    speak(70, 'needs_you')
+    heads[70] = { head: sha(0xee), users: [OWNER] }
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+    assert.ok(lines().includes(QUEUED_LINE))
+    assert.ok(!lines().includes(FOLLOW_UP_LINE))
+  })
+
+  it('after a draft the pull request is not read and nothing is queued', async () => {
+    const r = rig({ onNewCommits: false, quietMinutes: 0 })
+    speak(71, 'draft')
+    heads[71] = { head: sha(0xee), users: [OWNER] }
+    const report = await headMovePass(r.deps)
+    assert.deepEqual([report.pulls, report.queued, followUps().length], [0, 0, 0])
+  })
+})
+
+describe('heads that come and go', () => {
+  it('A, B, A, C: the return to the reviewed head queues nothing, and the wait is counted from C alone', async () => {
+    const r = rig()
+    speak(80, 'posted')
+    const reviewed = sha(0xa0 + 80)
+    heads[80] = { head: sha(0xe1) }
+    await headMovePass(r.deps)
+    r.clock.set(T0 + 5 * MIN)
+    heads[80] = { head: reviewed }
+    assert.equal((await headMovePass(r.deps)).queued, 0, 'back on the reviewed commit')
+    r.clock.set(T0 + 6 * MIN)
+    heads[80] = { head: sha(0xe2) }
+    await headMovePass(r.deps)
+    r.clock.set(T0 + 12 * MIN)
+    assert.equal((await headMovePass(r.deps)).queued, 0, 'six minutes of C is not ten')
+    r.clock.set(T0 + 16 * MIN)
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+    assert.deepEqual(
+      followUps().map((j) => j.headSha),
+      [sha(0xe2)],
+    )
+  })
+
+  it('a pull request pushed again and again, faster than the quiet period, is never reviewed until it settles', async () => {
+    const r = rig()
+    speak(81, 'posted')
+    let queued = 0
+    for (let i = 0; i < 8; i++) {
+      r.clock.set(T0 + i * 6 * MIN)
+      heads[81] = { head: sha(0xe0 + i) }
+      queued += (await headMovePass(r.deps)).queued
+    }
+    assert.equal(queued, 0)
+    r.clock.set(T0 + 7 * 6 * MIN + 10 * MIN)
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+  })
+})
+
+describe('a draft that is still pending, with a quiet period', () => {
+  const marker = (head: string): string => `<!-- prowlet:reviewed-head=${head} -->`
+  const pending = (head: string): unknown => ({
+    id: 4242,
+    state: 'PENDING',
+    user: { login: OWNER },
+    body: `PRowlet found 1 blocking finding.\n\n${marker(head)}`,
+  })
+
+  it('waits out the quiet period, is then held while the draft is pending, and is released once it is gone', async () => {
+    const reviews: Record<number, unknown[]> = { 90: [pending(sha(0xa0 + 90))] }
+    const r = rig({ onNewCommits: true, quietMinutes: 10 }, reviews)
+    speak(90, 'draft')
+    heads[90] = { head: sha(0xee), users: [OWNER] }
+    assert.equal((await headMovePass(r.deps)).queued, 0)
+    assert.equal(
+      r.gh.paths('/repos/acme/api/pulls/90/reviews').length,
+      0,
+      'quiet: no reviews read yet',
+    )
+    r.clock.set(T0 + 10 * MIN)
+    assert.equal((await headMovePass(r.deps)).queued, 0)
+    assert.ok(
+      lines().some((l) => l.includes('re-review waits')),
+      'held, not dropped',
+    )
+    reviews[90] = []
+    r.clock.set(T0 + 11 * MIN)
+    assert.equal((await headMovePass(r.deps)).queued, 1)
+  })
+
+  it('after a draft with the owner off the list and no review of theirs, no follow-up is queued', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 }, { 91: [] })
+    speak(91, 'draft')
+    heads[91] = { head: sha(0xee), users: [] }
+    assert.equal((await headMovePass(r.deps)).queued, 0)
+    assert.ok(lines().some((l) => l.includes('no longer a requested reviewer')))
+  })
+})
+
+describe('reading every pull request in turn', () => {
+  it('with a budget of one pull request per pass, each pull request with an outcome is read in turn', async () => {
+    const r = rig({ onNewCommits: true, quietMinutes: 0 })
+    const limited = { ...r.deps, limits: { ...NO_LIMITS, pullsPerPass: 1 } }
+    for (const n of [100, 101, 102]) {
+      speak(n, 'posted')
+      heads[n] = { head: sha(0xee), users: [OWNER] }
+    }
+    const read = (): number[] =>
+      [100, 101, 102].filter((n) => r.gh.paths(`/repos/acme/api/pulls/${n}`).length > 0)
+    const order: number[] = []
+    for (let i = 0; i < 3; i++) {
+      r.gh.clear()
+      r.clock.set(T0 + i * 1000)
+      await headMovePass(limited)
+      order.push(...read())
+    }
+    assert.deepEqual(
+      [...order].sort(),
+      [100, 101, 102],
+      'every pull request was read once in three passes',
+    )
+    assert.equal(followUps().length, 3)
   })
 })

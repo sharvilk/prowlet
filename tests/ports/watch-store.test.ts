@@ -1904,8 +1904,14 @@ describe('the outcome columns', () => {
     delete row['rereview']
     assert.equal(row['asked'], 0)
     delete row['asked']
-    assert.equal(row['owner_requested'], 0)
+    assert.equal(
+      row['owner_requested'],
+      1,
+      'a job that is not a re-review passed the gate before it was saved',
+    )
     delete row['owner_requested']
+    assert.equal(row['request_spent'], 0)
+    delete row['request_spent']
     assert.equal(row['approval_settled_at'], null)
     delete row['approval_settled_at']
     assert.deepEqual(row, before)
@@ -3343,8 +3349,14 @@ describe('the approval record and the holds', () => {
     delete row['approval_settled_at']
     assert.equal(row['asked'], 0)
     delete row['asked']
-    assert.equal(row['owner_requested'], 0)
+    assert.equal(
+      row['owner_requested'],
+      1,
+      'a job that is not a re-review passed the gate before it was saved',
+    )
     delete row['owner_requested']
+    assert.equal(row['request_spent'], 0)
+    delete row['request_spent']
     assert.deepEqual(row, before[0])
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,

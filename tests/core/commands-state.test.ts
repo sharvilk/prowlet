@@ -589,6 +589,22 @@ describe('prowlet status', () => {
     )
   })
 
+  it('lists a [rereview] setting that is not the default, and nothing for one that is', async () => {
+    const same = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[rereview]\non_new_commits = true\nquiet_minutes = 10\n`,
+    })
+    assert.ok(!(await same.run('status')).out.includes('rereview.'))
+    const h = harness({
+      kind: 'text',
+      text: `${WATCH_ALL}[rereview]\non_new_commits = false\nquiet_minutes = 30\n`,
+    })
+    assert.match(
+      (await h.run('status')).out,
+      /\n {2}limits {7}rereview\.on_new_commits = false · rereview\.quiet_minutes = 30\n/,
+    )
+  })
+
   it('shows where links open on its own links row, and keeps it out of the limits row', async () => {
     const none = harness()
     assert.ok(!(await none.run('status')).out.includes('links '))

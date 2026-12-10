@@ -696,7 +696,7 @@ async function readLook(input: PublishStepInput, live: LivePull): Promise<Look> 
   return { readable: true, paused, ownerSwitch, settings, requested: stillRequested(live, owner) }
 }
 
-/** Whether the owner's own request stands behind this review although GitHub no longer lists them: they asked again, or this is a follow-up to a review they had asked for. */
+/** Whether the owner's own request stands behind this review although GitHub no longer lists them: they asked again, or this is a follow-up to a review they had asked for whose Comment or approval took them off the list. */
 function askedFor(job: { asked: number; followUp?: boolean }): boolean {
   return job.asked > 0 || job.followUp === true
 }

@@ -52,8 +52,8 @@ export type HeadMoveFacts = {
    * The owner's `[rereview] on_new_commits` is on: a moved head brings the pull request back whatever the outcome was,
    * once `headSettled`. Absent counts as false, which keeps a posted or draft outcome waiting for a re-request.
    */
-  followUp?: boolean
-  /** With `followUp`: the current head has been the head, as PRowlet saw it, for the quiet period. Absent counts as false. */
+  onNewCommits?: boolean
+  /** With `onNewCommits`: the current head has been the head, as PRowlet saw it, for the quiet period. Absent counts as false. */
   headSettled?: boolean
 }
 
@@ -193,10 +193,10 @@ function checkReview(raw: unknown): HeadMoveReview | null {
 }
 
 /** Facts whose fields all fit, plus the ids of reviews that did not (they prove nothing). */
-type CheckedFacts = Omit<HeadMoveFacts, 'state' | 'stop' | 'followUp' | 'headSettled'> & {
+type CheckedFacts = Omit<HeadMoveFacts, 'state' | 'stop' | 'onNewCommits' | 'headSettled'> & {
   state: string
   stop: boolean
-  followUp: boolean
+  onNewCommits: boolean
   headSettled: boolean
   badReviewIds: ReadonlySet<number>
 }
@@ -218,7 +218,7 @@ function checkFacts(raw: unknown): FactsCheck | null {
     headSha,
     reviews,
     stop,
-    followUp,
+    onNewCommits,
     headSettled,
   } = raw
   if (typeof repo !== 'string' || !isPositiveInt(number)) return null
@@ -230,7 +230,7 @@ function checkFacts(raw: unknown): FactsCheck | null {
     typeof headSha !== 'string' ||
     !Array.isArray(reviews) ||
     (stop !== undefined && typeof stop !== 'boolean') ||
-    (followUp !== undefined && typeof followUp !== 'boolean') ||
+    (onNewCommits !== undefined && typeof onNewCommits !== 'boolean') ||
     (headSettled !== undefined && typeof headSettled !== 'boolean')
   ) {
     return { key, facts: null }
@@ -253,7 +253,7 @@ function checkFacts(raw: unknown): FactsCheck | null {
       headSha,
       reviews: good,
       stop: stop === true,
-      followUp: followUp === true,
+      onNewCommits: onNewCommits === true,
       headSettled: headSettled === true,
       badReviewIds,
     },
@@ -370,7 +370,7 @@ function evaluate(
 /**
  * Decides, per stored outcome, what a moved head means. Each record gets one decision, and a pull
  * request gets at most one `re_review` (or `wait`), from its newest record. A posted or draft record is
- * re-reviewed only with `facts.followUp`, and with `followUp` every outcome waits (`none`,
+ * re-reviewed only with `facts.onNewCommits`, and with `onNewCommits` every outcome waits (`none`,
  * `new_head_in_quiet_period`) until `facts.headSettled`. For a newest needs-you
  * record it replaces that record's decision; for a newest approved record it is a second entry
  * right after that record's own `withdraw`, `already_dismissed` or `duplicate_record` (the last
@@ -462,7 +462,7 @@ function decide(raw: unknown): HeadMoveDecision[] {
     const facts = factsFor(record)
     if (typeof facts === 'string') continue
     const waitsForReRequest = record.kind === 'draft' || record.kind === 'posted'
-    if (waitsForReRequest && !facts.followUp) {
+    if (waitsForReRequest && !facts.onNewCommits) {
       const reason =
         record.kind === 'draft' ? 'draft_waits_for_re_request' : 'posted_waits_for_re_request'
       replace(entries, index, { kind: 'none', reason, record })
@@ -477,7 +477,7 @@ function decide(raw: unknown): HeadMoveDecision[] {
     // With follow-ups on, every outcome waits out the quiet period: a burst of pushes is one review, of the last head.
     const follow: HeadMoveRuleDecision = facts.isDraft
       ? { kind: 'wait', reason: 'pull_request_is_draft', record }
-      : facts.followUp && !facts.headSettled
+      : facts.onNewCommits && !facts.headSettled
         ? { kind: 'none', reason: 'new_head_in_quiet_period', record }
         : { kind: 're_review', reason: 'head_moved', record, head }
     if (record.kind === 'approved') entries.push({ index, decision: follow })

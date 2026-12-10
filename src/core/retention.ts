@@ -44,50 +44,50 @@ const MAX_QUIET_MINUTES = 1440
 const MAX_KEEP_REVIEW_DAYS = 36_500
 const DAY_MS = 86_400_000
 
+/** A whole number from 0 to `max` under `key`, or the default (with a complaint) for any other value. */
+function wholeNumber(
+  table: TomlTable,
+  key: string,
+  max: number,
+  fallback: number,
+  problem: string,
+  say: Say,
+): number {
+  const value = table[key]
+  if (value === undefined) return fallback
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= max) {
+    return value
+  }
+  say(`rereview.${key}`, problem)
+  return fallback
+}
+
 /** The `[rereview]` table (already known to be a table, or absent), each key checked; unknown keys are issues. A key with a bad value keeps its default. */
 export function resolveRereview(table: TomlTable | undefined, say: Say): RereviewSettings {
   if (table === undefined) return DEFAULT_REREVIEW
   rejectUnknownKeys(table, Object.values(REREVIEW_KEYS), 'rereview', say)
-  let keepReviewDays = DEFAULT_KEEP_REVIEW_DAYS
-  const days = table[REREVIEW_KEYS.keepReviewDays]
-  if (days !== undefined) {
-    if (
-      typeof days === 'number' &&
-      Number.isSafeInteger(days) &&
-      days >= 0 &&
-      days <= MAX_KEEP_REVIEW_DAYS
-    ) {
-      keepReviewDays = days
-    } else {
-      say(
-        `rereview.${REREVIEW_KEYS.keepReviewDays}`,
-        `must be a whole number of days from 0 to ${MAX_KEEP_REVIEW_DAYS}, or 0 to keep them for ever`,
-      )
-    }
-  }
+  const keepReviewDays = wholeNumber(
+    table,
+    REREVIEW_KEYS.keepReviewDays,
+    MAX_KEEP_REVIEW_DAYS,
+    DEFAULT_KEEP_REVIEW_DAYS,
+    `must be a whole number of days from 0 to ${MAX_KEEP_REVIEW_DAYS}, or 0 to keep them for ever`,
+    say,
+  )
   let onNewCommits = DEFAULT_ON_NEW_COMMITS
   const on = table[REREVIEW_KEYS.onNewCommits]
   if (on !== undefined) {
     if (typeof on === 'boolean') onNewCommits = on
     else say(`rereview.${REREVIEW_KEYS.onNewCommits}`, 'must be true or false')
   }
-  let quietMinutes = DEFAULT_QUIET_MINUTES
-  const quiet = table[REREVIEW_KEYS.quietMinutes]
-  if (quiet !== undefined) {
-    if (
-      typeof quiet === 'number' &&
-      Number.isSafeInteger(quiet) &&
-      quiet >= 0 &&
-      quiet <= MAX_QUIET_MINUTES
-    ) {
-      quietMinutes = quiet
-    } else {
-      say(
-        `rereview.${REREVIEW_KEYS.quietMinutes}`,
-        `must be a whole number of minutes from 0 to ${MAX_QUIET_MINUTES}`,
-      )
-    }
-  }
+  const quietMinutes = wholeNumber(
+    table,
+    REREVIEW_KEYS.quietMinutes,
+    MAX_QUIET_MINUTES,
+    DEFAULT_QUIET_MINUTES,
+    `must be a whole number of minutes from 0 to ${MAX_QUIET_MINUTES}`,
+    say,
+  )
   return { keepReviewDays, onNewCommits, quietMinutes }
 }
 

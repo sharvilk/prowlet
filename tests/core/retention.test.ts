@@ -5,6 +5,7 @@ import {
   DEFAULT_KEEP_REVIEW_DAYS,
   DEFAULT_REREVIEW,
   describeRereview,
+  resolveRereview,
   pullsPastRetention,
 } from '../../src/core/retention.js'
 
@@ -71,5 +72,29 @@ describe('which pull requests are past retention', () => {
       describeRereview({ ...DEFAULT_REREVIEW, onNewCommits: false, quietMinutes: 0 }),
       ['rereview.on_new_commits = false', 'rereview.quiet_minutes = 0'],
     )
+  })
+})
+
+describe('the [rereview] table', () => {
+  it('a bad quiet_minutes is named once and leaves the other settings as they were set', () => {
+    const said: string[] = []
+    const settings = resolveRereview(
+      { keep_review_days: 30, on_new_commits: false, quiet_minutes: 5000 },
+      (key, problem) => said.push(`${key}: ${problem}`),
+    )
+    assert.deepEqual(settings, { keepReviewDays: 30, onNewCommits: false, quietMinutes: 10 })
+    assert.deepEqual(said, [
+      'rereview.quiet_minutes: must be a whole number of minutes from 0 to 1440',
+    ])
+  })
+
+  it('a bad keep_review_days leaves the others too', () => {
+    const said: string[] = []
+    const settings = resolveRereview(
+      { keep_review_days: 1.5, on_new_commits: false, quiet_minutes: 3 },
+      (key) => said.push(key),
+    )
+    assert.deepEqual(settings, { keepReviewDays: 7, onNewCommits: false, quietMinutes: 3 })
+    assert.deepEqual(said, ['rereview.keep_review_days'])
   })
 })

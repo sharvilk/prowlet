@@ -297,26 +297,46 @@ review of the new head, whatever the earlier outcome was.
         │  someone pushes head B
         ▼
  the head-move pass (every 5 minutes) sees B ─ first seen at T (PRowlet's own clock, stored)
+        │  an approval is withdrawn at once, in this pass: it never waits for the quiet period
         │  B still the head at T + quiet_minutes?   no ─► wait (a newer head C restarts the wait from its own T)
         ▼  yes
  one queued job for B, flagged re-review, history: "queued a follow-up review: new commits since the last review"
         │  (not while the pull request is a draft, closed or merged; after a draft outcome not while PRowlet's own
         │   private draft is still pending on GitHub; after a needs-you or draft not once you were taken off the
-        │   pull request without reviewing it)
+        │   pull request without reviewing it; after a Comment or an approval not when nothing shows you asked for
+        │   that review and you are not a requested reviewer now)
         ▼
  the review checks the earlier findings (above), then the gate and the approval mode decide:
    every earlier blocking finding cited as fixed and nothing new blocks ─► may approve, behind every other gate
    otherwise ─► a Comment listing what is fixed and what is still open
 ```
 
+The delay. A follow-up is queued once the head has been the head for `quiet_minutes`, counted from the first pass that
+saw it, so the delay is up to `quiet_minutes` plus one pass (5 minutes), plus the time in the queue. A pull request whose
+head moves more often than every `quiet_minutes` is not re-reviewed until it settles. A head that returns to a commit
+PRowlet already reviewed (a force-push undone) is not reviewed again, and the wait for the next head starts from that
+head's own first sight.
+
 A follow-up may approve although GitHub no longer lists you as a requested reviewer, but only when the review it follows
-was requested: GitHub listed you (directly or through a team) when it was queued, or you asked for it with `prowlet
-review`. PRowlet stores that fact on each job and carries it to the follow-ups queued from it; a record from before it
-was stored never proves it, so such a follow-up posts its Comment but cannot approve. A follow-up counts against
+was requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet
+review`) and that review's Comment or approval is what took you off the list. After a draft or a needs-you outcome you
+are still on the list, so the follow-up needs you on it when it publishes: if you remove yourself while it waits, it
+posts and approves nothing. PRowlet stores the request on each job and carries it to the follow-ups queued from it. Jobs
+from before it was stored are back-filled when PRowlet upgrades: a job that was not a re-review passed the
+requested-reviewer gate before it was saved, so it counts as requested; a re-review that was not asked for with
+`prowlet review` cannot prove it. When a follow-up would have no proof and you are not on the list now, none is queued
+(it would be a paid review that cannot post), and the history says so once. A follow-up counts against
 `max_reviews_per_day` and the usage limits like any review, and queueing it writes nothing on GitHub. Unlike a review
 you asked for again, a follow-up leaves an approval hold like a normal review when only the pull request's state held
 the approval back. Not built: keeping the earlier result when a clean rebase leaves the same patch, and reviewing only
 what changed since the last review.
+
+The cost of watching. With follow-ups on, the pass reads every open pull request PRowlet has an outcome on, once per
+pass (12 passes an hour): N pull requests are up to 12 × N reads an hour, from the same `pulls_per_pass` budget as the
+approvals (`reserved_non_approval_pulls` keeps places for the others). When the budget is smaller than N, the pull
+requests are taken in turn, the one read longest ago first, so none is starved however old its outcome is. These reads
+are plain requests: PRowlet does not use conditional requests (ETag) for pull requests yet, so a 304 does not make them
+free.
 
 ## What it costs
 

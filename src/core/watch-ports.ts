@@ -61,6 +61,7 @@ export type NewJob = Omit<
   | 'dry'
   | 'rereview'
   | 'ownerRequested'
+  | 'requestSpent'
   | 'asked'
   | 'promoted'
   | 'lastFailedAt'
@@ -69,6 +70,8 @@ export type NewJob = Omit<
   rereview?: boolean
   /** With `rereview`: the job it follows was requested by the owner (see `QueuedJob.ownerRequested`). Absent means false; a job that is not a re-review always counts as requested. */
   ownerRequested?: boolean
+  /** With `rereview`: the job it follows posted or approved, which took the owner off the requested reviewers (see `QueuedJob.requestSpent`). Absent means false. */
+  requestSpent?: boolean
   /** The owner's ask carried over from an earlier head's job that never ran: the new job starts with this many asks. Absent means 0. */
   asked?: number
 }

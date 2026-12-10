@@ -111,6 +111,12 @@ export type QueuedJob = {
    * re-review carries it from the job it follows. Rows from before it was recorded read false.
    */
   ownerRequested: boolean
+  /**
+   * The review this job follows took the owner off GitHub's requested-reviewer list (it posted a Comment or approved), or
+   * the owner asked for this head directly. Only then does `ownerRequested` stand in for the list when the follow-up comes
+   * to post and approve; after a draft or a needs-you the owner is still on the list and must be there live.
+   */
+  requestSpent: boolean
   /** How many times the owner asked for this head to be reviewed again (`prowlet review` on a finished review); each ask posts its own Comment. */
   asked: number
   /** The owner asked for this review (`prowlet review`, or a head move of a job they asked for): it is claimed ahead of the ones nobody asked for. */

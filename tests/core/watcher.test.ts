@@ -707,16 +707,24 @@ describe('handing a job to the engine', () => {
     assert.equal(store.listJobs(['reviewing']).length, 1)
   })
 
-  it('hands a re-review the follow-up flag only when the review it follows was requested', async () => {
+  it('hands a re-review the follow-up flag only when the review it follows was requested and took the owner off the list', async () => {
     const e = env()
     await queueOne(e)
     const queued = store.listJobs()[0]
     assert.ok(queued)
-    const flag = async (over: { rereview: boolean; ownerRequested: boolean }) =>
-      (await prepareReviewJob(e.gh, { ...queued, ...over })).followUp
-    assert.equal(await flag({ rereview: true, ownerRequested: true }), true)
-    assert.equal(await flag({ rereview: true, ownerRequested: false }), false)
-    assert.equal(await flag({ rereview: false, ownerRequested: true }), false)
+    const flag = async (over: {
+      rereview: boolean
+      ownerRequested: boolean
+      requestSpent: boolean
+    }) => (await prepareReviewJob(e.gh, { ...queued, ...over })).followUp
+    assert.equal(await flag({ rereview: true, ownerRequested: true, requestSpent: true }), true)
+    assert.equal(await flag({ rereview: true, ownerRequested: false, requestSpent: true }), false)
+    assert.equal(
+      await flag({ rereview: true, ownerRequested: true, requestSpent: false }),
+      false,
+      'after a draft or a needs-you the owner is still on the list, and must be live',
+    )
+    assert.equal(await flag({ rereview: false, ownerRequested: true, requestSpent: true }), false)
   })
 
   it('carries the default branch GitHub names, not the branch the pull request targets', async () => {
