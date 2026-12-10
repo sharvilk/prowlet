@@ -16,6 +16,7 @@ import {
   settleEarlier,
 } from '../../src/core/earlierFindings.js'
 import type { EarlierFinding } from '../../src/core/earlierFindings.js'
+import { unfinishedNote } from '../../src/core/command-turn.js'
 import { buildReviewRecord } from '../../src/core/keptReview.js'
 import { parseDiff } from '../../src/core/diffParse.js'
 import { DEFAULT_PANEL_OPTIONS, runPanel } from '../../src/core/panel.js'
@@ -399,15 +400,56 @@ describe('earlierFindingsOf: what the newest review record hands the next review
     assert.equal(one?.claim, true)
   })
 
-  it('has one entry per fingerprint, at the highest severity, and the fingerprint ignores the line', () => {
-    const list = earlierFindingsOf({
+  it('keeps two problems under one title apart, one entry each, and merges one reported twice at the highest severity', () => {
+    const two = earlierFindingsOf({
       findings: [
-        keptOf({ id: 'F1', severity: 'minor', line: 11 }),
-        keptOf({ id: 'F2', severity: 'major', line: 90 }),
+        keptOf({
+          id: 'F1',
+          severity: 'major',
+          line: 11,
+          text: 'SQL built from input\nfindUser puts the name into the query.',
+        }),
+        keptOf({
+          id: 'F2',
+          severity: 'major',
+          line: 90,
+          text: 'SQL built from input\nfindOrder puts the id into the query.',
+        }),
       ],
     })
-    assert.equal(list.length, 1)
-    assert.equal(list[0]?.severity, 'major')
+    assert.deepEqual(
+      two.map((f) => [f.id, f.body]),
+      [
+        ['E1', 'findUser puts the name into the query.'],
+        ['E2', 'findOrder puts the id into the query.'],
+      ],
+    )
+    const same = earlierFindingsOf({
+      findings: [
+        keptOf({ id: 'F1', severity: 'minor', line: 11 }),
+        keptOf({ id: 'F2', severity: 'major', line: 90, text: keptOf().text.replace(' ', '  ') }),
+      ],
+    })
+    assert.equal(same.length, 1, 'the same body, whitespace aside')
+    assert.equal(same[0]?.severity, 'major')
+    const linkedText = (body: string) => `SQL built from input\n${body}`
+    const one = keptOf({ id: 'F1', text: linkedText('One.'), group: 'G1' })
+    for (const second of [
+      keptOf({ id: 'F2', text: linkedText('Two.'), sameAs: 'F1' }),
+      keptOf({ id: 'F2', text: linkedText('Two.'), group: 'G1' }),
+    ]) {
+      assert.equal(earlierFindingsOf({ findings: [one, second] }).length, 1, 'linked')
+    }
+    assert.equal(
+      earlierFindingsOf({
+        findings: [
+          keptOf({ id: 'F1', text: linkedText('One.') }),
+          keptOf({ id: 'F2', text: linkedText('Two.'), group: 'G9' }),
+        ],
+      }).length,
+      2,
+      'no link, different bodies',
+    )
     assert.equal(
       fingerprintOf('src/a.ts', 'correctness', 'The loop  skips the LAST row!'),
       fingerprintOf('SRC/a.ts', 'correctness', 'the loop skips the last row'),
@@ -752,7 +794,7 @@ describe('a review that checks the earlier findings', () => {
           path: 'src/a.ts',
           line: 11,
           title: 'The helper is never called',
-          body: 'Nothing calls it.',
+          body: 'The description says it is used.',
         },
       ],
     })
@@ -1143,8 +1185,18 @@ describe('findings that held the approval without standing are checked again', (
       earlierFindingsOf({ findings: [lowered] }, { loweredHoldsApproval: true })[0]?.kind,
       'lowered',
     )
-    const plain = keptOf({ severity: 'nit' })
+    const plain = keptOf({ severity: 'nit', lowered: false })
     assert.deepEqual(earlierFindingsOf({ findings: [plain] }, { loweredHoldsApproval: true }), [])
+  })
+
+  it('reads a nit from a record that has no `lowered` field as lowered when the setting holds, and as nothing otherwise', () => {
+    const old = keptOf({ severity: 'nit' })
+    assert.equal('lowered' in old, false)
+    assert.equal(
+      earlierFindingsOf({ findings: [old] }, { loweredHoldsApproval: true })[0]?.kind,
+      'lowered',
+    )
+    assert.deepEqual(earlierFindingsOf({ findings: [old] }), [])
   })
 
   async function reasked(
@@ -1558,5 +1610,130 @@ describe('the text about earlier findings is cleaned', () => {
       assert.ok(!/\]\(/.test(outside), `a live link: ${text}`)
       assert.ok(!text.includes('<!--'), `a comment opening: ${text}`)
     }
+  })
+})
+
+describe('distinct findings under one fingerprint', () => {
+  const twoProblems = () =>
+    earlierOf(
+      { severity: 'major', text: 'SQL built from input\nfindUser puts the name into the query.' },
+      {
+        severity: 'major',
+        line: 90,
+        text: 'SQL built from input\nfindOrder puts the id into the query.',
+      },
+    )
+
+  it('only the one that is cited fixed is cleared: the other is carried', () => {
+    const earlier = twoProblems()
+    assert.equal(earlier.length, 2)
+    const settled = settleEarlier({
+      earlier,
+      answers: new Map([['E1', { answer: 'fixed', cited: 'src/a.ts:12' }]]),
+      founded: () => true,
+    })
+    assert.deepEqual(
+      settled.entries.map((e) => e.status),
+      ['fixed', 'still'],
+    )
+    assert.deepEqual(
+      settled.open.map((f) => f.body),
+      ['findOrder puts the id into the query.'],
+    )
+  })
+
+  it('a carried one is folded into a new finding only when the body is the same', () => {
+    const [first, second] = twoProblems()
+    assert.ok(first && second)
+    const settled = settleEarlier({ earlier: [first, second], answers: null, founded: () => false })
+    const own = { ...ownFinding(first), severity: 'major' as const, body: first.body }
+    const carried = carryEarlier(settled, { blocking: [own], dropped: [], nits: [] })
+    assert.deepEqual(
+      carried.blocking.map((f) => f.body),
+      [first.body, second.body],
+      'the new finding stands for the first only; the second keeps its own entry',
+    )
+  })
+})
+
+describe('a finding on a path that was already deleted', () => {
+  const opened = new Set<string>()
+  const deleted = { kind: 'deleted' } as const
+
+  it('is not cleared by the deletion when the earlier review already listed the path as deleted', () => {
+    const input = { path: 'src/gone.ts', cited: 'the file no longer exists', opened, fate: deleted }
+    assert.equal(fixStands(input), true)
+    assert.equal(fixStands({ ...input, deletedBefore: false }), true)
+    assert.equal(fixStands({ ...input, deletedBefore: true }), false)
+  })
+
+  it('earlierFindingsOf marks it from the record’s coverage', () => {
+    const coverage = { readInFull: [], diffOnly: [], deleted: ['src/a.ts'], binary: [] }
+    const findings = [keptOf({ severity: 'major' })]
+    assert.equal(earlierFindingsOf({ findings, coverage })[0]?.deletedBefore, true)
+    assert.equal(
+      earlierFindingsOf({ findings, coverage: { ...coverage, deleted: [] } })[0]?.deletedBefore,
+      false,
+    )
+    assert.equal(earlierFindingsOf({ findings })[0]?.deletedBefore, false)
+  })
+
+  it('stays open in a review when the earlier review saw the path deleted', async () => {
+    const coverage = { readInFull: [], diffOnly: [], deleted: ['src/old.ts'], binary: [] }
+    const findings = [keptOf({ severity: 'major', file: 'src/old.ts' })]
+    const answers = [{ id: 'E1', answer: 'fixed', cited: 'src/old.ts was deleted' }]
+    const fresh = await review({
+      ...DELETED,
+      earlier: earlierFindingsOf({ findings }),
+      followup: { answers },
+    })
+    assert.equal(fresh.panel.earlier?.entries[0]?.status, 'fixed')
+    const before = await review({
+      ...DELETED,
+      earlier: earlierFindingsOf({ findings, coverage }),
+      followup: { answers },
+    })
+    assert.equal(before.panel.earlier?.entries[0]?.status, 'still')
+  })
+})
+
+describe('small points of the earlier-finding check', () => {
+  it('a citation with a full stop after the location still names the opened file', () => {
+    const base = {
+      path: 'src/a.ts',
+      opened: new Set(['src/a.ts']),
+      fate: { kind: 'there' } as const,
+    }
+    for (const cited of [
+      'Fixed in src/a.ts:42.',
+      'see src/a.ts:42-44,',
+      'src/a.ts:42!',
+      'src/a.ts.',
+    ]) {
+      assert.equal(fixStands({ ...base, cited }), true, cited)
+    }
+    assert.equal(fixStands({ ...base, cited: 'Fixed in src/b.ts:42.' }), false)
+  })
+
+  it('a stored finding with an unknown severity or category is kept at the heaviest severity as correctness', () => {
+    const [one] = earlierFindingsOf({
+      findings: [keptOf({ severity: 'critical', category: 'vibes' })],
+    })
+    assert.deepEqual(
+      [one?.severity, one?.category, one?.kind],
+      ['blocker', 'correctness', 'blocking'],
+    )
+  })
+
+  it('the closing line names a follow-up that did not finish, as it does a trace or tie-break pass', () => {
+    const line = (...ran: [string, boolean][]) =>
+      unfinishedNote(ran.map(([lens, done]) => ({ lens, ran: done })))
+    assert.match(
+      line(['followup', false]),
+      /the follow-up pass did not finish, so every earlier finding stayed open/,
+    )
+    assert.equal(line(['followup', true], ['trace', true]), '')
+    assert.match(line(['trace', false]), /trace pass did not finish/)
+    assert.match(line(['tiebreak', false], ['followup', false]), /tie-break pass.*follow-up pass/)
   })
 })

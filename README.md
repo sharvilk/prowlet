@@ -268,7 +268,9 @@ evidence: only code the pass has read clears a finding.
 
 A finding that stays is counted like any other finding (a security or an unmet-claim finding keeps that weight), and one
 that reports the same problem as a new finding of the review is one entry at the higher severity. So an earlier finding
-is cleared only by a cited fix and otherwise carried: it is listed again. The Comment or approval says so under
+is cleared only by a cited fix and otherwise carried: it is listed again. Two different problems under one title in one
+file are two earlier findings, each with its own cited fix. A nit from a record written before PRowlet kept whether a nit
+was lowered counts as lowered when `lowered_holds_approval` is true. The Comment or approval says so under
 "Since the last review: fixed N, still open M." with each earlier finding by title and its status, and the notice you
 get says the same in one line. If the follow-up pass cannot finish, every earlier finding stays open and the review goes
 on; a hard failure of the pass ends the review with no record, so the earlier record stays. A finding the verifier
@@ -282,8 +284,8 @@ second opinion. When every earlier finding that blocks is a cited fix and nothin
 approve, behind every gate above (GitHub no longer lists you as a requested reviewer once you reviewed, and the request
 you made counts instead). A finding the second look does not repeat is not cleared by that: it stays unless the check
 cites a fix. A review you asked for again never leaves an approval hold for a later pass to act on. If the head moves
-before an asked review runs, the pull request stays queued for the new head: a push brings it back for a review that
-runs the same check and may approve.
+before an asked review runs, the pull request stays queued for the new head and the ask goes with it, so that review
+counts as asked (no approval hold) and runs the same check: a push brings it back for a review that may approve.
 
 ## What it costs
 

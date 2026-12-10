@@ -1132,6 +1132,7 @@ async function runPasses(
         cited,
         opened: followupOpened,
         fate: fateOf(diff, finding.path),
+        deletedBefore: finding.deletedBefore,
       }),
   })
   const carried = carryEarlier(settled, {

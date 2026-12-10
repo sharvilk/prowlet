@@ -45,6 +45,8 @@ export type EarlierFinding = {
   /** It said the change does not do what the pull request claims. */
   claim: boolean
   kind: EarlierKind
+  /** The earlier review already listed this path as deleted, so a deletion now is not a fix of it. */
+  deletedBefore: boolean
 }
 
 /** The lenses a stored finding can name. */
@@ -60,6 +62,8 @@ const FINDING_LENSES = [
 /** The most earlier findings the follow-up pass is asked about, most severe first; the rest are carried without asking. */
 export const MAX_EARLIER_ASKED = 50
 
+const HEAVIEST: Severity = 'blocker'
+const FALLBACK_CATEGORY: Category = 'correctness'
 const FALLBACK_TITLE = 'An earlier finding'
 const FALLBACK_BODY =
   'The text of an earlier finding could not be restored; see the earlier review.'
@@ -90,6 +94,29 @@ const KIND_RANK: Record<EarlierKind, number> = { blocking: 3, refuted: 2, lowere
 const LENS_WEIGHT = (lens: LensName): number =>
   lens === 'security' ? 2 : lens === 'intent' ? 1 : 0
 
+/** A body with its whitespace collapsed, for telling a repeated finding from another problem under the same title. */
+const bodyWords = (body: string): string => body.replace(/\s+/g, ' ').trim()
+
+/** An earlier finding with what the record shows of its links to other findings. */
+type Candidate = {
+  earlier: EarlierFinding
+  ids: Set<string>
+  sameAs: Set<string>
+  groups: Set<string>
+}
+
+/** Whether the record shows a stored finding linked to a candidate (an examiner's `sameAs` either way, or one group) or its body identical. */
+function joins(
+  candidate: Candidate,
+  kept: StoredReviewRecord['findings'][number],
+  body: string,
+): boolean {
+  if (kept.sameAs !== undefined && candidate.ids.has(kept.sameAs)) return true
+  if (candidate.sameAs.has(kept.id)) return true
+  if (kept.group !== undefined && candidate.groups.has(kept.group)) return true
+  return bodyWords(candidate.earlier.body) === bodyWords(body)
+}
+
 /** Two records of one fingerprint: the higher severity wins, then the firmer kind; the unmet-claim tag and the heavier lens are kept from either. */
 function merged(a: EarlierFinding, b: EarlierFinding): EarlierFinding {
   const bySeverity = SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity)
@@ -109,26 +136,30 @@ export type HoldSettings = {
 }
 
 /**
- * The earlier findings of the newest review record: every finding that held the approval in that review. That is the
+ * The earlier findings of the newest review record: every finding that held the approval in that review. Two findings
+ * with one fingerprint are one entry only when the record shows them linked (the examiner's `sameAs`, or one group) or
+ * their bodies are the same; otherwise they stay separate, so each needs its own cited fix. That is the
  * findings above a nit that stood, the questions, the findings the verifier refuted when `refuted_holds_approval` says a
  * refuted one still holds (the publication policy's own rule), and the nits a correction lowered when
  * `lowered_holds_approval` says they hold. Each fingerprint is listed once, most severe first. A fingerprint in
  * `dismissed` is left out (nothing dismisses a finding yet, so callers pass none).
  */
 export function earlierFindingsOf(
-  record: Pick<StoredReviewRecord, 'findings'> | null,
+  record:
+    (Pick<StoredReviewRecord, 'findings'> & Partial<Pick<StoredReviewRecord, 'coverage'>>) | null,
   settings: HoldSettings = {},
   dismissed: ReadonlySet<string> = new Set(),
 ): EarlierFinding[] {
   if (record === null) return []
-  const byKey = new Map<string, EarlierFinding>()
+  const deleted = new Set((record.coverage?.deleted ?? []).map(comparablePath))
+  const candidates: Candidate[] = []
   for (const kept of record.findings) {
-    const severity = SEVERITIES.find((candidate) => candidate === kept.severity)
-    if (severity === undefined) continue
+    // A severity or category this version does not know is kept at the heaviest weight, never dropped.
+    const severity = SEVERITIES.find((candidate) => candidate === kept.severity) ?? HEAVIEST
     const kind = kindOf(kept, severity, settings)
     if (kind === null) continue
-    const category = CATEGORIES.find((candidate) => candidate === kept.category)
-    if (category === undefined) continue
+    const category =
+      CATEGORIES.find((candidate) => candidate === kept.category) ?? FALLBACK_CATEGORY
     const [first = '', ...rest] = kept.text.split('\n')
     const title = line(first, FALLBACK_TITLE)
     const key = fingerprintOf(kept.file, category, title)
@@ -144,11 +175,27 @@ export function earlierFindingsOf(
       lens: FINDING_LENSES.find((candidate) => candidate === kept.lens) ?? 'correctness',
       claim: kept.claim === true,
       kind,
+      deletedBefore: deleted.has(comparablePath(kept.file)),
     }
-    const seen = byKey.get(key)
-    byKey.set(key, seen === undefined ? earlier : merged(seen, earlier))
+    const seen = candidates.find(
+      (candidate) => candidate.earlier.key === key && joins(candidate, kept, earlier.body),
+    )
+    if (seen === undefined) {
+      candidates.push({
+        earlier,
+        ids: new Set([kept.id]),
+        sameAs: new Set(kept.sameAs === undefined ? [] : [kept.sameAs]),
+        groups: new Set(kept.group === undefined ? [] : [kept.group]),
+      })
+      continue
+    }
+    seen.earlier = merged(seen.earlier, earlier)
+    seen.ids.add(kept.id)
+    if (kept.sameAs !== undefined) seen.sameAs.add(kept.sameAs)
+    if (kept.group !== undefined) seen.groups.add(kept.group)
   }
-  return [...byKey.values()]
+  return candidates
+    .map((candidate) => candidate.earlier)
     .sort(
       (a, b) =>
         SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity) ||
@@ -165,7 +212,8 @@ function kindOf(
 ): EarlierKind | null {
   if (kept.kept) {
     if (isAboveNit(severity)) return 'blocking'
-    return kept.lowered === true && loweredNitsHold(settings.loweredHoldsApproval)
+    // A record from before `lowered` was kept has no such field: its nit may have been lowered, so it holds when the setting does.
+    return kept.lowered !== false && loweredNitsHold(settings.loweredHoldsApproval)
       ? 'lowered'
       : null
   }
@@ -215,11 +263,15 @@ export function fateOf(diff: ParsedDiff, path: string): PathFate {
 }
 
 const LOCATION_SUFFIX = /(?::\d+(?:[-:]\d+)*)+$/
+const TRAILING_PUNCTUATION = /[.,;:!?]+$/
 
 /** Whether a citation names a path the follow-up pass opened: a word of it, less a trailing line number, is one. */
 function namesOpened(cited: string, opened: ReadonlySet<string>): boolean {
   for (const word of cited.split(/[\s"'`()[\]{},;]+/)) {
-    const path = word.replace(LOCATION_SUFFIX, '').replace(/[.:]+$/, '')
+    const path = word
+      .replace(TRAILING_PUNCTUATION, '')
+      .replace(LOCATION_SUFFIX, '')
+      .replace(/[.:]+$/, '')
     if (path !== '' && opened.has(comparablePath(path))) return true
   }
   return false
@@ -227,17 +279,19 @@ function namesOpened(cited: string, opened: ReadonlySet<string>): boolean {
 
 /**
  * Whether a `fixed` answer with this citation may stand. `opened` holds the files (comparable paths) a Read of the
- * follow-up pass opened, whole or in part. A finding on a path the diff deletes may be cleared without opening it; any
- * other needs its own path (or the path it was renamed to) opened, and a citation that names a path the pass opened.
+ * follow-up pass opened, whole or in part. A finding on a path the diff deletes may be cleared without opening it,
+ * unless the earlier review already saw that path deleted; any other needs its own path (or the path it was renamed to) opened, and a citation that names a path the pass opened.
  */
 export function fixStands(input: {
   path: string
   cited: string
   opened: ReadonlySet<string>
   fate: PathFate
+  /** The earlier review already listed the path as deleted. */
+  deletedBefore?: boolean
 }): boolean {
   if (input.cited === '') return false
-  if (input.fate.kind === 'deleted') return true
+  if (input.fate.kind === 'deleted' && input.deletedBefore !== true) return true
   const own = input.fate.kind === 'renamed' ? input.fate.to : input.path
   return input.opened.has(comparablePath(own)) && namesOpened(input.cited, input.opened)
 }
@@ -327,7 +381,8 @@ export type ReviewLists = {
 /**
  * Adds the open earlier findings to this review's lists, each where it held before: a standing finding in `blocking`,
  * a question or a refuted one that still holds in `dropped`, a lowered nit in `nits`. One that reports the same thing
- * as a blocking finding of this review is folded into it: the entry keeps the higher severity, and the kind of weight (a
+ * as a blocking finding of this review (the same fingerprint and the same body: a carried finding is never linked to
+ * a new one by the cross-examination, and another problem under the same title must keep its own entry) is folded into it: the entry keeps the higher severity, and the kind of weight (a
  * security or an intent finding, an unmet claim) the earlier one had, so folding never lowers what the mode sees.
  */
 export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists {
@@ -336,10 +391,12 @@ export function carryEarlier(settled: Settled, lists: ReviewLists): ReviewLists 
     dropped: [...lists.dropped],
     nits: [...lists.nits],
   }
-  const own = new Map<string, PanelFinding>()
-  for (const finding of out.blocking) own.set(fingerprintOfFinding(finding), finding)
   for (const earlier of settled.open) {
-    const same = own.get(fingerprintOfFinding(earlier))
+    const same = out.blocking.find(
+      (finding) =>
+        fingerprintOfFinding(finding) === fingerprintOfFinding(earlier) &&
+        bodyWords(finding.body) === bodyWords(earlier.body),
+    )
     if (same === undefined) {
       const into = !isAboveNit(earlier.severity)
         ? out.nits

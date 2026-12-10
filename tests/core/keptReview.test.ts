@@ -113,6 +113,18 @@ describe('the record of a finished review', () => {
     assert.ok(!plain.findingsText.includes('tie-break'))
   })
 
+  it('writes whether a nit was lowered on every nit, and nothing on a finding above a nit', () => {
+    const lowered = panelRun({ lowered: [finding('f1')] }).panel
+    const record = buildReviewRecord({ job, panel: lowered, passUsage: [], step: {}, now: 1 })
+    assert.equal(record.findings[0]?.lowered, true)
+    const plain = panelRun({ kept: [finding('n1', { severity: 'nit' })] }).panel
+    const kept = buildReviewRecord({ job, panel: plain, passUsage: [], step: {}, now: 1 })
+    assert.equal(kept.findings[0]?.lowered, false)
+    const major = panelRun({ kept: [finding('b1', { severity: 'major' })] }).panel
+    const big = buildReviewRecord({ job, panel: major, passUsage: [], step: {}, now: 1 })
+    assert.equal('lowered' in (big.findings[0] ?? {}), false)
+  })
+
   it('says nothing was posted when no outcome and no body exist, and maps each outcome kind', () => {
     const { panel } = panelRun()
     const build = (step: Parameters<typeof buildReviewRecord>[0]['step']) =>

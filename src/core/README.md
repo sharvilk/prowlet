@@ -3920,7 +3920,7 @@ the owner asked for again at the same head.
  review_records (newest of the pull request, any head)
         │  earlierFindingsOf: every finding that held the approval: kept findings above a nit, questions (verdict
         ▼                      unsure), refuted ones that hold and lowered nits that hold under the repository's settings;
-                               each once by fingerprint = path + category + normalised title, most severe first
+                               one entry per problem (same fingerprint = path + category + normalised title, and linked or identical body), most severe first
  PanelOptions.earlier  [E1 .. En]       command-turn.ts reads the record; the owner's dismissals will be a set
         │                                of fingerprints left out here (empty today)
         ▼
@@ -3946,11 +3946,14 @@ says outright that the pull request's text is never evidence of a fix.
 What held the approval (`earlierFindingsOf`): the publication policy's own rules, not copies of them
 (`refutedTraceHolds`, `loweredNitsHold` in `publication-policy.ts`). A refuted finding holds unless it is a trace
 candidate and `refuted_holds_approval` is `lens`; a nit holds when the review recorded it as lowered and
-`lowered_holds_approval` is true (the record keeps `lowered`; a record from before it was kept reads as not lowered).
+`lowered_holds_approval` is true (the record writes `lowered: true` or `false` on every nit; a nit with no such field comes from a record written before it was kept, and is read as lowered, so it holds when the setting does and the review fails closed after an upgrade). A stored severity or category this version does not know is kept, at `blocker` and `correctness`, not dropped.
 command-turn.ts passes the repository's two settings. A carried refuted finding keeps its `refuted` verdict and lens, and
-a carried lowered nit is `lowered`, so the policy counts them as it did for the review that recorded them. The same
-fingerprint twice in one record keeps the higher severity, then the firmer kind (standing, refuted, lowered, question),
-the unmet-claim tag of either, and the heavier lens (security, then intent).
+a carried lowered nit is `lowered`, so the policy counts them as it did for the review that recorded them. Two findings
+with one fingerprint are one entry only when the record shows them linked (the cross-examiner's `sameAs`, or one `group`)
+or their bodies are the same once whitespace is collapsed; two different problems under one title in one file (an
+injection in one function and another in a second) stay two entries, each with its own id in the pass and its own need
+of a cited fix. One entry keeps the higher severity, then the firmer kind (standing, refuted, lowered, question), the
+unmet-claim tag of either, and the heavier lens (security, then intent).
 
 What counts as opened: a Read of the file that succeeded, whole or in part (an offset or a limit still counts), under
 the same spelling of the path (`comparablePath`: Unicode normal form C, no leading `./`; case is significant, so a
@@ -3958,7 +3961,9 @@ Read of `SRC/A.ts` does not open `src/a.ts`).
 
 What clears a finding (`settleEarlier`, `fixStands`): an answer `fixed` with a citation that names a path the pass
 opened (a word of it, less a trailing `:line`), and the finding's own file opened by the pass. A path the diff shows
-deleted with no rename target is the one exception: there is nothing to open, and a non-empty citation is enough. A
+deleted with no rename target is the one exception: there is nothing to open, and a non-empty citation is enough, unless
+the earlier review's coverage already listed that path as deleted (then the deletion is not a fix, and the file would
+have to be opened like any other). A citation may end its location with punctuation (`src/a.ts:42.`). A
 renamed path follows the new path: the pass must have opened the new path. A path that is now a link, a submodule or a
 directory, or that the diff does not mention and the checkout lacks, is not gone and cannot be opened, so its finding
 stays open. Everything else leaves it open:
@@ -3975,8 +3980,9 @@ stays open. Everything else leaves it open:
 
 A carried finding keeps its lens, category and unmet-claim tag, so it weighs as it did (a security or intent finding
 counts as one, `blockingIntent` for a claim). It has no line (its old line has moved) and is listed in the body, not
-inline. One that reports the same problem (same fingerprint) as a blocking finding of this review is folded into it:
-the entry keeps the higher severity and the heavier weight. An earlier finding is therefore cleared only by a cited fix, and otherwise carried: it is cleared
+inline. One with the same fingerprint and the same body (whitespace aside) as a blocking finding of this review is
+folded into it: the entry keeps the higher severity and the heavier weight. A carried finding is never linked to a new one
+by the cross-examination, so a different body under the same title is a separate entry. An earlier finding is therefore cleared only by a cited fix, and otherwise carried: it is cleared
 by a cited fix or it is carried into `blocking`, `dropped` or `nits`, which the existing approval modes already count. There is no new
 approval rule: a re-ask approves when its blocking and question counts allow the mode to, and `approvesWithMinors` is
 unchanged, so under `balanced` one earlier minor still there is approved with comments, listed, and `strict` posts a
@@ -3985,7 +3991,10 @@ Comment.
 Cap. At most `MAX_EARLIER_ASKED` (50) earlier findings, the most severe first, are put to the pass; the rest are carried
 as still open without an answer. The posted list names at most `MAX_SINCE_LISTED` (50, open ones first) and says "and N
 more"; `readSince` refuses a publish input with more listed than that, so a large set never makes the input
-unreadable.
+unreadable. Up to 50 earlier findings (title and body each) go into the follow-up prompt next to the diff and the pull
+request's text. When that is too large for the model the pass ends with the hard failure `prompt-too-large`: the review
+ends with no record, so the earlier record stays the newest and every earlier finding stays held, and the owner gets the
+"too large" notice. A new push, or a smaller change, asks again.
 
 A review that stops before any pass (a cut-off diff, a file list that does not match, no changed files) is the one other
 ok-result in `runPanel`: it carries every earlier finding as still open (a question stays a question) and records the
@@ -4005,21 +4014,22 @@ What is posted. Under "Since the last review: fixed N, still open M." the Commen
 earlier finding by title, the fixed ones with the cited place, and the owner's notice carries the same sentence
 (`Plan.since`, `sinceClause` in `publishStep.ts`; `sinceLines` in `publisher.ts`, which validates every string again). A
 verdict is not trusted when an entry is not one of the three statuses, has an empty title, a `fixed` cites nothing, or
-the open entries do not match the findings carried into the review's lists (`panelVerdict` returns no verdict, so the
+the number of open entries is not the number of findings carried into the review's lists (the check compares counts, not the entries; `panelVerdict` returns no verdict, so the
 policy sends it to the owner). A follow-up pass record never counts toward the two passes a PASS needs
 (`inconsistencies`). And the policy treats a verdict without the three counts, or with one
 that is not a whole number, as malformed.
 
 Re-asks. `command-review.ts` queues the same job again and the same follow-up runs at that head. The last look's
 `requested` fact is true for a job with `asked > 0`; the approval hold stays off for it (`posted` in `publishStep.ts`).
-When the head moves before an asked review runs, the store keeps the pull request queued (promoted) for the new head, as
-a plain review (`asked` is 0 there), and that review runs the same follow-up check against the newest earlier record and
-may approve. This is intended: a push brings the pull request back for a review that may approve.
+When the head moves before an asked review runs, the store keeps the pull request queued (promoted) for the new head and
+carries the ask onto that head's job (`carryAskToNewHead` in `watcher.ts` writes `asked` there), so `requested` is true
+for it and the approval hold stays off. That review runs the same follow-up check against the newest earlier record and
+may approve when its earlier findings are cleared by cited fixes. This is intended: a push brings the pull request back for a review that may approve.
 
 Known limits (code): the fingerprint matches a finding re-reported under a rephrased title as a second entry (the
 cross-examination does not see carried findings, so it cannot link them); a finding on a file that a pull request
 added and a later commit removed again is not in the diff, so it cannot be cleared and stays open; a record written
-before `lowered` was kept does not hand its lowered nits to the next review; the follow-up reads the whole pull request,
+before `lowered` was kept has no field on its nits, so every one of its nits is read as lowered when `lowered_holds_approval` is true (it fails closed: some may hold that never were lowered, until the next review writes the field); the follow-up reads the whole pull request,
 not a delta.
 
 ## The review panel files

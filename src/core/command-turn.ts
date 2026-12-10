@@ -86,6 +86,20 @@ const RECENT_EVENTS = 1000
 
 export const DRY_NOTE = 'dry run: nothing posted'
 
+/** The closing words about a pass that did not finish and that the review went on without. */
+export function unfinishedNote(lenses: readonly { lens: string; ran: boolean }[]): string {
+  const failed = (name: string): boolean => lenses.some((lens) => lens.lens === name && !lens.ran)
+  return (
+    (failed('trace') ? '; the trace pass did not finish, so this review went on without it' : '') +
+    (failed('tiebreak')
+      ? '; the tie-break pass did not finish, so the findings the lenses rated differently stayed split'
+      : '') +
+    (failed('followup')
+      ? '; the follow-up pass did not finish, so every earlier finding stayed open'
+      : '')
+  )
+}
+
 export function logEvent({ store, context }: State, event: HistoryEvent): void {
   store.addEvent(event, context.ports.clock.now())
 }
@@ -737,14 +751,7 @@ export async function claimAndReview(
     )
     const words = `${record.findings} ${record.findings === 1 ? 'finding' : 'findings'}`
     const dryNote = dry ? ` (${DRY_NOTE})` : ''
-    const traceFailed = record.panel.lenses.some((lens) => lens.lens === 'trace' && !lens.ran)
-    const tiebreakFailed = record.panel.lenses.some((lens) => lens.lens === 'tiebreak' && !lens.ran)
-    const note =
-      (step.note === '' ? '' : `; ${step.note}`) +
-      (traceFailed ? '; the trace pass did not finish, so this review went on without it' : '') +
-      (tiebreakFailed
-        ? '; the tie-break pass did not finish, so the findings the lenses rated differently stayed split'
-        : '')
+    const note = (step.note === '' ? '' : `; ${step.note}`) + unfinishedNote(record.panel.lenses)
     settle(() => {
       scheduling.recordSuccess()
       store.patchState({ lastReview: { at: doneAt, dry } })
