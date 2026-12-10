@@ -1590,6 +1590,9 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
         `hold_for_others` off
   16    no state blocker              state                     the first clause about the pull request, or neutral     (same)
                                                                   when only PRowlet's reading limits block (below)
+        (added by the publish step, right before the write:)
+        every finding the review set     dismissal_undone          approving is left to the reviewer                      a finding you dismissed is no longer dismissed, so it holds the approval
+        aside is still dismissed
         (also, added by the policy and the publisher:)
         verifier dropped a finding    dropped                   approving is left to the reviewer                      the verifier dropped a finding it could not confirm, which PRowlet leaves to you
         no reason given               unspecified               approving is left to the reviewer                      PRowlet leaves approving this pull request to you
@@ -1603,7 +1606,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
 `author`, so a new reason fails to compile until someone decides who reads it. Only reasons about the pull request
 itself (`author`) keep their exact sentence, so its author can act; reasons about the owner's settings (`settings`) and
 about PRowlet's own workings the author cannot act on (`left_to_reviewer`: `dropped`, `unspecified`, `lens`,
-`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`, `sensitive_files`, `deletions_unsearched`) post one fixed clause that names no setting and never says "you". The
+`unreadable`, `not_logged`, `approval_failed`, `dismissal_undone`, `others_changes_requested`, `sensitive_files`, `deletions_unsearched`) post one fixed clause that names no setting and never says "you". The
 owner still gets the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact
 sentence>.` as its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A
 `posted` notification for a Comment that was found already posted carries no summary, because the reason is not known on
@@ -2431,6 +2434,98 @@ When the input can be read, every record gets at least one decision, so an empty
 array means it could not be (the top level is not a plain object, `facts` is not an array, or reading threw); the
 wiring should report it, not treat it as nothing to do.
 
+## The push follow-up (`[rereview] on_new_commits`, `quiet_minutes`)
+
+Decision table for a moved head, newest record of the pull request, pull request open (`headMoves.ts`; the facts
+`onNewCommits` and `headSettled` come from the pass):
+
+```text
+ newest outcome   on_new_commits off                 on, draft pull request   on, quiet period not over     on, quiet period over
+ posted / draft   none (waits for a re-request)      wait                     none (new_head_in_quiet_period)  re_review
+ needs_you        re_review at once                  wait                     none (new_head_in_quiet_period)  re_review
+ approved         withdraw, then re_review at once   withdraw, then wait      withdraw, then none              withdraw, then re_review
+```
+
+Closed or merged: forget (an approval on one closed unmerged is withdrawn first). A `stop` and an unprovable
+approval go as before. After a `draft` or `needs_you` record that has a review id, `reReviewAllowed` reads the pull
+request's reviews once: PRowlet's own pending review holds the follow-up (history line "re-review waits ..."), and a
+pull request the owner was taken off without reviewing it gets none. A posted Comment reads nothing.
+
+**The quiet period.** `headMovePass` calls `store.noteHeadSeen(repo, number, head, now)` for every pull request it reads
+(whatever the setting; a dry run does not). The `head_seen` table (store version 18) has one row per pull request: the head,
+when this store first saw it on PRowlet's clock, and when the pass last tried to read the pull request (`store.noteRead`, stamped before every read the pass attempts, whether it works or not, under the stored repository name, lower-cased). The same head returns the
+stored time (and refreshes the read time); a different head replaces head and first-seen time, so a head that goes A, B, A is
+a new sighting of A at the return. `headSettled` is `now - firstSeen >= quiet_minutes * 60000`. A commit's own date is never
+read. A dry run only reads (`headSeenAt`), counts an unstored head as first seen now, and writes nothing. A head first seen
+after a long outage therefore waits one quiet period from the restart. The effective delay is up to `quiet_minutes` plus one
+pass (5 minutes) plus the queue; a pull request whose head moves more often than every `quiet_minutes` is not re-reviewed until
+it settles, and a head that returns to the commit that was reviewed is not moved, so it queues nothing. An approval is
+withdrawn in the pass that sees the move, not after the quiet period (the table above).
+
+**What proves the earlier review was requested.** Two columns on `jobs` (store version 18):
+
+- `owner_requested`: the owner's request stands behind the job. A job the watcher queued passed the requested-reviewer gate,
+  so it is 1; a job asked for again (`prowlet review`, including on a follow-up still waiting in the queue) is set to 1; a
+  re-review job takes it from the job its newest outcome record came from (`earlier.ownerRequested || earlier.asked > 0`), and
+  0 when that job is missing or superseded. Revived and promoted rows keep the strongest value (`MAX`, or 1 on promotion).
+  Rows from before version 18 are back-filled by the migration: `rereview = 0 OR asked > 0` become 1 (a job that was not a
+  re-review, backlog rows included, passed the gate before it was saved; a dry-run job never records an outcome, so never
+  sources a follow-up); a head-move re-review that was not asked for stays 0, because nothing shows its request.
+- `request_spent`: the review this job follows took the owner off GitHub's requested-reviewer list, that is its outcome was
+  `posted` or `approved`, or the owner asked for the head directly. After a `draft` or `needs_you` the owner is still on the
+  list, so the follow-up is queued with 0.
+
+`prepareReviewJob` hands the publish step `followUp = rereview && ownerRequested && requestSpent`; `standsInFor(input)`
+(`publishStep.ts`, read once into the `Look`) is `asked > 0`, or `followUp` while the owner's own history allows it, and it
+replaces "asked again" in both the Comment's last look and the approval's `requested` gate, which is why a follow-up after a
+Comment or an approval can post and approve with GitHub no longer listing the owner. The history allowance is
+`ownerHasNotReviewedSince` (`publishFacts.ts`, built on `viewerHistory`, the helper the approval holds use): the owner's
+latest submitted review must be PRowlet's own (its marker, any head: a Comment, an approval, or an approval since dismissed),
+so a review the owner wrote by hand afterwards, of any kind, ends the stand-in. A review list that cannot be read ends it
+too. Without the stand-in the review is a private draft, as for an unrequested review. A follow-up after a draft or a
+needs-you whose request was spent by an earlier Comment carries that word down the chain (`request_spent` is copied from the
+job it follows); one whose request was never spent has `followUp = false` and needs the owner on the list live at publish, as
+a review always did: if they remove themselves in the quiet period or the queue it posts and approves nothing.
+
+A team request counts as the owner's only when the owner's teams can be listed, both when a follow-up is queued and in the
+publish step's last look (`stillRequested` with `teamsMustBeListed`); with the teams unreadable an unrelated team never
+stands in for the owner.
+
+Known limit: the stand-in is refused only for a hand review. If after PRowlet's Comment the author asks the owner for a
+review again and the owner removes themselves without reviewing, nothing in the reviews shows it, and a later push brings a
+follow-up that may approve on the original request. GitHub records the removal as a `review_request_removed` event on the
+pull request's issue events, but reading it needs a route PRowlet does not read today, so it is not checked.
+
+Known limit: when a follow-up was queued and then refused (the pull request went draft or got a skip label before it ran)
+and the refusal is lifted without a push, no new follow-up comes back, because any job for a head stops a new one. The
+owner asks with `prowlet review` in that case. It is not fixed: queueing again for a head that already has a job would
+break the rule that a head is reviewed once.
+
+**No follow-up that cannot post.** After any outcome, with `on_new_commits` on, the pass queues no follow-up when the pull
+request does not list the owner now and there is no stand-in: the job the record came from proves the request
+(`ownerRequested` or asked again), its request was spent (the record is `posted` or `approved`, or the earlier job's
+`request_spent` is carried), and the owner has no review of their own after PRowlet's latest (one read of the reviews, only
+then). A paid review would end `not_requested`. It writes one history line per pull request and head ("... nothing shows
+the review was yours to ask for, or you reviewed it yourself since ..."); a dry run writes nothing, and a review list that
+cannot be read counts the pull request as unchecked. With the setting off the re-review after an approval is queued as it was before.
+
+**Holds.** A follow-up is not an owner's re-ask, so a Comment it posts that was held back by the pull request's state alone
+(or another reviewer's request for changes) leaves an approval hold, as a normal review does. The hold's re-decision does not
+need the owner on the requested list: it ends only when the owner's latest review is not PRowlet's Comment or they
+reviewed by hand since.
+
+**Cost.** A follow-up is an ordinary queued job: `max_reviews_per_day` and the usage limit stop it like any review
+(`tests/core/scheduling.test.ts`). A follow-up that cannot post is paid for and kept as a private draft, not posted; the
+checks above keep most of them from being queued. Besides the pull request read, a pass reads the pull request's reviews
+every pass while a draft is pending (the draft holds the follow-up) and once per follow-up the owner's request is needed
+for; each re-review decision scans the job table (a database read, not GitHub). With follow-ups on, every open pull request with a recorded outcome is read once per pass:
+N pull requests are up to 12 N reads an hour (a pass every 5 minutes), out of the same `pulls_per_pass` budget the approvals
+use; `reserved_non_approval_pulls` keeps places for pull requests with no unsettled approval. When the budget is smaller than N,
+`listOutcomePulls` orders the pull requests with an unsettled approval first and the rest by least recently read
+(`head_seen.last_read_at`, a pull request never tried first, then the newest outcome; the attempt is stamped even when the read fails or names another repository, so one that cannot be read does not come first on every pass), so every pull request is read in turn
+and an old outcome that gets a push is not starved. The reads are plain requests: the GitHub reader supports ETag only for
+the notifications listing, and conditional requests for pull requests are not built.
+
 ## The head-move pass (`headMovePass.ts`)
 
 What `start` does when a pull request PRowlet spoke on gets new commits, when the owner tells it to stop approving, when the
@@ -2443,8 +2538,8 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
 
 ```text
  start: watch pass worked and ~5 minutes passed ──► headMovePass
-   store.listOutcomePulls(pulls_per_pass)  pull requests with a kept approved or needs_you outcome: a pull request with an approval that has
-                                     not been withdrawn first (so a busy queue cannot starve a withdrawal), then the newest outcome first
+   store.listOutcomePulls(pulls_per_pass)  pull requests with a kept approved or needs_you outcome (and, with `on_new_commits` on, draft or posted): a pull request with an approval that has
+                                     not been withdrawn first (so a busy queue cannot starve a withdrawal), then the one read longest ago, then the newest outcome
    store.listApprovalHolds(holds_per_pass, now)  + pull requests with a hold that is due (at most `holds_per_pass` when set, in due order; a draft outcome is not listed)
         │
         ▼  for each pull request
@@ -2463,10 +2558,10 @@ The dismissal is `withdrawApproval` (`withdraw.ts`) and the approval is `postHel
                   ├─ ok ─► `approval_settled_at` is set on the job (its reviews are not read again), a history line
                   └─ failed ─► a history line and a needs-you notification (episode `withdraw_failed:<job id>`, once); the approval stays recorded, so the next pass decides to withdraw again
    forget ────► store.forgetOutcomes             the pull request is closed or merged; hides its outcomes, deletes nothing; skipped while a withdrawal of this pull request is unresolved, or while it has an open hold whose approval may be live (due or not)
-   re_review ─► one queued job for the new head  flagged `rereview`; source `search`; `via` as the earlier job's; a new `head_move` history line
+   re_review ─► one queued job for the new head  flagged `rereview`; source `search`; `via` as the earlier job's; `owner_requested` carried from the earlier job (see below); a new `head_move` history line ("queued a follow-up review: new commits since the last review" when `on_new_commits` is on)
    needs_you ─► one notification                 a fixed sentence, once per stored record (episode `head_move:<job id>`)
    wait ──────► nothing                          the pull request is a draft now; looked at again next pass
-   none ──────► nothing                          head unchanged, draft outcome, an older record; an approval found already dismissed is recorded as settled
+   none ──────► nothing                          head unchanged, a draft or posted outcome with `on_new_commits` off, a new head inside its quiet period, an older record; an approval found already dismissed is recorded as settled
         │
         ▼  then each due hold of this pull request (approvalHolds.ts): reDecideHold, over the pass's own read of the pull request
    held, with an approval record for its head (an earlier attempt stopped between the record and the outcome), handled
@@ -2517,7 +2612,7 @@ What each decision does:
 | `needs_you` | one `needs_you` notification, marked dry in a dry run | one history line: `the head moved and PRowlet could not act on its own: it needs you` |
 | `wait`, `none` | nothing | nothing |
 | `withdraw` | one dismissal (`head moved`, `told to stop`, `closed` message, fixed sentences); a closed pull request is then forgotten. In a dry run only counted | one history line (`the head moved after PRowlet approved: its approval was dismissed`, `you told PRowlet to stop approving this pull request: its approval was dismissed`, `the pull request was closed without merging: PRowlet dismissed its approval`); a failure: `PRowlet could not dismiss its approval on this pull request; it tries again at the next pass` and one needs-you notice |
-| a hold, re-decided | the approval and its record when every gate holds; nothing while one does not; the hold ends for a closed, merged, moved or no longer requested pull request | a history line `what held the approval back has cleared: PRowlet approved the reviewed commit`; a failed post or an unconfirmed record: one needs-you notice |
+| a hold, re-decided | the approval and its record when every gate holds; nothing while one does not; the hold ends for a closed, merged, moved or no longer requested pull request, or when its review set aside a finding the owner dismissed and that dismissal is gone or no longer reaches the finding | a history line `what held the approval back has cleared: PRowlet approved the reviewed commit` (or `the held approval ended: a finding you had dismissed no longer is dismissed, so it holds the approval again`); a failed post or an unconfirmed record: one needs-you notice |
 
 Every `needs_you` has a fixed sentence by reason, and none carries text from GitHub or the model; the notification's
 title field carries the pull request's title, as every pull request notification does. The sentences:
@@ -2602,8 +2697,9 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
+ command-menubar.ts  `prowlet menubar install|remove|status`, and the two words the applet uses: `model --json` and `link <url>` (see "The menu bar", below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
- localApi.ts         the local API (reads, plus the window's four actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
+ localApi.ts         the local API (reads, plus the window's six actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
  command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
  views.ts            the view models: inbox, one pull request, activity, usage and health, as plain data (below)
  command-turn.ts     the review step and the lock/signal wrapper that run --once and start share
@@ -2944,12 +3040,12 @@ meaning of each field are in [../../README.md](../../README.md#the-inbox-and-its
         homeView ──► kpis, growing, outcomes24h, doneToday, groups, reviewing, next, chart
 ```
 
-- The reads are bounded by the window (24 hours) through three indexes added in migration 18 (`jobs (created_at, id)`,
+- The reads are bounded by the window (24 hours) through three indexes added in migration 20 (`jobs (created_at, id)`,
   `jobs (state, updated_at, id)`, `notifications (created_at, id)`), so a read costs what the last day holds and not what
   the table holds; a store test reads each query plan.
 - `arrivedAt` leaves out every job that entered as backlog (`entered_backlog`, set when the job is inserted in the
   backlog state and kept after the owner promotes it), so the first start's listing never looks like a day's arrivals.
-  Jobs already in the backlog when migration 18 ran are marked; a backlog job promoted before it cannot be told apart.
+  Jobs already in the backlog when migration 20 ran are marked; a backlog job promoted before it cannot be told apart.
   A job that was superseded before it ran still counts as found.
 - "Reviewed" counts jobs finished `done` that were not dry runs, so the number, the chart, the growth ratio and the
   median agree with the lists.
@@ -3059,6 +3155,175 @@ configuration or an unopenable database prints the same lines as every stateful 
 kind `dismissed` with the fixed sentence `you dismissed it from your inbox on this Mac` (events have no schema check on
 kind, so no migration). Tests: `tests/core/dismiss-command.test.ts`.
 
+## `prowlet findings`, `dismiss-finding` and `undismiss-finding` (`command-findings.ts`, `findingDismissals.ts`)
+
+Where this sits: it is the third step of the approval loop. Every review first checks the earlier findings that held the
+approval and carries any it cannot see fixed (the follow-up check, below); a push brings the pull request back for a
+follow-up review (the push follow-up, above). A dismissal is the owner's way to say that one of those findings is not a
+problem, so it stops holding. It is recorded on this Mac only; nothing is written on GitHub until the next review posts.
+
+```text
+ newest review record ──earlierFindingsOf (nothing dismissed)──► every finding that holds the approval ─► F1, F2, ...
+        │                                                         (most severe first; the id is its place in that list)
+ dismissed_findings (live rows, by fingerprint) ──────────────────────────────┐
+        ▼                                                                       ▼
+ prowlet findings ◄── holdingFindingsOf / findingsViewOf ──► the terminal UI's detail screen and GET /api/pull/...
+
+ prowlet dismiss-finding <pull> F2 --reason "..." [--head <sha> --ref <code>] [--include-same-title]
+        │ refuses: bad arguments, a blank reason (exit 2) · no record, an unknown id, a D id, a head or ref that
+        │ changed since the owner looked, other findings with the same title the dismissal would also reach and
+        │ no --include-same-title (exit 1)
+        ▼
+   store.dismissFinding ─► addEvent('finding_dismissed') ─► askReview (the same ask as `prowlet review`)
+
+ prowlet undismiss-finding <pull> F2 [--head <sha> --ref <code>]
+        ▼
+   store.revokeDismissal (any live row of that fingerprint, reaching its finding or not) ─► addEvent('finding_undismissed')
+        ─► settle the open held approvals whose review (the newest record's job) had that finding set aside
+        ─► askReview (the same ask as a dismissal)
+
+ a held approval, when the head-move pass re-decides it (approvalHolds.ts):
+   the hold's review record has a finding that holds and no live dismissal reaches it now ─► the hold is settled,
+   nothing is approved (defence in depth for an undo that raced the hold)
+
+ a review already running (command-turn.ts → publishStep.ts):
+   it read the dismissals when it started; right before it writes an approval it reads them again, and when a finding
+   it set aside is no longer dismissed it posts its Comment instead (reason `dismissal_undone`, no hold is made)
+
+ the next review of that pull request (command-turn.ts):
+   splitDismissedEarlier(earlierFindingsOf(record), live dismissals) ─► the dismissed earlier findings the dismissal
+        reaches are not asked about and not carried; they go to the panel as `dismissedEarlier`, set aside
+   panel options `dismissed` (fingerprint ─► time, severity, security) ─► setAsideDismissed(blocking, dropped, nits)
+        ├─ reached (not rated higher, not a security finding the dismissed one was not): taken out of its list
+        │   (panel.dismissed keeps it, `held` says where it stood); the gate, the counts and the approval never see it
+        ├─ not reached: stays in its list and holds; panel.dismissedRaised names it
+        └─ the record keeps every set-aside finding as it stood (also the ones this review never met again, and on an
+            early stop), so an undo makes it hold again
+   the posted text: "Dismissed by you" (a posted Comment: "Dismissed by @owner") lists it with the day (UTC); the
+   notice names a blocker or a security finding that was dismissed, and a dismissal that no longer reaches its finding
+```
+
+**Ids.** `holdingFindingsOf` runs `earlierFindingsOf` on the newest record (dismissals are not applied there) and renames `E1`, `E2`,
+... to `F1`, `F2`, ...: the order is the severity order the follow-up pass uses, so an id is stable for as long as that
+record is the newest and the repository's `refuted_holds_approval` and `lowered_holds_approval` do not change. A
+dismissed finding keeps its id and shows its reason and date. A live dismissal whose finding the newest record does not
+have (a later review did not report it) is listed as `D1`, `D2`, ... so it can still be undone; it cannot be dismissed
+again. An id of the wrong shape, or one the pull request does not have, is refused. An id belongs to its own pull request:
+the commands always read the newest record of the pull request named.
+
+**Binding an action to what the owner saw.** An id is a position in the newest record, which a review can replace
+between looking and acting. So the terminal UI and the window send, with the id, the head of the record they read
+(`--head`) and the finding's `ref` (`--ref`, a 32-bit FNV-1a hash of its fingerprint, severity and security flag as 8 hex
+digits; `refOf`, so a finding re-rated or flagged as security since the owner looked refuses), and both commands refuse
+with the "changed since you looked" sentence when either differs from the newest record. Typed by hand, both flags are
+optional. The terminal UI also closes an open reason or question when a refresh brings another
+head for that pull request (`withData`).
+
+**What a dismissal remembers and reaches.** The `dismissed_findings` row stores the dismissed finding's severity,
+whether it was a security finding (`isSecurityFinding`: the category is `security` or the lens that reported it is
+`security`) and the head of the record. `dismissalReach` says whether a later finding with the same fingerprint is
+reached: its severity must be the same or lower and it must not be a security finding unless the dismissed one was.
+When it is not reached (a minor dismissed and a major now; a non-security finding dismissed and a security one now) it
+holds as any finding does, is listed under "Dismissed by you, but not any more" with the severity it was dismissed at,
+and the owner's notice says so; dismissing it again revokes the old row and stores one at the present rating.
+Known limit: a different problem with the same title, in the same file and category, rated the same or lower than
+the dismissed finding is set aside by the dismissal, and the posted dismissed list holds only a severity, a path, a title
+and the day, never a finding's explanation or the owner's reason. So `holdingFindingsOf` gives each finding `siblings`
+(the other holding findings the dismissal would also reach, rated the same or lower); the command refuses to dismiss
+one that has any until the owner confirms with `--include-same-title` (the terminal UI names them in its question and
+sends the flag on `y`; the local API takes `includeSameTitle`), and its line says which findings it also covered.
+
+**What the owner sees, every refusal** (standard error unless said; the window shows the same sentence):
+
+| Cause | Line | Exit |
+| --- | --- | --- |
+| a missing pull request, id or `--reason`, a flag in the wrong place or given twice, an unknown flag, an extra argument | `prowlet: usage: prowlet dismiss-finding <owner/repo#N> <id> --reason "<text>" [--head <sha> --ref <code>] [--include-same-title]` (or the `findings` or `undismiss-finding` usage line) | 2 |
+| a reason that is blank after cleaning | `prowlet: a reason is needed: say why the finding is not a problem (--reason "<text>")` | 2 |
+| a pull request with no review record on this Mac | `prowlet: <repo>#<N> has no review record on this Mac, so it has no findings` | 1 |
+| an id the newest record does not have, or a malformed one | `prowlet: <repo>#<N> has no finding <ID>; `prowlet findings <repo>#<N>` lists them` | 1 |
+| a `--head` or `--ref` that no longer matches the newest record | `prowlet: the findings of <repo>#<N> changed since you looked; run `prowlet findings <repo>#<N>` again` | 1 |
+| dismissing a `D` id | `prowlet: <D-ID> is a dismissal the newest review no longer shows; undo it with `prowlet undismiss-finding <repo>#<N> <D-ID>`` | 1 |
+| undoing a finding that has no live dismissal row | `prowlet: <ID> (<title>) of <repo>#<N> is not dismissed` | 1 |
+| dismissing a finding that others with its title would also be covered by, without `--include-same-title` | `prowlet: <ID> (<title>) of <repo>#<N>: this dismissal also covers <ids>, which has/have the same title in the same file; if that is what you mean, add --include-same-title` | 1 |
+| dismissing one that is already dismissed | `<ID> (<title>) of <repo>#<N> is already dismissed; nothing changed` (stdout) | 0 |
+| a dismissal that went through | `dismissed <ID> (<title>) of <repo>#<N> on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (stdout, one line; with `(it also covers <ids>, ...)` after the title when it reached findings with the same title, and, when a review of the pull request is running, a clause saying that review started before the change and does not use it) | 0 |
+| a dismissal when the review ask is refused (the repository is not on the allow-list, nothing to queue) | the same, ending `no review could be queued (<the reason>); ask for one with `prowlet review <repo>#<N>``; the dismissal is recorded | 0 |
+| an undo that went through | `undid the dismissal of <ID> (<title>) of <repo>#<N>: the next review of it holds the approval on it again; nothing changes on GitHub until the next review posts; asking for a review of it: <what `prowlet review` said>` (or `no review could be queued (...)`; the held approvals are settled either way) | 0 |
+
+A bad configuration or a state database that cannot be opened prints the same lines as every stateful command.
+
+**The reason** is cleaned by `cleanReason`: `cleanLine` (one line, no control or direction characters) cut to 300
+characters, then secrets and home paths replaced. It is stored with the dismissal, shown by `prowlet findings`, the
+terminal UI and the pull request page, and never posted or sent to a model.
+
+**The review it queues** is `askReview`, the body of `prowlet review` taken out into a function on an open store, so the
+pull request is looked at again at the head PRowlet knows as the owner's own ask, under every gate (a review asked for
+again may approve; a dismissal never approves by itself). The command's one line ends with what that ask said. A
+re-decision from the stored review with no model pass would be quicker and cost nothing; it is not built.
+
+**In a review.** `command-turn.ts` reads the live dismissals of the pull request before each review. They go through
+`splitDismissedEarlier`, which keeps the earlier findings a dismissal reaches out of the follow-up pass (nothing is asked
+or carried for them) and hands them to the panel as `dismissedEarlier`; the same dismissals, as a map from fingerprint to
+time, severity and security flag, go to the panel as `dismissed`. At the end of the panel `setAsideDismissed` takes a
+finding the dismissal reaches out of `blocking`, `dropped` (the refuted or question findings that hold) and the lowered
+nits (a plain nit never held, so it is left), and returns them in `PanelResult.dismissed`; one it does not reach stays
+and is returned in `PanelResult.dismissedRaised`. The dismissed earlier findings the review did not meet again are added
+to `PanelResult.dismissed` too, on every path including an early stop (a review that stops before any pass), so the
+record always keeps them. A group whose only blocking members were set aside is no longer `blocking`
+(`restatusGroups`). Because they are in none of the lists, the gate, the verdict counts, the
+publication policy and the approval gates never see them. `keptReview.ts` writes them to the review record as they stood
+(`kept` true for a standing finding or a nit, false for a refuted one), so undoing the dismissal makes the next review
+carry them again. `panelVerdict.ts` turns them into `Since.dismissed` (at most 20 listed, the rest counted; most severe
+first; the title and path cleaned; the day as `YYYY-MM-DD` in UTC), `publisher.ts` re-checks them like every other text
+in a publish input (a note that is not already clean, a date that is not a day, an unknown severity, a list over the
+limit or an empty one is a `bad_input`) and writes them under `**Dismissed by you**, so they do not hold the approval:`
+(a private draft) or `**Dismissed by @<owner>**, ...` (a posted Comment, which the pull request's author reads); the
+notes of a dismissal that no longer reaches its finding come first, under `**Dismissed by you, but not any more**, so they
+hold the approval:`, each with the severity it was dismissed at (or "a security finding now"); past 20 notes the rest are
+counted as `- and N more`. The section stands alone when the pull request had no earlier findings, with no "Since the last
+review" counts. `publishStep.ts` adds sentences to the notice the owner gets: `A finding you dismissed is listed; it does
+not hold the approval.`, or `2 findings you dismissed are listed` with, for blockers or security findings, `, including
+2 blockers and 2 security findings`; and for a dismissal that no longer reaches its finding, `You dismissed a finding earlier that this
+review met again rated higher now; the dismissal does not reach it, so it holds the approval.` (with counts when there are
+several).
+
+**The terminal UI.** The detail screen of a pull request with a review record lists "what holds the approval": each
+finding with its id, the chosen one marked `>`, a dismissed one with its reason and age, and the `D` ones. `[` and `]`
+choose, `x` dismisses the chosen holding finding: the footer becomes `Why is F1 of <pull> not a problem? <text>`, every
+key is text (`q` is not quit; only Ctrl-C leaves), Backspace deletes, Esc cancels, Enter with no text says a reason is
+needed, Enter with text asks `Dismiss F1 (<title>) of <pull> because "<reason>" on this Mac only? A review of it is queued.
+(y/n)`; `y` runs `dismissFindingCommand` with the same arguments the command line takes, `--head` and `--ref` included.
+A `y` or `n` that arrives in the same read of input as the Enter (a paste of "reason", Enter and `y`) is not an answer:
+the question needs its own key press (the runner's typed-ahead guard). `u` asks before running
+`undismissFindingCommand`. The reason is held in `UiState.reasonInput` and the question in `UiState.confirm`; both close
+when the item leaves the list. `loadSnapshot` reads the record and the dismissals with the store's own reads.
+
+**The local API.** `POST /api/findings/dismiss` with `{ "repository", "number", "id", "head", "ref", "reason" }` and
+`POST /api/findings/undismiss` with `{ "repository", "number", "id", "head", "ref" }` pass every guard of an action (a session, `Sec-Fetch-Site`
+`same-origin`, a JSON type, the page's own origin; guards 8 and 9 below), then each field is checked: the repository is a
+plain `owner/name`, the number a whole number written without a leading zero, the id `F` or `D` and a number (`isFindingId`, the one check), `head` 40 lower-case hex digits, `ref` 8, the reason a
+text of at most 2,000 characters, and any other field is a 400; a pull request the store has never seen is a 404. The
+handler runs the command through `WindowActions.dismissFinding` and `undismissFinding` and answers
+`{ ok, result, message }` as for the other actions (a refusing command is a 422). The pull request page's JSON
+(`/api/pull/...`) gains `findings`: `{ head, holding: [{ id, ref, severity, category, security, path, title, kind, dismissed: { reason, at } | null, raised: 'severity' | 'security' | null }], gone: [{ id, ref, title, reason, at }] }`
+with times as ISO text and no fingerprint, or `null` when the pull request has no record. The window's button is not built;
+it waits for the new window designs.
+
+**What costs what.** A dismissal is one write to the state database and the same queued review as Review again (one
+review's cost, counted against `max_reviews_per_day` like any). The page's read is one extra indexed read of the newest
+record and the dismissals. Nothing here reaches GitHub or reads the token.
+
+Tests: `tests/core/findings-command.test.ts` (the three commands against a real in-memory store: ids, every refusal,
+the reason cleaned and capped, pull requests kept apart, the log lines, GitHub and the token untouched, the window
+actions), `tests/ports/watch-store-dismissals.test.ts` (the table), `tests/core/earlierFindings.test.ts` (a dismissed
+earlier finding does not hold and a re-ask approves; a later review that reports it again sets it aside and approves;
+the posted text and the notice), `tests/core/commands-state.test.ts` (what a review is handed), `tests/core/tui-state.test.ts`,
+`tui-render.test.ts`, `ui-command.test.ts` (the terminal action end to end), `tests/core/localApi.test.ts` (the
+endpoints, the guards, the page's JSON) and `publisher.test.ts` (the dismissed notes are re-checked). Mutations run by hand
+against them, each failing a test: dropping the severity floor of `dismissalReach`; dropping its security rule; not
+carrying the dismissed earlier findings into the review; dropping the head and ref check of the commands; dropping the
+same-read guard of the terminal runner; letting a dismissal on one pull request apply to another; ignoring `revoked_at`.
+
 ## `prowlet tui`: the terminal UI (`command-ui.ts`, `tui-*.ts`)
 
 `prowlet ui` is not this: it is another name for `prowlet open` (the window), with the same flags, and takes `--print`, not `--plain`.
@@ -3081,8 +3346,9 @@ screen is three pure pieces and a thin runner:
 | File | What it is |
 | --- | --- |
 | `tui-keys.ts` | `parseKeys(chunk)`: arrows (both encodings), page, home, end, Enter, Esc, Backspace, Ctrl-C and printable characters become key names (`up`, `enter`, `escape`, `backspace`, `ctrl-c`, `j`, `R`, ...); other sequences give no key. |
-| `tui-state.ts` | `UiState`, `reduce(state, key)` (the whole key table), `withData` (fresh data; the selection follows the item's id, a detail whose item is gone closes), `initialState`. No clock, no I/O. |
-| `tui-render.ts` | `render(state, view)`: the inbox, the pull request detail, the activity and the help as exactly `rows` strings, wrapped or cut to `columns` cells (wide characters count two). `view.color` is `none`, `256` or `truecolor`; the words are identical in all three, colour only styles them. |
+| `tui-state.ts` | `UiState`, `reduce(state, key)` (the whole key table), `withData` (fresh data; the selection follows the item's id or the group's id, a detail whose item is gone closes), `initialState` (every group open, the cursor on the first item), `entriesOf` (the lines the cursor can stand on). No clock, no I/O. |
+| `tui-data.ts` | `groupsOf` (needs-you items into groups by reason) and `dashboardData` (reviewing now, today's outcomes, arrivals and finished reviews per hour). Pure: records in, figures out. |
+| `tui-render.ts` | `render(state, view)`: the inbox, the dashboard, the pull request detail, the activity and the help as exactly `rows` strings, wrapped or cut to `columns` cells (wide characters count two). `view.color` is `none`, `256` or `truecolor`; the words are identical in all three, colour only styles them. |
 | `tui-sequences.ts` | The fixed escape sequences: enter the alternate screen and hide the cursor, leave it and show the cursor, home, erase to the end of the line. |
 | `command-ui.ts` | `uiCommand`: the no-terminal check, the first read, the session (draw, keys, timer, signals, restore) and the actions. |
 | `ports/screen.ts` | the real terminal: raw mode on a TTY, key bytes in, text out, resize, and an exit handler that restores the terminal. |
@@ -3090,21 +3356,68 @@ screen is three pure pieces and a thin runner:
 ### The screens
 
 ```text
- inbox        needs you (selected row shows why under it) · recent (last 24 h) · the health line (healthLine, shared with `prowlet inbox`)
+ inbox        needs you grouped by reason (a header per group: fold marker, title, count, the repositories with their counts, oldest age; its items under it when open;
+              the selected item shows why under it) · reviewing now · recent (last 24 h) · the health line (healthLine, shared with `prowlet inbox`)
+ dashboard    `t`: boxes (queue · today · outcomes today · needs you by reason · arrived and reviewed per hour); `t` or Esc goes back
  detail       Enter on a row: repo#N, kind and age, the cleaned title, the link, why, finding counts, whether it waits on you,
               what PRowlet read (each job's head and state, each outcome's head and what it did), the pull request's history
  activity     `a`: the newest 200 history rows, newest first (the same rows `prowlet log` reads)
  help         `?`: every key
 ```
 
-The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too), `pullView` for each
+#### The inbox groups
+
+`groupsOf` (`tui-data.ts`) reads only what the records hold, in this order; a group with no item is not drawn.
+
+| Group | An item is in it when | Computed from |
+| --- | --- | --- |
+| blockers in drafts | kind `draft_ready` and `counts.blocker > 0` | the item's finding counts |
+| majors in drafts | a draft, no blocker, `counts.major > 0` | the same |
+| minor and nits only | a draft with minors or nits and nothing worse | the same |
+| drafts with no severity recorded | a draft whose counts are missing or only questions | the same |
+| sensitive files | its `why` starts with the fixed sensitive-files sentence (a note about the kind of file follows it) | `NEEDS_YOU_SUMMARIES.sensitive_files` |
+| too big to review in full | its `why` is the too-big sentence of the policy, or the engine's too-big or prompt-too-large sentence | `NEEDS_YOU_SUMMARIES.too_big`, `failureSentence` |
+| forks and hidden text | its `why` is the fork or hidden-text sentence of the policy, or the REVIEW.md steering sentence | `NEEDS_YOU_SUMMARIES`, `failureSentence` |
+| needs you, other reasons | any other item with a pull request | everything else |
+| about PRowlet itself | no pull request (the usage-limit, breaker and account notices) | the item has no link |
+
+The reason of an item that needs you is not a stored field: it is the fixed sentence PRowlet wrote, so the match is an
+exact comparison with the sentence constants (the sensitive one by its start), made on the sentence as the inbox shows it,
+after `cleanText` and its 300-character cap. An item whose sentence matches no constant falls into "other reasons". The
+real guard is a test (`tui-dashboard.test.ts`): it builds a notification from every needs-you sentence and every engine
+failure sentence, runs it through `inboxView`, and asserts the group, with "other" an explicit choice per reason; a
+reason added later fails to compile there until it is placed, and a second test fails if any such sentence is longer
+than the cleaning cap. The header of a group carries a one-line summary from the items: the repositories with how many
+items each (the most first), clipped to the window so the oldest age after it stays. Every group starts open (the board
+this screen follows starts them folded; that difference is deliberate). After a refresh a group that was not in the
+previous snapshot opens, and the ids of groups that vanished leave the open list, so a group that empties and returns
+opens like a new one. The design also offers a "passes
+disagreed" group; no record carries that reason (a disagreement between passes is settled by the tie-break or noted in
+the draft), so there is no such group.
+
+#### The dashboard
+
+| Box | Shows | Computed from |
+| --- | --- | --- |
+| queue | reviewing, queued, backlog, failed | `health.queue`, the jobs in those states |
+| today | reviews (of `max_reviews_per_day` when set, else "no daily cap"), attempts, output tokens, cost (`*` when a figure is partial) | `health.today` (the review days row and today's usage rows), `config.schedule.dailyCap` |
+| outcomes today | approved, comment (a posted Comment review), no findings, failed; a legend in the box says it counts those four, and that drafts and needs-you items are counted in the needs you box | the notifications that are not dry runs, sent today in the owner's time zone, among the newest 500; "at least" is shown when those 500 may not reach back to the start of today |
+| needs you by reason | each inbox group and how many items it holds (`groupsOf` over the needs-you items) | the same groups as the inbox |
+| arrived and reviewed, last 12 h | per hour, oldest first: jobs that arrived (`createdAt`) and reviews that finished (`done`, not a dry run, `updatedAt`) | all jobs, in rolling hours ending now |
+
+The "reviewing now" lines are the jobs in state `reviewing`. A box the records could not fill is left out rather than
+filled with an example: the design's lane meter, spend history, GitHub request meter, repository and author tallies are
+not drawn, because the store has no lanes (one review runs at a time), no per-day spend history, and no author or
+repository counts for today's results. A refresh keeps the screen the person is on.
+
+The data comes from `inboxView` and `readHealth` (through `readInbox`, which `prowlet inbox` calls too; the refresh reads the newest 500 notification rows once and hands them to both `readInbox` and the dashboard), `pullView` for each
 pull request on the inbox, and `activityView`. Nothing else is read: the store only, never GitHub and never the token (a
 test counts the token reads over a whole session, actions included). A pull request's detail is drawn from its own newest 500 notification rows and 500 history rows (one row past each
 is read), and says "older records are not shown" when either was cut; the activity screen reads the newest 200 history rows and says so when it was cut; Recent says it when more than 10 finished in the day. The top line says how many need you; the bottom has the
 health line (two lines at most), a notice for the last key (three lines at most) and the keys of the screen, or the
 question while one is open. The key line always ends with its tail: `? help  q quit` on the inbox, detail and activity screens, `esc back  q quit` on
 the help screen. In a narrow window the hints before the tail are dropped one at a time, lowest value first (`r refresh`,
-`o link`, `c copy link`, `a activity`, `p pause`, and so on); the tail itself always fits, because the window is never
+`space fold`, `o link`, `c copy link`, `a activity`, `t dashboard`, `p pause`, and so on); the tail itself always fits, because the window is never
 narrower than 20 columns. The question for `d` and `R` always ends with `(y/n)`: when space is short it drops its
 explanation first (`It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is.`, shortened on a narrow terminal to `It costs one review of the latest commit.`, or `from your inbox on this Mac only`), then cuts the pull request name
 from its start, so the number stays (`…dashboard-web#1234`). Both lines stay one cell short of the window's width, so a
@@ -3115,20 +3428,27 @@ terminal that blanks the last column after an erase-to-end-of-line never eats th
 | Key | Where | Does |
 | --- | --- | --- |
 | up, down, `j`, `k` | inbox | move the selection (it stays on the same item across refreshes, by the item's id) |
-| up, down, `j`, `k` | detail, activity, help | scroll |
-| page up, page down | every screen | move the selection (inbox) or scroll (detail, activity, help) ten |
-| Enter | inbox | open the detail of the selected row |
-| Esc, Backspace | detail, activity | back to the inbox; from help back to where it came from |
-| `a` | inbox, detail, activity | the activity screen |
+| up, down, `j`, `k` | detail, activity, dashboard, help | scroll |
+| page up, page down | every screen | move the selection (inbox) or scroll (detail, activity, dashboard, help) ten |
+| Enter | inbox | open the detail of the selected row; on a group header, fold or open the group |
+| `space` | inbox | fold or open the group the selection is in (the cursor goes to its header) |
+| `t` | every screen but help | the dashboard; from the dashboard back to the inbox |
+| Esc, Backspace | detail, activity, dashboard | back to the inbox; from help back to where it came from |
+| `a` | inbox, detail, activity, dashboard | the activity screen (it leaves the dashboard) |
 | `?` | everywhere | help; `?` or Esc leaves it |
 | `r` | not on help | refresh now |
+| `d`, `R`, `c`, `o` | inbox, on a group header | a notice, "choose a pull request first"; nothing is asked and nothing runs |
 | `d` | inbox, detail | on an item that needs you: asks `y`/`n`, then the action `dismiss`. On a recent item or a notice about PRowlet itself: a notice says why not |
 | `R` | inbox, detail | on an item with a pull request: asks `y`/`n` ("Review again acme/api#412? It costs one review and posts a new review of the latest commit. A head PRowlet already approved stays as it is."), then `review`, which queues the job (a head already reviewed is queued again: "queued ... to be reviewed again"; only a head PRowlet approved answers "already reviewed at its current head ... and approved"). An item whose pull request has a queued or running review shows `Queued for review · place N` or `Reviewing now` after its kind on the list, and as a `review` line on the detail; the next refresh (every few seconds) draws it |
+| `[`, `]` | detail | choose the previous or next finding of the pull request's holding findings, then its dismissals the newest review no longer shows (`findingCursor`, back at the first finding each time a detail opens, whichever group the row was in); a pull request with none says so. They do nothing outside a detail screen, and a group header selects no pull request |
+| `x` | detail | on the chosen holding finding: opens the reason line (every key is text until Enter or Esc), then asks `y`/`n`, then `dismiss-finding`. On a finding already dismissed: a notice (`u` undoes it) |
+| `u` | detail | on the chosen dismissed finding: asks `y`/`n`, then `undismiss-finding`. On one that is not dismissed: a notice |
 | `p` | not on help | `pause`, or `resume` when `health.paused` is set (by you or by PRowlet) |
 | `c` | inbox, detail | `copy` the link |
 | `o` | inbox, detail | the action `open`: the runner reads `open_links_with` from `config.toml` and gives the item's link to `ports.links.open`; the notice says where it opened ("opened in your default browser: <link>"), or the sentence and the link when it could not; when Chrome was missing the notice is the Chrome-not-installed sentence and the link, once |
+| Enter, Esc, Backspace | while a reason is being typed | Enter asks to confirm (a blank reason is refused with a notice), Esc cancels, Backspace deletes; at most 300 characters |
 | `y`, `n`, Esc | while a question is open | answer it. `y` and `n` count only when their input arrived after the question was drawn (input chunks are numbered as they arrive, and the number is noted when the question is drawn): a paste such as `dy`, or a `y` typed while a copy or a refresh was still running, is ignored, the question stays open and the notice says "press y or n". Every other key leaves it open |
-| `q` | everywhere but a question | quit, exit 0 |
+| `q` | everywhere but a question or a reason being typed | quit, exit 0 |
 | Ctrl-C | everywhere, even a question | quit, exit 130 |
 
 Any other key does nothing and clears the notice. A refresh that drops the selected item closes its question and a
@@ -3167,7 +3487,9 @@ flicker. Colour mode pads each line to the full width so the background has no g
 draws again at the new size; a window under 20 columns or 6 rows shows "the window is too small for PRowlet". In a window too short for the header and footer, the notice lines and then the health lines are dropped; the last footer line (the question or the keys) always stays. Scrolling stops at the last screenful: `draw` limits the scroll to `maxScroll` (from the render module) before it renders, so one Up moves the view at once after holding Down. Colour is
 off for `--plain`, a non-empty `NO_COLOR` and `TERM=dumb`; otherwise true colour when `COLORTERM` is `truecolor` or
 `24bit`, and the nearest 256 colours when it is not. The palette: #0B0E14 background, #5CF25C bright (title, marker, what
-needs you), #2FB84A secondary text, #17702F rules and hints (and the selection bar's background), #D8FFD8 text.
+needs you), #2FB84A secondary text, #17702F rules and box borders (and the selection bar's background), #3E9A55 key hints
+(256-colour 65; 5.5:1 on the background, where the dim green is 3.1:1), #D8FFD8 text. These values are the design
+handoff's published ones; its README left the colour table empty, so they are taken from its spec page.
 
 ### Outside text
 
@@ -3190,7 +3512,7 @@ the fixed ones in `tui-sequences.ts` and the palette's colour codes.
 
 No alert watches it: it runs only when someone opens it.
 
-Tests: `tests/core/tui-keys.test.ts`, `tui-state.test.ts` (every key), `tui-render.test.ts` (snapshots at 80 and 120 columns in
+Tests: `tests/core/tui-keys.test.ts`, `tui-state.test.ts` (every key), `tui-dashboard.test.ts` (the groups, the dashboard figures and boxes, the `t` key, small windows, the hint colour), `tui-render.test.ts` (snapshots at 80 and 120 columns in
 plain, true colour and 256 colours, widths, cleaning), `ui-command.test.ts` (a fake terminal over a real in-memory
 store: the actions through the commands, the no-terminal exit, restore on `q`, Ctrl-C, each signal and an exception,
 the timer, the token never read) and `tests/ports/screen.test.ts`.
@@ -3213,9 +3535,9 @@ service started with and what config.toml says now:
 | off | unreadable | not affected | off since the start; `config.toml` cannot be read, so whether it is on now is not known | follows `loadConfig`'s own error |
 
 **Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
-reviews, the settings and the GitHub token, and the faces read from it. The window can also do four fixed things (pause,
-resume, review again, dismiss), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
-that the same server serves (below); the icon does not exist yet. It runs inside `prowlet start`, beside the loop.
+reviews, the settings and the GitHub token, and the faces read from it. The window can also do six fixed things (pause,
+resume, review again, dismiss, dismiss a finding, undo that), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
+that the same server serves (below); the menu bar owl reads the same records through `prowlet menubar model --json`, not through this server (see "The menu bar", below). It runs inside `prowlet start`, beside the loop.
 
 ```text
   prowlet start ──► openWindow (command-window.ts)
@@ -3238,25 +3560,26 @@ that the same server serves (below); the icon does not exist yet. It runs inside
                                                                └─ every other /api path: a signed, unexpired session   403 (cookie)
                                                                ▼
                                           GET ─► ApiStore reads ─► views.ts ─► JSON, Cache-Control: no-store
-                                          POST /api/pause | resume | review-again/… | dismiss/…
+                                          POST /api/pause | resume | review-again/… | dismiss/… | findings/dismiss | findings/undismiss
                                               │ Sec-Fetch-Site same-origin (absent is refused)       403 (site)
                                               │ Content-Type application/json                        403 (type)
                                               │ path: plain owner/name, plain number                 404
-                                              │ body exactly {}                                      400, 413
+                                              │ body exactly {}  (a finding action: its four fields)  400, 413
                                               │ the store knows the pull request                     404
                                               ▼ WindowActions (command-window.ts), one at a time
                                           pauseCommand | resumeCommand | reviewCommand | dismissCommand
+                                            | dismissFindingCommand | undismissFindingCommand
                                               ─► the command's last line ─► { ok, result, message }
 ```
 
 The handler holds an `ApiStore`: a `Pick` of the store's read methods (`getState`, `listJobs`, `reviewsOn`, `listUsage`,
 `listRecent`, `listInboxCandidates`, `listSupersedingNotifications`, `listEvents`, `listOutcomes`, `listPullJobs`,
-`changeMark`), so
+`changeMark`, `getLatestReviewRecord`, `listDismissals`), so
 no endpoint can write a setting, the approvals switch or a repository's `publish` or `approve` (the type has no method
 for it), and it holds no token source, so the GitHub token cannot reach a body. The only state it keeps is the one-time codes `POST /api/code` makes, in the handler's memory; a session is a signed cookie and is kept nowhere.
-The four actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
-(`WindowActions`), which `command-window.ts` builds from `pauseCommand`, `resumeCommand`, `reviewCommand` and
-`dismissCommand` (the same functions `prowlet pause`, `resume`, `review` and `dismiss` and the terminal UI call). Each
+The six actions are the only writes a session can ask for, and the handler does not make them: it calls `deps.actions`
+(`WindowActions`), which `command-window.ts` builds from `pauseCommand`, `resumeCommand`, `reviewCommand`,
+`dismissCommand`, `dismissFindingCommand` and `undismissFindingCommand` (the same functions `prowlet pause`, `resume`, `review`, `dismiss`, `dismiss-finding` and `undismiss-finding` and the terminal UI call). Each
 runs with an `Io` that keeps what the command printed, and its answer is the command's last line without a leading
 `prowlet: `, cleaned like the terminal UI's notice and cut at 400 characters. None of the four reads the GitHub
 token (`dismiss`, `pause` and `resume` only write the state database, and `review` only queues a job; the process that
@@ -3282,7 +3605,7 @@ between two awaits of the loop, so a handler never sees a half-written transacti
 | 5 | `POST /open` is a top-level form navigation, never a script's request: `Sec-Fetch-Site` is `cross-site` (the launcher file) or `same-origin` (the page's own form for a pasted address), `Sec-Fetch-Mode` is `navigate`, `Sec-Fetch-Dest` is `document`, `Origin` is `null` or exactly `http://<the Host>`, `Content-Type` is `application/x-www-form-urlencoded` and the body is exactly one field, `code`. The code is spent by the try, whether it was good or expired | 403, kind `site` or `origin` for the headers; 400 for the body; 403 with the signed-out page, kind `code`, for a wrong, used or expired code | a code is proof that something that could read the token file asked for it a moment ago (it is minted only with the Bearer token, works once and lasts 60 seconds). The header rules keep out a script's `fetch` (always `cors` or `no-cors`) and a plain cross-site form (it carries its own origin), but **not** another site's form in a sandboxed iframe, which sends exactly the launcher's headers (`Origin: null`, `cross-site`, `navigate`, `document`, measured). That site has no code to put in the form, and one it makes itself is worthless, so the code is the gate and `GET /` and `POST /open` are deliberately reachable as top-level navigations from any site |
 | 6 | `POST /api/code` carries `Authorization: Bearer <this start's token>`, compared in constant time | 403, kind `token` | the token is the proof the caller could read the state folder |
 | 7 | Every other `/api` path (a path that does not exist too) needs the cookie `prowlet_session` to be a session signed with the install's token and not expired, its MAC compared in constant time | 403, kind `cookie` | the page swaps a code for a session once; the token is not sent again, and the cookie is worthless after 12 hours without use, or once the token is replaced (by sign-out, or by the service when the file goes missing or loses its privacy) |
-| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
+| 8 | An action path (`/api/pause`, `/api/resume`, `/api/review-again/...`, `/api/dismiss/...`, `/api/findings/dismiss`, `/api/findings/undismiss`), after guards 1 to 4 and 7, needs `Sec-Fetch-Site` to be exactly `same-origin` (a request with no header is refused, unlike a read) | 403, kind `site` | an action is only ever the page's own request; guard 3 lets a program with no header read, but no program may press a button |
 | 9 | An action's `Content-Type` is `application/json` (any case, an optional `; charset=...`) | 403, kind `type` | a cross-site HTML form can send only a form, multipart or text type, so it can never be a JSON body, and a script that sends JSON from another site needs a preflight that nothing answers |
 
 Guards 1 to 4 run before any route, body read or token check, so a refused request reads nothing and learns the caller
@@ -4010,6 +4333,8 @@ pass. Under `all` the trace's candidates count, as every refuted finding holds t
 
 ## The follow-up check (`earlierFindings.ts`, `panel.ts`)
 
+A finding the owner dismissed on the pull request is left out at the start: `splitDismissedEarlier` takes the earlier findings a live dismissal reaches out of the list (they are not asked about and not carried, and the review keeps them as set aside). `setAsideDismissed` does the same for a finding of the review itself, at the end of the panel; see `prowlet findings`, `dismiss-finding` and `undismiss-finding`, above.
+
 A review of a pull request that has an earlier PRowlet review record checks that review's findings before it says
 anything new. The check is part of the full review, never a replacement for it: every review reads the whole head, and an
 approval rests on a full review of the head under review. The same check runs for a review at a new head and for a review
@@ -4020,8 +4345,8 @@ the owner asked for again at the same head.
         │  earlierFindingsOf: every finding that held the approval: kept findings above a nit, questions (verdict
         ▼                      unsure), refuted ones that hold and lowered nits that hold under the repository's settings;
                                one entry per problem (same fingerprint = path + category + normalised title, and linked or identical body), most severe first
- PanelOptions.earlier  [E1 .. En]       command-turn.ts reads the record; the owner's dismissals will be a set
-        │                                of fingerprints left out here (empty today)
+ PanelOptions.earlier  [E1 .. En]       command-turn.ts reads the record; the earlier findings an owner's
+        │                                dismissal reaches are split off (splitDismissedEarlier)
         ▼
  lenses ─► top-up ─► FOLLOW-UP PASS ─► cross-examination ─► refuter ─► tie-break
                          │   one `claude -p`, read-only, `verify_minutes`; budget weight 1.5; before the
@@ -4142,7 +4467,7 @@ its files in this folder. All are pure: the passes run through the process port 
 | `tripwire.ts` | `outsideTouches(calls, root)`: how many of a pass's calls named a path outside the checkout and worked (the trip), and how many were refused; `OUTSIDE_READ_DETAIL`, the fixed reason |
 | `panelResult.ts` | `PanelResult`, `PanelFinding`, `FindingGroup`, `LensRecord`, `PassRecord`, the closed `GateReason` list, `decideGate`, `makePanelResult`, `inconsistencies`; a group's `split` (a nit and an above-nit lens severity on overlapping lines, with a member not dropped) is one of the gate's inputs |
 | `budget.ts` | `passBudgetUsd` and `PASS_WEIGHTS` (the tie-break's weight is 2, the follow-up's 1.5): the rolling split of the total budget |
-| `earlierFindings.ts` | `earlierFindingsOf(record, settings, dismissed)`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
+| `earlierFindings.ts` | `earlierFindingsOf(record, settings)`, `splitDismissedEarlier`, `setAsideDismissed`, `dismissalReach`, `restatusGroups`, `fingerprintOf`, `fateOf`, `fixStands`, `settleEarlier`, `carryEarlier`, `forFollowup`, `askedOf`: the earlier findings of a pull request, the rules that clear or keep each, and how the ones that stay join a review (see "The follow-up check") |
 | `fileKinds.ts` | `classifyPath(path)` and `riskFiles(paths)`: map `kindOfPath` (`publication-files.ts`, the one list of risky paths) to the kinds the scrutiny lens and the media exemption read; a match triggers the scrutiny lens |
 | `passOutput.ts` | `readJson(text, accepts?)`: the answer's JSON value: the whole text, or the whole text in one code fence, as they are; else every closed fenced block and every balanced top-level `{...}` span (a string-aware scan of the `{` starts from the left; a span that parses lets the scan jump past its end, only failed starts are counted, at most 100, and when that runs out the latest 100 starts are tried too; an answer surrounded by prose is read only when it is the only JSON object in the text (every place that looks like the start of a JSON object, a `{` then optional spaces then a `"`, must lie inside the whole text or inside a copy of the one answer chosen, so a quoted example, a cut-off or malformed real answer, or an answer nested inside another object fails rather than guess; prose braces like `{ y }` do not count); if the scan was cut short, the read fails as not JSON unless that pass finds an answer AND no `{` start was left untried by both passes (so a quoted empty answer at the end cannot win over a real answer in the unread stretch; a preamble of roughly 200 or more failing `{` before an answer now fails), and text nested deeper than 64 levels of objects and arrays, counted by a loop and ignoring brackets inside strings, is never a candidate on any path, so it fails as not JSON on every Node version) that parses and passes `accepts` (the caller's shape check: a `findings`, `verdicts` or `assessments` list), deduplicated by value (object keys in any order): one distinct value is the answer, none fails, two or more fail as `ambiguous` (`ambiguousDetail`: "the ... answer holds more than one JSON answer"); `parseFindings`, `parseVerdicts`, `parseFollowup` (the follow-up answers) |
 | `crossExam.ts` | `parseCrossExam(text, ids)`: agree or dispute, own severity, optional `same_as`, per finding; a failure is `bad-cross` |
@@ -4404,3 +4729,214 @@ Known gaps:
 ## Fixtures and tests
 
 `tests/` mirrors this folder; fixtures are synthetic (see [../../tests/fixtures/README.md](../../tests/fixtures/README.md)).
+
+## The menu bar (`menubar-model.ts`, `menubar-applet.ts`, `menubar-install.ts`, `command-menubar.ts`, `doctor-menubar.ts`, `ports/menubar.ts`, `src/menubar-tiles/`)
+
+The owl in the macOS menu bar: how many pull requests need the owner, and two clicks to each. It is a bonus, never a
+dependency: `prowlet status`, the window and the terminal work the same without it, and quitting it never stops a review.
+It is built on the owner's own Mac from tools macOS already has; nothing is downloaded, and no developer account or
+external integration is involved. Only macOS has it; Windows and Linux answer "the menu bar is not built yet on this
+system" and change nothing.
+
+```text
+  every 30 s                         PRowlet.app  (AppleScriptObjC, stay-open, an agent app: no Dock tile)
+ ┌────────────────────────────┐        │  runs, as a file and an argument list (NSTask), never through a shell:
+ │ launchd user agent         │        │     node <prowlet> menubar model --json     ◄── the poll; one JSON line
+ │ dev.prowlet.menubar        │ login  │     node <prowlet> open | pause | resume    ◄── a click on those rows
+ │ RunAtLoad, KeepAlive off   ├───────►│     node <prowlet> menubar link <url>       ◄── a click on a pull request row
+ └────────────────────────────┘        │  poll ─► icon, count, spoken name, stored model      (never the menu)
+                                        │  menu about to open (NSMenuDelegate menuNeedsUpdate:) ─► rows from the stored model
+                                        ▼
+   prowlet menubar model --json ──► withState ──► readInbox (the view `prowlet inbox --json` prints)
+                                        └──► buildMenuModel (menubar-model.ts, pure)
+                                                 { icon, countText, spoken, rows[ { title, spoken, action } ] }
+
+   prowlet menubar link <url> ──► isPullPageUrl? ──no──► one line, exit 1, nothing started
+                                        └─yes─► links.open(url, open_links_with)   (the owner's opener setting)
+```
+
+**What it stores:** nothing. The applet keeps no state and computes nothing: the icon, the words, the count and what each
+row does all come from the model, which is rebuilt from the state database at every poll; the applet holds only the
+latest one, in memory, for the next time the menu opens. On disk there are only the files
+`install` writes, all PRowlet's own:
+
+| Path | What |
+| --- | --- |
+| `<state folder>/menubar/PRowlet.applescript` | the generated source (private folder, 0600) |
+| `<state folder>/menubar/PRowlet.app` | the compiled applet, ad-hoc signed; the owl pictures are in its `Contents/Resources/tiles`, and `written-by-prowlet` marks it as built here |
+| `<state folder>/menubar/build/` | where a new app is built; there only while `install` runs (an interrupted one is cleared by the next). It holds the marker `written-by-prowlet` from the start, and `clearBuild` deletes only a build folder that has it (or is empty) |
+| `<state folder>/menubar/previous/` | where the old app waits while a new one is moved in, outside `build/`; empty again when the swap worked, and kept (with the path in the error) when the old app could not be put back |
+| `<state folder>/menubar/install.lock` | there while an install or a remove runs, so two cannot run together; one left by a process that is gone, or older than ten minutes, is taken over |
+| `<state folder>/menubar/removed-by-owner` | written by `menubar remove`; while it is there `init` does not offer the owl, until `menubar install` takes it away |
+| `~/Library/LaunchAgents/dev.prowlet.menubar.plist` | the agent: starts the applet at login, does not restart it (Quit stays quit until the next login); carries exactly these environment variables and no others: `PATH` (Node's folder, the owner's absolute `PATH` entries, then the system's), `HOME`, `USER` and `LOGNAME` (the shell's, else the account's name), `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` when set to a usable path, and `PROWLET_HOME` when the owner moved the state folder; never a token |
+
+**The model (`menubar-model.ts`).** Pure, fixed wording: `buildMenuModel({ inbox, windowEnabled, dailyCap, drawCount, reviewing?, githubFailure? })`.
+`reviewing` (the pull requests being reviewed now) and `githubFailure` (why the last watch pass failed) are not in the
+inbox document, so `prowlet menubar model --json` reads them from the state database beside it.
+
+- *Icon:* one of 15 tile states (`ICON_STATES`, one picture each in `src/menubar-tiles/`). A problem (the service is not
+  running, Claude switched off for the account, reviews failing in a row, GitHub sign-in expired or answering as another
+  account) wins over a pause (by the owner, by PRowlet, or the Claude usage limit), which wins over what needs the owner,
+  which wins over a review in progress. `needs-1` to `needs-9` and `needs-9plus` draw the count in the tile; macOS writes
+  the count as text beside the plain `needs` tile (`99+` above 99).
+- *Spoken name:* made with the icon from the same facts, so they cannot drift ("PRowlet, 2 pull requests need you", "PRowlet,
+  paused by you, 2 need you", "PRowlet, problem: service is not running"). Rows say "pull request 412", never "#412"; a
+  Recent row says how long ago in words ("12 minutes ago").
+- *Attention:* `attention` is `problem`, `needs` (something waits, even while paused) or `none`. The applet announces to
+  VoiceOver only when it changes into `needs` or `problem`.
+- *Status line* (the first row, which opens the window), the first that applies: "PRowlet isn't running", "Paused ·
+  Claude is off for this account", "Paused · reviews keep failing", "GitHub sign-in expired" (token or account
+  unavailable, or a refused token), "GitHub is another account", "Paused by you", "Paused · usage limit keeps coming
+  back", "Paused · Claude usage limit", "GitHub unreachable · retrying" (network or server error), "GitHub is
+  rate-limiting · retrying" (a rate limit, or the request reserve holding), then, with the window on, "Daily limit
+  reached (10 of 10)", "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is known),
+  "Running · no reviews yet" (nothing run today, nothing waiting, nothing recent) and "Running · 7 of 10 reviews today".
+  With the window off it reads "Window is off · 7 of 10 reviews today". The sign-in and account lines are problems
+  (problem icon, a row "Open PRowlet to sign in" or "Open PRowlet to see why"); the two GitHub "retrying" lines are
+  notices: they change only this line, never the icon or the spoken name, because they clear by themselves.
+- *Rows:* the status line, "Needs you (N)" with at most five rows ("acme/api #412 · Too big to review in full · 2 h", then
+  "See all N in PRowlet"), "Recent" with at most three, then "Open PRowlet" (⌘O while the menu is open), "Pause
+  reviewing" or "Resume reviewing", and "Quit (reviews keep running)". With nothing waiting it says "Nothing needs you",
+  and on a first run also "Reviews start with new pull requests". A reason is PRowlet's own sentence shortened to its
+  phrase (`SHORT_REASONS`; a sentence it does not know loses only its "so it needs your own review" tail). A row with a
+  private draft keeps its reason and adds " · draft ready" ("acme/web #58 · Sensitive files · draft ready · 2 h"; the
+  three reasons that can carry a draft have shorter words for it: "Sensitive files", "Partial review", "Serious
+  concern"); with no reason it shows the finding count ("1 finding · draft ready"). A row is at most 50 characters
+  (`ROW_HARD_MAX`) and aims for 44 (`ROW_TARGET`): the reason is cut first, down to 25 characters, then it may run to 50, and
+  past that it is left out. When the pull request's own name is still too long for the room left, the repository part is
+  shortened (`fitPull`): the owner stays when there is room for it and a few characters of the repository's end after it,
+  else only the repository's end; the `#<number>`, the draft marker and the wait always show. The status line is cut to 50 too. Pull request titles are the
+  author's text and are not shown in a row.
+- *Clicks:* an action is `open`, `link`, `pause`, `resume` or `quit`. A `link` exists only for an address that is exactly
+  `https://github.com/<owner>/<repo>/pull/<n>` (`isPullPageUrl`); for anything else the row opens the window instead and
+  the address appears nowhere in the model.
+- *`[window] enabled = false`:* the status line says "Window is off" and no row opens the window; the rest still works.
+- Text from outside is cleaned (`cleanLine`): control, bidirectional and invisible characters are dropped.
+
+*Not built yet* (wording that PRowlet's data cannot support, or that waits for another surface): "Claude
+sign-in expired" (a failed review does not tell a sign-in from another cause); a Recent row "Withdrew approval" (the inbox
+keeps approved, commented, no findings and failed only); phrases for the job-level reasons (too big for one
+review, REVIEW.md hidden text, files that cannot be checked out, a review that opened a path outside its checkout), which
+today show their own sentence cut to 36 characters; "Read the diff only, not the repo" (nothing produces it); "Review
+text was redacted" (not a needs-you reason in the code); greyed last-known rows while the poll fails (the owl says "Can't
+reach PRowlet" instead); times recomputed at every open (rows show the age as of the last poll, at most 30 seconds old);
+dates ("Dec 4") for waits of two weeks or more (they read "2 wk"); and the Windows and Linux wording ("Exit owl", "tray").
+
+**The applet (`menubar-applet.ts`).** `appletSource` writes the AppleScriptObjC text; the only values in it are two absolute
+paths that PRowlet found (node and the `prowlet` command, written as escaped string literals; a path holding a control,
+format, separator, private-use or unassigned character is refused before any text is made), a fixed fallback menu, the 15
+icon names and the poll interval. It sets the accessory activation policy from inside (`setActivationPolicy:` accessory),
+so no Dock tile appears, and builds the status item with one menu whose delegate is the applet itself.
+
+```text
+ on idle (every 30 s) ─► start `prowlet menubar model --json`; a 0.25 s timer, only while a command runs, looks at it
+        finished in time, status 0 ─► parse ─► icon, count, spoken name ─► store the model ─► announce if attention moved
+        failed, or still running after 10 s (ended) ─► the fixed fallback model, the same way
+ menu about to open ─► menuNeedsUpdate: empties the menu and fills it from the stored model (or the fallback)
+ a click ─► start `prowlet open | pause | resume | menubar link <url>` (output to nowhere); when it ends, ask again
+```
+
+- *The menu is never rebuilt while open.* The poll only changes the icon, the count and the spoken name; the rows are
+  built when the menu is about to open, from the model the last poll stored (at most 30 seconds old), because a rebuild
+  drops VoiceOver's place in an open menu.
+- *Nothing waits.* A poll or a click starts its program and returns; the applet never sleeps and never runs a nested run
+  loop (a nested handler gets its own copy of the variables). A `prowlet` command that has not finished in 10 seconds
+  (`COMMAND_SECONDS`) is ended, and a poll that failed or timed out shows the fixed "Can't reach PRowlet" menu until the
+  next one. So a hung `prowlet` delays only the next refresh: it cannot freeze the menu or the interface, and the open
+  menu keeps the last stored rows.
+- *The pipe is drained.* The model's output is read to its end in the background while the command runs
+  (`readToEndOfFileInBackgroundAndNotify`), so a large output cannot fill the pipe and block `prowlet`. The only bound is
+  the 10 seconds above.
+- *VoiceOver.* The status item's button gets the spoken name as its label and the tile's description, and "Opens the
+  PRowlet menu" as its help; each row has its spoken text as its label. VoiceOver does not speak a changed name, so when the
+  model's `attention` moves into `needs` or `problem` the applet posts an announcement request with the spoken name
+  (`NSAccessibilityPostNotificationWithUserInfo`, medium priority) once, on the poll that sees it; the first poll after
+  launch records where things stand and says nothing, and a poll that changes nothing says nothing. The call itself
+  resolves and runs on a Mac; whether VoiceOver speaks it from a status item button of an agent app is not verified here,
+  so it sits in a `try` and a refusal is not an error.
+- *Which picture:* the name the model gives is checked against the 15 icon names before it joins a path (anything else
+  draws the problem tile), and the 36-pixel file is drawn at 18 points, uncoloured by macOS.
+- Launching the applet again (Finder, Spotlight) runs `prowlet open`. `plistEdits` are the `plutil` edits that make it an
+  agent app named PRowlet (`LSUIElement`), and the bundle is signed after the last edit, so the signature covers the
+  edited file.
+
+**Install, remove, status (`menubar-install.ts`).**
+
+```text
+ install  take the lock ─► refuse a foreign agent file or app ─► clear menubar/build ─► write the source into menubar/build
+          ─► osacompile -s ─► copy the pictures in ─► plutil edits ─► codesign -s -      (all inside menubar/build/PRowlet.app)
+          ─► stop a loaded agent ─► swap the finished app in (ports/menubar.ts keeps the old one in menubar/previous until the move worked)
+          ─► write the source beside it ─► write the agent ─► launchctl bootstrap gui/<uid> (service.ts's `bootstrapAgent`:
+              a refusal with exit 5, launchd still tearing the old job down, waits until `launchctl print` no longer knows
+              the label and tries once more; every bootstrap of the menu bar's agent goes through it)
+          a failure before the swap leaves the old app, its source and the running agent as they were; a failed swap puts
+          the old app back and starts the agent that ran it again; a failure after the swap (the source or the agent
+          file cannot be written) starts the agent again too; when that cannot be done the error says the owl stays
+          stopped until the next login and that `prowlet menubar install` starts it now
+ remove   take the lock ─► stop the agent
+          ─► delete the app (ports/menubar.ts: only PRowlet.app directly in <state folder>/menubar, judged by real paths so a link
+              anywhere on the way is refused, a real folder with the marker, which is read again just before the delete)
+          ─► delete the agent file (only one with PRowlet's marker as its second line) ─► delete the source (only one with
+              PRowlet's marker as its first line; any other file is left and named) ─► write menubar/removed-by-owner
+              (a failure in the app's deletion starts the agent again)
+ status   what is on disk ─► launchd's view (loaded, process id) ─► was the source built by this PRowlet and this Node
+```
+
+Every tool is started through the process port as a file and an argument list. `prowlet init` offers it on a Mac once the
+service runs (default yes at a terminal, `--yes` installs, `--no-menubar` skips, no terminal without `--yes` prints the
+command for later). It does not install it again when it is installed and current, and never after the owner ran
+`prowlet menubar remove` (the `removed-by-owner` file) until `prowlet menubar install`. A failure there is printed to
+stderr and never changes init's exit code. `prowlet doctor` reports a
+`menubar` check on macOS: not installed is fine (it is optional); installed is checked for being whole, built by this
+PRowlet and this Node (a different one is a warning with `prowlet menubar install` as the fix). A quit owl is not a fault.
+An agent file or an app at PRowlet's paths that PRowlet did not write is a warning of its own, "foreign": its fix is to move
+that file aside, not to run `install` (which would refuse it).
+
+**Errors, and what the owner sees:**
+
+| Situation | What the owner sees |
+| --- | --- |
+| Not macOS | `the menu bar is not built yet on this system`, exit 0, nothing changed |
+| An agent file or an app PRowlet did not write | `<path> exists and PRowlet did not write it; move it aside, then run again`, exit 1, nothing touched |
+| A path (node, the `prowlet` command, the state folder, the log, the home folder) is not absolute or holds a control or separator character | `a path is not absolute or holds a control character`, exit 1; nothing is built (and `appletSource` itself throws `a path holds a control or separator character`) |
+| `osacompile`, `plutil` or `codesign` fails | `<tool> failed: exit N: <first line of its complaint>`, exit 1; the build folder is cleared, the old app and agent stay as they were |
+| The pictures cannot be added | `the owl pictures could not be added to the menu bar app`, exit 1; the old install stays |
+| The build folder or the source cannot be written | `the menu bar's folder <path> could not be written`, exit 1 |
+| The finished app cannot be moved into place | `the new menu bar app could not be moved into <path>; the old one is as it was; the menu bar is running again` (or, when launchctl will not start it: `launchctl could not start it again (...), so the owl stays stopped until your next login; `prowlet menubar install` starts it now`), exit 1 |
+| The move fails and the old app cannot be put back | `... the old one could not be put back; it is kept at <state folder>/menubar/previous/PRowlet.app. Move it to <path>, then run `prowlet menubar install``, exit 1; nothing is cleared |
+| The source or the agent file cannot be written after the swap | the same file sentence, then `; the menu bar is running again` (or the owl-stays-stopped sentence above), exit 1 |
+| Another install or remove is running | `another `prowlet menubar install` or `prowlet menubar remove` is running; run this again when it has finished`, exit 1 |
+| The agent file, the app or the source cannot be read as text (a folder, no permission) | the agent file or app is reported as foreign (below); an unreadable source reads as not built by this PRowlet |
+| `remove` cannot delete the app | `the menu bar app could not be removed` (with `; the menu bar is running again` when the agent could be started again), exit 1 |
+| `remove` finds a source file without PRowlet's marker | it is left, and the message names it |
+| An app that is not where PRowlet's goes, a link on the way, or one without the marker reaches the delete or the swap | the port refuses (`not a menu bar app of PRowlet`, `the menu bar app is not a folder`, `PRowlet did not build this app`), and the command says it could not be removed or moved; nothing is deleted |
+| `status` finds a foreign agent file or app | `Menu bar: <path> is there and PRowlet did not write it.` and `Move <path> aside, then run `prowlet menubar install`.`; `doctor` warns with the same fix |
+| `init` could not add it | on stderr, after init's own result is settled: `The menu bar owl was not added: <reason>. Reviews are not affected; `prowlet menubar install` tries again.` (init's exit code does not change) |
+| `launchctl` refuses the bootstrap with exit 5 twice, even after waiting for the old job | `launchd was still stopping the old menu bar (...); the new one is installed and starts at your next login, or run `prowlet menubar install` again in a minute`, exit 1 |
+| `launchctl` will not load it for another reason | `launchctl could not start the menu bar (...); it is installed and starts at your next login`, exit 1 |
+| `launchctl` has no desktop session to start it in (exit 125, as over a remote login; not yet checked on a real Mac) | not a failure: `Menu bar installed. There is no desktop session to start it in right now ...; the owl starts at your next login on this Mac.`, exit 0 |
+| `launchctl` will not stop a loaded agent | `launchctl could not stop the menu bar (...)`, exit 1; nothing is replaced or deleted |
+| `prowlet menubar link` with any other address | `only a pull request page on github.com can be opened; nothing was started`, exit 1 |
+| The link opener cannot start | its own sentence from `open_links_with`, exit 1 |
+| The applet cannot run or read `prowlet menubar model --json` (a moved Node, an unusable config.toml) | a problem owl, "Can't reach PRowlet" and Quit; `prowlet doctor` and `prowlet menubar status` say what is stale |
+| A click's command fails (for example `prowlet open` while no service runs) | nothing visible changes; run the same command in a terminal for its sentence |
+| The owl is hidden by macOS | allow PRowlet under System Settings > Menu Bar; the terminal and window are unaffected |
+
+**Alerts:** none; the owl is not a service. A stale one shows in `prowlet doctor`.
+
+**Worked example.** One pull request waits (a fork) and a review of another was approved 12 minutes ago:
+
+```text
+ prowlet menubar model --json ─► {"version":1,"icon":"needs","countText":"1","spoken":"PRowlet, 1 pull request needs you",
+   "rows":[ {"title":"Running · 7 of 10 reviews today","action":{"type":"open"}}, {"kind":"separator"},
+            {"kind":"heading","title":"Needs you (1)"},
+            {"title":"acme/api #412 · From a fork · 2 h","action":{"type":"link","url":"https://github.com/acme/api/pull/412"}},
+            {"kind":"heading","title":"Recent"}, {"title":"Approved · acme/auth #31 · 12 min", ...}, ... ]}
+```
+
+A click on the "acme/api #412" row runs `prowlet menubar link https://github.com/acme/api/pull/412`, which opens it as
+`open_links_with` says.
+
+The pictures are PRowlet's own artwork ([../menubar-tiles/README.md](../menubar-tiles/README.md)); `scripts/copy-window.mjs`
+copies them into the built package, and the package gate allows no other binary file there and refuses a picture that
+carries a text chunk.

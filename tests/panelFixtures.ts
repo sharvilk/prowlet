@@ -6,7 +6,7 @@ import { computeCoverage } from '../src/core/coverage.js'
 import type { Coverage } from '../src/core/coverage.js'
 import { parseDiff } from '../src/core/diffParse.js'
 import { NO_SIGNALS, isAboveNit } from '../src/core/findings.js'
-import type { Finding, TextSignals } from '../src/core/findings.js'
+import type { Finding, Severity, TextSignals } from '../src/core/findings.js'
 import type { PanelReviewResult } from '../src/core/panel.js'
 import { makePanelResult } from '../src/core/panelResult.js'
 import type {
@@ -56,6 +56,16 @@ export type PanelRunSpec = {
   fileListMismatch?: boolean
   /** How the follow-up check settled the earlier findings; the findings that stayed open are given in `kept` and the questions in `unexamined`. */
   earlier?: EarlierOutcome
+  /** Findings of this review the owner had dismissed: set aside, in none of the lists, each with the time it was dismissed. */
+  dismissed?: { finding: Finding; at: number; lens?: LensName }[]
+  /** Findings of this review the owner dismissed earlier that the dismissal no longer reaches; also give them in `kept`. */
+  raised?: {
+    finding: Finding
+    at: number
+    why: 'severity' | 'security'
+    was: Severity
+    lens?: LensName
+  }[]
 }
 
 const asPanelFinding = (
@@ -162,6 +172,25 @@ export function panelRun(spec: PanelRunSpec = {}): PanelRun {
     costUsd: 0.2,
     signals: spec.signals ?? NO_SIGNALS,
     ...(spec.earlier === undefined ? {} : { earlier: spec.earlier }),
+    ...(spec.dismissed === undefined
+      ? {}
+      : {
+          dismissed: spec.dismissed.map((d) => ({
+            finding: asPanelFinding(d.finding, 'confirmed', d.lens ?? 'correctness'),
+            held: 'blocking' as const,
+            at: d.at,
+          })),
+        }),
+    ...(spec.raised === undefined
+      ? {}
+      : {
+          dismissedRaised: spec.raised.map((d) => ({
+            finding: asPanelFinding(d.finding, 'confirmed', d.lens ?? 'correctness'),
+            at: d.at,
+            why: d.why,
+            was: d.was,
+          })),
+        }),
   })
   return { panel, diff }
 }

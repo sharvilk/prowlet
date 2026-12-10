@@ -1,5 +1,5 @@
-// The local API, read-only apart from four actions: what the PRowlet window and the menu-bar icon read from the
-// running service, and the window's pause, resume, review-again and dismiss. The
+// The local API, read-only apart from its actions: what the PRowlet window and the menu-bar icon read from the
+// running service, and the window's pause, resume, review-again, dismiss, dismiss-finding and undismiss-finding. The
 // functions here are pure; the HTTP server that carries them is ports/window.ts.
 //
 //   request (method, target, peer, port, Host, Sec-Fetch-*, Origin, Cookie, Authorization, body) ──► handle
@@ -26,15 +26,21 @@
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
 //                      be in the store (else 404). Each runs the very command the terminal runs, through
 //                      `WindowActions`, and answers with that command's own sentence.
+//   POST /api/findings/dismiss    { repository, number, id, head, ref, reason, includeSameTitle? }   the same guards; the pull request must
+//   POST /api/findings/undismiss  { repository, number, id, head, ref }           be in the store (else 404); a field of
+//                      another shape or any other field is a 400. `head` is the head of the review record the finding was
+//                      read from and `ref` the finding's own code in the findings list; the command refuses when either no
+//                      longer matches. They run `prowlet dismiss-finding` and `undismiss-finding`.
 //   anything else      404 or 405
 //
 // The handler holds a read-only slice of the store (`ApiStore`: no method that writes), so no endpoint can change a
-// setting, the approvals switch or a repository's publish or approve. The four actions are the only writes a session
+// setting, the approvals switch or a repository's publish or approve. The six actions (pause, resume, review again, dismiss, dismiss a finding, undo a dismissal) are the only writes a session
 // can ask for, and they are carried out by `WindowActions`, which the shell builds from the terminal's own commands;
 // nothing from a body or a query is ever a repository, a number, a command or a path. Every refusal is a fixed 403
 // body, and each kind is logged as one fixed line at most once a minute.
 
 import type { ProwletConfig } from './config.js'
+import { findingsViewOf, holdSettingsOf, isFindingId } from './findingDismissals.js'
 import type { LockPort } from './lockfile.js'
 import type { Clock, TokenRead } from './ports.js'
 import type { WatchStore } from './watch-ports.js'
@@ -288,6 +294,8 @@ export type ApiStore = Pick<
   | 'listNotificationsOfKindSince'
   | 'getLatestRecordFindings'
   | 'changeMark'
+  | 'getLatestReviewRecord'
+  | 'listDismissals'
 >
 
 /** What a command said: its exit code and its last line, cleaned for the page. */
@@ -297,11 +305,30 @@ export type ActionResult = { exit: number; message: string }
  * The four things a session may ask for, each the very command the terminal runs (`prowlet pause`, `resume`,
  * `review`, `dismiss`) with the same checks. `repo` is the lower-case `owner/name` the path named.
  */
+/** The head of the review record and the finding's `ref` an action was chosen from. */
+export type FindingSeen = { head: string; ref: string }
+
 export type WindowActions = {
   pause(): Promise<ActionResult>
   resume(): Promise<ActionResult>
   reviewAgain(repo: string, number: number): Promise<ActionResult>
   dismiss(repo: string, number: number): Promise<ActionResult>
+  /** `prowlet dismiss-finding`: one finding of the pull request stops holding its approval, and a review of it is queued. `seen` is what the owner was looking at; the command refuses when it no longer matches. */
+  dismissFinding(
+    repo: string,
+    number: number,
+    id: string,
+    reason: string,
+    seen: FindingSeen,
+    includeSameTitle: boolean,
+  ): Promise<ActionResult>
+  /** `prowlet undismiss-finding`. */
+  undismissFinding(
+    repo: string,
+    number: number,
+    id: string,
+    seen: FindingSeen,
+  ): Promise<ActionResult>
 }
 
 export type LocalApiDeps = {
@@ -354,6 +381,14 @@ const RESUME_PATH = '/api/resume'
 const LISTS_PATH =
   /^\/api\/lists\/(needs-you|changes|approved|no-findings|failed)(?:\/([a-z_]{1,20}))?$/
 const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
+const FINDING_PATHS: ReadonlySet<string> = new Set([
+  '/api/findings/dismiss',
+  '/api/findings/undismiss',
+])
+const HEAD_TEXT = /^[0-9a-f]{40}$/
+const REF_TEXT = /^[0-9a-f]{8}$/
+/** The longest reason a request may carry; the command keeps far fewer characters of it. */
+const MAX_REASON_CHARS = 2_000
 const ACTION_PATH = /^\/api\/(review-again|dismiss)\/([^/]+)\/([^/]+)\/([^/]+)$/
 const JSON_TYPE = /^application\/json\s*(;.*)?$/i
 const FORM = 'application/x-www-form-urlencoded'
@@ -797,6 +832,11 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       events: events.rows,
       state: store.getState(),
       now,
+      findings: findingsViewOf(
+        store.getLatestReviewRecord(key, number),
+        holdSettingsOf(config, key),
+        store.listDismissals(key, number),
+      ),
     })
     return json({
       ...pullDocument(view),
@@ -826,6 +866,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     // A program sends no Sec-Fetch-Site; a page always does, and an action is only ever the page's own request.
     if (request.secFetchSite !== 'same-origin') return refuse('site')
     if (!JSON_TYPE.test(request.contentType ?? '')) return refuse('type')
+    if (FINDING_PATHS.has(path)) return findingAction(request, path)
     let run: () => Promise<ActionResult>
     let pull: { repo: string; number: number } | null = null
     if (path === PAUSE_PATH) run = () => deps.actions.pause()
@@ -855,12 +896,62 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     if (pull !== null && !knownPull(deps.read().store, pull.repo, pull.number)) {
       return answer(404, NOT_FOUND)
     }
+    return carryOut(run)
+  }
+
+  /** Runs an action in its turn and answers with its own sentence; a command that failed is a 422. */
+  const carryOut = async (run: () => Promise<ActionResult>): Promise<LocalApiResponse> => {
     const result = await inTurn(run)
     inboxCache = null
     listCache.clear()
     const ok = result.exit === 0
     const reply = json({ ok, result: ok ? 'done' : 'failed', message: result.message })
     return ok ? reply : { ...reply, status: reply.status === 200 ? 422 : reply.status }
+  }
+
+  /**
+   * Dismisses a finding or undoes it. The body names the pull request, the finding and, to dismiss, the reason; each
+   * field is checked here and nothing else may be in it. The pull request must be one the store knows.
+   */
+  const findingAction = async (
+    request: LocalApiRequest,
+    path: string,
+  ): Promise<LocalApiResponse> => {
+    const body = await readJson(request)
+    if (isAnswer(body)) return body
+    const dismiss = path === '/api/findings/dismiss'
+    const allowed = dismiss
+      ? ['repository', 'number', 'id', 'head', 'ref', 'reason', 'includeSameTitle']
+      : ['repository', 'number', 'id', 'head', 'ref']
+    if (Object.keys(body).some((key) => !allowed.includes(key))) return answer(400, BAD_REQUEST)
+    const { repository, number, id, head, ref, reason, includeSameTitle } = body
+    if (typeof repository !== 'string' || !isPlainRepo(repository)) return answer(400, BAD_REQUEST)
+    if (typeof number !== 'number' || !PULL_NUMBER.test(String(number))) {
+      return answer(400, BAD_REQUEST)
+    }
+    if (typeof id !== 'string' || !isFindingId(id)) return answer(400, BAD_REQUEST)
+    if (typeof head !== 'string' || !HEAD_TEXT.test(head)) return answer(400, BAD_REQUEST)
+    if (typeof ref !== 'string' || !REF_TEXT.test(ref)) return answer(400, BAD_REQUEST)
+    if (dismiss && (typeof reason !== 'string' || reason.length > MAX_REASON_CHARS)) {
+      return answer(400, BAD_REQUEST)
+    }
+    if (includeSameTitle !== undefined && typeof includeSameTitle !== 'boolean') {
+      return answer(400, BAD_REQUEST)
+    }
+    const repo = repository.toLowerCase()
+    if (!knownPull(deps.read().store, repo, number)) return answer(404, NOT_FOUND)
+    return carryOut(() =>
+      dismiss
+        ? deps.actions.dismissFinding(
+            repo,
+            number,
+            id,
+            reason as string,
+            { head, ref },
+            includeSameTitle === true,
+          )
+        : deps.actions.undismissFinding(repo, number, id, { head, ref }),
+    )
   }
 
   return async (request) => {
@@ -886,7 +977,10 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       const issuedAt = cookie === undefined ? null : sessionIssuedAt(cookie, key, now)
       if (issuedAt === null) return refuse('cookie')
       const result =
-        path === PAUSE_PATH || path === RESUME_PATH || ACTION_PATH.test(path)
+        path === PAUSE_PATH ||
+        path === RESUME_PATH ||
+        ACTION_PATH.test(path) ||
+        FINDING_PATHS.has(path)
           ? await act(request, path)
           : request.method !== 'GET'
             ? answer(405, NOT_ALLOWED)

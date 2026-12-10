@@ -60,7 +60,7 @@ request that PRowlet refuses with a clear message.
 
 ## The local API
 
-`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from four actions (pause, resume, ask for a fresh review, dismiss), for the window and the menu bar
+`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from six actions (pause, resume, ask for a fresh review, dismiss, dismiss a finding, undo that), for the window and the menu bar
 that comes next. Its threat model:
 
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
@@ -150,7 +150,7 @@ that comes next. Its threat model:
   Claude allowance, or hide an item from the owner's inbox on this Mac (a dismissal is one line in `prowlet log`, and the
   item is not deleted). It cannot change a setting, the approvals switch or what a repository publishes or approves, post
   or approve anything on GitHub, or name a command, a path or a repository the store does not know (the handler's reads
-  are read methods only, and the four actions are fixed functions that run the terminal's own commands, with the account pin
+  are read methods only, and the six actions are fixed functions that run the terminal's own commands, with the account pin
   of the running service left alone), and it never
   serves the GitHub token or any credential.
 - **Why another page still cannot press those buttons:** an action is accepted only when every one of these holds, so a

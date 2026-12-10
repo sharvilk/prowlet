@@ -23,6 +23,7 @@ import { after, before, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
 
 import { FONT_FILES, FONT_LICENCES } from '../../src/core/localApi.js'
+import { ICON_STATES } from '../../src/core/menubar-model.js'
 import { NODE_MINIMUM } from '../../src/core/nodeVersion.js'
 import { nodeProcesses } from '../../src/ports/process.js'
 
@@ -34,6 +35,7 @@ const SHIPPED_README = existsSync(BESIDE) ? BESIDE : join(ROOT, 'README.md')
 type Input = {
   files: string[]
   read: (path: string) => string
+  readBytes?: (path: string) => Buffer
   manifest: Record<string, unknown>
   needles?: string[]
 }
@@ -43,6 +45,9 @@ type Gate = {
   checkFolder(folder: string, env?: NodeJS.ProcessEnv, options?: FolderOptions): string[]
   packedFiles(folder: string, env?: NodeJS.ProcessEnv, needles?: string[]): string[]
   loadNeedles(env: NodeJS.ProcessEnv, root: string): string[]
+  pictureProblem(bytes: Buffer): string | null
+  TILE_STATES: string[]
+  TILE_SIZES: number[]
 }
 type Stager = {
   stage(options: {
@@ -103,6 +108,180 @@ function pkg(
   }
 }
 
+describe('the tarball gate rules for binary files', () => {
+  let gate: Gate
+  before(async () => {
+    gate = await load<Gate>('package-gate.mjs')
+  })
+  const TILE = readFileSync(join(ROOT, 'src', 'menubar-tiles', 'idle-16.png'))
+
+  /** A package holding the given bytes at each path, read as text and as bytes the way the gate does. */
+  function withBytes(files: Record<string, Buffer>): Input {
+    const base = pkg()
+    return {
+      ...base,
+      files: [...base.files, ...Object.keys(files)],
+      read: (path) => files[path]?.toString('utf8') ?? base.read(path),
+      readBytes: (path) => files[path] ?? Buffer.from(base.read(path)),
+    }
+  }
+
+  /** The picture with a text chunk added before its end, as a tool that stamps metadata would leave it. */
+  function stamped(): Buffer {
+    const end = TILE.length - 12
+    const body = Buffer.from('Comment\0hello', 'latin1')
+    const chunk = Buffer.alloc(12 + body.length)
+    chunk.writeUInt32BE(body.length, 0)
+    chunk.write('tEXt', 4, 'latin1')
+    body.copy(chunk, 8)
+    return Buffer.concat([TILE.subarray(0, end), chunk, TILE.subarray(end)])
+  }
+
+  it('passes a plain picture of the menu bar, though its bytes read as text would trip the text rules', () => {
+    assert.deepEqual(gate.checkPackage(withBytes({ 'dist/menubar-tiles/idle-16.png': TILE })), [])
+    const lookAlike = Buffer.concat([Buffer.from('\0 R0 D-020 V4 S1 sharvil\n'), Buffer.alloc(4)])
+    const asText = pkg({ files: { 'dist/core/notes.js': lookAlike.toString('utf8') } })
+    assert.ok(
+      gate.checkPackage(asText).some((p) => p.startsWith('binary:')),
+      'control: the same bytes anywhere else are refused',
+    )
+  })
+
+  it('refuses a picture with a text chunk, a picture that is cut short and bytes that are not a PNG', () => {
+    const cases: [string, Buffer, RegExp][] = [
+      ['a text chunk', stamped(), /"tEXt" chunk/],
+      ['a cut picture', TILE.subarray(0, TILE.length - 5), /IEND/],
+      ['bytes after the end', Buffer.concat([TILE, Buffer.from('trailing')]), /IEND/],
+      ['not a PNG', Buffer.from('\0\0\0 not a png at all, but long enough'), /not a PNG/],
+    ]
+    for (const [name, bytes, why] of cases) {
+      const problems = gate.checkPackage(withBytes({ 'dist/menubar-tiles/idle-16.png': bytes }))
+      assert.ok(
+        problems.some((p) => p.startsWith('binary:') && why.test(p)),
+        `${name}: ${problems.join(' | ')}`,
+      )
+    }
+  })
+
+  /** A picture made of the given chunks (type and data), with the PNG signature; the gate does not read a checksum. */
+  function png(chunks: [string, Buffer][]): Buffer {
+    const parts: Buffer[] = [Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])]
+    for (const [type, data] of chunks) {
+      const head = Buffer.alloc(8)
+      head.writeUInt32BE(data.length, 0)
+      head.write(type, 4, 'latin1')
+      parts.push(head, data, Buffer.alloc(4))
+    }
+    return Buffer.concat(parts)
+  }
+  const IHDR: [string, Buffer] = ['IHDR', Buffer.alloc(13, 1)]
+  const IDAT: [string, Buffer] = ['IDAT', Buffer.from([1, 2, 3, 0])]
+  const IEND: [string, Buffer] = ['IEND', Buffer.alloc(0)]
+
+  it('judges the structure of a picture: IHDR first, some IDAT, an empty IEND last, no chunk too big', () => {
+    assert.equal(gate.pictureProblem(png([IHDR, IDAT, IEND])), null)
+    assert.equal(gate.pictureProblem(png([IHDR, IDAT, IDAT, IEND])), null)
+    const cases: [string, Buffer, RegExp][] = [
+      ['IDAT before IHDR', png([IDAT, IHDR, IEND]), /IHDR/],
+      ['no image data', png([IHDR, IEND]), /no image data/],
+      [
+        'IEND with a body',
+        png([IHDR, IDAT, ['IEND', Buffer.from('xxxx')]]),
+        /IEND chunk that is not empty/,
+      ],
+      ['a chunk over the cap', png([IHDR, ['IDAT', Buffer.alloc(70_000)], IEND]), /too big/],
+      [
+        'a chunk longer than the file',
+        Buffer.concat([
+          png([IHDR]),
+          Buffer.from([0, 0xff, 0xff, 0xff, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0]),
+        ]),
+        /too big|IEND/,
+      ],
+    ]
+    for (const [name, bytes, why] of cases) {
+      const problem = gate.pictureProblem(bytes)
+      assert.ok(problem !== null && why.test(problem), `${name}: ${String(problem)}`)
+    }
+  })
+
+  it('refuses a picture with a bad structure under a tile name', () => {
+    const problems = gate.checkPackage(
+      withBytes({ 'dist/menubar-tiles/idle-16.png': png([IHDR, IEND]) }),
+    )
+    assert.ok(
+      problems.some((p) => p.startsWith('binary:') && /no image data/.test(p)),
+      problems.join(' | '),
+    )
+  })
+
+  it("searches a picture's bytes for the private needles, and never repeats one", () => {
+    const hidden = png([IHDR, ['IDAT', Buffer.from(`xx ${NEEDLE} xx`, 'latin1')], IEND])
+    const problems = gate.checkPackage({
+      ...withBytes({ 'dist/menubar-tiles/idle-16.png': hidden }),
+      needles: [NEEDLE],
+    })
+    assert.ok(
+      problems.some((p) => p.startsWith('needle:') && p.includes('idle-16.png')),
+      problems.join(' | '),
+    )
+    assert.ok(problems.every((p) => !p.includes(NEEDLE)))
+    const clean = gate.checkPackage({
+      ...withBytes({ 'dist/menubar-tiles/idle-16.png': TILE }),
+      needles: [NEEDLE],
+    })
+    assert.deepEqual(clean, [], 'control: a real picture with the needle configured is clean')
+  })
+
+  it('refuses a file under the pictures folder that is not an owl picture, even a text one', () => {
+    for (const [path, text] of [
+      ['dist/menubar-tiles/idle-16.png', 'plain text named like a picture'],
+      ['dist/menubar-tiles/notes.txt', 'hello'],
+      ['dist/menubar-tiles/idle-17.png', 'x'],
+      ['dist/menubar-tiles/sub/idle-16.png', 'x'],
+    ] as const) {
+      const problems = gate.checkPackage(withBytes({ [path]: Buffer.from(text) }))
+      assert.ok(
+        problems.some((p) => p.startsWith('binary:') && p.includes(path)),
+        `${path}: ${problems.join(' | ')}`,
+      )
+    }
+  })
+
+  it('allows exactly the ninety owl pictures by name: fifteen states at six sizes, as the source lists them', () => {
+    assert.deepEqual(gate.TILE_STATES, [...ICON_STATES])
+    assert.deepEqual(gate.TILE_SIZES, [16, 18, 22, 32, 36, 44])
+    const files: Record<string, Buffer> = {}
+    for (const state of gate.TILE_STATES) {
+      for (const size of gate.TILE_SIZES) files[`dist/menubar-tiles/${state}-${size}.png`] = TILE
+    }
+    assert.equal(Object.keys(files).length, 90)
+    assert.deepEqual(gate.checkPackage(withBytes(files)), [])
+  })
+
+  it('refuses a binary file anywhere but the pictures folder', () => {
+    for (const path of [
+      'dist/window/logo.png',
+      'dist/core/help.js',
+      'dist/menubar-tiles/a/b.png',
+    ]) {
+      const problems = gate.checkPackage(withBytes({ [path]: TILE }))
+      assert.ok(
+        problems.some((p) => p.startsWith('binary:') && p.includes(path)),
+        path,
+      )
+    }
+  })
+
+  it("still judges a picture's path against the private needles", () => {
+    const problems = gate.checkPackage({
+      ...withBytes({ 'dist/menubar-tiles/zz-private-needle.png': TILE }),
+      needles: [NEEDLE],
+    })
+    assert.ok(problems.some((p) => p.startsWith('needle:') && !p.includes(NEEDLE)))
+  })
+})
+
 describe('the tarball gate rules', () => {
   let gate: Gate
   before(async () => {
@@ -141,7 +320,7 @@ describe('the tarball gate rules', () => {
     assert.deepEqual(gate.checkPackage(pkg({ files: { 'dist/core/help.js': '// ok\n' } })), [])
   })
 
-  it('does not read a bundled font as text when it has the woff2 signature, and reads everything else', () => {
+  it('does not read a bundled font as text when it has the woff2 signature, and refuses any other binary name', () => {
     const bytes = 'wOF2\u0000R3 P6 D-020 \u00ff'
     for (const font of FONT_FILES) {
       assert.deepEqual(
@@ -155,14 +334,20 @@ describe('the tarball gate rules', () => {
       'dist/window/fonts/sub/a.woff2',
       'dist/window/fonts/Mono-Bold.woff2',
       'dist/core/a.woff2',
-      'dist/window/fonts/LICENSE-Inter.txt',
     ]) {
       const problems = gate.checkPackage(pkg({ files: { [path]: bytes } }))
       assert.ok(
-        problems.some((p) => p.startsWith('leak:') && p.includes(path)),
+        problems.some((p) => p.startsWith('binary:') && p.includes(path)),
         path,
       )
     }
+    const licence = 'dist/window/fonts/LICENSE-Inter.txt'
+    assert.ok(
+      gate
+        .checkPackage(pkg({ files: { [licence]: '// see D-020\n' } }))
+        .some((p) => p.startsWith('leak:') && p.includes(licence)),
+      licence,
+    )
   })
 
   it('reads a font name that does not start with the woff2 signature, and refuses it', () => {
@@ -687,6 +872,27 @@ describe('the staged package', () => {
     assert.ok(
       !expected.some((file) => file.startsWith('dist/window/') && file.endsWith('.md')),
       'the window folder README stays in the source, not the package',
+    )
+    // The menu bar's owl pictures ship: every state at every size, and no README with them.
+    const states = [
+      'idle',
+      'needs',
+      ...Array.from({ length: 9 }, (_, i) => `needs-${i + 1}`),
+      'needs-9plus',
+      'reviewing',
+      'paused',
+      'problem',
+    ]
+    for (const state of states) {
+      for (const size of [16, 18, 22, 32, 36, 44]) {
+        const file = `dist/menubar-tiles/${state}-${size}.png`
+        assert.ok(expected.includes(file), `${file} is packed`)
+      }
+    }
+    assert.equal(expected.filter((f) => f.startsWith('dist/menubar-tiles/')).length, 90)
+    assert.ok(
+      !expected.some((file) => file.startsWith('dist/menubar-tiles/') && file.endsWith('.md')),
+      'the pictures folder README stays in the source, not the package',
     )
   })
 

@@ -388,7 +388,7 @@ const ANSWER_MAX = 400
 export const NOTICE_FADE_MS = 15000
 
 /**
- * The window's own sentence for each known result of the four actions; the commands print these for a terminal, where
+ * The window's own sentence for each known result of the six actions; the commands print these for a terminal, where
  * they point at other terminal commands. Each entry is a test on the command's sentence and the window's version.
  */
 const WINDOW_SENTENCES = {

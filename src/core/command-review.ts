@@ -31,6 +31,7 @@
 // the new head is queued, not left in the backlog. An ask for a review again at a head that moves before the
 // claim is carried to the new head's job, which posts the "Reviewed again" Comment there.
 
+import type { ProwletConfig } from './config.js'
 import type { CommandContext } from './commands.js'
 import type { WatchStore } from './watch-ports.js'
 import { shortSha } from './history.js'
@@ -82,97 +83,107 @@ export async function reviewCommand(context: CommandContext): Promise<number> {
   const [text, ...rest] = context.args
   const ref = text === undefined || rest.length > 0 ? null : parsePullRef(text)
   if (ref === null) return usage(context, SYNOPSIS)
+  return withState(context, ({ config, store }) => askReview(context, config, store, ref))
+}
+
+/**
+ * The ask itself, on a store that is already open: what `prowlet review` does once the argument is read. A dismissal
+ * of a finding makes the same ask, so the pull request is looked at again under every gate.
+ */
+export async function askReview(
+  context: CommandContext,
+  config: ProwletConfig,
+  store: WatchStore,
+  ref: { repo: string; number: number },
+): Promise<number> {
   const label = `${ref.repo}#${ref.number}`
-
-  return withState(context, async ({ config, store }) => {
-    if (!resolveRepo(config.watch, ref.repo).allowed) {
-      context.io.err(
-        `prowlet: ${ref.repo} is not on the allow-list; add it under [repos] in config.toml first\n`,
-      )
-      return EXIT_USAGE
-    }
-    const now = context.ports.clock.now()
-    const asked = await askPendingDraft(context, store, ref.repo, ref.number)
-    const result = store.requestReview(
-      ref.repo,
-      ref.number,
-      now,
-      asked === undefined ? undefined : { head: asked.head, answer: asked.answer },
+  if (!resolveRepo(config.watch, ref.repo).allowed) {
+    context.io.err(
+      `prowlet: ${ref.repo} is not on the allow-list; add it under [repos] in config.toml first\n`,
     )
-    const latest = store
-      .listJobs()
-      .filter((j) => j.repo === ref.repo && j.number === ref.number && j.state !== 'superseded')
-      .sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id)[0]
-    const sha = latest === undefined ? null : latest.headSha
+    return EXIT_USAGE
+  }
+  const now = context.ports.clock.now()
+  const asked = await askPendingDraft(context, store, ref.repo, ref.number)
+  const result = store.requestReview(
+    ref.repo,
+    ref.number,
+    now,
+    asked === undefined ? undefined : { head: asked.head, answer: asked.answer },
+  )
+  const latest = store
+    .listJobs()
+    .filter((j) => j.repo === ref.repo && j.number === ref.number && j.state !== 'superseded')
+    .sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id)[0]
+  const sha = latest === undefined ? null : latest.headSha
 
-    switch (result) {
-      case 'queued':
-        store.addEvent(
-          {
-            kind: 'requested',
-            repo: ref.repo,
-            number: ref.number,
-            headSha: sha,
-            detail: 'you asked for a review: queued',
-          },
-          now,
-        )
-        context.io.out(
-          `queued ${label}${sha === null ? '' : ` (head ${shortSha(sha)})`}: it is reviewed when the next review may start\n`,
-        )
-        return EXIT_OK
-      case 'again':
-        store.addEvent(
-          {
-            kind: 'requested',
-            repo: ref.repo,
-            number: ref.number,
-            headSha: sha,
-            detail: 'you asked for a review again: queued',
-          },
-          now,
-        )
-        context.io.out(
-          `queued ${label}${sha === null ? '' : ` (head ${shortSha(sha)})`} to be reviewed again: it is reviewed when the next review may start\n`,
-        )
-        return EXIT_OK
-      case 'moved-up':
-        context.io.out(
-          `${label} was already queued; it now goes ahead of every review you did not ask for\n`,
-        )
-        return EXIT_OK
-      case 'reviewing':
-        context.io.out(`${label} is being reviewed now\n`)
-        return EXIT_OK
-      case 'done':
-        context.io.out(
-          `${label} was already reviewed at its current head${sha === null ? '' : ` (${shortSha(sha)})`} and approved; a new commit queues it again\n`,
-        )
-        return EXIT_OK
-      case 'approval-may-be-live':
-        context.io.out(
-          `${label} already has an approval from PRowlet at its current head${sha === null ? '' : ` (${shortSha(sha)})`}, or one may be live; a new commit queues it again\n`,
-        )
-        return EXIT_OK
-      case 'draft-pending':
-        context.io.out(
-          `${label} has a PRowlet draft waiting on GitHub at ${
-            asked?.older === true
-              ? 'an earlier commit'
-              : `its current head${sha === null ? '' : ` (${shortSha(sha)})`}`
-          }; submit or delete it there, then ask again.\n`,
-        )
-        return EXIT_OK
-      case 'draft-unknown':
-        context.io.out(
-          `${label} may still have a PRowlet draft on GitHub at its current head${sha === null ? '' : ` (${shortSha(sha)})`}, and GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor.\n`,
-        )
-        return EXIT_OK
-      case 'none':
-        context.io.err(
-          `prowlet: ${label} has not been seen asking for your review, so there is nothing to queue\n`,
-        )
-        return EXIT_FAILED
-    }
-  })
+  switch (result) {
+    case 'queued':
+      store.addEvent(
+        {
+          kind: 'requested',
+          repo: ref.repo,
+          number: ref.number,
+          headSha: sha,
+          detail: 'you asked for a review: queued',
+        },
+        now,
+      )
+      context.io.out(
+        `queued ${label}${sha === null ? '' : ` (head ${shortSha(sha)})`}: it is reviewed when the next review may start\n`,
+      )
+      return EXIT_OK
+    case 'again':
+      store.addEvent(
+        {
+          kind: 'requested',
+          repo: ref.repo,
+          number: ref.number,
+          headSha: sha,
+          detail: 'you asked for a review again: queued',
+        },
+        now,
+      )
+      context.io.out(
+        `queued ${label}${sha === null ? '' : ` (head ${shortSha(sha)})`} to be reviewed again: it is reviewed when the next review may start\n`,
+      )
+      return EXIT_OK
+    case 'moved-up':
+      context.io.out(
+        `${label} was already queued; it now goes ahead of every review you did not ask for\n`,
+      )
+      return EXIT_OK
+    case 'reviewing':
+      context.io.out(`${label} is being reviewed now\n`)
+      return EXIT_OK
+    case 'done':
+      context.io.out(
+        `${label} was already reviewed at its current head${sha === null ? '' : ` (${shortSha(sha)})`} and approved; a new commit queues it again\n`,
+      )
+      return EXIT_OK
+    case 'approval-may-be-live':
+      context.io.out(
+        `${label} already has an approval from PRowlet at its current head${sha === null ? '' : ` (${shortSha(sha)})`}, or one may be live; a new commit queues it again\n`,
+      )
+      return EXIT_OK
+    case 'draft-pending':
+      context.io.out(
+        `${label} has a PRowlet draft waiting on GitHub at ${
+          asked?.older === true
+            ? 'an earlier commit'
+            : `its current head${sha === null ? '' : ` (${shortSha(sha)})`}`
+        }; submit or delete it there, then ask again.\n`,
+      )
+      return EXIT_OK
+    case 'draft-unknown':
+      context.io.out(
+        `${label} may still have a PRowlet draft on GitHub at its current head${sha === null ? '' : ` (${shortSha(sha)})`}, and GitHub could not be asked just now; try again in a minute; if this keeps happening, run prowlet doctor.\n`,
+      )
+      return EXIT_OK
+    case 'none':
+      context.io.err(
+        `prowlet: ${label} has not been seen asking for your review, so there is nothing to queue\n`,
+      )
+      return EXIT_FAILED
+  }
 }

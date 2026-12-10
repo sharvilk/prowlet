@@ -299,6 +299,54 @@ describe('publish: what each decision does', () => {
     assert.equal((await publish(build({ since: noCount as never }).input)).kind, 'bad_input')
   })
 
+  it('refuses dismissed notes whose text is not clean, whose date is not a day, whose severity is unknown, or that are too many', async () => {
+    const note = {
+      severity: 'major' as const,
+      path: 'src/a.ts',
+      title: 'A title',
+      date: '2026-12-09',
+      security: false,
+    }
+    const since = (dismissed: unknown[], more?: number) =>
+      ({
+        fixed: [],
+        open: [],
+        moreFixed: 0,
+        moreOpen: 0,
+        dismissed,
+        ...(more === undefined ? {} : { moreDismissed: more }),
+      }) as never
+    assert.notEqual((await publish(build({ since: since([note], 0) }).input)).kind, 'bad_input')
+    const bad: unknown[][] = [
+      [{ ...note, title: 'A\u200btitle' }],
+      [{ ...note, path: 'src/<a>.ts' }],
+      [{ ...note, date: 'yesterday' }],
+      [{ ...note, severity: 'critical' }],
+      [{ ...note, security: 'no' }],
+      [],
+      Array.from({ length: 21 }, () => note),
+    ]
+    for (const dismissed of bad) {
+      assert.equal(
+        (await publish(build({ since: since(dismissed, 0) }).input)).kind,
+        'bad_input',
+        JSON.stringify(dismissed).slice(0, 60),
+      )
+    }
+    assert.equal((await publish(build({ since: since([note], -1) }).input)).kind, 'bad_input')
+    assert.equal(
+      (
+        await publish(
+          build({
+            since: { fixed: [], open: [], moreFixed: 0, moreOpen: 0, moreDismissed: 2 } as never,
+          }).input,
+        )
+      ).kind,
+      'bad_input',
+      'a count of more with no list',
+    )
+  })
+
   it('writes nothing for silent', async () => {
     const { input, rec, reads } = build({
       decision: { kind: 'silent', reason: 'clean_pass_not_approved', noFindingsDue: true },
