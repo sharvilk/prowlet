@@ -261,7 +261,7 @@ export function fateOf(diff: ParsedDiff, path: string): PathFate {
   return findDiffFile(diff, path)?.status === 'deleted' ? { kind: 'deleted' } : { kind: 'there' }
 }
 
-const LOCATION_SUFFIX = /(?::\d+(?:[-:]\d+)*)+$/
+const LOCATION_SUFFIX = /:\d+(?:[-:]\d+)*$/
 const TRAILING_PUNCTUATION = /[.,;:!?]+$/
 
 /** Whether a citation names a path the follow-up pass opened: a word of it, less a trailing line number, is one. */

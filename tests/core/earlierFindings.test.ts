@@ -1723,6 +1723,19 @@ describe('small points of the earlier-finding check', () => {
     assert.equal(fixStands({ ...base, cited: 'Fixed in src/b.ts:42.' }), false)
   })
 
+  it('reads a long run of line numbers in a citation in linear time', () => {
+    const base = {
+      path: 'src/a.ts',
+      opened: new Set(['src/a.ts']),
+      fate: { kind: 'there' } as const,
+    }
+    const started = process.hrtime.bigint()
+    assert.equal(fixStands({ ...base, cited: `src/a.ts${':0'.repeat(5000)}!` }), true)
+    assert.equal(fixStands({ ...base, cited: `x${':0'.repeat(5000)}x` }), false)
+    const ms = Number(process.hrtime.bigint() - started) / 1e6
+    assert.ok(ms < 500, `took ${ms} ms`)
+  })
+
   it('a stored finding with an unknown severity or category is kept at the heaviest severity as correctness', () => {
     const [one] = earlierFindingsOf({
       findings: [keptOf({ severity: 'critical', category: 'vibes' })],
