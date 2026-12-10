@@ -43,8 +43,11 @@ Comment review. A report is in scope when it concerns:
 - **The publisher**: any way PRowlet could approve a pull request while a gate does not
   hold (the switch in code, the repository's `approve` and `publish = "post"`, the owner's switch, the pull request's state, the last look),
   approve one it should not (a request that came through a team may be approved: that is intended), request changes, post a
-  review on a repository whose `publish` is not `post` (or while PRowlet is paused), or write to GitHub beyond its review
-  calls and the dismissal of its own approval.
+  review on a repository whose `publish` is not `post` on its own (or while PRowlet is paused), or write to GitHub beyond
+  its review calls, the dismissal of its own approval and the owner's own Post of a draft as a Comment. The owner's own
+  click on Post is allowed on a repository left on `publish = "draft"`, because it is the owner choosing to send their
+  own waiting draft; it is refused when the repository is switched off, PRowlet is paused or switched off by an
+  administrator, or the signed-in account is not the pinned one.
 - **The approval and its withdrawal**: any way to make PRowlet dismiss a review that is not its own approval, to make it
   approve a head twice, or to leave an approval standing after the head moved, the owner told it to stop, or the
   pull request closed.
@@ -60,7 +63,7 @@ request that PRowlet refuses with a clear message.
 
 ## The local API
 
-`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from four actions (pause, resume, ask for a fresh review, dismiss), for the window and the menu bar
+`prowlet start` serves the PRowlet window (a static page) and JSON on `127.0.0.1`, read-only apart from five actions (pause, resume, ask for a fresh review, dismiss, and post a waiting draft as a Comment), for the window and the menu bar
 that comes next. Its threat model:
 
 - **Who may call it:** this Mac, and only a caller that holds a session. The install's token is 32 random bytes in
@@ -144,15 +147,20 @@ that comes next. Its threat model:
   it can neither write nor read a reply. The exceptions are the two top-level navigations above (`GET /` and `POST /open`):
   the first holds no data, and the second needs a live code that only the token holder has.
 - **Blast radius of the token or a session:** read access to the inbox, health, usage, history, one pull request's records (titles,
-  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and four writes:
-  pause, resume, ask for a fresh review of a pull request PRowlet has a record of, and dismiss one from "needs you" on this
-  Mac. A session can therefore stop reviewing until someone resumes, queue a review that spends one review of the owner's
-  Claude allowance, or hide an item from the owner's inbox on this Mac (a dismissal is one line in `prowlet log`, and the
-  item is not deleted). It cannot change a setting, the approvals switch or what a repository publishes or approves, post
-  or approve anything on GitHub, or name a command, a path or a repository the store does not know (the handler's reads
-  are read methods only, and the four actions are fixed functions that run the terminal's own commands, with the account pin
-  of the running service left alone), and it never
-  serves the GitHub token or any credential.
+  repository names, PRowlet's own sentences) and the settings (never a token, a path or a webhook address), and five writes:
+  pause, resume, ask for a fresh review of a pull request PRowlet has a record of, dismiss one from "needs you" on this
+  Mac, and post a waiting draft. A session can therefore stop reviewing until someone resumes, queue a review that spends
+  one review of the owner's Claude allowance, hide an item from the owner's inbox on this Mac (a dismissal is one line in
+  `prowlet log`, and the item is not deleted), or **post a draft PRowlet already left waiting as a Comment review from
+  the owner's account**: that is the one write to GitHub, it submits only the owner's own pending PRowlet draft, on the
+  commit it was written on, it is never an approval or a request for changes, and it still goes through every local
+  refusal (allow-list, pause, administrator switch, pinned account) and a fresh look at the pull request first. A
+  stolen session can therefore publish a draft the owner had not yet read, under the owner's name, once per waiting
+  draft; it cannot write new text, since the draft's words were fixed when PRowlet wrote it. It cannot change a setting,
+  the approvals switch or what a repository publishes or approves, approve anything on GitHub, or name a command, a
+  path or a repository the store does not know (the handler's reads are read methods only, and the five actions are
+  fixed functions that run the terminal's own commands, with the account pin of the running service left alone), and
+  it never serves the GitHub token or any credential.
 - **Why another page still cannot press those buttons:** an action is accepted only when every one of these holds, so a
   cross-site form, a script on another site or a page on another port of this machine fails at least four of them:
   the `prowlet_session` cookie (`SameSite=Strict`, so a browser does not send it with a request another site starts);

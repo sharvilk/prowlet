@@ -1,0 +1,260 @@
+// What the pull request page shows of the newest review, from what was stored: findings with the lenses that found
+// them, one row per recorded pass with its result, time and cost, and the draft waiting for the owner. A value that
+// was never stored is absent, not guessed.
+
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { DETAIL_FINDINGS, pullDetail, waitingDraft } from '../../src/core/pullDetail.js'
+import type { KeptFinding, NewReviewRecord, StoredOutcome } from '../../src/core/watch-ports.js'
+import type { StoredPassUsage } from '../../src/core/watch-types.js'
+
+const T0 = Date.parse('2026-11-25T21:00:00Z')
+const HEAD = 'a'.repeat(40)
+
+const finding = (over: Partial<KeptFinding> = {}): KeptFinding => ({
+  id: 'f1',
+  severity: 'major',
+  category: 'correctness',
+  file: 'src/uploader.ts',
+  line: 57,
+  endLine: null,
+  text: 'The retry runs after the upload\nA failed upload is retried once the file is gone.',
+  kept: true,
+  lens: 'correctness',
+  verdict: 'confirmed',
+  ...over,
+})
+
+const record = (over: Partial<NewReviewRecord> = {}): NewReviewRecord => ({
+  jobId: 7,
+  repo: 'acme/api',
+  number: 412,
+  headSha: HEAD,
+  baseSha: 'c'.repeat(40),
+  gate: 'REVISE',
+  reasons: ['surviving_finding'],
+  findingsText: '',
+  findings: [finding()],
+  draftText: 'body',
+  coverage: {
+    readInFull: ['src/uploader.ts'],
+    diffOnly: ['docs/a.md'],
+    deleted: [],
+    binary: [],
+  },
+  lenses: [
+    { lens: 'correctness', ran: true, findings: 1, why: null },
+    { lens: 'security', ran: false, findings: null, why: 'no risk files' },
+  ],
+  postedKind: 'draft',
+  reviewId: 5150,
+  model: 'claude-x',
+  costUsd: 1.5,
+  costPartial: false,
+  inputTokens: 1,
+  outputTokens: 12_345,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  createdAt: T0,
+  ...over,
+})
+
+const pass = (name: string, over: Partial<StoredPassUsage> = {}): StoredPassUsage => ({
+  jobId: 7,
+  attempt: 1,
+  pass: name,
+  at: T0,
+  outcome: 'done',
+  repo: 'acme/api',
+  number: 412,
+  inputTokens: 1,
+  outputTokens: 1,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  costUsd: 0.25,
+  turns: 1,
+  durationMs: 41_000,
+  apiDurationMs: 40_000,
+  models: [],
+  ...over,
+})
+
+describe('pullDetail', () => {
+  it('is null when no review was kept', () => {
+    assert.equal(pullDetail({ record: null, usage: [] }), null)
+  })
+
+  it('splits a finding into title and explanation and names the lenses that found it', () => {
+    const detail = pullDetail({
+      record: record({
+        findings: [
+          finding({ id: 'a', lens: 'correctness' }),
+          finding({ id: 'b', lens: 'security', sameAs: 'a' }),
+          finding({ id: 'c', lens: 'intent', text: 'Only a title' }),
+        ],
+      }),
+      usage: [],
+    })
+    const [a, b, c] = detail?.findings ?? []
+    assert.equal(a?.title, 'The retry runs after the upload')
+    assert.equal(a?.body, 'A failed upload is retried once the file is gone.')
+    assert.deepEqual(a?.foundBy, ['correctness', 'security'])
+    assert.deepEqual(b?.foundBy, ['security', 'correctness'])
+    assert.deepEqual([c?.title, c?.body, c?.foundBy], ['Only a title', '', ['intent']])
+    assert.equal('excerpt' in (a ?? {}), false, 'no code excerpt is kept, so none is invented')
+  })
+
+  it('keeps a refuted finding marked, and the tie-break reason when one settled it', () => {
+    const detail = pullDetail({
+      record: record({
+        findings: [
+          finding({ kept: false, verdict: 'refuted' }),
+          finding({ id: 'g', tiebreak: { severity: 'nit', reason: 'cosmetic' } }),
+        ],
+      }),
+      usage: [],
+    })
+    assert.equal(detail?.findings[0]?.kept, false)
+    assert.deepEqual(detail?.findings[1]?.tiebreak, { severity: 'nit', reason: 'cosmetic' })
+  })
+
+  it('cuts the findings and says so', () => {
+    const many = Array.from({ length: DETAIL_FINDINGS + 3 }, (_, i) => finding({ id: `f${i}` }))
+    const detail = pullDetail({ record: record({ findings: many }), usage: [] })
+    assert.equal(detail?.findings.length, DETAIL_FINDINGS)
+    assert.equal(detail?.findingsCut, true)
+  })
+
+  it('builds one row per recorded pass of the newest attempt, in the order a review runs them', () => {
+    const detail = pullDetail({
+      record: record(),
+      usage: [
+        pass('verifier'),
+        pass('trace', { durationMs: 41_000 }),
+        pass('correctness', { durationMs: 20_000, costUsd: 0.5 }),
+        pass('correctness', { durationMs: 32_000, costUsd: 0.25 }),
+        pass('trace', { attempt: 1, jobId: 99 }),
+        pass('trace', { attempt: 0 }),
+      ],
+    })
+    assert.equal(detail?.attempt, 1)
+    assert.deepEqual(
+      detail?.passes.map((p) => [p.pass, p.ran, p.result, p.durationMs, p.costUsd]),
+      [
+        ['trace', true, null, 41_000, 0.25],
+        ['correctness', true, '1 found', 52_000, 0.75],
+        ['security', false, 'not run: no risk files', null, null],
+        ['verifier', true, 'kept 1, dropped 0', 41_000, 0.25],
+      ],
+    )
+    assert.equal(detail?.totalMs, 41_000 + 52_000 + 41_000)
+  })
+
+  it('takes only the newest attempt of the job', () => {
+    const detail = pullDetail({
+      record: record(),
+      usage: [pass('trace', { attempt: 1 }), pass('correctness', { attempt: 2 })],
+    })
+    assert.equal(detail?.attempt, 2)
+    assert.deepEqual(
+      detail?.passes.map((p) => p.pass),
+      ['correctness', 'security'],
+    )
+  })
+
+  it('leaves out what was not stored: a result for the trace, a cost no pass reported, the attempt without rows', () => {
+    const detail = pullDetail({
+      record: record({ costUsd: null }),
+      usage: [pass('trace', { costUsd: null, durationMs: null })],
+    })
+    assert.deepEqual(detail?.passes[0], {
+      pass: 'trace',
+      ran: true,
+      result: null,
+      durationMs: null,
+      costUsd: null,
+    })
+    assert.equal(detail?.totalMs, null)
+    assert.equal(detail?.costUsd, null)
+    assert.equal(pullDetail({ record: record(), usage: [] })?.attempt, null)
+  })
+
+  it('words the cross-exam and the tie-break from the findings they changed', () => {
+    const detail = pullDetail({
+      record: record({
+        findings: [
+          finding({ id: 'a' }),
+          finding({ id: 'b', sameAs: 'a', tiebreak: { severity: 'minor', reason: 'r' } }),
+        ],
+      }),
+      usage: [pass('cross'), pass('tiebreak')],
+    })
+    assert.deepEqual(
+      detail?.passes.map((p) => [p.pass, p.result]),
+      [
+        ['security', 'not run: no risk files'],
+        ['cross', 'linked 1 as repeats of another finding'],
+        ['tiebreak', 'settled 1'],
+      ],
+    )
+  })
+
+  it('lists the files read, cut at a limit', () => {
+    const detail = pullDetail({
+      record: record({
+        coverage: {
+          readInFull: Array.from({ length: 60 }, (_, i) => `a${i}.ts`),
+          diffOnly: [],
+          deleted: [],
+          binary: [],
+        },
+      }),
+      usage: [],
+    })
+    assert.equal(detail?.filesInFull.length, 40)
+    assert.equal(detail?.filesCut, true)
+  })
+})
+
+const outcome = (over: Partial<StoredOutcome>): StoredOutcome => ({
+  jobId: 1,
+  repo: 'acme/api',
+  number: 412,
+  kind: 'draft',
+  reviewId: 5150,
+  postedHead: HEAD,
+  repositoryId: '5001',
+  outcomeAt: T0,
+  approvalSettled: false,
+  ...over,
+})
+
+describe('waitingDraft', () => {
+  it('is the newest outcome when it is a private draft with a review id', () => {
+    assert.deepEqual(waitingDraft([outcome({})]), {
+      reviewId: 5150,
+      headSha: HEAD,
+      jobId: 1,
+    })
+    assert.deepEqual(waitingDraft([outcome({ kind: 'needs_you' })]), {
+      reviewId: 5150,
+      headSha: HEAD,
+      jobId: 1,
+    })
+  })
+
+  it('is null for no outcome, a posted or approved one, one with no review id, and a draft that a newer outcome replaced', () => {
+    assert.equal(waitingDraft([]), null)
+    assert.equal(waitingDraft([outcome({ kind: 'posted' })]), null)
+    assert.equal(waitingDraft([outcome({ kind: 'approved' })]), null)
+    assert.equal(waitingDraft([outcome({ kind: 'needs_you', reviewId: null })]), null)
+    assert.equal(
+      waitingDraft([
+        outcome({ jobId: 1 }),
+        outcome({ jobId: 2, kind: 'posted', outcomeAt: T0 + 1 }),
+      ]),
+      null,
+    )
+  })
+})

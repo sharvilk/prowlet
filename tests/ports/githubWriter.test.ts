@@ -278,6 +278,7 @@ describe('no input produces REQUEST_CHANGES', () => {
       await writer.createApprovalReview(input)
       await writer.dismissReview(input)
       await writer.deletePendingReview(input)
+      await writer.submitPendingReview(input)
     }
     assert.ok(bodies.length > 1000, 'requests were really made')
     for (const body of bodies) {
@@ -602,6 +603,80 @@ describe('deletePendingReview', () => {
       }),
       'not_found',
     )
+  })
+})
+
+describe('submitPendingReview', () => {
+  const ids = { repo: 'Octo/Hello-World', number: 12, reviewId: 80, commitId: SHA }
+
+  it('posts to the review events path with the event fixed to COMMENT and nothing else', async () => {
+    const { writer, seen } = setup(reply(200, commentedBody))
+    const r = await writer.submitPendingReview(ids)
+    assert.deepEqual(r, { ok: true, reviewId: 80 })
+    const { url, init } = seen[0] as Seen
+    assert.equal(url, 'https://api.github.com/repos/octo/hello-world/pulls/12/reviews/80/events')
+    assert.equal(init.method, 'POST')
+    assert.deepEqual(JSON.parse(init.body as string), { event: 'COMMENT' })
+    assert.equal(headersOf(init)['authorization'], `Bearer ${SECRET}`)
+  })
+
+  it('never takes an event from its caller', async () => {
+    const { writer, seen } = setup(reply(200, commentedBody))
+    await writer.submitPendingReview({
+      ...ids,
+      event: 'APPROVE',
+      state: 'REQUEST_CHANGES',
+    } as never)
+    assert.deepEqual(JSON.parse((seen[0] as Seen).init.body as string), { event: 'COMMENT' })
+  })
+
+  it('succeeds only when GitHub says this review is now commented', async () => {
+    for (const body of [
+      { ...pendingBody, state: 'APPROVED' },
+      { ...pendingBody, state: 'PENDING' },
+      { ...commentedBody, id: 81 },
+      null,
+    ]) {
+      const { writer } = setup(reply(200, body))
+      assertFailure(await writer.submitPendingReview(ids), 'bad_response')
+    }
+  })
+
+  it('refuses an answer for another commit than the one named, and one with no commit', async () => {
+    const bare = { id: 80, state: 'COMMENTED' }
+    for (const body of [{ ...commentedBody, commit_id: 'b'.repeat(40) }, bare]) {
+      const { writer } = setup(reply(200, body))
+      assertFailure(await writer.submitPendingReview(ids), 'bad_response')
+    }
+    const upper = setup(reply(200, { ...commentedBody, commit_id: SHA.toUpperCase() }))
+    assert.deepEqual(await upper.writer.submitPendingReview(ids), { ok: true, reviewId: 80 })
+  })
+
+  it('maps a review that was already submitted (422) to rejected and a missing one to not_found', async () => {
+    assertFailure(
+      await setup(reply(422, { message: 'Unprocessable' })).writer.submitPendingReview(ids),
+      'rejected',
+    )
+    assertFailure(
+      await setup(reply(404, { message: 'Not Found' })).writer.submitPendingReview(ids),
+      'not_found',
+    )
+  })
+
+  it('refuses a request that is not well formed without sending anything', async () => {
+    const { writer, seen } = setup(reply(200, commentedBody))
+    for (const bad of [
+      null,
+      { ...ids, repo: 'not a repo' },
+      { ...ids, number: 0 },
+      { ...ids, reviewId: -1 },
+      { repo: ids.repo, number: ids.number },
+      { ...ids, commitId: 'abc' },
+      { repo: ids.repo, number: ids.number, reviewId: 80 },
+    ]) {
+      assertFailure(await writer.submitPendingReview(bad as never), 'bad_request')
+    }
+    assert.equal(seen.length, 0)
   })
 })
 

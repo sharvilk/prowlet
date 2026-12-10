@@ -2,6 +2,7 @@ import type {
   CommentWriter,
   CreatePendingReview,
   DismissReview,
+  SubmitPendingReview,
   ReviewWriter,
   WriteResult,
 } from '../src/core/review-writer-types.js'
@@ -22,6 +23,10 @@ export type FakeWriter = {
   commentWith: (answer: CreateAnswer) => void
   /** Replace what `createApprovalReview` answers. */
   approveWith: (answer: CreateAnswer) => void
+  /** Replace what `submitPendingReview` answers. */
+  submitWith: (answer: (input: SubmitPendingReview) => WriteResult<{ reviewId: number }>) => void
+  /** The calls to `submitPendingReview` only: every draft that was posted. */
+  submitted: () => SubmitPendingReview[]
   /** The calls to `createPendingReview` only. */
   created: () => CreatePendingReview[]
   /** The calls to `createCommentReview` only: every Comment that was posted. */
@@ -44,6 +49,10 @@ export function fakeWriter(): FakeWriter {
   let pendingAnswer = done
   let commentAnswer = done
   let approvalAnswer = done
+  let submitAnswer = (input: SubmitPendingReview): WriteResult<{ reviewId: number }> => ({
+    ok: true,
+    reviewId: input.reviewId,
+  })
   const record = <T>(method: keyof ReviewWriter, input: unknown, result: T): Promise<T> => {
     calls.push({ method, input })
     return Promise.resolve(result)
@@ -55,6 +64,7 @@ export function fakeWriter(): FakeWriter {
     dismissReview: (input) =>
       record('dismissReview', input, { ok: true, reviewId: input.reviewId, state: 'DISMISSED' }),
     deletePendingReview: (input) => record('deletePendingReview', input, { ok: true }),
+    submitPendingReview: (input) => record('submitPendingReview', input, submitAnswer(input)),
   }
   const writer = new Proxy(target, {
     get(t, prop, receiver) {
@@ -71,6 +81,8 @@ export function fakeWriter(): FakeWriter {
     createWith: (next) => void (pendingAnswer = next),
     commentWith: (next) => void (commentAnswer = next),
     approveWith: (next) => void (approvalAnswer = next),
+    submitWith: (next) => void (submitAnswer = next),
+    submitted: () => inputsOf<SubmitPendingReview>('submitPendingReview'),
     created: () => inputsOf<CreatePendingReview>('createPendingReview'),
     commented: () => inputsOf<CreatePendingReview>('createCommentReview'),
     approved: () => inputsOf<CreatePendingReview>('createApprovalReview'),

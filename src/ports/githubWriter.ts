@@ -1,11 +1,12 @@
 // The one place PRowlet writes to GitHub: review calls over the owner's token. A review is
 // created pending (no `event`), so it is a draft until they submit it, or, through `createCommentReview`
 // or `createApprovalReview`, created and submitted in the one request with the event fixed to COMMENT or
-// APPROVE. No call takes an event from its caller and none can request changes. Each operation returns a
+// APPROVE, or an existing pending review is submitted through `submitPendingReview` with the event fixed to
+// COMMENT. No call takes an event from its caller and none can request changes. Each operation returns a
 // result and never throws (an unexpected error becomes the `internal` failure); every failure is
 // one fixed sentence and a kind, so nothing GitHub sends back (its message text, its errors, a
 // response body) ends up in a sentence. The token is fetched for each request, sent only as a header, and never logged or returned.
-// Writes are allowed in this file only, and only on the four routes below.
+// Writes are allowed in this file only, and only on the routes below.
 
 import { repoKey, splitRepoKey } from '../core/github-parse.js'
 import { REFUSED_AFTER_STOP } from '../core/stopGate.js'
@@ -16,6 +17,7 @@ import type {
   DismissReview,
   ReviewComment,
   ReviewWriter,
+  SubmitPendingReview,
   WriteFailure,
   WriteFailureKind,
   WriteResult,
@@ -50,6 +52,10 @@ const ROUTES = {
   remove: {
     method: 'DELETE',
     path: (i: Ids) => `/repos/${i.repo}/pulls/${i.number}/reviews/${i.reviewId}`,
+  },
+  submit: {
+    method: 'POST',
+    path: (i: Ids) => `/repos/${i.repo}/pulls/${i.number}/reviews/${i.reviewId}/events`,
   },
 } as const
 
@@ -365,6 +371,27 @@ export function githubWriter(options: {
         const review = reviewOf(sent.body)
         if (review === null) return fail('bad_response')
         return { ok: true, reviewId: review.id, state: review.state }
+      }),
+
+    submitPendingReview: (input: SubmitPendingReview) =>
+      guarded(async () => {
+        if (notAnObject(input)) return refuse('the request is not an object')
+        const ids = checkedIds(input)
+        if (isFailure(ids)) return ids
+        if (ids.reviewId === 0) return refuse('the review id is not a positive whole number')
+        if (typeof input.commitId !== 'string' || !COMMIT.test(input.commitId))
+          return refuse('the commit id is not 40 hex digits')
+        const sent = await send(ROUTES.submit, ids, { event: 'COMMENT' })
+        if (!sent.ok) return sent
+        const review = reviewOf(sent.body)
+        if (review === null) return fail('bad_response')
+        if (
+          review.id !== ids.reviewId ||
+          review.state !== 'COMMENTED' ||
+          review.commitId.toLowerCase() !== input.commitId.toLowerCase()
+        )
+          return fail('bad_response', { reviewId: review.id })
+        return { ok: true, reviewId: review.id }
       }),
 
     deletePendingReview: (input: DeletePendingReview) =>

@@ -404,6 +404,12 @@ export type WatchStore = NotificationStore & {
   listOutcomes(repo: string, number: number): StoredOutcome[]
   /** Pull requests with a not-forgotten approved or needs_you outcome, newest outcome first; `limit` is a positive integer (else a `StoreError`). Pulls with an unsettled approval come first; `reserve` of the places (0 to `limit`) go to the other pulls, so they are not starved by approvals. */
   listOutcomePulls(limit: number | null, reserve?: number): { repo: string; number: number }[]
+  /**
+   * Records that the owner posted the job's private draft from the window: the job's `draft` (or `needs_you` with a
+   * review id) outcome becomes `posted` at `now`, and the job's waiting draft-ready and needs-you notices are marked
+   * touched, in one transaction. False, changing nothing, when the job has no such outcome.
+   */
+  markDraftPosted(jobId: number, now: number): boolean
   /** Hides the pull request's outcomes (sets `outcome_forgotten_at`); returns how many it hid. Deletes nothing. */
   forgetOutcomes(repo: string, number: number, now: number): number
   /**

@@ -6,6 +6,9 @@
 //   deletePendingReview                 the writer and its type only
 //   createApprovalReview                + the publisher (the approval), approvalHolds.ts (a held approval), and the port that hands it out
 //   dismissReview                       + the withdrawal (core/withdraw.ts),                 + the port that hands it out
+//   submitPendingReview                 the writer and its type, the port that hands it out, and the window's post
+//                                       action (core/postDraft.ts)
+//   submitWriter                        the port type, the port, and the post action
 //   postHeldApproval                    approvalHolds.ts only (it defines it and its pass uses it)
 //   approvalWriter                      the port type, the port, and the two commands that give it to the publish step and the pass
 //
@@ -37,6 +40,16 @@ const WRITER_FILES = [join('ports', 'githubWriter.ts'), join('core', 'review-wri
 /** Each guarded call and the files that may name it. */
 export const GUARDED: Record<string, ReadonlySet<string>> = {
   submitReview: new Set(),
+  submitPendingReview: new Set([
+    ...WRITER_FILES,
+    join('core', 'postDraft.ts'),
+    join('ports', 'app.ts'),
+  ]),
+  submitWriter: new Set([
+    join('core', 'ports.ts'),
+    join('ports', 'app.ts'),
+    join('core', 'postDraft.ts'),
+  ]),
   deletePendingReview: new Set(WRITER_FILES),
   createApprovalReview: new Set([
     ...WRITER_FILES,
@@ -128,6 +141,31 @@ describe('no code but the writer and its one user each names submit, dismiss, de
     for (const file of [join('core', 'headMovePass.ts'), join('core', 'publishStep.ts')]) {
       assert.equal(namesForbiddenCall(file, 'writer.createApprovalReview(x)').length, 1, file)
       assert.equal(namesForbiddenCall(file, 'writer.dismissReview(x)').length, 1, file)
+    }
+  })
+
+  it('lets only the post action and the port name the submit call and its writer', () => {
+    for (const call of ['writer.submitPendingReview(x)', 'deps.submitWriter(gate)']) {
+      for (const file of [join('core', 'other.ts'), join('core', 'publisher.ts')]) {
+        assert.equal(namesForbiddenCall(file, `await ${call}`).length, 1, `${file}: ${call}`)
+      }
+      assert.equal(
+        namesForbiddenCall(join('ports', 'githubWriter.ts'), `await ${call}`).length,
+        call.includes('submitWriter') ? 1 : 0,
+        call,
+      )
+    }
+    assert.equal(
+      namesForbiddenCall(join('core', 'publisher.ts'), 'await writer.submitPendingReview(x)')
+        .length,
+      1,
+    )
+    assert.deepEqual(
+      namesForbiddenCall(join('core', 'postDraft.ts'), 'await writer.submitPendingReview(x)'),
+      [],
+    )
+    for (const call of ['writer.createApprovalReview(x)', 'writer.dismissReview(x)']) {
+      assert.equal(namesForbiddenCall(join('core', 'postDraft.ts'), call).length, 1, call)
     }
   })
 

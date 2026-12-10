@@ -1,5 +1,5 @@
-// The local API, read-only apart from four actions: what the PRowlet window and the menu-bar icon read from the
-// running service, and the window's pause, resume, review-again and dismiss. The
+// The local API, read-only apart from five actions: what the PRowlet window and the menu-bar icon read from the
+// running service, and the window's pause, resume, review-again, dismiss and post-draft. The
 // functions here are pure; the HTTP server that carries them is ports/window.ts.
 //
 //   request (method, target, peer, port, Host, Sec-Fetch-*, Origin, Cookie, Authorization, body) ──► handle
@@ -21,16 +21,17 @@
 //                      (`v1.<issued ms>.<HMAC-SHA256 of the issue time keyed by the token>`: nothing is kept in
 //                      memory, so a restart of the service does not end a session, and the answer to a request
 //                      older than 10 minutes carries a fresh cookie, so a window in use does not expire)
-//   POST /api/pause, /api/resume, /api/review-again/:owner/:repo/:number, /api/dismiss/:owner/:repo/:number
+//   POST /api/pause, /api/resume, /api/review-again/:o/:r/:n, /api/dismiss/:o/:r/:n, /api/post-draft/:o/:r/:n
 //                      a signed session, and also Sec-Fetch-Site same-origin (a missing header is refused), a JSON
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
-//                      be in the store (else 404). Each runs the very command the terminal runs, through
-//                      `WindowActions`, and answers with that command's own sentence.
+//                      be in the store (else 404). Each runs a fixed command, through `WindowActions` (the terminal's
+//                      own for the first four; post-draft is the window's own), and answers with its sentence.
 //   anything else      404 or 405
 //
 // The handler holds a read-only slice of the store (`ApiStore`: no method that writes), so no endpoint can change a
-// setting, the approvals switch or a repository's publish or approve. The four actions are the only writes a session
-// can ask for, and they are carried out by `WindowActions`, which the shell builds from the terminal's own commands;
+// setting, the approvals switch or a repository's publish or approve. The five actions are the only writes a session
+// can ask for (post-draft is the only one that writes to GitHub: it submits PRowlet's own pending review as a
+// Comment), and they are carried out by `WindowActions`, which the shell builds from the terminal's own commands;
 // nothing from a body or a query is ever a repository, a number, a command or a path. Every refusal is a fixed 403
 // body, and each kind is logged as one fixed line at most once a minute.
 
@@ -72,6 +73,7 @@ import {
   usageView,
 } from './views.js'
 import type { InboxView } from './views.js'
+import { DETAIL_USAGE_LOOKBACK_MS, pullDetail, waitingDraft } from './pullDetail.js'
 
 /** The name of the session cookie. */
 export const SESSION_COOKIE = 'prowlet_session'
@@ -151,6 +153,7 @@ export const PAGE_FILES = [
   'render.js',
   'home.js',
   'lists.js',
+  'pull.js',
   'favicon.svg',
   ...FONT_FILES,
   ...FONT_LICENCES,
@@ -181,6 +184,7 @@ export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageR
   ['/render.js', { file: 'render.js', type: JS }],
   ['/home.js', { file: 'home.js', type: JS }],
   ['/lists.js', { file: 'lists.js', type: JS }],
+  ['/pull.js', { file: 'pull.js', type: JS }],
   ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
   ...FONT_FILES.map((file) => fileRoute(file, WOFF2)),
   ...FONT_LICENCES.map((file) => fileRoute(file, TEXT)),
@@ -287,6 +291,7 @@ export type ApiStore = Pick<
   | 'countNotificationsSince'
   | 'listNotificationsOfKindSince'
   | 'getLatestRecordFindings'
+  | 'getLatestReviewRecord'
   | 'changeMark'
 >
 
@@ -294,14 +299,17 @@ export type ApiStore = Pick<
 export type ActionResult = { exit: number; message: string }
 
 /**
- * The four things a session may ask for, each the very command the terminal runs (`prowlet pause`, `resume`,
- * `review`, `dismiss`) with the same checks. `repo` is the lower-case `owner/name` the path named.
+ * The five things a session may ask for: four are the very command the terminal runs (`prowlet pause`, `resume`,
+ * `review`, `dismiss`) with the same checks, and post-draft is the window's own, with the checks in `postDraft.ts`.
+ * `repo` is the lower-case `owner/name` the path named.
  */
 export type WindowActions = {
   pause(): Promise<ActionResult>
   resume(): Promise<ActionResult>
   reviewAgain(repo: string, number: number): Promise<ActionResult>
   dismiss(repo: string, number: number): Promise<ActionResult>
+  /** Posts PRowlet's private draft on the pull request as a Comment review, after every check in `postDraft.ts`. */
+  postDraft(repo: string, number: number): Promise<ActionResult>
 }
 
 export type LocalApiDeps = {
@@ -354,7 +362,7 @@ const RESUME_PATH = '/api/resume'
 const LISTS_PATH =
   /^\/api\/lists\/(needs-you|changes|approved|no-findings|failed)(?:\/([a-z_]{1,20}))?$/
 const PULL_PATH = /^\/api\/pull\/([^/]+)\/([^/]+)\/([^/]+)$/
-const ACTION_PATH = /^\/api\/(review-again|dismiss)\/([^/]+)\/([^/]+)\/([^/]+)$/
+const ACTION_PATH = /^\/api\/(review-again|dismiss|post-draft)\/([^/]+)\/([^/]+)\/([^/]+)$/
 const JSON_TYPE = /^application\/json\s*(;.*)?$/i
 const FORM = 'application/x-www-form-urlencoded'
 const PULL_NUMBER = /^[1-9][0-9]{0,8}$/
@@ -798,8 +806,18 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       state: store.getState(),
       now,
     })
+    const record = store.getLatestReviewRecord(key, number)
+    const newestJob = view.jobs[0]
+    const author = jobs.find((j) => j.id === newestJob?.id)?.author ?? null
+    const waiting = waitingDraft(store.listOutcomes(key, number))
     return json({
       ...pullDocument(view),
+      author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),
+      detail: pullDetail({
+        record,
+        usage: record === null ? [] : store.listUsage(record.createdAt - DETAIL_USAGE_LOOKBACK_MS),
+      }),
+      draft: waiting === null ? null : { reviewId: waiting.reviewId, headSha: waiting.headSha },
       truncated: notifications.cut || events.cut || jobs.length > PULL_JOBS,
     })
   }
@@ -847,7 +865,9 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       run =
         which === 'dismiss'
           ? () => deps.actions.dismiss(found.repo, found.number)
-          : () => deps.actions.reviewAgain(found.repo, found.number)
+          : which === 'post-draft'
+            ? () => deps.actions.postDraft(found.repo, found.number)
+            : () => deps.actions.reviewAgain(found.repo, found.number)
     }
     const body = await readJson(request)
     if (isAnswer(body)) return body
