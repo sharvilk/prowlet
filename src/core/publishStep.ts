@@ -38,6 +38,7 @@ import {
   dryDraftNotification,
   dryPostedNotification,
   publisherNotification,
+  APPROVED_WITH_PREFIX,
   REASON_PREFIX,
 } from './notifications.js'
 import type { NewNotification, NotifiedJob, PublisherEvent } from './notifications.js'
@@ -827,7 +828,7 @@ function approved(
   const minors = p.findings.blocking.length
   const told = withRedactionClause(
     decision.kind === 'approve' && decision.reason === 'approved_with_comments'
-      ? `Approved with ${minors} minor ${minors === 1 ? 'finding' : 'findings'} (${input.approval.approvalMode ?? 'balanced'} mode).`
+      ? `${APPROVED_WITH_PREFIX}${minors} minor ${minors === 1 ? 'finding' : 'findings'} (${input.approval.approvalMode ?? 'balanced'} mode).`
       : undefined,
     p,
   )

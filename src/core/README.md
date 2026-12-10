@@ -2986,6 +2986,51 @@ Errors: a bad configuration, a state database that cannot be opened or is newer,
 Tests: `tests/core/views.test.ts` (each function over seeded rows) and `tests/core/inbox-command.test.ts` (both outputs,
 cleaning, the fake token never present).
 
+### The list screens (`listsView.ts`)
+
+The window's list screens read their own documents, made by pure functions in `listsView.ts` from rows the local API
+reads (`localApi.ts`, `lists`):
+
+```text
+ /api/inbox's cached InboxView ─ needsYou items ─► groupOf (homeView.ts) ─┬─► needsYouDocument      /api/lists/needs-you
+                                                                           └─► groupPageDocument     /api/lists/needs-you/<group>
+ getLatestRecordFindings(repo, number) ─► kept findings, worst first ───────────► top (a draft's row), preview (a group page)
+ countNotificationsSince(since) + listNotificationsOfKindSince(kind, since, 200) ─► finishedDocument  /api/lists/<name>
+```
+
+- **One group mapping.** `groupOf` and `GROUP_ORDER` of `homeView.ts` decide a waiting item's group for Home, the sidebar's
+  Blockers count and these lists; `listsView.ts` has no mapping of its own.
+- **Waiting items** are the inbox's, from the same read the 1.5-second cache holds (`/api/inbox` and the lists share it),
+  so the list and the sidebar cannot disagree. The row cap is 300 (`NEEDS_YOU_ROWS`), the group page's 50
+  (`GROUP_PAGE_ROWS`), a finished list's 200 (`FINISHED_ROWS`); totals count everything.
+- **Finished lists** read `listNotificationsOfKindSince` (`LIST_KIND_SINCE_SQL`): `created_at >= since`, not a dry run,
+  with a repository (so no notice about PRowlet itself), of one kind, newest first, `LIMIT`ed. It follows the `notifications_by_time` index in its own
+  order, so there is no sort and no scan (a query-plan test in `tests/ports/watch-store.test.ts` pins that); the total
+  is the same `countNotificationsSince` Home uses, with the same predicate.
+- **Records.** A draft's `top` and a group page's `preview` come from the pull request's newest review record, read with
+  `getLatestRecordFindings` (`LATEST_RECORD_FINDINGS_SQL`: the `review_records_by_pull` index, and only the `job_id` and
+  `findings` columns, so the draft text, the reasons and the coverage of the record are never read): only findings the
+  record kept (a finding the verifier refuted is not shown), worst severity first, a finding's title being the first
+  line of its stored text. A row costs one such read, so Needs you does at most 300 and a group page at most 50 per
+  document. `top` is set on a draft's row only, the same rows on Needs you and on a group page; a Your call row has none.
+- **Whose review.** The preview's `from` says `review` when the newest record's job is the one that wrote the draft (the
+  notification's `jobId`, which an inbox item carries but `/api/inbox` does not show), `newest` when the newest record is
+  another job's or the draft names no job, and `none` when no record was kept; the page words each differently.
+- **The document cache.** Each list document is kept under its address for `INBOX_CACHE_MS` (1.5 s) while `changeMark()`
+  is unchanged, with the same checks as the inbox (same store, same time zone, a clock not behind it), and every action
+  clears them together with the inbox. A window polling every 10 seconds, a second tab and a menu bar therefore cost
+  one read per document, not one record and one author read per row each time. Only a 200 answer is kept.
+- **Approved's held count** reads the newest 200 `posted` rows and counts those whose summary starts with "Not approved
+  because: " (the sentence the publisher records when a clean review was held back); `cut` says more Comment reviews
+  fell in the day than were read. `reasons` lists the commonest eight (`HELD_REASONS`), each cut to 400 characters, and
+  `reasonCount` is how many distinct reasons there are, so the page can say "and K more reasons".
+- **Approved with comments** is the row's `withComments` flag, true for an approval whose summary starts with
+  `APPROVED_WITH_PREFIX` (the constant the publisher builds the sentence from), so the page never matches a sentence.
+- **Errors.** An unknown group or list name is `404`; a read that throws is the API's fixed `500`.
+  No alert watches these endpoints: they are read by a person with the window open.
+- **Left out.** What happened to a pull request after PRowlet posted (new commits, merged, closed, approval taken back)
+  needs pull request state the store does not keep yet; no field stands in for it.
+
 ## `prowlet dismiss` (`command-dismiss.ts`)
 
 ```text
@@ -3325,6 +3370,9 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `POST /api/code` | `200 {"code":"<43 characters>","expiresInSeconds":60}`; `429 {"error":"too many codes waiting"}` when 4 live codes already wait; guards 1 to 4 and 6 otherwise |
 | `GET /api/settings` | `settingsDocument(config)`: `{ account, watch, schedule, notify, clonesMaxGib, windowPort, other }`, the settings in force for the window to show. A webhook is only `"webhook": true or false`; no token and no path is in it |
 | `GET /api/inbox` | exactly `prowlet inbox --json`: `inboxDocument(readInbox(...))`, one shared function (`readInbox` in `views.ts`). The body is reused for 1.5 s (`INBOX_CACHE_MS`) while the store's `changeMark()` is unchanged, so a polling menu bar or several tabs cost one read; a change in the store, or the end of the 1.5 s, reads again (the `ageMs` values are at most 1.5 s old) |
+| `GET /api/lists/needs-you` | `{ version: 1, generatedAt, truncated, total, drafts, yourCall, groups, repos, rows }`: every waiting item counted (`total`, `drafts`, `yourCall`, `groups` with `key`, `part` and `count`, `repos`), and at most 300 `rows` in group order, oldest first in a group, each `{ id, group, part, repo, number, title, why, counts, author, top, at, url }`; `top` is a draft's worst kept finding (`severity`, `title`, `file`, `line`) from its newest review record, else null; `author` is the pull request's newest job's author, else null. The waiting items are the ones `/api/inbox` lists (the same cached read), so `total` equals `counts.needsYou` |
+| `GET /api/lists/needs-you/<group>` | one group (`blockers`, `majors`, `minors`, `unrated`, `sensitive`, `too_big`, `disagreed`, `forks`, `other`; any other name is `404`): `{ version: 1, generatedAt, truncated, group, part, total, repos, rows }` with at most 50 rows, oldest first, each a row as above plus `preview: { findings, more }`: the newest review record's kept findings, worst first, at most 8, each `{ severity, title, file, line, lens }`, and how many were not listed |
+| `GET /api/lists/changes`, `/api/lists/approved`, `/api/lists/no-findings`, `/api/lists/failed` | the notifications of that kind written in the last 24 hours (dry runs, reminders and notices about PRowlet left out): `{ version: 1, generatedAt, name, total, outcomes, truncated, rows }`; `total` is the true count, equal to `home.outcomes24h` of `/api/inbox`; `outcomes` has the four counts for the tabs; at most 200 `rows`, newest first, each `{ id, kind, repo, number, title, why, counts, author, at, url }`; `approved` also carries `held: { count, cut, reasons }`: how many of the newest 200 Comment reviews say "Not approved because ..." and their distinct sentences |
 | `GET /api/health` | `healthDocument(healthView)`: `{ service: { running, pid }, lastCheckAt, paused, adminSwitchedOff, breaker, usageLimit, throttle, reserve, interrupted, queue, today }`, instants as ISO text |
 | `GET /api/pull/<owner>/<repo>/<number>` | `pullDocument(pullView)` for that pull request plus `truncated`: `{ repo, number, url, title, review, jobs, outcomes, notifications, activity, truncated }`; `truncated` is true when this pull request has more notification rows or history rows than the 500 each that are read, or more jobs than the 100 listed (one row past each cap is read to know), so older ones are not shown; other pull requests' rows never set it. The repository must pass the plain `owner/name` rule the inbox link uses (`isPlainRepo`: the allowed characters, no `.` or `..` part) and the number is a positive whole number of at most 9 digits; else `404`. It is looked up by the lower-case name the store keys on. A valid pull request with no record is `200` with empty lists. It reads the pull request's newest 100 jobs (`listPullJobs`, the `(repo, number)` index), its own newest 500 notification rows (`listPullNotifications`) and its own newest 500 history rows (`listPullEvents`), so an older one is not shown and a busy store cannot hide this pull request's waiting item: the page's Dismiss shows whenever the Home card has it |
 | `GET /api/usage` | `usageView` over the pass rows of the last 30 days, with `windowDays: 30` and the newest 100 attempts (`at` as ISO text): `{ windowDays, truncated, attempts, totals: { today, last7Days, last30Days } }`; `truncated` is true when more than 100 attempts fell in the window (the totals still count all of them); `last30Days` is the sum over the whole 30-day window (it is `usageView`'s `allTime`, renamed here because the window is not the store's whole life, so the read stays small); `prowlet usage --json` still says `allTime` and means it |
@@ -3332,7 +3380,7 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `POST /api/pause`, `POST /api/resume` | the command's answer (below). Body exactly `{}` |
 | `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` | the command's answer (below). The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
 | anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
-| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/home.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
+| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/home.js`, `/lists.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
 | any other path outside `/api` | `404 {"error":"not found"}` |
 | a read that throws | `500 {"error":"the service could not answer"}`, never the error |
 | a body over 1,000,000 characters | `500 {"error":"response too large"}`, never sent; the fullest inbox (1000 items with full-length text) measured about 650,000 characters |

@@ -38,6 +38,7 @@ const HOUR = 60 * MIN
 let nextId = 1
 const item = (over: Partial<InboxItem> = {}): InboxItem => ({
   id: nextId++,
+  jobId: null,
   kind: 'needs_you',
   repo: 'acme/api',
   number: nextId,

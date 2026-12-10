@@ -654,6 +654,10 @@ bar stay in place: the sidebar scrolls on its own when its lists are long and so
 narrower than about 900 pixels the sidebar sits above the content and tables scroll sideways. Long titles and repository names in lists are cut with an ellipsis, with the full text on
 hover; the pull request heading wraps instead, and a title that is empty shows the repository and number (`acme/api#412` in lists, `acme/api #412` in the heading).
 
+- **The lists**: **Needs you** (everything waiting, in Drafts ready and Your call, by group, with filters), a group's page
+  such as **Blockers** with a preview of the selected pull request's findings, and **Changes asked**, **Approved**,
+  **No findings** and **Failed** for the last 24 hours. The sidebar and Home's "View all" open them. On a group's page
+  `j`/`k` (or the arrows) move and Enter opens the pull request.
 - **Home**: whether PRowlet is running, paused or stopped, what is holding reviewing back, the queue and today's reviews;
   the pull requests that **need you**, each with the plain reason, how long it has waited, whether a draft is ready and an
   **Open in GitHub** link, **Review again** and **Dismiss**; and what finished in the last day.
@@ -785,7 +789,7 @@ This is what the window (above) reads, and what the menu-bar icon described unde
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
         │  1. a one-time code (made by `prowlet open`; 60 seconds, single use)
         │  2. POST /open  code=<the code>  (a form navigation, never a script's fetch)  ─► a session cookie (12 hours)
-        │  3. GET  /api/inbox | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity | /api/settings
+        │  3. GET  /api/inbox | /api/lists/... | /api/health | /api/pull/<owner>/<repo>/<number> | /api/usage | /api/activity | /api/settings
         ▼
  PRowlet service ──reads──► its state database      (never GitHub, never your GitHub token)
 ```
@@ -795,6 +799,10 @@ This is what the window (above) reads, and what the menu-bar icon described unde
   holds a time and a MAC made with the token, never the token, and that ends after 12 hours without use or when `prowlet window sign-out` replaces the token. Without a valid
   cookie, every `/api` request is refused. `/api/settings` shows the settings read only, never a token, a path or the
   address of a webhook.
+- **The list endpoints** (`/api/lists/needs-you`, `/api/lists/needs-you/<group>` and `/api/lists/<changes|approved|no-findings|failed>`)
+  feed the window's list screens. They are new documents with their own `"version": 1`, added without changing
+  `/api/inbox`; their counts are the inbox's (the waiting items, and `home.outcomes24h`), their rows are bounded (300,
+  50 and 200) and a cut is said (`truncated`, or `total` above the rows). The fields are in `src/core/README.md`.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
 - **Read only, apart from four actions:** nothing in it changes a setting, the approvals switch or what a repository
   publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,

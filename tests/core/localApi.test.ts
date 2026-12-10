@@ -952,6 +952,7 @@ describe('the page', () => {
       ['/app.js', 'app.js', 'text/javascript; charset=utf-8'],
       ['/render.js', 'render.js', 'text/javascript; charset=utf-8'],
       ['/home.js', 'home.js', 'text/javascript; charset=utf-8'],
+      ['/lists.js', 'lists.js', 'text/javascript; charset=utf-8'],
       ['/favicon.svg', 'favicon.svg', 'image/svg+xml'],
       ...FONT_FILES.map((f): [string, string, string] => [`/${f}`, f, 'font/woff2']),
       ...FONT_LICENCES.map((f): [string, string, string] => [
@@ -1590,6 +1591,111 @@ describe('the inbox cache', () => {
     }
     assert.equal((await inbox(r)).status, 500)
     assert.equal((await inbox(r)).status, 500)
+  })
+})
+
+describe('the list cache', () => {
+  const NEEDS = '/api/lists/needs-you'
+  const FAILED = '/api/lists/failed'
+  const get = (r: Rig, target: string): Promise<LocalApiResponse> => r.handle(request({ target }))
+  const times = (r: Rig, name: string): number => r.reads.filter((n) => n === name).length
+  const origin = `http://127.0.0.1:${PORT}`
+  const pause = (): LocalApiRequest =>
+    request({
+      method: 'POST',
+      target: '/api/pause',
+      origin,
+      secFetchSite: 'same-origin',
+      secFetchMode: 'cors',
+      secFetchDest: 'empty',
+      fetchMetadata: true,
+      contentType: 'application/json',
+      body: () => Promise.resolve('{}'),
+    })
+
+  it('reads a finished list once for calls inside the window, and again after a change or when the window ends', async () => {
+    const r = rig()
+    const first = await get(r, FAILED)
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 1)
+    r.clock.set(T0 + INBOX_CACHE_MS - 1)
+    const second = await get(r, FAILED)
+    assert.equal(second.body, first.body)
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 1, 'inside the window: from the cache')
+
+    sent({ kind: 'failed', title: 'Changed after the first read', counts: null }, T0 - HOUR)
+    const third = await get(r, FAILED)
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 2, 'a change in the store: read again')
+    assert.match(third.body, /Changed after the first read/)
+
+    r.clock.set(T0 + 2 * INBOX_CACHE_MS)
+    await get(r, FAILED)
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 3, 'the window ended: read again')
+  })
+
+  it('reads a record and an author per row of Needs you once for calls inside the window', async () => {
+    const r = rig()
+    for (let i = 0; i < 5; i++) sent({ number: 500 + i })
+    await get(r, NEEDS)
+    assert.equal(times(r, 'getLatestRecordFindings'), 5)
+    const authors = times(r, 'listPullJobs')
+    assert.ok(authors >= 5)
+    await get(r, NEEDS)
+    await get(r, NEEDS)
+    assert.equal(times(r, 'getLatestRecordFindings'), 5, 'the same document is served')
+    assert.equal(times(r, 'listPullJobs'), authors)
+  })
+
+  it('keeps each address apart, reads again for another store or time zone, and caches no failed answer', async () => {
+    const r = rig()
+    sent({ number: 501, repo: 'acme/api' })
+    await get(r, NEEDS)
+    await get(r, '/api/lists/needs-you/majors')
+    await get(r, FAILED)
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 1)
+    const scans = times(r, 'listInboxCandidates')
+    await get(r, NEEDS)
+    await get(r, '/api/lists/needs-you/majors')
+    assert.equal(times(r, 'listInboxCandidates'), scans, 'each address has its own cached answer')
+    assert.equal((await get(r, '/api/lists/needs-you/nonsense')).status, 404)
+
+    r.setZone('Asia/Tokyo')
+    await get(r, FAILED)
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 2, 'another zone is another answer')
+
+    const other = await openWatchStore(':memory:')
+    try {
+      r.setStore(other)
+      await get(r, FAILED)
+      assert.equal(times(r, 'listNotificationsOfKindSince'), 3, 'another store is another answer')
+    } finally {
+      other.close()
+    }
+  })
+
+  it('reads again when the clock steps backwards', async () => {
+    const r = rig()
+    await get(r, FAILED)
+    r.clock.set(T0 - 1000)
+    await get(r, FAILED)
+    assert.equal(times(r, 'listNotificationsOfKindSince'), 2)
+  })
+
+  it('forgets every cached list after an action, even when the store did not change', async () => {
+    const r = rig()
+    sent({ number: 501 })
+    await get(r, NEEDS)
+    await get(r, FAILED)
+    const records = times(r, 'getLatestRecordFindings')
+    const finished = times(r, 'listNotificationsOfKindSince')
+    await get(r, NEEDS)
+    await get(r, FAILED)
+    assert.equal(times(r, 'getLatestRecordFindings'), records)
+    assert.equal(times(r, 'listNotificationsOfKindSince'), finished)
+    assert.equal((await r.handle(pause())).status, 200)
+    await get(r, NEEDS)
+    await get(r, FAILED)
+    assert.ok(times(r, 'getLatestRecordFindings') > records, 'Needs you is read again')
+    assert.ok(times(r, 'listNotificationsOfKindSince') > finished, 'a finished list is read again')
   })
 })
 
