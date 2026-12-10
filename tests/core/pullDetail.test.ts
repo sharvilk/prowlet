@@ -17,7 +17,7 @@ const finding = (over: Partial<KeptFinding> = {}): KeptFinding => ({
   severity: 'major',
   category: 'correctness',
   file: 'src/uploader.ts',
-  line: 88,
+  line: 57,
   endLine: null,
   text: 'The retry runs after the upload\nA failed upload is retried once the file is gone.',
   kept: true,
@@ -53,7 +53,7 @@ const record = (over: Partial<NewReviewRecord> = {}): NewReviewRecord => ({
   costUsd: 1.5,
   costPartial: false,
   inputTokens: 1,
-  outputTokens: 61_204,
+  outputTokens: 12_345,
   cacheReadTokens: 0,
   cacheWriteTokens: 0,
   createdAt: T0,
@@ -232,10 +232,15 @@ const outcome = (over: Partial<StoredOutcome>): StoredOutcome => ({
 
 describe('waitingDraft', () => {
   it('is the newest outcome when it is a private draft with a review id', () => {
-    assert.deepEqual(waitingDraft([outcome({})]), { reviewId: 5150, headSha: HEAD })
+    assert.deepEqual(waitingDraft([outcome({})]), {
+      reviewId: 5150,
+      headSha: HEAD,
+      jobId: 1,
+    })
     assert.deepEqual(waitingDraft([outcome({ kind: 'needs_you' })]), {
       reviewId: 5150,
       headSha: HEAD,
+      jobId: 1,
     })
   })
 

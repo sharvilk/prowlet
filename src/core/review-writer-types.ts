@@ -71,7 +71,8 @@ export type CreatePendingReview = PullRef & {
 
 export type DismissReview = PullRef & { reviewId: number; message: string }
 export type DeletePendingReview = PullRef & { reviewId: number }
-export type SubmitPendingReview = PullRef & { reviewId: number }
+/** The pending review is submitted on the commit it was written on, so the caller names that commit: 40 hex digits. */
+export type SubmitPendingReview = PullRef & { reviewId: number; commitId: string }
 
 export type ReviewWriter = {
   /** Leaves a pending review: a draft, not submitted. */
@@ -83,7 +84,10 @@ export type ReviewWriter = {
    * answers that the review is approved and names the commit that was sent.
    */
   createApprovalReview(input: CreatePendingReview): Promise<WriteResult<{ reviewId: number }>>
-  /** Submits a pending review that already exists as a Comment (the event is fixed): it succeeds only when GitHub answers that this review is now commented. */
+  /**
+   * Submits a pending review that already exists as a Comment (the event is fixed). It succeeds only when GitHub
+   * answers that this review is now commented, on the commit the caller named.
+   */
   submitPendingReview(input: SubmitPendingReview): Promise<WriteResult<{ reviewId: number }>>
   dismissReview(input: DismissReview): Promise<WriteResult<{ reviewId: number; state: string }>>
   deletePendingReview(input: DeletePendingReview): Promise<WriteResult<Record<never, never>>>
@@ -113,5 +117,5 @@ export type WithdrawWriter = Pick<ReviewWriter, 'dismissReview'>
 /** What the head-move pass holds: it dismisses PRowlet's own approval and posts a held approval once what held it back lifts. */
 export type PassWriter = WithdrawWriter & Pick<ReviewWriter, 'createApprovalReview'>
 
-/** The one call that posts a draft PRowlet left: the owner's pending review, submitted as a Comment and nothing else. */
+/** The one call that posts a draft PRowlet left: the owner's pending review, submitted as a Comment, nothing else. */
 export type SubmitWriter = Pick<ReviewWriter, 'submitPendingReview'>

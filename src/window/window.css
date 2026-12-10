@@ -2117,10 +2117,6 @@ main > .pull-screen {
   color: var(--text-3);
   font-size: 12px;
 }
-.finding-acts {
-  display: inline-flex;
-  gap: var(--space-6);
-}
 .finding-title {
   margin: var(--space-8) 0 var(--space-4);
   font: 600 14px var(--font-sans);

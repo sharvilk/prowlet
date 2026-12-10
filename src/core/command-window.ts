@@ -7,8 +7,8 @@
 //   and `prowlet open` say the window cannot open.
 //
 // The window's five actions (pause, resume, review again, dismiss, post the draft) run the terminal's own command
-// handlers (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`; `postDraftCommand` is the window's own) with the same ports, each with an `Io` that
-// keeps what the command printed; the answer is the command's last line, cleaned like the terminal UI's notice.
+// handlers (`pauseCommand`, `resumeCommand`, `reviewCommand`, `dismissCommand`; `postDraftCommand` is the window's
+// own) with the same ports, each with an `Io` that keeps what the command printed; the answer is the command's last line, cleaned like the terminal UI's notice.
 //
 // With `[window] enabled = false` none of that happens: no token file, no port, and the status is "off". The setting
 // is read when the service starts; a change made while it runs applies at the next start.

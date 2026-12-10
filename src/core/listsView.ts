@@ -12,7 +12,7 @@ import type { HomeGroupKey } from './homeView.js'
 import type { FindingCounts, NotifyKind } from './notifyEvent.js'
 import { APPROVED_WITH_PREFIX, REASON_PREFIX } from './notifications.js'
 import type { StoredNotification } from './notifications.js'
-import { cleanText, itemOf } from './views.js'
+import { cleanText, itemOf, splitFirstLine } from './views.js'
 import type { InboxItem } from './views.js'
 import type { NotificationCounts, RecordFindings } from './watch-ports.js'
 
@@ -88,7 +88,7 @@ function keptFindings(findings: Found): Found {
 }
 
 /** A finding's title is the first line of its text. */
-const titleOf = (text: string): string => cleanText(text.split('\n', 1)[0] ?? '', TITLE_MAX)
+const titleOf = (text: string): string => splitFirstLine(text, TITLE_MAX).first
 
 const topOf = (finding: Found[number]): TopFinding => ({
   severity: finding.severity,

@@ -863,7 +863,7 @@ describe('the guards', () => {
     }
   })
 
-  it('has no write but the four actions: every method but GET (and POST at /open, /api/proof, /api/code and the actions) is 405 or 404', async () => {
+  it('has no write but the five actions: every method but GET (and POST at /open, /api/proof, /api/code and the actions) is 405 or 404', async () => {
     const r = rig()
     const origin = `http://127.0.0.1:${PORT}`
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) {

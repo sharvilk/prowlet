@@ -1,10 +1,11 @@
-// The PRowlet window's shell: connects the page to the local API (read-only apart from four actions) and to the pure functions in render.js
-// (which screen an address names, what to announce, the banner, the stale-reply counter). It shows one screen at a
-// time and reads again every 10 seconds while the window is visible. Around the screen it keeps the frame drawn from
-// the same inbox reply: the owl and tab bar, the sidebar's lists and the status bar. It changes nothing by itself: the only
-// writes are the four buttons (pause or resume, review again, dismiss), each behind a confirmation dialog that names
-// what will happen, each one request to the service's own endpoint, built from the button's checked data. Copy link and
-// the pull request's Detail and Ask tabs write nothing: they only use the clipboard and redraw the screen.
+// The PRowlet window's shell: connects the page to the local API (read-only apart from five actions) and to the pure
+// functions in render.js (which screen an address names, what to announce, the banner, the stale-reply counter). It
+// shows one screen at a time and reads again every 10 seconds while the window is visible. Around the screen it keeps
+// the frame drawn from the same inbox reply: the owl and tab bar, the sidebar's lists and the status bar. It changes
+// nothing by itself: the only writes are the five buttons (pause, resume, review again, dismiss, post the draft), each
+// behind a confirmation dialog that names what will happen, each one request to the service's own endpoint, built from
+// the button's checked data. Copy link and the pull request's Detail and Ask tabs write nothing: they only use the
+// clipboard and redraw the screen.
 //
 // Signing in: `prowlet open` starts the browser on a launcher file that posts the one-time code to /open, and the
 // service answers with the session cookie and a redirect to this page, so a window opened that way never sees the
@@ -383,7 +384,12 @@ function showFacts(facts) {
 /** Opens the confirmation for the button that was pressed; the action runs only if its confirm button is pressed. */
 let asked = null
 function ask(action, key) {
-  const view = confirmView(action, last?.route.name === 'pull' ? last.data : null)
+  const view = confirmView(
+    action,
+    last?.route.name === 'pull' ? last.data : null,
+    Date.now(),
+    lastInbox?.home?.kpis?.today ?? null,
+  )
   asked = { action, key }
   document.getElementById('confirm-title').textContent = view.title
   document.getElementById('confirm-text').textContent = view.text

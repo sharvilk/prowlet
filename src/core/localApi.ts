@@ -24,13 +24,14 @@
 //   POST /api/pause, /api/resume, /api/review-again/:o/:r/:n, /api/dismiss/:o/:r/:n, /api/post-draft/:o/:r/:n
 //                      a signed session, and also Sec-Fetch-Site same-origin (a missing header is refused), a JSON
 //                      content type and a body of exactly `{}`; the pull request comes from the path and must
-//                      be in the store (else 404). Each runs the very command the terminal runs, through
-//                      `WindowActions`, and answers with that command's own sentence.
+//                      be in the store (else 404). Each runs a fixed command, through `WindowActions` (the terminal's
+//                      own for the first four; post-draft is the window's own), and answers with its sentence.
 //   anything else      404 or 405
 //
 // The handler holds a read-only slice of the store (`ApiStore`: no method that writes), so no endpoint can change a
 // setting, the approvals switch or a repository's publish or approve. The five actions are the only writes a session
-// can ask for (post-draft is the only one that writes to GitHub: it submits PRowlet's own pending review as a Comment), and they are carried out by `WindowActions`, which the shell builds from the terminal's own commands;
+// can ask for (post-draft is the only one that writes to GitHub: it submits PRowlet's own pending review as a
+// Comment), and they are carried out by `WindowActions`, which the shell builds from the terminal's own commands;
 // nothing from a body or a query is ever a repository, a number, a command or a path. Every refusal is a fixed 403
 // body, and each kind is logged as one fixed line at most once a minute.
 
@@ -299,7 +300,8 @@ export type ActionResult = { exit: number; message: string }
 
 /**
  * The five things a session may ask for: four are the very command the terminal runs (`prowlet pause`, `resume`,
- * `review`, `dismiss`) with the same checks, and post-draft is the window's own, with the checks in `postDraft.ts`. `repo` is the lower-case `owner/name` the path named.
+ * `review`, `dismiss`) with the same checks, and post-draft is the window's own, with the checks in `postDraft.ts`.
+ * `repo` is the lower-case `owner/name` the path named.
  */
 export type WindowActions = {
   pause(): Promise<ActionResult>
@@ -807,6 +809,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
     const record = store.getLatestReviewRecord(key, number)
     const newestJob = view.jobs[0]
     const author = jobs.find((j) => j.id === newestJob?.id)?.author ?? null
+    const waiting = waitingDraft(store.listOutcomes(key, number))
     return json({
       ...pullDocument(view),
       author: author === null ? null : cleanText(author, LIST_AUTHOR_MAX),
@@ -814,7 +817,7 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         record,
         usage: record === null ? [] : store.listUsage(record.createdAt - DETAIL_USAGE_LOOKBACK_MS),
       }),
-      draft: waitingDraft(store.listOutcomes(key, number)),
+      draft: waiting === null ? null : { reviewId: waiting.reviewId, headSha: waiting.headSha },
       truncated: notifications.cut || events.cut || jobs.length > PULL_JOBS,
     })
   }

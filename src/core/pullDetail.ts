@@ -12,6 +12,7 @@
 
 import type { PassName } from './budget.js'
 import type { KeptFinding, StoredOutcome, StoredReviewRecord } from './watch-ports.js'
+import { splitFirstLine } from './views.js'
 import type { StoredPassUsage } from './watch-types.js'
 
 /** The most findings, and the longest explanation, the page is sent. */
@@ -96,13 +97,6 @@ const iso = (ms: number): string => new Date(ms).toISOString()
 const cut = (text: string, max: number): string =>
   text.length > max ? `${text.slice(0, max).trimEnd()}...` : text
 
-function splitText(text: string): { title: string; body: string } {
-  const at = text.indexOf('\n')
-  return at < 0
-    ? { title: text, body: '' }
-    : { title: text.slice(0, at), body: text.slice(at + 1).trim() }
-}
-
 function findingsOf(all: readonly KeptFinding[]): DetailFinding[] {
   const byId = new Map(all.map((f) => [f.id, f]))
   return all.slice(0, DETAIL_FINDINGS).map((f) => {
@@ -112,7 +106,7 @@ function findingsOf(all: readonly KeptFinding[]): DetailFinding[] {
       ...all.filter((g) => g.sameAs === f.id),
     ]
     for (const p of partners) if (p !== undefined && !lenses.includes(p.lens)) lenses.push(p.lens)
-    const { title, body } = splitText(f.text)
+    const { first: title, rest: body } = splitFirstLine(f.text, DETAIL_TITLE_CHARS)
     return {
       id: f.id,
       severity: f.severity,
@@ -120,7 +114,7 @@ function findingsOf(all: readonly KeptFinding[]): DetailFinding[] {
       file: f.file,
       line: f.line,
       endLine: f.endLine,
-      title: cut(title, DETAIL_TITLE_CHARS),
+      title,
       body: cut(body, DETAIL_BODY_CHARS),
       kept: f.kept,
       foundBy: lenses,
@@ -217,13 +211,16 @@ export function pullDetail(input: DetailInput): PullDetail | null {
   }
 }
 
-/** The draft waiting for the owner: the newest outcome, when it is a private draft with its GitHub review id. */
+/**
+ * The draft waiting for the owner: the newest outcome, when it is a private draft with its GitHub review id (and the
+ * job that left it).
+ */
 export function waitingDraft(
   outcomes: readonly StoredOutcome[],
-): { reviewId: number; headSha: string } | null {
+): { reviewId: number; headSha: string; jobId: number } | null {
   const newest = [...outcomes].sort((a, b) => b.outcomeAt - a.outcomeAt || b.jobId - a.jobId)[0]
   if (newest === undefined || newest.reviewId === null) return null
   return newest.kind === 'draft' || newest.kind === 'needs_you'
-    ? { reviewId: newest.reviewId, headSha: newest.postedHead }
+    ? { reviewId: newest.reviewId, headSha: newest.postedHead, jobId: newest.jobId }
     : null
 }

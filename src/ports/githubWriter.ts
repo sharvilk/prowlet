@@ -379,11 +379,17 @@ export function githubWriter(options: {
         const ids = checkedIds(input)
         if (isFailure(ids)) return ids
         if (ids.reviewId === 0) return refuse('the review id is not a positive whole number')
+        if (typeof input.commitId !== 'string' || !COMMIT.test(input.commitId))
+          return refuse('the commit id is not 40 hex digits')
         const sent = await send(ROUTES.submit, ids, { event: 'COMMENT' })
         if (!sent.ok) return sent
         const review = reviewOf(sent.body)
         if (review === null) return fail('bad_response')
-        if (review.id !== ids.reviewId || review.state !== 'COMMENTED')
+        if (
+          review.id !== ids.reviewId ||
+          review.state !== 'COMMENTED' ||
+          review.commitId.toLowerCase() !== input.commitId.toLowerCase()
+        )
           return fail('bad_response', { reviewId: review.id })
         return { ok: true, reviewId: review.id }
       }),

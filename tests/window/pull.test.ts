@@ -9,12 +9,12 @@ import { pathToFileURL } from 'node:url'
 
 const FOLDER = join(import.meta.dirname, '..', '..', '..', 'src', 'window')
 const NOW = Date.parse('2026-11-25T21:00:00Z')
-const HEAD = '9f3c2a1'.padEnd(40, '0')
+const HEAD = 'b7d4e90'.padEnd(40, '0')
 
 type Node = { tag: string; attrs: Record<string, unknown>; children: (Node | string)[] }
 type Pull = {
   pullView(doc: unknown, now: number, tab?: string): Node[]
-  findingCard(finding: unknown, actions?: Node[]): Node
+  findingCard(finding: unknown): Node
   passPanel(detail: unknown): Node
   verdictWords(finding: unknown): string
   clock(ms: number | null): string
@@ -25,6 +25,7 @@ type Render = {
     action: unknown,
     doc?: unknown,
     now?: number,
+    today?: unknown,
   ): { title: string; text: string; facts: [string, string][]; confirm: string }
   parseAction(data: unknown): unknown
   actionRequest(action: unknown): { path: string; body: string }
@@ -60,7 +61,7 @@ const finding = (over: Record<string, unknown> = {}): Record<string, unknown> =>
   severity: 'major',
   category: 'correctness',
   file: 'src/uploader.ts',
-  line: 88,
+  line: 57,
   endLine: null,
   title: 'The retry runs after the upload',
   body: 'A failed upload is retried once the file is gone.',
@@ -76,11 +77,11 @@ const detail = (over: Record<string, unknown> = {}): Record<string, unknown> => 
   gate: 'REVISE',
   reasons: ['surviving_finding'],
   postedKind: 'draft',
-  reviewedAt: '2026-11-25T20:44:00.000Z',
+  reviewedAt: '2026-11-25T20:36:00.000Z',
   model: null,
-  costUsd: 1.86,
+  costUsd: 0.42,
   costPartial: false,
-  outputTokens: 61_204,
+  outputTokens: 12_345,
   attempt: 1,
   findings: [
     finding(),
@@ -89,8 +90,8 @@ const detail = (over: Record<string, unknown> = {}): Record<string, unknown> => 
   ],
   findingsCut: false,
   passes: [
-    { pass: 'trace', ran: true, result: null, durationMs: 41_000, costUsd: 0.2 },
-    { pass: 'correctness', ran: true, result: '1 found', durationMs: 52_000, costUsd: null },
+    { pass: 'trace', ran: true, result: null, durationMs: 37_000, costUsd: 0.2 },
+    { pass: 'correctness', ran: true, result: '1 found', durationMs: 48_000, costUsd: null },
     {
       pass: 'security',
       ran: false,
@@ -99,7 +100,7 @@ const detail = (over: Record<string, unknown> = {}): Record<string, unknown> => 
       costUsd: null,
     },
   ],
-  totalMs: 93_000,
+  totalMs: 85_000,
   filesInFull: ['src/uploader.ts'],
   filesDiffOnly: ['docs/guide.md'],
   filesCut: false,
@@ -113,8 +114,8 @@ const doc = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
   title: 'Add retry to the uploader',
   author: 'sam',
   review: null,
-  jobs: [{ id: 1, state: 'done', headSha: HEAD, at: '2026-11-25T20:44:00.000Z' }],
-  outcomes: [{ kind: 'draft', headSha: HEAD, at: '2026-11-25T20:44:00.000Z' }],
+  jobs: [{ id: 1, state: 'done', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
+  outcomes: [{ kind: 'draft', headSha: HEAD, at: '2026-11-25T20:36:00.000Z' }],
   notifications: [
     {
       id: 9,
@@ -124,12 +125,12 @@ const doc = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
       title: 'Add retry to the uploader',
       counts: { major: 1 },
       why: 'A blocker was found, so the review was left as a private draft.',
-      at: '2026-11-25T20:44:00.000Z',
-      ageMs: 16 * 60_000,
+      at: '2026-11-25T20:36:00.000Z',
+      ageMs: 24 * 60_000,
       waiting: true,
     },
   ],
-  activity: [{ id: 1, at: '2026-11-25T20:44:00.000Z', detail: 'review done, 1 finding' }],
+  activity: [{ id: 1, at: '2026-11-25T20:36:00.000Z', detail: 'review done, 1 finding' }],
   detail: detail(),
   draft: { reviewId: 5150, headSha: HEAD },
   truncated: false,
@@ -144,7 +145,7 @@ describe('the page from a stored review', () => {
     const nodes = view()
     const text = allText(nodes)
     assert.ok(text.includes('Add retry to the uploader'))
-    assert.ok(text.includes('sam · head 9f3c2a1 · Finished'))
+    assert.ok(text.includes('sam · head b7d4e90 · Finished'))
     const headings = nodesOf(nodes, (n) => n.tag === 'h2').map(textOf)
     assert.deepEqual(headings, [
       'Why it needs you',
@@ -153,7 +154,7 @@ describe('the page from a stored review', () => {
       'What PRowlet did',
       'Notices',
       'History',
-      'The review panel3 passes · 1 m 33 s',
+      'The review panel3 passes · 1 m 25 s',
       'This review',
       'Files read',
     ])
@@ -165,7 +166,7 @@ describe('the page from a stored review', () => {
     assert.ok(
       textOf(why).includes('A blocker was found, so the review was left as a private draft.'),
     )
-    assert.ok(textOf(why).includes('Waiting 16 minutes'))
+    assert.ok(textOf(why).includes('Waiting 24 minutes'))
   })
 
   it('draws the kept findings as cards and the refuted one inside a closed list', () => {
@@ -244,7 +245,7 @@ describe('a finding card', () => {
     const card = pull.findingCard(finding())
     const text = textOf(card)
     assert.ok(text.includes('Major'))
-    assert.ok(text.includes('src/uploader.ts:88'))
+    assert.ok(text.includes('src/uploader.ts:57'))
     assert.ok(text.includes('Correctness, Security · kept by the verifier'))
     assert.ok(text.includes('The retry runs after the upload'))
     assert.ok(text.includes('A failed upload is retried once the file is gone.'))
@@ -278,27 +279,17 @@ describe('a finding card', () => {
     )
   })
 
-  it('has a place at its right edge for a later per-card action, empty today', () => {
-    assert.equal(
-      nodesOf([pull.findingCard(finding())], (n) => n.attrs['class'] === 'finding-acts').length,
-      0,
-    )
-    const button: Node = { tag: 'button', attrs: { 'data-key': 'x' }, children: ['Later'] }
-    const acts = nodesOf(
-      [pull.findingCard(finding(), [button])],
-      (n) => n.attrs['class'] === 'finding-acts',
-    )
-    assert.equal(acts.length, 1)
-    assert.equal(textOf(acts[0] as Node), 'Later')
-  })
-
   it('treats hostile text as text: no element, no attribute and no link comes from a finding', () => {
     const hostile = '<img src=x onerror=alert(1)> [click](javascript:alert(1)) </script>'
     const nodes = pull.pullView(
       doc({
         title: hostile,
         author: hostile,
+        jobs: [{ id: 1, state: 'done', headSha: hostile, at: '2026-11-25T20:36:00.000Z' }],
+        outcomes: [{ kind: 'draft', headSha: hostile, at: '2026-11-25T20:36:00.000Z' }],
+        draft: { reviewId: 5150, headSha: hostile },
         detail: detail({
+          headSha: hostile,
           findings: [
             finding({ title: hostile, body: hostile, file: hostile, foundBy: ['correctness'] }),
           ],
@@ -317,6 +308,7 @@ describe('a finding card', () => {
     )
     assert.ok(hrefs.every((h) => typeof h === 'string' && /^(#\/|https:\/\/github\.com\/)/.test(h)))
     assert.ok(allText(nodes).includes(hostile))
+    assert.ok(allText(nodes).includes(`commit ${hostile.slice(0, 7)}`))
   })
 })
 
@@ -325,8 +317,8 @@ describe('the pass-by-pass panel', () => {
     const panel = pull.passPanel(detail())
     const rows = nodesOf([panel], (n) => n.tag === 'li').map((n) => n.children.map(textOf))
     assert.deepEqual(rows, [
-      ['1', 'Trace', '', '0:41$0.20'],
-      ['2', 'Correctness', '1 found', '0:52'],
+      ['1', 'Trace', '', '0:37$0.20'],
+      ['2', 'Correctness', '1 found', '0:48'],
       ['3', 'Security', 'not run: no risk files', '–'],
     ])
     const gate = nodesOf([panel], (n) => n.attrs['class'] === 'gate')[0]
@@ -337,7 +329,7 @@ describe('the pass-by-pass panel', () => {
     assert.ok(
       nodesOf([panel], (n) => n.tag === 'h2')
         .map(textOf)[0]
-        ?.includes('3 passes · 1 m 33 s'),
+        ?.includes('3 passes · 1 m 25 s'),
     )
   })
 
@@ -363,10 +355,10 @@ describe('the pass-by-pass panel', () => {
   })
 
   it('formats times as minutes and seconds', () => {
-    assert.equal(pull.clock(41_000), '0:41')
-    assert.equal(pull.clock(372_000), '6:12')
+    assert.equal(pull.clock(37_000), '0:37')
+    assert.equal(pull.clock(247_000), '4:07')
     assert.equal(pull.clock(null), '–')
-    assert.equal(pull.totalWords(372_000), '6 m 12 s')
+    assert.equal(pull.totalWords(247_000), '4 m 7 s')
     assert.equal(pull.totalWords(9_000), '9 s')
   })
 })
@@ -386,7 +378,7 @@ describe('the one confirmation dialog', () => {
       view.facts.map(([label]) => label),
       ['Commit', 'Findings', 'Posts as', 'Checked first'],
     )
-    assert.deepEqual(view.facts[0], ['Commit', '9f3c2a1'])
+    assert.deepEqual(view.facts[0], ['Commit', 'b7d4e90'])
     assert.deepEqual(view.facts[1], ['Findings', '2'])
   })
 
@@ -405,9 +397,18 @@ describe('the one confirmation dialog', () => {
 
   it('gives Review again its commit and its last cost, and Dismiss and Pause the same shape', () => {
     const again = render.confirmView({ ...action, kind: 'review-again' }, doc(), NOW)
-    assert.deepEqual(again.facts[0], ['Latest commit', '9f3c2a1 · reviewed 16 minutes ago'])
-    assert.deepEqual(again.facts.at(-1), ['Last review used', '$1.86 at API prices'])
+    assert.deepEqual(again.facts[0], ['Latest commit', 'b7d4e90 · reviewed 24 minutes ago'])
+    assert.deepEqual(again.facts.at(-1), ['Last review used', '$0.42 at API prices'])
     assert.equal(render.confirmView({ ...action, kind: 'dismiss' }, doc(), NOW).title, 'Dismiss?')
+    const capped = render.confirmView({ ...action, kind: 'review-again' }, doc(), NOW, {
+      reviews: 12,
+      dailyCap: 40,
+    })
+    assert.deepEqual(capped.facts[2], ['Uses', "one review of today's 40 (12 started so far)"])
+    for (const none of [null, { reviews: 12, dailyCap: null }]) {
+      const view = render.confirmView({ ...action, kind: 'review-again' }, doc(), NOW, none)
+      assert.ok(!view.facts.some(([label]) => label === 'Uses'))
+    }
     assert.deepEqual(render.confirmView({ kind: 'pause' }).facts, [])
     assert.ok(Array.isArray(render.confirmView({ kind: 'resume' }).facts))
   })
@@ -438,7 +439,7 @@ describe('the one confirmation dialog', () => {
         {
           ok: true,
           result: 'done',
-          message: 'posted the draft on acme/api#412 as a Comment review (commit 9f3c2a1)',
+          message: 'posted the draft on acme/api#412 as a Comment review (commit b7d4e90)',
         },
         'post-draft',
       ).say,
