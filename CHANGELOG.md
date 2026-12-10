@@ -12,6 +12,15 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ### Added
 
+- The window's Activity, Usage and Settings screens are redrawn, and the search button opens a command palette (⌘K on
+  macOS, Ctrl+K elsewhere). Activity has filter chips by kind (reviews, posts, approvals, holds, failures, notices) and
+  by repository, with holds and failures called out. Usage has a strip for today, 7 days and 30 days, a cost-per-day
+  bar chart with a spoken label per bar, the output tokens by pass, the attempts, and the limits in force. Settings
+  lists each `config.toml` key with its value, whether it is the default and what it means, and still shows no secret.
+  The palette jumps to a pull request (matched on repository, number and title), to any screen, and runs Open in
+  GitHub, Review again, Dismiss and, when a draft waits, Post the draft; the last three open the same confirmation
+  dialog as their buttons. `/api/activity` rows gain `kind` and the document `zone`; `/api/usage` gains `zone`,
+  `reviews`, `daily`, `passes` and `reviewBudgetUsd`; `/api/settings` gains `changed`.
 - The window's pull request page shows the newest review PRowlet kept: each finding as a card (severity, file and line,
   title, explanation, the passes that found it and the verifier's verdict), a pass-by-pass panel (what each pass
   found, how long it took and what it cost, then the gate and what PRowlet did), what the review used, and the files it

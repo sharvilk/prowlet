@@ -1,0 +1,892 @@
+// Activity, Usage and Settings, and the data side of the command palette (what it lists, how it matches, what an item
+// does). Pure functions: data from the local API in, nodes out. The page's own wiring (the dialog, focus, the keys) is
+// in app.js. The shared helpers and the frame are in render.js.
+import {
+  ATTEMPT_WORDS,
+  clockWithZone,
+  compact,
+  dollars,
+  githubUrl,
+  h,
+  kindTag,
+  LIST_HREF,
+  number,
+  OLDER_NOT_SHOWN,
+  panel,
+  parseAction,
+  plural,
+  pullHref,
+  pullLabel,
+  pullName,
+  timeNode,
+} from './render.js'
+
+const title = (text) =>
+  h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, text)
+
+// ---------------------------------------------------------------------------------------------
+// Activity
+
+/** The kinds of history row each filter chip stands for; a kind no chip names is a notice. */
+export const ACTIVITY_CHIPS = [
+  ['reviews', 'Reviews'],
+  ['posts', 'Posts'],
+  ['approvals', 'Approvals'],
+  ['holds', 'Holds'],
+  ['failures', 'Failures'],
+  ['notices', 'Notices'],
+]
+const CHIP_OF_KIND = {
+  review_started: 'reviews',
+  review_done: 'reviews',
+  review_requeued: 'reviews',
+  review_usage: 'reviews',
+  requested: 'reviews',
+  posted_draft: 'posts',
+  approvals: 'approvals',
+  usage_limit: 'holds',
+  circuit_breaker: 'holds',
+  paused: 'holds',
+  request_reserve: 'holds',
+  review_failed: 'failures',
+  unannounced_failures: 'failures',
+}
+const KIND_TAG = {
+  review_started: 'Started',
+  review_done: 'Finished',
+  review_requeued: 'Queued again',
+  review_usage: 'Used Claude',
+  requested: 'Requested',
+  posted_draft: 'Posted',
+  approvals: 'Approvals',
+  usage_limit: 'Held',
+  circuit_breaker: 'Held',
+  paused: 'Paused',
+  request_reserve: 'Held',
+  review_failed: 'Failed',
+  unannounced_failures: 'Failed',
+  resumed: 'Resumed',
+  dismissed: 'Dismissed',
+  head_move: 'New commit',
+  notification: 'Notice',
+  pass: 'Check',
+  config_unreadable: 'Notice',
+}
+
+/** The filter chip a history row belongs to. */
+export const chipOf = (kind) => CHIP_OF_KIND[kind] ?? 'notices'
+
+/** What Activity remembers between refreshes: the kind chip (`all` or a chip name) and the repository chip (null for all). */
+export const newActivityUi = () => ({ kind: 'all', repo: null })
+
+/** The state after a chip is pressed; `value` is `kind:<chip>` or `repo:<owner/name>`; one the page does not list changes nothing. */
+export function chooseActivityChip(ui, value, doc) {
+  if (typeof value !== 'string') return ui
+  const [which, ...rest] = value.split(':')
+  const name = rest.join(':')
+  if (which === 'kind' && (name === 'all' || ACTIVITY_CHIPS.some(([k]) => k === name)))
+    return ui.kind === name ? ui : { ...ui, kind: name }
+  if (which === 'repo') {
+    if (name === 'all') return ui.repo === null ? ui : { ...ui, repo: null }
+    if (!doc.activity.some((a) => a.repo === name)) return ui
+    return { ...ui, repo: ui.repo === name ? null : name }
+  }
+  return ui
+}
+
+/** The rows the chips leave. */
+export const filterActivity = (rows, ui) =>
+  rows.filter(
+    (a) =>
+      (ui.kind === 'all' || chipOf(a.kind) === ui.kind) && (ui.repo === null || a.repo === ui.repo),
+  )
+
+function chip(label, count, value, on) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: on ? 'chip on' : 'chip',
+      'data-chip': value,
+      'data-key': `chip-${value}`,
+      'aria-pressed': on ? 'true' : 'false',
+    },
+    h('span', { class: 'chip-l' }, label),
+    h('span', { class: 'chip-n' }, String(count)),
+  )
+}
+
+/** The Activity screen from `/api/activity`: the kind and repository chips, then every row, holds and failures marked. */
+export function activityView(doc, now, ui = newActivityUi()) {
+  const all = doc.activity
+  const shown = filterActivity(all, ui)
+  const repos = [...new Set(all.map((a) => a.repo).filter((r) => r !== null))].sort()
+  const owners = new Set(repos.map((r) => r.split('/')[0]))
+  const owner = owners.size === 1 ? [...owners][0] : null
+  const inKind = (name) => all.filter((a) => name === 'all' || chipOf(a.kind) === name).length
+  return compact([
+    title('Activity'),
+    h('p', { class: 'quiet' }, 'Everything PRowlet did, newest first.'),
+    all.length === 0
+      ? null
+      : h(
+          'div',
+          { class: 'chips', role: 'group', 'aria-label': 'Filter by kind and repository' },
+          chip('All', all.length, 'kind:all', ui.kind === 'all'),
+          ACTIVITY_CHIPS.map(([name, label]) =>
+            chip(label, inKind(name), `kind:${name}`, ui.kind === name),
+          ),
+          repos.length === 0 ? null : h('span', { class: 'chip-sep', 'aria-hidden': 'true' }),
+          repos.map((r) =>
+            chip(
+              owner === null ? r : r.slice(owner.length + 1),
+              all.filter((a) => a.repo === r).length,
+              `repo:${r}`,
+              ui.repo === r,
+            ),
+          ),
+        ),
+    panel(
+      'act-h',
+      'History',
+      null,
+      all.length === 0
+        ? h('p', { class: 'panel-text quiet' }, 'Nothing has happened yet.')
+        : shown.length === 0
+          ? h('p', { class: 'panel-text quiet' }, 'Nothing here matches these filters.')
+          : h(
+              'ul',
+              { class: 'list act' },
+              shown.map((a) => {
+                const chipName = chipOf(a.kind)
+                const tone = chipName === 'holds' ? ' hold' : chipName === 'failures' ? ' fail' : ''
+                return h(
+                  'li',
+                  { class: `act-row${tone}` },
+                  h('span', { class: 'when' }, timeNode(a.at, now, doc.zone, true)),
+                  h(
+                    'span',
+                    { class: 'rr' },
+                    h('span', { class: `act-tag${tone}` }, KIND_TAG[a.kind] ?? 'Notice'),
+                    ' ',
+                    a.repo === null ? null : [pullName(a.repo, a.number, `act-${a.id}`), ' '],
+                    a.detail,
+                  ),
+                )
+              }),
+            ),
+      doc.truncated ? h('p', { class: 'panel-text quiet' }, OLDER_NOT_SHOWN) : null,
+    ),
+  ])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Usage
+
+/**
+ * A stable key for each attempt row. The rows carry no id, so the key is what names an attempt: pull request, attempt
+ * number and time. A new attempt is added at the top and shifts every position, but not these keys. Two rows with the
+ * same three values (not seen in practice) are told apart by their order among the equals.
+ */
+export function attemptKeys(attempts) {
+  const seen = new Map()
+  return attempts.map((a) => {
+    const base = `use-${a.repo}#${a.number}-${a.attempt}-${a.at}`
+    const count = seen.get(base) ?? 0
+    seen.set(base, count + 1)
+    return count === 0 ? base : `${base}-${count}`
+  })
+}
+
+/** The bar classes: a share of the whole, in steps of 5 percent, as a class because the page allows no inline style. */
+export const barClass = (share) => `pct-${Math.max(0, Math.min(20, Math.round(share * 20)))}`
+
+const NOT_REPORTED = 'not reported'
+const partialTotals = (t) =>
+  t.attempts > 0 && (t.costUsd === null || t.partialPasses > 0 || t.unreportedPasses > 0)
+
+function periodCell(label, t, reviews) {
+  const cost = t.costUsd === null ? NOT_REPORTED : dollars(t.costUsd)
+  const tokens = t.outputTokens === null ? NOT_REPORTED : `${number(t.outputTokens)} output tokens`
+  return h(
+    'li',
+    { class: 'kpi' },
+    h('p', { class: 'kpi-l' }, label),
+    h(
+      'p',
+      { class: 'kpi-row' },
+      h('span', { class: 'kpi-v' }, cost),
+      partialTotals(t) ? h('span', { class: 'kpi-n' }, '(some figures missing)') : null,
+    ),
+    h(
+      'p',
+      { class: 'kpi-s' },
+      `${plural(reviews, 'review', 'reviews')} · ${plural(t.attempts, 'attempt', 'attempts')} · ${tokens}`,
+    ),
+  )
+}
+
+const dayName = (day) =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  })
+
+/** What a screen reader hears for one bar of the chart. */
+export function dayWords(d, today) {
+  const when = d.day === today ? `${dayName(d.day)}, today so far` : dayName(d.day)
+  if (d.attempts === 0) return `${when}: no review ran`
+  const cost = d.costUsd === null ? `cost ${NOT_REPORTED}` : `${dollars(d.costUsd)} at API prices`
+  return `${when}: ${cost}, ${plural(d.reviews, 'review', 'reviews')}, ${plural(d.attempts, 'attempt', 'attempts')}${d.partial && d.day !== today ? ', some figures missing' : ''}`
+}
+
+function costChart(doc) {
+  const days = doc.daily
+  const today = days.length === 0 ? '' : days[days.length - 1].day
+  const top = Math.max(0, ...days.map((d) => d.costUsd ?? 0))
+  if (days.every((d) => d.attempts === 0))
+    return h('p', { class: 'panel-text quiet' }, 'No review has run in this period.')
+  const middle = days[Math.floor(days.length / 2)]
+  return [
+    h(
+      'ul',
+      { class: 'bars', 'aria-label': `Cost per day, last ${days.length} days, at API prices` },
+      days.map((d) => {
+        const share = top === 0 || d.costUsd === null ? 0 : d.costUsd / top
+        const step =
+          d.attempts > 0 && d.costUsd !== null && d.costUsd > 0 ? Math.max(share, 0.05) : share
+        return h(
+          'li',
+          { class: 'day', title: dayWords(d, today) },
+          h('span', { class: `bar ${barClass(step)}${d.partial ? ' partial' : ''}` }),
+          h('span', { class: 'sr' }, dayWords(d, today)),
+        )
+      }),
+    ),
+    h(
+      'p',
+      { class: 'axis mono', 'aria-hidden': 'true' },
+      h('span', {}, dayName(days[0].day)),
+      h('span', {}, dayName(middle.day)),
+      h('span', {}, 'today'),
+    ),
+    h(
+      'p',
+      { class: 'panel-text quiet' },
+      'Paler bars are days with a missing figure, and today, which is not over.',
+    ),
+  ]
+}
+
+const passName = (name) => {
+  const spaced = name.replace(/[-_]+/g, ' ')
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+}
+
+function passPanel(doc) {
+  const total = doc.passes.reduce((sum, p) => sum + p.outputTokens, 0)
+  return panel(
+    'pass-h',
+    'Where the tokens go',
+    null,
+    h('p', { class: 'panel-text quiet' }, `Output tokens by pass, last ${doc.windowDays} days.`),
+    total === 0
+      ? h('p', { class: 'panel-text quiet' }, 'No pass has reported output tokens in this period.')
+      : h(
+          'ul',
+          { class: 'passbars' },
+          doc.passes.map((p) => {
+            const share = p.outputTokens / total
+            const percent = Math.round(share * 100)
+            return h(
+              'li',
+              { class: 'passbar' },
+              h('span', { class: 'pn' }, passName(p.pass)),
+              h(
+                'span',
+                { class: 'track', 'aria-hidden': 'true' },
+                h('span', { class: `fill ${barClass(share)}` }),
+              ),
+              h(
+                'span',
+                { class: 'pv' },
+                percent === 0 ? '<1%' : `${percent}%`,
+                h('span', { class: 'sr' }, ` of the output tokens (${number(p.outputTokens)})`),
+              ),
+            )
+          }),
+        ),
+  )
+}
+
+function limitRow(label, value, note, share = null) {
+  return h(
+    'li',
+    { class: 'limit' },
+    h('p', { class: 'limit-top' }, h('span', {}, label), h('span', { class: 'mono' }, value)),
+    share === null
+      ? null
+      : h(
+          'span',
+          { class: 'track', 'aria-hidden': 'true' },
+          h('span', { class: `fill ${barClass(share)}` }),
+        ),
+    h('p', { class: 'limit-note' }, note),
+  )
+}
+
+/** The limits in force: the daily cap and what is used of it, the spend limit per review and the usage-limit state. */
+function limitsPanel(doc, inbox) {
+  const today = inbox === null || inbox === undefined ? null : inbox.home.kpis.today
+  const health = inbox === null || inbox === undefined ? null : inbox.health
+  return panel(
+    'lim-h',
+    'Limits',
+    null,
+    h(
+      'ul',
+      { class: 'limits' },
+      today === null
+        ? limitRow('Reviews per day', NOT_REPORTED, 'The lists could not be read just now.')
+        : today.dailyCap === null
+          ? limitRow(
+              'Reviews per day',
+              'No limit',
+              `${plural(today.reviews, 'review', 'reviews')} started today. Set max_reviews_per_day to cap it.`,
+            )
+          : limitRow(
+              'Reviews per day',
+              `${today.reviews} of ${today.dailyCap}`,
+              'max_reviews_per_day, counted from the start of your day.',
+              Math.min(1, today.reviews / today.dailyCap),
+            ),
+      limitRow(
+        'Spend limit per review',
+        doc.reviewBudgetUsd === null || doc.reviewBudgetUsd === undefined
+          ? 'None'
+          : dollars(doc.reviewBudgetUsd),
+        'review_budget_usd, at API prices.',
+      ),
+      health === null
+        ? limitRow('Claude usage limit', NOT_REPORTED, 'The lists could not be read just now.')
+        : health.usageLimit === null
+          ? limitRow('Claude usage limit', 'Clear', 'Reviews are not waiting for it.')
+          : limitRow(
+              'Claude usage limit',
+              `until ${clockWithZone(Date.parse(health.usageLimit.until))}`,
+              'Reviews wait until it ends.',
+            ),
+    ),
+  )
+}
+
+/** The Usage screen from `/api/usage`; `inbox` (the frame's reply, or null) fills the limits. */
+export function usageView(doc, now, inbox = null) {
+  const keys = attemptKeys(doc.attempts)
+  const reviews = doc.reviews ?? { today: 0, last7Days: 0, last30Days: 0 }
+  return [
+    title('Usage'),
+    h(
+      'p',
+      { class: 'quiet' },
+      'What reviews used of your Claude. Dollars are what the same use would cost at API prices, not a bill.',
+    ),
+    h(
+      'ul',
+      { class: 'kpis', 'aria-label': 'Usage in three periods' },
+      periodCell('Today', doc.totals.today, reviews.today),
+      periodCell('Last 7 days', doc.totals.last7Days, reviews.last7Days),
+      periodCell(`Last ${doc.windowDays} days`, doc.totals.last30Days, reviews.last30Days),
+    ),
+    h(
+      'div',
+      { class: 'usage-grid' },
+      h(
+        'div',
+        { class: 'usage-main' },
+        panel(
+          'cost-h',
+          'Cost per day',
+          null,
+          Array.isArray(doc.daily) && doc.daily.length > 0
+            ? costChart(doc)
+            : h('p', { class: 'panel-text quiet' }, 'No daily figures were given.'),
+        ),
+        attemptsPanel(doc, now, keys),
+      ),
+      h('div', { class: 'usage-side' }, passPanel(doc), limitsPanel(doc, inbox)),
+    ),
+  ]
+}
+
+function attemptsPanel(doc, now, keys) {
+  return panel(
+    'att-h',
+    'Attempts',
+    null,
+    doc.attempts.length === 0
+      ? h('p', { class: 'panel-text quiet' }, 'No review has run in this period.')
+      : h(
+          'div',
+          { class: 'tw' },
+          h(
+            'table',
+            {},
+            h(
+              'thead',
+              {},
+              h(
+                'tr',
+                {},
+                [
+                  'When',
+                  'Pull request',
+                  'Attempt',
+                  'Result',
+                  'Output tokens',
+                  'API-equivalent cost',
+                ].map((c) => h('th', { scope: 'col' }, c)),
+              ),
+            ),
+            h(
+              'tbody',
+              {},
+              doc.attempts.map((a, row) =>
+                h(
+                  'tr',
+                  {},
+                  h('td', {}, timeNode(a.at, now, doc.zone, true)),
+                  h('td', {}, pullName(a.repo, a.number, keys[row])),
+                  h('td', {}, String(a.attempt)),
+                  h('td', {}, ATTEMPT_WORDS[a.outcome] ?? 'Unknown'),
+                  h(
+                    'td',
+                    {},
+                    a.totals.outputTokens === null ? NOT_REPORTED : number(a.totals.outputTokens),
+                  ),
+                  h('td', {}, a.totals.costUsd === null ? NOT_REPORTED : dollars(a.totals.costUsd)),
+                ),
+              ),
+            ),
+          ),
+        ),
+    doc.truncated
+      ? h(
+          'p',
+          { class: 'panel-text quiet' },
+          `${OLDER_NOT_SHOWN} The totals above count all of them.`,
+        )
+      : null,
+  )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settings
+
+const yesNo = (value) => (value ? 'On' : 'Off')
+const orNone = (value, none) =>
+  value === null || value === undefined || value === '' ? none : String(value)
+
+/** One line each for the settings the window lists by key; a setting not here is shown without a meaning, never with a guessed one. */
+const MEANINGS = {
+  'github.account': 'The GitHub account PRowlet is pinned to.',
+  'watch.allow':
+    'Whether every repository where your review is requested is watched, or only the listed ones.',
+  'watch.safety_net_search_minutes':
+    'How often PRowlet searches GitHub for requests its notifications missed.',
+  'skip.labels': 'Pull requests with one of these labels are skipped.',
+  'skip.authors': 'Pull requests by one of these authors are skipped.',
+  'schedule.time_zone': 'The zone that decides quiet hours and what counts as today.',
+  'schedule.max_reviews_per_day': 'The most reviews started in one day; none means no limit.',
+  'schedule.quiet_hours': 'Hours when no review starts.',
+  'schedule.wait_for_interactive': 'Hold reviews while a Claude Code session is open on this Mac.',
+  'schedule.interactive_unknown': 'What to do when open sessions cannot be detected.',
+  'schedule.review_budget_usd': 'What one review may spend across all its passes, at API prices.',
+  'schedule.review_model': 'The Claude model reviews use; none means your Claude default.',
+  'notify.macos': 'A desktop notification on this Mac for what needs you.',
+  'notify.webhook': 'A webhook told what needs you. Its address is never shown here.',
+  'clones.max_gib': "A new clone is refused once PRowlet's clone store is this large.",
+  'window.port': "The port of this window's service, on 127.0.0.1.",
+}
+
+/** A setting's row: its label, `config.toml` key, value, whether it is the default, and what it means. */
+function setting(changed, key, label, value) {
+  const status = changed === null ? null : changed.has(key) ? 'Changed' : 'Default'
+  return h(
+    'li',
+    { class: 'set-row' },
+    h(
+      'div',
+      { class: 'set-name' },
+      h('span', {}, label),
+      MEANINGS[key] === undefined ? null : h('span', { class: 'set-meaning' }, MEANINGS[key]),
+    ),
+    h(
+      'div',
+      { class: 'set-val' },
+      h('span', { class: 'set-value' }, value),
+      h('span', { class: 'mono set-key' }, key),
+      status === null ? null : h('span', { class: `set-status ${status.toLowerCase()}` }, status),
+    ),
+  )
+}
+
+const group = (id, heading, section, rows) =>
+  panel(
+    id,
+    heading,
+    null,
+    h('p', { class: 'panel-text quiet mono set-section' }, section),
+    h('ul', { class: 'set-rows' }, rows),
+  )
+
+/** "key = value" as a row of the "Changed elsewhere" group; a line that is not in that form is shown whole. */
+function otherRow(line) {
+  const at = line.indexOf(' = ')
+  return at < 0
+    ? h('li', { class: 'set-row' }, h('div', { class: 'set-name' }, line))
+    : h(
+        'li',
+        { class: 'set-row' },
+        h('div', { class: 'set-name mono' }, line.slice(0, at)),
+        h('div', { class: 'set-val' }, h('span', { class: 'set-value' }, line.slice(at + 3))),
+      )
+}
+
+/** The Settings screen from `/api/settings`: shown, never changed. A webhook's address is never in the document, and never drawn. */
+export function settingsView(doc) {
+  const changed = Array.isArray(doc.changed) ? new Set(doc.changed) : null
+  const row = (key, label, value) => setting(changed, key, label, value)
+  const repos = doc.watch.repos.map((r) => {
+    const parts = [
+      r.publish === null ? null : `publish ${r.publish}`,
+      r.approve === null ? null : `approve ${yesNo(r.approve).toLowerCase()}`,
+      r.teams === null ? null : `team requests ${yesNo(r.teams).toLowerCase()}`,
+    ].filter((p) => p !== null)
+    return [r.pattern, parts.length === 0 ? 'default settings' : parts.join(', ')]
+  })
+  return [
+    title('Settings'),
+    h('p', { class: 'big' }, 'Change settings in the terminal.'),
+    h('p', { class: 'quiet' }, 'This window only shows them; it never changes a setting.'),
+    h(
+      'div',
+      { class: 'set-grid' },
+      group('s-acct', 'Account', '[github]', [
+        setting(null, 'github.account', 'GitHub account', doc.account),
+      ]),
+      group('s-watch', 'What PRowlet watches', '[watch] and [skip]', [
+        row(
+          'watch.allow',
+          'Repositories',
+          doc.watch.allow === 'all'
+            ? 'Every repository where your review is requested'
+            : 'Only the ones listed below',
+        ),
+        row(
+          'watch.safety_net_search_minutes',
+          'Safety-net search',
+          `every ${doc.watch.safetyNetMinutes} minutes`,
+        ),
+        row('skip.labels', 'Skipped labels', orNone(doc.watch.skipLabels.join(', '), 'None')),
+        row('skip.authors', 'Skipped authors', orNone(doc.watch.skipAuthors.join(', '), 'None')),
+      ]),
+      group('s-sched', 'Schedule', '[schedule]', [
+        row('schedule.time_zone', 'Time zone', doc.schedule.timeZone),
+        row(
+          'schedule.max_reviews_per_day',
+          'Reviews per day',
+          orNone(doc.schedule.dailyCap, 'No limit'),
+        ),
+        row('schedule.quiet_hours', 'Quiet hours', orNone(doc.schedule.quietHours, 'None')),
+        row(
+          'schedule.wait_for_interactive',
+          'Wait while a Claude Code session is open',
+          yesNo(doc.schedule.waitForInteractive),
+        ),
+        row(
+          'schedule.interactive_unknown',
+          'When open sessions cannot be detected',
+          doc.schedule.whenInteractiveUnknown === 'wait' ? 'Wait' : 'Run',
+        ),
+        row(
+          'schedule.review_budget_usd',
+          'Spend limit per review',
+          doc.schedule.reviewBudgetUsd === null ? 'None' : dollars(doc.schedule.reviewBudgetUsd),
+        ),
+        row(
+          'schedule.review_model',
+          'Model',
+          orNone(doc.schedule.reviewModel, 'Your Claude default'),
+        ),
+      ]),
+      group('s-notify', 'Notifications', '[notify]', [
+        row('notify.macos', 'Desktop notifications', yesNo(doc.notify.macos)),
+        row('notify.webhook', 'Webhook', doc.notify.webhook ? 'Set' : 'Not set'),
+      ]),
+      group('s-other', 'Other', '[clones] and [window]', [
+        row(
+          'clones.max_gib',
+          'Clone store size limit',
+          doc.clonesMaxGib === null ? 'No limit' : `${doc.clonesMaxGib} GiB`,
+        ),
+        row('window.port', 'Window port', String(doc.windowPort)),
+      ]),
+      group(
+        's-repos',
+        'Repositories',
+        '[repos."owner/name"]',
+        repos.length === 0
+          ? [h('li', { class: 'set-row' }, h('div', { class: 'set-name' }, 'None listed'))]
+          : repos.map(([pattern, words]) =>
+              h(
+                'li',
+                { class: 'set-row' },
+                h('div', { class: 'set-name mono' }, pattern),
+                h('div', { class: 'set-val' }, h('span', { class: 'set-value' }, words)),
+              ),
+            ),
+      ),
+      doc.other.length === 0
+        ? null
+        : group('s-changed', 'Also set in the file', 'the other tables', doc.other.map(otherRow)),
+    ),
+  ]
+}
+
+// ---------------------------------------------------------------------------------------------
+// The command palette: what it lists, how it matches and what an item does
+
+/** The views the palette can open, in the order it lists them. */
+export const PALETTE_VIEWS = [
+  ['Home', '#/'],
+  ['Needs you', LIST_HREF.needs],
+  ['Drafts ready', LIST_HREF.drafts],
+  ['Blockers', LIST_HREF.blockers],
+  ['Your call', LIST_HREF.call],
+  ['Approved', LIST_HREF.approved],
+  ['Changes asked', LIST_HREF.changes],
+  ['No findings', LIST_HREF.none],
+  ['Failed', LIST_HREF.failed],
+  ['Activity', '#/activity'],
+  ['Usage', '#/usage'],
+  ['Settings', '#/settings'],
+]
+
+/** The most pull requests the palette lists at once. */
+export const PALETTE_PULLS = 8
+
+/**
+ * How well a query matches some text: null when any word of the query is missing from it, else a score (a word at the
+ * start of the text or of a word in it scores more than one in the middle). Plain, case-insensitive substrings: there is
+ * no fuzzy matching, so a result is always one the typed letters spell out.
+ */
+export function matchScore(query, text) {
+  const words = String(query)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w !== '')
+  const haystack = String(text).toLowerCase()
+  let score = 0
+  for (const word of words) {
+    const at = haystack.indexOf(word)
+    if (at < 0) return null
+    score += at === 0 ? 3 : /[\s/#_.-]/.test(haystack.charAt(at - 1)) ? 2 : 1
+  }
+  return score
+}
+
+const refOf = (repo, num) => `${repo}#${num}`
+
+/** The pull requests the palette knows: what waits on you, what finished recently, then the open tabs; each once. */
+export function palettePulls(inbox, tabs) {
+  const seen = new Map()
+  const add = (repo, num, titleText, item) => {
+    if (typeof repo !== 'string' || githubUrl(repo, num) === null) return
+    const key = refOf(repo, num)
+    const known = seen.get(key)
+    if (known === undefined)
+      seen.set(key, { repo, number: num, title: titleText, item, waiting: false })
+  }
+  const waitingKeys = new Set()
+  for (const i of inbox?.needsYou ?? []) {
+    add(i.repo, i.number, i.title, i)
+    if (i.repo !== null) waitingKeys.add(refOf(i.repo, i.number))
+  }
+  for (const i of inbox?.recent ?? []) add(i.repo, i.number, i.title, i)
+  for (const t of tabs) add(t.repo, t.number, null, null)
+  return [...seen.values()].map((p) => ({
+    ...p,
+    waiting: waitingKeys.has(refOf(p.repo, p.number)),
+  }))
+}
+
+/**
+ * The palette's results for a query, in sections: pull requests, then (for the target) the actions that exist, then
+ * the views. `context` is `{ inbox, tabs, route, pull, selected }`: the frame's inbox reply, the open tabs, the route
+ * on screen, the pull request page's document when it is on screen, and the selected row on a group's page. The target
+ * of the actions is the pull request on screen, else the selected row, else (when something was typed) the first match.
+ * Each item says what choosing it does (`run`); an action's run is only ever a request to confirm it.
+ */
+export function paletteResults(context, query) {
+  const pulls = palettePulls(context.inbox, context.tabs)
+  const q = String(query).trim()
+  const ranked = pulls
+    .map((p, order) => ({
+      p,
+      order,
+      score: q === '' ? 0 : matchScore(q, `${refOf(p.repo, p.number)} ${p.title ?? ''}`),
+    }))
+    .filter((r) => r.score !== null)
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .slice(0, PALETTE_PULLS)
+    .map(({ p }) => ({
+      id: `pull:${refOf(p.repo, p.number)}`,
+      kind: 'pull',
+      repo: p.repo,
+      number: p.number,
+      label: p.title,
+      item: p.item,
+      run: { kind: 'go', hash: pullHref(p.repo, p.number) },
+    }))
+  const on = context.route?.name === 'pull' ? context.route : null
+  let target = null
+  let fromMatch = false
+  if (on !== null) {
+    const known = pulls.find((p) => p.repo === on.repo && p.number === on.number)
+    const waiting =
+      context.pull?.notifications?.some((n) => n.waiting === true) ?? known?.waiting ?? false
+    target = { repo: on.repo, number: on.number, waiting, draft: context.pull?.draft != null }
+  } else if (context.selected != null) {
+    target = {
+      repo: context.selected.repo,
+      number: context.selected.number,
+      waiting: true,
+      draft: false,
+    }
+  } else if (q !== '' && ranked.length > 0) {
+    const first = ranked[0]
+    fromMatch = true
+    const known = pulls.find((p) => p.repo === first.repo && p.number === first.number)
+    target = {
+      repo: first.repo,
+      number: first.number,
+      waiting: known?.waiting === true,
+      draft: false,
+    }
+  }
+  const actions = []
+  let actionTitle = 'Actions'
+  if (target !== null && githubUrl(target.repo, target.number) !== null) {
+    const ref = refOf(target.repo, target.number)
+    const pullData = { repo: target.repo, number: String(target.number) }
+    const act = (kind, label) => {
+      const action = parseAction({ action: kind, ...pullData })
+      return action === null
+        ? null
+        : { id: `action:${kind}`, kind: 'action', label, run: { kind: 'confirm', action } }
+    }
+    actions.push(
+      {
+        id: 'action:open',
+        kind: 'action',
+        label: 'Open in GitHub',
+        run: { kind: 'open', url: githubUrl(target.repo, target.number) },
+      },
+      act('review-again', 'Review again'),
+      target.waiting ? act('dismiss', 'Dismiss from my inbox') : null,
+      target.draft ? act('post-draft', 'Post the draft') : null,
+    )
+    actionTitle = `For ${ref}`
+  }
+  const sections = [
+    { title: 'Pull requests', items: ranked },
+    {
+      title: actionTitle,
+      items: actions.filter(
+        (a) => a !== null && (q === '' || fromMatch || matchScore(q, a.label) !== null),
+      ),
+    },
+    {
+      title: 'Go to',
+      items: PALETTE_VIEWS.filter(([label]) => q === '' || matchScore(q, label) !== null).map(
+        ([label, hash]) => ({
+          id: `view:${hash}`,
+          kind: 'view',
+          label,
+          run: { kind: 'go', hash },
+        }),
+      ),
+    },
+  ].filter((s) => s.items.length > 0)
+  return { sections, items: sections.flatMap((s) => s.items) }
+}
+
+/**
+ * What choosing an item does, as data for the page: `go` (change the address), `open` (a pull request on GitHub, in a
+ * new tab) or `confirm` (the page asks the same confirmation as the button of that action; nothing is requested until
+ * the owner confirms). The palette never makes a request of its own.
+ */
+export function runItem(item) {
+  if (item.run.kind === 'confirm') return { kind: 'confirm', action: item.run.action }
+  return item.run
+}
+
+/** The selected index after a key: arrows wrap, Home and End jump; any other key leaves it (null). */
+export function movePalette(index, key, count) {
+  if (count < 1) return null
+  switch (key) {
+    case 'ArrowDown':
+      return (index + 1) % count
+    case 'ArrowUp':
+      return (index - 1 + count) % count
+    case 'Home':
+      return 0
+    case 'End':
+      return count - 1
+    default:
+      return null
+  }
+}
+
+/** The palette's list drawn from its results; the item at `index` is the selected option. */
+export function paletteView(results, index) {
+  let at = 0
+  if (results.items.length === 0) return [h('p', { class: 'palette-none' }, 'Nothing matches.')]
+  return results.sections.map((section) =>
+    h(
+      'div',
+      { class: 'palette-section', role: 'group', 'aria-label': section.title },
+      h('h3', {}, section.title),
+      section.items.map((item) => {
+        const mine = at++
+        return h(
+          'div',
+          {
+            id: `palette-opt-${mine}`,
+            class: mine === index ? 'palette-item on' : 'palette-item',
+            role: 'option',
+            'aria-selected': mine === index ? 'true' : 'false',
+            'data-palette': item.id,
+          },
+          item.kind === 'pull'
+            ? [
+                h('span', { class: 'mono' }, pullLabel(item.repo, item.number)),
+                h('span', { class: 'palette-title' }, item.label ?? ''),
+                item.item === null ? null : kindTag(item.item.kind, item.item.counts),
+              ]
+            : h('span', { class: 'palette-title' }, item.label),
+        )
+      }),
+    ),
+  )
+}
+
+/** The key hints at the bottom of the palette. */
+export const PALETTE_HINTS = '↑ ↓ move · Enter run · Esc close'
+
+/** What the live region says as the results change. */
+export const paletteWords = (count) =>
+  count === 0 ? 'No results.' : `${plural(count, 'result', 'results')}.`

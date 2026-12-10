@@ -14,7 +14,6 @@
 import {
   actionOutcome,
   actionRequest,
-  activityView,
   bannerText,
   confirmView,
   NeedsOpen,
@@ -38,7 +37,6 @@ import {
   openTab,
   owlState,
   owlWords,
-  PALETTE_SOON,
   noticeLifetime,
   parseAction,
   parseClose,
@@ -46,7 +44,6 @@ import {
   parseTab,
   refreshFailed,
   refreshSucceeded,
-  settingsView,
   sidebarView,
   signatureOf,
   statusBarView,
@@ -55,9 +52,21 @@ import {
   tabRef,
   toDom,
   topActionsView,
-  usageView,
 } from './render.js'
 import { pullView } from './pull.js'
+import {
+  activityView,
+  chooseActivityChip,
+  movePalette,
+  newActivityUi,
+  PALETTE_HINTS,
+  paletteResults,
+  paletteView,
+  paletteWords,
+  runItem,
+  settingsView,
+  usageView,
+} from './screens.js'
 import { chooseList, homeView, newHomeUi, setMenu, toggleGroup } from './home.js'
 import {
   chooseChip,
@@ -67,6 +76,7 @@ import {
   keyAction,
   needsYouView,
   newListsUi,
+  selectedRow,
   selectionWords,
   selectRow,
   settleUi,
@@ -80,8 +90,8 @@ const NEEDS_OPEN =
 const COPIED_LIFETIME_MS = 5000
 const VIEWS = {
   home: (doc, now) => homeView(doc, now, homeUi),
-  activity: activityView,
-  usage: usageView,
+  activity: (doc, now) => activityView(doc, now, activityUi),
+  usage: (doc, now) => usageView(doc, now, lastInbox),
   settings: (doc) => settingsView(doc),
   next: (_doc, _now, route) => comesNextView(route),
   pull: (doc, now) => pullView(doc, now, tab),
@@ -119,12 +129,14 @@ let tab = 'detail'
 let homeUi = newHomeUi()
 // The list screens' chips, selected row and open menu; reset whenever the address changes, kept for the life of the page only.
 let listsUi = newListsUi(null)
+// Activity's chips; reset whenever the address changes, kept for the life of the page only.
+let activityUi = newActivityUi()
 let last = null
 let state = newRefreshState()
 
 /** What decides whether the screen must be drawn again: its data, the minute, the tab and what the page remembers. */
 const screenSignature = (data, now) =>
-  `${signatureOf(data, now)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}`
+  `${signatureOf(data, now)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}`
 
 /** One action's request: a fixed JSON body, the session cookie, nothing else from the page. */
 async function post(path, body) {
@@ -294,6 +306,7 @@ async function render({ moveFocus, manual, quiet = false }) {
     const now = Date.now()
     tab = tabAfterLoad(last, hash, tab)
     if (LIST_SCREENS.includes(route.name)) listsUi = settleUi(listsUi, data)
+    if (inbox !== null) lastInbox = inbox
     const signature = screenSignature(data, now)
     markNav(route.name)
     document.title = `${route.title} - PRowlet`
@@ -336,6 +349,7 @@ async function navigate() {
   shown = null
   last = null
   listsUi = newListsUi(parseRoute(location.hash))
+  activityUi = newActivityUi()
   copyField.hidden = true
   showNotice(null)
   await render({ moveFocus: navigation.next(), manual: false })
@@ -441,6 +455,18 @@ function changeLists(change) {
   return true
 }
 
+/** Chooses a chip on Activity from the data already read; nothing is requested. */
+function changeActivity(change) {
+  if (last === null || last.route.name !== 'activity' || last.hash !== location.hash) return false
+  const next = change(activityUi, last.data)
+  if (next === activityUi) return false
+  activityUi = next
+  const now = Date.now()
+  show(VIEWS.activity(last.data, now), { moveFocus: false })
+  shown = screenSignature(last.data, now)
+  return true
+}
+
 /** Copies the pull request's GitHub address; when the clipboard refuses, shows it in a small read-only box to copy by hand. */
 async function copy(button) {
   const focusWas = document.activeElement
@@ -476,13 +502,103 @@ tabbar.addEventListener('click', (event) => {
   if (close instanceof HTMLElement) closeTabFor(close)
 })
 
-/** The hook for the command palette (jump to a pull request, run a command): until it exists, the page says so. */
-function openPalette() {
-  showNotice(PALETTE_SOON, COPIED_LIFETIME_MS)
+const palette = document.getElementById('palette')
+const paletteInput = document.getElementById('palette-input')
+const paletteList = document.getElementById('palette-list')
+document.getElementById('palette-keys').textContent = PALETTE_HINTS
+let paletteFrom = null
+let paletteShown = { items: [], sections: [] }
+let paletteIndex = 0
+let paletteRun = null
+
+/** What the palette searches: the frame's inbox, the open tabs, the screen on show and the selected row on a group's page. */
+function paletteContext() {
+  const route = parseRoute(location.hash)
+  const onScreen = last !== null && last.hash === location.hash ? last : null
+  const rows =
+    onScreen !== null && onScreen.route.name === 'group' ? visibleRows(onScreen.data, listsUi) : []
+  const selected = selectedRow(rows, listsUi.selected)
+  return {
+    inbox: lastInbox,
+    tabs,
+    route,
+    pull: onScreen !== null && onScreen.route.name === 'pull' ? onScreen.data : null,
+    selected: selected === null ? null : { repo: selected.repo, number: selected.number },
+  }
 }
+
+/** Draws the results for what is typed; the first one is selected. */
+function drawPalette(keepIndex = false) {
+  paletteShown = paletteResults(paletteContext(), paletteInput.value)
+  if (!keepIndex) paletteIndex = 0
+  paletteIndex = Math.min(paletteIndex, Math.max(0, paletteShown.items.length - 1))
+  paletteList.replaceChildren(
+    ...paletteView(paletteShown, paletteIndex).map((n) => toDom(document, n)),
+  )
+  paletteInput.setAttribute(
+    'aria-activedescendant',
+    paletteShown.items.length === 0 ? '' : `palette-opt-${paletteIndex}`,
+  )
+  paletteList.querySelector('.palette-item.on')?.scrollIntoView({ block: 'nearest' })
+}
+
+/** Opens the palette over the screen; focus goes to its search box and comes back to where it was when it closes. */
+function openPalette() {
+  if (palette.open || dialog.open || !signedIn) return
+  paletteFrom = document.activeElement
+  paletteInput.value = ''
+  paletteRun = null
+  palette.showModal()
+  drawPalette()
+  live.textContent = paletteWords(paletteShown.items.length)
+}
+
+/** Closes the palette with the chosen item to carry out once it is gone. */
+function choose(item) {
+  if (item === undefined) return
+  paletteRun = runItem(item)
+  palette.close('run')
+}
+palette.addEventListener('close', () => {
+  const from = paletteFrom
+  const run = paletteRun
+  paletteFrom = null
+  paletteRun = null
+  const key = from instanceof HTMLElement ? from.dataset.key : undefined
+  if (run === null) {
+    if (from instanceof HTMLElement && from.isConnected) from.focus()
+    else focusKey(key)
+    return
+  }
+  if (run.kind === 'go') location.hash = run.hash
+  else if (run.kind === 'open') window.open(run.url, '_blank', 'noopener,noreferrer')
+  else if (!gate.busy()) ask(run.action, key)
+})
+paletteInput.addEventListener('input', () => {
+  drawPalette()
+  live.textContent = paletteWords(paletteShown.items.length)
+})
+paletteInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    choose(paletteShown.items[paletteIndex])
+    return
+  }
+  const next = movePalette(paletteIndex, event.key, paletteShown.items.length)
+  if (next === null) return
+  event.preventDefault()
+  paletteIndex = next
+  drawPalette(true)
+})
+paletteList.addEventListener('click', (event) => {
+  const target =
+    event.target instanceof window.Element ? event.target.closest('[data-palette]') : null
+  if (target instanceof HTMLElement)
+    choose(paletteShown.items.find((item) => item.id === target.dataset.palette))
+})
 searchButton.addEventListener('click', openPalette)
 document.addEventListener('keydown', (event) => {
-  if (!isPaletteKey(event, { dialogOpen: dialog.open })) return
+  if (!isPaletteKey(event, { dialogOpen: dialog.open || palette.open })) return
   event.preventDefault()
   openPalette()
 })
@@ -563,6 +679,10 @@ screen.addEventListener('click', (event) => {
     return
   }
   const chipButton = target?.closest('button[data-chip]')
+  if (chipButton instanceof HTMLElement && last?.route.name === 'activity') {
+    changeActivity((ui, doc) => chooseActivityChip(ui, chipButton.dataset.chip, doc))
+    return
+  }
   if (chipButton instanceof HTMLElement) {
     changeLists((ui, doc) => chooseChip(ui, chipButton.dataset.chip, doc))
     return

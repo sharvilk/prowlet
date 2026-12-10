@@ -41,6 +41,7 @@ const ATTRIBUTES = new Set([
   'data-fold',
   'data-row',
   'data-chip',
+  'data-palette',
   'open',
   'aria-expanded',
   'aria-pressed',
@@ -216,7 +217,7 @@ export function reviewWords(review) {
   return null
 }
 
-const ATTEMPT_WORDS = { done: 'Finished', failed: 'Failed', stopped: 'Stopped' }
+export const ATTEMPT_WORDS = { done: 'Finished', failed: 'Failed', stopped: 'Stopped' }
 
 /**
  * A pull request's name as a link to its screen here; plain text when it cannot be a link. `key` is the link's
@@ -688,10 +689,6 @@ function isMac() {
   return typeof nav?.platform === 'string' && /^mac/i.test(nav.platform)
 }
 
-/** What the search button and the keyboard shortcut say until the command palette exists. */
-export const PALETTE_SOON =
-  'Jumping to a pull request and running a command from here comes in a later version.'
-
 /**
  * The owl's state, from the inbox reply: `problem` when reviewing cannot run (the service is stopped, reviews are held
  * after failing in a row, the usage limit is on, or an administrator switched Claude off), `paused`, `reviewing`,
@@ -867,7 +864,7 @@ export function comesNextView(route) {
 }
 
 /** A time of day with its zone's short name, in the browser's own zone: "15:05 PST". */
-function clockWithZone(ms) {
+export function clockWithZone(ms) {
   return new Date(ms).toLocaleTimeString('en-US', {
     hour: '2-digit',
     minute: '2-digit',
@@ -1020,251 +1017,6 @@ export async function copyLink(url, writeText) {
     }
   }
   return { copied: false, say: COPY_FAILED }
-}
-
-// ---------------------------------------------------------------------------------------------
-// activity, usage, settings
-
-/** The Activity screen from `/api/activity`. */
-export function activityView(doc, now) {
-  return [
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, 'Activity'),
-    panel(
-      'act-h',
-      'History',
-      null,
-      doc.activity.length === 0
-        ? h('p', { class: 'panel-text quiet' }, 'Nothing has happened yet.')
-        : h(
-            'ul',
-            { class: 'list act' },
-            doc.activity.map((a) =>
-              h(
-                'li',
-                { class: 'act-row' },
-                h('span', { class: 'when' }, timeNode(a.at, now, undefined, true)),
-                h(
-                  'span',
-                  { class: 'rr' },
-                  a.repo === null ? null : [pullName(a.repo, a.number, `act-${a.id}`), ' '],
-                  a.detail,
-                ),
-              ),
-            ),
-          ),
-      doc.truncated ? h('p', { class: 'panel-text quiet' }, OLDER_NOT_SHOWN) : null,
-    ),
-  ]
-}
-
-function totalsRow(label, t) {
-  const tokens = t.outputTokens === null ? 'not reported' : number(t.outputTokens)
-  const cost = t.costUsd === null ? 'not reported' : dollars(t.costUsd)
-  return h(
-    'tr',
-    {},
-    h('th', { scope: 'row' }, label),
-    h('td', {}, plural(t.attempts, 'attempt', 'attempts')),
-    h('td', {}, tokens),
-    h('td', {}, cost),
-  )
-}
-
-/**
- * A stable key for each attempt row. The rows carry no id, so the key is what names an attempt: pull request, attempt
- * number and time. A new attempt is added at the top and shifts every position, but not these keys. Two rows with the
- * same three values (not seen in practice) are told apart by their order among the equals.
- */
-export function attemptKeys(attempts) {
-  const seen = new Map()
-  return attempts.map((a) => {
-    const base = `use-${a.repo}#${a.number}-${a.attempt}-${a.at}`
-    const count = seen.get(base) ?? 0
-    seen.set(base, count + 1)
-    return count === 0 ? base : `${base}-${count}`
-  })
-}
-
-/** The Usage screen from `/api/usage`. */
-export function usageView(doc, now) {
-  const keys = attemptKeys(doc.attempts)
-  return [
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, 'Usage'),
-    h(
-      'p',
-      { class: 'quiet' },
-      'What reviews used of your Claude. Dollars are what the same use would cost at API prices, not a bill.',
-    ),
-    panel(
-      'tot-h',
-      'Totals',
-      null,
-      h(
-        'div',
-        { class: 'tw' },
-        h(
-          'table',
-          {},
-          h(
-            'thead',
-            {},
-            h(
-              'tr',
-              {},
-              ['Period', 'Attempts', 'Output tokens', 'API-equivalent cost'].map((c) =>
-                h('th', { scope: 'col' }, c),
-              ),
-            ),
-          ),
-          h(
-            'tbody',
-            {},
-            totalsRow('Today', doc.totals.today),
-            totalsRow('Last 7 days', doc.totals.last7Days),
-            totalsRow(`Last ${doc.windowDays} days`, doc.totals.last30Days),
-          ),
-        ),
-      ),
-    ),
-    panel(
-      'att-h',
-      'Attempts',
-      null,
-      doc.attempts.length === 0
-        ? h('p', { class: 'panel-text quiet' }, 'No review has run in this period.')
-        : h(
-            'div',
-            { class: 'tw' },
-            h(
-              'table',
-              {},
-              h(
-                'thead',
-                {},
-                h(
-                  'tr',
-                  {},
-                  [
-                    'When',
-                    'Pull request',
-                    'Attempt',
-                    'Result',
-                    'Output tokens',
-                    'API-equivalent cost',
-                  ].map((c) => h('th', { scope: 'col' }, c)),
-                ),
-              ),
-              h(
-                'tbody',
-                {},
-                doc.attempts.map((a, row) =>
-                  h(
-                    'tr',
-                    {},
-                    h('td', {}, timeNode(a.at, now, undefined, true)),
-                    h('td', {}, pullName(a.repo, a.number, keys[row])),
-                    h('td', {}, String(a.attempt)),
-                    h('td', {}, ATTEMPT_WORDS[a.outcome] ?? 'Unknown'),
-                    h(
-                      'td',
-                      {},
-                      a.totals.outputTokens === null
-                        ? 'not reported'
-                        : number(a.totals.outputTokens),
-                    ),
-                    h(
-                      'td',
-                      {},
-                      a.totals.costUsd === null ? 'not reported' : dollars(a.totals.costUsd),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      doc.truncated
-        ? h(
-            'p',
-            { class: 'panel-text quiet' },
-            `${OLDER_NOT_SHOWN} The totals above count all of them.`,
-          )
-        : null,
-    ),
-  ]
-}
-
-const yesNo = (value) => (value ? 'On' : 'Off')
-const orNone = (value, none) =>
-  value === null || value === undefined || value === '' ? none : String(value)
-
-function group(id, title, rows) {
-  return panel(
-    id,
-    title,
-    null,
-    h(
-      'dl',
-      { class: 'summary' },
-      rows.map(([term, value]) => h('div', {}, h('dt', {}, term), h('dd', {}, value))),
-    ),
-  )
-}
-
-/** The Settings screen from `/api/settings`: shown, never changed. */
-export function settingsView(doc) {
-  const repos = doc.watch.repos.map((r) => {
-    const parts = [
-      r.publish === null ? null : `publish ${r.publish}`,
-      r.approve === null ? null : `approve ${yesNo(r.approve).toLowerCase()}`,
-      r.teams === null ? null : `team requests ${yesNo(r.teams).toLowerCase()}`,
-    ].filter((p) => p !== null)
-    return [r.pattern, parts.length === 0 ? 'default settings' : parts.join(', ')]
-  })
-  return [
-    h('h1', { id: 'title', tabindex: '-1', 'data-key': 'title', class: 'page' }, 'Settings'),
-    h('p', { class: 'big' }, 'Change settings in the terminal.'),
-    h('p', { class: 'quiet' }, 'This window only shows them; it never changes a setting.'),
-    group('s-acct', 'Account', [['GitHub account', doc.account]]),
-    group('s-watch', 'What PRowlet watches', [
-      [
-        'Repositories',
-        doc.watch.allow === 'all'
-          ? 'Every repository where your review is requested'
-          : 'Only the ones listed below',
-      ],
-      ...(repos.length === 0 ? [['Listed repositories', 'None']] : repos),
-      ['Skipped labels', orNone(doc.watch.skipLabels.join(', '), 'None')],
-      ['Skipped authors', orNone(doc.watch.skipAuthors.join(', '), 'None')],
-      ['Safety-net search', `every ${doc.watch.safetyNetMinutes} minutes`],
-    ]),
-    group('s-sched', 'Schedule', [
-      ['Time zone', doc.schedule.timeZone],
-      ['Reviews per day', orNone(doc.schedule.dailyCap, 'No limit')],
-      ['Quiet hours', orNone(doc.schedule.quietHours, 'None')],
-      ['Wait while a Claude Code session is open', yesNo(doc.schedule.waitForInteractive)],
-      [
-        'When open sessions cannot be detected',
-        doc.schedule.whenInteractiveUnknown === 'wait' ? 'Wait' : 'Run',
-      ],
-      [
-        'Spend limit per review',
-        doc.schedule.reviewBudgetUsd === null ? 'None' : dollars(doc.schedule.reviewBudgetUsd),
-      ],
-      ['Model', orNone(doc.schedule.reviewModel, 'Your Claude default')],
-    ]),
-    group('s-notify', 'Notifications', [
-      ['Desktop notifications', yesNo(doc.notify.macos)],
-      ['Webhook', doc.notify.webhook ? 'Set' : 'Not set'],
-    ]),
-    group('s-other', 'Other', [
-      [
-        'Clone store size limit',
-        doc.clonesMaxGib === null ? 'No limit' : `${doc.clonesMaxGib} GiB`,
-      ],
-      ['Window port', String(doc.windowPort)],
-      ...doc.other.map((line) => ['Set', line]),
-    ]),
-  ]
 }
 
 /** A one-paragraph screen: a title and a sentence. */

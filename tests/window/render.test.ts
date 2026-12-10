@@ -121,7 +121,6 @@ type Render = {
   tabBarView(hash: string, tabs?: Ref[]): Node[]
   MAX_TABS: number
   MAX_SIDE_REPOS: number
-  PALETTE_SOON: string
   tabRef(route: unknown): Ref | null
   openTab(tabs: Ref[], ref: Ref): Ref[]
   closeTab(tabs: Ref[], ref: Ref, active: Ref | null): { tabs: Ref[]; go: string | null }
@@ -149,7 +148,8 @@ before(async () => {
   const shared = await import(pathToFileURL(join(FOLDER, 'render.js')).href)
   const home = await import(pathToFileURL(join(FOLDER, 'home.js')).href)
   const pull = await import(pathToFileURL(join(FOLDER, 'pull.js')).href)
-  render = { ...shared, ...home, ...pull } as Render
+  const screens = await import(pathToFileURL(join(FOLDER, 'screens.js')).href)
+  render = { ...shared, ...home, ...pull, ...screens } as Render
 })
 
 const doc: Doc = {
@@ -391,6 +391,8 @@ describe('outside text is text', () => {
     const usage = render.usageView(
       {
         windowDays: 30,
+        daily: [],
+        passes: [],
         totals: { today: t(), last7Days: t(), last30Days: t() },
         attempts: [
           { at: ago(1000), repo: HOSTILE, number: 2, attempt: 1, outcome: 'done', totals: t() },
@@ -768,6 +770,8 @@ describe('the screens', () => {
       render.usageView(
         {
           windowDays: 30,
+          daily: [],
+          passes: [],
           totals: {
             today: { ...t(), outputTokens: null, costUsd: null },
             last7Days: t(),
@@ -787,7 +791,7 @@ describe('the screens', () => {
         NOW,
       ),
     )
-    assert.equal(elements.filter((e) => e.name === 'table').length, 2)
+    assert.equal(elements.filter((e) => e.name === 'table').length, 1)
     assert.ok(elements.some((e) => e.name === 'th' && e.attrs['scope'] === 'col'))
     const all = texts.join('|')
     assert.ok(all.includes('not reported'))
@@ -1250,6 +1254,8 @@ describe('keyboard focus survives a redraw: every focusable thing in a screen ha
       render.usageView(
         {
           windowDays: 30,
+          daily: [],
+          passes: [],
           totals: { today: t(), last7Days: t(), last30Days: t() },
           attempts: [
             { at: ago(1), repo: 'acme/api', number: 2, attempt: 1, outcome: 'done', totals: t() },
@@ -1288,11 +1294,11 @@ describe('keyboard focus survives a redraw: every focusable thing in a screen ha
     const before = keysOf(render.activityView({ activity: [row(3), row(2), row(1)] }, NOW))
     const after = keysOf(render.activityView({ activity: [row(4), row(3), row(2), row(1)] }, NOW))
     assert.deepEqual(
-      before.filter((k) => k !== 'title'),
+      before.filter((k) => k !== 'title' && !k.startsWith('chip-')),
       ['act-3', 'act-2', 'act-1'],
     )
     assert.deepEqual(
-      after.filter((k) => k !== 'title'),
+      after.filter((k) => k !== 'title' && !k.startsWith('chip-')),
       ['act-4', 'act-3', 'act-2', 'act-1'],
     )
   })
@@ -1312,6 +1318,8 @@ describe('keyboard focus survives a redraw: every focusable thing in a screen ha
         render.usageView(
           {
             windowDays: 30,
+            daily: [],
+            passes: [],
             totals: { today: t(), last7Days: t(), last30Days: t() },
             attempts: rows.map((row) => ({ ...row, outcome: 'done', totals: t() })),
           },
@@ -2335,17 +2343,17 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       assert.deepEqual(render.topActionsView(null), [])
     })
 
-    it('has a search button that, until the palette exists, says what comes later', () => {
+    it('has a search button that opens the palette, and a palette dialog in the page', () => {
       const html = readFileSync(join(FOLDER, 'index.html'), 'utf8')
       assert.match(
         html,
         /id="search"[^>]*>\s*<span>Jump to a pull request or run a command<\/span>\s*<kbd>/,
       )
       const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
-      assert.match(app, /function openPalette\(\) \{\s*showNotice\(PALETTE_SOON/)
+      assert.match(app, /function openPalette\(\) \{/)
       assert.match(app, /searchButton\.addEventListener\('click', openPalette\)/)
-      assert.match(app, /isPaletteKey\(event, \{ dialogOpen: dialog\.open \}\)/)
-      assert.match(render.PALETTE_SOON, /later version/)
+      assert.match(app, /isPaletteKey\(event, \{ dialogOpen: dialog\.open \|\| palette\.open \}\)/)
+      assert.match(html, /<dialog id="palette"/)
     })
   })
 
@@ -2640,6 +2648,8 @@ describe('what each state says, in words (the case map in src/window/README.md)'
   const said = (nodes: Node[]): string => build(nodes).texts.join('|')
   const usageDoc = (over: Record<string, unknown> = {}) => ({
     windowDays: 30,
+    daily: [],
+    passes: [],
     totals: { today: t(), last7Days: t(), last30Days: t() },
     attempts: [],
     truncated: false,
@@ -2666,7 +2676,7 @@ describe('what each state says, in words (the case map in src/window/README.md)'
         NOW,
       ),
     )
-    assert.match(one, /\|1 attempt\|/)
+    assert.match(one, /· 1 attempt ·/)
     assert.doesNotMatch(one, /1 attempts/)
     for (const [n, words] of [
       [0, '0 attempts'],
