@@ -46,8 +46,13 @@ const DENIED = new Set([
 
 const hash = (word: string): string => createHash('sha256').update(word.toLowerCase()).digest('hex')
 
+// Invented names that stand in for the denied ones when the spelling rules are proved below. They are spelled out on
+// purpose: they name nothing real.
+const CONTROL = new Set(['fennel_works', 'fennelworks', 'fennelworks-agent', 'quill-k'].map(hash))
+
 const hashed = new Map<string, boolean>()
-const isDenied = (candidate: string): boolean => {
+const isDenied = (candidate: string, names: Set<string>): boolean => {
+  if (names !== DENIED) return names.has(hash(candidate))
   let known = hashed.get(candidate)
   if (known === undefined) {
     known = DENIED.has(hash(candidate))
@@ -56,13 +61,13 @@ const isDenied = (candidate: string): boolean => {
   return known
 }
 
-/** The denied names in a text, by every spelling the rules above join. */
-function deniedWords(text: string): string[] {
+/** The names of a set found in a text, by every spelling the rules above join. */
+function deniedWords(text: string, names: Set<string> = DENIED): string[] {
   const found: string[] = []
   for (const word of text.split(/[^A-Za-z0-9_-]+/)) {
     if (word === '') continue
     for (const part of [word, ...word.split('-')])
-      if (part !== '' && isDenied(part)) found.push(part)
+      if (part !== '' && isDenied(part, names)) found.push(part)
   }
   // a run of word pieces: separated by one space, dot, underscore or hyphen only, so a sentence break ends it
   for (const run of text.match(/[A-Za-z0-9]+(?:[ ._-][A-Za-z0-9]+)*/g) ?? []) {
@@ -75,7 +80,7 @@ function deniedWords(text: string): string[] {
         const window = pieces.slice(start, start + size)
         for (const joiner of size === 1 ? [''] : JOINERS) {
           const candidate = window.join(joiner)
-          if (isDenied(candidate)) found.push(candidate)
+          if (isDenied(candidate, names)) found.push(candidate)
         }
       }
     }
@@ -110,42 +115,29 @@ describe('the design mockups sample names', () => {
     assert.deepEqual(hits, [])
   })
 
-  it('are a list of 64-character hashes; the control below cannot exercise each one, because the names are not stored', () => {
-    // The control builds only some names from pieces at run time. The others are known only by their hashes, so a
-    // spelling rule is proved on the names above and applies to every hash the same way.
+  it('are a list of 64-character hashes', () => {
     assert.ok(DENIED.size >= 11)
     for (const entry of DENIED) assert.match(entry, /^[0-9a-f]{64}$/)
   })
 
-  it('are told apart from the synthetic names the fixtures use', () => {
-    // Every word below is built at run time from pieces so this file never holds a denied name; the first group is
-    // denied, the second is what fixtures use and must pass.
-    const denied = ['server' + '_pray', 'pray' + 'com', 'pray' + 'com-agent[bot]', 'maria' + '-k']
-    for (const word of denied)
-      assert.ok(deniedWords(`a comment about ${word} here`).length > 0, word)
-    // every spelling of the one name that is a hyphenated pair
-    const spellings = [
-      'maria' + '-k',
-      'maria' + 'K',
-      'Maria' + 'K',
-      'maria' + ' k',
-      'maria' + '.k',
-      'maria' + '_k',
-    ]
-    for (const spelling of spellings)
-      assert.ok(deniedWords(`see ${spelling}, thanks`).length > 0, spelling)
-    assert.ok(deniedWords('x ' + 'server' + 'Pray' + ' y').length > 0, 'a camelCase pair')
-    assert.deepEqual(deniedWords('maria. K is not it'), [], 'a sentence break ends a run')
-    assert.ok(deniedWords('see Pray' + 'Com/x'.toLowerCase()).length > 0, 'case does not matter')
+  it('are found by every spelling the rules join, proved on invented names', () => {
+    for (const word of ['fennel_works', 'fennelworks', 'fennelworks-agent[bot]', 'quill-k'])
+      assert.ok(deniedWords(`a comment about ${word} here`, CONTROL).length > 0, word)
+    for (const spelling of ['quill-k', 'quillK', 'QuillK', 'quill k', 'quill.k', 'quill_k'])
+      assert.ok(deniedWords(`see ${spelling}, thanks`, CONTROL).length > 0, spelling)
+    assert.ok(deniedWords('x fennelWorks y', CONTROL).length > 0, 'a camelCase pair')
+    assert.ok(deniedWords('see FennelWorks/x', CONTROL).length > 0, 'case does not matter')
+    assert.deepEqual(deniedWords('quill. K is not it', CONTROL), [], 'a sentence break ends a run')
     for (const ok of [
       'acme/api#412',
       'acme/web',
       'octocat',
       'dependabot[bot]',
-      'pray',
-      'servers',
+      'fennel',
+      'works',
       'a-b-c',
     ]) {
+      assert.deepEqual(deniedWords(ok, CONTROL), [], ok)
       assert.deepEqual(deniedWords(ok), [], ok)
     }
   })
