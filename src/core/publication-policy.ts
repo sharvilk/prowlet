@@ -344,7 +344,8 @@ function loweredHoldsOf(approval: PolicyInput['approval'] | null): boolean {
 
 /**
  * Whether a REVISE whose findings above a nit are all minors may still approve under the mode: no major or blocker,
- * no security finding, no finding from the intent lens, no open question, nothing the verifier dropped that holds an
+ * no security finding, no intent finding (from the intent lens, or tagged by any pass as an unmet claim), no open
+ * question, nothing the verifier dropped that holds an
  * approval and no lowered finding that holds one; `balanced` also needs at most `MAX_APPROVED_MINORS` minors. This
  * is the review's part of the answer: the approval gates and the repository's other settings come before it.
  */

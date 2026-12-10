@@ -22,7 +22,8 @@
 //                   blockingMinors / blockingMajors / blockingSecurity / blockingIntent
 //                               `blocking` split by what an approval mode needs to know, counted after folding: an
 //                               entry that absorbed others counts as the most serious of itself and them (a security
-//                               finding, then an intent finding, then a major or blocker, then a minor), so folding
+//                               finding, then an intent finding (from the intent lens, or from any pass with the
+//                               `claim` tag: the change does not do what the pull request says), then a major or blocker, then a minor), so folding
 //                               never hides a finding from the mode
 //                   findings    with `fold_duplicates` (on by default) findings the cross-examiner called the same
 //                               problem, in one file or several, are one entry in these lists (the others are named by
@@ -109,10 +110,14 @@ function notOpenedOf(panel: PanelResult): string[] {
 type Weight = 'security' | 'intent' | 'major' | 'minor'
 const WEIGHTS: readonly Weight[] = ['security', 'intent', 'major', 'minor']
 
-/** What an approval mode sees in one finding: a security finding (one in the security category, or one the security lens reported) first, then one from the intent lens, then a major or blocker, then a minor. */
+/**
+ * What an approval mode sees in one finding: a security finding (one in the security category, or one the security
+ * lens reported) first, then one from the intent lens or tagged as an unmet claim of the pull request's text, then a
+ * major or blocker, then a minor.
+ */
 function weightOf(finding: PanelFinding): Weight {
   if (finding.category === 'security' || finding.lens === 'security') return 'security'
-  if (finding.lens === 'intent') return 'intent'
+  if (finding.lens === 'intent' || finding.claim === true) return 'intent'
   return finding.severity === 'major' || finding.severity === 'blocker' ? 'major' : 'minor'
 }
 

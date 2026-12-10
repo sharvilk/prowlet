@@ -10,6 +10,12 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Changed
+
+- A finding that says the change does not do, or only partly does, what the pull request's title, description or
+  commit messages claim now blocks a balanced approval whichever pass reported it, not only the intent lens. Every
+  finder tags such a finding, and a folded entry counts as one if any member is.
+
 ### Fixed
 
 - A list that was cut now says so: Recent on Home (more than 10 finished reviews in a day), Activity (200 rows) and the
@@ -31,6 +37,11 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - Singular counts read right: "1 attempt" on Usage and in a given-up review's history, "1 review" in `prowlet status`.
 - `prowlet inbox` and the terminal UI's health line now say when the service stopped while a review was running, as
   `status` and the window do.
+
+### Docs
+
+- Signing in to Claude is a Claude subscription (a seat) only: Anthropic API keys, Amazon Bedrock and Google Vertex are
+  not supported, and PRowlet keeps those credentials out of every review's environment.
 
 ## [0.1.0-beta.10] - 2026-12-09
 

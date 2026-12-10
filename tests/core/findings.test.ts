@@ -158,6 +158,23 @@ describe('validateFindings: shape', () => {
   })
 })
 
+describe('validateFindings: the claim tag', () => {
+  it('keeps claim true only for the value true, and false for anything else or nothing', () => {
+    const claimOf = (value: unknown): boolean | undefined => {
+      const r = run(rawFinding('f1', { claim: value }))
+      assert.ok(r.ok)
+      return r.ok ? r.value.findings[0]?.claim : undefined
+    }
+    assert.equal(claimOf(true), true)
+    for (const value of [false, 'true', 1, null, [true], {}, 'yes']) {
+      assert.equal(claimOf(value), false, `claim ${JSON.stringify(value)} is false`)
+    }
+    const none = run(rawFinding('f1'))
+    assert.ok(none.ok)
+    assert.equal(none.ok ? none.value.findings[0]?.claim : undefined, false)
+  })
+})
+
 describe('validateFindings: anchoring to the diff', () => {
   const anchorOf = (over: Record<string, unknown>) => {
     const r = run(rawFinding('f1', over))
