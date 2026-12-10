@@ -17,6 +17,7 @@ import {
   ageShort,
   ageSpoken,
   buildMenuModel,
+  fitPull,
   shortReason,
   unreachableModel,
 } from '../../src/core/menubar-model.js'
@@ -319,7 +320,7 @@ describe('the status line', () => {
     )
   })
 
-  it('says the daily limit is reached, as the deck does, and it is not a problem', () => {
+  it('says the daily limit is reached, and it is not a problem', () => {
     const spent = { health: { today: { ...health().today, reviews: 10 } } }
     assert.equal(status(spent), 'Daily limit reached (10 of 10)')
     assert.equal(
@@ -426,7 +427,7 @@ describe('the status line', () => {
     assert.equal(titles(quiet)[0], 'Paused by you')
   })
 
-  it('says what holds reviews, in the deck words', () => {
+  it('says what holds reviews, in the menu wording', () => {
     assert.equal(status({ health: { paused: { by: 'you', since: null } } }), 'Paused by you')
     assert.equal(
       status({ health: { paused: { by: 'prowlet', since: null } } }),
@@ -551,7 +552,7 @@ describe('the words', () => {
     assert.ok([...shortReason('y'.repeat(200))].length <= 36)
   })
 
-  it('writes waits as the deck does', () => {
+  it('writes waits as `now`, minutes, hours, `yesterday`, days and weeks', () => {
     const minute = 60_000
     const cases: [number, string][] = [
       [0, 'now'],
@@ -697,7 +698,7 @@ describe('the length of a row', () => {
     }
   })
 
-  it('reaches the deck length by cutting the reason when the reason can spare it', () => {
+  it('reaches the target length of a row by cutting the reason when the reason can spare it', () => {
     const m = model({
       needsYou: [item({ number: 1, repo: 'a/b', why: 'y'.repeat(200) })],
     })
@@ -763,5 +764,70 @@ describe('the spoken name of a recent row', () => {
     const row = m.rows.find((r) => r.kind === 'item' && r.title.startsWith('Approved'))
     assert.ok(row?.kind === 'item')
     assert.equal(row.spoken, 'Approved: acme/auth, pull request 31, 12 minutes ago')
+  })
+})
+
+describe('a long owner or repository name', () => {
+  const status = (parts: Parameters<typeof inbox>[0], rest: Partial<MenuInput> = {}): string =>
+    titles(model(parts, rest))[0] as string
+  const owner39 = 'o'.repeat(39)
+  const longRepo = `acme/${'r'.repeat(95)}`
+  const longBoth = `${owner39}/${'r'.repeat(100)}`
+
+  it('shortens the repository first, keeping the owner when there is room, and the number always', () => {
+    assert.equal(fitPull('acme/api', 412, 30), 'acme/api #412')
+    const cut = fitPull(longRepo, 412, 30)
+    assert.equal([...cut].length, 30)
+    assert.ok(cut.startsWith('acme/…') && cut.endsWith('rrr #412'), cut)
+  })
+
+  it('keeps the end of the repository when the owner leaves no room', () => {
+    const cut = fitPull(longBoth, 7, 24)
+    assert.equal([...cut].length, 24)
+    assert.ok(cut.startsWith('…rrr') && cut.endsWith(' #7'), cut)
+  })
+
+  it('never lets a row pass 50 characters and always shows the number, the draft marker and the wait', () => {
+    for (const repo of [longRepo, longBoth, `${owner39}/api`]) {
+      const m = model({
+        needsYou: [
+          item({
+            kind: 'draft_ready',
+            why: NEEDS_YOU_SUMMARIES.gate_reasons,
+            repo,
+            number: 4821,
+            ageMs: 3 * 3_600_000,
+          }),
+        ],
+        recent: [item({ kind: 'approved', repo, number: 4821, ageMs: 600_000 })],
+      })
+      for (const row of m.rows) {
+        if (row.kind === 'separator') continue
+        assert.ok([...row.title].length <= ROW_HARD_MAX, row.title)
+      }
+      const needs = m.rows.find((r) => r.kind === 'item' && r.title.includes('draft ready'))
+      assert.ok(
+        needs?.kind === 'item' && needs.title.includes(' #4821') && needs.title.endsWith(' · 3 h'),
+        String(needs?.kind === 'item' && needs.title),
+      )
+      const recent = m.rows.find((r) => r.kind === 'item' && r.title.startsWith('Approved'))
+      assert.ok(
+        recent?.kind === 'item' &&
+          recent.title.includes(' #4821') &&
+          recent.title.endsWith(' · 10 min'),
+        String(recent?.kind === 'item' && recent.title),
+      )
+    }
+  })
+
+  it('caps the status line at 50 characters while it reviews such a repository', () => {
+    for (const repo of [longRepo, longBoth]) {
+      const line = status(
+        { health: { queue: { reviewing: 1, queued: 0, backlog: 0, failed: 0 } } },
+        { reviewing: [{ repo, number: 4821 }] },
+      )
+      assert.ok([...line].length <= ROW_HARD_MAX, line)
+      assert.ok(line.startsWith('Reviewing ') && line.endsWith(' #4821'), line)
+    }
   })
 })

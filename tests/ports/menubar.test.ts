@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,6 +10,7 @@ import {
   readdirSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -191,6 +193,48 @@ describe('swapIn', () => {
     assert.ok(existsSync(staged(state)))
   })
 
+  it('keeps the old app outside the build folder while the new one is moved in, and drops it after', async () => {
+    const { state, bundle } = made('swap-previous')
+    ours(bundle)
+    writeFileSync(join(bundle, 'old.txt'), 'old')
+    ours(staged(state))
+    await files.swapIn(state)
+    assert.equal(existsSync(join(state, 'menubar', 'previous', 'PRowlet.app')), false)
+  })
+
+  it('puts the old app back when the move of the new one fails', async () => {
+    const { state, bundle } = made('swap-undo')
+    ours(bundle)
+    writeFileSync(join(bundle, 'old.txt'), 'old')
+    ours(staged(state))
+    const build = join(state, 'menubar', 'build')
+    chmodSync(build, 0o500)
+    try {
+      await assert.rejects(files.swapIn(state), (error: Error) => error.name !== 'OldAppKept')
+    } finally {
+      chmodSync(build, 0o700)
+    }
+    assert.ok(existsSync(join(bundle, 'old.txt')), 'the old app is back where it was')
+    assert.equal(existsSync(join(state, 'menubar', 'previous', 'PRowlet.app')), false)
+  })
+
+  it('leaves the previous app alone, and clearBuild never reaches it', async () => {
+    const { state, bundle } = made('swap-kept')
+    const previous = join(state, 'menubar', 'previous', 'PRowlet.app')
+    ours(previous)
+    writeFileSync(join(previous, 'old.txt'), 'old')
+    mkdirSync(join(state, 'menubar', 'build'), { recursive: true })
+    writeFileSync(join(state, 'menubar', 'build', BUNDLE_MARKER), '')
+    await files.clearBuild(state)
+    assert.ok(existsSync(join(previous, 'old.txt')))
+    // The next swap puts a leftover old app back when nothing is in its place, and installs the new one over it.
+    ours(staged(state))
+    await files.swapIn(state)
+    assert.ok(existsSync(bundle))
+    assert.equal(existsSync(join(bundle, 'old.txt')), false, 'the new app replaced it')
+    assert.equal(existsSync(join(state, 'menubar', 'previous', 'PRowlet.app')), false)
+  })
+
   it('refuses a build folder that is a link', async () => {
     const { state } = made('swap-link')
     const target = join(scratch, 'swap-link-target')
@@ -207,11 +251,27 @@ describe('clearBuild', () => {
   it('deletes the build folder and nothing beside it', async () => {
     const { state } = made('clear')
     mkdirSync(join(state, 'menubar', 'build', 'PRowlet.app'), { recursive: true })
+    writeFileSync(join(state, 'menubar', 'build', BUNDLE_MARKER), '')
     writeFileSync(join(state, 'menubar', 'PRowlet.applescript'), 'source')
     await files.clearBuild(state)
     assert.equal(existsSync(join(state, 'menubar', 'build')), false)
     assert.ok(existsSync(join(state, 'menubar', 'PRowlet.applescript')))
     await files.clearBuild(state)
+  })
+
+  it('refuses a build folder PRowlet did not make, and leaves it', async () => {
+    const { state } = made('clear-foreign')
+    mkdirSync(join(state, 'menubar', 'build'), { recursive: true })
+    writeFileSync(join(state, 'menubar', 'build', 'mine.txt'), 'mine')
+    await assert.rejects(files.clearBuild(state), /not made by PRowlet/)
+    assert.ok(existsSync(join(state, 'menubar', 'build', 'mine.txt')))
+  })
+
+  it('deletes an empty build folder', async () => {
+    const { state } = made('clear-empty')
+    mkdirSync(join(state, 'menubar', 'build'), { recursive: true })
+    await files.clearBuild(state)
+    assert.equal(existsSync(join(state, 'menubar', 'build')), false)
   })
 
   it('refuses a build folder that is a link, and leaves its target alone', async () => {
@@ -222,6 +282,45 @@ describe('clearBuild', () => {
     symlinkSync(target, join(state, 'menubar', 'build'))
     await assert.rejects(files.clearBuild(state), /not a folder/)
     assert.ok(existsSync(join(target, 'keep.txt')))
+  })
+})
+
+describe('lock', () => {
+  const files = nodeAppletFiles({ tiles: TILES })
+
+  it('is held by one at a time and free again after release', async () => {
+    const { state } = made('lock')
+    const first = await files.lock(state)
+    assert.notEqual(first, null)
+    assert.equal(await files.lock(state), null, 'a second one is refused while the first holds it')
+    await first?.()
+    const again = await files.lock(state)
+    assert.notEqual(again, null)
+    await again?.()
+    assert.equal(existsSync(join(state, 'menubar', 'install.lock')), false)
+  })
+
+  it('is taken over from a process that is gone, and from a lock that is old', async () => {
+    const { state } = made('lock-stale')
+    const file = join(state, 'menubar', 'install.lock')
+    writeFileSync(file, '2147483646\n')
+    const gone = await files.lock(state)
+    assert.notEqual(gone, null)
+    await gone?.()
+    writeFileSync(file, `${process.pid}\n`)
+    const old = new Date(Date.now() - 3_600_000)
+    utimesSync(file, old, old)
+    const stale = await files.lock(state)
+    assert.notEqual(stale, null)
+    await stale?.()
+  })
+
+  it('does not remove a lock another process has taken since', async () => {
+    const { state } = made('lock-other')
+    const release = await files.lock(state)
+    writeFileSync(join(state, 'menubar', 'install.lock'), '1\n')
+    await release?.()
+    assert.ok(existsSync(join(state, 'menubar', 'install.lock')))
   })
 })
 

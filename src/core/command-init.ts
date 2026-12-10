@@ -17,7 +17,8 @@
 //     ▼
 //   (a live service is restarted when config.toml was written or changed, or when another PRowlet started it)
 //   running, or waiting for a foreground PRowlet to stop ─► on macOS, the menu bar owl is offered (default yes; --no-menubar
-//     or an "n" skips it, and a failure there is told but never fails init) ─► exit 0
+//     or an "n" skips it; it is not offered again once installed and current, nor after `menubar remove`; a failure
+//     there is told but never fails init) ─► exit 0
 //   not running or not installed ─► "configured ✔, background ✗", exit 3
 //
 // Exit codes: 0 done (running, or skipped on purpose); 1 a check failed or a file could not be
@@ -32,7 +33,7 @@ import type { CommandContext } from './commands.js'
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE } from './command-common.js'
 import { errorCodeOf } from './engineTypes.js'
 import { runChecks } from './init-checks.js'
-import { installMenubar } from './menubar-install.js'
+import { installMenubar, menubarPaths, menubarStatus } from './menubar-install.js'
 import { applyEdits, describeChanges, newConfigText, parseRepoList } from './init-config.js'
 import { SUGGEST_UNREADABLE, suggestRepos } from './init-suggest.js'
 import {
@@ -379,6 +380,18 @@ async function menubarStep(context: CommandContext, flags: Flags, asking: boolea
   const { setup } = ports
   if (flags.noMenubar || setup.platform !== 'darwin') return
   const say = (line: string): void => io.out(`${line}\n`)
+  const { removed } = menubarPaths(setup, ports.app.paths.folder)
+  if (await setup.files.exists(removed).catch(() => false)) {
+    say(
+      'The menu bar owl was removed earlier and stays out. `prowlet menubar install` adds it again.',
+    )
+    return
+  }
+  const status = await menubarStatus(ports)
+  if (status.kind === 'installed' && status.complete && status.current) {
+    say('The menu bar owl is already installed.')
+    return
+  }
   if (!flags.yes) {
     if (!asking) {
       say(

@@ -21,6 +21,22 @@ export const MENUBAR_FOLDER = 'menubar'
 export const BUNDLE_MARKER = 'written-by-prowlet'
 /** The folder, inside the menubar folder, where install builds the new bundle before it is swapped in. */
 export const BUILD_FOLDER = 'build'
+/** The folder beside the app where the previous one waits while a new one is moved in. */
+export const PREVIOUS_FOLDER = 'previous'
+/** The file in the menubar folder that is there while an install or a remove runs. */
+export const LOCK_FILE = 'install.lock'
+/** The file in the menubar folder that says the owner removed the menu bar; `init` leaves it out until `menubar install`. */
+export const REMOVED_FILE = 'removed-by-owner'
+
+/** Thrown by a swap that could not put the new app in place nor the old one back: the old app is kept at `path`. */
+export class OldAppKept extends Error {
+  readonly path: string
+  constructor(path: string) {
+    super(`the previous menu bar app is kept at ${path}`)
+    this.name = 'OldAppKept'
+    this.path = path
+  }
+}
 /** The folder, in the applet's resources, that holds the tile pictures. */
 export const TILES_FOLDER = 'tiles'
 /** The priority of the VoiceOver announcement: medium. */
@@ -33,6 +49,9 @@ export const COMMAND_SECONDS = 10
 export const WRITTEN_BY_MENUBAR = 'Written by prowlet menubar install'
 export const AGENT_MARKER = `<!-- ${WRITTEN_BY_MENUBAR}; prowlet menubar remove deletes it. -->`
 const SOURCE_MARKER = `-- ${WRITTEN_BY_MENUBAR}; prowlet menubar remove deletes it.`
+
+/** Whether PRowlet wrote this source file: its marker is the whole of the first line. */
+export const isOurSource = (text: string): boolean => text.split('\n')[0] === SOURCE_MARKER
 
 /** Whether PRowlet wrote this agent file: its marker is the whole of the second line. */
 export const isOurAgent = (text: string): boolean => text.split('\n')[1] === AGENT_MARKER

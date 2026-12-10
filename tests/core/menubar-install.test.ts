@@ -34,6 +34,10 @@ type Options = {
   appletFail?: AppletFileFailures
   /** A write to a path for which this is true rejects. */
   failWrite?: (path: string) => boolean
+  /** A read of a path for which this is true rejects, as reading a folder or a file without permission does. */
+  failRead?: (path: string) => boolean
+  /** What each `launchctl bootstrap` answers, in order, before the usual success. */
+  bootstraps?: Ran[]
 }
 
 /** An app PRowlet built earlier: the folder and its marker. */
@@ -54,7 +58,11 @@ function mac(options: Options = {}) {
     options.failWrite?.(path) === true
       ? Promise.reject(new Error('disk full'))
       : write(path, text, mode, makeParents)
+  const read = files.read
+  files.read = (path) =>
+    options.failRead?.(path) === true ? Promise.reject(new Error('EISDIR')) : read(path)
   const fail: NonNullable<Options['fail']> = { ...options.fail }
+  const bootstraps = [...(options.bootstraps ?? [])]
   const state = { loaded: options.loaded ?? false }
   const base = fakePorts()
   const setup = fakeSetup({
@@ -94,7 +102,7 @@ function mac(options: Options = {}) {
           )
         }
         if (line.startsWith('launchctl bootstrap')) {
-          const failed = fail.bootstrap
+          const failed = bootstraps.shift() ?? fail.bootstrap
           if (failed !== undefined) return Promise.resolve(failed)
           state.loaded = true
           return Promise.resolve(ran(0))
@@ -119,7 +127,7 @@ function mac(options: Options = {}) {
     })
     return { code, out: out.join(''), err: err.join('') }
   }
-  return { prowlet, files, calls, state, applet, ports, fail }
+  return { prowlet, files, calls, state, applet, ports, fail, options }
 }
 
 describe('menubar install', () => {
@@ -294,12 +302,164 @@ describe('menubar install', () => {
     assert.equal(m.calls.at(-2), 'clearBuild')
   })
 
-  it('says so when launchd will not load it, and that a desktop session is needed', async () => {
-    const m = mac({ fail: { bootstrap: ran(5, '', 'Bootstrap failed: 5\n') } })
+  it('waits for launchd and tries again when the first bootstrap is refused with exit 5', async () => {
+    const m = mac({ loaded: true, bootstraps: [ran(5, '', 'Bootstrap failed: 5\n')] })
+    const { code, out, err } = await m.prowlet('menubar', 'install')
+    assert.equal(code, 0, err)
+    assert.ok(out.startsWith('Menu bar installed'))
+    const boots = m.calls.flatMap((c, i) => (c.startsWith('launchctl bootstrap') ? [i] : []))
+    assert.equal(boots.length, 2)
+    const between = m.calls.slice((boots[0] as number) + 1, boots[1])
+    assert.ok(
+      between.some((c) => c.startsWith(`launchctl print gui/501/${AGENT_LABEL}`)),
+      'it looked at whether the old job was gone before the second try',
+    )
+    assert.equal(m.state.loaded, true)
+  })
+
+  it('says plainly that launchd was still busy when exit 5 comes back twice, and never blames a desktop session', async () => {
+    const m = mac({
+      bootstraps: [ran(5, '', 'Bootstrap failed: 5\n'), ran(5, '', 'Bootstrap failed: 5\n')],
+    })
     const { code, err } = await m.prowlet('menubar', 'install')
     assert.equal(code, 1)
-    assert.ok(err.includes('launchctl could not start the menu bar (exit 5: Bootstrap failed: 5)'))
-    assert.ok(err.includes('logged-in Mac desktop session'))
+    assert.ok(
+      err.includes('launchd was still stopping the old menu bar (exit 5: Bootstrap failed: 5)'),
+      err,
+    )
+    assert.ok(err.includes('starts at your next login'))
+    assert.ok(!err.includes('desktop session'))
+  })
+
+  it('says another failure to start it in plain words, with the files in place', async () => {
+    const m = mac({ fail: { bootstrap: ran(1, '', 'Bootstrap failed: 1\n') } })
+    const { code, err } = await m.prowlet('menubar', 'install')
+    assert.equal(code, 1)
+    assert.ok(
+      err.includes('launchctl could not start the menu bar (exit 1: Bootstrap failed: 1)'),
+      err,
+    )
+    assert.ok(err.includes('installed and starts at your next login'))
+    assert.ok(!err.includes('desktop session'))
+  })
+
+  it('succeeds, and says the owl starts at the next login, when there is no desktop session to start it in', async () => {
+    const m = mac({
+      fail: { bootstrap: ran(125, '', 'Domain does not support specified action\n') },
+    })
+    const { code, out, err } = await m.prowlet('menubar', 'install')
+    assert.equal(code, 0, err)
+    assert.ok(out.includes('no desktop session'), out)
+    assert.ok(out.includes('starts at your next login'))
+    assert.ok(m.files.files.has(PATHS.agent))
+  })
+
+  it('waits and retries the old agent too: exit 5 on the rollback bootstrap, then success', async () => {
+    const m = mac({ loaded: true, appletFail: { swapIn: true }, bootstraps: [ran(5)] })
+    oldApp(m.files)
+    const { err } = await m.prowlet('menubar', 'install')
+    assert.ok(err.includes('the old one is as it was; the menu bar is running again'), err)
+    assert.equal(m.calls.filter((c) => c.startsWith('launchctl bootstrap')).length, 2)
+    assert.equal(m.state.loaded, true)
+  })
+
+  it('says the owl stays stopped until the next login, and how to start it, when the old agent will not come back', async () => {
+    const m = mac({
+      loaded: true,
+      appletFail: { swapIn: true },
+      fail: { bootstrap: ran(1, '', 'nope\n') },
+    })
+    oldApp(m.files)
+    const { code, err } = await m.prowlet('menubar', 'install')
+    assert.equal(code, 1)
+    assert.ok(err.includes('launchctl could not start it again (exit 1: nope)'), err)
+    assert.ok(err.includes('stays stopped until your next login'))
+    assert.ok(err.includes('`prowlet menubar install` starts it now'))
+  })
+
+  it('keeps the old app and clears nothing when the swap cannot put it back either', async () => {
+    const m = mac({ loaded: true, appletFail: { swapLosesOld: true } })
+    oldApp(m.files)
+    const { code, err } = await m.prowlet('menubar', 'install')
+    assert.equal(code, 1)
+    assert.ok(err.includes('the old one could not be put back; it is kept at'), err)
+    assert.ok(err.includes('/menubar/previous/PRowlet.app'))
+    assert.deepEqual(m.calls.slice(m.calls.indexOf('swapIn') + 1), [], 'nothing after the swap')
+    assert.equal(m.applet.cleared, 1, 'only the clear before the build')
+  })
+
+  for (const [what, writes] of [
+    ['the source cannot be written', PATHS.source],
+    ['the agent file cannot be written', PATHS.agent],
+  ] as const) {
+    it(`starts the agent again when ${what} after the swap`, async () => {
+      const options: Options = {}
+      const m = mac(options)
+      await m.prowlet('menubar', 'install')
+      m.calls.length = 0
+      m.state.loaded = true
+      options.failWrite = (path) => path === writes
+      const { code, err } = await m.prowlet('menubar', 'install')
+      assert.equal(code, 1)
+      assert.ok(err.includes('; the menu bar is running again'), err)
+      const boots = m.calls.filter((c) => c.startsWith('launchctl bootstrap'))
+      assert.deepEqual(boots, [`launchctl bootstrap gui/501 ${PATHS.agent}`])
+      assert.equal(m.state.loaded, true)
+    })
+  }
+
+  it('says the owl stays stopped when it cannot be started again after a late failure', async () => {
+    const options: Options = {}
+    const m = mac(options)
+    await m.prowlet('menubar', 'install')
+    m.state.loaded = true
+    options.failWrite = (path) => path === PATHS.source
+    m.fail.bootstrap = ran(1, '', 'nope\n')
+    const { err } = await m.prowlet('menubar', 'install')
+    assert.ok(err.includes('stays stopped until your next login'), err)
+  })
+
+  it('does not start anything after a late failure when nothing was running', async () => {
+    const m = mac({ failWrite: (path) => path === PATHS.source })
+    const { code, err } = await m.prowlet('menubar', 'install')
+    assert.equal(code, 1)
+    assert.ok(!err.includes('running again'))
+    assert.ok(!m.calls.some((c) => c.startsWith('launchctl bootstrap')))
+  })
+
+  it('refuses while another install or remove holds the lock, and touches nothing', async () => {
+    const m = mac()
+    m.applet.locked = true
+    for (const word of ['install', 'remove']) {
+      const { code, err } = await m.prowlet('menubar', word)
+      assert.equal(code, 1, word)
+      assert.ok(
+        err.includes('another `prowlet menubar install` or `prowlet menubar remove` is running'),
+        err,
+      )
+    }
+    assert.deepEqual(m.calls, [])
+    assert.equal(m.files.writes.length, 0)
+    assert.equal(m.applet.locked, true, 'a lock that was not ours stays')
+  })
+
+  it('takes the lock for an install and a remove and lets it go afterwards, whatever happened', async () => {
+    const m = mac()
+    assert.equal((await m.prowlet('menubar', 'install')).code, 0)
+    assert.equal(m.applet.locks, 1)
+    assert.equal(m.applet.locked, false)
+    m.fail.codesign = ran(1)
+    assert.equal((await m.prowlet('menubar', 'install')).code, 1)
+    assert.equal(m.applet.locked, false, 'released after a failure')
+    assert.equal((await m.prowlet('menubar', 'remove')).code, 0)
+    assert.equal(m.applet.locks, 3)
+    assert.equal(m.applet.locked, false)
+  })
+
+  it('does not take the lock where there is no menu bar', async () => {
+    const m = mac({ platform: 'linux' })
+    await m.prowlet('menubar', 'install')
+    assert.equal(m.applet.locks, 0)
   })
 
   it('stops with the reason when a loaded agent will not stop, and the old app stays', async () => {
@@ -408,6 +568,68 @@ describe('menubar remove', () => {
     const { code } = await stuck.prowlet('menubar', 'remove')
     assert.equal(code, 1)
     assert.ok(stuck.files.files.has(PATHS.agent))
+  })
+})
+
+describe('menubar remove and what it leaves', () => {
+  it('records that the owner removed it, and an install takes the record away again', async () => {
+    const m = mac()
+    await m.prowlet('menubar', 'install')
+    assert.ok(!m.files.files.has(PATHS.removed))
+    await m.prowlet('menubar', 'remove')
+    assert.ok(m.files.files.has(PATHS.removed))
+    await m.prowlet('menubar', 'install')
+    assert.ok(!m.files.files.has(PATHS.removed))
+  })
+
+  it("deletes the source only when it has PRowlet's marker", async () => {
+    const m = mac()
+    await m.prowlet('menubar', 'install')
+    m.files.files.set(PATHS.source, { text: 'my own script\n', mode: 0o600 })
+    const { code, out } = await m.prowlet('menubar', 'remove')
+    assert.equal(code, 0)
+    assert.ok(m.files.files.has(PATHS.source), 'left alone')
+    assert.ok(out.includes(`${PATHS.source} was left: PRowlet did not write it.`), out)
+  })
+
+  it('starts the agent again when removing fails after it was stopped', async () => {
+    const m = mac()
+    await m.prowlet('menubar', 'install')
+    m.state.loaded = true
+    m.applet.removeBundle = () => Promise.reject(new Error('busy'))
+    const { code, err } = await m.prowlet('menubar', 'remove')
+    assert.equal(code, 1)
+    assert.ok(err.includes('could not be removed; the menu bar is running again'), err)
+    assert.equal(m.state.loaded, true)
+  })
+})
+
+describe('a file that cannot be read', () => {
+  const odd = (path: string) => path === PATHS.agent
+
+  it("is reported as somebody else's by status and doctor, and install refuses it, without crashing", async () => {
+    const m = mac({ failRead: odd })
+    assert.deepEqual(await menubarStatus(m.ports), { kind: 'foreign', file: PATHS.agent })
+    const check = (await runDoctor(m.ports, null)).find((r) => r.id === 'menubar')
+    assert.equal(check?.status, 'warn')
+    assert.ok(check.fix?.includes('aside'))
+    const status = await m.prowlet('menubar', 'status')
+    assert.equal(status.code, 0)
+    assert.ok(status.out.includes('PRowlet did not write it'))
+    const install = await m.prowlet('menubar', 'install')
+    assert.equal(install.code, 1)
+    assert.ok(install.err.includes(`${PATHS.agent} exists and PRowlet did not write it`))
+    const remove = await m.prowlet('menubar', 'remove')
+    assert.equal(remove.code, 1)
+    assert.deepEqual(m.calls, [])
+  })
+
+  it('does not crash status when the source cannot be read', async () => {
+    const m = mac()
+    await m.prowlet('menubar', 'install')
+    m.options.failRead = (path) => path === PATHS.source
+    const status = await menubarStatus(m.ports)
+    assert.ok(status.kind === 'installed' && !status.current)
   })
 })
 

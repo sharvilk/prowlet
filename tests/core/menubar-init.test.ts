@@ -97,6 +97,45 @@ describe('init and the menu bar owl', () => {
     assert.ok(!agentLoaded(r.calls))
   })
 
+  it('does not install it again when it is installed and current', async () => {
+    const r = await rig({ passOnSleep: 1 })
+    await r.prowlet(...FLAGS)
+    r.calls.length = 0
+    const { code, out } = await r.prowlet(...FLAGS)
+    assert.equal(code, 0)
+    assert.ok(out.includes('The menu bar owl is already installed.'), out)
+    assert.ok(!built(r.calls))
+  })
+
+  it('never installs it again after the owner removed it, until `menubar install`', async () => {
+    const r = await rig({ passOnSleep: 1 })
+    await r.prowlet(...FLAGS)
+    assert.equal((await r.prowlet('menubar', 'remove')).code, 0)
+    r.calls.length = 0
+    const { code, out } = await r.prowlet(...FLAGS)
+    assert.equal(code, 0)
+    assert.ok(out.includes('was removed earlier and stays out'), out)
+    assert.ok(!built(r.calls))
+    assert.deepEqual(r.terminal.asked, [])
+    assert.equal((await r.prowlet('menubar', 'install')).code, 0)
+    r.calls.length = 0
+    const again = await r.prowlet(...FLAGS)
+    assert.ok(again.out.includes('is already installed'), again.out)
+  })
+
+  it('says the owl starts at the next login when there is no desktop session to start it in', async () => {
+    const r = await rig({ passOnSleep: 1 })
+    const original = r.ports.processes.run
+    r.ports.processes.run = (file, args, options) =>
+      args[0] === 'bootstrap' && args[2]?.endsWith('dev.prowlet.menubar.plist') === true
+        ? Promise.resolve(ran(125, '', 'Domain does not support specified action\n'))
+        : original(file, args, options)
+    const { code, out, err } = await r.prowlet(...FLAGS)
+    assert.equal(code, 0)
+    assert.ok(out.includes('the owl starts at your next login'), out)
+    assert.ok(!err.includes('was not added'), err)
+  })
+
   it('does not run when init failed before the service: the service comes first', async () => {
     const r = await rig({ passOnSleep: 99, heartbeat: { waitMs: 4_000, pollMs: 2_000 } })
     const { code } = await r.prowlet(...FLAGS)

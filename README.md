@@ -837,8 +837,10 @@ running, and `remove` stops it and deletes it; reviews are not affected by any o
 - **It stores nothing and computes nothing.** Every 30 seconds it asks `prowlet` for the menu, which reads the same
   state `prowlet inbox` reads, and draws what comes back: the icon, the count and its spoken name at once, the rows
   each time you open the menu (so an open menu never changes under you or under VoiceOver). A command that does not
-  answer in 10 seconds is ended, and the owl says "Can't reach PRowlet" until the next try. When something new needs
-  you, or a problem starts, it also announces it to VoiceOver once. A click runs the same commands you would: `prowlet open`,
+  answer in 10 seconds is ended, and the owl says "Can't reach PRowlet" until the next try. When something moves into
+  needs-you, or a problem starts, it also announces it once. That VoiceOver speaks an announcement posted from a menu-bar
+  app like this one has not been verified yet, and neither has the "Allow in the Menu Bar" prompt macOS may show the
+  first time. A click runs the same commands you would: `prowlet open`,
   `prowlet pause`, `prowlet resume`, and, for a pull request, a link opened where `open_links_with` says. Only
   `https://github.com/<owner>/<repo>/pull/<number>` is ever opened.
 - **Your settings apply.** With `[window] enabled = false` the status line says the window is off and no row opens it;

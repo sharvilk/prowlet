@@ -244,10 +244,30 @@ const RECENT_WORDS: Record<NotifyKind, string> = {
   reminder: 'Reminder',
 }
 
-/** `acme/api #412`, the pull request as a row names it; null for a notice about PRowlet itself. */
-function pullName(item: Item): string | null {
+/**
+ * `owner/repo #412` within `max` characters. A long repository gives way and the number never does: the owner stays
+ * when there is room for it and a few characters of the repository's end after it, else the repository's end alone.
+ */
+export function fitPull(repo: string, number: number, max: number): string {
+  const suffix = ` #${number}`
+  const room = max - Array.from(suffix).length
+  const full = cleanLine(repo, 400)
+  const chars = Array.from(full)
+  if (chars.length <= room) return `${full}${suffix}`
+  const slash = full.indexOf('/')
+  if (slash > 0) {
+    const owner = full.slice(0, slash + 1)
+    const rest = Array.from(full.slice(slash + 1))
+    const left = room - Array.from(owner).length
+    if (left >= 4) return `${owner}…${rest.slice(-(left - 1)).join('')}${suffix}`
+  }
+  return `${room >= 2 ? '…' : ''}${chars.slice(-Math.max(room - 1, 0)).join('')}${suffix}`
+}
+
+/** `acme/api #412`, the pull request as a row names it within `max` characters; null for a notice about PRowlet itself. */
+function pullName(item: Item, max: number): string | null {
   if (item.repo === null || item.number === null) return null
-  return `${cleanLine(item.repo, 80)} #${item.number}`
+  return fitPull(item.repo, item.number, max)
 }
 
 function pullSpoken(item: Item): string | null {
@@ -263,12 +283,15 @@ function pullAction(item: Item, windowEnabled: boolean): MenuAction | undefined 
 
 function needsRow(item: Item, windowEnabled: boolean): MenuRow {
   const { reason, marker } = reasonOf(item)
-  const name = pullName(item) ?? cleanLine(item.title, 40)
+  const age = ageShort(item.ageMs)
+  // Without its reason a row is the name, the draft marker and the wait: the name never takes more than what is left.
+  const nameMax = ROW_HARD_MAX - marker.length - ' · '.length - age.length
+  const name = pullName(item, nameMax) ?? cleanLine(item.title, nameMax)
   const spokenName = pullSpoken(item) ?? cleanLine(item.title, 40)
   const action = pullAction(item, windowEnabled)
   return {
     kind: 'item',
-    title: needsLine(name, reason, marker, ageShort(item.ageMs)),
+    title: needsLine(name, reason, marker, age),
     spoken: `Needs you: ${spokenName}, ${reason}${marker === '' ? '' : ', draft ready'}, waiting ${ageSpoken(item.ageMs)}`,
     ...(action === undefined ? {} : { action }),
   }
@@ -276,7 +299,8 @@ function needsRow(item: Item, windowEnabled: boolean): MenuRow {
 
 function recentRow(item: Item, windowEnabled: boolean): MenuRow {
   const word = RECENT_WORDS[item.kind]
-  const name = pullName(item) ?? cleanLine(item.title, 40)
+  const nameMax = ROW_HARD_MAX - word.length - 2 * ' · '.length - ageShort(item.ageMs).length
+  const name = pullName(item, nameMax) ?? cleanLine(item.title, nameMax)
   const spokenName = pullSpoken(item) ?? cleanLine(item.title, 40)
   const action = pullAction(item, windowEnabled)
   return {
@@ -450,8 +474,12 @@ type StatusFacts = {
   firstRun: boolean
 }
 
-/** The line at the top of the menu, in the copy deck's words; at most 40 characters for any real repository name. */
+/** The line at the top of the menu: never more than ROW_HARD_MAX characters, however long a repository's name is. */
 function statusLine(facts: StatusFacts): string {
+  return cleanLine(statusText(facts), ROW_HARD_MAX)
+}
+
+function statusText(facts: StatusFacts): string {
   const { inbox, condition, windowEnabled, dailyCap } = facts
   if (condition !== null) return condition.line
   const done = inbox.health.today.reviews
@@ -466,7 +494,7 @@ function statusLine(facts: StatusFacts): string {
   if (facts.reviewingNow) {
     const [first] = facts.reviewing
     if (facts.reviewing.length === 1 && first !== undefined) {
-      return `Reviewing ${cleanLine(first.repo, 60)} #${first.number}`
+      return `Reviewing ${fitPull(first.repo, first.number, ROW_HARD_MAX - 'Reviewing '.length)}`
     }
     return facts.reviewing.length > 1
       ? `Reviewing ${facts.reviewing.length} pull requests`

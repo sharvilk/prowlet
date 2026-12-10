@@ -350,11 +350,22 @@ export type AppletFiles = {
   /**
    * Puts the finished bundle in `<state folder>/menubar/build/PRowlet.app` (which must hold PRowlet's marker) in the
    * place of the one at `<state folder>/menubar/PRowlet.app` (absent, or one PRowlet built), then clears the build
-   * folder. When the second move fails the first is undone and the old bundle is as it was.
+   * folder. The old bundle waits in `<state folder>/menubar/previous/` meanwhile, outside the build folder; when the
+   * second move fails the first is undone and the old bundle is as it was. When that undo fails too the old bundle is
+   * left where it is and the call rejects with `OldAppKept`; a later swap puts a leftover one back first.
    */
   swapIn(stateFolder: string): Promise<void>
-  /** Deletes the build folder `<state folder>/menubar/build`, which only PRowlet writes; nothing there is not an error. */
+  /**
+   * Deletes the build folder `<state folder>/menubar/build`, but only one PRowlet made: it holds PRowlet's marker file
+   * (or is empty). Nothing there is not an error; any other build folder rejects and stays.
+   */
   clearBuild(stateFolder: string): Promise<void>
+  /**
+   * Takes the install lock, a file in `<state folder>/menubar`, so that two installs or removes never run together.
+   * Resolves to the function that releases it, or to null while another live process holds it. A lock left by a
+   * process that is gone, or older than a few minutes, is taken over.
+   */
+  lock(stateFolder: string): Promise<(() => Promise<void>) | null>
 }
 
 /** Everything a command may use from outside the process. */

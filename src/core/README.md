@@ -4344,8 +4344,11 @@ latest one, in memory, for the next time the menu opens. On disk there are only 
 | --- | --- |
 | `<state folder>/menubar/PRowlet.applescript` | the generated source (private folder, 0600) |
 | `<state folder>/menubar/PRowlet.app` | the compiled applet, ad-hoc signed; the owl pictures are in its `Contents/Resources/tiles`, and `written-by-prowlet` marks it as built here |
-| `<state folder>/menubar/build/` | where a new app is built; there only while `install` runs (an interrupted one is cleared by the next) |
-| `~/Library/LaunchAgents/dev.prowlet.menubar.plist` | the agent: starts the applet at login, does not restart it (Quit stays quit until the next login); carries `PATH`, `HOME`, the user name and `PROWLET_HOME` when set, never a token |
+| `<state folder>/menubar/build/` | where a new app is built; there only while `install` runs (an interrupted one is cleared by the next). It holds the marker `written-by-prowlet` from the start, and `clearBuild` deletes only a build folder that has it (or is empty) |
+| `<state folder>/menubar/previous/` | where the old app waits while a new one is moved in, outside `build/`; empty again when the swap worked, and kept (with the path in the error) when the old app could not be put back |
+| `<state folder>/menubar/install.lock` | there while an install or a remove runs, so two cannot run together; one left by a process that is gone, or older than ten minutes, is taken over |
+| `<state folder>/menubar/removed-by-owner` | written by `menubar remove`; while it is there `init` does not offer the owl, until `menubar install` takes it away |
+| `~/Library/LaunchAgents/dev.prowlet.menubar.plist` | the agent: starts the applet at login, does not restart it (Quit stays quit until the next login); carries exactly these environment variables and no others: `PATH` (Node's folder, the owner's absolute `PATH` entries, then the system's), `HOME`, `USER` and `LOGNAME` (the shell's, else the account's name), `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` when set to a usable path, and `PROWLET_HOME` when the owner moved the state folder; never a token |
 
 **The model (`menubar-model.ts`).** Pure, fixed wording: `buildMenuModel({ inbox, windowEnabled, dailyCap, drawCount, reviewing?, githubFailure? })`.
 `reviewing` (the pull requests being reviewed now) and `githubFailure` (why the last watch pass failed) are not in the
@@ -4379,8 +4382,10 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
   private draft keeps its reason and adds " · draft ready" ("acme/web #58 · Sensitive files · draft ready · 2 h"; the
   three reasons that can carry a draft have shorter words for it: "Sensitive files", "Partial review", "Serious
   concern"); with no reason it shows the finding count ("1 finding · draft ready"). A row is at most 50 characters
-  (`ROW_HARD_MAX`) and aims for 44 (`ROW_TARGET`): only the reason is cut, down to 25 characters, then it may run to 50, and
-  past that it is left out, so the pull request, the draft marker and the wait always show. Pull request titles are the
+  (`ROW_HARD_MAX`) and aims for 44 (`ROW_TARGET`): the reason is cut first, down to 25 characters, then it may run to 50, and
+  past that it is left out. When the pull request's own name is still too long for the room left, the repository part is
+  shortened (`fitPull`): the owner stays when there is room for it and a few characters of the repository's end after it,
+  else only the repository's end; the `#<number>`, the draft marker and the wait always show. The status line is cut to 50 too. Pull request titles are the
   author's text and are not shown in a row.
 - *Clicks:* an action is `open`, `link`, `pause`, `resume` or `quit`. A `link` exists only for an address that is exactly
   `https://github.com/<owner>/<repo>/pull/<n>` (`isPullPageUrl`); for anything else the row opens the window instead and
@@ -4388,9 +4393,9 @@ inbox document, so `prowlet menubar model --json` reads them from the state data
 - *`[window] enabled = false`:* the status line says "Window is off" and no row opens the window; the rest still works.
 - Text from outside is cleaned (`cleanLine`): control, bidirectional and invisible characters are dropped.
 
-*Not built yet* (lines of the copy deck that PRowlet's data cannot support, or that wait for another surface): "Claude
+*Not built yet* (wording that PRowlet's data cannot support, or that waits for another surface): "Claude
 sign-in expired" (a failed review does not tell a sign-in from another cause); a Recent row "Withdrew approval" (the inbox
-keeps approved, commented, no findings and failed only); the deck's phrases for the job-level reasons (too big for one
+keeps approved, commented, no findings and failed only); phrases for the job-level reasons (too big for one
 review, REVIEW.md hidden text, files that cannot be checked out, a review that opened a path outside its checkout), which
 today show their own sentence cut to 36 characters; "Read the diff only, not the repo" (nothing produces it); "Review
 text was redacted" (not a needs-you reason in the code); greyed last-known rows while the poll fails (the owl says "Can't
@@ -4438,21 +4443,30 @@ so no Dock tile appears, and builds the status item with one menu whose delegate
 **Install, remove, status (`menubar-install.ts`).**
 
 ```text
- install  refuse a foreign agent file or app ─► clear menubar/build ─► write the source into menubar/build
+ install  take the lock ─► refuse a foreign agent file or app ─► clear menubar/build ─► write the source into menubar/build
           ─► osacompile -s ─► copy the pictures in ─► plutil edits ─► codesign -s -      (all inside menubar/build/PRowlet.app)
-          ─► stop a loaded agent ─► swap the finished app in (ports/menubar.ts keeps the old one until the move worked)
-          ─► write the source beside it ─► write the agent ─► launchctl bootstrap gui/<uid>
+          ─► stop a loaded agent ─► swap the finished app in (ports/menubar.ts keeps the old one in menubar/previous until the move worked)
+          ─► write the source beside it ─► write the agent ─► launchctl bootstrap gui/<uid> (service.ts's `bootstrapAgent`:
+              a refusal with exit 5, launchd still tearing the old job down, waits until `launchctl print` no longer knows
+              the label and tries once more; every bootstrap of the menu bar's agent goes through it)
           a failure before the swap leaves the old app, its source and the running agent as they were; a failed swap puts
-          the old app back and starts the agent that ran it again
- remove   stop the agent ─► delete the agent file (only one with PRowlet's marker as its second line)
+          the old app back and starts the agent that ran it again; a failure after the swap (the source or the agent
+          file cannot be written) starts the agent again too; when that cannot be done the error says the owl stays
+          stopped until the next login and that `prowlet menubar install` starts it now
+ remove   take the lock ─► stop the agent
           ─► delete the app (ports/menubar.ts: only PRowlet.app directly in <state folder>/menubar, judged by real paths so a link
               anywhere on the way is refused, a real folder with the marker, which is read again just before the delete)
+          ─► delete the agent file (only one with PRowlet's marker as its second line) ─► delete the source (only one with
+              PRowlet's marker as its first line; any other file is left and named) ─► write menubar/removed-by-owner
+              (a failure in the app's deletion starts the agent again)
  status   what is on disk ─► launchd's view (loaded, process id) ─► was the source built by this PRowlet and this Node
 ```
 
 Every tool is started through the process port as a file and an argument list. `prowlet init` offers it on a Mac once the
 service runs (default yes at a terminal, `--yes` installs, `--no-menubar` skips, no terminal without `--yes` prints the
-command for later); a failure there is printed to stderr and never changes init's exit code. `prowlet doctor` reports a
+command for later). It does not install it again when it is installed and current, and never after the owner ran
+`prowlet menubar remove` (the `removed-by-owner` file) until `prowlet menubar install`. A failure there is printed to
+stderr and never changes init's exit code. `prowlet doctor` reports a
 `menubar` check on macOS: not installed is fine (it is optional); installed is checked for being whole, built by this
 PRowlet and this Node (a different one is a warning with `prowlet menubar install` as the fix). A quit owl is not a fault.
 An agent file or an app at PRowlet's paths that PRowlet did not write is a warning of its own, "foreign": its fix is to move
@@ -4468,13 +4482,19 @@ that file aside, not to run `install` (which would refuse it).
 | `osacompile`, `plutil` or `codesign` fails | `<tool> failed: exit N: <first line of its complaint>`, exit 1; the build folder is cleared, the old app and agent stay as they were |
 | The pictures cannot be added | `the owl pictures could not be added to the menu bar app`, exit 1; the old install stays |
 | The build folder or the source cannot be written | `the menu bar's folder <path> could not be written`, exit 1 |
-| The finished app cannot be moved into place | `the new menu bar app could not be moved into <path>`, exit 1; the old app is back and its agent is started again |
-| The agent file cannot be written | `<path> could not be written`, exit 1; nothing is loaded |
-| `remove` cannot delete the app | `the menu bar app could not be removed`, exit 1 |
+| The finished app cannot be moved into place | `the new menu bar app could not be moved into <path>; the old one is as it was; the menu bar is running again` (or, when launchctl will not start it: `launchctl could not start it again (...), so the owl stays stopped until your next login; `prowlet menubar install` starts it now`), exit 1 |
+| The move fails and the old app cannot be put back | `... the old one could not be put back; it is kept at <state folder>/menubar/previous/PRowlet.app. Move it to <path>, then run `prowlet menubar install``, exit 1; nothing is cleared |
+| The source or the agent file cannot be written after the swap | the same file sentence, then `; the menu bar is running again` (or the owl-stays-stopped sentence above), exit 1 |
+| Another install or remove is running | `another `prowlet menubar install` or `prowlet menubar remove` is running; run this again when it has finished`, exit 1 |
+| The agent file, the app or the source cannot be read as text (a folder, no permission) | the agent file or app is reported as foreign (below); an unreadable source reads as not built by this PRowlet |
+| `remove` cannot delete the app | `the menu bar app could not be removed` (with `; the menu bar is running again` when the agent could be started again), exit 1 |
+| `remove` finds a source file without PRowlet's marker | it is left, and the message names it |
 | An app that is not where PRowlet's goes, a link on the way, or one without the marker reaches the delete or the swap | the port refuses (`not a menu bar app of PRowlet`, `the menu bar app is not a folder`, `PRowlet did not build this app`), and the command says it could not be removed or moved; nothing is deleted |
 | `status` finds a foreign agent file or app | `Menu bar: <path> is there and PRowlet did not write it.` and `Move <path> aside, then run `prowlet menubar install`.`; `doctor` warns with the same fix |
 | `init` could not add it | on stderr, after init's own result is settled: `The menu bar owl was not added: <reason>. Reviews are not affected; `prowlet menubar install` tries again.` (init's exit code does not change) |
-| `launchctl` will not load it | `launchctl could not start the menu bar (...); it needs a logged-in Mac desktop session`, exit 1 |
+| `launchctl` refuses the bootstrap with exit 5 twice, even after waiting for the old job | `launchd was still stopping the old menu bar (...); the new one is installed and starts at your next login, or run `prowlet menubar install` again in a minute`, exit 1 |
+| `launchctl` will not load it for another reason | `launchctl could not start the menu bar (...); it is installed and starts at your next login`, exit 1 |
+| `launchctl` has no desktop session to start it in (exit 125, as over a remote login; not yet checked on a real Mac) | not a failure: `Menu bar installed. There is no desktop session to start it in right now ...; the owl starts at your next login on this Mac.`, exit 0 |
 | `launchctl` will not stop a loaded agent | `launchctl could not stop the menu bar (...)`, exit 1; nothing is replaced or deleted |
 | `prowlet menubar link` with any other address | `only a pull request page on github.com can be opened; nothing was started`, exit 1 |
 | The link opener cannot start | its own sentence from `open_links_with`, exit 1 |

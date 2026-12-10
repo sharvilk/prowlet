@@ -454,12 +454,15 @@ const PRINT_NOT_FOUND = 'exit 113'
  * found" answer counts as gone; a print that timed out or failed some other way is unknown and keeps the wait going, so
  * at the bound unknown is treated like still loaded and false is returned.
  */
-async function waitUntilUnloaded(ports: ServicePorts): Promise<boolean> {
+export async function waitUntilUnloaded(
+  ports: ServicePorts,
+  label: string = SERVICE_LABEL,
+): Promise<boolean> {
   const { clock, sleeper, setup } = ports
   const never = new AbortController().signal
   const deadline = clock.now() + UNLOAD_WAIT_MS
   for (;;) {
-    const shown = await runTool(ports, LAUNCHCTL, ['print', `${domain(setup)}/${SERVICE_LABEL}`])
+    const shown = await runTool(ports, LAUNCHCTL, ['print', `${domain(setup)}/${label}`])
     if (!shown.ok && shown.short === PRINT_NOT_FOUND) return true
     if (clock.now() >= deadline) return false
     await sleeper.sleep(UNLOAD_POLL_MS, never)
@@ -470,16 +473,17 @@ async function waitUntilUnloaded(ports: ServicePorts): Promise<boolean> {
  * `launchctl bootstrap`, tried once more after exit 5 (launchd's refusal while the previous job is still going away):
  * the retry happens after a pause and only once the job is gone, and a job that stays loaded keeps the first refusal.
  */
-async function bootstrapAgent(
+export async function bootstrapAgent(
   ports: ServicePorts,
   file: string,
+  label: string = SERVICE_LABEL,
 ): Promise<{ ok: boolean; why: string; short: string; stdout: string }> {
   const args = ['bootstrap', domain(ports.setup), file]
   const first = await runTool(ports, LAUNCHCTL, args)
   if (first.ok || first.short !== BOOTSTRAP_BUSY) return first
   // launchd can still be tearing the job down after print stops listing it, so pause once whatever print says.
   await ports.sleeper.sleep(UNLOAD_POLL_MS, new AbortController().signal)
-  if (!(await waitUntilUnloaded(ports))) return first
+  if (!(await waitUntilUnloaded(ports, label))) return first
   return runTool(ports, LAUNCHCTL, args)
 }
 

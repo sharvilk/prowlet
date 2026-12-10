@@ -6,6 +6,7 @@ import type {
   PageFiles,
   WindowActions,
 } from '../src/core/localApi.js'
+import { OldAppKept } from '../src/core/menubar-applet.js'
 import type {
   AppletFiles,
   BrowserPort,
@@ -302,21 +303,34 @@ export const noAppletFiles: AppletFiles = {
   removeBundle: () => Promise.reject(new Error('no applet files may be removed in this test')),
   swapIn: () => Promise.reject(new Error('no applet files may be moved in this test')),
   clearBuild: () => Promise.reject(new Error('no applet files may be removed in this test')),
+  lock: () => Promise.reject(new Error('no applet files may be locked in this test')),
 }
 
 export type AppletFileFailures = Partial<
-  Record<'addResources' | 'removeBundle' | 'swapIn' | 'clearBuild', true>
+  Record<
+    'addResources' | 'removeBundle' | 'swapIn' | 'swapLosesOld' | 'clearBuild' | 'lockHeld',
+    true
+  >
 >
 
 /**
  * Applet files in memory: the bundle becomes a folder holding the marker and a few tiles, a swap moves the built
  * bundle into place, and removing one clears everything under it. `log` receives the name of each call, so a test can
- * order them against the tools that were started; `fail` makes the named methods reject.
+ * order them against the tools that were started; `fail` makes the named methods reject (`swapLosesOld`: a swap
+ * that could not put the old app back, `lockHeld`: another install holds the lock).
  */
 export function memoryAppletFiles(
   files: MemoryFiles,
   options: { log?: string[]; fail?: AppletFileFailures } = {},
-): AppletFiles & { added: string[]; removed: string[]; swapped: number; cleared: number } {
+): AppletFiles & {
+  added: string[]
+  removed: string[]
+  swapped: number
+  cleared: number
+  locks: number
+  /** True while the lock is held. */
+  locked: boolean
+} {
   const fail = options.fail ?? {}
   const note = (name: string): void => {
     options.log?.push(name)
@@ -334,6 +348,8 @@ export function memoryAppletFiles(
     removed: [] as string[],
     swapped: 0,
     cleared: 0,
+    locks: 0,
+    locked: false,
     addResources(bundle: string) {
       note('addResources')
       if (fail.addResources) return Promise.reject(new Error('no pictures'))
@@ -353,6 +369,8 @@ export function memoryAppletFiles(
     },
     swapIn(stateFolder: string) {
       note('swapIn')
+      if (fail.swapLosesOld)
+        return Promise.reject(new OldAppKept(`${stateFolder}/menubar/previous/PRowlet.app`))
       if (fail.swapIn) return Promise.reject(new Error('cannot swap'))
       const build = `${stateFolder}/menubar/build`
       const staged = `${build}/PRowlet.app`
@@ -374,6 +392,15 @@ export function memoryAppletFiles(
       dropUnder(`${stateFolder}/menubar/build`)
       fake.cleared++
       return Promise.resolve()
+    },
+    lock(_stateFolder: string) {
+      if (fail.lockHeld || fake.locked) return Promise.resolve(null)
+      fake.locked = true
+      fake.locks++
+      return Promise.resolve(() => {
+        fake.locked = false
+        return Promise.resolve()
+      })
     },
   }
   return fake
