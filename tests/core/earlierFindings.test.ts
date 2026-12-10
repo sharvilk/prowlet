@@ -434,12 +434,20 @@ describe('earlierFindingsOf: what the newest review record hands the next review
     assert.equal(same[0]?.severity, 'major')
     const linkedText = (body: string) => `SQL built from input\n${body}`
     const one = keptOf({ id: 'F1', text: linkedText('One.'), group: 'G1' })
-    for (const second of [
-      keptOf({ id: 'F2', text: linkedText('Two.'), sameAs: 'F1' }),
-      keptOf({ id: 'F2', text: linkedText('Two.'), group: 'G1' }),
-    ]) {
-      assert.equal(earlierFindingsOf({ findings: [one, second] }).length, 1, 'linked')
-    }
+    assert.equal(
+      earlierFindingsOf({
+        findings: [one, keptOf({ id: 'F2', text: linkedText('Two.'), sameAs: 'F1' })],
+      }).length,
+      1,
+      'linked by the examiner',
+    )
+    assert.equal(
+      earlierFindingsOf({
+        findings: [one, keptOf({ id: 'F2', text: linkedText('Two.'), group: 'G1' })],
+      }).length,
+      2,
+      'one group is overlapping lines, not one problem',
+    )
     assert.equal(
       earlierFindingsOf({
         findings: [

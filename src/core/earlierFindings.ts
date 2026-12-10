@@ -102,10 +102,12 @@ type Candidate = {
   earlier: EarlierFinding
   ids: Set<string>
   sameAs: Set<string>
-  groups: Set<string>
 }
 
-/** Whether the record shows a stored finding linked to a candidate (an examiner's `sameAs` either way, or one group) or its body identical. */
+/**
+ * Whether the record shows a stored finding linked to a candidate (the examiner's `sameAs`, either way) or its body
+ * identical. A shared `group` is not a link: it only says lenses reported on overlapping lines.
+ */
 function joins(
   candidate: Candidate,
   kept: StoredReviewRecord['findings'][number],
@@ -113,7 +115,6 @@ function joins(
 ): boolean {
   if (kept.sameAs !== undefined && candidate.ids.has(kept.sameAs)) return true
   if (candidate.sameAs.has(kept.id)) return true
-  if (kept.group !== undefined && candidate.groups.has(kept.group)) return true
   return bodyWords(candidate.earlier.body) === bodyWords(body)
 }
 
@@ -185,14 +186,12 @@ export function earlierFindingsOf(
         earlier,
         ids: new Set([kept.id]),
         sameAs: new Set(kept.sameAs === undefined ? [] : [kept.sameAs]),
-        groups: new Set(kept.group === undefined ? [] : [kept.group]),
       })
       continue
     }
     seen.earlier = merged(seen.earlier, earlier)
     seen.ids.add(kept.id)
     if (kept.sameAs !== undefined) seen.sameAs.add(kept.sameAs)
-    if (kept.group !== undefined) seen.groups.add(kept.group)
   }
   return candidates
     .map((candidate) => candidate.earlier)

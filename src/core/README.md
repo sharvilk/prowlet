@@ -3949,8 +3949,8 @@ candidate and `refuted_holds_approval` is `lens`; a nit holds when the review re
 `lowered_holds_approval` is true (the record writes `lowered: true` or `false` on every nit; a nit with no such field comes from a record written before it was kept, and is read as lowered, so it holds when the setting does and the review fails closed after an upgrade). A stored severity or category this version does not know is kept, at `blocker` and `correctness`, not dropped.
 command-turn.ts passes the repository's two settings. A carried refuted finding keeps its `refuted` verdict and lens, and
 a carried lowered nit is `lowered`, so the policy counts them as it did for the review that recorded them. Two findings
-with one fingerprint are one entry only when the record shows them linked (the cross-examiner's `sameAs`, or one `group`)
-or their bodies are the same once whitespace is collapsed; two different problems under one title in one file (an
+with one fingerprint are one entry only when the record shows them linked (the cross-examiner's `sameAs`; a shared
+`group` only means overlapping lines, so it is not a link) or their bodies are the same once whitespace is collapsed; two different problems under one title in one file (an
 injection in one function and another in a second) stay two entries, each with its own id in the pass and its own need
 of a cited fix. One entry keeps the higher severity, then the firmer kind (standing, refuted, lowered, question), the
 unmet-claim tag of either, and the heavier lens (security, then intent).
