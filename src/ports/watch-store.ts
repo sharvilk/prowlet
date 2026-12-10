@@ -480,10 +480,12 @@ export const MIGRATIONS: readonly string[] = [
   `,
   // Version 20: the window's Home reads what happened in the last day: jobs found, jobs finished and notifications
   // written, each by time, so each read follows its window and not the table. A job that entered as backlog stays
-  // marked after it is promoted, so the first start's listing is never counted as requests found.
+  // marked after it is promoted, so the first start's listing is never counted as requests found. A dry-run job queued
+  // again for a live run records when (`revived_at`), so its wait counts from then and not from the day it was found.
   `
   ALTER TABLE jobs ADD COLUMN entered_backlog INTEGER NOT NULL DEFAULT 0;
   UPDATE jobs SET entered_backlog = 1 WHERE state = 'backlog';
+  ALTER TABLE jobs ADD COLUMN revived_at INTEGER;
   CREATE INDEX jobs_by_created ON jobs (created_at, id);
   CREATE INDEX jobs_by_finish ON jobs (state, updated_at, id);
   CREATE INDEX notifications_by_time ON notifications (created_at, id);
@@ -633,7 +635,7 @@ export const LIST_OUTCOMES_SQL = `SELECT id, repo, number, outcome, review_id, p
 /** The statements behind `listArrivals`, `listFinishedReviews` and `countNotificationsSince`; exported so a test can read their query plans. */
 export const LIST_ARRIVALS_SQL =
   'SELECT created_at FROM jobs WHERE created_at >= ? AND entered_backlog = 0 ORDER BY created_at, id'
-export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, created_at AS requested, asked, promoted
+export const LIST_FINISHED_REVIEWS_SQL = `SELECT updated_at AS at, COALESCE(revived_at, created_at) AS requested, asked, promoted
    FROM jobs WHERE state = 'done' AND dry = 0 AND updated_at >= ? ORDER BY updated_at, id`
 export const COUNT_NOTIFICATIONS_SQL = `SELECT kind, COUNT(*) AS n FROM notifications
   WHERE created_at >= ? AND dry = 0 AND repo IS NOT NULL AND kind <> 'reminder' GROUP BY kind`
@@ -645,6 +647,9 @@ export const LIST_KIND_SINCE_SQL = `SELECT * FROM notifications
 /** The statement behind `getLatestRecordFindings`; exported so a test can read its query plan. */
 export const LATEST_RECORD_FINDINGS_SQL = `SELECT job_id, findings FROM review_records
   WHERE repo = ? AND number = ? ORDER BY created_at DESC, job_id DESC LIMIT 1`
+
+/** One job's pass rows, through the unique key on (job, attempt, pass); exported so a test can read its query plan. */
+export const LIST_JOB_USAGE_SQL = 'SELECT * FROM pass_usage WHERE job_id = ? ORDER BY at, id'
 
 /** The statement behind `listPullJobs`; exported so a test can read its query plan. */
 export const LIST_PULL_JOBS_SQL =
@@ -1952,6 +1957,13 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
           jobId,
         )
         if (changed === 0) return false
+        // a notice not sent yet must not go out after the post made the draft look waiting again
+        run(
+          `UPDATE notifications SET notified_at = ?, reminded = 1
+           WHERE job_id = ? AND kind IN ('draft_ready', 'needs_you') AND dry = 0 AND notified_at IS NULL`,
+          now,
+          jobId,
+        )
         run(
           `UPDATE notifications SET last_touched_at = ?
            WHERE job_id = ? AND kind IN ('draft_ready', 'needs_you') AND dry = 0
@@ -2349,6 +2361,10 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
       return rows.map(toPassUsage)
     },
 
+    listJobUsage(jobId: number): StoredPassUsage[] {
+      return all(LIST_JOB_USAGE_SQL, jobId).map(toPassUsage)
+    },
+
     listArrivals(since) {
       return all(LIST_ARRIVALS_SQL, since).map((row) => row['created_at'] as number)
     },
@@ -2417,10 +2433,12 @@ export async function openWatchStore(path: string): Promise<WatchStore> {
 
     requeueDryReviews(now) {
       return run(
-        `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, last_failed_at = NULL, gave_back = 0, updated_at = ?
+        `UPDATE jobs SET state = 'queued', attempts = 0, failure = NULL, last_failed_at = NULL, gave_back = 0, updated_at = ?,
+           revived_at = ?
          WHERE state = 'done' AND dry = 1
            AND id = (SELECT j.id FROM jobs j WHERE j.repo = jobs.repo AND j.number = jobs.number AND j.state <> 'superseded'
                      ORDER BY j.updated_at DESC, j.id DESC LIMIT 1)`,
+        now,
         now,
       )
     },

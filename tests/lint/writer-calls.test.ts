@@ -10,7 +10,9 @@
 //                                       action (core/postDraft.ts)
 //   submitWriter                        the port type, the port, and the post action
 //   postHeldApproval                    approvalHolds.ts only (it defines it and its pass uses it)
-//   approvalWriter                      the port type, the port, and the two commands that give it to the publish step and the pass
+//   postDraftCommand                    postDraft.ts (it defines it) and command-window.ts (the window's own action);
+//                                       registering it as a command line command would trip the test
+//   approvalWriter                    the port type, the port, and the two commands that give it to the publish step and the pass
 //
 // Lexical limits, stated so nobody mistakes this for a proof: it matches the plain word on a line of code. It does
 // not see a name built from pieces (`writer['create' + 'ApprovalReview']`), `Reflect.get(writer, name)`, a name read
@@ -59,6 +61,7 @@ export const GUARDED: Record<string, ReadonlySet<string>> = {
   ]),
   dismissReview: new Set([...WRITER_FILES, join('core', 'withdraw.ts'), join('ports', 'app.ts')]),
   postHeldApproval: new Set([join('core', 'approvalHolds.ts')]),
+  postDraftCommand: new Set([join('core', 'postDraft.ts'), join('core', 'command-window.ts')]),
   approvalWriter: new Set([
     join('core', 'ports.ts'),
     join('ports', 'app.ts'),
@@ -167,6 +170,19 @@ describe('no code but the writer and its one user each names submit, dismiss, de
     for (const call of ['writer.createApprovalReview(x)', 'writer.dismissReview(x)']) {
       assert.equal(namesForbiddenCall(join('core', 'postDraft.ts'), call).length, 1, call)
     }
+  })
+
+  it('lets the post command be named by the window action only, not by a command-line registry', () => {
+    const registration = '  post: postDraftCommand,'
+    assert.equal(namesForbiddenCall(join('core', 'commands.ts'), registration).length, 1)
+    assert.equal(
+      namesForbiddenCall(
+        join('core', 'cli.ts'),
+        "import { postDraftCommand } from './postDraft.js'",
+      ).length,
+      1,
+    )
+    assert.deepEqual(namesForbiddenCall(join('core', 'command-window.ts'), registration), [])
   })
 
   it('leaves honest code, comments and the two allowed files alone', () => {

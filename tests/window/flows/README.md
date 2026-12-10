@@ -1,0 +1,43 @@
+# The window's flows
+
+Drives the real window page in headless Chrome against the real local API, over a seeded in-memory state database
+with a fake GitHub. It is not part of `pnpm check` (it needs a local Chrome); run it with one command:
+
+```
+pnpm window:flows
+```
+
+It runs every flow and exits 0 only when every step passed. To run the flows whose name contains some text, or to choose
+where the screenshots go (by default a folder in the system temp folder; each run makes its own `run-` folder inside it and never touches files already there):
+
+```
+PROWLET_FLOWS_ONLY=palette pnpm window:flows
+PROWLET_FLOWS_SHOTS=/some/folder pnpm window:flows
+```
+
+```
+  run.ts ──► server.ts ── nodeWindow listener (127.0.0.1, port 0) ── createLocalApi ── store (seed.ts)
+     │              │                                                      └─ windowActions ── FakeGithub + fake review writer
+     │              └─ serves src/window, the very files the build copies into the package
+     └─► chrome.ts / page.ts ── headless Chrome over the DevTools protocol (Node's WebSocket, no library)
+```
+
+- `seed.ts` makes every kind of item with invented data: drafts whose worst finding is a blocker, a major, a minor, a nit
+  or nothing; one waiting item for each group of reasons (sensitive files, too big, verdict disagreed, fork, other);
+  approved, no-findings, Comment and held-approval outcomes; a failure; a running review, a queued job and a backlog
+  entry; usage rows over 20 days; history rows. Times are relative to the start of the run.
+- `server.ts` signs the page in the way `prowlet open --print` does (a one-time code in the address, posted by the page).
+  The actions are the service's own command handlers; the fake GitHub answers the reads and the fake review writer
+  records every write, so the flows can show that Post the draft submits one Comment and nothing else. No request leaves
+  the machine. `failWith`, `stopListening` and `signOut` let a flow break the connection, return an error or end the
+  session on purpose.
+- Each step asserts what the owner sees, then saves a screenshot named by flow and step. At the end of every flow the
+  page's console must hold no error, warning or exception; a flow that causes some on purpose (a lost connection, a
+  refused action's 422 reply) says which.
+- Chrome is started through the process port in its own process group and is stopped, with the server and the profile
+  folder, when the run ends or fails; the run does not leave a process behind.
+
+Limits: it needs Chrome at the usual macOS or Linux path; one window size (1280 by 800, and 700 for the narrow flow);
+the clock is real, so a flow that waits for the page's 10-second timer is not written (the flows trigger a read by the
+same event the page uses when it comes back to the front); screenshots are for a person to look at, nothing compares
+pixels; headless Chrome does not show the operating system's own focus or notification surfaces.

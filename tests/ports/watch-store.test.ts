@@ -26,6 +26,7 @@ import {
   LIST_FINISHED_REVIEWS_SQL,
   LIST_OUTCOMES_SQL,
   LIST_PULL_EVENTS_SQL,
+  LIST_JOB_USAGE_SQL,
   LIST_PULL_JOBS_SQL,
   LIST_PULL_NOTIFICATIONS_SQL,
   MIGRATIONS,
@@ -1921,6 +1922,8 @@ describe('the outcome columns', () => {
     delete row['request_spent']
     assert.equal(row['entered_backlog'], 0)
     delete row['entered_backlog']
+    assert.equal(row['revived_at'], null)
+    delete row['revived_at']
     assert.equal(row['approval_settled_at'], null)
     delete row['approval_settled_at']
     assert.deepEqual(row, before)
@@ -2137,6 +2140,8 @@ describe('the outcome columns', () => {
       ],
     )
     assert.deepEqual(rows[0]?.models, usageOf(100, 1.5).models)
+    assert.deepEqual(store.listJobUsage(id), rows, 'one job reads every attempt of its own')
+    assert.deepEqual(store.listJobUsage(id + 100), [])
     assert.deepEqual(
       store.listUsage(2000).map((r) => r.attempt),
       [2, 3, 3],
@@ -2433,6 +2438,37 @@ describe('the outcome columns', () => {
     // a second call finds a posted outcome, not a draft
     assert.equal(store.markDraftPosted(draft, 950), false)
     assert.throws(() => store.markDraftPosted(draft, Number.NaN))
+    store.close()
+  })
+
+  it('posting a draft whose notice was never sent marks it handled so it is not sent or inboxed later', async () => {
+    const store = await openWatchStore(':memory:')
+    const draft = claim(store, 1, 100, '1'.repeat(40))
+    store.finish(draft, 'done', 200, 1, false, undefined, outcome({ kind: 'draft', reviewId: 11 }))
+    const id = store.raiseNotification({
+      kind: 'draft_ready',
+      jobId: draft,
+      repo: 'acme/api',
+      number: 1,
+      headSha: '1'.repeat(40),
+      title: 't',
+      summary: 's',
+      counts: { major: 1 },
+      reviewId: '11',
+      condition: null,
+      episode: null,
+      dry: false,
+      createdAt: 210,
+    })
+    assert.ok(id)
+    assert.equal(store.listUnsent(300, 5).length, 1)
+    assert.equal(store.markDraftPosted(draft, 900), true)
+    assert.deepEqual(store.listUnsent(1000, 5), [])
+    assert.equal(
+      store.listInboxCandidates(10).filter((n) => n.id === id).length,
+      0,
+      'the posted draft is not back in Needs you',
+    )
     store.close()
   })
 
@@ -2902,6 +2938,18 @@ describe('listPullJobs', () => {
     assert.deepEqual(store.listPullJobs('acme/api', 1, -5), [])
     assert.equal(store.listPullJobs('acme/api', 1, 1.9).length, 1)
     store.close()
+  })
+
+  it("reads one job's pass rows through the unique key on the job, not a table walk", async () => {
+    const path = join(dir, 'state.db')
+    const store = await openWatchStore(path)
+    store.close()
+    const { DatabaseSync } = await loadSqlite()
+    const raw = new DatabaseSync(path)
+    const plan = JSON.stringify(raw.prepare(`EXPLAIN QUERY PLAN ${LIST_JOB_USAGE_SQL}`).all(1))
+    raw.close()
+    assert.match(plan, /USING (COVERING )?INDEX sqlite_autoindex_pass_usage_1 \(job_id=\?/)
+    assert.doesNotMatch(plan, /SCAN pass_usage/)
   })
 
   it('seeks through an index on (repo, number) instead of scanning the table', async () => {
@@ -3420,6 +3468,8 @@ describe('the approval record and the holds', () => {
     delete row['request_spent']
     assert.equal(row['entered_backlog'], 0)
     delete row['entered_backlog']
+    assert.equal(row['revived_at'], null)
+    delete row['revived_at']
     assert.deepEqual(row, before[0])
     assert.equal(
       (after.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
@@ -3922,6 +3972,20 @@ describe('what Home reads of the last day (migration 20)', () => {
       { at: 9950, waitMs: null },
     ])
     raw.close()
+    store.close()
+  })
+
+  it('counts the wait of a dry-run job queued again from its revival, not from the day it was found', async () => {
+    const store = await openWatchStore(':memory:')
+    store.saveCheck(check({ number: 1, checkedAt: 1000 }), job({ number: 1 }))
+    const claimed = store.claimNext(1100)
+    assert.ok(claimed)
+    store.finish(claimed.id, 'done', 1200, 1, true)
+    assert.equal(store.requeueDryReviews(50_000), 1)
+    assert.equal(store.claimNext(50_100)?.id, claimed.id)
+    store.finish(claimed.id, 'done', 53_000, 1, false)
+    const [review] = store.listFinishedReviews(0)
+    assert.deepEqual(review, { at: 53_000, waitMs: 3000 })
     store.close()
   })
 

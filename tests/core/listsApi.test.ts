@@ -139,7 +139,7 @@ type Finished = {
 type Inbox = {
   counts: { needsYou: number }
   home: {
-    outcomes24h: { changesAsked: number; approved: number; noFindings: number; failed: number }
+    outcomes24h: { commented: number; approved: number; noFindings: number; failed: number }
   }
 }
 
@@ -466,7 +466,7 @@ describe('the lists of the last 24 hours', () => {
     const approved = await getJson<Finished>('/api/lists/approved')
     const none = await getJson<Finished>('/api/lists/no-findings')
     const failed = await getJson<Finished>('/api/lists/failed')
-    assert.equal(changes.total, inbox.home.outcomes24h.changesAsked)
+    assert.equal(changes.total, inbox.home.outcomes24h.commented)
     assert.equal(approved.total, inbox.home.outcomes24h.approved)
     assert.equal(none.total, inbox.home.outcomes24h.noFindings)
     assert.equal(failed.total, inbox.home.outcomes24h.failed)
@@ -479,7 +479,7 @@ describe('the lists of the last 24 hours', () => {
         [1, 1, false],
       ],
     )
-    assert.deepEqual(changes.outcomes, { changesAsked: 3, approved: 2, noFindings: 1, failed: 1 })
+    assert.deepEqual(changes.outcomes, { commented: 3, approved: 2, noFindings: 1, failed: 1 })
     assert.equal(changes.version, LISTS_VERSION)
     assert.equal(changes.name, 'changes')
     assert.deepEqual(changes.rows[0]?.counts, { major: 1, minor: 2 })
@@ -651,10 +651,10 @@ describe('notices about PRowlet itself', () => {
         doc.rows.every((r) => r.repo !== null && r.number !== null),
         name,
       )
-      assert.deepEqual(doc.outcomes, { changesAsked: 1, approved: 1, noFindings: 1, failed: 1 })
+      assert.deepEqual(doc.outcomes, { commented: 1, approved: 1, noFindings: 1, failed: 1 })
     }
     assert.deepEqual(inbox.home.outcomes24h, {
-      changesAsked: 1,
+      commented: 1,
       approved: 1,
       noFindings: 1,
       failed: 1,

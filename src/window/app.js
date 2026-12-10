@@ -29,6 +29,7 @@ import {
   hashAction,
   loadedScreen,
   isPaletteKey,
+  isPaletteShortcut,
   messageView,
   newActionGate,
   newNavigationFocus,
@@ -89,6 +90,7 @@ const REFRESH_MS = 10000
 const NEEDS_OPEN =
   'This window needs a new link. Run "prowlet open" in a terminal to open it again.'
 const COPIED_LIFETIME_MS = 5000
+const ANOTHER_RUNNING = 'Another action is still running.'
 const VIEWS = {
   home: (doc, now) => homeView(doc, now, homeUi),
   activity: (doc, now) => activityView(doc, now, activityUi),
@@ -137,7 +139,7 @@ let state = newRefreshState()
 
 /** What decides whether the screen must be drawn again: its data, the minute, the tab and what the page remembers. */
 const screenSignature = (data, now) =>
-  `${signatureOf(data, now)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}`
+  `${signatureOf(data, now)}|${tab}|${JSON.stringify(homeUi)}|${JSON.stringify(listsUi)}|${JSON.stringify(activityUi)}|${JSON.stringify(lastInbox?.health?.usageLimit ?? null)}|${JSON.stringify(lastInbox?.home.kpis.today ?? null)}`
 
 /** One action's request: a fixed JSON body, the session cookie, nothing else from the page. */
 async function post(path, body) {
@@ -578,13 +580,19 @@ palette.addEventListener('close', () => {
   }
   if (run.kind === 'go') location.hash = run.hash
   else if (run.kind === 'open') window.open(run.url, '_blank', 'noopener,noreferrer')
-  else if (!gate.busy()) ask(run.action, key)
+  else if (gate.busy()) showNotice(ANOTHER_RUNNING)
+  else ask(run.action, key)
 })
 paletteInput.addEventListener('input', () => {
   drawPalette()
   live.textContent = paletteWords(paletteShown.items.length)
 })
 paletteInput.addEventListener('keydown', (event) => {
+  // The shortcut typed in the open box does nothing here, and the browser must not act on it either.
+  if (isPaletteShortcut(event)) {
+    event.preventDefault()
+    return
+  }
   if (event.key === 'Enter') {
     event.preventDefault()
     choose(paletteShown.items[paletteIndex])

@@ -158,7 +158,8 @@ that comes next. Its threat model:
   commit it was written on, it is never an approval or a request for changes, and it still goes through every local
   refusal (allow-list, pause, administrator switch, pinned account) and a fresh look at the pull request first. A
   stolen session can therefore publish a draft the owner had not yet read, under the owner's name, once per waiting
-  draft; it cannot write new text, since the draft's words were fixed when PRowlet wrote it. It cannot change a setting,
+  draft. It cannot write new text of its own, but GitHub keeps one pending review per person per pull request, so comments the
+  owner started on GitHub join PRowlet's pending draft and the post submits them too. It cannot change a setting,
   the approvals switch or what a repository publishes or approves, approve anything on GitHub, or name a command, a
   path or a repository the store does not know (the handler's reads are read methods only, and the seven actions are
   fixed functions that run the terminal's own commands, with the account pin of the running service left alone), and

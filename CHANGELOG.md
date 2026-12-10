@@ -10,8 +10,20 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+### Fixed
+
+- The window's row menu button ("Actions") now shows the keyboard focus ring like every other control, and the tabs keep
+  their whole text (the tab bar scrolls instead of shortening each tab).
+- The window's Usage chart and strip: a nonzero share is never drawn as an empty bar, the 30-day figures cover the same
+  local days as the chart and count an attempt by its start, and Settings no longer lists a key twice. In the command
+  palette, Dismiss is offered for a selected row only when it waits on you, a second action while one runs says so,
+  and the shortcut typed in the open box no longer reaches the browser.
+
 ### Added
 
+- `pnpm window:flows` drives the real window in headless Chrome against the real local API over a seeded store and a
+  fake GitHub, through every flow, with a screenshot per step and a check that the console stays clean. A test keeps the
+  design mockups' sample figures (exact costs, token counts, commit ids, pull request numbers) out of the repository.
 - The window's Activity, Usage and Settings screens are redrawn, and the search button opens a command palette (⌘K on
   macOS, Ctrl+K elsewhere). Activity has filter chips by kind (reviews, posts, approvals, holds, failures, notices) and
   by repository, with holds and failures called out. Usage has a strip for today, 7 days and 30 days, a cost-per-day
@@ -35,7 +47,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
 - The window has its list screens: **Needs you** (every waiting item in Drafts ready and Your call, by group, with
   filter chips by group and repository, each row with the top finding or the reason, author and age), **a group's
   page** (Blockers and the others) with a preview of the selected pull request's findings from its newest review
-  record and j/k/arrow/Enter keys, and **Changes asked, Approved, No findings and Failed** for the last 24 hours with
+  record and j/k/arrow/Enter keys, and **Commented, Approved, No findings and Failed** for the last 24 hours with
   the same true counts as Home and the sidebar. Approved also says how many Comment reviews were held back from
   approval and why, when the records say so. The sidebar and Home's "View all" open these screens. The local API gains
   `GET /api/lists/needs-you`, `/api/lists/needs-you/<group>` and `/api/lists/<changes|approved|no-findings|failed>`
@@ -49,7 +61,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   what is next, an arrived-against-reviewed chart for the last seven hours, and what was done today. Every figure comes
   from PRowlet's own records; one it cannot make is left out. `prowlet inbox --json` and `/api/inbox` gain a `home`
   object (the document stays version 1), and the sidebar counts are the true counts of the last day. The state
-  database gains three indexes and one column (schema 20).
+  database gains three indexes and two columns (schema 20).
 - `prowlet tui` groups what needs you by reason (drafts by their worst finding; items that need your own call because of
   sensitive files, a change too big to review, or a fork or hidden text), each group with its count and opening or
   folding in place with `enter` or `space`, then shows the review being run and the recent results. `t` switches to a
