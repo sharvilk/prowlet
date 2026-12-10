@@ -3543,7 +3543,7 @@ that the same server serves (below); the menu bar owl reads the same records thr
 ```text
   prowlet start ──► openWindow (command-window.ts)
                         │ token()  ─► <state folder>/window-token   (ports/window.ts: kept when private, else a new one, mode 0600)
-                        │ pages()  ─► the page's five files, read once into memory (never again, never by a request's path)
+                        │ pages()  ─► the page's files (PAGE_FILES), read once into memory (never again, never by a request's path)
                         │ listen({ port: [window] port, handle })   (node:http, 127.0.0.1 only)
                         ▼
   browser or program ──► ports/window.ts: socket limits ─► LocalApiRequest ─► handle (localApi.ts, pure)
@@ -3828,10 +3828,12 @@ interrupt a synchronous read; it limits a handler that waits.
 
 ### The window page and how it gets a session
 
-The page is five files in `src/window/` (`index.html`, `window.css`, `app.js`, `render.js`, `favicon.svg`): plain HTML, CSS and
+The page is the files `PAGE_FILES` lists in `src/window/` (`index.html`, `window.css`, the scripts `app.js`, `render.js`,
+`home.js`, `lists.js`, `pull.js` and `screens.js`, `favicon.svg`, and the bundled fonts with their two licences under
+`fonts/`): plain HTML, CSS and
 JavaScript with no dependency and no build step of its own. The build only copies the folder to `dist/window`
 (`scripts/copy-window.mjs`, run by `pnpm build`), which is where the published package keeps it, and `scripts/smoke.mjs`
-loads those files from `dist` to prove they shipped. `ports/window.ts` reads the five files once, by their fixed names,
+loads those files from `dist` to prove they shipped. `ports/window.ts` reads those files once, by their fixed names,
 when the service starts; `PAGE_ROUTES` (in `localApi.ts`) is the whole list of paths that answer with one, each with its
 content type. No part of a request ever reaches the file system, so `/../x`, `/%2e%2e/x` and `/secret.txt` are ordinary 404s
 (`tests/ports/window.test.ts` removes the folder after the start and checks the files are still served from memory).

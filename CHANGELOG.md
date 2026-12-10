@@ -61,7 +61,7 @@ release. This file is not part of the npm package; each GitHub release quotes it
   what is next, an arrived-against-reviewed chart for the last seven hours, and what was done today. Every figure comes
   from PRowlet's own records; one it cannot make is left out. `prowlet inbox --json` and `/api/inbox` gain a `home`
   object (the document stays version 1), and the sidebar counts are the true counts of the last day. The state
-  database gains three indexes and one column (schema 20).
+  database gains three indexes and two columns (schema 20).
 - `prowlet tui` groups what needs you by reason (drafts by their worst finding; items that need your own call because of
   sensitive files, a change too big to review, or a fork or hidden text), each group with its count and opening or
   folding in place with `enter` or `space`, then shows the review being run and the recent results. `t` switches to a
