@@ -44,7 +44,7 @@ Comment review. A report is in scope when it concerns:
   hold (the switch in code, the repository's `approve` and `publish = "post"`, the owner's switch, the pull request's state, the last look),
   approve one it should not (a request that came through a team may be approved: that is intended), request changes, post a
   review on a repository whose `publish` is not `post` (or while PRowlet is paused), or write to GitHub beyond its review
-  calls and the dismissal of its own approval.
+  calls, the dismissal of its own approval and the owner's own Post of a draft as a Comment.
 - **The approval and its withdrawal**: any way to make PRowlet dismiss a review that is not its own approval, to make it
   approve a head twice, or to leave an approval standing after the head moved, the owner told it to stop, or the
   pull request closed.

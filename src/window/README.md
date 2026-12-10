@@ -1,14 +1,14 @@
 # The window
 
 The page `prowlet open` opens: a local page served by the running service, with no build step. It reads the local API
-(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`) and asks the service to do four things
-(Pause, Resume, Review again, Dismiss) by running the very commands the terminal runs. How the API, the session and the
+(`/api/inbox`, `/api/pull/...`, `/api/activity`, `/api/usage`, `/api/settings`) and asks the service to do five things
+(Pause, Resume, Review again, Dismiss, and Post as a Comment review) by running the terminal's own commands, except the last, which is the window's own and the only one that writes to GitHub. How the API, the session and the
 guards work is in `src/core/README.md`, "The local API"; this file is about what the page shows and does.
 
 ```
  address (home, a pull request, activity, usage or settings)
         |
-  parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js, home.js, lists.js) ──► nodes ──► DOM (app.js)
+  parseRoute ──► api path ──► fetch ──► JSON ──► view function (render.js, home.js, lists.js, pull.js) ──► nodes ──► DOM (app.js)
         |                                           ^
         |                                           └─ pure: tests build the nodes and read their text
         └─ every 10 s while visible, on Refresh, and after each action
@@ -285,6 +285,8 @@ not drawn.
 | Home, a finished list cut at 10 (**fixed**) | "Older entries are not shown." under the list | `says older entries are not shown when a cap cut...` |
 | Home, the one alert | the first hold that applies, else growth, else nothing; at most two actions | `tests/window/home.test.ts` (`the one alert`); `names one hold in the alert...` |
 | Home, Pause and Resume | Pause only in the top bar; Resume (key `action-alert`) in the alert while paused | `puts no Pause on Home...`; `gives the alert one Resume button only while reviewing is paused` |
+| Pull page, a review was kept | the finding cards (severity, `file:line`, title, explanation, the lenses that found it, the verifier's verdict; refuted ones in a closed list), the pass panel (a row per recorded pass: result, time, cost; then GATE and the decision), This review, Files read; what is not stored is left out | `tests/window/pull.test.ts`; `tests/core/pullDetail.test.ts` |
+| Pull page, a draft waits | Post as a Comment review beside the draft; its dialog names the commit and the finding count; every refusal is one sentence | `tests/window/pull.test.ts`; `tests/core/postDraft.test.ts` |
 | Pull page, a record exists                                       | heading, Open in GitHub, Copy link, Review again, Dismiss only while something waits; Why it needs you, Reviews, What PRowlet did, Notices, History                                                                          | `Pull request: the reason, the reviews, what PRowlet did and the history` |
 | Pull page, no record                                             | "PRowlet has no record of this pull request."                                                                                                                                                                                | `Pull request: says so when PRowlet has no record of it` |
 | Pull page, job states                                            | "Waiting in the queue", "In the backlog", "Reviewing now", "Finished", "Failed", "Replaced by a newer commit", "Dropped"                                                                                                     | `words every job state on the pull request page`                        |

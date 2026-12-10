@@ -290,6 +290,7 @@ export type ApiStore = Pick<
   | 'countNotificationsSince'
   | 'listNotificationsOfKindSince'
   | 'getLatestRecordFindings'
+  | 'getLatestReviewRecord'
   | 'changeMark'
 >
 
