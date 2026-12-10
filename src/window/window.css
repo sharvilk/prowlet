@@ -2472,7 +2472,7 @@ h1.page + p.quiet + .kpis {
 
 /* The command palette */
 dialog.palette {
-  width: min(680px, calc(100% - 32px));
+  width: min(760px, calc(100% - 32px));
   max-width: none;
   margin: 10vh auto auto;
   padding: 0;
@@ -2485,6 +2485,10 @@ dialog.palette {
   gap: var(--space-12);
   padding: var(--space-12) var(--space-16);
   border-bottom: 1px solid var(--line);
+}
+.palette-icon {
+  flex: none;
+  color: var(--text-2);
 }
 .palette-top input {
   flex: 1;
@@ -2507,7 +2511,7 @@ dialog.palette {
   font: 11px var(--font-mono);
 }
 .palette-list {
-  max-height: min(56vh, 440px);
+  max-height: min(60vh, 520px);
   overflow-y: auto;
   padding: var(--space-8);
 }

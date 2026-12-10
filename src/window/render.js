@@ -672,15 +672,20 @@ export function topActionsView(health) {
 }
 export const TOP_BUTTON_KEY = 'action-top'
 
+/** Whether a key press is the palette's shortcut, wherever it is typed: K with the platform's key and nothing else held. */
+export function isPaletteShortcut(event, { mac = isMac() } = {}) {
+  if (typeof event.key !== 'string' || event.key.toLowerCase() !== 'k') return false
+  if (event.altKey || event.shiftKey) return false
+  return mac ? event.metaKey === true && !event.ctrlKey : event.ctrlKey === true && !event.metaKey
+}
+
 /**
  * Whether a key press opens the command palette: K with Meta on macOS or Ctrl elsewhere, nothing else held, no dialog
  * open, and not while typing in a field (input, textarea, select or editable content).
  */
 export function isPaletteKey(event, { dialogOpen = false, mac = isMac() } = {}) {
   if (dialogOpen) return false
-  if (typeof event.key !== 'string' || event.key.toLowerCase() !== 'k') return false
-  if (event.altKey || event.shiftKey) return false
-  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return false
+  if (!isPaletteShortcut(event, { mac })) return false
   const target = event.target
   if (target !== null && typeof target === 'object') {
     const tag = String(target.tagName ?? '').toLowerCase()

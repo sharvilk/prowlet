@@ -71,6 +71,8 @@ import {
   newestWithCut,
   usageAttemptDocument,
   usageExtras,
+  usageChartStart,
+  attemptsStartingFrom,
   usageView,
 } from './views.js'
 import type { InboxView } from './views.js'
@@ -756,7 +758,8 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
       case '/api/health':
         return json(healthDocument(readHealth(store, await deps.lock.inspect(), zone, now)))
       case '/api/usage': {
-        const rows = store.listUsage(now - USAGE_WINDOW_DAYS * DAY_MS)
+        const since = usageChartStart(now, zone)
+        const rows = attemptsStartingFrom(store.listUsage(since - DAY_MS), since)
         const view = usageView(rows, zone, now)
         const extras = usageExtras(rows, zone, now)
         return json({

@@ -118,6 +118,7 @@ type Render = {
     event: Record<string, unknown>,
     options?: { dialogOpen?: boolean; mac?: boolean },
   ): boolean
+  isPaletteShortcut(event: Record<string, unknown>, options?: { mac?: boolean }): boolean
   tabBarView(hash: string, tabs?: Ref[]): Node[]
   MAX_TABS: number
   MAX_SIDE_REPOS: number
@@ -3032,6 +3033,22 @@ describe('the palette shortcut', () => {
     assert.equal(render.isPaletteKey(key({ metaKey: true }), { mac: false }), false)
     assert.equal(render.isPaletteKey(key(), { mac: true }), false, 'K alone')
     assert.equal(render.isPaletteKey(key({ metaKey: true, key: 'j' }), { mac: true }), false)
+  })
+
+  it('knows the shortcut wherever it is typed, so the open palette can keep it from the browser', () => {
+    const inInput = key({ metaKey: true, target: { tagName: 'INPUT', isContentEditable: false } })
+    assert.equal(render.isPaletteShortcut(inInput, { mac: true }), true)
+    assert.equal(render.isPaletteKey(inInput, { mac: true }), false)
+    assert.equal(render.isPaletteShortcut(key({ ctrlKey: true }), { mac: true }), false)
+    assert.equal(
+      render.isPaletteShortcut(key({ metaKey: true, altKey: true }), { mac: true }),
+      false,
+    )
+    const app = readFileSync(join(FOLDER, 'app.js'), 'utf8')
+    assert.match(
+      app,
+      /paletteInput\.addEventListener\('keydown', \(event\) => \{[^}]*isPaletteShortcut\(event\)/s,
+    )
   })
 
   it('refuses Alt or Shift, and an open dialog', () => {

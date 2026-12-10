@@ -829,6 +829,29 @@ export type UsageExtras = {
   passes: { pass: string; outputTokens: number }[]
 }
 
+/** The start of the oldest day the chart shows: the owner's local midnight `USAGE_CHART_DAYS - 1` days before today's. */
+export function usageChartStart(now: number, zone: string): number {
+  const noon = startOfLocalDay(now, zone) + DAY_MS / 2
+  return startOfLocalDay(noon - (USAGE_CHART_DAYS - 1) * DAY_MS, zone)
+}
+
+/**
+ * The pass rows of the attempts that began at or after `since`. A row is read from the store by when its pass ended, so
+ * a read that starts a day earlier (no attempt runs that long) holds every pass of an attempt that straddles `since`;
+ * this keeps the attempt whole or leaves it out, never splits it.
+ */
+export function attemptsStartingFrom(
+  rows: readonly StoredPassUsage[],
+  since: number,
+): StoredPassUsage[] {
+  const started = new Map<string, number>()
+  for (const row of rows) {
+    const key = `${row.jobId}:${row.attempt}`
+    started.set(key, Math.min(started.get(key) ?? row.at, row.at))
+  }
+  return rows.filter((row) => (started.get(`${row.jobId}:${row.attempt}`) as number) >= since)
+}
+
 const isPartialAttempt = (a: UsageAttempt): boolean =>
   a.totals.costUsd === null || a.totals.partialPasses > 0 || a.totals.unreportedPasses > 0
 

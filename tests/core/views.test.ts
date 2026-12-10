@@ -24,6 +24,8 @@ import {
   USAGE_CHART_DAYS,
   settingsDocument,
   usageExtras,
+  usageChartStart,
+  attemptsStartingFrom,
   usageView,
 } from '../../src/core/views.js'
 import type { HealthInput } from '../../src/core/views.js'
@@ -890,6 +892,40 @@ describe('what the Usage and Activity screens add', () => {
     const days = daily.map((d) => d.day)
     assert.deepEqual([...days].sort(), days)
     assert.equal(new Set(days).size, USAGE_CHART_DAYS)
+  })
+
+  it('draws 30 distinct local days across a spring-forward and a fall-back, an attempt at 23:30 local on its own day', () => {
+    const zone = 'America/Los_Angeles'
+    for (const [local, utc, day] of [
+      ['2026-03-08 23:30', '2026-03-09T06:30:00Z', '2026-03-08'],
+      ['2026-11-01 23:30', '2026-11-02T07:30:00Z', '2026-11-01'],
+    ] as const) {
+      const at = Date.parse(utc)
+      // `now` a day and a half later, so the chart spans the change either way
+      const now = at + 36 * HOUR
+      const { daily } = usageExtras([pass(1, at)], zone, now)
+      assert.equal(daily.length, USAGE_CHART_DAYS, local)
+      assert.equal(new Set(daily.map((d) => d.day)).size, USAGE_CHART_DAYS, local)
+      assert.equal(daily.find((d) => d.attempts === 1)?.day, day, local)
+    }
+  })
+
+  it('starts the read at the oldest chart day and keeps an attempt that straddles it whole', () => {
+    const zone = 'America/Los_Angeles'
+    const now = Date.parse('2026-12-07T20:00:00Z')
+    const since = usageChartStart(now, zone)
+    assert.equal(since, Date.parse('2026-11-08T08:00:00Z'))
+    const straddling = [pass(1, since - 2 * MIN, { pass: 'trace' }), pass(1, since + 2 * MIN)]
+    const inside = [pass(2, since + HOUR)]
+    const before = [pass(3, since - HOUR)]
+    const kept = attemptsStartingFrom([...straddling, ...inside, ...before], since)
+    assert.deepEqual(
+      kept.map((r) => r.jobId),
+      [2],
+      'an attempt that began before the first day is left out whole, not split',
+    )
+    const started = attemptsStartingFrom([pass(4, since + MIN), pass(4, since + 3 * MIN)], since)
+    assert.equal(started.length, 2)
   })
 
   it('counts reviews as the attempts that ran to their end, per period', () => {

@@ -296,8 +296,10 @@ the life of the address and reset when it changes.
 **Usage** (`/api/usage`, and the frame's inbox reply for the limits). A strip of Today, Last 7 days and Last 30 days:
 the API-equivalent cost, then reviews (attempts that ran to their end), attempts and output tokens; a figure nobody
 reported says "not reported", never zero, and a period with a missing or understated figure says "(some figures
-missing)". The chart has one bar per owner-local day for the last 30 days, scaled to the tallest day and drawn in steps of 5
-percent (the page allows no inline style, so a bar's height is a class); each bar has a spoken label ("Mon, Nov 9: $2.00 at
+missing)". The chart has one bar per owner-local day for the last 30 days (the strip's Last 30 days covers the same days, from the start
+of the oldest one, and counts an attempt by when it started, so one that straddles that midnight is left out whole, never
+split), scaled to the tallest day and drawn in steps of 5
+percent, a nonzero share never empty (the page allows no inline style, so a bar's height is a class); each bar has a spoken label ("Mon, Nov 9: $2.00 at
 API prices, 1 review, 2 attempts"), also its tooltip. Paler bars are days with a missing figure, and today, which is not over
 ("today so far"). "Where the tokens go" sums output tokens by pass name over the 30 days from the stored pass rows (each
 row records its pass) and shows each pass's share; passes that reported nothing are left out, and when none did the panel
@@ -316,8 +318,12 @@ page changes a setting: "Change settings in the terminal." and "This window only
 sections, built from what the page already holds (no request): *Pull requests* (what waits on you, what finished recently,
 then the open tabs, each once, up to 8; matched on repository, number and title), *For <ref>* (the actions on the
 target), and *Go to* (Home, Needs you, Drafts ready, Blockers, Your call, Approved, Changes asked, No findings, Failed,
-Activity, Usage, Settings). The target is the pull request page on screen, else the selected row of a group's page, else
-(when something is typed) the first matching pull request. The actions that exist: Open in GitHub, Review again, Dismiss
+Activity, Usage, Settings). The target is the pull request on screen, else the selected row of a group's page, else
+(when something is typed) the first matching pull request: what is typed never moves the target off the page or row you are
+on, it only narrows the list and the actions (so the heading "For <ref>" always names the pull request the actions act on).
+Per-action key hints and a "Copy link" action are not in the palette. The search box is borderless with a search icon and
+an "esc" chip; the list scrolls and the selected option is kept in view, so "Go to" is reachable with the arrows.
+Dismiss is offered for a selected row only when the inbox lists that pull request as waiting on you. The actions that exist: Open in GitHub, Review again, Dismiss
 from my inbox (only while it waits on you) and Post the draft (only on its own page while a draft waits). Matching is
 plain: every typed word must appear, in any order, case ignored, with no fuzzy matching; a word at the start of a word
 scores above one in the middle. Keys: up and down move (wrapping), Home and End jump, Enter runs, Esc closes; clicking an
@@ -432,9 +438,9 @@ The terminal UI (`prowlet tui`) reads the same `readInbox` the window does, so t
   item (hourly for the first day, then every 6 hours); the store alone cannot know.
 - Review again on an item whose review is refused for a fixed cause (too big, a `REVIEW.md` hit, an unreadable tree)
   queues a job that fails the same way; the only feedback is "queued" and then a new card with the same reason.
-- Today's figures (Home, Usage) use the owner's configured zone, while absolute times in the browser use the
-  browser's zone. Only the usage-limit line names its zone, so the two can be told apart there; the usage-limit end in the
-  alert and the zone shown on Settings can still differ from the browser's.
+- Today's figures, the chart's days and the absolute times on Activity and Usage use the owner's configured zone. Other
+  absolute times (the usage-limit end in the alert, some list times) can still use the browser's zone, which can differ
+  from the zone shown on Settings.
 - Clocks are mixed: the banner and the live region use 24-hour time, absolute times in lists use 12-hour time.
 - Home's Today figure shows the cost; the terminal's health line does not show today's cost.
 - Nothing runs `app.js` or `render.js` against a DOM: the views are tested as node trees, and focus, the dialog and

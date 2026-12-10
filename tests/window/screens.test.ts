@@ -332,6 +332,31 @@ describe('Usage', () => {
     assert.equal(screens.barClass(-1), 'pct-0')
   })
 
+  it('never draws a share above zero as an empty bar: 2 percent and 1 of 100 get the smallest step', () => {
+    assert.equal(screens.barClass(0.02), 'pct-1')
+    assert.equal(screens.barClass(1 / 100), 'pct-1')
+    assert.equal(screens.barClass(0.0001), 'pct-1')
+    assert.equal(screens.barClass(0.5), 'pct-10')
+  })
+
+  it('draws a pass at 2 percent of the tokens with a filled bar, and one review in a hundred', () => {
+    const nodes = screens.usageView(
+      usageDoc({
+        passes: [
+          { pass: 'trace', outputTokens: 98 },
+          { pass: 'security', outputTokens: 2 },
+        ],
+      }),
+      Date.parse('2026-12-07T21:00:00Z'),
+      null,
+    )
+    const fills = byClass(nodes, 'fill').map((n) => String(n.attrs['class']))
+    assert.ok(
+      fills.some((c) => c.includes('pct-1')),
+      fills.join(' '),
+    )
+  })
+
   it('says no review ran when no day has an attempt', () => {
     const doc = usageDoc({ daily: [day(0, { attempts: 0, reviews: 0, costUsd: 0 })] })
     const text = said(screens.usageView(doc, NOW))
@@ -470,6 +495,17 @@ describe('Settings', () => {
       'window.port',
     ])
       assert.ok(keys.includes(key), key)
+  })
+
+  it('does not repeat in "Also set in the file" a key the screen already lists', () => {
+    const nodes = screens.settingsView(
+      settingsDoc({ other: ['clones.max_gib = 20', 'limits.pulls_per_pass = 5'] }),
+    )
+    const text = said(nodes)
+    assert.ok(text.includes('limits.pulls_per_pass'))
+    assert.equal(byClass(nodes, 'set-name').map(textOf).includes('clones.max_gib'), false)
+    const only = said(screens.settingsView(settingsDoc({ other: ['window.port = 1'] })))
+    assert.equal(only.includes('Also set in the file'), false)
   })
 
   it('says for each setting whether it is the default, and what it means', () => {
@@ -667,6 +703,57 @@ describe('the palette results', () => {
     assert.deepEqual(labels(screens.paletteResults(ctx(), ''), 'Actions'), [])
   })
 
+  it('offers Dismiss for a selected row only when the pull request waits on you', () => {
+    const waiting = screens.paletteResults(ctx({ selected: { repo: 'acme/api', number: 301 } }), '')
+    assert.ok(labels(waiting, 'For acme/api#301').includes('action:dismiss'))
+    const done = screens.paletteResults(ctx({ selected: { repo: 'acme/api', number: 304 } }), '')
+    assert.equal(labels(done, 'For acme/api#304').includes('action:dismiss'), false)
+    const said = screens.paletteResults(
+      ctx({ selected: { repo: 'acme/api', number: 304, waiting: true } }),
+      '',
+    )
+    assert.ok(labels(said, 'For acme/api#304').includes('action:dismiss'))
+  })
+
+  it('keeps the target the pull request on screen, else the selected row, even when the query matches another', () => {
+    const on = { name: 'pull', repo: 'acme/api', number: 301 }
+    const onScreen = screens.paletteResults(
+      ctx({ route: on, pull: { draft: null, notifications: [{ waiting: true }] } }),
+      'three',
+    )
+    assert.deepEqual(labels(onScreen, 'Pull requests'), ['pull:acme/api#303'])
+    // the typed words match no action, so no action is offered, and never one for the other pull request
+    assert.deepEqual(
+      titles(onScreen).filter((t) => t.startsWith('For ')),
+      [],
+    )
+    const onScreenAction = screens.paletteResults(
+      ctx({ route: on, pull: { draft: null, notifications: [{ waiting: true }] } }),
+      'open',
+    )
+    assert.deepEqual(titles(onScreenAction), ['Pull requests', 'For acme/api#301'].slice(1))
+    const selected = screens.paletteResults(
+      ctx({ selected: { repo: 'acme/web', number: 302 } }),
+      'three',
+    )
+    assert.deepEqual(labels(selected, 'Pull requests'), ['pull:acme/api#303'])
+    assert.deepEqual(
+      titles(selected).filter((t) => t.startsWith('For ')),
+      [],
+    )
+    const selectedAction = screens.paletteResults(
+      ctx({ selected: { repo: 'acme/web', number: 302 } }),
+      'review',
+    )
+    assert.deepEqual(titles(selectedAction), ['For acme/web#302'])
+    // nothing on screen or selected: the first match is the target, and every action is listed for it
+    const nothing = screens.paletteResults(ctx(), 'three')
+    assert.deepEqual(
+      titles(nothing).filter((t) => t.startsWith('For ')),
+      ['For acme/api#303'],
+    )
+  })
+
   it("filters the actions by what is typed while the target is the screen's own", () => {
     const on = { name: 'pull', repo: 'acme/api', number: 301 }
     const r = screens.paletteResults(
@@ -728,7 +815,11 @@ describe('what choosing an item does', () => {
       app.indexOf("paletteInput.addEventListener('input'"),
     )
     assert.ok(handler.length > 100)
-    assert.match(handler, /else if \(!gate\.busy\(\)\) ask\(run\.action, key\)/)
+    assert.match(
+      handler,
+      /else if \(gate\.busy\(\)\) showNotice\(ANOTHER_RUNNING\)\s+else ask\(run\.action, key\)/,
+    )
+    assert.match(app, /const ANOTHER_RUNNING = 'Another action is still running\.'/)
     assert.equal(/\bperform\(|\bpost\(|actionRequest\(/.test(handler), false)
     const source = readFileSync(join(FOLDER, 'screens.js'), 'utf8')
     assert.equal(/\bfetch\(|XMLHttpRequest|\bperform\(/.test(source), false)
