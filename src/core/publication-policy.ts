@@ -17,6 +17,7 @@
 import { approvalBlock, approvalFactsNow } from './approvalGates.js'
 import { codeSwitch } from './approvalSwitch.js'
 import type { ApprovalGateFacts, NotApprovedWhy } from './approvalGates.js'
+import { NOTHING_TO_READ } from './panelResult.js'
 import { firstNotOrdinary, firstSensitiveKind } from './publication-files.js'
 import type { Decision, NeedsYouReason, PolicyInput, ReviewVerdict } from './publication-types.js'
 
@@ -109,7 +110,6 @@ const DRAFT_WHEN_FINDINGS: ReadonlySet<NeedsYouReason> = new Set([
   'files_not_ordinary',
 ])
 
-const NOTHING_TO_READ_REASON = 'nothing_to_read'
 const NOTHING_TO_READ_SUMMARY =
   'There was nothing PRowlet could read in this change (no text file changed), so it needs your own review.'
 
@@ -172,6 +172,7 @@ function malformed(v: ReviewVerdict, currentHead: string): boolean {
     !count(v.nits) ||
     !count(v.lowered) ||
     !count(v.unreadFiles) ||
+    typeof v.deletionsUnsearched !== 'boolean' ||
     !count(v.redactions) ||
     !Array.isArray(v.reasons) ||
     !v.reasons.every(text) ||
@@ -299,6 +300,7 @@ function gatesOf(
     state: approvalInput?.state ?? null,
     unreadHolds: approvalInput?.requireFullRead !== false && verdict.unreadFiles > 0,
     sensitiveKind: firstSensitiveKind(input.files),
+    deletionsUnsearched: verdict.deletionsUnsearched,
   })
 }
 
@@ -318,7 +320,7 @@ function decideAfterWho(input: PolicyInput, approvalEnabled: boolean): Decision 
     return needsYou(
       'gate_reasons',
       false,
-      verdict.reasons.every((reason) => reason === NOTHING_TO_READ_REASON)
+      verdict.reasons.every((reason) => reason === NOTHING_TO_READ)
         ? NOTHING_TO_READ_SUMMARY
         : undefined,
     )

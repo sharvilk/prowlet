@@ -1530,6 +1530,102 @@ describe('runPanel: nothing to read, and binary files', () => {
     assert.equal(panel.blocking.length, 1)
   })
 
+  const searched = (): string =>
+    built(empty, 0.1, []).replace(
+      '{"type":"result"',
+      `${JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [{ type: 'tool_use', id: 'g1', name: 'Grep', input: { pattern: 'old' } }],
+        },
+      })}\n${JSON.stringify({
+        type: 'user',
+        message: {
+          content: [{ type: 'tool_result', tool_use_id: 'g1', is_error: false, content: '' }],
+        },
+      })}\n{"type":"result"`,
+    )
+
+  it('a deletion-only change is marked unsearched when no pass ran a Grep or Glob', async () => {
+    const { deps } = setup([built(empty, 0.1, []), built(empty, 0.1, [])])
+    const panel = panelOf(
+      await runPanel(deps, { ...request, diff: gone, changedFiles: ['old.ts'] }),
+    )
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok && verdict.verdict.deletionsUnsearched)
+  })
+
+  it('a deletion-only change is searched when one pass ran a Grep', async () => {
+    const { deps } = setup([searched(), built(empty, 0.1, [])])
+    const panel = panelOf(
+      await runPanel(deps, { ...request, diff: gone, changedFiles: ['old.ts'] }),
+    )
+    assert.equal(panel.coverage.grepCalls, 1)
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok && !verdict.verdict.deletionsUnsearched)
+  })
+
+  it('a change with an edited file is never marked unsearched', async () => {
+    const { deps } = setup([built(empty, 0.1, []), built(empty, 0.1, [])])
+    const panel = panelOf(
+      await runPanel(deps, {
+        ...request,
+        diff: gone + SMALL_DIFF,
+        changedFiles: ['old.ts', 'src/a.ts', 'src/b.ts'],
+      }),
+    )
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok && !verdict.verdict.deletionsUnsearched)
+  })
+
+  it('a deletion beside an added wasm is held for unread files, not for a missing search', async () => {
+    const wasm = [
+      'diff --git a/lib/x.wasm b/lib/x.wasm',
+      'new file mode 100644',
+      'index 000..222',
+      'Binary files /dev/null and b/lib/x.wasm differ',
+      '',
+    ].join('\n')
+    const { deps } = setup([built(empty, 0.1, []), built(empty, 0.1, []), built(empty, 0.1, [])])
+    const panel = panelOf(
+      await runPanel(deps, {
+        ...request,
+        diff: gone + wasm,
+        changedFiles: ['old.ts', 'lib/x.wasm'],
+      }),
+    )
+    assert.deepEqual(
+      panel.coverage.required.map((file) => [file.path, file.unreadable]),
+      [['lib/x.wasm', 'binary']],
+    )
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.unreadFiles, 1)
+    assert.equal(verdict.verdict.deletionsUnsearched, false)
+  })
+
+  it('a deletion beside an executable media file is held for unread files', async () => {
+    const exec = [
+      'diff --git a/img/b.png b/img/b.png',
+      'new file mode 100755',
+      'index 000..222',
+      'Binary files /dev/null and b/img/b.png differ',
+      '',
+    ].join('\n')
+    const { deps } = setup([built(empty, 0.1, []), built(empty, 0.1, []), built(empty, 0.1, [])])
+    const panel = panelOf(
+      await runPanel(deps, {
+        ...request,
+        diff: gone + exec,
+        changedFiles: ['old.ts', 'img/b.png'],
+      }),
+    )
+    const verdict = panelVerdict(panel)
+    assert.ok(verdict.ok)
+    assert.equal(verdict.verdict.unreadFiles, 1)
+    assert.equal(verdict.verdict.deletionsUnsearched, false)
+  })
+
   it('reviews a deletion beside an exempt binary', async () => {
     const { deps } = setup([built(empty, 0.1, []), built(empty, 0.1, [])])
     const panel = panelOf(

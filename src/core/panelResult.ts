@@ -34,6 +34,9 @@ export type GateReason =
   | 'forbidden_tool_attempt'
   | 'surviving_finding'
 
+/** The gate reason for a change with nothing a review can read; the publication policy words its notice from it. */
+export const NOTHING_TO_READ: GateReason = 'nothing_to_read'
+
 export const GATE_REASONS: readonly GateReason[] = [
   'diff_truncated',
   'file_list_mismatch',
@@ -187,7 +190,7 @@ export function decideGate(input: GateInput): { gate: Gate; reasons: GateReason[
   if (before.length > 0) return { gate: 'STOP', reasons: before }
 
   const stops: GateReason[] = []
-  if (input.changedFiles === 0 || input.nothingToRead) stops.push('nothing_to_read')
+  if (input.changedFiles === 0 || input.nothingToRead) stops.push(NOTHING_TO_READ)
   if (input.splitGroup || input.blocking.some((finding) => finding.split))
     stops.push('severity_split')
   if (input.forbiddenRefused > 0) stops.push('forbidden_tool_attempt')

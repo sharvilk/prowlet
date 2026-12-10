@@ -19,6 +19,7 @@ import {
   decideWithSwitch,
 } from '../../src/core/publication-policy.js'
 import type { ChangedFile, Decision, PolicyInput } from '../../src/core/publication-types.js'
+import { NOT_APPROVED_SENTENCES, publicNotApprovedSentence } from '../../src/core/approvalGates.js'
 import { APPROVAL_ENABLED } from '../../src/core/approvalSwitch.js'
 import { scanPreTrust } from '../../src/core/pretrust.js'
 import { clearState, openApproval } from '../approvalFixtures.js'
@@ -43,6 +44,7 @@ const base = (): PolicyInput => ({
     redactions: 0,
     tooBig: false,
     unreadFiles: 0,
+    deletionsUnsearched: false,
   },
   currentHead: HEAD,
   facts: {
@@ -265,6 +267,78 @@ describe('every row, both ways (switch on, so the last row can be seen)', () => 
     const finding = approving(deletionOnly({ gate: 'REVISE', blocking: 1 }))
     assert.equal(finding.kind, 'comment')
     assert.notEqual(finding.kind, 'approve')
+  })
+
+  describe('a deletion-only change nobody searched', () => {
+    const deletionOnly = (over: Partial<PolicyInput['verdict']>, rest: Partial<PolicyInput> = {}) =>
+      withVerdict(
+        { notOpened: ['old.ts'], unreadFiles: 0, ...over },
+        { files: [file('old.ts', { changedLines: ['-x'] })], ...rest },
+      )
+
+    it('is posted but not approved, and the gate is named', () => {
+      assert.deepEqual(approving(deletionOnly({ deletionsUnsearched: true })), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'deletions_unsearched',
+      })
+    })
+
+    it('says so to its owner and stays neutral to the author', () => {
+      assert.equal(
+        NOT_APPROVED_SENTENCES.deletions_unsearched,
+        'no check searched for remaining uses of the deleted files',
+      )
+      assert.equal(
+        publicNotApprovedSentence('deletions_unsearched', []),
+        'approving is left to the reviewer',
+      )
+    })
+
+    it('with a search it may approve', () => {
+      assert.equal(approving(deletionOnly({ deletionsUnsearched: false })).kind, 'approve')
+    })
+
+    it('a verdict without the fact is malformed, whatever else it says', () => {
+      const verdict = { ...deletionOnly({}).verdict } as Partial<PolicyInput['verdict']>
+      delete verdict.deletionsUnsearched
+      const input = { ...deletionOnly({}), verdict } as PolicyInput
+      assert.equal(reasonOf(approving(input)), 'malformed_verdict')
+    })
+
+    it('a mixed change with an edited file is not held by the gate', () => {
+      const mixed = withVerdict(
+        { notOpened: ['old.ts'], deletionsUnsearched: false },
+        { files: [file('old.ts', { changedLines: ['-x'] }), file('src/a.ts')] },
+      )
+      assert.equal(approving(mixed).kind, 'approve')
+    })
+
+    it('a deleted workflow is posted with the sensitive-files reason, not a stop', () => {
+      const workflow = deletionOnly(
+        { deletionsUnsearched: false },
+        { files: [file('.github/workflows/x.yml', { changedLines: ['-x'] })] },
+      )
+      assert.deepEqual(approving(workflow), {
+        kind: 'comment',
+        reason: 'no_blocking',
+        notApproved: 'sensitive_files',
+      })
+    })
+
+    it('a deletion beside files nobody read in full is not approved', () => {
+      for (const path of ['lib/x.wasm', 'img/b.png']) {
+        const beside = withVerdict(
+          { notOpened: ['old.ts', path], unreadFiles: 1, deletionsUnsearched: false },
+          { files: [file('old.ts', { changedLines: ['-x'] }), file(path, { changedLines: null })] },
+        )
+        assert.deepEqual(approving(beside), {
+          kind: 'comment',
+          reason: 'no_blocking',
+          notApproved: 'unread',
+        })
+      }
+    })
   })
 
   it('a pass with blocking findings is inconsistent: needs-you', () => {
