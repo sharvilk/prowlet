@@ -394,7 +394,7 @@ pass: nothing new; review: acme/api#9 failed: the review ran out of time; it sta
 ```
 
 After the review, the publish step decides what it is worth and writes it, as a private draft or, only on a repository that says `publish = "post"`, as a Comment review ("Publishing a review" in
-`core/README.md` has the whole flow, every outcome and every failure). Findings the cross-examiner called the same problem, inside one group of the panel (different lenses, overlapping lines of one path), are listed once, as the highest-ranked member plus one sentence naming where the others point; distinct issues on overlapping lines are posted separately. The count line, the title-only notice, the inline comments and the notification counts count that entry, while every decision is made from every finding (`[publishing] fold_duplicates = false` lists each separately; "Folding duplicates" in `core/README.md`). The words after the findings count say what happened:
+`core/README.md` has the whole flow, every outcome and every failure). Findings the cross-examiner called the same problem, in one file or several, are listed once, as the highest-ranked member plus one sentence naming where the others point; distinct issues on overlapping lines are posted separately. The count line, the title-only notice, the inline comments and the notification counts count that entry, while every decision is made from every finding (`[publishing] fold_duplicates = false` lists each separately; "Folding duplicates" in `core/README.md`). The words after the findings count say what happened:
 `left a private draft (<reason>) as review <id>`, `left a private draft and it needs you (<reason>) as review <id>`, `posted a Comment review as review <id>`, `the Comment was not posted (<why>); left a private draft as review <id>`, `needs you, no draft (<reason>)`,
 `found its own pending review on the pull request and recorded it as review <id>`, or a fixed sentence such as
 `nothing was written: the pull request is closed or merged`. A reason is a fixed code of the publication policy, never text from
@@ -1624,14 +1624,16 @@ model's word is an input to it.
 | Gate | When | Reason listed |
 | --- | --- | --- |
 | STOP | the diff is cut (the caller says so, or a hunk ends before the line counts in its header are met), or git's file list and the parsed diff disagree: no pass runs and nothing below is checked | `diff_truncated`, `file_list_mismatch` |
-| STOP | no file changed, or every changed file is deleted or an exempt known media or font file (so a deletion-only or media-only pull request never passes, whatever a pass read) | `nothing_to_read` |
+| STOP | no file changed, or every changed file is an exempt known media or font file (a pull request that deletes a file is not a stop: it is reviewed like any other, and the lenses check for anything that still uses what was deleted; it is approved only when at least one pass ran a Grep or a Glob) | `nothing_to_read` |
 | STOP | any pass tried a tool outside Read, Grep and Glob and the sandbox refused it | `forbidden_tool_attempt` |
 | REVISE | a finding above a nit was confirmed by the verifier, was never put to it because it was past the `max_verified_findings` most severe (when set), or was refuted without the verifier reading its file or giving a reason | `surviving_finding` |
 | PASS | none of the above | none |
 
 When a STOP line and a surviving finding both match, the gate is STOP and `surviving_finding` is listed too. A
-split (a finding's own, or a group's) never makes the gate STOP: when a finding above a nit survives, `severity_split` is listed beside `surviving_finding` and the gate is REVISE; when none survives (the verifier dropped the above-nit side) nothing is listed. A deletion-only or media-only pull request has nothing to read and stops at `nothing_to_read`: it goes to
-the owner. A known media or font file (see `binaryFiles` for the exact conditions) in a pull request that also has readable text files is
+split (a finding's own, or a group's) never makes the gate STOP: when a finding above a nit survives, `severity_split` is listed beside `surviving_finding` and the gate is REVISE; when none survives (the verifier dropped the above-nit side) nothing is listed. An empty or media-only pull request has nothing to read and stops at `nothing_to_read`: it goes to
+the owner. A pull request that only deletes files is reviewed, posted under `publish = "post"` and may be approved: a deleted file is never required to be read, so it does not hold an approval back. It is approved only when at least one pass ran a Grep or a Glob, because the review's premise is that
+something looked for remaining uses of what was deleted; otherwise it is posted and not approved.
+A known media or font file (see `binaryFiles` for the exact conditions) in a pull request that also has readable text files is
 not a stop: it counts as reviewed without being opened, it is never required to be read, and it is listed on `PanelResult.binaryFiles` (and in
 `coverage.notOpened`) so the owner sees it. The text files still need every hunk read, and the review can PASS when the
 rest is clean.

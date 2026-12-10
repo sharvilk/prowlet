@@ -37,6 +37,7 @@ const base = (publish: 'post' | 'draft' = 'draft'): PolicyInput => ({
     redactions: 0,
     tooBig: false,
     unreadFiles: 0,
+    deletionsUnsearched: false,
   },
   currentHead: HEAD,
   facts: {

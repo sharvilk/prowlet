@@ -862,7 +862,7 @@ async function runPasses(
   const prompted = (): Finding[] => work.map((item) => item.finding)
 
   if (work.some((item) => isAboveNit(item.finding.lensSeverity))) {
-    const ran = await run('cross', crossPrompt(input, prompted()), options.crossTimeoutMs, [
+    const ran = await run('cross', crossPrompt(authorText, prompted()), options.crossTimeoutMs, [
       'cross',
       'verifier',
       ...tb,
@@ -901,7 +901,7 @@ async function runPasses(
     const findings = toVerify.map((item) => item.finding)
     // The refuter is shown each lens's own severity, never the examiner's opinion.
     const shown = findings.map((finding) => ({ ...finding, severity: finding.lensSeverity }))
-    const ran = await run('verifier', disprovePrompt(input, shown), options.verifyTimeoutMs, [
+    const ran = await run('verifier', disprovePrompt(authorText, shown), options.verifyTimeoutMs, [
       'verifier',
       ...(splitCanForm(work.map((item) => item.finding)) ? tb : []),
     ])

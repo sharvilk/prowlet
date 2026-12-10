@@ -12,6 +12,8 @@
 //                   notOpened   deleted and exempt media files, plus every required file no Read opened
 //                               in full
 //                   unreadFiles required files no Read covered in full (information; it can hold an approval back)
+//                   deletionsUnsearched   the change deletes files, has no required file and no pass ran a Grep or Glob:
+//                               it is posted but not approved
 //                   riskFiles   the changed files on the risk list
 //                   blocking / questions / dropped / nits   the verified findings, as cleaned findings. A
 //                   question is a dropped finding whose verdict is `unsure`, whatever the examiner said or
@@ -23,7 +25,7 @@
 //                               finding, then an intent finding, then a major or blocker, then a minor), so folding
 //                               never hides a finding from the mode
 //                   findings    with `fold_duplicates` (on by default) findings the cross-examiner called the same
-//                               problem, inside one group, are one entry in these lists (the others are named by
+//                               problem, in one file or several, are one entry in these lists (the others are named by
 //                               the publisher); `blocking` and its four parts are counted from these lists, and
 //                               `questions`, `dropped` and `nits` from every finding
 //                   redactions  secrets and home paths the cleaning replaced with markers in the model's text, with
@@ -155,9 +157,9 @@ function samePairs(panel: PanelResult): SamePair[] {
 }
 
 /**
- * `foldDuplicates` (on unless a caller says otherwise) posts findings the examiner linked as one problem, inside
- * one group, as one entry: only the lists in `findings` get shorter. `questions`, `dropped` and `nits` in `verdict` are taken from all of them either way;
- * `blocking` and its parts are counted from the entries that are left.
+ * `foldDuplicates` (on unless a caller says otherwise) posts findings the examiner linked as one problem, in one
+ * file or several, as one entry: only the lists in `findings` get shorter. `questions`, `dropped` and `nits` in
+ * `verdict` are taken from all of them either way; `blocking` and its parts are counted from the entries that are left.
  */
 export function panelVerdict(
   panel: PanelResult,
@@ -179,8 +181,7 @@ export function panelVerdict(
   }
   const { secrets, homePaths } = panel.signals
   const all: PublishFindings = { blocking, questions, dropped, nits }
-  const folded =
-    options.foldDuplicates === false ? null : foldDuplicates(all, panel.groups, samePairs(panel))
+  const folded = options.foldDuplicates === false ? null : foldDuplicates(all, samePairs(panel))
   const findings: PublishFindings =
     folded === null
       ? all
@@ -218,6 +219,11 @@ export function panelVerdict(
       lowered: panel.nits.filter((finding) => finding.lowered).length,
       notOpened: notOpenedOf(panel),
       unreadFiles: panel.coverage.required.filter((file) => !file.covered).length,
+      deletionsUnsearched:
+        panel.coverage.required.length === 0 &&
+        panel.coverage.notOpened.some((file) => file.reason === 'deleted') &&
+        panel.coverage.grepCalls === 0 &&
+        panel.coverage.globCalls === 0,
       riskFiles: panel.riskFiles.map((file) => file.path),
       lensesRan: panel.lenses.filter((lens) => lens.ran).map((lens) => lens.lens),
       redactions: secrets + homePaths,

@@ -1,26 +1,28 @@
-// Posts findings that are the same problem once. Pure: it reads the cleaned lists, the panel's groups and the
-// cross-examiner's "same problem" pairs, and returns shorter lists.
+// Posts findings that are the same problem once. Pure: it reads the cleaned lists and the cross-examiner's "same
+// problem" pairs, and returns shorter lists.
 //
-//   PublishFindings + groups + sameAs pairs ──► within one group, findings the examiner linked (either direction,
-//                                               transitively) are one set; the member that ranks first stays,
-//                                               in its own section, unchanged. The others are not posted, and
-//                                               `folded` lists them under the kept id so the publisher can name
-//                                               where they point.
+//   PublishFindings + sameAs pairs ──► findings the examiner linked (either direction, transitively) are one set,
+//                                      in one file or in several; the member that ranks first stays, in its own
+//                                      section, unchanged. The others are not posted, and `folded` lists them
+//                                      under the kept id so the publisher can name every place they point to.
 //
 // Overlapping lines alone never fold anything: two lenses can report different bugs in one range, and posting
-// only one of them would hide a real issue. A finding the examiner did not link to another member of its group is
-// posted as it is, and with no examiner (a panel of nits only) nothing folds.
+// only one of them would hide a real issue. A finding the examiner did not link to another is posted as it is,
+// and with no examiner (a panel of nits only) nothing folds. A link needs one root cause: the same mechanism and
+// the same fix, which is what the examiner is asked to mean by it.
 //
 // The kept entry is the member with the best section (blocking, questions, nits, refuted), then the highest
 // severity, then an inline anchor with a line over a general one, then the lowest F-number, so a member only ever
-// folds into an equal or higher section. A refuted member is folded silently and never named; a set that is all
+// folds into an equal or higher section. In a blocking or question entry the posted severity is the highest of the
+// set's members that are not refuted, so a minor that outranks a question by section does not hide that the set
+// holds a major; a nit entry keeps its own severity. A refuted member is folded silently and never named; a set that is all
 // refuted is one refuted entry. A refuted finding never joins two confirmed ones: it folds silently into the set
 // of its first link and the two sets stay separate entries. The verdict's counts of questions, dropped findings and
 // nits are made from every finding before this runs; `blocking` and its parts are counted from what is left, so one
 // problem weighs once against an approval mode's cap on minors.
 
-import type { FindingGroup } from './panelResult.js'
 import { SEVERITIES } from './findings.js'
+import { asCleanedFinding } from './publisher.js'
 import type { CleanedFinding, PublishFindings } from './publisher.js'
 
 const SECTIONS = ['blocking', 'questions', 'nits', 'dropped'] as const
@@ -37,6 +39,15 @@ export type FoldResult = {
   /** For each kept id that absorbed others: the absorbed findings that are not refuted, to be named. */
   folded: Record<string, CleanedFinding[]>
 }
+
+const highestOf = (members: readonly Member[]): CleanedFinding['severity'] =>
+  members.reduce<CleanedFinding['severity']>(
+    (top, m) =>
+      m.section !== REFUTED && SEVERITIES.indexOf(m.finding.severity) > SEVERITIES.indexOf(top)
+        ? m.finding.severity
+        : top,
+    'nit',
+  )
 
 const idNumber = (finding: CleanedFinding): number => Number(finding.id.slice(1))
 const hasLine = (finding: CleanedFinding): boolean =>
@@ -122,31 +133,34 @@ function linkedSets(present: readonly Member[], pairs: readonly SamePair[]): Mem
   return [...sets.values(), ...refutedSets.values()]
 }
 
-export function foldDuplicates(
-  findings: PublishFindings,
-  groups: readonly FindingGroup[],
-  pairs: readonly SamePair[],
-): FoldResult {
+export function foldDuplicates(findings: PublishFindings, pairs: readonly SamePair[]): FoldResult {
   const members = new Map<string, Member>()
   SECTIONS.forEach((name: Section, section) => {
     for (const finding of findings[name]) members.set(finding.id, { finding, section })
   })
   const gone = new Set<string>()
+  const shown = new Map<string, CleanedFinding>()
   const folded: Record<string, CleanedFinding[]> = {}
-  for (const group of groups) {
-    const present = group.members.flatMap((id) => members.get(id) ?? [])
-    for (const set of linkedSets(present, pairs)) {
-      if (set.length < 2) continue
-      const [keep, ...rest] = [...set].sort(rank) as [Member, ...Member[]]
-      for (const member of rest) gone.add(member.finding.id)
-      const named = rest.filter((member) => member.section !== REFUTED)
-      if (named.length > 0) {
-        folded[keep.finding.id] = named.map((member) => member.finding)
+  for (const set of linkedSets([...members.values()], pairs)) {
+    if (set.length < 2) continue
+    const [keep, ...rest] = [...set].sort(rank) as [Member, ...Member[]]
+    for (const member of rest) gone.add(member.finding.id)
+    const named = rest.filter((member) => member.section !== REFUTED)
+    if (keep.section < SECTIONS.indexOf('nits')) {
+      const top = highestOf([keep, ...rest])
+      if (SEVERITIES.indexOf(top) > SEVERITIES.indexOf(keep.finding.severity)) {
+        const raised = asCleanedFinding({ ...keep.finding, severity: top })
+        if (raised !== null) shown.set(keep.finding.id, raised)
       }
+    }
+    if (named.length > 0) {
+      folded[keep.finding.id] = named.map((member) => member.finding)
     }
   }
   const keepOnly = (list: readonly CleanedFinding[]): CleanedFinding[] =>
-    list.filter((finding) => !gone.has(finding.id))
+    list
+      .filter((finding) => !gone.has(finding.id))
+      .map((finding) => shown.get(finding.id) ?? finding)
   return {
     lists: {
       blocking: keepOnly(findings.blocking),

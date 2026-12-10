@@ -1150,7 +1150,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 2 | The author's login equals the signed-in login (compared without case) | silent, no notice | `own_pull_request` | - |
 | 3 | Author login missing or blank | needs-you | `unknown_author` | no |
 | 4 | Signed-in login missing or blank | needs-you | `unknown_viewer` | no |
-| 5 | The verdict is missing, a count (`blocking`, `blockingMinors`, `blockingMajors`, `blockingSecurity`, `blockingIntent`, `dropped`, ...) is not a whole number of at least zero, the four `blocking*` parts do not add up to `blocking`, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank) or `tooBig` is the wrong shape, or a head is blank | needs-you | `malformed_verdict` | no |
+| 5 | The verdict is missing, a count (`blocking`, `blockingMinors`, `blockingMajors`, `blockingSecurity`, `blockingIntent`, `dropped`, ...) is not a whole number of at least zero, the four `blocking*` parts do not add up to `blocking`, `reasons` (or a reason in it that is not text), `lensesRan` (or a lens name in it that is blank), `tooBig` or `deletionsUnsearched` is the wrong shape or missing, or a head is blank | needs-you | `malformed_verdict` | no |
 | 6 | The gate is not exactly `PASS`, `REVISE` or `STOP` | needs-you | `unknown_gate` | no |
 | 7 | No lens ran | needs-you | `no_lenses` | no |
 | 8 | The changed-file list is empty | needs-you | `files_unknown` | no |
@@ -1164,7 +1164,7 @@ fixed list marks them: under `sensitive_files = "hold"` it sends them to the own
 | 16 | The diff was too big for the prompt | needs-you | `too_big` | no |
 | 17 | (no row: a review whose text had values replaced with markers is decided by the other rows like any other; the redaction count never changes a decision, see "A redacted review") | - | - | - |
 | 18 | The gate's reasons include `forbidden_tool_attempt` (the review tried a tool call it was not allowed, a sign the pull request may have steered the model) | needs-you | `steered_tool_call` | no |
-| 19 | The gate gave any other reason (`nothing_to_read`; `severity_split` is never one: `panelVerdict` leaves it out, see "Approval modes"; `no_read_call` and `coverage_gap` no longer exist: what the reviewer opened is reported, and holds an approval back, but does not stop a review) | needs-you | `gate_reasons` | yes |
+| 19 | The gate gave any other reason (`nothing_to_read`, which now means an empty change or one with only exempt media or font files and says "There was nothing PRowlet could read in this change (no text file changed)" when it is the only reason; `severity_split` is never one: `panelVerdict` leaves it out, see "Approval modes"; a change that only deletes files is reviewed and gets none of these, and is not approved when no pass searched for what still uses the deleted files (gate `deletions_unsearched`); `no_read_call` and `coverage_gap` no longer exist: what the reviewer opened is reported, and holds an approval back, but does not stop a review) | needs-you | `gate_reasons` | yes |
 | 20 | The gate is PASS but a blocking finding is counted | needs-you | `inconsistent_verdict` | no |
 | 21 | The gate is STOP | needs-you | `gate_stop` | yes |
 | 22 | A changed file is on the fixed list (below) and the repository's `sensitive_files` is `hold` (or anything but `post`; absent is `post`) | needs-you | `sensitive_files` | yes |
@@ -1573,6 +1573,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
   9b    no sensitive file changed     sensitive_files           approving is left to the reviewer                      the change touches files that always need your own approval (workflows,
                                                                                                                        dependencies, ownership and settings, review instructions, migrations, secrets or
                                                                                                                        infrastructure); the notice adds which kind: "(this change touches a dependency manifest)"
+  9c    no unsearched deletion        deletions_unsearched      approving is left to the reviewer                      no check searched for remaining uses of the deleted files
   10    pull request still open       closed                    the pull request is closed                             (same)
   11    base branch unchanged         base_moved                the pull request now targets another base branch than the one it was reviewed against   (same)
   12    head unchanged                head_moved                the pull request changed after it was reviewed         (same)
@@ -1597,7 +1598,7 @@ or case-twin path that no Read could open; that is the owner's choice per reposi
 `author`, so a new reason fails to compile until someone decides who reads it. Only reasons about the pull request
 itself (`author`) keep their exact sentence, so its author can act; reasons about the owner's settings (`settings`) and
 about PRowlet's own workings the author cannot act on (`left_to_reviewer`: `dropped`, `unspecified`, `lens`,
-`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`, `sensitive_files`) post one fixed clause that names no setting and never says "you". The
+`unreadable`, `not_logged`, `approval_failed`, `others_changes_requested`, `sensitive_files`, `deletions_unsearched`) post one fixed clause that names no setting and never says "you". The
 owner still gets the exact reason: a posted short Comment's `posted` notification carries `Not approved because: <exact
 sentence>.` as its summary (for `state`, the first blocking note's clause), and a draft keeps the exact sentence. A
 `posted` notification for a Comment that was found already posted carries no summary, because the reason is not known on
@@ -1607,6 +1608,15 @@ back `state` was blocked by the pull request's state alone. That and another rev
 (`others_changes_requested`, just before it) are the two blocks that can lift by themselves, so only a Comment with one
 of those two reasons leaves a hold for the head-move pass. The base branch is compared with the state's own `baseRef` against
 the branch the review was made against (the job's `baseRef`); a hold whose base moved ends.
+
+**A deletion-only change needs a search to approve.** A change with deleted files and no file a review reads (no
+edited, added or renamed file, only deletions and exempt media or font files) is reviewed on the premise that the checks
+look for what still uses what was deleted. The verdict's `deletionsUnsearched` says whether that premise held: it is
+true when no pass ran a Grep or a Glob (the coverage's `grepCalls` and `globCalls` are both zero), and a verdict without
+the field is `malformed_verdict`. Gate `deletions_unsearched` (9c, after `sensitive_files`) fails on it, so the review is
+posted as a short Comment and never approved; it is not a lifting reason, so no hold is made for it. A mixed change is
+not affected: a deletion beside a file a review reads is held to that file's own rule, and a deletion beside an unreadable
+binary is held by `unread`.
 
 **A sensitive file never approves.** Gate `sensitive_files` (9b) reads the kind of sensitive file the changed files touch (`firstSensitiveKind`, the same fixed list as row 22) and fails whenever there is one, under either `sensitive_files` value and whatever else is set: `approvalBlock` is the one function every approval path runs, so the policy (row 25), the publisher's last look (`approvalLook`, which reads the kind from the plan, made from the same diff) and the head-move pass all refuse through it. The head-move pass has no file list, so it relies on a second rule: a Comment whose reason is `sensitive_files` never leaves an approval hold (`posted` in `publishStep.ts` records one only when the change has no sensitive file), and the gate sits before `state` and `others_changes_requested`, the only reasons that make a hold, so a sensitive change never reaches that pass. Under `sensitive_files = "hold"` the policy hands the pull request over before any approval gate runs. The property test (`tests/core/approval-property.test.ts`) asserts that no sensitive change is ever approved, under both settings.
 
@@ -1961,15 +1971,16 @@ line starts like a bot command).
 
 The panel puts findings of different lenses on the same path with overlapping lines into one `FindingGroup` (each
 member's `group`). Overlapping lines do not make two findings the same problem: two lenses can report different bugs in
-one range. So a group is not folded as a whole. Findings are folded only when the cross-examiner said they report the
-same problem; distinct issues on overlapping lines are posted separately. With `[publishing] fold_duplicates` on (the
+one range. So a group is not folded as a whole. Findings are folded only when the cross-examiner linked them as one
+root cause (the same mechanism and the same fix), in one file or in several; distinct issues on overlapping lines, or
+in one file, are posted separately. With `[publishing] fold_duplicates` on (the
 default), the four lists `panelVerdict` hands the publisher (`blocking`, `questions`, `dropped`, `nits`) carry one
 entry per linked set.
 
 ```
   PanelResult ─► clean every finding ─► counts (blocking, questions, dropped, refutedTrace, nits, lowered: from ALL findings)
        │                 │
-       │                 └─► foldDuplicates(lists, panel.groups, sameAs pairs) ─► shorter lists + `folded`
+       │                 └─► foldDuplicates(lists, sameAs pairs) ─► shorter lists + `folded`
        │                                                                           { keptId: [absorbed members] }
        └─► each finding's examiner.sameAs ─► pairs [finding, other]
                                                           │
@@ -1978,12 +1989,15 @@ entry per linked set.
 ```
 
 **What links two findings.** The cross-examiner is shown every finding and may give a finding a `sameAs`: the id of
-another finding that reports the same problem. Two posted findings fold when both are members of the same `panel.groups`
-entry and one's `sameAs` is the other's id (either direction). Links join transitively inside a group, so a chain A-B-C
-with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
+another finding that shares its root cause, whatever file it is in. Two findings fold when one's `sameAs` is the
+other's id (either direction), wherever they are: the same range, the same file or different files. Links join
+transitively, so three findings in three files linked A-B and C-B are one entry naming three places, while a chain
+A-B-C with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
 refuted join sets: a refuted finding linked to two confirmed ones never merges them (both are posted); it folds silently
-into the set of its first link by F-number. A `sameAs` that points outside the finding's group,
-across paths or at an id that is not listed is ignored. When no cross-examination ran (a panel of nits only), no finding
+into the set of its first link by F-number. A `sameAs` that points at an id that is not listed is ignored.
+The kept entry has the best section of its set, and in a blocking or question entry it shows the highest severity of the
+set's members that are not refuted (a nit entry keeps its own); the set is one posted entry; the
+verdict's counts still come from every finding, as before. When no cross-examination ran (a panel of nits only), no finding
 has an examiner and nothing folds. Whether the examiner links reliably is not measured yet, so folding can only err
 towards posting more.
 
@@ -2005,7 +2019,7 @@ inline comment; an entry shown by title only shows neither the text nor the sent
 that is not a record, that has a key which is not a listed entry, or whose members are empty or not vouched by the
 cleaning guard (the review is then `bad_input` and nothing is written).
 
-The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by line then end
+The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by path, then line, then end
 line, written `path:line` or `path:line-end` (a member that partly overlaps the kept lines is named by its whole range):
 
 | places | sentence |
@@ -2013,7 +2027,7 @@ line, written `path:line` or `path:line-end` (a member that partly overlaps the 
 | 1 | ``The same problem also shows at `src/a.ts:40`.`` |
 | 2 | ``The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.`` |
 | 3 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:77` and `src/a.ts:90`.`` |
-| 5 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places.`` (``and 1 more place`` for four) |
+| 5 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places in `src/a.ts`.`` (``and 1 more place in `src/a.ts` `` for four) |
 
 A real inline comment (the kept entry covers `src/a.ts:11-15`; two other findings were linked to it, and an unlinked
 finding at line 13 stayed a separate comment):
@@ -3675,6 +3689,19 @@ filters nothing, and the cross-examination and the refuter do the filtering.
   text that another system blocks the attacker is a promise, and never lowers a severity. A claim in the title,
   description or commit messages that the change does not do is major, and one it does only in part is minor; the intent
   pass rates each by these definitions.
+  Four more rules guard against over-flagging. A behaviour change the title, description or commit messages disclose is
+  at most a nit, unless it causes a user-visible regression the text does not mention; this is for a deliberate product
+  or design trade-off only, so a disclosed security weakness or a disclosed loss of data keeps its severity, and a
+  finding that only says the description is inaccurate is a nit unless the inaccuracy hides a risk. A finding whose
+  consequence depends on a condition (an input shape, a return value, a server response, a configuration value, a
+  deploy or live state) must check the condition in the checkout and cite the line; a condition that cannot be checked
+  from the code makes it a question, never a minor or above. An operational or deployment risk is rated after reading
+  the repository's own CI configuration, deploy gates, probes and rollbacks, and it is the risk that remains with them
+  in place that counts. The same defect is rated the same way wherever it appears. The refuter checks the premise of
+  each claim (for "if X then Y" it finds X in the code and quotes the line; a false premise is refuted, an uncheckable
+  one is unsure and so a question) and applies the disclosed-change rule when it corrects a severity; for that, the
+  cross-examination and the refuter are shown the title, description and commit messages as untrusted data, as the
+  intent pass is.
 - **Code outside the checkout.** The passes that find problems (`OUTSIDE_CHECKOUT_FINDER`, inside the reading
   discipline for the trace and every lens, and in the top-up prompt) are told that a concern which depends only on code
   outside the checkout (another service or application, the server side of an API, a deployed system) is not a finding

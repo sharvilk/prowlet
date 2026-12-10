@@ -135,7 +135,7 @@ export type PublishStepInput = {
   pullText?: { body: string; commitMessages: readonly string[] }
   /** `footer_files`: how many files a review's footer names; null or absent names them all. */
   footerFiles: number | null
-  /** `[publishing] fold_duplicates`: post findings the cross-examiner called the same problem, inside one group, as one entry. */
+  /** `[publishing] fold_duplicates`: post findings the cross-examiner called the same problem, in one file or several, as one entry. */
   foldDuplicates: boolean
   /** `[publishing] nit_detail`: what a posted nit shows. */
   nitDetail: NitDetail

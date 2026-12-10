@@ -51,6 +51,7 @@ const verdictOf = (counts: Counts = {}, over: Partial<ReviewVerdict> = {}): Revi
     redactions: 0,
     tooBig: false,
     unreadFiles: 0,
+    deletionsUnsearched: false,
     ...over,
   }
 }

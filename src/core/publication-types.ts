@@ -49,6 +49,11 @@ export type ReviewVerdict = {
   notOpened: string[]
   /** Required changed files no Read covered in full, and files no Read can open (links, submodules, binaries): reported, and the reason an approval can be held back. */
   unreadFiles: number
+  /**
+   * The change deletes files, has no file a review reads, and no pass ran a Grep or a Glob, so nothing looked for
+   * what still uses what was deleted. Required: a verdict without it is malformed. Such a review is posted but never approved.
+   */
+  deletionsUnsearched: boolean
   riskFiles: string[]
   lensesRan: string[]
   /**

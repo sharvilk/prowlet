@@ -38,6 +38,9 @@ export type GateReason =
   | 'forbidden_tool_attempt'
   | 'surviving_finding'
 
+/** The gate reason for a change with nothing a review can read; the publication policy words its notice from it. */
+export const NOTHING_TO_READ: GateReason = 'nothing_to_read'
+
 export const GATE_REASONS: readonly GateReason[] = [
   'diff_truncated',
   'file_list_mismatch',
@@ -52,7 +55,7 @@ export type Examiner = {
   severity: Severity
   /** The reason the examiner gave, cleaned; empty for an agreement that gave none. */
   reason: string
-  /** Another finding the examiner says reports the same problem; a linked pair in one group is posted as one entry. */
+  /** Another finding the examiner says reports the same problem; a linked pair, in one file or several, is posted as one entry. */
   sameAs: string | null
 }
 
@@ -172,8 +175,9 @@ export type GateInput = {
   /** Files git lists as changed. */
   changedFiles: number
   /**
-   * No changed file is one the review can be asked to read (every changed file is deleted or an exempt
-   * media or font file).
+   * No changed file is one the review can be asked to read and none is a deletion: the change is only
+   * exempt media or font files. A deletion is reviewable (the lenses look for what still uses the deleted
+   * code), so a change that deletes files is never "nothing to read".
    */
   nothingToRead: boolean
   forbiddenRefused: number
@@ -190,7 +194,7 @@ export function decideGate(input: GateInput): { gate: Gate; reasons: GateReason[
   if (before.length > 0) return { gate: 'STOP', reasons: before }
 
   const stops: GateReason[] = []
-  if (input.changedFiles === 0 || input.nothingToRead) stops.push('nothing_to_read')
+  if (input.changedFiles === 0 || input.nothingToRead) stops.push(NOTHING_TO_READ)
   if (input.forbiddenRefused > 0) stops.push('forbidden_tool_attempt')
   const reasons = [...stops]
   // A split finding is one of `blocking`, counted at its higher severity; the reason is information only.
@@ -218,7 +222,9 @@ export function makePanelResult(parts: PanelParts): PanelResult {
     diffTruncated,
     fileListMismatch,
     changedFiles,
-    nothingToRead: rest.coverage.required.length === 0,
+    nothingToRead:
+      rest.coverage.required.length === 0 &&
+      !rest.coverage.notOpened.some((file) => file.reason === 'deleted'),
     forbiddenRefused: rest.forbiddenRefused,
     blocking: rest.blocking,
     splitGroup: rest.groups.some((group) => group.split && group.status === 'blocking'),
@@ -234,7 +240,11 @@ export function inconsistencies(result: PanelResult): string[] {
   }
   if (result.gate === 'PASS') {
     if (result.blocking.length > 0) problems.push('PASS with a blocking finding')
-    if (result.coverage.required.length === 0 && result.coverage.notOpened.length > 0)
+    if (
+      result.coverage.required.length === 0 &&
+      result.coverage.notOpened.length > 0 &&
+      !result.coverage.notOpened.some((file) => file.reason === 'deleted')
+    )
       problems.push('PASS with nothing to read')
     if (result.groups.some((group) => group.split && group.status === 'blocking'))
       problems.push('PASS with a severity split')
