@@ -42,6 +42,7 @@ import {
   idleDeadlines,
   noScreen,
   scriptedRng,
+  noAppletFiles,
 } from '../fakes.js'
 import { markerFor } from '../../src/core/marker.js'
 import { fakeWriter } from '../fakeWriter.js'
@@ -266,6 +267,7 @@ function rig() {
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
     links: fakeLinks(),
+    appletFiles: noAppletFiles,
     setup,
     get approvalSwitchOverride() {
       return state.approvalSwitch

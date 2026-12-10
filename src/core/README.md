@@ -2697,6 +2697,7 @@ in [../README.md](../README.md); how each command behaves, its exit codes and ev
  command-usage.ts    `prowlet usage`, over usageReport.ts (attempts and sums from the stored pass rows)
  command-inbox.ts    `prowlet inbox [--json]`, over views.ts (below)
  command-dismiss.ts  `prowlet dismiss <owner/repo#N | id>`, the store only (below)
+ command-menubar.ts  `prowlet menubar install|remove|status`, and the two words the applet uses: `model --json` and `link <url>` (see "The menu bar", below)
  command-ui.ts       `prowlet tui`: the runner of the full-screen terminal UI; tui-keys.ts, tui-state.ts, tui-render.ts, tui-sequences.ts (below)
  localApi.ts         the local API (reads, plus the window's six actions) and the window's page routes: guards and endpoints, pure (below); command-window.ts starts it beside `start`
  command-open.ts     `prowlet open [--print]` (also run as `prowlet ui`): the proof, a one-time code and the browser (below); browser.ts picks the program
@@ -3446,7 +3447,7 @@ service started with and what config.toml says now:
 **Where it sits:** this is the base of the PRowlet window and the menu-bar icon: one service holds the
 reviews, the settings and the GitHub token, and the faces read from it. The window can also do six fixed things (pause,
 resume, review again, dismiss, dismiss a finding, undo that), each by running the terminal's own command (below); it can do nothing else. The window is the page in `src/window/`
-that the same server serves (below); the icon does not exist yet. It runs inside `prowlet start`, beside the loop.
+that the same server serves (below); the menu bar owl reads the same records through `prowlet menubar model --json`, not through this server (see "The menu bar", below). It runs inside `prowlet start`, beside the loop.
 
 ```text
   prowlet start ──► openWindow (command-window.ts)
@@ -4632,3 +4633,214 @@ Known gaps:
 ## Fixtures and tests
 
 `tests/` mirrors this folder; fixtures are synthetic (see [../../tests/fixtures/README.md](../../tests/fixtures/README.md)).
+
+## The menu bar (`menubar-model.ts`, `menubar-applet.ts`, `menubar-install.ts`, `command-menubar.ts`, `doctor-menubar.ts`, `ports/menubar.ts`, `src/menubar-tiles/`)
+
+The owl in the macOS menu bar: how many pull requests need the owner, and two clicks to each. It is a bonus, never a
+dependency: `prowlet status`, the window and the terminal work the same without it, and quitting it never stops a review.
+It is built on the owner's own Mac from tools macOS already has; nothing is downloaded, and no developer account or
+external integration is involved. Only macOS has it; Windows and Linux answer "the menu bar is not built yet on this
+system" and change nothing.
+
+```text
+  every 30 s                         PRowlet.app  (AppleScriptObjC, stay-open, an agent app: no Dock tile)
+ ┌────────────────────────────┐        │  runs, as a file and an argument list (NSTask), never through a shell:
+ │ launchd user agent         │        │     node <prowlet> menubar model --json     ◄── the poll; one JSON line
+ │ dev.prowlet.menubar        │ login  │     node <prowlet> open | pause | resume    ◄── a click on those rows
+ │ RunAtLoad, KeepAlive off   ├───────►│     node <prowlet> menubar link <url>       ◄── a click on a pull request row
+ └────────────────────────────┘        │  poll ─► icon, count, spoken name, stored model      (never the menu)
+                                        │  menu about to open (NSMenuDelegate menuNeedsUpdate:) ─► rows from the stored model
+                                        ▼
+   prowlet menubar model --json ──► withState ──► readInbox (the view `prowlet inbox --json` prints)
+                                        └──► buildMenuModel (menubar-model.ts, pure)
+                                                 { icon, countText, spoken, rows[ { title, spoken, action } ] }
+
+   prowlet menubar link <url> ──► isPullPageUrl? ──no──► one line, exit 1, nothing started
+                                        └─yes─► links.open(url, open_links_with)   (the owner's opener setting)
+```
+
+**What it stores:** nothing. The applet keeps no state and computes nothing: the icon, the words, the count and what each
+row does all come from the model, which is rebuilt from the state database at every poll; the applet holds only the
+latest one, in memory, for the next time the menu opens. On disk there are only the files
+`install` writes, all PRowlet's own:
+
+| Path | What |
+| --- | --- |
+| `<state folder>/menubar/PRowlet.applescript` | the generated source (private folder, 0600) |
+| `<state folder>/menubar/PRowlet.app` | the compiled applet, ad-hoc signed; the owl pictures are in its `Contents/Resources/tiles`, and `written-by-prowlet` marks it as built here |
+| `<state folder>/menubar/build/` | where a new app is built; there only while `install` runs (an interrupted one is cleared by the next). It holds the marker `written-by-prowlet` from the start, and `clearBuild` deletes only a build folder that has it (or is empty) |
+| `<state folder>/menubar/previous/` | where the old app waits while a new one is moved in, outside `build/`; empty again when the swap worked, and kept (with the path in the error) when the old app could not be put back |
+| `<state folder>/menubar/install.lock` | there while an install or a remove runs, so two cannot run together; one left by a process that is gone, or older than ten minutes, is taken over |
+| `<state folder>/menubar/removed-by-owner` | written by `menubar remove`; while it is there `init` does not offer the owl, until `menubar install` takes it away |
+| `~/Library/LaunchAgents/dev.prowlet.menubar.plist` | the agent: starts the applet at login, does not restart it (Quit stays quit until the next login); carries exactly these environment variables and no others: `PATH` (Node's folder, the owner's absolute `PATH` entries, then the system's), `HOME`, `USER` and `LOGNAME` (the shell's, else the account's name), `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` and `CLAUDE_CONFIG_DIR` when set to a usable path, and `PROWLET_HOME` when the owner moved the state folder; never a token |
+
+**The model (`menubar-model.ts`).** Pure, fixed wording: `buildMenuModel({ inbox, windowEnabled, dailyCap, drawCount, reviewing?, githubFailure? })`.
+`reviewing` (the pull requests being reviewed now) and `githubFailure` (why the last watch pass failed) are not in the
+inbox document, so `prowlet menubar model --json` reads them from the state database beside it.
+
+- *Icon:* one of 15 tile states (`ICON_STATES`, one picture each in `src/menubar-tiles/`). A problem (the service is not
+  running, Claude switched off for the account, reviews failing in a row, GitHub sign-in expired or answering as another
+  account) wins over a pause (by the owner, by PRowlet, or the Claude usage limit), which wins over what needs the owner,
+  which wins over a review in progress. `needs-1` to `needs-9` and `needs-9plus` draw the count in the tile; macOS writes
+  the count as text beside the plain `needs` tile (`99+` above 99).
+- *Spoken name:* made with the icon from the same facts, so they cannot drift ("PRowlet, 2 pull requests need you", "PRowlet,
+  paused by you, 2 need you", "PRowlet, problem: service is not running"). Rows say "pull request 412", never "#412"; a
+  Recent row says how long ago in words ("12 minutes ago").
+- *Attention:* `attention` is `problem`, `needs` (something waits, even while paused) or `none`. The applet announces to
+  VoiceOver only when it changes into `needs` or `problem`.
+- *Status line* (the first row, which opens the window), the first that applies: "PRowlet isn't running", "Paused ·
+  Claude is off for this account", "Paused · reviews keep failing", "GitHub sign-in expired" (token or account
+  unavailable, or a refused token), "GitHub is another account", "Paused by you", "Paused · usage limit keeps coming
+  back", "Paused · Claude usage limit", "GitHub unreachable · retrying" (network or server error), "GitHub is
+  rate-limiting · retrying" (a rate limit, or the request reserve holding), then, with the window on, "Daily limit
+  reached (10 of 10)", "Reviewing acme/api #412" ("Reviewing 2 pull requests", or "Reviewing" when no name is known),
+  "Running · no reviews yet" (nothing run today, nothing waiting, nothing recent) and "Running · 7 of 10 reviews today".
+  With the window off it reads "Window is off · 7 of 10 reviews today". The sign-in and account lines are problems
+  (problem icon, a row "Open PRowlet to sign in" or "Open PRowlet to see why"); the two GitHub "retrying" lines are
+  notices: they change only this line, never the icon or the spoken name, because they clear by themselves.
+- *Rows:* the status line, "Needs you (N)" with at most five rows ("acme/api #412 · Too big to review in full · 2 h", then
+  "See all N in PRowlet"), "Recent" with at most three, then "Open PRowlet" (⌘O while the menu is open), "Pause
+  reviewing" or "Resume reviewing", and "Quit (reviews keep running)". With nothing waiting it says "Nothing needs you",
+  and on a first run also "Reviews start with new pull requests". A reason is PRowlet's own sentence shortened to its
+  phrase (`SHORT_REASONS`; a sentence it does not know loses only its "so it needs your own review" tail). A row with a
+  private draft keeps its reason and adds " · draft ready" ("acme/web #58 · Sensitive files · draft ready · 2 h"; the
+  three reasons that can carry a draft have shorter words for it: "Sensitive files", "Partial review", "Serious
+  concern"); with no reason it shows the finding count ("1 finding · draft ready"). A row is at most 50 characters
+  (`ROW_HARD_MAX`) and aims for 44 (`ROW_TARGET`): the reason is cut first, down to 25 characters, then it may run to 50, and
+  past that it is left out. When the pull request's own name is still too long for the room left, the repository part is
+  shortened (`fitPull`): the owner stays when there is room for it and a few characters of the repository's end after it,
+  else only the repository's end; the `#<number>`, the draft marker and the wait always show. The status line is cut to 50 too. Pull request titles are the
+  author's text and are not shown in a row.
+- *Clicks:* an action is `open`, `link`, `pause`, `resume` or `quit`. A `link` exists only for an address that is exactly
+  `https://github.com/<owner>/<repo>/pull/<n>` (`isPullPageUrl`); for anything else the row opens the window instead and
+  the address appears nowhere in the model.
+- *`[window] enabled = false`:* the status line says "Window is off" and no row opens the window; the rest still works.
+- Text from outside is cleaned (`cleanLine`): control, bidirectional and invisible characters are dropped.
+
+*Not built yet* (wording that PRowlet's data cannot support, or that waits for another surface): "Claude
+sign-in expired" (a failed review does not tell a sign-in from another cause); a Recent row "Withdrew approval" (the inbox
+keeps approved, commented, no findings and failed only); phrases for the job-level reasons (too big for one
+review, REVIEW.md hidden text, files that cannot be checked out, a review that opened a path outside its checkout), which
+today show their own sentence cut to 36 characters; "Read the diff only, not the repo" (nothing produces it); "Review
+text was redacted" (not a needs-you reason in the code); greyed last-known rows while the poll fails (the owl says "Can't
+reach PRowlet" instead); times recomputed at every open (rows show the age as of the last poll, at most 30 seconds old);
+dates ("Dec 4") for waits of two weeks or more (they read "2 wk"); and the Windows and Linux wording ("Exit owl", "tray").
+
+**The applet (`menubar-applet.ts`).** `appletSource` writes the AppleScriptObjC text; the only values in it are two absolute
+paths that PRowlet found (node and the `prowlet` command, written as escaped string literals; a path holding a control,
+format, separator, private-use or unassigned character is refused before any text is made), a fixed fallback menu, the 15
+icon names and the poll interval. It sets the accessory activation policy from inside (`setActivationPolicy:` accessory),
+so no Dock tile appears, and builds the status item with one menu whose delegate is the applet itself.
+
+```text
+ on idle (every 30 s) ─► start `prowlet menubar model --json`; a 0.25 s timer, only while a command runs, looks at it
+        finished in time, status 0 ─► parse ─► icon, count, spoken name ─► store the model ─► announce if attention moved
+        failed, or still running after 10 s (ended) ─► the fixed fallback model, the same way
+ menu about to open ─► menuNeedsUpdate: empties the menu and fills it from the stored model (or the fallback)
+ a click ─► start `prowlet open | pause | resume | menubar link <url>` (output to nowhere); when it ends, ask again
+```
+
+- *The menu is never rebuilt while open.* The poll only changes the icon, the count and the spoken name; the rows are
+  built when the menu is about to open, from the model the last poll stored (at most 30 seconds old), because a rebuild
+  drops VoiceOver's place in an open menu.
+- *Nothing waits.* A poll or a click starts its program and returns; the applet never sleeps and never runs a nested run
+  loop (a nested handler gets its own copy of the variables). A `prowlet` command that has not finished in 10 seconds
+  (`COMMAND_SECONDS`) is ended, and a poll that failed or timed out shows the fixed "Can't reach PRowlet" menu until the
+  next one. So a hung `prowlet` delays only the next refresh: it cannot freeze the menu or the interface, and the open
+  menu keeps the last stored rows.
+- *The pipe is drained.* The model's output is read to its end in the background while the command runs
+  (`readToEndOfFileInBackgroundAndNotify`), so a large output cannot fill the pipe and block `prowlet`. The only bound is
+  the 10 seconds above.
+- *VoiceOver.* The status item's button gets the spoken name as its label and the tile's description, and "Opens the
+  PRowlet menu" as its help; each row has its spoken text as its label. VoiceOver does not speak a changed name, so when the
+  model's `attention` moves into `needs` or `problem` the applet posts an announcement request with the spoken name
+  (`NSAccessibilityPostNotificationWithUserInfo`, medium priority) once, on the poll that sees it; the first poll after
+  launch records where things stand and says nothing, and a poll that changes nothing says nothing. The call itself
+  resolves and runs on a Mac; whether VoiceOver speaks it from a status item button of an agent app is not verified here,
+  so it sits in a `try` and a refusal is not an error.
+- *Which picture:* the name the model gives is checked against the 15 icon names before it joins a path (anything else
+  draws the problem tile), and the 36-pixel file is drawn at 18 points, uncoloured by macOS.
+- Launching the applet again (Finder, Spotlight) runs `prowlet open`. `plistEdits` are the `plutil` edits that make it an
+  agent app named PRowlet (`LSUIElement`), and the bundle is signed after the last edit, so the signature covers the
+  edited file.
+
+**Install, remove, status (`menubar-install.ts`).**
+
+```text
+ install  take the lock ─► refuse a foreign agent file or app ─► clear menubar/build ─► write the source into menubar/build
+          ─► osacompile -s ─► copy the pictures in ─► plutil edits ─► codesign -s -      (all inside menubar/build/PRowlet.app)
+          ─► stop a loaded agent ─► swap the finished app in (ports/menubar.ts keeps the old one in menubar/previous until the move worked)
+          ─► write the source beside it ─► write the agent ─► launchctl bootstrap gui/<uid> (service.ts's `bootstrapAgent`:
+              a refusal with exit 5, launchd still tearing the old job down, waits until `launchctl print` no longer knows
+              the label and tries once more; every bootstrap of the menu bar's agent goes through it)
+          a failure before the swap leaves the old app, its source and the running agent as they were; a failed swap puts
+          the old app back and starts the agent that ran it again; a failure after the swap (the source or the agent
+          file cannot be written) starts the agent again too; when that cannot be done the error says the owl stays
+          stopped until the next login and that `prowlet menubar install` starts it now
+ remove   take the lock ─► stop the agent
+          ─► delete the app (ports/menubar.ts: only PRowlet.app directly in <state folder>/menubar, judged by real paths so a link
+              anywhere on the way is refused, a real folder with the marker, which is read again just before the delete)
+          ─► delete the agent file (only one with PRowlet's marker as its second line) ─► delete the source (only one with
+              PRowlet's marker as its first line; any other file is left and named) ─► write menubar/removed-by-owner
+              (a failure in the app's deletion starts the agent again)
+ status   what is on disk ─► launchd's view (loaded, process id) ─► was the source built by this PRowlet and this Node
+```
+
+Every tool is started through the process port as a file and an argument list. `prowlet init` offers it on a Mac once the
+service runs (default yes at a terminal, `--yes` installs, `--no-menubar` skips, no terminal without `--yes` prints the
+command for later). It does not install it again when it is installed and current, and never after the owner ran
+`prowlet menubar remove` (the `removed-by-owner` file) until `prowlet menubar install`. A failure there is printed to
+stderr and never changes init's exit code. `prowlet doctor` reports a
+`menubar` check on macOS: not installed is fine (it is optional); installed is checked for being whole, built by this
+PRowlet and this Node (a different one is a warning with `prowlet menubar install` as the fix). A quit owl is not a fault.
+An agent file or an app at PRowlet's paths that PRowlet did not write is a warning of its own, "foreign": its fix is to move
+that file aside, not to run `install` (which would refuse it).
+
+**Errors, and what the owner sees:**
+
+| Situation | What the owner sees |
+| --- | --- |
+| Not macOS | `the menu bar is not built yet on this system`, exit 0, nothing changed |
+| An agent file or an app PRowlet did not write | `<path> exists and PRowlet did not write it; move it aside, then run again`, exit 1, nothing touched |
+| A path (node, the `prowlet` command, the state folder, the log, the home folder) is not absolute or holds a control or separator character | `a path is not absolute or holds a control character`, exit 1; nothing is built (and `appletSource` itself throws `a path holds a control or separator character`) |
+| `osacompile`, `plutil` or `codesign` fails | `<tool> failed: exit N: <first line of its complaint>`, exit 1; the build folder is cleared, the old app and agent stay as they were |
+| The pictures cannot be added | `the owl pictures could not be added to the menu bar app`, exit 1; the old install stays |
+| The build folder or the source cannot be written | `the menu bar's folder <path> could not be written`, exit 1 |
+| The finished app cannot be moved into place | `the new menu bar app could not be moved into <path>; the old one is as it was; the menu bar is running again` (or, when launchctl will not start it: `launchctl could not start it again (...), so the owl stays stopped until your next login; `prowlet menubar install` starts it now`), exit 1 |
+| The move fails and the old app cannot be put back | `... the old one could not be put back; it is kept at <state folder>/menubar/previous/PRowlet.app. Move it to <path>, then run `prowlet menubar install``, exit 1; nothing is cleared |
+| The source or the agent file cannot be written after the swap | the same file sentence, then `; the menu bar is running again` (or the owl-stays-stopped sentence above), exit 1 |
+| Another install or remove is running | `another `prowlet menubar install` or `prowlet menubar remove` is running; run this again when it has finished`, exit 1 |
+| The agent file, the app or the source cannot be read as text (a folder, no permission) | the agent file or app is reported as foreign (below); an unreadable source reads as not built by this PRowlet |
+| `remove` cannot delete the app | `the menu bar app could not be removed` (with `; the menu bar is running again` when the agent could be started again), exit 1 |
+| `remove` finds a source file without PRowlet's marker | it is left, and the message names it |
+| An app that is not where PRowlet's goes, a link on the way, or one without the marker reaches the delete or the swap | the port refuses (`not a menu bar app of PRowlet`, `the menu bar app is not a folder`, `PRowlet did not build this app`), and the command says it could not be removed or moved; nothing is deleted |
+| `status` finds a foreign agent file or app | `Menu bar: <path> is there and PRowlet did not write it.` and `Move <path> aside, then run `prowlet menubar install`.`; `doctor` warns with the same fix |
+| `init` could not add it | on stderr, after init's own result is settled: `The menu bar owl was not added: <reason>. Reviews are not affected; `prowlet menubar install` tries again.` (init's exit code does not change) |
+| `launchctl` refuses the bootstrap with exit 5 twice, even after waiting for the old job | `launchd was still stopping the old menu bar (...); the new one is installed and starts at your next login, or run `prowlet menubar install` again in a minute`, exit 1 |
+| `launchctl` will not load it for another reason | `launchctl could not start the menu bar (...); it is installed and starts at your next login`, exit 1 |
+| `launchctl` has no desktop session to start it in (exit 125, as over a remote login; not yet checked on a real Mac) | not a failure: `Menu bar installed. There is no desktop session to start it in right now ...; the owl starts at your next login on this Mac.`, exit 0 |
+| `launchctl` will not stop a loaded agent | `launchctl could not stop the menu bar (...)`, exit 1; nothing is replaced or deleted |
+| `prowlet menubar link` with any other address | `only a pull request page on github.com can be opened; nothing was started`, exit 1 |
+| The link opener cannot start | its own sentence from `open_links_with`, exit 1 |
+| The applet cannot run or read `prowlet menubar model --json` (a moved Node, an unusable config.toml) | a problem owl, "Can't reach PRowlet" and Quit; `prowlet doctor` and `prowlet menubar status` say what is stale |
+| A click's command fails (for example `prowlet open` while no service runs) | nothing visible changes; run the same command in a terminal for its sentence |
+| The owl is hidden by macOS | allow PRowlet under System Settings > Menu Bar; the terminal and window are unaffected |
+
+**Alerts:** none; the owl is not a service. A stale one shows in `prowlet doctor`.
+
+**Worked example.** One pull request waits (a fork) and a review of another was approved 12 minutes ago:
+
+```text
+ prowlet menubar model --json ─► {"version":1,"icon":"needs","countText":"1","spoken":"PRowlet, 1 pull request needs you",
+   "rows":[ {"title":"Running · 7 of 10 reviews today","action":{"type":"open"}}, {"kind":"separator"},
+            {"kind":"heading","title":"Needs you (1)"},
+            {"title":"acme/api #412 · From a fork · 2 h","action":{"type":"link","url":"https://github.com/acme/api/pull/412"}},
+            {"kind":"heading","title":"Recent"}, {"title":"Approved · acme/auth #31 · 12 min", ...}, ... ]}
+```
+
+A click on the "acme/api #412" row runs `prowlet menubar link https://github.com/acme/api/pull/412`, which opens it as
+`open_links_with` says.
+
+The pictures are PRowlet's own artwork ([../menubar-tiles/README.md](../menubar-tiles/README.md)); `scripts/copy-window.mjs`
+copies them into the built package, and the package gate allows no other binary file there and refuses a picture that
+carries a text chunk.

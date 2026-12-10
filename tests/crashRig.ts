@@ -29,6 +29,7 @@ import {
   idleDeadlines,
   noScreen,
   scriptedRng,
+  noAppletFiles,
 } from './fakes.js'
 import { FakeGithub, json } from './fake-github.js'
 import { finding } from './findingFixtures.js'
@@ -368,6 +369,7 @@ export async function boot(w: World, over: BootOptions = {}): Promise<Boot> {
     windowClient: fakeWindowClient(),
     browser: fakeBrowser(),
     links: fakeLinks(),
+    appletFiles: noAppletFiles,
     signals: {
       subscribe: (handler) => {
         subscribers.add(handler)

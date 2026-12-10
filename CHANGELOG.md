@@ -20,6 +20,21 @@ release. This file is not part of the npm package; each GitHub release quotes it
   you), what needs you by reason, and what arrived against what was reviewed per hour. Each group header names the
   repositories in it. Key hints are drawn in a lighter green that
   reads at 5.5:1 instead of the 3.1:1 dim green, which stays for rules and borders.
+- The menu bar, on macOS: an owl in the menu bar with the number of pull requests that need you beside it, a menu with the
+  ones that wait (two clicks to any of them, opened where `open_links_with` says), the latest finished reviews, "Open
+  PRowlet", "Pause reviewing" or "Resume reviewing", and "Quit (reviews keep running)". `prowlet init` offers it (default
+  yes; `--no-menubar` skips it) and `prowlet menubar install`, `remove` and `status` manage it. PRowlet builds it on your
+  Mac with the tools macOS already has (`osacompile` and an ad-hoc signature): nothing to download, no developer account.
+  It reads the same data as `prowlet inbox`, stores nothing, opens only GitHub pull request pages, shows each state with its
+  own owl picture and its own spoken name for VoiceOver (announced once when something new needs you or a problem starts),
+  says "Window is off" when `[window] enabled = false`, and never affects reviews. The status line says what PRowlet is
+  doing: "Reviewing acme/api #412", "Daily limit reached (10 of 10)", "Running · no reviews yet", and what is wrong with
+  GitHub or Claude. A row with a private draft keeps its reason ("Sensitive files · draft ready"). The menu is filled when
+  you open it, never while it is open, and a `prowlet` command that does not answer in 10 seconds is ended. Installing
+  builds the new app beside the old one and swaps it in only when it is whole. `prowlet doctor` reports it. On Windows and
+  Linux the commands say it is not built yet.
+- The package check now refuses any binary file except the menu bar's 90 pictures (by exact name), a picture that is not a
+  plain PNG or carries a text chunk, and a private needle in a picture's bytes.
 - A review of a pull request PRowlet has reviewed before first checks that review's findings. A follow-up pass reads the
   code at the commit now reviewed and marks each earlier finding fixed (with the line or change that fixes it quoted),
   still there, or unsure. Only a cited fix clears a finding; the others stay in the new review at their earlier severity
