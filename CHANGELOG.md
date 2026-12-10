@@ -10,6 +10,8 @@ release. This file is not part of the npm package; each GitHub release quotes it
 
 ## [Unreleased]
 
+## [0.1.0-beta.10] - 2026-12-09
+
 ### Added
 
 - `prowlet window sign-out` ends every open PRowlet window's sign-in at once: it replaces the window token and says
