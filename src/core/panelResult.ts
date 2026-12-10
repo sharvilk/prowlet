@@ -48,7 +48,7 @@ export type Examiner = {
   severity: Severity
   /** The reason the examiner gave, cleaned; empty for an agreement that gave none. */
   reason: string
-  /** Another finding the examiner says reports the same problem; a linked pair in one group is posted as one entry. */
+  /** Another finding the examiner says reports the same problem; a linked pair, in one file or several, is posted as one entry. */
   sameAs: string | null
 }
 

@@ -16,7 +16,7 @@
 //                   whether it examined the finding: it is posted as a question. A refuted finding stays
 //                   `dropped`: a draft lists it, a Comment never does
 //                   findings    with `fold_duplicates` (on by default) findings the cross-examiner called the same
-//                               problem, inside one group, are one entry in these lists (the others are named by
+//                               problem, in one file or several, are one entry in these lists (the others are named by
 //                               the publisher); the counts above are still made from every finding
 //                   redactions  secrets and home paths the cleaning replaced with markers in the model's text, with
 //                               the same count by kind (`redactionKinds`); neither changes the decision

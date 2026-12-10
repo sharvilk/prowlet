@@ -1877,7 +1877,8 @@ transitively, so three findings in three files linked A-B and C-B are one entry 
 A-B-C with only A-B linked folds A and B and leaves C posted on its own. Only links between findings that are not
 refuted join sets: a refuted finding linked to two confirmed ones never merges them (both are posted); it folds silently
 into the set of its first link by F-number. A `sameAs` that points at an id that is not listed is ignored.
-The kept entry has the best section and the highest severity of its set, and the set is one posted entry; the
+The kept entry has the best section of its set, and in a blocking or question entry it shows the highest severity of the
+set's members that are not refuted (a nit entry keeps its own); the set is one posted entry; the
 verdict's counts still come from every finding, as before. When no cross-examination ran (a panel of nits only), no finding
 has an examiner and nothing folds. Whether the examiner links reliably is not measured yet, so folding can only err
 towards posting more.
@@ -1900,7 +1901,7 @@ inline comment; an entry shown by title only shows neither the text nor the sent
 that is not a record, that has a key which is not a listed entry, or whose members are empty or not vouched by the
 cleaning guard (the review is then `bad_input` and nothing is written).
 
-The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by line then end
+The places named are the absorbed members that lie outside the kept entry's lines, each once, ordered by path, then line, then end
 line, written `path:line` or `path:line-end` (a member that partly overlaps the kept lines is named by its whole range):
 
 | places | sentence |
@@ -1908,7 +1909,7 @@ line, written `path:line` or `path:line-end` (a member that partly overlaps the 
 | 1 | ``The same problem also shows at `src/a.ts:40`.`` |
 | 2 | ``The same problem also shows at `src/a.ts:40` and `src/a.ts:77`.`` |
 | 3 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:77` and `src/a.ts:90`.`` |
-| 5 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places.`` (``and 1 more place`` for four) |
+| 5 | ``The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places in `src/a.ts`.`` (``and 1 more place in `src/a.ts` `` for four) |
 
 A real inline comment (the kept entry covers `src/a.ts:11-15`; two other findings were linked to it, and an unlinked
 finding at line 13 stayed a separate comment):

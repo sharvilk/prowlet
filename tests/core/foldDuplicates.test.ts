@@ -92,6 +92,49 @@ describe('foldDuplicates', () => {
     )
   })
 
+  it('posts a blocking minor that absorbed a question major with the major severity, and a nit entry with its own', () => {
+    const lists = {
+      ...none,
+      blocking: cleaned([finding('F1', { severity: 'minor', line: 11 })]),
+      questions: cleaned([finding('F2', { severity: 'major', line: 12, path: 'src/b.ts' })]),
+    }
+    const out = foldDuplicates(lists, pairs(['F2', 'F1']))
+    assert.deepEqual(
+      out.lists.blocking.map((f) => [f.id, f.severity]),
+      [['F1', 'major']],
+    )
+    assert.deepEqual(out.lists.questions, [])
+    assert.deepEqual(
+      out.folded['F1']?.map((f) => f.id),
+      ['F2'],
+    )
+    const nits = {
+      ...none,
+      nits: cleaned([
+        finding('F3', { severity: 'nit' }),
+        finding('F4', { severity: 'minor', line: 30 }),
+      ]),
+    }
+    const nitOut = foldDuplicates(nits, pairs(['F3', 'F4']))
+    assert.deepEqual(
+      nitOut.lists.nits.map((f) => [f.id, f.severity]),
+      [['F4', 'minor']],
+    )
+    assert.deepEqual(
+      foldDuplicates(
+        {
+          ...none,
+          nits: cleaned([
+            finding('F5', { severity: 'nit' }),
+            finding('F6', { severity: 'nit', line: 30 }),
+          ]),
+        },
+        pairs(['F5', 'F6']),
+      ).lists.nits.map((f) => f.severity),
+      ['nit'],
+    )
+  })
+
   it('folds nothing by overlap alone: two lenses on overlapping lines with no link give two entries', () => {
     const lists = { ...none, blocking: cleaned([finding('F1'), finding('F2', { line: 12 })]) }
     const out = foldDuplicates(lists, [])
@@ -552,7 +595,9 @@ function sentence(places: string[]): string | null {
   if (quoted.length === 3)
     return `The same problem also shows at ${quoted[0]}, ${quoted[1]} and ${quoted[2]}.`
   const more = quoted.length - 3
-  return `The same problem also shows at ${quoted.slice(0, 3).join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}.`
+  const files = [...new Set(places.slice(3).map((p) => `\`${p.replace(/:\d.*$/, '')}\``))]
+  const inFiles = files.length <= 3 ? ` in ${files.join(', ')}` : ''
+  return `The same problem also shows at ${quoted.slice(0, 3).join(', ')} and ${more} more ${more === 1 ? 'place' : 'places'}${inFiles}.`
 }
 
 describe('the review text of folded findings', () => {
@@ -576,11 +621,11 @@ describe('the review text of folded findings', () => {
       ],
       [
         [90, 77, 60, 50, 40],
-        'The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places.',
+        'The same problem also shows at `src/a.ts:40`, `src/a.ts:50`, `src/a.ts:60` and 2 more places in `src/a.ts`.',
       ],
       [
         [90, 77, 60, 40],
-        'The same problem also shows at `src/a.ts:40`, `src/a.ts:60`, `src/a.ts:77` and 1 more place.',
+        'The same problem also shows at `src/a.ts:40`, `src/a.ts:60`, `src/a.ts:77` and 1 more place in `src/a.ts`.',
       ],
     ]
     for (const [lines, expected] of cases) {
@@ -595,6 +640,23 @@ describe('the review text of folded findings', () => {
       assert.ok(!text.includes('\\`'))
       assert.ok(text.includes(expected), `${expected}\n${text}`)
     }
+  })
+
+  it('orders places by path then line, and names the files of the places it only counts', async () => {
+    const rest = [
+      finding('F2', { path: 'src/c.ts', line: 5 }),
+      finding('F3', { path: 'src/b.ts', line: 90 }),
+      finding('F4', { path: 'src/b.ts', line: 20 }),
+      finding('F5', { path: 'src/d.ts', line: 1 }),
+      finding('F6', { path: 'src/c.ts', line: 2 }),
+    ]
+    const text = await render(kept, rest)
+    assert.ok(
+      text.includes(
+        'The same problem also shows at `src/b.ts:20`, `src/b.ts:90`, `src/c.ts:2` and 2 more places in `src/c.ts`, `src/d.ts`.',
+      ),
+      text,
+    )
   })
 
   it('adds nothing for a member inside the kept range, and names a partial overlap in full', async () => {
@@ -637,7 +699,7 @@ describe('the review text of folded findings', () => {
   })
 })
 
-/** The places of folded members that lie outside the kept lines, in line order, each once. */
+/** The places of folded members that lie outside the kept lines, ordered by path then line, each once. */
 function outside(
   keeper: { path: string; line: number | null; endLine: number | null },
   members: readonly { path: string; line: number | null; endLine: number | null }[],
@@ -651,7 +713,12 @@ function outside(
         m.line === null ||
         !(m.line >= keeper.line && end(m) <= end(keeper)),
     )
-    .sort((a, b) => (a.line ?? 0) - (b.line ?? 0) || end(a) - end(b))
+    .sort(
+      (a, b) =>
+        (a.path < b.path ? -1 : a.path > b.path ? 1 : 0) ||
+        (a.line ?? 0) - (b.line ?? 0) ||
+        end(a) - end(b),
+    )
     .map((m) => {
       if (m.line === null) return m.path
       return `${m.path}:${m.line}${m.endLine !== null && m.endLine > m.line ? `-${m.endLine}` : ''}`

@@ -13,12 +13,15 @@
 //
 // The kept entry is the member with the best section (blocking, questions, nits, refuted), then the highest
 // severity, then an inline anchor with a line over a general one, then the lowest F-number, so a member only ever
-// folds into an equal or higher section. A refuted member is folded silently and never named; a set that is all
+// folds into an equal or higher section. In a blocking or question entry the posted severity is the highest of the
+// set's members that are not refuted, so a minor that outranks a question by section does not hide that the set
+// holds a major; a nit entry keeps its own severity. A refuted member is folded silently and never named; a set that is all
 // refuted is one refuted entry. A refuted finding never joins two confirmed ones: it folds silently into the set
 // of its first link and the two sets stay separate entries. The verdict's counts are made from every finding
 // before this runs and are never changed by it.
 
 import { SEVERITIES } from './findings.js'
+import { asCleanedFinding } from './publisher.js'
 import type { CleanedFinding, PublishFindings } from './publisher.js'
 
 const SECTIONS = ['blocking', 'questions', 'nits', 'dropped'] as const
@@ -35,6 +38,15 @@ export type FoldResult = {
   /** For each kept id that absorbed others: the absorbed findings that are not refuted, to be named. */
   folded: Record<string, CleanedFinding[]>
 }
+
+const highestOf = (members: readonly Member[]): CleanedFinding['severity'] =>
+  members.reduce<CleanedFinding['severity']>(
+    (top, m) =>
+      m.section !== REFUTED && SEVERITIES.indexOf(m.finding.severity) > SEVERITIES.indexOf(top)
+        ? m.finding.severity
+        : top,
+    'nit',
+  )
 
 const idNumber = (finding: CleanedFinding): number => Number(finding.id.slice(1))
 const hasLine = (finding: CleanedFinding): boolean =>
@@ -126,18 +138,28 @@ export function foldDuplicates(findings: PublishFindings, pairs: readonly SamePa
     for (const finding of findings[name]) members.set(finding.id, { finding, section })
   })
   const gone = new Set<string>()
+  const shown = new Map<string, CleanedFinding>()
   const folded: Record<string, CleanedFinding[]> = {}
   for (const set of linkedSets([...members.values()], pairs)) {
     if (set.length < 2) continue
     const [keep, ...rest] = [...set].sort(rank) as [Member, ...Member[]]
     for (const member of rest) gone.add(member.finding.id)
     const named = rest.filter((member) => member.section !== REFUTED)
+    if (keep.section < SECTIONS.indexOf('nits')) {
+      const top = highestOf([keep, ...rest])
+      if (SEVERITIES.indexOf(top) > SEVERITIES.indexOf(keep.finding.severity)) {
+        const raised = asCleanedFinding({ ...keep.finding, severity: top })
+        if (raised !== null) shown.set(keep.finding.id, raised)
+      }
+    }
     if (named.length > 0) {
       folded[keep.finding.id] = named.map((member) => member.finding)
     }
   }
   const keepOnly = (list: readonly CleanedFinding[]): CleanedFinding[] =>
-    list.filter((finding) => !gone.has(finding.id))
+    list
+      .filter((finding) => !gone.has(finding.id))
+      .map((finding) => shown.get(finding.id) ?? finding)
   return {
     lists: {
       blocking: keepOnly(findings.blocking),
