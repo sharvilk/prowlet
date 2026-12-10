@@ -23,7 +23,7 @@ import {
   publicStateLines,
 } from './approvalGates.js'
 import type { NotApprovedWhy } from './approvalGates.js'
-import type { Finding } from './findings.js'
+import type { Finding, Severity } from './findings.js'
 import { CATEGORIES, SEVERITIES, diagramFits, isAboveNit, scrubText } from './findings.js'
 import { USER_LOGIN } from './github-parse.js'
 import { isRecord } from './jsonShape.js'
@@ -138,7 +138,33 @@ export type Since = {
   /** How many more fixed and open entries there were than are listed. */
   moreFixed: number
   moreOpen: number
+  /** Findings of this review the owner had dismissed on this pull request, at most `MAX_DISMISSED_LISTED`; absent when there were none. They hold no approval, and the body lists them as dismissed. */
+  dismissed?: readonly DismissedNote[]
+  /** How many more dismissed findings there were than are listed. */
+  moreDismissed?: number
 }
+
+/**
+ * A dismissed finding as the body lists it. `date` is the day the owner dismissed it, `YYYY-MM-DD` (UTC). `security` is
+ * true when it is a security finding (security category or lens). `raised` is set when the dismissal does not reach the
+ * finding this review reported (rated higher than the one dismissed, or a security finding the dismissed one was not):
+ * it holds the approval as any finding does, and `was` is the severity the owner dismissed.
+ */
+export type DismissedNote = {
+  severity: Severity
+  path: string
+  title: string
+  date: string
+  security: boolean
+  raised?: 'severity' | 'security'
+  was?: Severity
+}
+
+/** The most dismissed findings the body lists; the rest are counted. */
+export const MAX_DISMISSED_LISTED = 20
+
+const DATE_TEXT = /^\d{4}-\d{2}-\d{2}$/
+const RAISED = ['severity', 'security'] as const
 
 /** The most earlier findings the body lists by title; the rest are counted ("and N more"). The publish input is read against the same limit. */
 export const MAX_SINCE_LISTED = 50
@@ -697,19 +723,55 @@ function firstLines(input: ReadInput, sections: Sections, posted: boolean): stri
   return [`PRowlet found ${countLine(input.findings)}; ${where}`]
 }
 
-/** The "since the last review" section: the counts, then each earlier finding by title with its status. */
-export function sinceLines(since: Since): string[] {
+/**
+ * The "since the last review" section: the counts, then each earlier finding by title with its status; and, when the
+ * owner dismissed findings of this pull request, the ones this review re-reported, under `dismissedHeading`.
+ */
+export function sinceLines(since: Since, dismissedHeading = 'Dismissed by you'): string[] {
   const counts = sinceCounts(since)
   const more = since.moreFixed + since.moreOpen
-  return [
-    `Since the last review: fixed ${counts.fixed}, still open ${counts.open}.`,
-    ...since.fixed.map((entry) => `- Fixed: ${shown(entry.title)}, ${shown(entry.cited)}`),
-    ...since.open.map(
-      (entry) =>
-        `- ${entry.status === 'still' ? 'Still open' : 'Not settled, a question'}: ${shown(entry.title)}`,
-    ),
-    ...(more > 0 ? [`- and ${more} more`] : []),
-  ]
+  const lines: string[] =
+    counts.fixed + counts.open === 0
+      ? []
+      : [
+          `Since the last review: fixed ${counts.fixed}, still open ${counts.open}.`,
+          ...since.fixed.map((entry) => `- Fixed: ${shown(entry.title)}, ${shown(entry.cited)}`),
+          ...since.open.map(
+            (entry) =>
+              `- ${entry.status === 'still' ? 'Still open' : 'Not settled, a question'}: ${shown(entry.title)}`,
+          ),
+          ...(more > 0 ? [`- and ${more} more`] : []),
+        ]
+  const dismissed = since.dismissed ?? []
+  const left = since.moreDismissed ?? 0
+  const reached = dismissed.filter((entry) => entry.raised === undefined)
+  const raised = dismissed.filter((entry) => entry.raised !== undefined)
+  const listing = (entry: DismissedNote): string =>
+    `- ${entry.severity}, ${shown(entry.path)}: ${shown(entry.title)}`
+  if (raised.length > 0) {
+    if (lines.length > 0) lines.push('')
+    lines.push(
+      `**${dismissedHeading}, but not any more**, so they hold the approval:`,
+      ...raised.map(
+        (entry) =>
+          `${listing(entry)} (dismissed ${entry.date}${
+            entry.raised === 'security'
+              ? '; a security finding now'
+              : `${entry.was === undefined ? '' : ` as a ${entry.was}`}; rated ${entry.severity} now`
+          })`,
+      ),
+      ...(reached.length === 0 && left > 0 ? [`- and ${left} more`] : []),
+    )
+  }
+  if (reached.length > 0) {
+    if (lines.length > 0) lines.push('')
+    lines.push(
+      `**${dismissedHeading}**, so they do not hold the approval:`,
+      ...reached.map((entry) => `${listing(entry)} (dismissed ${entry.date})`),
+      ...(left > 0 ? [`- and ${left} more`] : []),
+    )
+  }
+  return lines
 }
 
 /** The groups in the order the body lists them, with how each item is labelled. */
@@ -740,7 +802,13 @@ function render(
 ): string {
   const lines: string[] = firstLines(input, sections, posted)
   if ((input.again ?? 0) > 0) lines.unshift(AGAIN_LINE, '')
-  if (input.since !== undefined) lines.push('', ...sinceLines(input.since))
+  if (input.since !== undefined) {
+    const section = sinceLines(
+      input.since,
+      posted ? `Dismissed by @${input.ownerLogin}` : undefined,
+    )
+    if (section.length > 0) lines.push('', ...section)
+  }
   if (titleOnly > 0) lines.push('', TITLES_ONLY_NOTICE(titleOnly))
   if (input.team !== undefined) lines.push('', teamLine(input.team))
   // A posted Comment lists only the notes that stop an approval and are about the pull request, and words PRowlet's own reading limits neutrally; the rest matter to the owner alone.
@@ -927,7 +995,53 @@ function readSince(value: unknown): Since | undefined | null {
     if (entry.status !== 'still' && entry.status !== 'unsure') return null
     open.push({ title: entry.title, status: entry.status })
   }
-  return { fixed, open, moreFixed: value.moreFixed, moreOpen: value.moreOpen }
+  const dismissed = readDismissed(value.dismissed, value.moreDismissed, stable)
+  if (dismissed === null) return null
+  return {
+    fixed,
+    open,
+    moreFixed: value.moreFixed,
+    moreOpen: value.moreOpen,
+    ...dismissed,
+  }
+}
+
+/** The dismissed notes of a `Since`, tested the same way: an empty object when absent, null when malformed. */
+function readDismissed(
+  list: unknown,
+  moreIn: unknown,
+  stable: (text: unknown) => text is string,
+): { dismissed: DismissedNote[]; moreDismissed: number } | Record<string, never> | null {
+  if (list === undefined) return moreIn === undefined ? {} : null
+  if (!Array.isArray(list)) return null
+  const given: unknown[] = [...list]
+  const more = moreIn === undefined ? 0 : moreIn
+  if (given.length === 0 || given.length > MAX_DISMISSED_LISTED) return null
+  if (typeof more !== 'number' || !Number.isInteger(more) || more < 0) return null
+  const notes: DismissedNote[] = []
+  for (const entry of given) {
+    if (!isRecord(entry) || !stable(entry.title) || !stable(entry.path)) return null
+    if (typeof entry.date !== 'string' || !DATE_TEXT.test(entry.date)) return null
+    if (typeof entry.security !== 'boolean') return null
+    const severity = SEVERITIES.find((candidate) => candidate === entry.severity)
+    if (severity === undefined) return null
+    const raised =
+      entry.raised === undefined ? undefined : RAISED.find((one) => one === entry.raised)
+    if (entry.raised !== undefined && raised === undefined) return null
+    const was =
+      entry.was === undefined ? undefined : SEVERITIES.find((candidate) => candidate === entry.was)
+    if (entry.was !== undefined && was === undefined) return null
+    notes.push({
+      severity,
+      path: entry.path,
+      title: entry.title,
+      date: entry.date,
+      security: entry.security,
+      ...(raised === undefined ? {} : { raised }),
+      ...(was === undefined ? {} : { was }),
+    })
+  }
+  return { dismissed: notes, moreDismissed: more }
 }
 
 /** A copy of a list whose entries are all strings, or null. */

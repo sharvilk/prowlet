@@ -45,7 +45,7 @@ import type {
   RefusalKind,
 } from '../../src/core/localApi.js'
 import type { NewNotification } from '../../src/core/notifications.js'
-import type { NewJob, WatchStore } from '../../src/core/watch-ports.js'
+import type { NewJob, NewReviewRecord, WatchStore } from '../../src/core/watch-ports.js'
 import {
   activityDocument,
   activityView,
@@ -134,6 +134,23 @@ function rig(options: { login?: boolean; pages?: PageFiles | null; lock?: LockPo
       recorded.actions.reviewAgain(repo, number).then(() => actionResult),
     dismiss: (repo: string, number: number) =>
       recorded.actions.dismiss(repo, number).then(() => actionResult),
+    dismissFinding: (
+      repo: string,
+      number: number,
+      id: string,
+      reason: string,
+      seen: { head: string; ref: string },
+      includeSameTitle: boolean,
+    ) =>
+      recorded.actions
+        .dismissFinding(repo, number, id, reason, seen, includeSameTitle)
+        .then(() => actionResult),
+    undismissFinding: (
+      repo: string,
+      number: number,
+      id: string,
+      seen: { head: string; ref: string },
+    ) => recorded.actions.undismissFinding(repo, number, id, seen).then(() => actionResult),
   }
   const count = (inner: WatchStore): WatchStore =>
     new Proxy(inner, {
@@ -2013,6 +2030,8 @@ describe('the actions', () => {
         },
         reviewAgain: () => Promise.reject(new Error('no')),
         dismiss: () => Promise.reject(new Error('no')),
+        dismissFinding: () => Promise.reject(new Error('no')),
+        undismissFinding: () => Promise.reject(new Error('no')),
       },
       clock: fixedClock(T0),
       refused: () => undefined,
@@ -2180,3 +2199,316 @@ function bare(over: Partial<LocalApiDeps> = {}): {
       (JSON.parse((await mintAnswer(over.token ?? TOKEN)).body) as { code: string }).code,
   }
 }
+
+describe('the finding actions', () => {
+  const origin = `http://127.0.0.1:${PORT}`
+  const DISMISS = '/api/findings/dismiss'
+  const UNDISMISS = '/api/findings/undismiss'
+  const act = (
+    target: string,
+    body: unknown,
+    over: Partial<LocalApiRequest> = {},
+  ): LocalApiRequest =>
+    request({
+      method: 'POST',
+      target,
+      origin,
+      secFetchSite: 'same-origin',
+      secFetchMode: 'cors',
+      secFetchDest: 'empty',
+      fetchMetadata: true,
+      contentType: 'application/json',
+      body: () => Promise.resolve(typeof body === 'string' ? body : JSON.stringify(body)),
+      ...over,
+    })
+  const HEAD = 'a'.repeat(40)
+  const REF = '0123abcd'
+  const GOOD = {
+    repository: 'acme/api',
+    number: 412,
+    id: 'F1',
+    head: HEAD,
+    ref: REF,
+    reason: 'by design',
+  }
+  const UNDO = { repository: 'acme/api', number: 412, id: 'F1', head: HEAD, ref: REF }
+  const SEEN = `head=${HEAD} ref=${REF}`
+
+  const record = (): NewReviewRecord => ({
+    jobId: 1,
+    repo: 'acme/api',
+    number: 412,
+    headSha: 'a'.repeat(40),
+    baseSha: 'b'.repeat(40),
+    gate: 'REVISE',
+    reasons: ['surviving_finding'],
+    findingsText: '',
+    findings: [
+      {
+        id: 'f1',
+        severity: 'major',
+        category: 'correctness',
+        file: 'src/a.ts',
+        line: 11,
+        endLine: null,
+        text: 'The loop skips the last row\nThe final page is never shown.',
+        kept: true,
+        lens: 'correctness',
+        verdict: 'confirmed',
+      },
+    ],
+    draftText: null,
+    coverage: { readInFull: [], diffOnly: [], deleted: [], binary: [] },
+    lenses: [],
+    postedKind: 'draft',
+    reviewId: null,
+    model: null,
+    costUsd: null,
+    costPartial: false,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheWriteTokens: null,
+    createdAt: T0 - HOUR,
+  })
+
+  beforeEach(() => {
+    enqueue(412)
+    store.saveReviewRecord(record())
+  })
+
+  it('runs the commands with the pull request, the id and the reason from the body, once each', async () => {
+    const r = rig()
+    r.setActionResult({ exit: 0, message: 'the sentence of the command' })
+    const dismissed = await r.handle(act(DISMISS, GOOD))
+    assert.equal(dismissed.status, 200)
+    assert.deepEqual(parse(dismissed), {
+      ok: true,
+      result: 'done',
+      message: 'the sentence of the command',
+    })
+    const undone = await r.handle(act(UNDISMISS, { ...UNDO, id: 'D1' }))
+    assert.equal(undone.status, 200)
+    assert.deepEqual(r.actionCalls, [
+      `dismiss-finding acme/api#412 F1 by design ${SEEN}`,
+      `undismiss-finding acme/api#412 D1 ${SEEN}`,
+    ])
+    assert.deepEqual(r.refusals, [])
+  })
+
+  it('passes includeSameTitle on to the command, and refuses a value that is not a boolean', async () => {
+    const r = rig()
+    const on = await r.handle(act(DISMISS, { ...GOOD, includeSameTitle: true }))
+    assert.equal(on.status, 200)
+    const off = await r.handle(act(DISMISS, { ...GOOD, includeSameTitle: false }))
+    assert.equal(off.status, 200)
+    assert.deepEqual(r.actionCalls, [
+      `dismiss-finding acme/api#412 F1 by design ${SEEN} include-same-title`,
+      `dismiss-finding acme/api#412 F1 by design ${SEEN}`,
+    ])
+    for (const bad of ['yes', 1, null]) {
+      const refused = await r.handle(act(DISMISS, { ...GOOD, includeSameTitle: bad }))
+      assert.equal(refused.status, 400, String(bad))
+    }
+    const undo = await r.handle(act(UNDISMISS, { ...UNDO, includeSameTitle: true }))
+    assert.equal(undo.status, 400, 'an undo takes no such field')
+    assert.equal(r.actionCalls.length, 2)
+  })
+
+  it('finds the repository by its lower-case key, and answers a refusing command with 422', async () => {
+    const r = rig()
+    r.setActionResult({ exit: 1, message: 'acme/api#412 has no finding F9' })
+    const answer = await r.handle(act(DISMISS, { ...GOOD, repository: 'ACME/Api', id: 'f9' }))
+    assert.equal(answer.status, 422)
+    assert.deepEqual(parse(answer), {
+      ok: false,
+      result: 'failed',
+      message: 'acme/api#412 has no finding F9',
+    })
+    assert.deepEqual(r.actionCalls, [`dismiss-finding acme/api#412 f9 by design ${SEEN}`])
+  })
+
+  it('has the guards of every action: a session, same-origin, a JSON body, this page’s origin, POST only', async () => {
+    const r = rig()
+    for (const target of [DISMISS, UNDISMISS]) {
+      const body = target === DISMISS ? GOOD : UNDO
+      assert.equal(
+        (await r.handle(act(target, body, { cookie: undefined }))).status,
+        403,
+        'no session',
+      )
+      assert.equal(
+        (await r.handle(act(target, body, { secFetchSite: undefined }))).status,
+        403,
+        'a program',
+      )
+      assert.equal(
+        (await r.handle(act(target, body, { secFetchSite: 'cross-site' }))).status,
+        403,
+        'another site',
+      )
+      assert.equal(
+        (await r.handle(act(target, body, { secFetchSite: 'same-site' }))).status,
+        403,
+        'a sibling site',
+      )
+      assert.equal(
+        (await r.handle(act(target, body, { contentType: 'text/plain' }))).status,
+        403,
+        'a form type',
+      )
+      assert.equal(
+        (await r.handle(act(target, body, { contentType: undefined }))).status,
+        403,
+        'no type',
+      )
+      assert.equal(
+        (await r.handle(act(target, body, { origin: 'http://evil.example' }))).status,
+        403,
+        'another origin',
+      )
+      assert.equal(
+        (await r.handle(act(target, body, { host: 'evil.example' }))).status,
+        403,
+        'another host',
+      )
+      assert.equal(
+        (await r.handle(act(target, body, { peer: '10.0.0.5' }))).status,
+        403,
+        'another peer',
+      )
+      for (const method of ['GET', 'PUT', 'DELETE', 'HEAD']) {
+        assert.equal((await r.handle(act(target, body, { method }))).status, 405, method)
+      }
+    }
+    assert.deepEqual(r.actionCalls, [])
+    assert.ok(
+      r.refusals.includes('site') && r.refusals.includes('type') && r.refusals.includes('cookie'),
+    )
+    assert.equal(
+      (await r.handle(act(DISMISS, GOOD))).status,
+      200,
+      'control: the good request passes',
+    )
+  })
+
+  it('takes only a repository, a number, an id, the head and ref it was chosen from and (to dismiss) a reason, each of the right kind', async () => {
+    const r = rig()
+    const bad: [string, unknown][] = [
+      [DISMISS, { ...GOOD, reason: undefined }],
+      [DISMISS, { ...GOOD, reason: 5 }],
+      [DISMISS, { ...GOOD, reason: 'x'.repeat(2001) }],
+      [DISMISS, { ...GOOD, id: 'banana' }],
+      [DISMISS, { ...GOOD, id: 'F0' }],
+      [DISMISS, { ...GOOD, id: 3 }],
+      [DISMISS, { ...GOOD, repository: 'evil' }],
+      [DISMISS, { ...GOOD, repository: '../x/y' }],
+      [DISMISS, { ...GOOD, number: '412' }],
+      [DISMISS, { ...GOOD, number: 0 }],
+      [DISMISS, { ...GOOD, number: 1.5 }],
+      [DISMISS, { ...GOOD, extra: 1 }],
+      [DISMISS, { ...GOOD, head: undefined }],
+      [DISMISS, { ...GOOD, head: 'abc' }],
+      [DISMISS, { ...GOOD, ref: undefined }],
+      [DISMISS, { ...GOOD, ref: 'ZZZZZZZZ' }],
+      [UNDISMISS, { ...UNDO, head: undefined }],
+      [UNDISMISS, { ...UNDO, ref: 3 }],
+      [UNDISMISS, { ...UNDO, reason: 'x' }],
+      [UNDISMISS, { repository: 'acme/api', number: 412 }],
+      [DISMISS, []],
+      [DISMISS, 'not json'],
+      [DISMISS, 'null'],
+    ]
+    for (const [target, body] of bad) {
+      const answer = await r.handle(act(target, body))
+      assert.equal(answer.status, 400, JSON.stringify(body))
+    }
+    assert.deepEqual(r.actionCalls, [])
+  })
+
+  it('answers 404 for a pull request the store has never seen, and runs nothing', async () => {
+    const r = rig()
+    for (const [repository, number] of [
+      ['acme/api', 413],
+      ['acme/other', 412],
+      ['nobody/api', 412],
+    ] as const) {
+      const answer = await r.handle(act(DISMISS, { ...GOOD, repository, number }))
+      assert.equal(answer.status, 404, `${repository}#${number}`)
+    }
+    assert.deepEqual(r.actionCalls, [])
+  })
+
+  it('takes nothing from the query string', async () => {
+    const r = rig()
+    const answer = await r.handle(act(`${DISMISS}?repository=evil/x&id=F9`, GOOD))
+    assert.equal(answer.status, 200)
+    assert.deepEqual(r.actionCalls, [`dismiss-finding acme/api#412 F1 by design ${SEEN}`])
+  })
+
+  it('the pull request page lists the holding findings with their ids and dismissed state, with times as text and no fingerprint', async () => {
+    const before = parse(await rig().handle(request({ target: '/api/pull/acme/api/412' }))) as {
+      findings: {
+        head: string
+        holding: { id: string; severity: string; path: string; title: string; dismissed: unknown }[]
+        gone: unknown[]
+      }
+    }
+    assert.deepEqual(
+      before.findings.holding.map((f) => [f.id, f.severity, f.path, f.title, f.dismissed]),
+      [['F1', 'major', 'src/a.ts', 'The loop skips the last row', null]],
+    )
+    assert.equal(before.findings.head, 'a'.repeat(40))
+    store.dismissFinding({
+      repo: 'acme/api',
+      number: 412,
+      fingerprint: 'src/a.ts|correctness|the loop skips the last row',
+      title: 'The loop skips the last row',
+      reason: 'by design',
+      severity: 'major',
+      security: false,
+      headSha: 'a'.repeat(40),
+      now: T0 - 5 * MIN,
+    })
+    store.dismissFinding({
+      repo: 'acme/api',
+      number: 412,
+      fingerprint: 'src/z.ts|correctness|gone',
+      title: 'Gone',
+      reason: 'fixed elsewhere',
+      severity: 'major',
+      security: false,
+      headSha: 'a'.repeat(40),
+      now: T0 - 4 * MIN,
+    })
+    const answer = await rig().handle(request({ target: '/api/pull/acme/api/412' }))
+    const after = parse(answer) as {
+      findings: {
+        holding: { id: string; dismissed: { reason: string; at: string } | null }[]
+        gone: { id: string; title: string; reason: string; at: string }[]
+      }
+    }
+    assert.equal(after.findings.holding[0]?.dismissed?.reason, 'by design')
+    assert.match(after.findings.holding[0]?.dismissed?.at ?? '', ISO)
+    assert.deepEqual(
+      after.findings.gone.map((g) => [g.id, g.title, g.reason]),
+      [['D1', 'Gone', 'fixed elsewhere']],
+    )
+    assert.ok(!answer.body.includes('|correctness|'), 'no fingerprint is sent')
+  })
+
+  it('a pull request with no review record has findings null', async () => {
+    enqueue(7)
+    const body = parse(await rig().handle(request({ target: '/api/pull/acme/api/7' }))) as {
+      findings: unknown
+    }
+    assert.equal(body.findings, null)
+  })
+
+  it('reads through the read-only slice: the records and the dismissals are read, nothing is written', async () => {
+    const r = rig()
+    await r.handle(request({ target: '/api/pull/acme/api/412' }))
+    assert.ok(r.reads.includes('getLatestReviewRecord') && r.reads.includes('listDismissals'))
+    assert.ok(!r.reads.some((name) => /^(dismiss|revoke|save)/.test(name)))
+  })
+})

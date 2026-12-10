@@ -380,7 +380,14 @@ export async function listReviews(
  * (GitHub takes a reviewer off the requested list once they have reviewed). `unreadable` when a page could not be read.
  */
 export type ViewerHistory =
-  { kind: 'unreadable' } | { kind: 'read'; byHandSince: boolean; latestIsProwletComment: boolean }
+  | { kind: 'unreadable' }
+  | {
+      kind: 'read'
+      byHandSince: boolean
+      latestIsProwletComment: boolean
+      /** The latest submitted review is one of PRowlet's own (its marker, any head): a Comment, an approval or a dismissed approval. */
+      latestIsProwletReview: boolean
+    }
 
 export async function viewerHistory(
   http: GithubHttp,
@@ -393,7 +400,7 @@ export async function viewerHistory(
   const entries = await readReviews(http, repo, number)
   if (entries === null) return { kind: 'unreadable' }
   let byHandSince = false
-  let latest: { at: number; prowletComment: boolean } | null = null
+  let latest: { at: number; prowletComment: boolean; prowlet: boolean } | null = null
   for (const entry of entries) {
     if (!isViewer(entry, viewer) || entry.state === 'PENDING') continue
     const marked = entry.body === null ? null : readMarker(entry.body, entry.login, viewer)
@@ -403,10 +410,37 @@ export async function viewerHistory(
     }
     const at = entry.submittedAt ?? Number.POSITIVE_INFINITY
     if (latest === null || at >= latest.at) {
-      latest = { at, prowletComment: marked === head && entry.state === 'COMMENTED' }
+      latest = {
+        at,
+        prowletComment: marked === head && entry.state === 'COMMENTED',
+        prowlet: marked !== null && PROWLET_REVIEW_STATES.has(entry.state),
+      }
     }
   }
-  return { kind: 'read', byHandSince, latestIsProwletComment: latest?.prowletComment ?? false }
+  return {
+    kind: 'read',
+    byHandSince,
+    latestIsProwletComment: latest?.prowletComment ?? false,
+    latestIsProwletReview: latest?.prowlet ?? false,
+  }
+}
+
+const PROWLET_REVIEW_STATES: ReadonlySet<string> = new Set(['COMMENTED', 'APPROVED', 'DISMISSED'])
+
+/**
+ * Whether a follow-up may stand on the earlier request although GitHub no longer lists the owner: the owner's latest
+ * submitted review is PRowlet's own Comment or approval (a dismissed approval counts), so nothing of theirs came after
+ * it. A review the owner wrote by hand, of any kind, ends it. Null when the reviews could not be read.
+ */
+export async function ownerHasNotReviewedSince(
+  http: GithubHttp,
+  repo: RepoKey,
+  number: number,
+  viewer: string,
+  head: string,
+): Promise<boolean | null> {
+  const seen = await viewerHistory(http, repo, number, viewer, head, Number.POSITIVE_INFINITY)
+  return seen.kind === 'read' ? seen.latestIsProwletReview : null
 }
 
 /** `findViewerReviews` for a caller that only needs the viewer's pending review. */

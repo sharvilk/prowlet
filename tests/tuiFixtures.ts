@@ -1,6 +1,7 @@
 // Hand-made data for the terminal UI's pure functions: a snapshot with two items that need you and two recent ones,
 // at a fixed instant, so renders and key presses are the same on every run.
 
+import { refOf } from '../src/core/findingDismissals.js'
 import type { Snapshot } from '../src/core/tui-state.js'
 import type { HealthView, InboxItem, PullView } from '../src/core/views.js'
 
@@ -100,6 +101,7 @@ const pull = (repo: string, number: number, title: string): PullView => ({
       detail: 'review finished: a draft was left',
     },
   ],
+  findings: null,
 })
 
 export function snapshot(
@@ -203,3 +205,56 @@ export function hasControl(text: string): boolean {
 
 /** An escape sequence the palette writes: a colour reset, or a reset with a background and a foreground. */
 export const PALETTE_ESCAPE = /^\[0(;(48|38);(2;\d+;\d+;\d+|5;\d+))*m$/
+
+/** The findings of acme/api#412: one holding, one dismissed, and one dismissal the newest review no longer shows. */
+export const FINDINGS: NonNullable<Snapshot['pulls'][string]['findings']> = {
+  head: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+  holding: [
+    {
+      id: 'F1',
+      key: 'src/a.ts|correctness|the loop skips the last row',
+      severity: 'major',
+      category: 'correctness',
+      path: 'src/a.ts',
+      title: 'The loop skips the last row',
+      kind: 'blocking',
+      security: false,
+      ref: refOf('src/a.ts|correctness|the loop skips the last row', 'major', false),
+      dismissed: null,
+      raised: null,
+      siblings: [],
+    },
+    {
+      id: 'F2',
+      key: 'src/b.ts|correctness|the retry charges twice',
+      severity: 'minor',
+      category: 'correctness',
+      path: 'src/b.ts',
+      title: 'The retry charges twice',
+      kind: 'blocking',
+      security: false,
+      ref: refOf('src/b.ts|correctness|the retry charges twice', 'minor', false),
+      dismissed: { reason: 'the retry is idempotent', at: NOW - 30 * 60_000 },
+      raised: null,
+      siblings: [],
+    },
+  ],
+  gone: [
+    {
+      id: 'D1',
+      key: 'src/c.ts|correctness|a fixed thing',
+      ref: refOf('src/c.ts|correctness|a fixed thing', 'major', false),
+      title: 'A thing that was fixed',
+      reason: 'test code',
+      at: NOW - 2 * 60 * 60_000,
+    },
+  ],
+}
+
+/** The snapshot with the findings of acme/api#412 filled in. */
+export function snapshotWithFindings(): Snapshot {
+  const base = snapshot()
+  const pull = base.pulls['acme/api#412']
+  if (pull === undefined) throw new Error('the fixture has no acme/api#412')
+  return { ...base, pulls: { ...base.pulls, 'acme/api#412': { ...pull, findings: FINDINGS } } }
+}

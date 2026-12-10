@@ -19,6 +19,7 @@ and send, or posts it as a Comment on the repositories you name.
 - [Day to day](#day-to-day)
 - [The inbox and its JSON](#the-inbox-and-its-json)
 - [Dismissing an item](#dismissing-an-item)
+- [Dismissing a finding](#dismissing-a-finding)
 - [The terminal UI](#the-terminal-ui)
 - [The window](#the-window)
 - [How links open](#how-links-open)
@@ -279,6 +280,7 @@ refuted or lowered to a nit counts too when your `refuted_holds_approval` or `lo
 hold the approval, and a review that stops before any pass (a cut-off diff, a file list that does not match) carries
 every earlier finding as still open. At most 50 earlier findings, the most severe first, are put to the pass; the rest
 are carried without asking, and the posted list names at most 50 and says "and N more".
+A finding you dismissed on that pull request (see [Dismissing a finding](#dismissing-a-finding)) is left out of all of this: it is not asked about and not carried.
 
 Asking for a review again (`prowlet review`, or Review again in the window) runs this same check at the same commit: a
 second opinion. When every earlier finding that blocks is a cited fix and nothing new stops the approval, the review may
@@ -287,6 +289,65 @@ you made counts instead). A finding the second look does not repeat is not clear
 cites a fix. A review you asked for again never leaves an approval hold for a later pass to act on. If the head moves
 before an asked review runs, the pull request stays queued for the new head and the ask goes with it, so that review
 counts as asked (no approval hold) and runs the same check: a push brings it back for a review that may approve.
+
+### After a push: the follow-up review
+
+With `[rereview] on_new_commits` on (the default), a push to a pull request PRowlet has reviewed queues one follow-up
+review of the new head, whatever the earlier outcome was.
+
+```text
+ PRowlet reviewed head A (Comment, draft, needs you or approval)
+        │  someone pushes head B
+        ▼
+ the head-move pass (every 5 minutes) sees B ─ first seen at T (PRowlet's own clock, stored)
+        │  an approval is withdrawn at once, in this pass: it never waits for the quiet period
+        │  B still the head at T + quiet_minutes?   no ─► wait (a newer head C restarts the wait from its own T)
+        ▼  yes
+ one queued job for B, flagged re-review, history: "queued a follow-up review: new commits since the last review"
+        │  (not while the pull request is a draft, closed or merged; after a draft outcome not while PRowlet's own
+        │   private draft is still pending on GitHub; after a needs-you or draft not once you were taken off the
+        │   pull request without reviewing it; after a Comment or an approval not when nothing shows you asked for
+        │   that review and you are not a requested reviewer now)
+        ▼
+ the review checks the earlier findings (above), then the gate and the approval mode decide:
+   every earlier blocking finding cited as fixed and nothing new blocks ─► may approve, behind every other gate
+   otherwise ─► a Comment listing what is fixed and what is still open
+```
+
+The delay. A follow-up is queued once the head has been the head for `quiet_minutes`, counted from the first pass that
+saw it, so the delay is up to `quiet_minutes` plus one pass (5 minutes), plus the time in the queue. A pull request whose
+head moves more often than every `quiet_minutes` is not re-reviewed until it settles. A head that returns to a commit
+PRowlet already reviewed (a force-push undone) is not reviewed again, and the wait for the next head starts from that
+head's own first sight.
+
+A follow-up may approve although GitHub no longer lists you as a requested reviewer, but only when the review it follows
+was requested (GitHub listed you, directly or through a team, when it was queued, or you asked for it with `prowlet
+review`) and that review's Comment or approval is what took you off the list. After a draft or a needs-you outcome you
+are still on the list, so the follow-up needs you on it when it publishes: if you remove yourself while it waits, the
+review is still paid for and is kept as a private draft; it posts and approves nothing. After a Comment the follow-up also
+needs that no review of yours came after PRowlet's own: if you reviewed by hand since (Request changes, Comment or
+Approve), no follow-up is queued, and one already queued is kept as a private draft. A request that was spent by an earlier
+Comment is carried down a chain of follow-ups. Known limits: if the author asks you again after the Comment and you remove
+yourself without reviewing, nothing shows it and a later push may approve on the original request; and a follow-up that was
+queued and then refused (the pull request went draft or got a skip label) does not come back when that is undone without a
+push: ask with `prowlet review`. PRowlet stores the request on each job and carries it to the follow-ups queued from it. Jobs
+from before it was stored are back-filled when PRowlet upgrades: a job that was not a re-review passed the
+requested-reviewer gate before it was saved, so it counts as requested; a re-review that was not asked for with
+`prowlet review` cannot prove it. When a follow-up would have no proof and you are not on the list now, none is queued
+(it would be a paid review that cannot post), and the history says so once. A follow-up counts against
+`max_reviews_per_day` and the usage limits like any review, and queueing it writes nothing on GitHub. Unlike a review
+you asked for again, a follow-up leaves an approval hold like a normal review when only the pull request's state held
+the approval back. Not built: keeping the earlier result when a clean rebase leaves the same patch, and reviewing only
+what changed since the last review.
+
+The cost of watching. With follow-ups on, the pass reads every open pull request PRowlet has an outcome on, once per
+pass (12 passes an hour): N pull requests are up to 12 × N reads an hour, from the same `pulls_per_pass` budget as the
+approvals (`reserved_non_approval_pulls` keeps places for the others). When the budget is smaller than N, the pull
+requests are taken in turn, the one tried longest ago first (a failed read counts as tried), so none is starved however old
+its outcome is. The reviews are read every pass while a draft is pending, and once more when a follow-up needs your request
+to stand in for the list; each re-review decision also scans the job table, a database read, not GitHub. These reads
+are plain requests: PRowlet does not use conditional requests (ETag) for pull requests yet, so a 304 does not make them
+free.
 
 ## What it costs
 
@@ -354,6 +415,8 @@ refused.
 | `[publishing]` | `nit_detail` (`"short"`) | a posted nit shows its place, title and first sentence (`"short"`), its place and title (`"title"`), or its whole body (`"full"`); a folded nit also names where it shows. A private draft and the kept record always have the body |
 | `[publishing]` | `diagrams` (`true`) | a posted finding carries its small plain-text diagram, when it has one (a flow, an ordering, a race); `false` leaves it out of the posted Comment. A draft and the record keep it |
 | `[rereview]` | `keep_review_days` (7) | days PRowlet is to keep the record of a finished review after its pull request closes, the base for asking about a review; a whole number of days, `0` for ever. PRowlet stores only text it has cleaned (hidden characters, secrets and home-folder paths removed). For now records are kept and not removed: removal after a pull request closes arrives with a background sweep in a later change, and until then this setting is read but has no effect |
+| `[rereview]` | `on_new_commits` (true) | whether a push to a pull request PRowlet has reviewed brings it back for a follow-up review, whatever the earlier outcome was (a Comment, a private draft, a needs-you item or an approval); `false` keeps the earlier behaviour (a Comment or a draft waits for a re-request). Global only, like `keep_review_days` |
+| `[rereview]` | `quiet_minutes` (10) | whole minutes, 0 to 1440, the new head must have been the pull request's head, measured from when PRowlet first saw it (never the commit's date), before the follow-up is queued; a newer head restarts the wait, so a burst of pushes gives one review, of the last head; 0 queues at the first pass that sees it. Only used with `on_new_commits` |
 
 ### What stays fixed
 
@@ -571,6 +634,84 @@ is waiting it says `nothing to dismiss for acme/api#412: no item of it is waitin
 argument prints the usage line and exits 2. A notice about PRowlet itself (the breaker, the usage limit, GitHub
 answering as another account) cannot be dismissed: it clears when the condition clears, and the command says so.
 
+## Dismissing a finding
+
+A finding that holds a pull request's approval can be wrong, or not worth fixing. `prowlet findings acme/api#412` lists
+the ones that hold it in the newest review, each with a short id (`F1`, `F2`, ... in the order printed, most severe
+first, the same for as long as that review is the newest). `prowlet dismiss-finding` marks one as not a problem by your
+decision; `prowlet undismiss-finding` takes that back.
+
+```text
+$ prowlet findings acme/api#412
+acme/api#412: 2 of 2 findings hold the approval in its newest review (head 3fa91c0)
+  F1  major  src/upload.ts  The retry charges twice
+  F2  minor  src/upload.ts  The loop skips the last row
+
+$ prowlet dismiss-finding acme/api#412 F2 --reason "the last row is a footer by design"
+dismissed F2 (The loop skips the last row) of acme/api#412 on this Mac only: the next review of it will not hold the approval on it; nothing changes on GitHub until the next review posts; asking for a review of it: queued acme/api#412 (head 3fa91c0) to be reviewed again: it is reviewed when the next review may start
+
+$ prowlet findings acme/api#412
+acme/api#412: 1 of 2 findings hold the approval in its newest review (head 3fa91c0)
+  F1  major  src/upload.ts  The retry charges twice
+  F2  minor  src/upload.ts  The loop skips the last row
+      dismissed by you 2026-12-09 10:05: the last row is a footer by design
+```
+
+What a dismissal does, for that pull request only:
+
+- The finding stops holding the approval. The next review does not carry it from the earlier review, and a finding of
+  that review with the same fingerprint (the same file, category and title) does not hold either; the review still
+  lists it, as one line with its severity, its path, its title and the day you dismissed it (never its explanation or
+  your reason): a posted Comment says "Dismissed by @<your login>" and a private draft says "Dismissed by you". Your
+  reason stays on this Mac and is never posted.
+- A dismissal remembers the severity of the finding you dismissed, whether it was a security finding (a security
+  category, or a security lens reported it) and the head of the review it was made at. It reaches a later finding with
+  the same fingerprint only when that one is rated the same or lower and is not a security finding unless the
+  dismissed one was. A finding rated higher than you dismissed it (a minor you dismissed, a major now), or a security
+  finding now when the one you dismissed was not, holds as any finding does; the review posts it under "Dismissed by
+  you, but not any more", with the severity you dismissed it at, and the notice you get says so. Dismiss it again to
+  accept it at its present rating.
+- A dismissal outlives a review that does not report the finding: the next review keeps it in the record it leaves
+  (and a review that stops early does too), so undoing the dismissal makes the finding hold again at the next review.
+- Known limit: a different problem under the same title, in the same file and category, rated the same or lower, is set
+  aside by a dismissal of the first, and the review lists it only as the one dismissed line (severity, path, title), not
+  with its own text. So the command shows such findings beside the one you chose ("this also covers F1, which has the
+  same title in the same file") and refuses until you confirm with `--include-same-title`; the terminal UI names them
+  in its question and the local API takes `includeSameTitle`.
+- It queues a review of the head PRowlet knows, exactly as Review again does (`prowlet review`), so the pull request can
+  be approved without waiting for a push. That review runs under every gate and setting an approval needs; a dismissal
+  never approves by itself. (Re-deciding from the stored review with no model pass is a later improvement.) A review
+  that is already running when you dismiss reads the dismissals when it starts, so it does not use the change; the
+  command says so, and you ask again once it has finished.
+- A security finding or a blocker can be dismissed too. The posted text lists it as dismissed, and the notice you get
+  names it ("You dismissed a blocker ...").
+- It is recorded in PRowlet's own state database with your reason, cleaned to one line, with secrets and home paths
+  replaced and cut to 300 characters. Nothing is written on GitHub until the next review posts. Each dismissal and each
+  undo is a line in `prowlet log`.
+
+`prowlet undismiss-finding acme/api#412 F2` undoes it: the next review holds the approval on that finding again. Like a
+dismissal it queues a review, and it settles any approval held back for the review that had set the finding aside, so a
+pull request whose checks later pass is not approved on a dismissal that is gone (the same is checked again when the
+held approval is re-decided, and right before a review that was already running writes its approval: it posts its
+Comment instead). It undoes a live dismissal even when that no longer reaches its finding. The
+ids are positions in the newest review record, so the terminal UI and the window send the head of that record and the
+finding's own code (`ref`, a short code of its fingerprint, severity and security flag, so a finding re-rated since refuses) with the id, and the command refuses, changing nothing,
+when either no longer matches: "the findings of acme/api#412 changed since you looked; run `prowlet findings
+acme/api#412` again". By hand, `--head <sha>` and `--ref <code>` can be added to either command; both are optional. The
+terminal UI also closes an open question or a reason being typed when the record's head changes. A
+dismissal whose finding the newest review no longer reports is listed by `prowlet findings` as `D1`, `D2`, ... under
+"dismissed, and not in the newest review", and `prowlet undismiss-finding acme/api#412 D1` undoes that one.
+
+Refusals, each on standard error: a missing `--reason`, or a wrong set of arguments, prints the usage line and exits 2; a
+blank `--reason` (nothing left after it is cleaned) prints `prowlet: a reason is needed: say why the finding is not a
+problem (--reason "<text>")` and exits 2; a pull request with no review record on this Mac, or an id it does not have
+(an id belongs to its own pull request), exits 1 and says which; a `--head` or `--ref` that no longer matches exits 1
+with the "changed since you looked" sentence; dismissing a `D` id exits 1 with `D1 is a dismissal the newest review no
+longer shows; undo it with `prowlet undismiss-finding acme/api#412 D1``; dismissing a finding that is already
+dismissed changes nothing; undoing one that is not dismissed exits 1. In the terminal UI, open a pull request and press `[` or `]` to choose a finding, `x` to dismiss
+it (type why on one line, press Enter, then answer `y`/`n`) and `u` to undo (asks `y`/`n`); the window's button follows
+the new window designs and will call the local API below (the button is not built yet).
+
 ## The terminal UI
 
 `prowlet tui` is everything the other commands show, in one full-screen terminal you can move around in. It needs a real
@@ -608,6 +749,9 @@ Enter opens a pull request: why it needs you, the findings counts, which heads P
 | `d` | dismiss the selected item from your inbox on this Mac only (asks `y`/`n`); the same as `prowlet dismiss` |
 | `p` | pause reviewing, or resume when it is paused; the same as `prowlet pause` and `prowlet resume` |
 | `R` | review the pull request again (asks `y`/`n`); the same as `prowlet review`: a head that was already reviewed is queued again and the notice says so (a head PRowlet approved stays as it is); the list and the detail then show "Queued for review" and "Reviewing now" |
+| `[` / `]` | on a pull request: choose the previous or next finding of the ones that hold its approval |
+| `x` | on a pull request: dismiss the chosen finding: type why it is not a problem, press Enter, then `y`/`n`; the same as `prowlet dismiss-finding`, which also queues a review |
+| `u` | on a pull request: undo the dismissal of the chosen finding (asks `y`/`n`); the same as `prowlet undismiss-finding` |
 | `c` | copy the pull request link with `pbcopy`; when that fails it shows the link instead |
 | `o` | open the pull request link where `open_links_with` says (your default browser unless set); when it cannot, it shows the link instead |
 | `q`, Ctrl-C | quit |
@@ -758,7 +902,7 @@ or in one Chrome profile, a link opened the system's default way lands signed ou
 ## The local API (for the window and the menu bar)
 
 This is what the window (above) reads. The menu bar owl (see [The menu bar](#the-menu-bar)) reads the same records through `prowlet` itself, not through this port. While `prowlet start`
-(or the background service) runs, it answers JSON on your own machine (read-only apart from four actions, below), from the same records as `prowlet inbox`.
+(or the background service) runs, it answers JSON on your own machine (read-only apart from six actions, below), from the same records as `prowlet inbox`.
 
 ```text
  a program on this Mac ──► http://127.0.0.1:47615/api/…   (this Mac only; the port is [window] port)
@@ -775,11 +919,17 @@ This is what the window (above) reads. The menu bar owl (see [The menu bar](#the
   cookie, every `/api` request is refused. `/api/settings` shows the settings read only, never a token, a path or the
   address of a webhook.
 - **Times** in every answer are ISO 8601 text, as in `prowlet inbox --json`; durations such as `ageMs` are milliseconds.
-- **Read only, apart from four actions:** nothing in it changes a setting, the approvals switch or what a repository
+- **Read only, apart from six actions:** nothing in it changes a setting, the approvals switch or what a repository
   publishes or approves. The only writes a session can ask for are `POST /api/pause`, `POST /api/resume`,
   `POST /api/review-again/<owner>/<repo>/<number>` and `POST /api/dismiss/<owner>/<repo>/<number>`: each runs the same
   command as `prowlet pause`, `resume`, `review` and `dismiss`, needs the session, the page's own origin and a JSON
-  body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`.
+  body of `{}`, and answers `{ "ok": true, "result": "done", "message": "<the command's sentence>" }`. The other two,
+  `POST /api/findings/dismiss` and `POST /api/findings/undismiss`, take a JSON body
+  `{ "repository": "acme/api", "number": 412, "id": "F2", "head": "<40 hex>", "ref": "<8 hex>", "reason": "..." }` (no
+  `reason` to undo; `head` and `ref` are the record's head and the finding's `ref` from the pull request's `findings`;
+  any other field is refused), run `prowlet dismiss-finding` and `undismiss-finding`, and answer the same way; `GET /api/pull/<owner>/<repo>/<number>`
+  gains `findings`: the holding findings with their ids and whether each is dismissed (and why, and when), and the
+  dismissals the newest review no longer shows.
 - **Switching it off:** `[window] enabled = false` in `config.toml` (it is `true` unless you write it). The service then starts no
   local API and opens no port, makes no `window-token` file (and removes one an earlier start left), `prowlet open` says in one
   sentence that the window is switched off and how to switch it on, and `prowlet status` and `prowlet doctor` show
