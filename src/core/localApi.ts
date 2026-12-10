@@ -133,6 +133,7 @@ export const PAGE_FILES = [
   'window.css',
   'app.js',
   'render.js',
+  'home.js',
   'favicon.svg',
   ...FONT_FILES,
   ...FONT_LICENCES,
@@ -161,6 +162,7 @@ export const PAGE_ROUTES: ReadonlyMap<string, PageRoute> = new Map<string, PageR
   ['/window.css', { file: 'window.css', type: CSS }],
   ['/app.js', { file: 'app.js', type: JS }],
   ['/render.js', { file: 'render.js', type: JS }],
+  ['/home.js', { file: 'home.js', type: JS }],
   ['/favicon.svg', { file: 'favicon.svg', type: SVG }],
   ...FONT_FILES.map((file) => fileRoute(file, WOFF2)),
   ...FONT_LICENCES.map((file) => fileRoute(file, TEXT)),
@@ -262,6 +264,9 @@ export type ApiStore = Pick<
   | 'listPullEvents'
   | 'listOutcomes'
   | 'listPullJobs'
+  | 'listArrivals'
+  | 'listFinishedReviews'
+  | 'countNotificationsSince'
   | 'changeMark'
 >
 
@@ -629,7 +634,11 @@ export function createLocalApi(deps: LocalApiDeps): LocalApiHandle {
         ) {
           return cached.body
         }
-        const body = json(inboxDocument(readInbox(store, await deps.lock.inspect(), zone, now)))
+        const body = json(
+          inboxDocument(
+            readInbox(store, await deps.lock.inspect(), zone, now, config.schedule.dailyCap),
+          ),
+        )
         inboxCache = body.status === 200 ? { store, zone, mark, at: now, body } : null
         return body
       }

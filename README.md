@@ -512,6 +512,7 @@ ISO 8601 text (`2026-11-25T21:00:00.000Z`, as in `prowlet usage --json`) for eve
 | `needsYou` | list | what waits on you, newest first (items below) |
 | `recent` | list | the last day's outcomes, newest first, at most 10 (items below) |
 | `health` | object | PRowlet's own state (below) |
+| `home` | object | what the window's Home shows beyond the lists (below); added without a version change |
 
 An item of `needsYou` or `recent`:
 
@@ -544,7 +545,24 @@ An item of `needsYou` or `recent`:
 | `queue` | object | `reviewing`, `queued`, `backlog`, `failed`: how many jobs |
 | `today` | object | `reviews` finished today, `attempts`, `outputTokens` and `costUsd` (null when nobody reported them), `partial` (a figure was not reported or is partial) |
 
-An example, with invented repositories:
+`home` (every time is ISO 8601 text; every figure is made from PRowlet's own records, and one that cannot be made is null):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `kpis.needsYou` | object | `total` waiting, `drafts` and `yourCall` among them, and `newLastHour` (waiting items whose notice was written in the last hour; items already resolved are not subtracted) |
+| `kpis.queue` | object | `queued` jobs, `backlog` jobs (found at the first start or held back, never reviewed on their own), and `oldestQueuedAt` (null when none is queued) |
+| `kpis.reviewed` | object | `lastHour`: jobs finished `done` in the last 60 minutes (dry runs left out); `arrivedLastHour`: jobs found in that time (the pull requests the first start listed as backlog are never counted) |
+| `kpis.wait` | object | `medianMs` from a request being found to its review ending, over the reviews finished in the last 24 hours (null when none counts; a review you asked for again, or promoted from the backlog, has no wait), and `reviews`, how many it is over |
+| `kpis.today` | object | `reviews` started today and `costUsd` as in `health.today` (null when no pass reported one), `partial`, and `dailyCap` from your settings (null for none) |
+| `growing` | object or null | `arrived`, `reviewed` and `hours` when, over the last 3 hours, at least 6 requests arrived, at least twice as many as reviews finished, and something is queued; else null |
+| `outcomes24h` | object | true counts of what ended in the last 24 hours: `changesAsked` (posted), `approved`, `noFindings`, `failed` (dry runs and notices about PRowlet itself left out; what waits on you now is `kpis.needsYou.total`) |
+| `doneToday` | object | what ended each way since your calendar day began: `changesAsked`, `approved`, `draftsLeft`, `noFindings`, `yourCall`, `failed` |
+| `groups` | list | Needs you grouped: `key` (`blockers`, `majors`, `minors`, `unrated` (a draft with no recorded severity), `sensitive`, `too_big`, `disagreed`, `forks`, `other`), `part` (`draft` or `call`), `count`, `repos` (the three with most items), `oldestAt`, `rows` (the oldest four: `id`, `repo`, `number`, `title`, `author` from the pull request's newest job or null, `at`, `url`) and `more` |
+| `reviewing` | list | the jobs being reviewed: `repo`, `number`, `title`, `at` (when claimed), `url` |
+| `next` | list | the next queued jobs in claim order (at most 3, with `at` the time found), and `nextMore`, how many more are queued |
+| `chart` | list | seven hourly buckets on your clock, the last one the hour in progress: `start`, `label` (`HH:MM`), `arrived` and `reviewed` |
+
+An example, with invented repositories (`home` left out for length):
 
 ```json
 {"version":1,"generatedAt":"2026-11-25T21:00:00.000Z","counts":{"needsYou":1,"superseded":0,"replaced":0},"truncated":false,"recentTruncated":false,"needsYou":[{"id":42,"kind":"needs_you","repo":"acme/api","number":412,"title":"Add retry to the uploader","why":"The pull request comes from a fork, so it needs your own review.","counts":null,"at":"2026-11-25T19:00:00.000Z","ageMs":7200000,"url":"https://github.com/acme/api/pull/412"}],"recent":[{"id":40,"kind":"approved","repo":"acme/auth","number":31,"title":"Bump the session library","why":null,"counts":null,"at":"2026-11-25T20:48:00.000Z","ageMs":720000,"url":"https://github.com/acme/auth/pull/31"}],"health":{"service":{"running":true,"pid":4123},"lastCheckAt":"2026-11-25T20:59:20.000Z","paused":null,"adminSwitchedOff":false,"breaker":null,"usageLimit":null,"throttle":null,"reserve":null,"interrupted":false,"queue":{"reviewing":1,"queued":2,"backlog":0,"failed":0},"today":{"reviews":7,"attempts":8,"outputTokens":95954,"costUsd":7.66,"partial":false}}}

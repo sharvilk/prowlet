@@ -182,6 +182,7 @@ export const FAKE_PAGES = {
   'window.css': 'body{}',
   'app.js': '',
   'render.js': '',
+  'home.js': '',
   'favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
   ...Object.fromEntries([...FONT_FILES, ...FONT_LICENCES].map((file) => [file, `fake ${file}`])),
 } as PageFiles

@@ -8,6 +8,7 @@ import { failureSentence } from '../../src/core/history.js'
 import { NO_LIMITS } from '../../src/core/limits.js'
 import { claimReviewJob, SERVER_ATTEMPT_WINDOW_MS, watchOnce } from '../../src/core/watcher.js'
 import type { PassReport, WatchDeps } from '../../src/core/watcher.js'
+import { readInbox } from '../../src/core/views.js'
 import { DEFAULT_WATCH_CONFIG, parseWatchConfig } from '../../src/core/watch-scope.js'
 import type { WatchConfig } from '../../src/core/watch-scope.js'
 import type { WatchStore } from '../../src/core/watch-ports.js'
@@ -179,6 +180,32 @@ describe('the first start', () => {
     assert.deepEqual(
       store.listJobs(['backlog']).map((j) => j.number),
       [1],
+    )
+  })
+
+  it("does not count the first start's listing as requests found, even after one is promoted; a request after it is", async () => {
+    const e = env()
+    e.hits.push({ number: 1 }, { number: 2 })
+    e.gh.on('/repos/acme/api/pulls/1', json(200, pullJson({ number: 1 })))
+    e.gh.on('/repos/acme/api/pulls/2', json(200, pullJson({ number: 2 })))
+    await watchOnce(e.deps)
+    assert.equal(store.promoteBacklog('acme/api', 1, T0 + 30_000), true)
+
+    e.notify.etag = 'W/"v2"'
+    e.notify.threads = [threadJson({ number: 3 })]
+    e.gh.on('/repos/acme/api/pulls/3', json(200, pullJson({ number: 3, head: sha(0xc3) })))
+    e.clock.set(T0 + MIN)
+    await watchOnce(e.deps)
+
+    assert.deepEqual(
+      store.listJobs(['queued']).map((j) => j.number),
+      [1, 3],
+    )
+    const { home } = readInbox(store, { held: true, pid: 1 }, 'UTC', T0 + 2 * MIN)
+    assert.equal(home.kpis.reviewed.arrivedLastHour, 1)
+    assert.equal(
+      home.chart.reduce((sum, b) => sum + b.arrived, 0),
+      1,
     )
   })
 

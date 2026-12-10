@@ -30,11 +30,11 @@ type Render = {
   agoWords(iso: unknown, now: number): string
   absoluteTime(iso: unknown, options?: { zone?: string; withZoneName?: boolean }): string
   findingWords(counts: unknown): string | null
-  homeView(inbox: unknown, now: number): Node[]
-  statusStrip(health: unknown, now: number): Node
+  homeView(inbox: unknown, now: number, ui?: unknown): Node[]
+  kindTag(kind: string, counts: unknown): Node
   reviewWords(review: unknown): string | null
   OLDER_NOT_SHOWN: string
-  STRIP_BUTTON_KEY: string
+  ALERT_BUTTON_KEY: string
   pullView(doc: unknown, now: number, tab?: string): Node[]
   activityView(doc: unknown, now: number): Node[]
   usageView(doc: unknown, now: number): Node[]
@@ -142,7 +142,9 @@ type State = {
 
 let render: Render
 before(async () => {
-  render = (await import(pathToFileURL(join(FOLDER, 'render.js')).href)) as Render
+  const shared = await import(pathToFileURL(join(FOLDER, 'render.js')).href)
+  const home = await import(pathToFileURL(join(FOLDER, 'home.js')).href)
+  render = { ...shared, ...home } as Render
 })
 
 const doc: Doc = {
@@ -212,16 +214,90 @@ const item = (over: Record<string, unknown> = {}) => ({
   url: 'https://github.com/acme/api/pull/412',
   ...over,
 })
-const inbox = (over: Record<string, unknown> = {}) => ({
-  version: 1,
-  generatedAt: ago(0),
-  counts: { needsYou: 1, superseded: 0, replaced: 0 },
-  truncated: false,
-  needsYou: [item()],
-  recent: [],
-  health,
-  ...over,
-})
+type TestItem = ReturnType<typeof item>
+/** The `home` block the service sends, made from the waiting items the way the service groups them. */
+const homeFor = (needsYou: TestItem[], over: Record<string, unknown> = {}) => {
+  const keyOf = (i: TestItem): string => {
+    const counts = (i.counts ?? {}) as Record<string, number>
+    if (i.kind !== 'draft_ready') return 'other'
+    return (counts['blocker'] ?? 0) > 0
+      ? 'blockers'
+      : (counts['major'] ?? 0) > 0
+        ? 'majors'
+        : 'minors'
+  }
+  const groups = ['blockers', 'majors', 'minors', 'other']
+    .map((key) => ({ key, members: needsYou.filter((i) => keyOf(i) === key) }))
+    .filter((g) => g.members.length > 0)
+    .map((g) => ({
+      key: g.key,
+      part: g.key === 'other' ? 'call' : 'draft',
+      count: g.members.length,
+      repos: [{ repo: g.members[0]?.repo ?? 'acme/api', count: g.members.length }],
+      oldestAt: g.members[0]?.at ?? ago(0),
+      rows: g.members.slice(0, 4).map((i) => ({
+        id: i.id,
+        repo: i.repo,
+        number: i.number,
+        title: i.title,
+        author: 'sam',
+        at: i.at,
+        url: i.url,
+      })),
+      more: Math.max(0, g.members.length - 4),
+    }))
+  return {
+    kpis: {
+      needsYou: {
+        total: needsYou.length,
+        drafts: needsYou.filter((i) => i.kind === 'draft_ready').length,
+        yourCall: needsYou.filter((i) => i.kind === 'needs_you').length,
+        newLastHour: 0,
+      },
+      queue: { queued: 2, backlog: 0, oldestQueuedAt: ago(20 * 60_000) },
+      reviewed: { lastHour: 3, arrivedLastHour: 4 },
+      wait: { medianMs: 40 * 60_000, reviews: 3 },
+      today: { reviews: 3, costUsd: 1.5, partial: false, dailyCap: null },
+    },
+    growing: null,
+    outcomes24h: { changesAsked: 0, approved: 0, noFindings: 0, failed: 0 },
+    doneToday: {
+      changesAsked: 0,
+      approved: 0,
+      draftsLeft: 0,
+      noFindings: 0,
+      yourCall: 0,
+      failed: 0,
+    },
+    groups,
+    reviewing: [],
+    next: [],
+    nextMore: 0,
+    chart: Array.from({ length: 7 }, (_, i) => ({
+      start: ago((6 - i) * 3_600_000),
+      label: `${String(8 + i).padStart(2, '0')}:00`,
+      arrived: 0,
+      reviewed: 0,
+      partial: i === 6,
+    })),
+    ...over,
+  }
+}
+const inbox = (over: Record<string, unknown> = {}) => {
+  const needsYou = (over['needsYou'] ?? [item()]) as TestItem[]
+  const home = over['home'] as Record<string, unknown> | undefined
+  return {
+    version: 1,
+    generatedAt: ago(0),
+    counts: { needsYou: 1, superseded: 0, replaced: 0 },
+    truncated: false,
+    needsYou: [item()],
+    recent: [],
+    health,
+    ...over,
+    home: homeFor(needsYou, home),
+  }
+}
 
 describe('outside text is text', () => {
   it('shows a hostile title, reason and repository name as text nodes, never as elements', () => {
@@ -446,7 +522,7 @@ describe('links', () => {
     )
   })
 
-  it('gives a notice about PRowlet itself no links', () => {
+  it('gives a notice about PRowlet itself no link to a pull request', () => {
     const view = render.homeView(
       inbox({
         needsYou: [item({ repo: null, number: null, url: null, title: 'PRowlet needs attention' })],
@@ -454,37 +530,47 @@ describe('links', () => {
       NOW,
     )
     const { elements } = build(view)
-    assert.equal(elements.filter((e) => e.name === 'a').length, 0)
+    const hrefs = elements.map((e) => e.attrs['href']).filter((x) => x !== undefined)
+    assert.equal(
+      hrefs.some((x) => x?.startsWith('#/pull/') || x?.startsWith('https://github.com')),
+      false,
+    )
   })
 })
 
 describe('words, not glyphs', () => {
   it('spells out kinds, findings and times', () => {
-    const { texts } = build(
-      render.homeView(
-        inbox({
-          recent: [
-            item({ id: 2, kind: 'approved', counts: null }),
-            item({ id: 3, kind: 'failed' }),
-            item({ id: 4, kind: 'no_findings' }),
-            item({ id: 5, kind: 'posted' }),
-          ],
-        }),
-        NOW,
-      ),
+    const tag = (kind: string, counts: unknown) =>
+      build([render.kindTag(kind, counts) as unknown as Node]).texts.join('')
+    assert.equal(
+      tag('draft_ready', { major: 1, minor: 1 }),
+      'Draft ready · 2 findings (1 major, 1 minor)',
     )
-    const all = texts.join('|')
-    assert.match(all, /Draft ready · 2 findings \(1 major, 1 minor\)/)
-    for (const word of [
-      'Approved',
-      'Review failed',
-      'No findings',
-      'Comment posted',
-      'Waiting ',
-      '2 hours ago',
-    ]) {
-      assert.ok(all.includes(word), word)
-    }
+    assert.equal(tag('approved', null), 'Approved')
+    assert.equal(tag('failed', null), 'Review failed')
+    assert.equal(tag('no_findings', null), 'No findings')
+    assert.equal(tag('posted', null), 'Comment posted')
+    const listed = (list: string) =>
+      build(
+        render.homeView(
+          inbox({
+            recent: [
+              item({ id: 2, kind: 'approved', counts: null }),
+              item({ id: 3, kind: 'failed' }),
+              item({ id: 4, kind: 'no_findings' }),
+              item({ id: 5, kind: 'posted' }),
+            ],
+          }),
+          NOW,
+          { list, open: null },
+        ),
+      ).texts.join('|')
+    assert.match(listed('approved'), /Approved\|/)
+    assert.match(listed('failed'), /Review failed/)
+    assert.match(listed('none'), /No findings\|/)
+    assert.match(listed('changes'), /Comment posted/)
+    assert.match(listed('approved'), /2 hours ago/)
+    const all = listed('approved') + listed('needs')
     assert.equal(/[✓✔✗✕●○▲]/.test(all), false)
   })
 
@@ -535,18 +621,17 @@ describe('words, not glyphs', () => {
 })
 
 describe('the screens', () => {
-  it('Home: a status strip, the waiting cards and the recent list, with headings', () => {
+  it('Home: five numbers, the lists panel and the side panels, with headings', () => {
     const { elements, texts } = build(render.homeView(inbox(), NOW))
     assert.deepEqual(
       elements.filter((e) => e.name === 'h1' || e.name === 'h2').map((e) => e.kids[0]),
-      ['Home', 'Status', 'Needs you', 'Recent'],
+      ['Home', 'Lists', 'Reviewing now', 'Arrived vs reviewed', 'Done today · 0'],
     )
     const all = texts.join('|')
-    assert.ok(all.includes('Running'))
-    assert.ok(all.includes('1 reviewing, 2 queued, 0 in the backlog, 0 failed'))
-    assert.ok(all.includes('Today: 3 reviews, about $1.50 at API prices'))
-    assert.ok(all.includes('The change touches the billing code.'))
-    assert.ok(all.includes('Nothing finished in the last 24 hours.'))
+    assert.ok(all.includes('Needs you'))
+    assert.ok(all.includes('1 draft · 0 your call'))
+    assert.ok(all.includes('Majors in drafts'))
+    assert.ok(all.includes('Nothing is being reviewed right now.'))
     const section = elements.filter((e) => e.name === 'section')
     assert.ok(
       section.every(
@@ -555,35 +640,28 @@ describe('the screens', () => {
     )
   })
 
-  it('Home: says plainly when PRowlet is stopped or paused, and what holds reviewing back', () => {
-    const stopped = build(
-      render.homeView(
-        inbox({ needsYou: [], health: { ...health, service: { running: false, pid: null } } }),
-        NOW,
+  it('Home: says plainly in the one alert when PRowlet is stopped, paused or held, and shows no alert when nothing is off', () => {
+    const text = (over: Record<string, unknown>) =>
+      build(render.homeView(inbox({ needsYou: [], ...over }), NOW)).texts.join('|')
+    assert.equal(
+      build(render.homeView(inbox({ needsYou: [] }), NOW)).elements.some(
+        (e) => e.attrs['class'] === 'alert',
       ),
-    ).texts.join('|')
-    assert.match(stopped, /Stopped/)
-    assert.match(stopped, /isn't running/)
+      false,
+    )
+    const stopped = text({ health: { ...health, service: { running: false, pid: null } } })
+    assert.match(stopped, /PRowlet is not running\./)
+    assert.match(stopped, /prowlet start/)
     assert.match(stopped, /Nothing needs you right now\./)
-    const paused = build(
-      render.homeView(
-        inbox({
-          health: { ...health, paused: { by: 'you', since: null }, adminSwitchedOff: true },
-        }),
-        NOW,
-      ),
-    ).texts.join('|')
-    assert.match(paused, /Paused/)
-    assert.match(paused, /You paused reviewing\./)
-    const limited = build(
-      render.homeView(
-        inbox({ health: { ...health, paused: { by: 'prowlet', since: null } } }),
-        NOW,
-      ),
-    ).texts.join('|')
-    assert.match(limited, /Paused/)
+    const paused = text({
+      health: { ...health, paused: { by: 'you', since: null }, adminSwitchedOff: true },
+    })
+    assert.match(paused, /Claude is switched off for this account\./)
+    const youPaused = text({ health: { ...health, paused: { by: 'you', since: null } } })
+    assert.match(youPaused, /Reviewing is paused\./)
+    assert.match(youPaused, /No review starts until you resume/)
+    const limited = text({ health: { ...health, paused: { by: 'prowlet', since: null } } })
     assert.match(limited, /the usage limit kept coming back/)
-    assert.match(paused, /administrator switched Claude off/)
   })
 
   it('Pull request: the reason, the reviews, what PRowlet did and the history', () => {
@@ -1230,11 +1308,9 @@ describe('keyboard focus survives a redraw: every focusable thing in a screen ha
 })
 
 describe('the waiting time and where it sits', () => {
-  it('says "Waiting 5 minutes", not "Waiting 5 minutes ago", on Home and the pull screen', () => {
+  it('says "Waiting 5 minutes", not "Waiting 5 minutes ago", on the pull screen, and shows a short age on a Home row', () => {
     const home = build(render.homeView(inbox({ needsYou: [item({ at: ago(5 * 60_000) })] }), NOW))
-    const wait = home.elements.find((e) => e.attrs['class'] === 'wait')
-    assert.deepEqual(wait?.kids[0], 'Waiting ')
-    assert.equal((wait?.kids[1] as Fake).kids[0], '5 minutes')
+    assert.ok(home.texts.includes('5 m'))
     assert.equal(home.texts.join('|').includes('minutes ago|'), false)
     const pull = build(
       render.pullView(
@@ -1256,10 +1332,10 @@ describe('the waiting time and where it sits', () => {
     assert.deepEqual(pullWait?.kids[0], 'Waiting ')
     assert.equal((pullWait?.kids[1] as Fake).kids[0], '5 minutes')
     const fresh = build(render.homeView(inbox({ needsYou: [item({ at: ago(5_000) })] }), NOW))
-    assert.ok(fresh.texts.includes('less than a minute'))
+    assert.ok(fresh.texts.includes('now'))
   })
 
-  it('puts the title, the repository and number, the tag, the waiting time and "Open in GitHub" in every Home row, with its own Review again and Dismiss', () => {
+  it('puts the reference, the title, the author, the age and a menu with Open in GitHub, Review again and Dismiss in every group row', () => {
     const view = render.homeView(
       inbox({
         needsYou: [
@@ -1270,28 +1346,23 @@ describe('the waiting time and where it sits', () => {
       NOW,
     )
     const { elements } = build(view)
-    const rows = elements.filter((e) => e.attrs['class'] === 'item')
+    const rows = elements.filter((e) => e.attrs['class'] === 'grp-row')
     assert.equal(rows.length, 2)
     for (const row of rows) {
       assert.deepEqual(
-        row.kids.map((k) => (k as Fake).attrs['class']),
-        ['item-main', 'item-acts'],
+        row.kids.map((k) => (k as Fake).attrs['class'] ?? (k as Fake).name),
+        ['repo', 'cut ttl', 'who cut', 'when', 'row-menu'],
       )
-      const main = row.kids[0] as Fake
+      const menu = row.kids[4] as Fake
+      const pop = menu.kids[1] as Fake
       assert.deepEqual(
-        main.kids.map((k) => (k as Fake).attrs['class']),
-        ['cut ttl', 'meta'],
+        pop.kids.map((k) => (k as Fake).attrs['class']),
+        ['btn small', 'btn small', 'btn small'],
       )
-      const meta = (main.kids[1] as Fake).kids.map((k) => (k as Fake).attrs['class'])
-      assert.deepEqual(meta, ['mono label', 'tag t-draft', 'why-text', 'wait'])
     }
-    const long = rows[1]?.kids[0] as Fake
-    const title = long.kids[0] as Fake
+    const title = rows[1]?.kids[1] as Fake
     assert.equal(title.attrs['title'], 'a very long title '.repeat(12))
-    for (const row of rows) {
-      const acts = (row.kids[1] as Fake).kids.map((k) => (k as Fake).attrs['class'])
-      assert.deepEqual(acts, ['btn small', 'btn small', 'btn small'])
-    }
+    assert.equal((rows[0]?.kids[2] as Fake).kids[0], 'sam')
   })
 })
 
@@ -1320,11 +1391,11 @@ describe('the action buttons', () => {
     truncated: false,
   })
 
-  it('puts Pause on a running strip and Resume on a paused one, each with a stable key', () => {
+  it('puts no Pause on Home (the top bar has it), and Resume with its own key in the alert while paused', () => {
     const running = buttonsOf(render.homeView(inbox({ needsYou: [] }), NOW))
     assert.deepEqual(
-      running.map((b) => [b.attrs['data-action'], b.attrs['data-key'], textOf(b)]),
-      [['pause', 'action-strip', 'Pause']],
+      running.filter((b) => b.attrs['data-action'] === 'pause'),
+      [],
     )
     const paused = buttonsOf(
       render.homeView(
@@ -1333,12 +1404,15 @@ describe('the action buttons', () => {
       ),
     )
     assert.deepEqual(
-      paused.map((b) => [b.attrs['data-action'], b.attrs['data-key'], textOf(b)]),
-      [['resume', 'action-strip', 'Resume']],
+      paused
+        .filter((b) => b.attrs['data-action'] !== undefined)
+        .map((b) => [b.attrs['data-action'], b.attrs['data-key'], textOf(b)]),
+      [['resume', render.ALERT_BUTTON_KEY, 'Resume']],
     )
+    assert.equal(render.ALERT_BUTTON_KEY, 'action-alert')
   })
 
-  it("puts Review again and Dismiss on each Home card, each naming that card's own pull request, and none on a notice about PRowlet", () => {
+  it("puts Review again and Dismiss in each Home row's menu, each naming that row's own pull request, and none on a notice about PRowlet", () => {
     const cards = buttonsOf(
       render.homeView(
         inbox({
@@ -1351,7 +1425,7 @@ describe('the action buttons', () => {
         }),
         NOW,
       ),
-    ).filter((b) => b.attrs['data-action'] !== 'pause')
+    ).filter((b) => b.attrs['data-action'] !== undefined)
     assert.deepEqual(
       cards.map((b) => [
         b.attrs['data-action'],
@@ -1442,7 +1516,7 @@ describe('the action buttons', () => {
   it('gives no button to a pull request whose name cannot be a link', () => {
     const bad = buttonsOf(
       render.homeView(inbox({ needsYou: [item({ repo: '../x/y', number: 3 })] }), NOW),
-    ).filter((b) => b.attrs['data-action'] !== 'pause')
+    ).filter((b) => b.attrs['data-action'] !== undefined)
     assert.deepEqual(bad, [])
   })
 
@@ -1689,13 +1763,8 @@ describe('what an action asks and says', () => {
 describe('a review that is queued or running', () => {
   const words = (nodes: Node[]): string => build(nodes).texts.join('|')
 
-  it('says Queued for review, with its place in line, on the card and on the pull request screen', () => {
+  it('says Queued for review, with its place in line, on the pull request screen', () => {
     const review = { state: 'queued', place: 2 }
-    assert.ok(
-      words(render.homeView(inbox({ needsYou: [item({ review })] }), NOW)).includes(
-        'Queued for review · place 2',
-      ),
-    )
     const pull = render.pullView(
       {
         repo: 'acme/api',
@@ -1719,28 +1788,14 @@ describe('a review that is queued or running', () => {
       ['paused', 'Queued for review · place 2 (reviews are paused)'],
       ['usage_limit', 'Queued for review · place 2 (waiting for the usage limit to reset)'],
     ] as const) {
-      const review = { state: 'queued', place: 2, held }
-      assert.ok(words(render.homeView(inbox({ needsYou: [item({ review })] }), NOW)).includes(said))
+      assert.equal(render.reviewWords({ state: 'queued', place: 2, held }), said)
     }
   })
 
   it('says Reviewing now while it is being reviewed, and nothing when there is no review', () => {
-    assert.ok(
-      words(
-        render.homeView(inbox({ needsYou: [item({ review: { state: 'reviewing' } })] }), NOW),
-      ).includes('Reviewing now'),
-    )
-    const idle = words(render.homeView(inbox({ needsYou: [item({ review: null })] }), NOW))
-    assert.equal(idle.includes('Queued for review'), false)
-    assert.equal(idle.includes('Reviewing now'), false)
-    const odd = words(
-      render.homeView(
-        inbox({ needsYou: [item({ review: { state: 'queued', place: 'x' } })] }),
-        NOW,
-      ),
-    )
-    assert.ok(odd.includes('Queued for review'))
-    assert.equal(odd.includes('place'), false)
+    assert.equal(render.reviewWords({ state: 'reviewing' }), 'Reviewing now')
+    assert.equal(render.reviewWords(null), null)
+    assert.equal(render.reviewWords({ state: 'queued', place: 'x' }), 'Queued for review')
   })
 })
 
@@ -1952,6 +2007,9 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
     return out
   }
   const mixed = inbox({
+    home: {
+      outcomes24h: { changesAsked: 17, approved: 42, noFindings: 8, failed: 3 },
+    },
     recentTruncated: false,
     needsYou: [
       item({ id: 1, kind: 'draft_ready', counts: { blocker: 1, major: 2 } }),
@@ -1970,16 +2028,16 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
   })
 
   describe('the sidebar', () => {
-    it('counts each row from the inbox: waiting items split by kind and blockers, the last day by outcome, repositories by waiting items', () => {
+    it('counts each row from the inbox: waiting items split by kind and blockers, the last day by its true counts, repositories by waiting items', () => {
       assert.deepEqual(render.sideCounts(mixed), {
         needsYou: 4,
         drafts: 3,
         blockers: 2,
         yourCall: 1,
-        approved: 2,
-        changesAsked: 1,
-        noFindings: 1,
-        failed: 2,
+        approved: 42,
+        changesAsked: 17,
+        noFindings: 8,
+        failed: 3,
         repos: [
           { repo: 'acme/api', count: 2 },
           { repo: 'acme/web', count: 2 },
@@ -2012,7 +2070,7 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       const counts = elements
         .filter((e) => e.name === 'span' && e.attrs['class'] === 'n')
         .map((e) => e.kids[0])
-      assert.deepEqual(counts, ['4', '3', '2', '1', '2', '1', '1', '2', '2', '2', '0'])
+      assert.deepEqual(counts, ['4', '3', '2', '1', '42', '17', '8', '3', '2', '2', '0'])
       for (const word of ['Needs you', 'Drafts ready', 'Blockers', 'Your call', 'Approved']) {
         assert.ok(texts.includes(word), word)
       }
@@ -2035,9 +2093,12 @@ describe('the frame: top bar, sidebar, status bar and owl', () => {
       )
     })
 
-    it('shows a plus on the last-day counts when the inbox cut older ones, and says so when no repository has anything', () => {
-      const cut = build(render.sidebarView({ ...mixed, recentTruncated: true })).texts
-      assert.ok(cut.includes('2+') && cut.includes('1+'))
+    it('shows a plus on the waiting counts only, when the inbox cut the waiting list, and says so when no repository has anything', () => {
+      const cut = build(
+        render.sidebarView({ ...mixed, truncated: true, recentTruncated: true }),
+      ).texts
+      assert.ok(cut.includes('4+') && cut.includes('3+'))
+      assert.ok(cut.includes('42') && !cut.includes('42+'), 'the last-day counts are true counts')
       const empty = build(render.sidebarView(inbox({ needsYou: [], recent: [] }))).texts
       assert.ok(empty.includes('No repository has anything yet.'))
       assert.equal(empty.filter((t) => t === '0').length, 8)
@@ -2348,7 +2409,7 @@ describe('empty titles and the wiring of app.js', () => {
     return app.slice(at, app.indexOf('\n}\n', at))
   }
 
-  it('falls back to the repository and number when a title is empty: Home rows, Recent rows and the pull request heading', () => {
+  it('falls back to the repository and number when a title is empty: Home rows and the pull request heading', () => {
     const home = build(
       render.homeView(
         inbox({
@@ -2358,14 +2419,19 @@ describe('empty titles and the wiring of app.js', () => {
         NOW,
       ),
     )
-    const links = home.elements.filter((e) => e.name === 'a' && e.attrs['class']?.includes('ttl'))
+    const titles = home.elements.filter((e) => e.attrs['class'] === 'cut ttl')
     assert.deepEqual(
-      links.map((e) => [e.kids[0], e.attrs['title']]),
-      [
-        ['acme/api#412', 'acme/api#412'],
-        ['acme/api#9', 'acme/api#9'],
-      ],
+      titles.map((e) => [e.kids[0], e.attrs['title']]),
+      [['acme/api#412', 'acme/api#412']],
     )
+    const finished = build(
+      render.homeView(
+        inbox({ recent: [item({ id: 2, kind: 'approved', number: 9, title: '' })] }),
+        NOW,
+        { list: 'approved', open: null },
+      ),
+    )
+    assert.ok(finished.texts.includes('acme/api#9'))
     const pull = render.pullView(
       {
         repo: 'acme/api',
@@ -2553,14 +2619,20 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     )
     const recent = [item({ id: 5, kind: 'approved' })]
     assert.ok(
-      said(render.homeView(inbox({ recent, recentTruncated: true }), NOW)).includes(
-        render.OLDER_NOT_SHOWN,
-      ),
+      said(
+        render.homeView(inbox({ recent, recentTruncated: true }), NOW, {
+          list: 'approved',
+          open: null,
+        }),
+      ).includes(render.OLDER_NOT_SHOWN),
     )
     assert.ok(
-      !said(render.homeView(inbox({ recent, recentTruncated: false }), NOW)).includes(
-        'Older entries',
-      ),
+      !said(
+        render.homeView(inbox({ recent, recentTruncated: false }), NOW, {
+          list: 'approved',
+          open: null,
+        }),
+      ).includes('Older entries'),
     )
   })
 
@@ -2599,34 +2671,37 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     )
   })
 
-  it('names every hold on the strip, the usage-limit end with its zone, and the figures that are missing', () => {
+  it('names one hold in the alert, the first of: administrator, breaker, usage limit (with its zone), pause, rate limit, GitHub reserve', () => {
     const until = ago(-3_600_000)
-    const strip = said([
-      render.statusStrip(
-        {
-          ...health,
-          adminSwitchedOff: true,
-          breaker: { until: null },
-          usageLimit: { until },
-          throttle: { until },
-          reserve: { until },
-          interrupted: true,
-          today: { ...health.today, partial: true },
-        },
-        NOW,
-      ),
-    ])
-    for (const words of [
-      'An administrator switched Claude off for this account.',
-      'Reviews are held after failing several times in a row.',
-      `Reviews wait for the Claude usage limit to end (${render.absoluteTime(until, { withZoneName: true })}).`,
-      'Reviews wait out a rate limit.',
-      'Background checks wait for GitHub requests to come back.',
-      'The service stopped while a review was running.',
-      '(some figures missing)',
-    ]) {
-      assert.ok(strip.includes(words), words)
+    const all = {
+      adminSwitchedOff: true,
+      breaker: { until: null },
+      usageLimit: { until },
+      paused: { by: 'you', since: null },
+      throttle: { until },
+      reserve: { until },
     }
+    const alertText = (over: Record<string, unknown>): string =>
+      said(render.homeView(inbox({ needsYou: [], health: { ...health, ...over } }), NOW))
+    const ordered: [string, string][] = [
+      ['adminSwitchedOff', 'Claude is switched off for this account.'],
+      ['breaker', 'Reviews failed several times in a row'],
+      ['usageLimit', render.absoluteTime(until, { withZoneName: true })],
+      ['paused', 'Reviewing is paused.'],
+      ['throttle', 'Reviews are waiting out a rate limit.'],
+      ['reserve', 'Background checks are waiting for GitHub requests.'],
+    ]
+    let remaining: Record<string, unknown> = { ...all }
+    for (const [key, words] of ordered) {
+      assert.ok(alertText(remaining).includes(words), `${key}: ${words}`)
+      remaining = Object.fromEntries(Object.entries(remaining).filter(([k]) => k !== key))
+    }
+    assert.equal(
+      build(render.homeView(inbox({ needsYou: [] }), NOW)).elements.some(
+        (e) => e.attrs['class'] === 'alert',
+      ),
+      false,
+    )
   })
 
   it("names the time zone of an absolute time, so a browser zone that differs from the owner's is visible", () => {
@@ -2746,13 +2821,19 @@ describe('what each state says, in words (the case map in src/window/README.md)'
     assert.equal(back.state.failedAnswered, false)
   })
 
-  it('keeps Pause and Resume on one key, so focus stays on the strip button when one becomes the other', () => {
+  it('gives the alert one Resume button only while reviewing is paused', () => {
     const keyOf = (paused: boolean): unknown =>
-      build([
-        render.statusStrip({ ...health, paused: paused ? { by: 'you', since: null } : null }, NOW),
-      ]).elements.find((e) => e.attrs['data-action'] !== undefined)?.attrs['data-key']
-    assert.equal(keyOf(false), render.STRIP_BUTTON_KEY)
-    assert.equal(keyOf(true), render.STRIP_BUTTON_KEY)
+      build(
+        render.homeView(
+          inbox({
+            needsYou: [],
+            health: { ...health, paused: paused ? { by: 'you', since: null } : null },
+          }),
+          NOW,
+        ),
+      ).elements.find((e) => e.attrs['data-action'] !== undefined)?.attrs['data-key']
+    assert.equal(keyOf(false), undefined)
+    assert.equal(keyOf(true), render.ALERT_BUTTON_KEY)
   })
 
   describe('which failures are "could not reach"', () => {

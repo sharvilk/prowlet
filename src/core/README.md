@@ -2919,13 +2919,58 @@ and `prowlet inbox --json` prints `inboxDocument(view)` on one line: the view wi
 (`generatedAt`, each item's `at`, `lastCheckAt`, every `until` and `since`), as `prowlet usage --json` writes times;
 `ageMs` stays a number. The conversion lives in `inboxDocument`, so `healthView` keeps numbers for `prowlet status`. The
 document, version 1, is `{ version, generatedAt, counts: { needsYou, superseded, replaced }, truncated, recentTruncated, needsYou: Item[],
-recent: Item[], health }`, with `Item = { id, kind, repo, number, title, why, counts, at, ageMs, url }`; every field is described in
+recent: Item[], health, home }`, with `Item = { id, kind, repo, number, title, why, counts, at, ageMs, url }`; every field is described in
 [../../README.md](../../README.md#the-inbox-and-its-json), with an example. The keys are camelCase.
 
 - `"version": 1` changes only when a field is removed or its meaning changes.
 - Consumers must ignore fields and `kind` values they do not know.
 - An item's `counts` lists only the severities found (a missing key means none) and is null when it has none; the
   top-level `counts` always has `needsYou`, `superseded` and `replaced`.
+
+### Home's figures (`homeView.ts`)
+
+`inboxView` also builds `home`, the block the window's Home draws, by the pure `homeView` in `homeView.ts`; the shape and
+meaning of each field are in [../../README.md](../../README.md#the-inbox-and-its-json).
+
+```
+ readInbox ─ store.listArrivals(since) ─────────────► when each job was found (jobs_by_created)
+           ├ store.listFinishedReviews(since) ──────► when each job finished done, and its wait (jobs_by_finish)
+           ├ store.countNotificationsSince(24 h ago) ► true counts for the tabs and the sidebar (notifications_by_time)
+           ├ store.countNotificationsSince(midnight) ► "Done today"
+           ├ store.listPullJobs(repo, number, 1) ───► the author of a listed row only (at most 4 rows a group)
+           └ the jobs and needs-you items it already reads
+                         │
+                         ▼
+        homeView ──► kpis, growing, outcomes24h, doneToday, groups, reviewing, next, chart
+```
+
+- The reads are bounded by the window (24 hours) through three indexes added in migration 18 (`jobs (created_at, id)`,
+  `jobs (state, updated_at, id)`, `notifications (created_at, id)`), so a read costs what the last day holds and not what
+  the table holds; a store test reads each query plan.
+- `arrivedAt` leaves out every job that entered as backlog (`entered_backlog`, set when the job is inserted in the
+  backlog state and kept after the owner promotes it), so the first start's listing never looks like a day's arrivals.
+  Jobs already in the backlog when migration 18 ran are marked; a backlog job promoted before it cannot be told apart.
+  A job that was superseded before it ran still counts as found.
+- "Reviewed" counts jobs finished `done` that were not dry runs, so the number, the chart, the growth ratio and the
+  median agree with the lists.
+- The median wait is `updated_at - created_at` of jobs finished `done`; a job the owner asked to be reviewed again
+  (`asked > 0`) or promoted from the backlog (`promoted`) has no wait, because its creation is not the request. It is
+  over the last 24 hours, rolling. The same jobs are measured in the queue from their last update (when they were asked
+  for or promoted) and not from their creation: that is the "oldest waiting" age and the "found ... ago" of Next in line.
+- The start of "today" is `startOfLocalDay` and the chart's hours start at `hourStart`, both in `zonedTime.ts` and both
+  used by `views.ts` and `homeView.ts`; on a day the clocks change "today" is 23 or 25 hours long.
+- The growth test (`GROWTH_HOURS`, `GROWTH_MIN_ARRIVED`, `GROWTH_RATIO`) is a pure function of the arrival and finish times
+  and the queue; the alert's words are the window's (`src/window/README.md`).
+- A needs-you item stores the fixed sentence of its reason, not the reason code, so `groupOf` maps each sentence back:
+  `REASON_GROUP` has an entry for every `NeedsYouReason` (the type forces it), and the three engine reasons that stop a
+  review from running (too big, prompt too large, review file with hidden text) are added from `failureSentence`. A
+  draft is grouped by its worst finding (blocker, then major, then minor, nit or question; `unrated` when no severity is
+  recorded). A sentence that is
+  not known, and a notice about PRowlet itself, go to Other.
+- Not computed: when the daily cap will be reached (reviews are not started at a steady rate, so a projection would
+  be a guess), and the pass a running review is in (passes are recorded when a review ends).
+- `readInbox` takes the daily cap as its last argument (`schedule.daily_cap`; null for none); `prowlet inbox --json` and
+  the local API pass it.
 
 `readHealth(store, lock, zone, now)` reads the rows `healthView` needs (the jobs, today's reviews, two days of usage), so
 `status` and `inbox` build health the same way.
@@ -3287,7 +3332,7 @@ The converters are `healthDocument`, `inboxDocument`, `pullDocument`, `activityD
 | `POST /api/pause`, `POST /api/resume` | the command's answer (below). Body exactly `{}` |
 | `POST /api/review-again/<owner>/<repo>/<number>`, `POST /api/dismiss/<owner>/<repo>/<number>` | the command's answer (below). The repository and number follow the same rule as `/api/pull` (`isPlainRepo`, a positive whole number of at most 9 digits; else `404`, so `.` and `..` can never name anything), are looked up by the lower-case name, and nothing of them comes from the body or the query. A pull request with no job, no outcome and no item waiting on the owner in the store is `404 {"error":"not found"}` and nothing runs. A body other than exactly `{}` is `400 {"error":"bad request"}`, and one over 1 KiB `413`. Any other method on an action path is `405` |
 | anything else under `/api` | `404 {"error":"not found"}` (after the cookie check); any method but `GET` there is `405 {"error":"method not allowed"}` |
-| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
+| `GET /`, `/window.css`, `/app.js`, `/render.js`, `/home.js`, `/favicon.svg` | the page's file (below), no session needed; any other method on one of them is `405` |
 | any other path outside `/api` | `404 {"error":"not found"}` |
 | a read that throws | `500 {"error":"the service could not answer"}`, never the error |
 | a body over 1,000,000 characters | `500 {"error":"response too large"}`, never sent; the fullest inbox (1000 items with full-length text) measured about 650,000 characters |
